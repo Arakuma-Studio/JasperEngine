@@ -60,7 +60,7 @@ namespace jasperengine{
         std::vector<TileRenderInfo> tiles;   // by id (size data->nextId)
         std::vector<TileAnimationRuntime> animations;
         // by id (size of tiles): 1 when the tile is opaque (every pixel at full alpha) and its
-        // image fills its cell exactly (S104 R22, R140), so a Tile Rules tile above it in a cell
+        // image fills its cell exactly (S106 R22, R140), so a Tile Rules tile above it in a cell
         // hides everything below (tilerules::SolveContext::opaque takes this vector). From the
         // opacity provider when one is set (the editor reads the page pixels), else from the
         // document's `opaque` list (exported games)
@@ -79,7 +79,7 @@ namespace jasperengine{
         std::vector<int32_t> opaqueIds() const;
     };
 
-    // S104 R140: computes each tile's opaque bit of a resolved runtime (pages, rects and sizes are
+    // S106 R140: computes each tile's opaque bit of a resolved runtime (pages, rects and sizes are
     // set) into `opaque` (sized like runtime.tiles); false when it cannot (a page did not load):
     // the document's list is used then
     using TileOpacityProvider = std::function<bool(const TilesetRuntime& runtime, std::vector<uint8_t>& opaque)>;

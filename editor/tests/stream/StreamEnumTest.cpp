@@ -605,6 +605,7 @@ TEST(StreamEnum, ColorWriteRoundTrips){
 TEST(StreamEnum, MaterialPassOrderRoundTrips){
     EXPECT_EQ(StreamTestAccess::stringToMaterialPassOrder(StreamTestAccess::materialPassOrderToString(MaterialPassOrder::BEFORE)), MaterialPassOrder::BEFORE);
     EXPECT_EQ(StreamTestAccess::stringToMaterialPassOrder(StreamTestAccess::materialPassOrderToString(MaterialPassOrder::AFTER)), MaterialPassOrder::AFTER);
+    EXPECT_EQ(StreamTestAccess::stringToMaterialPassOrder(StreamTestAccess::materialPassOrderToString(MaterialPassOrder::TRANSPARENT_QUEUE)), MaterialPassOrder::TRANSPARENT_QUEUE);
     EXPECT_EQ(StreamTestAccess::stringToMaterialPassOrder("sideways"), MaterialPassOrder::AFTER);
 }
 

@@ -115,6 +115,7 @@
 #include "command/type/RemoveChildSceneCmd.h"
 #include "lattice/LatticeSceneTools.h"
 #include "navigation/NavigationEditor.h"
+#include "lighting/LightBakeEditor.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "util/EntityClipboard.h"
 #include "mcp/McpActivityWindow.h"
@@ -136,6 +137,8 @@
 #include "window/vcs/VcsUi.h"
 #include "window/InputActionsWindow.h"
 #include "navigation/NavigationWindow.h"
+#include "lighting/LightingWindow.h"
+#include "lighting/LightingActions.h"
 #include "voxel/VoxelBrushTool.h"
 #include "window/VoxelCreateDialog.h"
 #include "window/VoxelEditWindow.h"
@@ -374,6 +377,7 @@ editor::App::App(){
     StatusBar::setVersionControlSegment([this]() { vcsUi->drawStatusBarSegment(); });
     inputActionsWindow = new InputActionsWindow(&project);
     navigationWindow = new NavigationWindow(&project);
+    lightingWindow = new LightingWindow(&project);
     voxelEditWindow = new VoxelEditWindow(&project);
     voxelSliceView = new VoxelSliceView(&project);
     playModeChangesWindow = new PlayModeChangesWindow(&project);
@@ -503,11 +507,13 @@ editor::PlatformMenuItem catalogItem(const char* id, std::string label = {}, boo
     const editor::CommandCatalog& catalog = editor::CommandCatalog::editor();
     const editor::CommandDef* def = catalog.find(id);
     editor::PlatformMenuItem item;
-    if (!def || !def->menuCommand) return item;
-    item = menuCommand(static_cast<AppMenuCommand>(*def->menuCommand), label.empty() ? def->name : std::move(label),
-                       !def->enabled || def->enabled());
+    if (!def || (!def->menuCommand && !def->run)) return item;
+    // a command bound only in the catalog (Import Title Art...) runs through it: without this its
+    // item was an empty, nameless row in the menu and the Search palette
+    const AppMenuCommand command = def->menuCommand ? static_cast<AppMenuCommand>(*def->menuCommand) : AppMenuCommand::RunCatalogCommand;
+    item = menuCommand(command, label.empty() ? def->name : std::move(label), !def->enabled || def->enabled());
     if (!item.enabled && def->disabledReason) item.tooltip = def->disabledReason();
-    item.command.payload = def->menuPayload;
+    item.command.payload = def->menuCommand ? def->menuPayload : def->id;
     item.shortcut = catalog.menuShortcutText(editor::PanelClaims::editor().shownCommand(id));
     item.checked = checked;
     return item;
@@ -913,6 +919,9 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         menuSubmenu("AI", {
             catalogItem("window.navigation", windowMenuLabel(NavigationWindow::WINDOW_NAME))
         }),
+        menuSubmenu("Rendering", {
+            catalogItem("window.lighting", windowMenuLabel(LightingWindow::WINDOW_NAME))
+        }),
         menuSubmenu("Assets", {
             catalogItem("window.missingAssets", windowMenuLabel(MissingAssetsWindow::WINDOW_NAME)),
             catalogItem("window.assetReferences", windowMenuLabel(AssetReferencesWindow::WINDOW_NAME)),
@@ -1029,6 +1038,14 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
         if (PanelClaims::editor().route(def->id)) return;
     }
     switch (action) {
+        case AppMenuCommand::RunCatalogCommand: {
+            const CommandDef* def = CommandCatalog::editor().find(command.payload);
+            if (def && def->run && (!def->enabled || def->enabled())) {
+                const auto run = def->run;
+                run(CommandArgs{CommandSource::Menu, def->menuPayload});
+            }
+            break;
+        }
         case AppMenuCommand::NewProject: {
             if (project.isAnyScenePlaying()) return;
             // the Project Hub's New Project page (S27 R17)
@@ -1231,6 +1248,13 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
         case AppMenuCommand::ToggleNavigation:
             showEditorWindow(navigationWindow);
             break;
+        case AppMenuCommand::ToggleLighting:
+            showEditorWindow(lightingWindow);
+            break;
+        case AppMenuCommand::GenerateLighting:
+            // the bake job logs a refusal (Play, no contributor...) and keeps it as the scene's last result
+            lightingui::startBake(&project, project.getSelectedSceneId(), LightBakeRunMode::DIRTY);
+            break;
         case AppMenuCommand::TogglePlayModeChanges:
             showEditorWindow(playModeChangesWindow);
             break;
@@ -1283,7 +1307,7 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             else tilesetEditorWindow->setOpen(true);
             break;
         case AppMenuCommand::ToggleTileRules:
-            // the payload: a .tilerules to open (S104 R105)
+            // the payload: a .tilerules to open (S106 R105)
             if (!command.payload.empty()) tileRulesWindow->open(FileUtils::pathFromUtf8(command.payload));
             else tileRulesWindow->setOpen(true);
             break;
@@ -1715,7 +1739,7 @@ void editor::App::showImGuiMenuItems(const std::vector<PlatformMenuItem>& items)
                 showImGuiMenuItems(item.children);
                 ImGui::EndMenu();
             }
-        } else {
+        } else if (!item.label.empty()) {
             if (ImGui::MenuItem(item.label.c_str(), item.shortcut.empty() ? nullptr : item.shortcut.c_str(), item.checked, item.enabled)) {
                 executeMenuCommand(item.command);
             }
@@ -2022,6 +2046,24 @@ void editor::App::showFooter(){
             bar.tooltip = job->title() + " (MCP " + job->id() + ")\nEstimated " + mcp::formatJobDuration(estimate.seconds) + " from the " +
                           (estimate.basis == "history" ? "last runs" : "cost model") + ", " + estimate.confidence + " confidence; " +
                           mcp::formatJobDuration(elapsed) + " elapsed";
+            jobBars.push_back(std::move(bar));
+        }
+        // S105 R72: a light bake the Lighting window or the Inspector started, like a job with an
+        // estimate; one bake_lighting started is an MCP job already, shown above
+        LightBakeEditor& lightBakes = LightBakeEditor::get();
+        bool mcpLightBake = false;
+        for (const mcp::JobPtr& job : mcp::McpServer::get().jobs().list()) {
+            if (!job->finished() && job->kind() == "bake_lighting") mcpLightBake = true;
+        }
+        for (uint32_t bakingScene : mcpLightBake || !lightBakes.isBusy() ? std::vector<uint32_t>() : lightBakes.runningScenes()) {
+            LightBakeProgress bake;
+            if (jobBars.size() == 2 || !lightBakes.progress(bakingScene, bake)) continue;
+            JobBar bar;
+            bar.share = bake.fraction;
+            bar.overlay = bake.title + " \xC2\xB7 " + (bake.remaining >= 0.5 ? mcp::formatJobDuration(bake.remaining) + " left" : std::string("finishing"));
+            bar.tooltip = bake.title + " (" + lightingui::bakePhaseLabel(bake.phase) + ")\nEstimated " + mcp::formatJobDuration(bake.estimate.seconds) +
+                          " from the " + (bake.estimate.basis == "history" ? "last runs" : "cost model") + ", " + bake.estimate.confidence +
+                          " confidence; " + mcp::formatJobDuration(bake.elapsed) + " elapsed\nCancel: Window > Rendering > Lighting";
             jobBars.push_back(std::move(bar));
         }
         const float jobBarWidth = Theme::dpi(300.0f);
@@ -3073,7 +3115,7 @@ void editor::App::duplicateSelection() {
     }
     if (!tileDuplicated) {
         const std::vector<Entity>& selectedEntities = project.getSelectedEntities(targetSceneId);
-        // S104 R116: Levels are copied beside their sources by their Level World's layout, never on top of them
+        // S106 R116: Levels are copied beside their sources by their Level World's layout, never on top of them
         if (leveloverview::duplicateLevels(&project, targetSceneId, selectedEntities)) return;
         if (!selectedEntities.empty()){
             CommandHandle::get(sceneId)->addCommandNoMerge(new DuplicateEntityCmd(&project, targetSceneId, selectedEntities));
@@ -3366,9 +3408,9 @@ void editor::App::show(){
     pixelArtCheckWindow->show();
     pixelArtCleanupWindow->show();
     tilePaletteWindow->show();
-    // a tile sheet dropped (S104 R94): once the tilemap is made, the palette opens (Paint is armed)
+    // a tile sheet dropped (S106 R94): once the tilemap is made, the palette opens (Paint is armed)
     if (tilemap::CreateTilemapDialog::get().show()) tilePaletteWindow->setOpen(true);
-    // a dropped .tmj, .tmx or .ldtk (S104 R117): its import dialog
+    // a dropped .tmj, .tmx or .ldtk (S106 R117): its import dialog
     tilemapimport::MapImportDialog::get().show();
     tilesetEditorWindow->show();
     tileRulesWindow->show();
@@ -3409,6 +3451,7 @@ void editor::App::show(){
     vcsUi->show();
     inputActionsWindow->show();
     navigationWindow->show();
+    lightingWindow->show();
     playModeChangesWindow->show();
     bookmarksWindow->show();
     savedDataWindow->show();
@@ -3493,7 +3536,12 @@ void editor::App::reportLoadingProgress(const std::string& status) {
     if (!isMainThread() || !projectLoading || pumpingLoading) return;
     // a load that keeps reporting progress is alive
     diag::heartbeat();
-    if (!status.empty()) loadingStatus = status;
+    if (!status.empty()) {
+        std::lock_guard<std::mutex> lock(loadingStatusMutex);
+        loadingStatus = status;
+    }
+    // calls waiting for the load in the MCP queue hear how far it got
+    mcp::McpServer::get().reportProjectLoading(getLoadingStatus());
     if (!loadingPump) return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -3871,9 +3919,13 @@ void editor::App::loadStartupProject() {
                 benchmarkExit = true;
                 return;
             }
-            if (!project.createTempProject("MyJasperEngineProject")) {
-                std::fprintf(stderr, "[mcp] the temporary project could not be opened either: no project is open\n");
-            }
+            // the agent asked for this project: a temporary one instead let it work (record, build)
+            // on an empty scene with nothing reported, exit 0. The reason is on stderr already.
+            std::fprintf(stderr, "[mcp] project_unavailable: closing the editor\n");
+            startupExitCode = 2;
+            // closes after the next frame, as a refused (locked) start does
+            benchmarkExit = true;
+            return;
         }
         projectLoading = false;
         requestRedraw();
@@ -3948,6 +4000,10 @@ void editor::App::setupRecorder() {
         const SceneProject* scene = playScene();
         return scene && scene->playState == ScenePlayState::LOADING;
     };
+    host.isPlayPaused = [playScene]() {
+        const SceneProject* scene = playScene();
+        return scene && scene->playState == ScenePlayState::PAUSED;
+    };
     host.startPlay = [this](std::string& error) {
         if (!mainToolbar->canTogglePlay() || mainToolbar->isInPlayMode()) {
             error = "Play cannot start now";
@@ -3976,6 +4032,12 @@ void editor::App::setupRecorder() {
     host.gameScene = [playScene]() -> Scene* {
         const SceneProject* scene = playScene();
         return scene ? scene->scene : nullptr;
+    };
+    host.isEditScene = [this](Scene* scene) {
+        for (const SceneProject& open : project.getScenes()) {
+            if (open.scene == scene) return true;
+        }
+        return false;
     };
     host.setGameRenderSize = [this](int w, int h) { gameWindow->setRenderSizeOverride(w, h); };
     host.gameViewSize = [this](int& w, int& h) {
@@ -4249,7 +4311,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
             return true;
         }
         if (!project.wasProjectLocked()) {
-            std::fprintf(stderr, "[mcp] could not open the project at %s: %s; an empty temporary project is open instead\n",
+            std::fprintf(stderr, "[mcp] project_unavailable: could not open the project at %s: %s\n",
                          options.project.string().c_str(), error.c_str());
         }
         return false;
@@ -4260,12 +4322,12 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
         std::fprintf(stderr, "[mcp] created project %s at %s\n", project.getName().c_str(), options.createDir.string().c_str());
         return true;
     }
-    std::fprintf(stderr, "[mcp] could not create the project at %s: %s; an empty temporary project is open instead\n",
+    std::fprintf(stderr, "[mcp] project_unavailable: could not create the project at %s: %s\n",
                  options.createDir.string().c_str(), error.c_str());
     return false;
 }
 
-void editor::App::quitWithoutPrompts(const std::string& reason) {
+void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved) {
     // Nothing is saved for the agent: report what is left unsaved instead
     std::vector<std::string> unsaved;
     for (const SceneProject& sceneProject : project.getScenes()) {
@@ -4279,6 +4341,7 @@ void editor::App::quitWithoutPrompts(const std::string& reason) {
         for (const std::string& item : unsaved) list += (list.empty() ? "" : ", ") + item;
         std::fprintf(stderr, "[mcp] %s: closing with UNSAVED changes (not saved): %s\n", reason.c_str(), list.c_str());
         Out::warning("%s: closing with unsaved changes: %s", reason.c_str(), list.c_str());
+        keepSessionBackups = keepBackupsOfUnsaved;
     } else {
         std::fprintf(stderr, "[mcp] %s: closing the editor\n", reason.c_str());
     }
@@ -4378,6 +4441,12 @@ void editor::App::requestProjectChange(std::function<void()> change) {
 }
 
 void editor::App::beforeFrame() {
+    // SIGTERM, SIGINT or SIGHUP: the clean exit, so the next start reports no unexpected close
+    // (#82); unsaved changes are not saved, their auto-saved copies are offered at the next open
+    if (const int stopSignal = EditorDiagnostics::takeStopSignal()) {
+        quitWithoutPrompts(std::string(EditorDiagnostics::stopSignalName(stopSignal)) + " received", true);
+        return;
+    }
     processProjectChange();
     // a layout applies between frames: a preset picked, or a project that opened (S25 R17)
     layouts.beforeFrame();
@@ -4511,6 +4580,15 @@ void editor::App::engineRender(){
     ScriptReloadService::get().update();
     // navigation bakes of the stopped scenes: landed and saved (.navmesh) as they finish
     NavigationEditor::get().update(&project);
+    // light bakes of the stopped scenes: landed and saved (.lightbake), and their staleness (S105 R18, R30)
+    LightBakeEditor::get().update(&project);
+    // Preview Effects (S105 R66): the Scene view redraws while a scene runs its effects in edit mode
+    for (const SceneProject& sceneProject : project.getScenes()) {
+        if (sceneProject.scene && sceneProject.scene->isLightEffectsPreview()) {
+            requestFrame();
+            break;
+        }
+    }
     // V1 R10: painted meshes a reimport changed, transferred (nothing without a Vertex Colors component)
     tickVertexColors(&project);
     // T5: a bake renders a view a frame, and asks for the next one so an idle editor goes on
@@ -4650,9 +4728,9 @@ void editor::App::engineRender(){
             // neither updates nor draws (a phone runs no frame without its window); the Game view
             // keeps its last frame
             if (Platform::isViewLostSimulated()) continue;
-            // send_input app hide: the game updates without drawing, its Game view keeps the
-            // last frame
-            if (Platform::isGameHiddenSimulated() && runningGameScene() == &sceneProject) {
+            // send_input app hide, or play render false: the game updates without drawing, its
+            // Game view keeps the last frame
+            if ((Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene() == &sceneProject) {
                 runHiddenGameFrame();
                 continue;
             }
@@ -4997,7 +5075,7 @@ const editor::SceneProject* editor::App::runningGameScene() const {
 }
 
 bool editor::App::isHiddenGameRunning() const {
-    return (!windowVisible || Platform::isGameHiddenSimulated()) && runningGameScene();
+    return (!windowVisible || Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene();
 }
 
 // An exported game minimized keeps running without drawing (Engine::getHiddenUpdateFps), and so
@@ -5743,8 +5821,9 @@ void editor::App::shutdownBackgroundWork() {
     writeHubThumbnail();
     // vertex colors' queued writes land before the job system's shutdown cancels their drain (V1 R8)
     flushVertexColorFiles();
-    // a clean quit: this session's crash backups and the project lock go
-    project.endProjectSession();
+    // a clean quit: this session's crash backups and the project lock go (the backups stay after
+    // a stop by signal that left changes unsaved)
+    project.endProjectSession(keepSessionBackups);
     loadingPump = nullptr;
     pendingProjectChange = nullptr;
     // Before glfwTerminate/SDL_Quit: pending MCP calls fail, the HTTP listener closes.
@@ -5885,7 +5964,7 @@ void editor::App::prepareForProjectSwitch() {
     pixelArtCheckWindow->resetForProjectSwitch();
     pixelArtCleanupWindow->resetForProjectSwitch();
     tilePaletteWindow->resetForProjectSwitch();
-    // S104 R92: the Level thumbnails' textures
+    // S106 R92: the Level thumbnails' textures
     levelframes::LevelFrames::get().clear();
     vertexcolor::VertexPaintTools::get().reset();
     tilesetEditorWindow->resetForProjectSwitch();
@@ -6476,7 +6555,16 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      Color view (MESH 'Vcv' 'Vcs' 'Vk1' 'Vk2' 56-59) and the Lit's Vertex Color section (LIT_VC_*).
     // v75: S101 Vapor's particle height fog (after V1's v74; docs/specs/S101-vapor.md R16): the fogged particle
     //      variants (PARTICLES 'Fog') carry the height fog (HAS_HEIGHT_FOG, u_fs_heightFog) as the mesh's do.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v75";
+    // v76: a depth-writing particle system's alpha clip (PARTICLES 'Clp' 14, PARTICLE_ALPHA_CLIP:
+    //      particleAlphaClip in includes/particles_fs.glsl, called by particles.frag and library:particles).
+    // v77: depth of field (docs/specs/depth-of-field.md; after #666's v76): the bloom chain's four-channel down and up
+    //      passes (alpha carries its weights) and its 'Coc' prefilter and composite; #78's BACKGROUND type.
+    // v78: u_fs_htmluiClip's map and colour scale (includes/htmlui_sdf.glsl; after #661's v77): the analytic clip of
+    //      content under a transform of its own (#263), a brightness() folded into the draws (#268); HTMLUI_PRIM's
+    //      box opacity (#273).
+    // v79: shaderpass (#377, #382; after #685's v78): ui.frag's SDF text layers (textParams.shadowUV.z) and the MESH
+    //      variants of @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v79";
 }
 
 void editor::App::pushTabNotificationStyle(){

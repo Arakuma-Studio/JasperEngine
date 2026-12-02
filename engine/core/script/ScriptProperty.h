@@ -44,10 +44,10 @@ namespace jasperengine {
         Prefab,         // a PrefabAsset: a prefab dragged from the Project window
         Asset,          // an AssetRef of the type assetType names ("texture", "model", ...); "dataasset": a Data Asset
         List,           // a ScriptPropertyList of elementType values (S95 REQ-20); appended: the cooked files store the number
-        Enum            // a std::string, one name of the property's enum options (S104 R44); appended, as List
+        Enum            // a std::string, one name of the property's enum options (S106 R44); appended, as List
     };
 
-    // How the editor's Scene view draws a property (S104 R45, D9): read from the script, never stored
+    // How the editor's Scene view draws a property (S106 R45, D9): read from the script, never stored
     enum class ScriptPropertyGizmo {
         None,
         Radius,     // a number: a circle
@@ -77,7 +77,7 @@ namespace jasperengine {
         }
     };
 
-    // What a `properties` entry declares besides its type and default (S104 R43 to R45). Read from the
+    // What a `properties` entry declares besides its type and default (S106 R43 to R45). Read from the
     // script or the data class each time, never stored with a value (R137). ScriptPropertyAttributes.h
     // reads them from Lua, validates values against them and clamps edits.
     struct ScriptPropertyAttributes {
@@ -191,7 +191,7 @@ namespace jasperengine {
         // List properties: the type of every element (assetType and ptrTypeName apply to them)
         ScriptPropertyType elementType = ScriptPropertyType::Float;
 
-        // What the script declares besides the type (S104 R43 to R45): filled where the script is read,
+        // What the script declares besides the type (S106 R43 to R45): filled where the script is read,
         // never stored (R137). The editor finds a GameObject's through ScriptFieldInfo
         ScriptPropertyAttributes attributes;
 

@@ -25,6 +25,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace CharacterControllerTest_cpp {
@@ -233,6 +234,77 @@ TEST_F(CharacterControllerTest, Slopes){
     EXPECT_FALSE(sawGrounded);
     EXPECT_TRUE(steep.isOnSteepSlope());
     EXPECT_FALSE(steep.isGrounded());
+}
+
+TEST_F(CharacterControllerTest, IdleOnAWalkableSlopeDoesNotSlide){
+    // #558: standing still on a tilted floor well under slopeLimit, with the usual small move down
+    // that keeps a controller on the ground each step (a game's own gravity), it stays put, as
+    // Unity's does; Jolt slid the move's downward part along the slope (~0.3 m/s at 15 degrees)
+    floor(80.0f);
+    for (float degrees : {8.0f, 15.0f, 30.0f}){
+        SCOPED_TRACE(degrees);
+        const float rise = degrees * 0.01745329f;
+        const Vector3 rampCenter(0.0f, 10.0f, degrees * 2.0f);
+        body(rampCenter, Vector3(20.0f, 0.5f, 4.0f), BodyType::STATIC, Quaternion(Angle::radToDefault(rise), Vector3(0.0f, 0.0f, 1.0f)));
+        const Vector3 normal(-std::sin(rise), std::cos(rise), 0.0f);
+        const Entity idle = controller(rampCenter + normal * 0.25f + Vector3(0.0f, 0.05f, 0.0f));
+        CharacterController cc(scene.get(), idle);
+        const auto stick = [&](){ cc.move(Vector3(0.0f, -1.15f, 0.0f) * CHARACTER_CONTROLLER_DT); };
+        steps(30, stick);
+        ASSERT_TRUE(cc.isGrounded());
+        const Vector3 start = position(idle);
+        steps(180, stick);
+        EXPECT_NEAR(position(idle).x, start.x, 0.01f);
+        EXPECT_NEAR(position(idle).y, start.y, 0.01f);
+        EXPECT_TRUE(cc.isGrounded());
+
+        // and walks down it about as fast as it is told (on the slope, not sliding faster)
+        steps(60, [&](){ cc.move(Vector3(-1.0f, -1.15f, 0.0f) * CHARACTER_CONTROLLER_DT); });
+        EXPECT_NEAR(position(idle).x - start.x, -1.0f, 0.3f);
+        EXPECT_TRUE(cc.isGrounded());
+    }
+}
+
+TEST_F(CharacterControllerTest, KinematicBodyPushesTheController){
+    // #559: a kinematic box 1 x 2 x 1 driven 2 m along +x into a controller standing at x = 0
+    // (its back at x = -0.4), by its velocity or by its Transform, while the controller idles or
+    // makes the small move down of a game's gravity each step: with pushedByKinematics it is
+    // shoved ahead of the box
+    floor();
+    struct Case { bool byTransform; bool sticking; };
+    float lane = 0.0f;
+    for (Case c : {Case{false, false}, Case{false, true}, Case{true, false}, Case{true, true}}){
+        SCOPED_TRACE(std::string(c.byTransform ? "by its Transform" : "by its velocity") + (c.sticking ? ", moving down" : ", idle"));
+        const Entity pusher = body(Vector3(-2.0f, 1.0f, lane), Vector3(1.0f, 2.0f, 1.0f), BodyType::KINEMATIC);
+        const Entity pushed = controller(Vector3(0.0f, 0.0f, lane));
+        component(pushed).pushedByKinematics = true;
+        lane += 4.0f;
+        CharacterController cc(scene.get(), pushed);
+        steps(5);
+        const float start = position(pushed).x;
+        if (!c.byTransform)
+            Rigidbody(scene.get(), pusher).setLinearVelocity(Vector3(1.0f, 0.0f, 0.0f));
+        for (int i = 1; i <= 120; i++){
+            // a Transform moved outside the fixed step (onUpdate, a Tween), as a kinematic body's is
+            if (c.byTransform){
+                Transform& transform = scene->getComponent<Transform>(pusher);
+                transform.position = Vector3(-2.0f + i * CHARACTER_CONTROLLER_DT, 1.0f, transform.position.z);
+                transform.needUpdate = true;
+            }
+            step([&](){
+                if (c.sticking)
+                    cc.move(Vector3(0.0f, -1.0f, 0.0f) * CHARACTER_CONTROLLER_DT);
+            });
+        }
+        if (!c.byTransform)
+            Rigidbody(scene.get(), pusher).setLinearVelocity(Vector3(0.0f, 0.0f, 0.0f));
+        const float front = position(pusher).x + 0.5f;
+        const float overlap = front - (position(pushed).x - 0.4f);
+        const float moved = position(pushed).x - start;
+        EXPECT_NEAR(front, 0.5f, 0.05f);
+        EXPECT_LT(overlap, 0.05f) << "moved " << moved;
+        EXPECT_NEAR(moved, 0.9f, 0.1f) << "overlap " << overlap;
+    }
 }
 
 TEST_F(CharacterControllerTest, CollisionFlags){

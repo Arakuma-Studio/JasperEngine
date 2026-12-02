@@ -3,7 +3,7 @@
 
 #pragma once
 
-// What a Level World holds, read for people and agents (docs/specs/S104-level-design.md R57, R63,
+// What a Level World holds, read for people and agents (docs/specs/S106-level-design.md R57, R63,
 // R92, R116, R121): each Level's rectangle, depth, neighbours with their spans and its content
 // counts (the overview get_tilemap answers with), a Level's layers drawn small on the CPU (the
 // Scene view's thumbnail of a Level drawn under 48 pixels wide, and the overview's image), and

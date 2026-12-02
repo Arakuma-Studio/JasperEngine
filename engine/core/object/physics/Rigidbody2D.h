@@ -93,6 +93,11 @@ namespace jasperengine{
 
         std::vector<Contact2D> getBodyContacts();
         std::vector<Contact2D> getColliderContacts(size_t index);
+        // how many contacts touch the body (any of its shapes) or one collider, as
+        // getBodyContacts / getColliderContacts would list them, without building them: a per
+        // step "is the wheel on the ground" (#435). Sensors have none.
+        size_t getContactCount();
+        size_t getColliderContactCount(size_t index);
 
         size_t getNumColliders() const;
         Collider2DType getColliderType(size_t index) const;
@@ -161,7 +166,10 @@ namespace jasperengine{
         void setAttachToParentBody(bool attach);
         // the GameObject whose body this one's colliders joined, NULL_ENTITY when none
         Entity getAttachedBody() const;
+        // the centre of mass' velocity, points per second (Unity's Rigidbody2D.linearVelocity)
         void setLinearVelocity(Vector2 linearVelocity);
+        // radians per second, counter-clockwise positive: Box2D's unit, not the default angle
+        // unit that angle and setAngle take (degrees unless changed)
         void setAngularVelocity(float angularVelocity);
         void setLinearDamping(float linearDamping);
         void setAngularDamping(float angularDamping);
@@ -177,6 +185,11 @@ namespace jasperengine{
         float getAngle() const;
         Vector2 getLinearVelocity() const;
         float getAngularVelocity() const;
+        // Unity's Rigidbody2D.worldCenterOfMass: the centre of mass in world points
+        Vector2 getWorldCenterOfMass() const;
+        // Unity's GetPointVelocity: the velocity (points per second) of the body's point now at
+        // worldPoint (world points), the centre of mass' velocity plus the spin about it
+        Vector2 getPointVelocity(Vector2 worldPoint) const;
         float getLinearDamping() const;
         float getAngularDamping() const;
         bool isEnableSleep() const;

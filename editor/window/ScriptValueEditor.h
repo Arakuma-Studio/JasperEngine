@@ -25,7 +25,7 @@ namespace jasperengine::editor {
         bool changed = false;
         bool editing = false;
     };
-    // What a GameObject reference's "Pick in Scene" assigns to (S104 R114): scripts[scriptIndex].<property>
+    // What a GameObject reference's "Pick in Scene" assigns to (S106 R114): scripts[scriptIndex].<property>
     // of the referrers, a list's element by its row
     struct ScriptValuePick {
         std::vector<Entity> referrers;

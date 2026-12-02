@@ -34,5 +34,5 @@ void main() {
     #endif
     if (clip.params.x > 0.5)
         color *= htmluiClipCoverage(v_docPos, dpdx, dpdy);
-    g_finalColor = color;
+    g_finalColor = vec4(color.rgb * clip.scale.x, color.a);
 }

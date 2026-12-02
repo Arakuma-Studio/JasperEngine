@@ -96,13 +96,13 @@
         "tilemaps": {
             "chars": 4000,
             "tools": 4,
-            "spec": "S50's edit_tileset and import_tilemap, S104's edit_tile_rules and check_level (S104 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S104 gate (s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
+            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules and check_level (S106 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
         }
     },
     "exceptions": {
         "set_model_import_settings": {
-            "limit": 1737,
-            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1797,
+            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own); 1797 since S105 R77 opened settings (additionalProperties true) so the handler's generate_lightmap_uvs passes the CLI's check unlisted"
         },
         "configure_game_view": {
             "limit": 1617,
@@ -117,8 +117,8 @@
             "reason": "S74 path filter (agent_type, area_mask) and S75 R33 (frame, island / tile colours, slope and tile label flags, GameObject path ends, the Game view screenshot): 1642 measured + 5 %; lowered to the 1694 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "set_scene_camera": {
-            "limit": 1585,
-            "reason": "S26 (R17-R21): the Scene view camera's projection, ortho size, axis view, Frame All and Scene Camera settings (field of view, clip planes, speed, easing, ...) on the one camera tool agents already use; lowered to the 1585 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1534,
+            "reason": "S26 (R17-R21): the Scene view camera's projection, ortho size, axis view, Frame All and Scene Camera settings (field of view, clip planes, speed, easing, ...) on the one camera tool agents already use; lowered to the 1585 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1537 measured after #64's duration and trimmed parameter notes; 1534 measured with #648's orbit note in the same description (the stacked tip)"
         },
         "place_with_physics": {
             "limit": 2735,
@@ -145,8 +145,8 @@
             "reason": "grandfathered by S31: 2067 chars when the limits were set, +5% (tighter than its HTML UI cap 2400); 2031 measured after mcp-budget-trim cut wording (the craftsman merge took core over 99,000); 2020 once 'languages' left its description (no eval case needed it)"
         },
         "create_entity": {
-            "limit": 2188,
-            "reason": "grandfathered by S31: 1984 chars when the limits were set, +5%; 2196 measured on the upstream sync (upstream's types water, fluid_simulation, lattice); 2188 with Vapor's fog_zone and a trimmed description"
+            "limit": 2187,
+            "reason": "grandfathered by S31: 1984 chars when the limits were set, +5%; 2196 measured on the upstream sync (upstream's types water, fluid_simulation, lattice); 2188 with Vapor's fog_zone and a trimmed description; 2187 with decal_projector and a trimmed description"
         },
         "set_sprite_frames": {
             "limit": 1792,
@@ -173,8 +173,8 @@
             "reason": "grandfathered by S31: 1707 chars when the limits were set, +5% (tighter than its HTML UI cap 1956); 1687 measured after mcp-budget-trim cut what the detail and at parameters already say (the craftsman merge took core over 99,000)"
         },
         "play": {
-            "limit": 1681,
-            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1677,
+            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1677 measured with #653's owner/force and #507's render (the stacked tip of #644, #648, #649)"
         },
         "wait": {
             "limit": 1464,
@@ -202,7 +202,7 @@
         },
         "check_level": {
             "limit": 900,
-            "reason": "S104 §6.1's cap for check_level; 860 measured on the S104 gate (s104/gateb)"
+            "reason": "S106 §6.1's cap for check_level; 860 measured on the S106 gate (branch s104/gateb)"
         }
     },
     "core_trades": []

@@ -4,6 +4,7 @@
 // Core: batch, get_job, cancel_job, undo / redo, editor_status, respond_dialog, tool_groups,
 // get_job_system_stats, set_job_system_config, get_memory_stats
 #include "McpTools.h"
+#include "PlayViewCommon.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "window/StatusBar.h"
 #include "window/PixelArtCleanupWindow.h"
@@ -100,8 +101,9 @@ void finishBatch(const std::shared_ptr<BatchState>& state) {
                 (item.value("ok", false) ? ": " : ": ERROR: ") + item.value("text", std::string());
     }
 
-    // The batch itself ran: failures are in results[i].ok (and the text)
-    ToolResult result = ToolResult::success(text, data);
+    // a failed call makes the batch an error result (its results kept, as check_shader's): a client
+    // keyed on isError, or the CLI's exit code, saw a batch that lost work as a success (#578)
+    ToolResult result = state->failed > 0 ? ToolResult::error(text, data) : ToolResult::success(text, data);
     result.images = std::move(state->images);
     state->call->reply(std::move(result));
 }
@@ -830,7 +832,10 @@ void reportEditorStatus(const CallPtr& call) {
                        (project->isTempProject() ? " (temporary, never saved)" : "") + ". " +
                        std::to_string(scenes.size()) + " scene(s)";
     if (selected) text += ", selected: " + std::to_string(selected->id) + " \"" + selected->name + "\"";
-    text += playing ? ". Playing." : ".";
+    // another client's Play session (play start's owner) is not this caller's to stop
+    const std::string playOwner = w3::playOwner(ctx);
+    if (!playOwner.empty()) data["play_owner"] = playOwner;
+    text += playing ? (playOwner.empty() ? std::string(". Playing.") : ". Playing, held by owner \"" + playOwner + "\".") : std::string(".");
     if (!unsavedScenes.empty()) text += " Unsaved scenes: " + unsavedScenes.dump() + ".";
     if (!jobs.empty()) text += " Running jobs: " + std::to_string(jobs.size()) + ".";
     if (importJob) {
@@ -968,8 +973,8 @@ void registerCoreTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Batch";
         tool.description =
-            "Run tool calls in order in one round-trip: results [{ok, text, structured}], succeeded, failed (the "
-            "batch itself doesn't fail: check failed). undo_group: one linked undo step (one Ctrl+Z) over the "
+            "Run tool calls in order in one round-trip: results [{ok, text, structured}], succeeded, failed (an "
+            "error when a call failed). undo_group: one linked undo step (one Ctrl+Z) over the "
             "histories it changed, named undo_name; undo/redo or Play start/stop inside prevent it. Not nestable.";
         tool.inputSchema = object({
             {"calls", Json{

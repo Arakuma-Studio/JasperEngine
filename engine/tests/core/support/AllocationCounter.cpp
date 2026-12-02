@@ -15,6 +15,16 @@
 
 #include <cstdlib>
 
+#if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD)
+#include <cstddef>
+// the sanitizers' allocator statistics (compiler-rt's sanitizer/allocator_interface.h)
+extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
+#elif defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #if defined(JE_TEST_COUNTS_ALLOCATIONS)
 
 #include <atomic>
@@ -226,6 +236,21 @@ namespace testsupport {
         const char* value = std::getenv("JASPER_TEST_PERF_SLACK");
         const double slack = value ? std::atof(value) : 0.0;
         return slack > 0.0 ? slack : 0.0;
+    #endif
+    }
+
+    uint64_t heapBytesInUse(){
+    #if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD)
+        return __sanitizer_get_current_allocated_bytes();
+    #elif defined(__APPLE__)
+        malloc_statistics_t stats;
+        malloc_zone_statistics(nullptr, &stats);
+        return stats.size_in_use;
+    #elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+        const struct mallinfo2 info = mallinfo2();
+        return (uint64_t)info.uordblks + (uint64_t)info.hblkhd;
+    #else
+        return 0;
     #endif
     }
 

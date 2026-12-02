@@ -31,6 +31,7 @@
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "object/sound/AudioSourceSlots.h"
 #include "util/WorldTransforms.h"
 #include "reflect/Reflect.h"
@@ -56,6 +57,9 @@
 #include "pool/SoundPool.h"
 #include "pool/ShaderPool.h"
 #include "subsystem/MeshSystem.h"
+#include "jobs/JobSystem.h"
+#include "thread/MainThreadQueue.h"
+#include "subsystem/UISystem.h"
 #include "System.h"
 #include "util/CameraTextureLink.h"
 #include "util/Color.h"
@@ -93,6 +97,27 @@
 #include <stdexcept>
 
 using namespace jasperengine;
+
+namespace {
+
+    // #610: what is written of a scene, a GameObject or a component is its layout at the stored
+    // reference (the project canvas), not at the Game view's canvas the editor shows it at. The
+    // outermost encode on the main thread lays the scene out there for its length (an encode on
+    // a worker is covered by its caller: Project::saveSceneToPathAsync)
+    class StoredLayoutScope {
+    public:
+        explicit StoredLayoutScope(const EntityRegistry* registry): stored(systemOf(registry)) {}
+
+    private:
+        static UISystem* systemOf(const EntityRegistry* registry) {
+            if (jobs::isExecutingJob() || !MainThreadQueue::isMainThread()) return nullptr;
+            const Scene* scene = dynamic_cast<const Scene*>(registry);
+            return scene ? const_cast<Scene*>(scene)->findSystem<UISystem>().get() : nullptr;
+        }
+        UISystem::StoredLayout stored;
+    };
+
+}
 
 // The meaning of a key's property bits changed once since keys were written to files: MESH bit
 // 5 was 'Pcf' (USE_SHADOWS_PCF) until July 2026, then unnamed (stripped as keys were read), and
@@ -3005,6 +3030,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (project->getCxxStandard() != Project::defaultCxxStandard) {
         root["cxxStandard"] = project->getCxxStandard();
     }
+    // absent = follow (projects from before the setting); projects made since write keep
+    if (project->getChangedPropertyDefaults() == ChangedPropertyDefaults::Keep) {
+        root["changedPropertyDefaults"] = "keep";
+    }
     if (project->isPhysics2DEnabled() != Project::defaultPhysics2DEnabled) {
         root["physics2D"] = project->isPhysics2DEnabled();
     }
@@ -3209,6 +3238,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             root["export"] = exportNode;
         }
     }
+    // S102 R15: optional, written only when it is not auto
+    if (project->getEngineLibrary() != "auto") root["build"]["engineLibrary"] = project->getEngineLibrary();
 
     {
         // Player > Resolution and Presentation (non-defaults only)
@@ -3428,7 +3459,6 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         YAML::Node abiNode;
         if (android.abiArmeabiV7a != defaults.abiArmeabiV7a) abiNode["armeabi-v7a"] = android.abiArmeabiV7a;
         if (android.abiArm64V8a != defaults.abiArm64V8a) abiNode["arm64-v8a"] = android.abiArm64V8a;
-        if (android.abiX86 != defaults.abiX86) abiNode["x86"] = android.abiX86;
         if (android.abiX86_64 != defaults.abiX86_64) abiNode["x86_64"] = android.abiX86_64;
         if (abiNode.size()) androidNode["architectures"] = abiNode;
 
@@ -3454,10 +3484,22 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         encodeStringList(androidNode, "gradleDependencies", android.gradleDependencies);
         encodeStringList(androidNode, "gradleRepositories", android.gradleRepositories);
         encodeStringList(androidNode, "gradleProperties", android.gradleProperties);
+        encodeStringList(androidNode, "gradlePlugins", android.gradlePlugins);
         encodeStringList(androidNode, "extraPermissions", android.extraPermissions);
         if (!android.manifestXml.empty()) androidNode["manifestXml"] = android.manifestXml;
         if (!android.manifestApplicationXml.empty()) androidNode["manifestApplicationXml"] = android.manifestApplicationXml;
         if (androidNode.size()) root["android"] = androidNode;
+    }
+
+    // the drop-in native plugins' per-project values (S103 R21): written only when there are some
+    if (!project->getNativePluginValues().empty()) {
+        YAML::Node pluginsNode;
+        for (const auto& [plugin, values] : project->getNativePluginValues()) {
+            YAML::Node valuesNode;
+            for (const auto& [name, value] : values) valuesNode[name] = value;
+            if (valuesNode.size()) pluginsNode[plugin] = valuesNode;
+        }
+        if (pluginsNode.size()) root["nativePlugins"] = pluginsNode;
     }
 
     if (project->getStartSceneId() != NULL_PROJECT_SCENE) {
@@ -3684,6 +3726,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     }
 
     return root;
+}
+
+bool editor::Stream::decodeNativePlistValue(const YAML::Node& node, NativePlistValue& out) {
+    return decodePlistValue(node, out);
 }
 
 void editor::Stream::decodeProject(Project* project, const YAML::Node& node, const Workspace& workspace) {
@@ -4054,6 +4100,16 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setCxxStandard(cxxStandard);
     }
 
+    {
+        ChangedPropertyDefaults mode = Project::defaultChangedPropertyDefaults;
+        if (node["changedPropertyDefaults"]) {
+            const std::string text = node["changedPropertyDefaults"].Scalar();
+            if (text == "keep") mode = ChangedPropertyDefaults::Keep;
+            else if (text != "follow") Out::warning("Project changedPropertyDefaults '%s' is not keep or follow; defaults are followed", text.c_str());
+        }
+        project->setChangedPropertyDefaults(mode);
+    }
+
     if (node["physics2D"]) {
         project->setPhysics2DEnabled(YamlNumbers::as<bool>(node["physics2D"]));
     }
@@ -4294,6 +4350,11 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             targets = Project::allTargetPlatforms;
         }
         project->setTargetPlatforms(targets);
+    }
+
+    if (node["build"] && node["build"].IsMap() && node["build"]["engineLibrary"] && node["build"]["engineLibrary"].IsScalar()) {
+        const std::string mode = node["build"]["engineLibrary"].as<std::string>();
+        project->setEngineLibrary(mode == "prebuilt" || mode == "local" ? mode : "auto");
     }
 
     if (node["export"] && node["export"].IsMap()) {
@@ -4583,8 +4644,16 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             const YAML::Node& abiNode = androidNode["architectures"];
             if (abiNode["armeabi-v7a"].IsDefined()) android.abiArmeabiV7a = YamlNumbers::as<bool>(abiNode["armeabi-v7a"]);
             if (abiNode["arm64-v8a"].IsDefined()) android.abiArm64V8a = YamlNumbers::as<bool>(abiNode["arm64-v8a"]);
-            if (abiNode["x86"].IsDefined()) android.abiX86 = YamlNumbers::as<bool>(abiNode["x86"]);
             if (abiNode["x86_64"].IsDefined()) android.abiX86_64 = YamlNumbers::as<bool>(abiNode["x86_64"]);
+            // x86 (32-bit) is no longer built: no player or export ships it. It was on by default, so a
+            // project that turned every other one off gets x86_64, the 64-bit ABI of the same devices
+            const bool x86 = !abiNode["x86"].IsDefined() || YamlNumbers::as<bool>(abiNode["x86"]);
+            if (x86 && !android.abiArmeabiV7a && !android.abiArm64V8a && !android.abiX86_64) {
+                android.abiX86_64 = true;
+                Log::warn("Android architecture x86 (32-bit) is no longer built: x86_64 replaces it");
+            } else if (x86 && abiNode["x86"].IsDefined()) {
+                Log::warn("Android architecture x86 (32-bit) is no longer built: the export leaves it out");
+            }
         }
 
         if (androidNode["permissions"] && androidNode["permissions"].IsSequence()) {
@@ -4616,9 +4685,24 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         android.gradleDependencies = decodeStringList(androidNode["gradleDependencies"]);
         android.gradleRepositories = decodeStringList(androidNode["gradleRepositories"]);
         android.gradleProperties = decodeStringList(androidNode["gradleProperties"]);
+        android.gradlePlugins = decodeStringList(androidNode["gradlePlugins"]);
         android.extraPermissions = decodeStringList(androidNode["extraPermissions"]);
         if (androidNode["manifestXml"]) android.manifestXml = androidNode["manifestXml"].as<std::string>();
         if (androidNode["manifestApplicationXml"]) android.manifestApplicationXml = androidNode["manifestApplicationXml"].as<std::string>();
+    }
+
+    {
+        std::map<std::string, std::map<std::string, std::string>> pluginValues;
+        if (node["nativePlugins"] && node["nativePlugins"].IsMap()) {
+            for (const auto& pluginEntry : node["nativePlugins"]) {
+                if (!pluginEntry.second.IsMap()) continue;
+                std::map<std::string, std::string>& values = pluginValues[pluginEntry.first.as<std::string>()];
+                for (const auto& valueEntry : pluginEntry.second) {
+                    if (valueEntry.second.IsScalar()) values[valueEntry.first.as<std::string>()] = valueEntry.second.as<std::string>();
+                }
+            }
+        }
+        project->setNativePluginValues(pluginValues);
     }
 
     if (node["startSceneId"]) {
@@ -4931,6 +5015,7 @@ YAML::Node editor::Stream::encodePlaySnapshot(const Project* project, const Scen
 }
 
 YAML::Node editor::Stream::encodeSceneProject(const Project* project, const SceneProject* sceneProject) {
+    StoredLayoutScope storedLayout(sceneProject->scene);
     // a scene file: without the values loading computes (S29 R20)
     reflect::DocumentEncodeScope document;
     YAML::Node root;
@@ -5441,6 +5526,7 @@ static const std::pair<ShaderType, const char*> defaultShaderUniformKeys[] = {
 };
 
 YAML::Node editor::Stream::encodeScene(Scene* scene) {
+    StoredLayoutScope storedLayout(scene);
     YAML::Node sceneNode;
 
     sceneNode["backgroundColor"] = encodeVector4(scene->getBackgroundColor());
@@ -5488,6 +5574,24 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
         sceneNode["waterWakeArea"] = scene->getWaterWakeArea();
     if (scene->getWaterWakeFade() != SceneSettings().waterWakeFade)
         sceneNode["waterWakeFade"] = scene->getWaterWakeFade();
+    // baked lighting (S105 R82, R83): written only away from its defaults (old scenes re-save unchanged)
+    {
+        const SceneSettings defaults;
+        if (scene->getBakedLighting().isSet())
+            encodeAssetRef(sceneNode, "bakedLighting", scene->getBakedLighting());
+        if (scene->getBakeTexelsPerMeter() != defaults.bakeTexelsPerMeter)
+            sceneNode["bakeTexelsPerMeter"] = YamlNumbers::text(scene->getBakeTexelsPerMeter());
+        if (scene->getBakeMaxAtlasSize() != defaults.bakeMaxAtlasSize)
+            sceneNode["bakeMaxAtlasSize"] = scene->getBakeMaxAtlasSize();
+        if (scene->getBakeMaskChannels() != defaults.bakeMaskChannels)
+            sceneNode["bakeMaskChannels"] = scene->getBakeMaskChannels();
+        if (scene->getBakeBounceChannels() != defaults.bakeBounceChannels)
+            sceneNode["bakeBounceChannels"] = scene->getBakeBounceChannels();
+        if (scene->getBakeBounceSamples() != defaults.bakeBounceSamples)
+            sceneNode["bakeBounceSamples"] = scene->getBakeBounceSamples();
+        if (scene->getBakeDepthTileSize() != defaults.bakeDepthTileSize)
+            sceneNode["bakeDepthTileSize"] = scene->getBakeDepthTileSize();
+    }
     sceneNode["lightState"] = lightStateToString(scene->getLightState());
     sceneNode["globalIlluminationIntensity"] = scene->getGlobalIlluminationIntensity();
     sceneNode["globalIlluminationColor"] = encodeVector3(scene->getGlobalIlluminationColor());
@@ -5684,6 +5788,14 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
         ? decodeEnum(node, "waterWakeResolution", StreamSchema::waterWakeResolution()) : planarDefaults.waterWakeResolution);
     scene->setWaterWakeArea(node["waterWakeArea"] ? decodeFinite(node["waterWakeArea"], planarDefaults.waterWakeArea) : planarDefaults.waterWakeArea);
     scene->setWaterWakeFade(node["waterWakeFade"] ? decodeFinite(node["waterWakeFade"], planarDefaults.waterWakeFade) : planarDefaults.waterWakeFade);
+    // baked lighting: absent = no bake and the default settings (a reused scene decodes exactly)
+    scene->setBakedLighting(decodeAssetRef(node, "bakedLighting"));
+    scene->setBakeTexelsPerMeter(decodeFinite(node["bakeTexelsPerMeter"], planarDefaults.bakeTexelsPerMeter));
+    scene->setBakeMaxAtlasSize(node["bakeMaxAtlasSize"] ? YamlNumbers::as<int>(node["bakeMaxAtlasSize"]) : planarDefaults.bakeMaxAtlasSize);
+    scene->setBakeMaskChannels(node["bakeMaskChannels"] ? YamlNumbers::as<int>(node["bakeMaskChannels"]) : planarDefaults.bakeMaskChannels);
+    scene->setBakeBounceChannels(node["bakeBounceChannels"] ? YamlNumbers::as<int>(node["bakeBounceChannels"]) : planarDefaults.bakeBounceChannels);
+    scene->setBakeBounceSamples(node["bakeBounceSamples"] ? YamlNumbers::as<int>(node["bakeBounceSamples"]) : planarDefaults.bakeBounceSamples);
+    scene->setBakeDepthTileSize(node["bakeDepthTileSize"] ? YamlNumbers::as<int>(node["bakeDepthTileSize"]) : planarDefaults.bakeDepthTileSize);
 
     if (node["lightState"]) {
         scene->setLightState(decodeEnum(node, "lightState", StreamSchema::lightState()));
@@ -5844,6 +5956,7 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
 }
 
 YAML::Node editor::Stream::encodeEntitySelection(const std::vector<Entity>& entities, const EntityRegistry* registry, const Project* project, const SceneProject* sceneProject) {
+    StoredLayoutScope storedLayout(registry);
     if (entities.empty()) {
         return YAML::Node();
     }
@@ -5889,6 +6002,7 @@ YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistr
 
 YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistry* registry,
         const Project* project, const SceneProject* sceneProject, bool ignoreContainingPrefab) {
+    StoredLayoutScope storedLayout(registry);
     std::map<Entity, YAML::Node> entityNodes;
 
     auto importedPrefabPath = [&](Entity candidate) {
@@ -6694,6 +6808,8 @@ bool editor::Stream::isGeneratedMesh(const EntityRegistry* registry, Signature s
            signature.test(registry->getComponentId<TilemapLayerComponent>()) ||
            signature.test(registry->getComponentId<MeshPolygonComponent>()) ||
            signature.test(registry->getComponentId<TerrainComponent>()) ||
+           // a Decal Projector's Mesh is built from the surfaces in its box: material and flags, no geometry
+           signature.test(registry->getComponentId<DecalProjectorComponent>()) ||
            // the Spline Extrude's Mesh is its chunks' template: material and flags, no geometry
            signature.test(registry->getComponentId<SplineExtrudeComponent>());
 }
@@ -6721,6 +6837,7 @@ bool editor::Stream::isGeneratedUI(const EntityRegistry* registry, Signature sig
 }
 
 YAML::Node editor::Stream::encodeComponents(const Entity entity, const EntityRegistry* registry, Signature signature) {
+    StoredLayoutScope storedLayout(registry);
     YAML::Node compNode = encodeComponentsLive(entity, registry, signature);
     // what the file held that this editor could not read goes back in; whole unknown
     // components only with a full encode (a single component's copy leaves them out)
@@ -6846,6 +6963,9 @@ namespace {
         if (update && desc.type == ComponentType::MeshComponent) flags |= editor::UpdateFlags_Mesh_Reload | editor::UpdateFlags_Mesh_Texture;
         if (isTransform) {
             registry->addEntityChild(parent, entity, false);
+            // a new parent moves the branch inside the dense Transform array (a GameObject Play or
+            // an undone step re-parented): the old slot may now be another GameObject's
+            existing = desc.find(registry, entity);
         }
         desc.body.ops->move(existing, value.get());
         registry->markChanged(desc.componentId(registry), entity);

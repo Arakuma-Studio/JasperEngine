@@ -5,6 +5,7 @@
 
 #include "Out.h"
 #include "Platform.h"
+#include "SceneSettings.h"
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "recorder/RecorderSession.h"
@@ -154,6 +155,11 @@ void RecorderWindow::show() {
         combo("##kind", current.kind, {{recorder::Kind::ImageSequence, "Image Sequence"}, {recorder::Kind::Movie, "Movie"}});
         row("Capture");
         ImGui::TextUnformatted("Game View");
+        row("Shadow Debug View", "What the lit surfaces of the recorded Game view show, as the Scene view's (not saved)");
+        combo("##shadowDebugView", current.shadowDebugView,
+              {{static_cast<int>(ShadowDebugView::NONE), "None"}, {static_cast<int>(ShadowDebugView::CASCADES), "Cascades"},
+               {static_cast<int>(ShadowDebugView::SHADOW_FACTOR), "Shadow Factor"}, {static_cast<int>(ShadowDebugView::TEXEL_DENSITY), "Texel Density"},
+               {static_cast<int>(ShadowDebugView::CACHE), "Cache"}});
         row("Output Resolution");
         combo("##resolution", current.resolution,
               {{recorder::Resolution::MatchGameView, recorder::resolutionLabel(recorder::Resolution::MatchGameView)}, {recorder::Resolution::P480, resolutionLabel(recorder::Resolution::P480)},
@@ -250,6 +256,10 @@ void RecorderWindow::show() {
         }
         row("File Name", "<Scene> <Take> <Date> <Time> <Resolution>, and <Frame> for a sequence");
         inputText("##name", current.kind == recorder::Kind::Movie ? current.movieName : current.sequenceName);
+        if (current.kind == recorder::Kind::Movie) {
+            row("Overwrite Existing", "Replace a movie of the same name; off, the recording takes \"<name> (2)\"");
+            ImGui::Checkbox("##overwrite", &current.overwrite);
+        }
         row("Take", "Goes up after each recording");
         if (ImGui::InputInt("##take", &current.take)) current.take = std::max(1, current.take);
         ImGui::EndTable();

@@ -84,6 +84,11 @@ namespace {
         {v(SplineCollision::Mesh), "mesh", "Mesh", "SplineCollision::Mesh"},
         {v(SplineCollision::Chain2D), "chain_2d", "Chain 2D", "SplineCollision::Chain2D"},
     };
+    constexpr EnumItem kSplineChainSideItems[] = {
+        {v(SplineChainSide::Both), "both", "Both", "SplineChainSide::Both"},
+        {v(SplineChainSide::Left), "left", "Left", "SplineChainSide::Left"},
+        {v(SplineChainSide::Right), "right", "Right", "SplineChainSide::Right"},
+    };
     constexpr EnumItem kSplineInstantiateModeItems[] = {
         {v(SplineInstantiateMode::Spacing), "spacing", "Spacing", "SplineInstantiateMode::Spacing"},
         {v(SplineInstantiateMode::Tile), "tile", "Tile", "SplineInstantiateMode::Tile"},
@@ -136,6 +141,7 @@ namespace enums {
     const EnumDesc kSplineGrade{"SplineGrade", kSplineGradeItems, v(SplineGrade::Racked)};
     const EnumDesc kSplineConform{"SplineConform", kSplineConformItems, v(SplineConform::None)};
     const EnumDesc kSplineCollision{"SplineCollision", kSplineCollisionItems, v(SplineCollision::None)};
+    const EnumDesc kSplineChainSide{"SplineChainSide", kSplineChainSideItems, v(SplineChainSide::Both)};
     const EnumDesc kSplineInstantiateMode{"SplineInstantiateMode", kSplineInstantiateModeItems, v(SplineInstantiateMode::Spacing)};
     const EnumDesc kSplineSpacingFit{"SplineSpacingFit", kSplineSpacingFitItems, v(SplineSpacingFit::FitToLength)};
     const EnumDesc kSplinePlantMode{"SplinePlantMode", kSplinePlantModeItems, v(SplinePlantMode::BoundsMin)};
@@ -272,6 +278,10 @@ namespace {
         JE_FIELD(SplineProfilePoint, position, .yamlKey = "p", .unit = Unit::Meters, .tooltip = "Across (right of travel) and up."),
         JE_FIELD(SplineProfilePoint, hard, .flags = kOmit, .tooltip = "A crease: its two faces keep their own normals."),
         JE_FIELD(SplineProfilePoint, grounded, .flags = kOmit, .tooltip = "Follows the ground (a wall's base)."),
+        JE_FIELD(SplineProfilePoint, v, .ops = &ops::FiniteFloat, .flags = kOmitFloat,
+                 .tooltip = "Its V as given (a texture atlas across the section); below 0: from the perimeter."),
+        JE_FIELD(SplineProfilePoint, materialIndex, .yamlKey = "material", .flags = kOmit, .min = 0.0f, .max = 7.0f,
+                 .tooltip = "The material (the Mesh's submesh) of the face from this point to the next."),
     };
 
 }
@@ -320,6 +330,7 @@ namespace {
         JE_FIELD(SplineExtrudeComponent, flowSpeed, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .min = 0.0f, .max = 1.0f),
         JE_FIELD(SplineExtrudeComponent, tilesPerMetreU, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .min = 0.0f),
         JE_FIELD(SplineExtrudeComponent, tilesPerMetreV, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .min = 0.0f),
+        JE_FIELD(SplineExtrudeComponent, uvOffset, .flags = kOmit, .label = "UV Offset", .tooltip = "Added to U and V after the tiling."),
         JE_FIELD(SplineExtrudeComponent, levelCourseV, .flags = kOmit, .label = "Level Courses", .tooltip = "Walls: V from world height."),
         JE_FIELD(SplineExtrudeComponent, corners, .enumDesc = &enums::kSplineCornerStyle, .flags = kOmit, .tooltip = "At the knots of a Linear spline."),
         JE_FIELD(SplineExtrudeComponent, endCaps, .flags = kOmit),
@@ -330,6 +341,8 @@ namespace {
         JE_FIELD(SplineExtrudeComponent, slopeBlend, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .min = 0.0f, .max = 1.0f),
         JE_FIELD(SplineExtrudeComponent, stationSpacing, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .unit = Unit::Meters, .min = 0.05f),
         JE_FIELD(SplineExtrudeComponent, collision, .enumDesc = &enums::kSplineCollision, .flags = kOmit),
+        JE_FIELD(SplineExtrudeComponent, chainSide, .enumDesc = &enums::kSplineChainSide, .flags = kOmit,
+                 .tooltip = "Chain 2D: the side of the line that collides, looking along the spline (a line drawn left to right: Left is above it)."),
     };
 
     // ---------------------------------------------------------------- Spline Instantiate

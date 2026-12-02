@@ -8,6 +8,7 @@
 // functions; the search text is cleared after a jump (Pachislop's stale box, report p7).
 
 #include "TitleDesignerWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Project.h"
@@ -434,7 +435,7 @@ void TitleDesignerWindow::drawPropertiesHeader() {
 void TitleDesignerWindow::drawProperties() {
     JE_PROFILE_SCOPE("TD drawProperties");
     if (newerVersion()) {
-        ImGui::TextDisabled("Written by a newer JasperEngine: nothing to show here");
+        textfit::wrappedDisabled("Written by a newer JasperEngine: nothing to show here");
         return;
     }
     if (!doc.isOpen()) {

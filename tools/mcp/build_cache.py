@@ -23,7 +23,7 @@ The cache cannot hide a bug:
   NOTICE.md, LICENSE, the Linux image's docker/linux.Dockerfile and this file; the exact CMake
   arguments; the compiler, linker, CMake and Ninja versions; the compiler environment (CC, CXX,
   CFLAGS, ...); and the editor version the runtime is locked to.
-- The runtimes are a test's, not a shipped one's: no GCC link-time optimisation
+- The runtimes are a test's, not a shipped one's: no link-time optimisation (Clang ThinLTO since S102 R20)
   (-DJASPERENGINE_RELEASE_LTO=OFF; the rest of the release link, sections, hidden visibility and
   split symbols, as shipped). LTO costs a release runtime's link most of its build time and
   changes nothing a test of the game checks; the suite's compiled release game
@@ -48,6 +48,14 @@ The cache cannot hide a bug:
   ccache hits and misses go in its key.json and the run's output.
 - A failed build fails every test that needs it, with the build log, and is tried again in the
   next run.
+- A release's runtimes (JASPER_MCP_RELEASE_PLAYERS=<dir>, the nightly's shards: tools/ci/mcp_shard.sh
+  MCP_RELEASE_PLAYERS): the archives tools/ci/nightly-mcp-players.sh fetches there from the release CI
+  built of the same commit (<dir>/pending, then <dir>/status.json). A runtime it lists is waited for,
+  installed by the editor under test (`players install`, as a user's) and used instead of a build, only
+  when its engineVersion is the editor's: the editor is stamped with that release's version
+  (JASPERENGINE_VERSION), a version only that release's commit builds. A runtime it does not list (a
+  development flavour: a nightly release has none), or one that did not come, is built as above. Release
+  runtimes are linked with LTO, as shipped.
 
     python3 tools/mcp/build_cache.py key glcore release      # the key and what it covers
     python3 tools/mcp/build_cache.py ensure glcore release   # build it now (inside the linux image)
@@ -68,6 +76,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -81,11 +90,11 @@ FLAVOURS = ("release", "development")
 # engine, its vendored libraries and engine/notices.json; the rest is the build and packaging,
 # and the recipe of the Linux image it is built in (its compiler, its system headers)
 SOURCE_ROOTS = ("engine", "tools/players", "tools/performance", "tools/ci/check-notices.py", "NOTICE.md", "LICENSE",
-                "docker/linux.Dockerfile", "tools/mcp/build_cache.py")
+                "docker/linux.Dockerfile", "tools/toolchains/linux-clang.json", "tools/mcp/build_cache.py")
 SKIP_DIRS = {".git", "__pycache__"}
 BUILD_SCRIPT = REPO / "tools" / "players" / "build_linux_player.sh"
 # the build options of the runtimes: those of `tools/build.sh players` without a sanitizer, unity
-# build or warnings-as-errors (none of which a shipped runtime has), and without GCC's link-time
+# build or warnings-as-errors (none of which a shipped runtime has), and without link-time
 # optimisation (a test's runtime; the module docstring says which tests keep it)
 CMAKE_ARGS = ("-DJASPERENGINE_SANITIZE=", "-DJASPERENGINE_UNITY_BUILD=OFF", "-DJASPERENGINE_RELEASE_LTO=OFF")
 COMPILER_ENV = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CMAKE_GENERATOR", "CMAKE_BUILD_PARALLEL_LEVEL",
@@ -93,6 +102,10 @@ COMPILER_ENV = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CMAKE
 # the shared cache's layout version (a directory of its own: another layout never reads this one)
 SHARED_LAYOUT = "v1"
 DEFAULT_MAX_GB = 15.0
+# how long a run waits for tools/ci/nightly-mcp-players.sh to say what it fetches (it says so as it starts),
+# and then what the release brought (its own wait is 60 min)
+RELEASE_PENDING_SECONDS = 120
+RELEASE_WAIT_SECONDS = 75 * 60
 
 
 class BuildCacheError(Exception):
@@ -120,6 +133,31 @@ def runtime_id(backend: str, flavour: str) -> str:
 def players_dir(backend: str, flavour: str) -> Path:
     """The players directory (JASPER_PLAYERS_DIR) that holds only this runtime once it is built."""
     return cache_root() / runtime_id(backend, flavour) / "players"
+
+
+# The engine library a compiled game links (docs/specs/S102-prebuilt-engine-library.md R5, AC8, R17). A run
+# that has engine library archives names their folder in JASPER_ENGINE_LIBS_DIR (the nightly: its own release's;
+# a pull request under R17's override: the last nightly's, with ENGINE_LIBS_ANY_VERSION lifting the version
+# lock of a dev editor). The editor reads both and JASPER_ENGINE_LIBRARY (auto, prebuilt, local)
+ENGINE_LIBS_DIR = "JASPER_ENGINE_LIBS_DIR"
+ENGINE_LIBS_ANY_VERSION = "JASPER_ENGINE_LIBS_ANY_VERSION"
+ENGINE_LIBRARY = "JASPER_ENGINE_LIBRARY"
+
+
+def engine_library_env(local: bool, environ: dict[str, str] | None = None) -> dict[str, str]:
+    """JASPER_ENGINE_LIBRARY for a compile test's editor (AC8). local: the files that check the compile path
+    itself (test_build.py's LTO game, test_compile_without_modules.py, test_build_parity.py) always compile the
+    engine, whatever archives the run has. The others link the run's archives when it has them: strictly
+    (prebuilt: a fallback fails the build with its reasons, so a nightly cannot pass AC8 by compiling), unless
+    the archives are another version's (R17's override on a pull request), whose fingerprint may not match the
+    change: auto, which falls back to compiling and says why. With no archives the editor's own choice
+    (a dev editor without archives compiles)."""
+    environ = os.environ if environ is None else environ
+    if local:
+        return {ENGINE_LIBRARY: "local"}
+    if not environ.get(ENGINE_LIBS_DIR):
+        return {}
+    return {ENGINE_LIBRARY: "auto" if environ.get(ENGINE_LIBS_ANY_VERSION) == "1" else "prebuilt"}
 
 
 def player_env(backend: str = "glcore", flavour: str = "release") -> dict[str, str]:
@@ -191,25 +229,34 @@ def toolchain() -> dict:
 _editor_version: str | None = None
 
 
+def _editor_command() -> list[str]:
+    sys.path.insert(0, str(HERE))
+    try:
+        import harness   # (the editor the tests start: JASPER_EDITOR, or this or the main checkout's)
+        return harness.editor_command()
+    except ImportError:  # plain python3, without the harness's packages
+        return shlex.split(os.environ["JASPER_EDITOR"]) if os.environ.get("JASPER_EDITOR") else \
+            [str(REPO / "build" / "linux" / "editor-install" / "bin" / "jasperengine-editor")]
+
+
+def _run_editor(command: list[str], args: list[str], timeout: int) -> subprocess.CompletedProcess:
+    """The editor's CLI with a scratch HOME and no JASPER_PLAYERS_DIR (no user's players dir is read or written)."""
+    with tempfile.TemporaryDirectory(prefix="jasper-build-cache-home-") as home:
+        env = dict(os.environ, HOME=home)
+        env.pop("JASPER_PLAYERS_DIR", None)
+        return subprocess.run(command + args, capture_output=True, text=True, env=env, timeout=timeout)
+
+
 def editor_version() -> str:
     """The version of the editor under test (`players list --json`): a runtime is locked to it."""
     global _editor_version
     if _editor_version is not None:
         return _editor_version
-    sys.path.insert(0, str(HERE))
+    command = _editor_command()
     try:
-        import harness   # (the editor the tests start: JASPER_EDITOR, or this or the main checkout's)
-        command = harness.editor_command()
-    except ImportError:  # plain python3, without the harness's packages
-        command = shlex.split(os.environ["JASPER_EDITOR"]) if os.environ.get("JASPER_EDITOR") else \
-            [str(REPO / "build" / "linux" / "editor-install" / "bin" / "jasperengine-editor")]
-    with tempfile.TemporaryDirectory(prefix="jasper-build-cache-home-") as home:
-        env = dict(os.environ, HOME=home)
-        env.pop("JASPER_PLAYERS_DIR", None)
-        try:
-            r = subprocess.run(command + ["players", "list", "--json"], capture_output=True, text=True, env=env, timeout=120)
-        except OSError as e:
-            raise BuildCacheError(f"the editor's version: cannot run {command}: {e}") from None
+        r = _run_editor(command, ["players", "list", "--json"], timeout=120)
+    except OSError as e:
+        raise BuildCacheError(f"the editor's version: cannot run {command}: {e}") from None
     try:
         _editor_version = json.loads(r.stdout)["editor_version"]
     except (ValueError, KeyError) as e:
@@ -528,10 +575,114 @@ def evict(store: Path, keep: set[Path] = frozenset()) -> list[Path]:
     return removed
 
 
+# ---------------------------------------------------------------------------- a release's runtimes
+
+def release_root() -> Path | None:
+    """Where a release's archives are fetched (JASPER_MCP_RELEASE_PLAYERS, relative to the checkout), or None."""
+    value = os.environ.get("JASPER_MCP_RELEASE_PLAYERS", "")
+    if not value:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else REPO / path
+
+
+def _release_file(root: Path, deadline: float, pending: bool) -> dict | list | None:
+    """<root>/status.json (a dict); with pending, else <root>/pending (the ids it fetches); waited for
+    until the deadline, None past it."""
+    while True:
+        with contextlib.suppress(OSError, ValueError):
+            return json.loads((root / "status.json").read_text())
+        if pending:
+            with contextlib.suppress(OSError):
+                return (root / "pending").read_text().split()
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(2)
+
+
+# the runtimes this run builds itself, each said once (every worker's later request skips the wait),
+# and those it takes from the release
+_not_released: set[str] = set()
+_released: set[str] = set()
+_release_lock = threading.Lock()
+
+
+def _built_here(rid: str, why: str = "") -> None:
+    with _release_lock:
+        if rid in _not_released:
+            return
+        _not_released.add(rid)
+    if why:
+        _log(f"{rid}: {why}: built here")
+
+
+def release_runtime(backend: str, flavour: str) -> Path | None:
+    """The release's runtime of this id (<players_dir>/<id>, a link to its installed copy), or None: no
+    release (JASPER_MCP_RELEASE_PLAYERS unset), or it brings none of this id, or not one of this editor.
+    Waits while the archive is on its way."""
+    root = release_root()
+    rid = runtime_id(backend, flavour)
+    if root is None or rid in _not_released:
+        return None
+    pending = _release_file(root, time.monotonic() + RELEASE_PENDING_SECONDS, pending=True)
+    if pending is None:
+        _built_here(rid, f"nothing in {root} says what the release brings (tools/ci/nightly-mcp-players.sh)")
+        return None
+    if isinstance(pending, list) and rid not in pending:
+        _built_here(rid)   # (not one it fetches: no wait)
+        return None
+    status = pending
+    if isinstance(pending, list):
+        _log(f"{rid}: waiting for the release's archive (tools/ci/nightly-mcp-players.sh, {root})")
+        t0 = time.monotonic()
+        status = _release_file(root, time.monotonic() + RELEASE_WAIT_SECONDS, pending=False)
+        _log(f"{rid}: waited {time.monotonic() - t0:.0f}s")
+    archive = (status or {}).get("archives", {}).get(rid)
+    if not archive:
+        _built_here(rid, f"not from the release ({(status or {}).get('why') or 'no word of it'})")
+        return None
+    installed = root / "installed" / rid
+    info_file = installed / rid / "player-info.json"
+    with open(root / f".install-{rid}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if rid in _not_released:
+            return None
+        if not info_file.is_file():
+            _remove(installed)
+            try:
+                r = _run_editor(_editor_command(), ["players", "install", str(root / archive), "--players-dir", str(installed)],
+                                timeout=600)
+            except (OSError, subprocess.SubprocessError) as e:
+                _built_here(rid, f"the editor did not install {archive}: {e}")
+                return None
+            if r.returncode != 0 or not info_file.is_file():
+                _built_here(rid, f"the editor did not install {archive} (exit {r.returncode}):\n{(r.stdout + r.stderr)[-2000:]}")
+                return None
+            _log(f"{rid}: {(r.stdout + r.stderr).strip()[-500:]}")
+    try:
+        engine = json.loads(info_file.read_text()).get("engineVersion")
+    except (OSError, ValueError) as e:
+        _built_here(rid, f"{info_file}: {e}")
+        return None
+    if engine != editor_version():
+        _built_here(rid, f"the release's runtime is for editor {engine}, this is {editor_version()}")
+        return None
+    _link(players_dir(backend, flavour), installed)
+    with _release_lock:
+        said = rid in _released
+        _released.add(rid)
+    if not said:
+        _log(f"{rid}: the release's runtime ({status['version']}, {status.get('from', '?')}: {archive}), not built")
+    return players_dir(backend, flavour) / rid
+
+
 def ensure_player(backend: str = "glcore", flavour: str = "release") -> Path:
-    """The runtime's directory (<players_dir>/<id>), built first unless this key's build is there.
-    Blocks while another process builds it (one build; every worker, and in the shared mode every
-    run of the machine, waits for it)."""
+    """The runtime's directory (<players_dir>/<id>): the release's (JASPER_MCP_RELEASE_PLAYERS), else
+    built first unless this key's build is there. Blocks while another process builds it (one build;
+    every worker, and in the shared mode every run of the machine, waits for it)."""
+    released = release_runtime(backend, flavour)
+    if released is not None:
+        return released
     rid = runtime_id(backend, flavour)
     inputs = key_inputs(backend, flavour)
     key = cache_key(inputs)
@@ -553,16 +704,32 @@ async def player_runtime(ed, backend: str = "glcore", flavour: str = "release") 
 def prewarm(wanted: list[str], ready: dict | None = None) -> None:
     """Builds the runtimes the run's files declare (PREBUILT_PLAYERS), one after another: the
     runner calls it from a thread as the run starts, and starts the files that need a runtime
-    once its event in `ready` is set. A failure is the tests' to report (they fail with the log)."""
-    for name in wanted:
+    once its event in `ready` is set. A failure is the tests' to report (they fail with the log).
+    With a release's runtimes (JASPER_MCP_RELEASE_PLAYERS) each is waited for in a thread of its own,
+    so a runtime the release lacks builds meanwhile; the builds still run one at a time."""
+    one_build = threading.Lock()
+
+    def take(name: str) -> None:
         backend, _, flavour = name.partition("-")
         try:
-            ensure_player(backend, flavour)
+            if release_runtime(backend, flavour) is None:
+                with one_build:
+                    ensure_player(backend, flavour)
         except Exception as e:  # noqa: BLE001
             _log(f"{name}: {str(e).splitlines()[0]}")
         finally:
             if ready and name in ready:
                 ready[name].set()
+
+    if release_root() is None:
+        for name in wanted:
+            take(name)
+        return
+    threads = [threading.Thread(target=take, args=(name,), daemon=True) for name in wanted]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
 
 
 def status(names: list[str]) -> dict[str, bool]:

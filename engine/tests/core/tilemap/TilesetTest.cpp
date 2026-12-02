@@ -904,7 +904,7 @@ TEST(TilesetPool, SourceResolvesByGuidBeforeItsPath){
     EXPECT_TRUE(byPath->tile(1));
 }
 
-// S104 R140: an exported tileset's optional `opaque` list reads sorted and unique, writes last,
+// S106 R140: an exported tileset's optional `opaque` list reads sorted and unique, writes last,
 // and is left out when empty (so every document written before it keeps its bytes)
 TEST(Tileset, OpaqueListRoundTripsAndIsLeftOutWhenEmpty){
     TilesetData data;
@@ -922,7 +922,7 @@ TEST(Tileset, OpaqueListRoundTripsAndIsLeftOutWhenEmpty){
     EXPECT_FALSE(tileset::parse(R"({"version": 1, "opaque": [-1]})", again, problems));
 }
 
-// S104 R22, R140: the runtime's opaque bits come from the editor's provider when one is set, else
+// S106 R22, R140: the runtime's opaque bits come from the editor's provider when one is set, else
 // from the document's list (an exported game)
 TEST(TilesetPool, OpaqueBitsComeFromTheProviderOrTheList){
     jasperengine::test::TestTempDir dir("tileset-opaque");

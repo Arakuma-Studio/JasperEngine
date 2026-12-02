@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// check_level (docs/specs/S104-level-design.md R123, R124, R126, R128, R129, §6.7; group tilemaps;
+// check_level (docs/specs/S106-level-design.md R123, R124, R126, R128, R129, §6.7; group tilemaps;
 // agent guide docs/mcp/guide/tilemaps.md "Checking a level"): the rules of tilemap/LevelCheck.h on
 // a scene, a Level World, a Level or a Grid. Read-only. The result lists the findings
 // {id, rule, status, kind, entity or layer and cells, message, fix}, a per-rule summary, the verdict

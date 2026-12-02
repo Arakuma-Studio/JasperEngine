@@ -435,6 +435,59 @@ async def test_reload_hitch(ed: Editor):
     ed.check(not slow, f"reload latencies (s): {latencies!r}")
 
 
+async def test_open_scene_takes_changed_file(ed: Editor):
+    """#505: open_scene of an open scene whose file another program changed takes the file (the
+    open copy had no edits); with unsaved edits it fails naming `unsaved`, and discard reloads."""
+    ed.require_tools("open_scene", "save_scene", "find_entities")
+    path = "scenes/Reopened.scene"
+    sid = (await ed.call("create_scene", name="Reopened", type="3D", path=path))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="empty", name="First", select=False)
+    await ed.call("save_scene", scene=sid)
+    only_first = (ed.project / path).read_bytes()
+    await ed.call("create_entity", scene=sid, type="empty", name="Second", select=False)
+    await ed.call("save_scene", scene=sid)
+    with_second = (ed.project / path).read_bytes()
+
+    async def has(name: str) -> bool:
+        found = await ed.call("find_entities", scene=sid, name=name)
+        return bool(find_key(found, "entities"))
+
+    async def open_after_change(data: bytes, args: dict, error: str | None = None):
+        """Writes the file as another program, then opens the scene until the editor has seen the change
+        (the watcher's pick-up is asynchronous): the result with disk_change, or the error naming `error`"""
+        safe_save(ed.project / path, data)
+        deadline = time.monotonic() + 15.0
+        while True:
+            r = await ed.call_raw("open_scene", {"scene": path, **args})
+            if (error and r.is_error and error in r.text) or (not r.is_error and "disk_change" in r.structured):
+                return r
+            ed.check(time.monotonic() < deadline and (error or not r.is_error), f"the change on disk was not taken: {r.text}")
+            time.sleep(0.3)
+
+    # a generator rewrote it (the older version, with its GameObject renamed: content the editor
+    # never wrote, so no echo of its own save): the open copy has no edits
+    ed.check(await has("Second"), "the open copy is the editor's until it is opened again")
+    r = await open_after_change(only_first.replace(b"First", b"Outside"), {})
+    ed.check_eq(r.structured.get("disk_change"), "reloaded", r.text)
+    ed.check(await has("Outside") and not await has("Second"), "open_scene took the file")
+
+    # unsaved edits of the open copy: refused naming the choice, then discarded for the file (a
+    # version the editor never wrote, so no echo of its own save)
+    await ed.call("create_entity", scene=sid, type="empty", name="Unsaved", select=False)
+    ed.check(b"Second" in with_second, "the saved file names the GameObject")
+    await open_after_change(with_second.replace(b"Second", b"Renamed"), {}, error="unsaved")
+    ed.check(await has("Unsaved"), "a refused open keeps the edits")
+    r = await ed.call_raw("open_scene", {"scene": path, "unsaved": "discard"})
+    ed.check(not r.is_error, r.text)
+    ed.check_eq(r.structured.get("disk_change"), "reloaded", r.text)
+    ed.check(await has("Renamed") and not await has("Unsaved"), "discard took the file")
+
+    # no change on disk: opening it again only selects it
+    r = await ed.call_raw("open_scene", {"scene": path})
+    ed.check(not r.is_error and "disk_change" not in r.structured, r.text)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
 async def test_bulk_checkout(ed: Editor):
     """AC20: 10,000 small files in one burst (a checkout of files the project has): few Console
     lines, reloads done within 10 s, the editor answering throughout."""

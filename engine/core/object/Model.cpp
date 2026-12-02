@@ -541,6 +541,9 @@ void Model::resetToBindPose(){
 
 void Model::setEnabled(bool enabled){
     getComponent<ModelComponent>().enabled = enabled;
+    markChanged<ModelComponent>();
+    // nothing reads the Model's own checkbox to draw: what shows is its meshes, the parts' (#101)
+    Mesh::setEnabled(enabled);
 }
 
 bool Model::isEnabled() const{

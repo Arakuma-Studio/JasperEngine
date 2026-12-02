@@ -141,6 +141,7 @@ namespace jasperengine::editor{
             bool renderInReflectionProbes = true;
             bool shadowsBillboard = false;
             bool allowGpuInstancing = false;
+            bool renderOnTop = false;
             LodFadeMode lodFadeMode = LodFadeMode();
             bool lodAnimateCrossFading = false;
             float lodFadeTransitionWidth = 0.0f;
@@ -150,6 +151,21 @@ namespace jasperengine::editor{
         std::vector<PartMeshSettings> savedPartSettings;
         void recordPartMeshSettings(Scene* scene, const ModelComponent& model);
         void restorePartMeshSettings(Scene* scene, const ModelComponent& model);
+
+        // The .material links of the project's table (Project::linkMaterialFile) follow what the
+        // load put in the submeshes: a link of the Model's own mesh whose submesh no longer names
+        // the file is dropped, a submesh that names one without a link (a part the load made) is
+        // linked. Undo puts the table back.
+        struct MaterialLink {
+            Entity entity = NULL_ENTITY;
+            unsigned int submesh = 0;
+            std::string file;
+        };
+        std::vector<MaterialLink> linksBefore;
+        std::vector<MaterialLink> droppedLinks;
+        std::vector<MaterialLink> addedLinks;
+        void syncMaterialLinks(Scene* scene, const ModelComponent& model);
+        void restoreMaterialLinks();
 
         static std::vector<Entity> collectModelDeleteRoots(Scene* scene, const ModelComponent& model);
         static bool isMappedMeshNode(const ModelComponent& model, Entity entity);

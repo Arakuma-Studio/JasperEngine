@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// AC2 (docs/specs/S104-level-design.md R1, R10-R15, R20, R21, R32, R139, §6.2): the .tilerules
+// AC2 (docs/specs/S106-level-design.md R1, R10-R15, R20, R21, R32, R139, §6.2): the .tilerules
 // document loads and saves byte-identically, every pattern token reads and writes, patterns are
 // stored trimmed, omitted keys take their defaults, each R32 error comes back typed with its fix,
 // and value numbers and rule ids are never reused after deletes. TileRulesPool loads a file and

@@ -39,12 +39,14 @@ shaderKeys:
   - type: blit
     properties: 4096
   - type: particles
+    properties: 16384
   - type: particles
-    properties: 512
+    properties: 16896
   - type: particles
+    properties: 16384
     customShader: library:particles#BLEND_ALPHA
   - type: particles
-    properties: 512
+    properties: 16896
     customShader: library:particles#BLEND_ALPHA
 entities:
   - type: Entity

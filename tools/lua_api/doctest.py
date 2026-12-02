@@ -1,7 +1,7 @@
 # (c) Eduardo Doria and contributors
 # SPDX-License-Identifier: MIT
 """The Lua doc test (S23 R29a): every ```lua block of docs/mcp/guide/*.md, docs/**/lua*.md,
-docs/scripting/*.md, docs/voxels.md (T6 AC53), docs/tilemaps.md and docs/scripting.md (S104 AC30)
+docs/scripting/*.md, docs/voxels.md (T6 AC53), docs/tilemaps.md and docs/scripting.md (S106 AC30)
 
   - compiles (luac -p when it is on PATH; the MCP test compiles through check_script otherwise),
   - names only members that exist: `Class.member` of a bound class or enum, and `obj:method(...)`
@@ -42,7 +42,7 @@ def doc_files(root):
     voxels = os.path.join(root, 'docs', 'voxels.md')
     if os.path.exists(voxels):
         files.append(voxels)
-    # a feature's user page with a Lua walkthrough (S50 AC12; scripting.md: S104 AC30)
+    # a feature's user page with a Lua walkthrough (S50 AC12; scripting.md: S106 AC30)
     for name in ('tilemaps.md', 'scripting.md'):
         path = os.path.join(root, 'docs', name)
         if os.path.exists(path) and path not in files:

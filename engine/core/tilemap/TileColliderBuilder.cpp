@@ -818,7 +818,7 @@ TileColliderChunk TileColliderBuilder::build(ChunkCoord chunk) const {
         addSolid(toPath(moved, polygon.count), perCell);
     };
 
-    // source values (S104 R6): a cell by its value's collision, as a full logical cell; outside a
+    // source values (S106 R6): a cell by its value's collision, as a full logical cell; outside a
     // bounded layer's rectangle nothing is read (R4)
     auto valueAt = [&](CellCoord cell) -> uint8_t {
         if (settings.bounded && !settings.bounds.contains(cell)){

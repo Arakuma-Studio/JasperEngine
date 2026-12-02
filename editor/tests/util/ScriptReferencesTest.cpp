@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// S104 R53, R114, AC13 (Referenced By; delete and undo restore the references): the script
+// S106 R53, R114, AC13 (Referenced By; delete and undo restore the references): the script
 // properties that reference a GameObject (single references and list elements, from several
 // referrers), which GameObjects a reference of a type takes, and a delete that sets every reference
 // to the deleted GameObject to None, says how many in the Console, and gives them back with the

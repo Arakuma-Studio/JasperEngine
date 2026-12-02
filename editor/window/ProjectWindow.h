@@ -65,7 +65,7 @@ namespace jasperengine::editor {
         PALETTE,            // .palette (the Palette window; a thumbnail of its swatches)
         NOISE_GRAPH,        // .noisegraph (the Noise Graph window)
         TILESET,            // .tileset (the Tileset Editor; a thumbnail of its tiles)
-        TILE_RULES,         // .tilerules (S104 R117: an icon)
+        TILE_RULES,         // .tilerules (S106 R117: an icon)
         TITLE_ART,          // .titleart (the Inspector's summary; the Title Designer, S82): its fresh output or a render
         MESH_ASSET,         // .mesh (S98 F1; get_asset_info, the Mesh Renderer's Mesh field): an icon
         IES_PROFILE         // .ies (S99: the Inspector's polar plot and metadata)
@@ -192,7 +192,7 @@ namespace jasperengine::editor {
         std::vector<uint8_t> paletteIconPixels;
         Texture tilesetIcon;
         std::vector<uint8_t> tilesetIconPixels;
-        // .tilerules files (S104): a value grid beside the tiles it becomes
+        // .tilerules files (S106): a value grid beside the tiles it becomes
         Texture tileRulesIcon;
         std::vector<uint8_t> tileRulesIconPixels;
         // a wireframe for .mesh files (S98 F1)
@@ -256,6 +256,7 @@ namespace jasperengine::editor {
         // then relative paths). All searches the whole project: currentPath is the project root
         // until the search ends, then searchReturnPath again.
         char searchBuffer[128];
+        bool focusSearchRequested = false;    // Ctrl+F: the search field takes the keyboard next frame
         std::string searchText;
         bool searchAll = false;
         fs::path searchReturnPath;
@@ -674,7 +675,7 @@ namespace jasperengine::editor {
         // step, then renamed in place (S43 R37)
         void assetsCreatePalette(const fs::path& directory);
         void assetsCreateTileset(const fs::path& directory);
-        // Create > 2D > Tile Rules (S104 R117): "New Tile Rules.tilerules", one project undo step
+        // Create > 2D > Tile Rules (S106 R117): "New Tile Rules.tilerules", one project undo step
         void assetsCreateTileRules(const fs::path& directory);
         void assetsShowInFileManager();
         // The files selected in the folder view (absolute), for editor-script menu items
@@ -699,6 +700,8 @@ namespace jasperengine::editor {
         void requestDeleteSelection();
         // the single selected file, else the one under the pointer
         void renameSelectedOrHovered();
+        // Ctrl+F (Cmd+F): the search field takes the keyboard
+        void focusSearch() { focusSearchRequested = true; }
         // Unity's ping: the item flashes in the listing (after revealAsset), scrolled into view
         void pingAsset(const std::string& projectRelative);
     };

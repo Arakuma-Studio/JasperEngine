@@ -3,7 +3,8 @@
 
 // AC13: the twelve old systems converted to effects reproduce the old ActionSystem's
 // trajectories (fixtures/particles/legacy/<name>.csv, recorded before it was removed) within
-// 1e-3 world units and 1/255 of colour (sRGB) at a 60 Hz tick.
+// 1e-3 world units and 1/255 of colour (sRGB) at a 60 Hz tick. A deprecated setter's angle range
+// keeps its whole turns (a roll quaternion holds none).
 
 #include "particles/LegacyParticleConverter.h"
 #include "particles/LegacyParticleSystem.h"
@@ -12,7 +13,9 @@
 #include "ParticleTestUtil.h"
 #include "TestPaths.h"
 
+#include "Scene.h"
 #include "math/Matrix4.h"
+#include "object/ParticleSystem.h"
 
 #include <gtest/gtest.h>
 
@@ -221,6 +224,30 @@ TEST(ParticleMigration, EasesSampleToSixteenKeys){
     const Curve c = LegacyParticleConverter::sampleEase(step);
     EXPECT_FLOAT_EQ(c.evaluate(0.99f), 0.0f);
     EXPECT_FLOAT_EQ(c.evaluate(1.0f), 1.0f);
+}
+
+// the port's R143: setRotationInitializer(0, 360) spun the cannon sparks; read back through roll
+// quaternions it was 0 to 0, and 270 was -90
+TEST(ParticleMigration, LegacyRotationRangeKeepsItsTurns){
+    Scene scene;
+    ParticleSystem system(&scene);
+    system.setRotationInitializer(0.0f, 360.0f);
+    MinMaxCurve rotation = system.getEffectDocument().main.startRotation;
+    EXPECT_EQ(rotation.mode, CurveMode::TwoConstants);
+    EXPECT_FLOAT_EQ(rotation.constant, 0.0f);
+    EXPECT_FLOAT_EQ(rotation.constantMax, 360.0f);
+    // another deprecated setter reads the effect back and keeps the range
+    system.setSizeInitializer(0.2f, 0.4f);
+    rotation = system.getEffectDocument().main.startRotation;
+    EXPECT_FLOAT_EQ(rotation.constant, 0.0f);
+    EXPECT_FLOAT_EQ(rotation.constantMax, 360.0f);
+    system.setRotationInitializer(270.0f);
+    EXPECT_FLOAT_EQ(system.getEffectDocument().main.startRotation.constant, 270.0f);
+    // a quaternion range still converts through its roll
+    system.setRotationInitializer(Quaternion(0, 0, 30.0f), Quaternion(0, 0, 90.0f));
+    rotation = system.getEffectDocument().main.startRotation;
+    EXPECT_NEAR(rotation.constant, 30.0f, 1e-3f);
+    EXPECT_NEAR(rotation.constantMax, 90.0f, 1e-3f);
 }
 
 }  // namespace ParticleMigrationTest_cpp

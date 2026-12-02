@@ -111,7 +111,7 @@ bool editor::DuplicateEntityCmd::execute(){
     // bind framebuffers of duplicated camera-linked textures (all of them for a duplicated camera)
     CameraTextureLink::resolve(scene, createdEntities);
 
-    // S104 §9: a copy of an import root would share its source ids: it is no import, the Console says so
+    // S106 §9: a copy of an import root would share its source ids: it is no import, the Console says so
     tilemapimport::unlinkCopies(scene, createdEntities);
 
     // The remap pairs each source root with its copy: a parentless scan cannot, now that

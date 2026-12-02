@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -157,6 +158,7 @@ struct TitleArtBakeJob::OutputWork {
     int bitDepth = 8;
     bool alphaBleed = true;
     int maxSize = 4096;
+    bool pixelGrid = false;             // one pixel per Pixelate cell, rendered at scale 1
     bool write = false;
     // the content render over the canvas, and the frame render when the scale differs
     float renderScale = 1.0f;
@@ -330,6 +332,7 @@ bool TitleArtBakeJob::setUp() {
         w->bitDepth = w->content == titleart::OutputContent::Mask ? 8 : o.value("bit_depth", 8);
         w->alphaBleed = o.value("alpha_bleed", true);
         w->maxSize = o.value("max_size", 4096);
+        w->pixelGrid = o.value("pixel_grid", false);
         const bool selected = options.outputs.empty() || std::find(options.outputs.begin(), options.outputs.end(), w->id) != options.outputs.end();
         bool fresh = false;
         for (const TitleOutputState& s : status.outputs) {
@@ -338,6 +341,24 @@ bool TitleArtBakeJob::setUp() {
         w->write = selected && (options.force || !fresh);
         anyToWrite = anyToWrite || w->write;
         work.push_back(std::move(w));
+    }
+    // pixel_grid: the cells are found in the document; without them the output bakes at its scale
+    pixelGrid = TitlePixelGrid();
+    if (std::any_of(work.begin(), work.end(), [](const std::unique_ptr<OutputWork>& w) { return w->pixelGrid; })) {
+        std::string why;
+        const std::optional<TitlePixelGrid> grid = titleArtPixelGrid(*doc, &why);
+        if (grid && std::max(doc->canvasWidth(), doc->canvasHeight()) > titleart::RendererLimits{}.maxSide) {
+            why = "the canvas is larger than a render at scale 1 can be (" + std::to_string(titleart::RendererLimits{}.maxSide) + " px)";
+        }
+        if (grid && why.empty()) {
+            pixelGrid = *grid;
+        } else {
+            for (auto& w : work) {
+                if (!w->pixelGrid) continue;
+                w->pixelGrid = false;
+                outcome.warnings.push_back("pixel_grid_unavailable: output '" + w->id + "': " + why + "; baked at its scale");
+            }
+        }
     }
     if (!anyToWrite) {
         // everything asked for is fresh: nothing to render
@@ -381,7 +402,8 @@ bool TitleArtBakeJob::startRender(OutputWork& output, bool framePhase) {
         request.pxScale = static_cast<float>(output.finalScale);
         request.region = outcome.frame;
     } else {
-        output.renderScale = std::min(static_cast<float>(output.scale), renderLimit);
+        // a pixel grid reads Pixelate's cells where they are drawn whole: at scale 1
+        output.renderScale = output.pixelGrid ? 1.0f : std::min(static_cast<float>(output.scale), renderLimit);
         request.pxScale = output.renderScale;
     }
     std::string error;
@@ -448,9 +470,25 @@ bool TitleArtBakeJob::finishFrame() {
         outcome.warnings.push_back("output_empty: the title shows nothing; the outputs are the whole canvas, transparent");
         outcome.frame = {0, 0, doc->canvasWidth(), doc->canvasHeight()};
     }
+    // a pixel grid's frame is whole cells, so the outputs that share it stay registered with it
+    if (pixelGrid.cell > 0.0) outcome.frame = titleArtGridFrame(outcome.frame, pixelGrid);
+    const std::optional<TitlePixelGrid> documentGrid = titleArtPixelGrid(*doc, nullptr);
     bool anyFrameRender = false;
     for (auto& w : work) {
         if (!w->write) continue;
+        if (w->pixelGrid) {
+            const int roundTo = std::max(1, w->roundTo);
+            w->width = ((pixelGrid.columns + roundTo - 1) / roundTo) * roundTo;
+            w->height = ((pixelGrid.rows + roundTo - 1) / roundTo) * roundTo;
+            if (std::max(w->width, w->height) <= w->maxSize) {
+                w->finalScale = 1.0 / pixelGrid.cell;
+                w->needsFrameRender = false;
+                continue;
+            }
+            outcome.warnings.push_back("pixel_grid_unavailable: output '" + w->id + "' would be " + std::to_string(w->width) + " x " +
+                                       std::to_string(w->height) + " cells, over max_size " + std::to_string(w->maxSize) + "; baked at its scale");
+            w->pixelGrid = false;
+        }
         w->finalScale = w->scale;
         titleArtOutputSize(outcome.frame, w->finalScale, w->roundTo, w->width, w->height);
         if (std::max(w->width, w->height) > w->maxSize) {
@@ -463,6 +501,17 @@ bool TitleArtBakeJob::finishFrame() {
             // rounding up to round_to may pass max_size by less than round_to: the cap wins
             w->width = std::min(w->width, std::max(w->maxSize, 1));
             w->height = std::min(w->height, std::max(w->maxSize, 1));
+        }
+        // Pixelate cells rendered below scale 1 average a coarser render (other colours at their
+        // edges, which a palette snaps to other entries); cells that are not whole pixels mix at
+        // every cell edge
+        const double cellPx = documentGrid ? w->finalScale * documentGrid->cell : 0.0;
+        if (documentGrid && (w->finalScale < 1.0 - 1e-6 || std::abs(cellPx - std::round(cellPx)) > 1e-3)) {
+            char scale[32];
+            std::snprintf(scale, sizeof(scale), "%.4g", w->finalScale);
+            outcome.warnings.push_back("pixel_grid_suggested: output '" + w->id + "' bakes its Pixelate cells at scale " + scale +
+                                       ", not as scale 1 draws them; set outputs[" + std::to_string(&w - work.data()) +
+                                       "].pixel_grid true for one pixel per cell");
         }
         w->needsFrameRender = std::abs(w->finalScale - w->renderScale) > 1e-6;
         anyFrameRender = anyFrameRender || w->needsFrameRender;
@@ -512,7 +561,8 @@ bool TitleArtBakeJob::write() {
             continue;
         }
         const TitleRenderedImage& source = w->needsFrameRender ? w->framed : w->full;
-        texsynth::Image pixels = cutFrame(source, outcome.frame, w->finalScale, w->width, w->height);
+        texsynth::Image pixels = w->pixelGrid ? titleArtGridSample(source.image, source.frame, pixelGrid, w->width, w->height)
+                                              : cutFrame(source, outcome.frame, w->finalScale, w->width, w->height);
         // S83 R14, S81 R36: the highlight anchors of the whole look, from the first 8-bit output
         // that shows all of it (no GPU pass or readback of their own)
         if (w->content == titleart::OutputContent::All && pixels.bitDepth == 8 && !anchorsMeasured) {

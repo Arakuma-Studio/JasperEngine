@@ -51,8 +51,10 @@ TEST_F(AssetTypeTest, NamesRoundTripEveryValue) {
     EXPECT_EQ(static_cast<int>(AssetType::VertexColors), 40) << "the numbers are a file format: append only";
     EXPECT_EQ(static_cast<int>(AssetType::FogProfile), 41) << "the numbers are a file format: append only";
     EXPECT_EQ(assetTypeFromName("fog_profile"), AssetType::FogProfile);
-    EXPECT_EQ(static_cast<int>(AssetType::TileRules), 42) << "the numbers are a file format: append only";
-    EXPECT_EQ(static_cast<int>(AssetType::MapSource), 43) << "the numbers are a file format: append only";
+    EXPECT_EQ(static_cast<int>(AssetType::LightBake), 42) << "the numbers are a file format: append only";
+    EXPECT_EQ(assetTypeFromName("light_bake"), AssetType::LightBake);
+    EXPECT_EQ(static_cast<int>(AssetType::TileRules), 43) << "the numbers are a file format: append only";
+    EXPECT_EQ(static_cast<int>(AssetType::MapSource), 44) << "the numbers are a file format: append only";
     EXPECT_EQ(assetTypeFromName("tile_rules"), AssetType::TileRules);
     EXPECT_EQ(assetTypeFromName("map_source"), AssetType::MapSource);
     EXPECT_EQ(assetTypeFromName("nothing"), AssetType::Unknown);

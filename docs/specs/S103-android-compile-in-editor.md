@@ -249,8 +249,10 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
     - **the build type:** R8 against D8, `debuggable`.
   - **Sentinels.** The template build sets each repack-applied manifest value to a sentinel (`@@JE_LABEL@@`, …). After the
     merge, `jasperTemplate` checks that every sentinel is still where the editor writes it. A sentinel that a merge rule
-    replaced or removed (an SDK's `tools:replace="android:label"`, for example) moves that setting into this project's
-    fingerprint. Build Settings names the rule. So no SDK rule is ever silently overridden.
+    replaced or removed (an SDK manifest that sets the game activity's `android:screenOrientation`, for example) moves
+    that setting into this project's fingerprint. Build Settings names the rule. So no SDK rule is ever silently
+    overridden. (A library's `tools:replace` on the app's own `<application>` attributes, such as `android:label`, is not
+    such a case: Gradle's merger rejects it, because a library's rules only act on lower-priority manifests.)
 - **R11. The repack from a template.** Every build of a template-route project runs these steps, without Gradle:
   1. R3's native libraries go into the template's injection slots, per selected ABI.
   2. `aapt2 link` runs with the template's `.flat` files, the per-build icons, `--stable-ids stable-ids.txt`, the manifest
@@ -543,8 +545,9 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   - the module entry lists, the dex, `lib/`, `assets/`, `root/` and every `BUNDLE-METADATA/` file are byte-identical;
   - `bundletool build-apks --mode=universal` of each gives APKs that pass the APK comparison above.
 
-  A sentinel test adds an SDK manifest with `tools:replace="android:label"`. The label then moves into the fingerprint, as
-  R10 says, and parity still holds.
+  A sentinel test adds an SDK manifest that declares the game activity with `android:screenOrientation="portrait"`, with
+  the fixture's own orientation set to portrait. The orientation then moves into the fingerprint, as R10 says, and parity
+  still holds.
 
 - **AC8. Drop in, and it builds.** A fixture plugin folder, `plugins/native/TestAds/`, holds:
   - a Kotlin class;
@@ -635,3 +638,38 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   which the flat layout keeps.
 - **(e) A folder under `plugins/native/` that is neither a platform folder nor a plugin now warns** (R19). Before, it was
   ignored silently.
+- **(f) The editor downloads the SDK packages itself, and the licence dialog records the answer itself** (R1, found while
+  implementing).
+  - The pinned command-line tools (23.0, cmdline-tools;latest on 2026-11-29) deprecate `sdkmanager`: `sdkmanager --licenses`
+    prints "The --licenses option is no longer needed" and asks nothing, and `sdkmanager --install` accepts the licence on
+    its own. Running it could no longer let the user answer.
+  - So the editor shows each licence of the packages (its text from Google's repository XML, compiled in) in its own
+    dialog, or on the terminal for `toolchains install`, and on Accept writes the line `<sdk>/licenses/<id>` holds, the one
+    `sdkmanager` writes. A decline installs nothing of the SDK. The editor never answers.
+  - Each package is downloaded by the editor from the URL in Google's repository XML and checked against the SHA-256
+    compiled into it (`tools/toolchains/android.json` records Google's SHA-1, which the generator checked). It is
+    unpacked as `sdkmanager` lays it out, with the `package.xml` `sdkmanager` writes, into a temporary folder renamed
+    into place, so `sdkmanager --list_installed` and AGP see it installed.
+  - Platforms are pinned for API levels 34, 35 and 36. Another `targetSdk` is refused, naming them.
+- **(g) GameActivity and Swappy in the shared tree** (R4). With no engine library archive (`--engine-library local`, or a fallback),
+  the editor takes their static libraries from the two AARs the template pins, downloaded once from Google's Maven with
+  their sha256 compiled in (`editor/export/AndroidNativeBuild.cpp`), and writes the CMake packages their prefab folders
+  describe. R4 names only the archive, which a local build does not have.
+- **(h) One Android compile tree per NDK revision and `minSdk`, with a build folder per ABI** (R3). The generated sources
+  and the engine copy are the same for every ABI, so they are kept once; each `build-android-<abi>` folder is that ABI's
+  tree, and a change of ABI, NDK or `minSdk` starts its folder again.
+- **(i) The fast route's content sits at the assets root** (R6), where a Gradle-built game's library reads it, not under
+  `assets/game` as the prebuilt player's. The payload validator finds it in either place.
+- **(j) `native_plugins list` keeps its old per-class listing as `classes`** (R25). R25's `plugins[]` (the plugin folders and the
+  "project" plugin) takes the key that listed the bridge's classes, so those moved to `classes[]`, with the same entries.
+- **(k) The per-project values are stored as `nativePlugins: {<Name>: {<VALUE>: ...}}` and the Gradle plugins as
+  `android.gradlePlugins` in `project.yaml`** (R18, R21), the camelCase of the other stored keys; `native_plugins.<Name>.<VALUE>`
+  and `android.gradle_plugins` are their `set_project_settings` keys.
+- **(l) Gradle plugin config files are the top-level `*.json` files of an `android/` folder** (R7, R22), flat or in a plugin
+  folder, copied into the exported app module. plugin.yaml has no key that declares another file.
+- **(m) The template build's engine libraries are the build's own, not a stub from S102's archive** (R8). They only hold
+  the injection slots, which the repack fills; AGP packages them as they are (`keepDebugSymbols`), so any valid shared
+  library serves, and the archive needs no extra file.
+- **(n) A template keeps the APK's Java resources (`javares/`) and the bundle's `root/` apart** (R9): AGP puts its app
+  metadata at the APK's root and in the bundle's `BUNDLE-METADATA/`, so the two lists differ. Its compiled resources
+  are kept as the layers of AGP's link (`res/layers/<n>/`), in overlay order.

@@ -100,14 +100,17 @@ namespace {
         unsigned int handle = 0;
         std::string groupId;
         float ownVolume = 1.0f;
+        // the event's pick, and the voice's speed: that times the music's pitch (Audio.setMusicPitch)
+        float baseSpeed = 1.0f;
         float speed = 1.0f;
-        // the volume set last, linear
+        // the volume set last, linear, before the music's volume (Audio.setMusicVolume)
         float volume = 1.0f;
         float rate = 48000.0f;
         unsigned int outputRate = 48000;
-        // the voice's start delay: output frames still to wait, and in seconds as it was set
+        // the voice's start delay: output frames still to wait, and the stream position (seconds of
+        // the voice, which run at its speed during the delay too) at which track frame 0 plays
         int64_t delayLeft = 0;
-        double delaySeconds = 0.0;
+        double delayStream = 0.0;
         // the capture sample of track frame 0
         uint64_t firstSample = 0;
         bool ignoreListenerPause = false;
@@ -157,6 +160,35 @@ namespace {
     Switch pendingSwitch;
     bool previewing = false;
 
+    // Audio.setMusicVolume / setMusicPitch: a value on every track, kept across switches, that moves
+    // linearly to its target over unscaled seconds
+    struct MusicRamp{
+        float value = 1.0f;
+        float from = 1.0f;
+        float to = 1.0f;
+        double length = 0.0;
+        double elapsed = 0.0;
+
+        void set(float target, double seconds){
+            from = value;
+            to = target;
+            length = seconds;
+            elapsed = 0.0;
+            if (!(seconds > 0.0)) value = target;
+        }
+        bool moving() const { return value != to; }
+        // false when it did not move
+        bool advance(double seconds){
+            if (!moving()) return false;
+            elapsed += std::max(0.0, seconds);
+            const double t = length > 0.0 ? std::min(1.0, elapsed / length) : 1.0;
+            value = t >= 1.0 ? to : (float)(from + (to - from) * t);
+            return true;
+        }
+    };
+    MusicRamp musicVolume;
+    MusicRamp musicPitch;
+
     float dbToLinear(double db){
         return db != 0.0 ? (float)std::pow(10.0, db / 20.0) : 1.0f;
     }
@@ -198,7 +230,7 @@ namespace {
 
     // the track frames played so far: the next mix plays this one first
     uint64_t playedFrames(const Track& track){
-        const double seconds = soloud().getStreamPosition(track.handle) - track.delaySeconds * track.speed;
+        const double seconds = soloud().getStreamPosition(track.handle) - track.delayStream;
         return seconds > 0.0 ? (uint64_t)std::llround(seconds * track.rate) : 0;
     }
 
@@ -454,10 +486,22 @@ namespace {
 
     void setVolume(Track& track, float volume, double seconds){
         track.volume = volume;
+        const float heard = volume * musicVolume.value;
         // a straight line to the value over the frame: SoLoud's fader is read at each mix call of
         // the frame, so the curve's segments start and end on the engine's frames
-        if (seconds > 0.0) soloud().fadeVolume(track.handle, volume, seconds);
-        else soloud().setVolume(track.handle, volume);
+        if (seconds > 0.0) soloud().fadeVolume(track.handle, heard, seconds);
+        else soloud().setVolume(track.handle, heard);
+    }
+
+    // the music's pitch on a track: its voice's speed, and where its delay ends in stream time when
+    // the voice still waits (the rest of the delay passes at the new speed)
+    void applyPitch(Track& track){
+        const float speed = std::max(0.0001f, track.baseSpeed * musicPitch.value);
+        if (speed == track.speed || voiceGone(track)) return;
+        const double position = soloud().getStreamPosition(track.handle);
+        if (position < track.delayStream) track.delayStream = position + (track.delayStream - position) / (double)track.speed * (double)speed;
+        track.speed = speed;
+        soloud().setRelativePlaySpeed(track.handle, speed);
     }
 
     // a track whose voice ended by itself, or that the audio closed: nothing to stop
@@ -497,6 +541,12 @@ namespace {
             if (def.clips.empty()) {
                 warnOnce("empty:" + name, "Audio: " + who + ": the event has no clip");
                 return false;
+            }
+            for (const SoundEventClip& clip : def.clips) {
+                if (!SoundEventLibrary::nestedName(clip).empty()) {
+                    warnOnce("nested:" + name, "Audio: " + who + ": a music section is an audio clip, not a Sound Event (" + clip.clip.path + ")");
+                    return false;
+                }
             }
             track.isEvent = true;
             track.event = *event;
@@ -613,8 +663,9 @@ bool MusicPlayer::play(const std::string& name, const MusicOptions& options){
             return false;
         }
         track->ownVolume *= dbToLinear(pick.volumeDb);
-        track->speed = (float)std::pow(2.0, pick.pitchSemitones / 12.0);
+        track->baseSpeed = (float)std::pow(2.0, pick.pitchSemitones / 12.0);
     }
+    track->speed = std::max(0.0001f, track->baseSpeed * musicPitch.value);
     const AudioClipSource& firstSource = *track->clips[firstClip < 0 ? 0 : (size_t)firstClip];
     track->rate = firstSource.getSampleRate();
     track->outputRate = soloud().getBackendSamplerate();
@@ -648,7 +699,7 @@ bool MusicPlayer::play(const std::string& name, const MusicOptions& options){
     track->volume = fades ? 0.0f : track->ownVolume;
     AudioSystem::MusicVoiceRequest request;
     request.groupId = track->groupId;
-    request.volume = track->volume;
+    request.volume = track->volume * musicVolume.value;
     request.speed = track->speed;
     request.delayFrames = delayFrames;
     request.ignoreListenerPause = track->ignoreListenerPause;
@@ -664,7 +715,7 @@ bool MusicPlayer::play(const std::string& name, const MusicOptions& options){
         return false;
     }
     track->delayLeft = delay;
-    track->delaySeconds = (double)delayFrames / (double)track->outputRate;
+    track->delayStream = (double)delayFrames / (double)track->outputRate * (double)track->speed;
     track->firstSample = now + (uint64_t)delay;
     track->pauseApplied = wantsPause(*track);
 
@@ -790,6 +841,16 @@ void MusicPlayer::update(double unscaledFrameSeconds){
     AudioSystem::updateMusicSystem(unscaledFrameSeconds);
     const int64_t mixFrames = AudioSystem::getFrameMixFrames(unscaledFrameSeconds);
 
+    // the music's volume and pitch on their way: this frame's value reaches every track over its mix
+    // (held with the music: the Play's pause)
+    const bool held = AudioSystem::isMusicHeld();
+    const bool volumeMoved = !held && musicVolume.advance(unscaledFrameSeconds);
+    if (!held && musicPitch.advance(unscaledFrameSeconds)) {
+        for (Track* track : {outgoing.get(), currentTrack.get()}) {
+            if (track) applyPitch(*track);
+        }
+    }
+
     // what went silent in the last mix stops now: a switch's outgoing track, a stop's
     if (pendingSwitch.done) endSwitch();
     for (std::unique_ptr<Track>* slot : {&outgoing, &currentTrack}) {
@@ -874,6 +935,12 @@ void MusicPlayer::update(double unscaledFrameSeconds){
         setVolume(*track, (float)(track->stopFrom * (1.0 - t)), unscaledFrameSeconds);
     }
 
+    if (volumeMoved) {
+        for (Track* track : {outgoing.get(), currentTrack.get()}) {
+            if (track && !voiceGone(*track)) setVolume(*track, track->volume, unscaledFrameSeconds);
+        }
+    }
+
     if (outgoing) prepareNext(*outgoing);
     if (currentTrack) prepareNext(*currentTrack);
 }
@@ -881,6 +948,8 @@ void MusicPlayer::update(double unscaledFrameSeconds){
 void MusicPlayer::reset(){
     pendingSwitch = Switch();
     previewing = false;
+    musicVolume = MusicRamp();
+    musicPitch = MusicRamp();
     if (AudioSystem::isInited()) AudioSystem::stopMusicSystem("scene");
     if (currentTrack && currentTrack->stream) currentTrack->stream->collectRetired();
     if (outgoing && outgoing->stream) outgoing->stream->collectRetired();
@@ -889,6 +958,30 @@ void MusicPlayer::reset(){
     warnings().clear();
     Audio::onMusicBeat.clear();
     Audio::onMusicSection.clear();
+}
+
+void MusicPlayer::setMusicVolume(float volume, float seconds){
+    musicVolume.set(volume, seconds);
+    if (seconds > 0.0f || !AudioSystem::isInited()) return;
+    for (Track* track : {outgoing.get(), currentTrack.get()}) {
+        if (track && !voiceGone(*track)) setVolume(*track, track->volume, 0.0);
+    }
+}
+
+void MusicPlayer::setMusicPitch(float pitch, float seconds){
+    musicPitch.set(pitch, seconds);
+    if (seconds > 0.0f || !AudioSystem::isInited()) return;
+    for (Track* track : {outgoing.get(), currentTrack.get()}) {
+        if (track) applyPitch(*track);
+    }
+}
+
+float MusicPlayer::getMusicVolume(){
+    return musicVolume.value;
+}
+
+float MusicPlayer::getMusicPitch(){
+    return musicPitch.value;
 }
 
 void MusicPlayer::setPreview(bool preview){
@@ -954,6 +1047,8 @@ MusicPlayer::Status MusicPlayer::status(){
         out.bpm = where->bpm;
     }
     out.crossfading = pendingSwitch.active && outgoing != nullptr;
+    out.volume = musicVolume.value;
+    out.pitch = musicPitch.value;
     out.group = track.groupId.empty() ? std::string("Master") : AudioMixer::getGroupName(track.groupId);
     return out;
 }

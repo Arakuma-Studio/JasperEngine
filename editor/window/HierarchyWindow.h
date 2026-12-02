@@ -8,6 +8,7 @@
 #include "command/type/CreateEntityCmd.h"
 #include "imgui.h"
 #include "util/EntityPayload.h"
+#include "window/HierarchyKeys.h"
 #include <list>
 #include <string>
 #include <vector>
@@ -99,10 +100,24 @@ namespace jasperengine::editor{
 
         bool matchCase = false;
         char searchBuffer[256] = "";
+        bool focusSearchRequested = false;    // Ctrl+F: the search field takes the keyboard next frame
 
         std::vector<uint32_t> selectedScenes;
         std::vector<EntitySelectionEntry> visibleEntitySelectionOrder;
         std::unordered_map<uint32_t, std::unordered_set<Entity>> collapsedEntities;
+        // The GameObject rows in the order the panel draws them, for the arrow keys (HierarchyKeys.h):
+        // what the last frame drew, and what this frame is drawing
+        struct KeyRows {
+            std::vector<HierarchyKeyRow> rows;
+            std::vector<EntitySelectionEntry> entities;
+            std::vector<int> depths;
+        };
+        KeyRows keyRows;
+        KeyRows drawingKeyRows;
+        // a row the arrow keys open or close, applied when it is drawn next
+        EntitySelectionEntry pendingToggle;
+        bool pendingToggleOpen = false;
+        void recordKeyRow(const TreeNode& node);
 
         bool windowOpen;
         bool focusRequested;
@@ -288,6 +303,7 @@ namespace jasperengine::editor{
         // A lattice fitted around targets and bound to them (LatticeEditorOps::createLattice),
         // or a unit lattice at the Scene view's focus point without targets; one undo step
         void createPixelParticles(const CreateMenuEntry& entry, Entity parent, bool addToPrefab);
+        void createLightPreset(const CreateMenuEntry& entry, Entity parent, bool addToPrefab);
         void createLatticeAround(const std::vector<Entity>& targets);
 
         // Search-related methods
@@ -312,6 +328,10 @@ namespace jasperengine::editor{
         // Inline rename (F2) of the single selected GameObject; false if there is nothing to rename
         bool renameSelected();
         bool isFocused() const;
+        // Ctrl+F (Cmd+F): the search field takes the keyboard
+        void focusSearch() { focusSearchRequested = true; }
+        // the arrow keys, Home and End over the rows (HierarchyKeys.h); false when nothing moved
+        bool navigateByKey(HierarchyKey key);
 
         HierarchyWindow(Project* project, SceneWindow* sceneWindow);
 

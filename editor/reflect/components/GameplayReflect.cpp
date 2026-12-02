@@ -63,6 +63,7 @@ namespace {
         JE_FIELD(CharacterControllerComponent, pushBodies),
         JE_FIELD(CharacterControllerComponent, movingPlatforms),
         JE_FIELD(CharacterControllerComponent, inheritPlatformYaw),
+        JE_FIELD(CharacterControllerComponent, pushedByKinematics, .tooltip = "Shoved out of the way of kinematic bodies moving into it."),
         JE_FIELD(CharacterControllerComponent, detectCollisions),
         JE_FIELD(CharacterControllerComponent, characterCollisions),
         JE_FIELD(CharacterControllerComponent, enhancedEdgeRemoval),
@@ -75,7 +76,7 @@ namespace {
 
     constexpr const char* kCharacterControllerKnownKeys[] = {"categoryBits", "center", "characterCollisions", "detectCollisions", "enabled",
         "enhancedEdgeRemoval", "height", "inheritPlatformYaw", "maskBits", "mass", "minMoveDistance", "movingPlatforms", "pushBodies",
-        "pushStrength", "radius", "skinWidth", "slopeLimit", "stepOffset"};
+        "pushStrength", "pushedByKinematics", "radius", "skinWidth", "slopeLimit", "stepOffset"};
 
     // ---------------------------------------------------------------- Water Volume
 

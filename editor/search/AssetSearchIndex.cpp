@@ -65,8 +65,7 @@ void AssetSearchIndex::startFolderWalk() {
             if (jobs::cancelRequested()) break;
             std::error_code entryEc;
             if (!it->is_directory(entryEc)) continue;
-            const std::string name = it->path().filename().string();
-            if (AssetTypes::isSkippedDirectory(name)) {
+            if (AssetTypes::isSkippedDirectoryAt(it->path())) {
                 it.disable_recursion_pending();
                 continue;
             }

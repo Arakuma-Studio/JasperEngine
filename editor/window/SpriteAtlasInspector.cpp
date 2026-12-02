@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "SpriteAtlasInspector.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Out.h"
@@ -217,7 +218,7 @@ bool SpriteAtlasInspector::draw(const std::vector<fs::path>& selection) {
     } else if (attempt && !attempt->ok && attempt->error.kind != "cancelled") {
         atlasProblemLine(attempt->error);
     } else if (builder.mode() == sprite::AtlasMode::Disabled) {
-        ImGui::TextDisabled("Sprite Atlas mode is Disabled (Project Settings > 2D): nothing is built.");
+        textfit::wrappedDisabled("Sprite Atlas mode is Disabled (Project Settings > 2D): nothing is built.");
     }
     if (packing && packing->isReady()) {
         if (packing->status() == jobs::TaskStatus::Completed) {

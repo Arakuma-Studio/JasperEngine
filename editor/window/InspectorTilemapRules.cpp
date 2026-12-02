@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The Tilemap Layer Inspector's Tile Rules rows (docs/specs/S104-level-design.md R111, R134): Tile
+// The Tilemap Layer Inspector's Tile Rules rows (docs/specs/S106-level-design.md R111, R134): Tile
 // Rules (refused on a layer whose plane holds terrains, with the fix), Rule Layer (the asset's rule
 // layers), and the rows of the layer's kind: a Rule layer's Value Source (the Values layers under its
 // Grid), Enabled Groups (the rule layer's optional groups) and its read-only Generated Tiles; a Values

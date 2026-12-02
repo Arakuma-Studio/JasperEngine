@@ -66,6 +66,12 @@ shaderKeys:
   - type: mesh
     properties: 2199023256579
   - type: mesh
+    properties: 2199023256643
+  - type: mesh
+    properties: 2199056810049
+  - type: mesh
+    properties: 2199056811009
+  - type: mesh
     properties: 2199056811011
   - type: sky
   - type: depth
@@ -80,10 +86,19 @@ shaderKeys:
     properties: 1091
     customShader: library:depth_fade#BLEND_ADDITIVE,EDGE_FADE,FADE_BLEND_ADDITIVE,MASK,SOFT
   - type: mesh
+    properties: 2199023256643
+    customShader: library:depth_fade#BLEND_ADDITIVE,EDGE_FADE,FADE_BLEND_ADDITIVE,MASK,SOFT
+  - type: mesh
     properties: 1027
     customShader: library:depth_fade#BLEND_ALPHA,FADE_BLEND_ALPHA,MASK
   - type: mesh
+    properties: 2199023256579
+    customShader: library:depth_fade#BLEND_ALPHA,FADE_BLEND_ALPHA,MASK
+  - type: mesh
     properties: 1027
+    customShader: library:depth_fade#BLEND_ALPHA,FADE_BLEND_ALPHA,MASK,SCROLL,SOFT
+  - type: mesh
+    properties: 2199023256579
     customShader: library:depth_fade#BLEND_ALPHA,FADE_BLEND_ALPHA,MASK,SCROLL,SOFT
   - type: points
     properties: 4
@@ -107,13 +122,25 @@ shaderKeys:
     properties: 33555457
     customShader: library:projected_decal#ANGLE_FADE,BLEND_ALPHA,DECAL_BLEND_ALPHA
   - type: mesh
+    properties: 2199056811009
+    customShader: library:projected_decal#ANGLE_FADE,BLEND_ALPHA,DECAL_BLEND_ALPHA
+  - type: mesh
     properties: 33555457
+    customShader: library:projected_decal#ANGLE_FADE,BLEND_MULTIPLY,DECAL_BLEND_MULTIPLY
+  - type: mesh
+    properties: 2199056811009
     customShader: library:projected_decal#ANGLE_FADE,BLEND_MULTIPLY,DECAL_BLEND_MULTIPLY
   - type: mesh
     properties: 33555457
     customShader: library:projected_decal#BLEND_ALPHA,DECAL_BLEND_ALPHA
   - type: mesh
+    properties: 2199056811009
+    customShader: library:projected_decal#BLEND_ALPHA,DECAL_BLEND_ALPHA
+  - type: mesh
     properties: 33554497
+    customShader: library:rim#BLEND_ADDITIVE,INTERSECTION
+  - type: mesh
+    properties: 2199056810049
     customShader: library:rim#BLEND_ADDITIVE,INTERSECTION
   - type: depth
     customShader: library:unlit
@@ -127,7 +154,13 @@ shaderKeys:
     properties: 1027
     customShader: library:unlit#BLEND_ADDITIVE
   - type: mesh
+    properties: 2199023256579
+    customShader: library:unlit#BLEND_ADDITIVE
+  - type: mesh
     properties: 1027
+    customShader: library:unlit#BLEND_ADDITIVE,SOFT
+  - type: mesh
+    properties: 2199023256579
     customShader: library:unlit#BLEND_ADDITIVE,SOFT
   - type: mesh
     properties: 1027

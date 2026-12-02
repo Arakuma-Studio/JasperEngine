@@ -8,8 +8,10 @@
 // root-then-drill clicks instead of Pachislop's Alt-click (Alt is Unity's orbit).
 
 #include "TitleDesignerWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
+#include "widget/CanvasNavigation.h"
 #include "Engine.h"
 #include "Project.h"
 #include "component/Transform.h"
@@ -194,6 +196,19 @@ static void devicePlacement(const titledesigner::DocumentView& v, const titledes
     const double cy = stage.y + stage.height - (row == 0 ? h * 0.5 : row == 1 ? stage.height * 0.5 : stage.height - h * 0.5);
     offsetX = cx;
     offsetY = cy;
+}
+
+bool TitleDesignerWindow::canvasRendersAgain() const {
+    if (!canvas || !doc.isOpen()) return false;
+    const titledesigner::DocumentView* v = viewOrNull();
+    const titledesigner::PreviewModeDef* mode = activePreviewMode();
+    if ((v && v->previewAs == "baked") || (mode && mode->draw)) return false;
+    if (titledesigner::canvasPoseSource().active && titledesigner::canvasPoseSource().active(doc)) return false;
+    // the view moved less than the settle ago: the visible window renders again once it settles
+    if (now() - lastViewChange < SETTLE_SECONDS) return true;
+    // a draft shown under Auto quality is replaced by the full render once nothing is interacting
+    const bool gesture = doc.gestureActive() || drag != Drag::None || panning;
+    return canvas->info().hasImage && canvas->info().draft && settings.quality == titledesigner::Quality::Auto && !gesture;
 }
 
 void TitleDesignerWindow::requestCanvasRender() {
@@ -430,8 +445,22 @@ void TitleDesignerWindow::handleCanvasInput() {
     const titledesigner::GizmoModifiers mods{io.KeyShift, io.KeyCtrl || io.KeySuper, io.KeyAlt};
     titledesigner::DocumentView& v = view();
 
-    // zoom about the cursor (wheel), pan with the middle or right button, or the Hand tool
-    if (hovered && io.MouseWheel != 0.0f) zoomAbout(io.MouseWheel > 0 ? 1.15f : 1.0f / 1.15f, mouse);
+    // zoom about the cursor (a wheel notch, a pinch), pan with the middle or right button, the Hand tool
+    // or a two-finger drag; a two-finger double tap fits the canvas
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##TitleCanvasNavigation"), hovered);
+    if (nav.wheelY != 0.0f) zoomAbout(nav.wheelY > 0 ? 1.15f : 1.0f / 1.15f, mouse);
+    if (nav.zoom != 0.0f) zoomAbout(std::pow(1.15f, nav.zoom), mouse);
+    if (nav.panX != 0.0f || nav.panY != 0.0f) {
+        v.fit = false;
+        v.zoom = xform.zoom;
+        v.panX -= nav.panX / xform.zoom;
+        v.panY += nav.panY / xform.zoom;
+        lastViewChange = now();
+    }
+    if (nav.frame) {
+        v.fit = true;
+        lastViewChange = now();
+    }
     const bool panButton = ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Right, 2.0f) ||
                            (currentTool == titledesigner::Tool::Hand && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) && drag == Drag::Pan);
     if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) panning = true;
@@ -979,7 +1008,7 @@ void TitleDesignerWindow::drawCanvas(float width, float height) {
     if (!doc.isOpen()) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(ImVec2(p.x + 20.0f, p.y + height * 0.4f));
-        ImGui::TextDisabled("Open a Title Art: double-click a .titleart in the Project window, or Assets > Create > Title Art");
+        textfit::wrappedDisabled("Open a Title Art: double-click a .titleart in the Project window, or Assets > Create > Title Art");
         ImGui::EndChild();
         return;
     }

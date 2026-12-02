@@ -3,7 +3,7 @@
 -- TilemapLayer:getGeneratedTiles, which the generator does not read. docs/tilemaps.md, "Values" and
 -- "Tile Rules".
 
----One value of a Values layer's table (docs/specs/S104-level-design.md R1, R5)
+---One value of a Values layer's table (docs/specs/S106-level-design.md R1, R5)
 ---@class TilemapValueInfo
 ---@field value integer # 1 to 254, never renumbered
 ---@field name string

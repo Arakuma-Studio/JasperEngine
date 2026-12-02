@@ -64,7 +64,7 @@ namespace jasperengine::editor::prefabinternal {
         }
         if (type == ComponentType::ScriptComponent && changed.size() > 1) {
             // the same scripts in the same order: what changed is their properties, each its own
-            // override (S104 R47), not the whole list
+            // override (S106 R47), not the whole list
             const ScriptComponent* aScripts = a->findComponent<ScriptComponent>(aEntity);
             const ScriptComponent* bScripts = b->findComponent<ScriptComponent>(bEntity);
             bool sameScripts = aScripts && bScripts && aScripts->scripts.size() == bScripts->scripts.size();
@@ -97,7 +97,7 @@ bool editor::Project::recordPrefabEdit(uint32_t sceneId, Entity entity, Componen
     if (entity == NULL_ENTITY || type == ComponentType::PrefabComponent || isEditingPrefabAsset(sceneId, entity)) {
         return false;
     }
-    // A script property is recorded naming its script by class (S104 R47), unless the
+    // A script property is recorded naming its script by class (S106 R47), unless the
     // instance overrides it already under the name an older override gave it
     std::vector<std::string> names = properties;
     if (type == ComponentType::ScriptComponent) {

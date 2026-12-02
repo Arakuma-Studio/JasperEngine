@@ -3,7 +3,7 @@
 
 #pragma once
 
-// Levels in the Scene view (docs/specs/S104-level-design.md R92, R108, R116): with a Level or a
+// Levels in the Scene view (docs/specs/S106-level-design.md R92, R108, R116): with a Level or a
 // Level World selected and no Scene tool up, each Level of its parent shows a frame in its colour
 // with its name. A drag inside a frame moves the Level by the layout's rule (Free snaps to the
 // Level's smallest Grid cell and to the other Levels' edges unless Ctrl is held; Grid snaps whole

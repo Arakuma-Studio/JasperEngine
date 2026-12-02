@@ -98,7 +98,7 @@ code 1 here), and `compile_scripts` returns the same diagnostics as `errors`/`wa
 
 ## Level checks: `check_level`
 
-`check_level` (MCP, group `tilemaps`; docs/specs/S104-level-design.md R123, R128) checks the open
+`check_level` (MCP, group `tilemaps`; docs/specs/S106-level-design.md R123, R128) checks the open
 scene's levels, not files, so it is no option of `check`: it needs the scene loaded in an editor.
 Run it from a shell through `call`, which attaches to the editor that has the project open or starts
 a one-shot headless one on it:

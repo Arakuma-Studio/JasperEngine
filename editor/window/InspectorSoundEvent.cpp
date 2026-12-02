@@ -384,12 +384,14 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         std::swap(changed.clips[up], changed.clips[up - 1]);
         save(changed, "Reorder Sound Event Clips");
     }
-    ImGui::Button("Drop audio clips here", ImVec2(-1, 0));
+    ImGui::Button("Drop audio clips or Sound Events here", ImVec2(-1, 0));
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")) {
             SoundEventDef changed = def;
             for (const std::string& path : Util::getStringsFromPayload(payload)) {
-                if (!Util::isAudioFile(path) || !project->isInsideAssetsPath(path) || changed.clips.size() >= 64) continue;
+                // another Sound Event nests its container (never this one: it would loop back)
+                const bool usable = Util::isAudioFile(path) || (Util::isSoundEventFile(path) && fs::path(path).lexically_normal() != asset.lexically_normal());
+                if (!usable || !project->isInsideAssetsPath(path) || changed.clips.size() >= 64) continue;
                 SoundEventClip clip;
                 clip.clip = SoundEventDocument::clipRef(project, path, nullptr);
                 changed.clips.push_back(std::move(clip));

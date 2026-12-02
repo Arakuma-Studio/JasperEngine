@@ -8,7 +8,10 @@ The engine ships ready-made shaders, referenced as `library:<name>`. Pick one in
 material's **Shader** row (mesh shaders, per submesh) or in the component's custom shader
 (UI, Points, Sky); from Lua set `material.shader = "library:toon"` (and
 `material:setShaderParam`, `setShaderTexture`, `setShaderFeature`), from MCP `list_shaders`
-describes them. Unset parameters and textures take the defaults listed here.
+describes them. Unset parameters and textures take the defaults listed here, but a mesh
+shader's main texture (`@texture ... main`, else its first; a white default) left unset draws
+the material's Base Colour texture: a textured model switched to a library shader keeps its
+texture.
 
 `ui` shaders are for the component UI (Image, Text, Polygon). HTML/CSS UI documents (UI
 Document component) draw with their own shaders; their GPU effects are a library of their own,
@@ -27,8 +30,9 @@ material's **Lighting** row picks one of them:
 | Mixed (`mixed`) | Each light follows its own **Shading** (Light inspector, Lua `light.shading`): Per pixel, Per vertex, or Both (per pixel here). | A main light per pixel with shadows and fill lights per vertex. |
 | None (`none`) | Unlit. | Effects, stylised art, UI-like 3D. |
 
-A lit mode in a scene without lights (or with the mesh's Receive Lights off) draws the
-shader's unlit colour. Shadows come only from per-pixel lights that cast them.
+A lit mode in a scene without lights (Light State On with no Light component included, or
+with the mesh's Receive Lights off) draws the shader's unlit colour. Shadows come only from
+per-pixel lights that cast them.
 
 **Lights per object.** A scene may have any number of lights. For each mesh (an instanced
 batch counts as one, by its bounds) the engine picks the lights that reach it: every
@@ -424,13 +428,13 @@ Material capture: the colour comes from a matcap image looked up by the view-spa
 <a id="librarytoon"></a>
 ### Toon (`library:toon`)
 
-Cel shading: the light falls in hard bands (or follows a ramp texture), the unlit side takes a shadow colour, with optional hard specular highlight and rim light. Receives shadows.
+Cel shading: the light falls in hard bands (or follows a ramp texture), the unlit side takes a shadow colour, with optional hard specular highlight, rim light, normal map and alpha clip (whose shadows are cut out too). Receives shadows. Alpha blended with the material's Blend Mode.
 
 - **Type**: mesh (a material's shader); category Stylized.
 - **Lighting**: per pixel (default), mixed, per vertex.
 - **Inputs**: `uv1`, `color`; `position`, `normals` with `RIM`.
 - **Default state**: blend opaque.
-- **Depth program**: no (the built-in one).
+- **Depth program**: yes (shadows and depth follow its vertices and clipping).
 
 | Property | Kind | Default | Description |
 |---|---|---|---|
@@ -446,6 +450,8 @@ Cel shading: the light falls in hard bands (or follows a ramp texture), the unli
 | `rimPower` | range 0.5 to 16 | 4 | Rim power (with `RIM`) |
 | `rimSmoothness` | range 0 to 1 | 0.1 | Rim edge width (with `RIM`) |
 | `rimLitOnly` | toggle | on | Rim on the lit side only (with `RIM`) |
+| `normalStrength` | range 0 to 2 | 1 | Normal strength (with `NORMAL_MAP`) |
+| `alphaCutoff` | range 0 to 1 | 0.5 | Alpha cutoff (with `ALPHA_CLIP`) |
 | `stochasticCellSize` | range 0.25 to 4 | 1 | Cell Size (with `STOCHASTIC`) |
 | `stochasticBlendSharpness` | range 0 to 1 | 0.4 | Blend Sharpness (with `STOCHASTIC`) |
 | `stochasticContrast` | range 0 to 1 | 0.45 | Contrast (with `STOCHASTIC`) |
@@ -455,12 +461,15 @@ Cel shading: the light falls in hard bands (or follows a ramp texture), the unli
 |---|---|---|
 | `u_baseTexture` | white | Base map |
 | `u_rampTexture` | white | Ramp (left unlit, right lit) (with `RAMP`) |
+| `u_normalTexture` | flat normal | Normal map (with `NORMAL_MAP`) |
 
 | Feature | Default | Description |
 |---|---|---|
 | `RAMP` | off | Ramp texture |
 | `SPECULAR` | off | Specular highlight |
 | `RIM` | off | Rim light |
+| `NORMAL_MAP` | off | Normal map |
+| `ALPHA_CLIP` | off | Alpha clip |
 | `STOCHASTIC` | off | Stochastic Tiling |
 
 <a id="librarytriplanar"></a>

@@ -30,6 +30,8 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/DecalProjectorComponent.h"
+#include "object/DecalProjector.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/ObjectLayerComponent.h"
@@ -738,6 +740,17 @@ bool editor::CreateEntityCmd::execute(){
     }else if (type == EntityCreationType::VOLUMETRIC_CLOUDS){
 
         scene->addComponent<VolumetricCloudsComponent>(entity, {});
+
+    }else if (type == EntityCreationType::DECAL_PROJECTOR){
+
+        // the Mesh draws the decal: the built-in Lit, alpha blended (the texture's alpha cuts its
+        // shape); MeshSystem fills it from the surfaces in the box
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<MeshComponent>(entity, {});
+        MeshComponent& decalMesh = scene->getComponent<MeshComponent>(entity);
+        decalMesh.submeshes[0].material = DecalProjector::defaultMaterial();
+        decalMesh.castShadows = false;
+        scene->addComponent<DecalProjectorComponent>(entity, {});
 
     }else if (type == EntityCreationType::REFLECTION_PROBE){
 

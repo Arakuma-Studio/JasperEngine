@@ -119,21 +119,36 @@ TEST(SoundSlicer, PlanWritesPickedSlicesWithTheirProvenance) {
     ASSERT_TRUE(SoundSlicer::detect(signal, SoundSlicer::Options(), SoundTypes::TRANSIENT, slices, error)) << error;
 
     std::vector<SoundSlicer::File> files;
-    ASSERT_TRUE(SoundSlicer::plan(source, "assets/steps.wav", "abc", signal, slices, {1, 3}, directory / "ev.soundevent", files, error)) << error;
+    ASSERT_TRUE(SoundSlicer::plan(source, "assets/steps.wav", "abc", signal, slices, {1, 3}, "footstep", directory / "ev.soundevent", files, error)) << error;
     ASSERT_EQ(files.size(), 2u);
     EXPECT_EQ(files[0].wav.filename().string(), "ev_01.wav");
     EXPECT_EQ(files[1].wav.filename().string(), "ev_02.wav");
     EXPECT_NE(files[1].metaText.find("sliced_from"), std::string::npos);
     EXPECT_NE(files[1].metaText.find(std::to_string(slices[2].startFrame)), std::string::npos);
     EXPECT_EQ(files[0].wavBytes.size(), 44u + (size_t)(slices[0].endFrame - slices[0].startFrame) * 2);
+    EXPECT_NE(files[0].metaText.find(" type: footstep"), std::string::npos) << files[0].metaText;
 
-    EXPECT_FALSE(SoundSlicer::plan(source, "assets/steps.wav", "abc", signal, slices, {9}, directory / "ev.soundevent", files, error));
+    std::vector<SoundSlicer::File> untyped;
+    ASSERT_TRUE(SoundSlicer::plan(source, "assets/steps.wav", "abc", signal, slices, {1}, "", directory / "un.soundevent", untyped, error)) << error;
+    ASSERT_EQ(untyped.size(), 1u);
+    EXPECT_EQ(untyped[0].metaText.find(" type:"), std::string::npos) << "\"\" writes no type: " << untyped[0].metaText;
+
+    EXPECT_FALSE(SoundSlicer::plan(source, "assets/steps.wav", "abc", signal, slices, {9}, "footstep", directory / "ev.soundevent", files, error));
     EXPECT_NE(error.find("pick 9"), std::string::npos);
     { std::ofstream(directory / "ev_02.wav") << "x"; }
-    EXPECT_FALSE(SoundSlicer::plan(source, "assets/steps.wav", "abc", signal, slices, {}, directory / "ev.soundevent", files, error));
+    EXPECT_FALSE(SoundSlicer::plan(source, "assets/steps.wav", "abc", signal, slices, {}, "footstep", directory / "ev.soundevent", files, error));
     EXPECT_NE(error.find("ev_02.wav exists"), std::string::npos);
     EXPECT_TRUE(files.empty()) << "nothing is made before a refusal";
     fs::remove_all(directory);
+}
+
+// #597: a take cut out of a looped kind is no loop, so its slices do not inherit that type's loudness target
+TEST(SoundSlicer, DefaultTypeDropsALoopedKindAndKeepsTheOthers) {
+    EXPECT_EQ(SoundSlicer::defaultType("ambience"), "");
+    EXPECT_EQ(SoundSlicer::defaultType("music"), "");
+    EXPECT_EQ(SoundSlicer::defaultType("footstep"), "footstep");
+    EXPECT_EQ(SoundSlicer::defaultType("voice"), "voice");
+    EXPECT_EQ(SoundSlicer::defaultType(""), "");
 }
 
 }  // namespace SoundSlicerTest_cpp

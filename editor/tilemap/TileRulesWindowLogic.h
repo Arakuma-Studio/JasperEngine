@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// What the Tile Rules window (docs/specs/S104-level-design.md R105, R107, R109, O5) does to a
+// What the Tile Rules window (docs/specs/S106-level-design.md R105, R107, R109, O5) does to a
 // TileRulesData, apart from drawing it: the pattern grid's editing (a ring of ignore cells around
 // the pattern so it can grow to 9 x 9, stored trimmed), the click cycle of a pattern cell, the
 // thumbnail of a rule, reordering, the clipboard of rules and groups, stamps cut from a tile

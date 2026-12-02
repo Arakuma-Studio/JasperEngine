@@ -277,7 +277,7 @@ TEST(TilemapComposite, ImagePastThePixelLimitIsTyped) {
     EXPECT_TRUE(compositeLayer(params, fixture.pixels, out, error)) << error.message;
 }
 
-// S104 R121, R36, R37, R26: a layer's generated or baked entries are drawn as the chunk builder
+// S106 R121, R36, R37, R26: a layer's generated or baked entries are drawn as the chunk builder
 // draws them: after the cell's tile, a higher order first (the first rule on top), each moved by its
 // pixel offset with its alpha; a Rule layer's painted cell hides the entries anchored there
 TEST(TilemapComposite, EntriesDrawInReverseRuleOrderWithOffsetsAndAlpha) {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "NoiseGraphWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Project.h"
@@ -238,7 +239,7 @@ void NoiseGraphWindow::show() {
     drawToolbar();
     if (!document.isOpen()) {
         ImGui::Spacing();
-        ImGui::TextDisabled("Pick a Noise Graph above, double-click a .noisegraph in the Project window, or use Create > Noise Graph.");
+        textfit::wrappedDisabled("Pick a Noise Graph above, double-click a .noisegraph in the Project window, or use Create > Noise Graph.");
         ImGui::End();
         return;
     }

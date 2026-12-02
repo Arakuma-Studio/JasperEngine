@@ -23,6 +23,7 @@
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
 #include "mcp/McpValues.h"
+#include "util/ProjectFileWrites.h"
 #include "util/SafeWrite.h"
 
 #include "App.h"
@@ -151,7 +152,7 @@ std::string assetType(const fs::path& path) {
     // .mesh assets (S98 F1)
     if (Util::isMeshAssetFile(p)) return "mesh";
     if (Util::isDataAssetFile(p)) return "data_asset";
-    // Tile Rules (S104 R10; edit_tile_rules writes them)
+    // Tile Rules (S106 R10; edit_tile_rules writes them)
     if (Util::isTileRulesFile(p)) return "tile_rules";
     return "other";
 }
@@ -208,8 +209,7 @@ bool writeFilesUndoable(McpContext& ctx, std::vector<WriteFilesCmd::Item> items,
     cmd->reportFailureTo(failure);
     // addCommand runs execute() and deletes the command when it fails (execute then changed nothing)
     if (!ctx.project()->getProjectCommandHistory()->addCommand(cmd)) {
-        error = "Writing the file(s) failed: " +
-                (failure->empty() ? std::string("permissions, a read-only disk, or a parent path that is a file") : *failure) + ".";
+        error = ProjectFileWrites::writeFailureText(*failure);
         return false;
     }
     return true;
@@ -564,7 +564,7 @@ std::string entryHeader(Project* project, const ScriptEntry& entry) {
     return projectRelative(project, header);
 }
 
-// S104 R43 to R45: what the script declares that an agent needs to set a value (an enum's names, the
+// S106 R43 to R45: what the script declares that an agent needs to set a value (an enum's names, the
 // range, required, the gizmo hint) and the value's errors, typed as check_level reports them
 void scriptFieldJson(Project* project, const ScriptEntry& entry, const ScriptProperty& prop, Json& out) {
     const ScriptProperty declared = ScriptFieldInfo::withAttributes(project, entry, prop);
@@ -807,6 +807,11 @@ void createScriptTool(const CallPtr& call) {
     if (!writeFilesUndoable(call->ctx(), std::move(items), error)) {
         call->fail(error);
         return;
+    }
+    // the asset database knows the new files now, not at its next Background walk: a save before
+    // that walk wrote the reference without the GUID every later save writes
+    for (const fs::path& file : {header, source}) {
+        if (!file.empty()) project->resolveAsset(projectRelative(project, file), std::string(), AssetType::Unknown);
     }
 
     Json data = {
@@ -1094,7 +1099,7 @@ void setScriptPropertiesTool(const CallPtr& call) {
             call->fail("Script " + entry.className + " has no property \"" + it.key() + "\". Properties: " + available() + ".");
             return;
         }
-        // S104 R80: a field of a linked map is the map's
+        // S106 R80: a field of a linked map is the map's
         if (tilemapimport::fileOwned(project, target.scene, target.entity, ComponentType::ScriptComponent, key)) {
             delete multi;
             const std::string message = tilemapimport::lockedLinkedMessage(it.key());
@@ -1102,7 +1107,7 @@ void setScriptPropertiesTool(const CallPtr& call) {
                                                                   {"fix", "edit the source map, or set the import root's mapimport.linked to false"}}})}});
             return;
         }
-        // an enum takes only its names (S104 R44): a typed error naming them
+        // an enum takes only its names (S106 R44): a typed error naming them
         Json declaredValue;
         std::string fix;
         if (!McpValues::scriptFieldValue(project, target.scene->scene, target.entity, key, it.value(), declaredValue, error, &fix)) {
@@ -1128,7 +1133,7 @@ void setScriptPropertiesTool(const CallPtr& call) {
     ScriptComponent& updated = target.scene->scene->getComponent<ScriptComponent>(target.entity);
     Json result{{"entity", McpRefs::entityJson(target.scene, target.entity)},
                 {"script", scriptEntryJson(project, target.scene, target.entity, index, updated.scripts[index], true)}};
-    // a value left in an error state (a required reference unset, a name the enum lost): its fix (S104 R45)
+    // a value left in an error state (a required reference unset, a name the enum lost): its fix (S106 R45)
     const std::string next = scriptFieldNext(project, updated.scripts[index]);
     if (!next.empty()) result["next"] = next;
     call->ok("Set " + std::to_string(count) + " propert" + (count == 1 ? "y" : "ies") + " of " + entry.className + " on " +
@@ -1297,7 +1302,11 @@ void checkScriptTool(const CallPtr& call) {
         Json props = Json::array();
         for (const ScriptProperty& prop : check.properties) props.push_back({{"name", prop.name}, {"type", scriptPropertyTypeName(prop)}});
         data["properties"] = props;
-        const Json warnings = luaLifecycleWarnings(code, check.properties);
+        Json warnings = luaLifecycleWarnings(code, check.properties);
+        for (const ProjectChecks::Finding& warning : check.warnings) {
+            const std::string fix = warning.suggestion.empty() ? std::string() : " (use " + warning.suggestion + ")";
+            warnings.push_back({{"line", warning.line}, {"message", warning.message + fix}});
+        }
         std::string warningText;
         if (!warnings.empty()) {
             data["warnings"] = warnings;

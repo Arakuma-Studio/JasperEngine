@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The generated and baked tile store (docs/specs/S104-level-design.md R35, R40, R90, R135, §6.4):
+// The generated and baked tile store (docs/specs/S106-level-design.md R35, R40, R90, R135, §6.4):
 // entries sorted by (cell, order) per chunk, the edits R40 needs returning what they replaced,
 // revisions that move only when a chunk changes, the per-chunk encoding (a pinned byte layout, the
 // base64 and raw round trips of AC28, malformed data refused) and copy on write. The sizes of R90

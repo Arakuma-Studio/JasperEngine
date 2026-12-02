@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// A Level World (docs/specs/S104-level-design.md R56, R60-R63, §6.4): Lua `LevelWorld(scene,
+// A Level World (docs/specs/S106-level-design.md R56, R60-R63, §6.4): Lua `LevelWorld(scene,
 // entity)` and C++ scripts. LevelWorld(scene) makes a GameObject with a Level World;
 // LevelWorld(scene, entity) wraps one. Its focuses, events and streaming act in Play
 // (LevelWorldSystem). Main thread only (ECS).

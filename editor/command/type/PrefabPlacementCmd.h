@@ -14,7 +14,7 @@ namespace jasperengine::editor {
 
     class Project;
 
-    // A prefab asset's placement block set, changed or removed (S104 R49, R112), one step of the
+    // A prefab asset's placement block set, changed or removed (S106 R49, R112), one step of the
     // project history: the asset's in-memory block, then its file written as a Prefab Mode save
     // writes it (Project::savePrefabToDisk). Undo puts the block it had back and writes again.
     class PrefabPlacementCmd : public Command {

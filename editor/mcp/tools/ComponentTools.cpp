@@ -6,6 +6,7 @@
 #include "pixelart/PixelPerfectEditor.h"
 #include "McpTools.h"
 #include "MeshColorTools.h"
+#include "component/RectTransformComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
@@ -46,19 +47,23 @@
 #include "pixelart/PaletteMaterial.h"
 #include "pixelart/PaletteSwapChecks.h"
 #include "registry/TagManager.h"
+#include "subsystem/UISystem.h"
 #include "subsystem/MeshSystem.h"
 #include "tilemap/import/LevelImportApply.h"
 #include "util/EntityClipboard.h"
 #include "util/FileUtils.h"
+#include "util/Util.h"
 #include "util/Prefab.h"
 #include "util/ScriptOverrideNames.h"
 #include "window/InspectorWindow.h"
 #include "window/dialog/ComponentAddDialog.h"
 
+#include <optional>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <set>
 
@@ -82,7 +87,7 @@ Json playerWrapNames() {
 
 using namespace schema;
 
-// S104 R80: a property a linked map owns is refused (locked_linked) until the import is unlinked
+// S106 R80: a property a linked map owns is refused (locked_linked) until the import is unlinked
 bool refuseMapOwned(const CallPtr& call, Project* project, SceneProject* scene, const std::vector<Entity>& entities, ComponentType component,
                     const std::string& property) {
     for (Entity entity : entities) {
@@ -183,6 +188,9 @@ void getEntityTool(const CallPtr& call) {
         return;
     }
     Scene* registry = scene->scene;
+    // #610: the values the scene holds (its layout at the project canvas), not the Game view's
+    std::optional<UISystem::StoredLayout> storedLayout;
+    if (scene->playState == ScenePlayState::STOPPED) storedLayout.emplace(registry->findSystem<UISystem>().get());
     if (scene->playState == ScenePlayState::STOPPED) McpValues::refreshTransforms(scene);
     const std::string detail = args.value("detail", std::string("values"));
     if (detail != "summary" && detail != "values" && detail != "full" && detail != "yaml") {
@@ -211,6 +219,9 @@ void getEntityTool(const CallPtr& call) {
     data["tag"] = registry->getEntityTag(entity);
     data["layer"] = registry->getEntityLayer(entity);
     data["layer_name"] = layerName(registry->getEntityLayer(entity));
+    // the canvas a UI element's sizes and positions are laid out in: the project canvas outside
+    // Play (what the scene saves), whatever size the Game view shows it at
+    if (registry->findComponent<RectTransformComponent>(entity)) data["layout_canvas"] = McpValues::layoutCanvas(registry);
     Transform* transform = registry->findComponent<Transform>(entity);
     data["parent"] = McpValues::entityToJson(scene, transform ? transform->parent : NULL_ENTITY);
     {
@@ -236,6 +247,8 @@ void getEntityTool(const CallPtr& call) {
             {"scale", McpValues::toJson(transform->worldScale)}
         };
     }
+    // the size of what it draws (an imported model's, to choose its scale): its meshes and its children's
+    if (Json bounds = McpValues::meshBoundsJson(registry, entity); !bounds.is_null()) data["bounds"] = std::move(bounds);
 
     // prefab instance membership and overrides
     Prefab::ObjectOverrides overrides;
@@ -572,6 +585,23 @@ std::string profileSetFogFieldError(Project* project, SceneProject* scene, const
     return {};
 }
 
+// The .material file each submesh of `entities` is linked to: the scene's link table, or the name a
+// prefab instance's material takes from its prefab (McpValues::buildPropertyCommand reads both)
+std::map<std::pair<Entity, unsigned int>, std::string> linkedSubmeshes(Project* project, SceneProject* scene,
+                                                                       const std::vector<Entity>& entities) {
+    std::map<std::pair<Entity, unsigned int>, std::string> links;
+    for (Entity entity : entities) {
+        const MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(entity);
+        if (!mesh) continue;
+        for (unsigned int i = 0; i < mesh->numSubmeshes; i++) {
+            std::string file = project->getMaterialFilePath(scene->id, entity, i);
+            if (file.empty() && Util::isMaterialFile(mesh->submeshes[i].material.name.path)) file = mesh->submeshes[i].material.name.path;
+            if (!file.empty()) links[{entity, i}] = file;
+        }
+    }
+    return links;
+}
+
 void setPropertiesTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -616,6 +646,13 @@ void setPropertiesTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    // #610: values are read and written in the layout the scene holds (the project canvas), as get_entity reads them
+    std::optional<UISystem::StoredLayout> storedLayout;
+    if (scene->playState == ScenePlayState::STOPPED && scene->scene) storedLayout.emplace(scene->scene->findSystem<UISystem>().get());
+    const bool meshChanges = std::any_of(changes.begin(), changes.end(),
+                                         [](const McpValues::Change& c) { return c.component == ComponentType::MeshComponent; });
+    const auto linkedBefore = meshChanges ? linkedSubmeshes(project, scene, entities)
+                                          : std::map<std::pair<Entity, unsigned int>, std::string>();
     auto* multi = new MultiPropertyCmd();
     if (!McpValues::appendChangeCommands(project, scene, entities, changes, *multi, error)) {
         delete multi;
@@ -623,11 +660,29 @@ void setPropertiesTool(const CallPtr& call) {
         return;
     }
     const uint32_t sceneId = scene->id;
+    // S105 R77: a bake input of a baked light, or a contributor, changed by this edit
+    const lightingtools::BakeBaseline bake = lightingtools::bakeBaseline(project, sceneId);
     if (!runSceneCommand(sceneId, multi, error)) {
         call->fail(error);
         return;
     }
     SceneProject* current = project->getScene(sceneId);
+    // a value written into a linked material makes it the GameObject's own copy (#568): said, with
+    // the way that keeps the link
+    std::string unlinked;
+    if (!linkedBefore.empty()) {
+        // (a material set to null is an unlink asked for)
+        std::set<std::string> unlinkAsked;
+        for (const McpValues::Change& change : changes) {
+            if (change.component == ComponentType::MeshComponent && change.value.is_null()) unlinkAsked.insert(change.property);
+        }
+        const auto linkedAfter = linkedSubmeshes(project, current, entities);
+        for (const auto& [key, file] : linkedBefore) {
+            if (linkedAfter.count(key) || unlinkAsked.count("submeshes[" + std::to_string(key.second) + "].material")) continue;
+            unlinked += (unlinked.empty() ? "" : ", ") + std::string("submeshes[") + std::to_string(key.second) + "] of \"" +
+                        McpRefs::entityPath(current, key.first) + "\" (" + file + ")";
+        }
+    }
     Json data = {{"scene_id", sceneId}, {"entities", Json::array()}};
     for (Entity entity : entities) data["entities"].push_back(McpRefs::entityJson(current, entity));
     data["values"] = readBack(project, current, entities[0], changes);
@@ -654,6 +709,15 @@ void setPropertiesTool(const CallPtr& call) {
     if (screenMsaa)
         data["next"] = "msaaSamples applies to Texture-mode documents only; a screen document's MSAA is the scene's: "
                        "set_scene_settings {html_ui_msaa_samples}.";
+    if (!unlinked.empty()) {
+        const std::string next = "Unlinked " + unlinked + ": a value written into a linked material makes it the "
+                                 "GameObject's own copy (undo relinks). To change a colour or a shader parameter on this "
+                                 "object only and keep the link: set_shader_uniform {name, value, submesh, override: true}.";
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+    }
+    const std::string bakeNext = lightingtools::bakeNext(project, sceneId, bake);
+    if (!bakeNext.empty())
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + bakeNext : bakeNext;
     std::string warningText;
     if (!warnings.empty()) {
         data["warnings"] = warnings;
@@ -756,6 +820,9 @@ void setTransformTool(const CallPtr& call) {
         call->fail("space must be local or world.");
         return;
     }
+    // #610: a UI element is moved in the layout the scene holds (the project canvas), as get_entity reads it
+    std::optional<UISystem::StoredLayout> storedLayout;
+    if (scene->playState == ScenePlayState::STOPPED && scene->scene) storedLayout.emplace(scene->scene->findSystem<UISystem>().get());
     const bool relative = args.value("relative", false);
     if (!args.contains("position") && !args.contains("rotation") && !args.contains("scale")) {
         call->fail("Pass position, rotation and/or scale.");

@@ -153,7 +153,7 @@ namespace {
     }
 
     // a GameObject reference: its name, a drop target from the Hierarchy, None
-    // pick: the referrers' property for Pick in Scene (S104 R114), element its list row (-1: none)
+    // pick: the referrers' property for Pick in Scene (S106 R114), element its list row (-1: none)
     bool editEntity(Project* project, SceneProject* scene, ScriptPropertyValue& value, const ScriptValuePick* pick, int element) {
         EntityReference ref = std::get_if<EntityReference>(&value) ? std::get<EntityReference>(value) : EntityReference{};
         std::string name = "None (GameObject)";
@@ -218,7 +218,7 @@ namespace {
         return phase == ui::EditPhase::Changing || phase == ui::EditPhase::Applied || phase == ui::EditPhase::Cancelled;
     }
 
-    // ---- S104 R115: the editors of declared attributes (a range, a multiline box, an enum's names) ----
+    // ---- S106 R115: the editors of declared attributes (a range, a multiline box, an enum's names) ----
 
     const ImVec4 kScriptFieldErrorColor(0.95f, 0.35f, 0.35f, 1.0f);
 
@@ -298,7 +298,7 @@ namespace {
         return changed;
     }
 
-    // ---- end of S104 R115 ----
+    // ---- end of S106 R115 ----
 
     // one value (not a list)
     bool editSingle(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value, bool& editing,
@@ -313,7 +313,7 @@ namespace {
             }
             case ScriptPropertyType::Int:
             case ScriptPropertyType::Float: {
-                // S104 R43: a range is a slider (or a clamped drag); a value outside it is drawn as an error
+                // S106 R43: a range is a slider (or a clamped drag); a value outside it is drawn as an error
                 const bool flagged = scriptFieldValueFlagged(field, value);
                 if (flagged) ImGui::PushStyleColor(ImGuiCol_Text, kScriptFieldErrorColor);
                 changed = field.type == ScriptPropertyType::Int ? scriptFieldEditInt(field.attributes, value)

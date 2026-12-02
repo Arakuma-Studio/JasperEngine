@@ -10,6 +10,7 @@
 #include "cli/ProceduralMaterialCommand.h"
 #include "cli/TestCommand.h"
 #include "cli/ShippingCommands.h"
+#include "cli/ToolchainsCommand.h"
 #include "hub/ProjectHubWindow.h"
 #include "mcp/McpLaunch.h"
 #include "reload/HotReloadService.h"
@@ -114,6 +115,10 @@ int runEditor(int argc, char* argv[]) {
     }
     if (argc >= 2 && std::strcmp(argv[1], "players") == 0) {
         return editor::ShippingCommands::runPlayers(argc - 1, argv + 1, argv[0]);
+    }
+    // S102/S103: the pinned toolchains and the vendor ones native builds need
+    if (argc >= 2 && std::strcmp(argv[1], "toolchains") == 0) {
+        return editor::ToolchainsCommand::run(argc - 1, argv + 1, argv[0]);
     }
     if (argc >= 2 && std::strcmp(argv[1], "publish") == 0) {
         return editor::ShippingCommands::runPublish(argc - 1, argv + 1, argv[0]);
@@ -304,7 +309,7 @@ int main(int argc, char* argv[]) {
     editor::Out::startLogging();
     // every mode loads fonts (the HTML UI's @font-face): .woff / .woff2 open in the editor too
     editor::titlefonts::installWebFontDecoder();
-    // every mode solves Tile Rules or exports tilesets: tile opacity from the page pixels (S104 R140)
+    // every mode solves Tile Rules or exports tilesets: tile opacity from the page pixels (S106 R140)
     editor::tilemap::installTileOpacityProvider();
     std::vector<char*> args(argv, argv + argc);
     takeAllowDebugCrashFlag(args);

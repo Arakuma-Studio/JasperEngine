@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The LDtk importer's level-design view (docs/specs/S104-level-design.md R67 to R82): what
+// The LDtk importer's level-design view (docs/specs/S106-level-design.md R67 to R82): what
 // LdtkImporter.cpp hands over once S50's view is read, and the rule conversion of R71. Internal to
 // the importer.
 

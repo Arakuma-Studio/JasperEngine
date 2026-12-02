@@ -181,17 +181,7 @@ entities:
                   vertexCount: 6
                   faceCulling: false
                   textureShadow: true
-                  hasTexCoord1: true
-                  hasTexCoord2: false
-                  hasNormalMap: false
-                  hasTangent: true
-                  hasVertexColor3: false
-                  hasVertexColor4: true
                   hasTextureRect: true
-                  hasSkinning: false
-                  hasMorphTarget: false
-                  hasMorphNormal: false
-                  hasMorphTangent: false
               bonesMatrix:
                 []
               normAdjustJoint: 1
@@ -461,17 +451,7 @@ entities:
                       vertexCount: 6
                       faceCulling: false
                       textureShadow: true
-                      hasTexCoord1: true
-                      hasTexCoord2: false
-                      hasNormalMap: false
-                      hasTangent: true
-                      hasVertexColor3: false
-                      hasVertexColor4: true
                       hasTextureRect: true
-                      hasSkinning: false
-                      hasMorphTarget: false
-                      hasMorphNormal: false
-                      hasMorphTangent: false
                   bonesMatrix:
                     []
                   normAdjustJoint: 1

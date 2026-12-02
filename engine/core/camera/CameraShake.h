@@ -112,6 +112,9 @@ namespace jasperengine{
         static void stopAll();
         static void stopAll(float fade);
         static std::vector<std::string> getPresetNames();
+        // The one-time warnings (an unknown preset, no global shaker) warn again: the editor
+        // calls it when Play starts, so each Play says what is missing. Main thread.
+        static void resetWarnings();
 
         // A built-in name or a .shake path as a preset; false (and `error`) when it is neither
         static bool resolvePreset(const std::string& nameOrPath, camera::ShakePreset& out, std::string* error = nullptr);

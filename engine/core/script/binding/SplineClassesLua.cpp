@@ -85,6 +85,13 @@ void LuaBinding::registerSplineClasses(lua_State *L){
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
+        .beginNamespace("SplineChainSide")
+        .addVariable("Both", SplineChainSide::Both)
+        .addVariable("Left", SplineChainSide::Left)
+        .addVariable("Right", SplineChainSide::Right)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
         .beginNamespace("SplineInstantiateMode")
         .addVariable("Spacing", SplineInstantiateMode::Spacing)
         .addVariable("Tile", SplineInstantiateMode::Tile)
@@ -218,6 +225,7 @@ void LuaBinding::registerSplineClasses(lua_State *L){
         .addProperty("flowSpeed", &SplineExtrude::getFlowSpeed, &SplineExtrude::setFlowSpeed)
         .addProperty("tilesPerMetreU", &SplineExtrude::getTilesPerMetreU, &SplineExtrude::setTilesPerMetreU)
         .addProperty("tilesPerMetreV", &SplineExtrude::getTilesPerMetreV, &SplineExtrude::setTilesPerMetreV)
+        .addProperty("uvOffset", &SplineExtrude::getUVOffset, &SplineExtrude::setUVOffset)
         .addProperty("levelCourseV", &SplineExtrude::isLevelCourseV, &SplineExtrude::setLevelCourseV)
         .addProperty("corners", &SplineExtrude::getCorners, &SplineExtrude::setCorners)
         .addProperty("endCaps", &SplineExtrude::isEndCaps, &SplineExtrude::setEndCaps)
@@ -228,6 +236,7 @@ void LuaBinding::registerSplineClasses(lua_State *L){
         .addProperty("slopeBlend", &SplineExtrude::getSlopeBlend, &SplineExtrude::setSlopeBlend)
         .addProperty("stationSpacing", &SplineExtrude::getStationSpacing, &SplineExtrude::setStationSpacing)
         .addProperty("collision", &SplineExtrude::getCollision, &SplineExtrude::setCollision)
+        .addProperty("chainSide", &SplineExtrude::getChainSide, &SplineExtrude::setChainSide)
         .addProperty("vertexCount", &SplineExtrude::getVertexCount)
         .addProperty("chunkCount", &SplineExtrude::getChunkCount)
         .addProperty("pending", &SplineExtrude::isPending)

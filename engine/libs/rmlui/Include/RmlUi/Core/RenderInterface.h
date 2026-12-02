@@ -87,6 +87,8 @@ struct BoxPrimitive {
 	                                     // background image tile's origin; zero for a decorator's fill area)
 	Vector2f gradient_repeat;            // Gradient: the period of its tiles along each axis (0: one tile; fork, S92-F1:
 	                                     // negative, one tile of that length from the origin and nothing beyond it)
+	float opacity = 1.f;                 // Box: fork (#273): a group opacity over its fill and border together (an opacity
+	                                     // leaf's; its colours are not multiplied by it), as a layer composited with it
 };
 
 /**
@@ -184,6 +186,10 @@ public:
 	/// Fork (S16-F5): whether a gradient (CompileShader's) can be drawn as a BoxPrimitive of kind Gradient over a fill area,
 	/// so that gradient backgrounds batch with the other primitives. Asked when the decorator's data is made.
 	virtual bool SupportsGradientPrimitive(CompiledShaderHandle shader);
+	/// Fork (#268): multiplies the colour channels (not alpha) of everything drawn with a geometry handle, of primitives and of
+	/// gradient shaders by 'scale' (0 to 1) until called again, 1 ending it: a brightness() filter on an element without its
+	/// layer (per pixel the same, as the scale commutes with blending). False when not supported (the default, but for 1).
+	virtual bool SetColourScale(float scale);
 
 	/// Called by RmlUi when it wants the renderer to use a new transform matrix.
 	/// @param[in] transform The new transform to apply, or nullptr if no transform applies to the current element.

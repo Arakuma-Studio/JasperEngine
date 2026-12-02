@@ -3,7 +3,7 @@
 //
 // .tileset files (S50 R11, S05): the pool drops its copy, so the layers using the file resolve it
 // again on their next update and rebuild their chunks (its revision moved). .tilerules files
-// (S104 R33) likewise through their own pool; the Rule layers reading either re-solve.
+// (S106 R33) likewise through their own pool; the Rule layers reading either re-solve.
 
 #include "ReloadHandlers.h"
 

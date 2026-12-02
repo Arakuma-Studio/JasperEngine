@@ -17,7 +17,7 @@ namespace jasperengine {
 namespace jasperengine::editor {
 
     // One script property that holds a reference to a GameObject of the same scene: a GameObject
-    // reference, or an element of a list of them (docs/specs/S104-level-design.md R53)
+    // reference, or an element of a list of them (docs/specs/S106-level-design.md R53)
     struct ScriptReferenceSite {
         Entity referrer = NULL_ENTITY;
         uint32_t scriptIndex = 0;       // scripts[scriptIndex] of the referrer's Script component

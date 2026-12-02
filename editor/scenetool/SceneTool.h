@@ -4,7 +4,7 @@
 // The Scene-view tool framework (docs/specs/S50-grid-tilemap.md D9, R66): an active SceneTool owns
 // the view's left button, keys, overlay, cursor and status; camera navigation (Alt, the right and
 // middle buttons, Space-pan) keeps its priority, except a right drag in 2D that a tool takes past
-// the click threshold (S104 D10), and selection and gizmos are suspended. One active
+// the click threshold (S106 D10), and selection and gizmos are suspended. One active
 // tool per Scene view. The Scene window's existing special cases (splines, lattice, terrain brushes,
 // fluid painting) are untouched: this framework sits in front of them.
 
@@ -73,7 +73,7 @@ namespace jasperengine::editor {
         // a right-button drag with Ctrl or Shift held, in view pixels; true: the tool takes it and the
         // camera does not look around (brush size and strength gestures)
         virtual bool rightDrag(const SceneToolEvent&, float, float) { return false; }
-        // S104 D10: a plain right-button drag in a 2D view, offered before the camera only once the
+        // S106 D10: a plain right-button drag in a 2D view, offered before the camera only once the
         // pointer has travelled RIGHT_DRAG_THRESHOLD pixels, so a shorter right click still opens the
         // view's menus. rightPress gets the event where the button went down; Captured makes the rest
         // of the gesture the tool's (rightMove each frame the pointer moves, rightRelease at the end)

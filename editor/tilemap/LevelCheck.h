@@ -3,7 +3,7 @@
 
 #pragma once
 
-// Level checks (docs/specs/S104-level-design.md R123, R128, R129, §6.7): what check_level, the
+// Level checks (docs/specs/S106-level-design.md R123, R128, R129, §6.7): what check_level, the
 // "Check Level" button of the Level, Level World and Grid Inspectors and the final flow tests
 // report about a scene, a Level World, a Level or a Grid. Each rule gives findings, each PASS, WARN
 // or FAIL; the worst is the verdict. Reads only: nothing here writes the scene or the project.

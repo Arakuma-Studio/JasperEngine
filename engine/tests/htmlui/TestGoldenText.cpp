@@ -153,8 +153,8 @@ TEST_F(FullPathGoldenTest, HiDpi){
 }
 
 TEST_F(FullPathGoldenTest, TextFallbackRtl){
-    // the one expected warning: "Missing Font" is not loaded (logged once)
-    expectedWarnings = 1;
+    // the expected warnings: "Missing Font" is not loaded, and U+4E2D is in no face (HTMLUI-FONT-0002, #73), each once
+    expectedWarnings = 2;
 
     SceneFixture fixture;
     fixture.addDocument("golden/text_fallback_rtl.rml");
@@ -188,6 +188,8 @@ TEST_F(FullPathGoldenTest, TextFallbackRtl){
     // the uncovered codepoint does not stop the line: " end" follows it
     InkBox uncovered = screen.inkOnBackground({10, 220, 320, 255});
     EXPECT_GT(uncovered.width(), 150);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "HTMLUI-FONT-0002"), 1u);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "U+4E2D"), 1u);
 
     EXPECT_SCREEN_GOLDEN(screen, "text_fallback_rtl");
 }

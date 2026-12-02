@@ -10,6 +10,7 @@ public:
 	bool Initialise(const String& name, float value);
 
 	CompiledFilter CompileFilter(Element* element) const override;
+	bool GetColourScale(float& scale) const override;
 
 private:
 	String name;

@@ -3,7 +3,7 @@
 
 #pragma once
 
-// The editor's Level edits (docs/specs/S104-level-design.md R56, R59, R65, R108, R116, R117, D11):
+// The editor's Level edits (docs/specs/S106-level-design.md R56, R59, R65, R108, R116, R117, D11):
 // a new Level beside another or at a corner, a Level's rectangle set by its Level World's layout
 // rule, and the GameObject > 2D Object creations. Each apply is one undo step on the scene's
 // history; a plan reads the scene and writes nothing (what a preview shows). The Scene view's

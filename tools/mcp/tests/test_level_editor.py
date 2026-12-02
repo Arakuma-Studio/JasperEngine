@@ -1,4 +1,4 @@
-"""S104 AC26's Levels (docs/specs/S104-level-design.md R92, R116; editor/tilemap/LevelFrames.cpp), driven
+"""S106 AC26's Levels (docs/specs/S106-level-design.md R92, R116; editor/tilemap/LevelFrames.cpp), driven
 like a person (xdotool in the harness's Xvfb, aimed where the UI probe says the frames, handles and "+"
 marks are drawn) on an isolated editor: in each layout (Free, Grid, Horizontal, Vertical) a drag inside a
 frame moves the Level by the layout's rule (Free snaps to its Grid's cells and to another Level's edge,
@@ -9,7 +9,7 @@ out, each Level shows a thumbnail, one built a frame at most, rebuilt only for t
 changed; the Inspector's neighbour rows select and its Create Level adds a Level; Check Level on the Level,
 Level World and Grid Inspectors lists its findings in the Console, and a click on a line selects or frames
 what it names (R123, R128). The screenshots go to
-$JE_EVIDENCE_DIR (else build/test-results/evidence/s104-lvled).
+$JE_EVIDENCE_DIR (else build/test-results/evidence/s106-lvled).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ STATE: dict = {}
 
 
 def evidence(ed: Editor) -> Path:
-    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or REPO / "build" / "test-results" / "evidence") / "s104-lvled"
+    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or REPO / "build" / "test-results" / "evidence") / "s106-lvled"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

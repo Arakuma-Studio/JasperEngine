@@ -4,7 +4,7 @@
 // The brush operations (docs/specs/S50-grid-tilemap.md R21, R22, R26-R28, AC6) against golden ASCII
 // grids written by hand from the rules, on every layout; the top line is the highest row. One undo
 // of TilemapCellsCmd restores the cells exactly (D10), and two runs give identical cells (R28).
-// S104 AC9 (R26, R40, R42, D11): a tile painted on a Rule layer hides the cell's generated tiles and
+// S106 AC9 (R26, R40, R42, D11): a tile painted on a Rule layer hides the cell's generated tiles and
 // erasing shows them again; painting and erasing take a baked layer's entries of their cells; one
 // undo of a stroke restores cells, values and entries exactly. The value brushes (R4, R96).
 
@@ -212,7 +212,7 @@ TEST(TilemapBrush, LineFollowsEachLayout) {
     }
 }
 
-// S104 R103: a Paint stroke joins two pointer samples with the layout's line (the Scene tool's
+// S106 R103: a Paint stroke joins two pointer samples with the layout's line (the Scene tool's
 // paintPoint), so a sample far from the last leaves no cell between them unpainted
 TEST(TilemapBrush, FarApartStrokeSamplesLeaveNoGap) {
     for (TileGridLayout layout : kLayouts) {
@@ -496,7 +496,7 @@ TEST(TilemapBrush, LockedLinkedErrorNamesTheFix) {
     EXPECT_EQ(error.fix, "unlink the Grid or edit the source map");
 }
 
-// S104 R40, D11: on a layer with baked tiles, a painted cell's baked entries are replaced by the
+// S106 R40, D11: on a layer with baked tiles, a painted cell's baked entries are replaced by the
 // tile and an erased cell's removed, recorded beside the cells; other cells keep theirs
 TEST(TilemapBrush, PaintAndEraseTakeTheBakedEntriesOfTheirCells) {
     TilesetData tileset = makeTileset();
@@ -535,7 +535,7 @@ TEST(TilemapBrush, PaintAndEraseTakeTheBakedEntriesOfTheirCells) {
     EXPECT_TRUE(cells.empty());
 }
 
-// S104 R96, R4: the value brushes write the plane (D1) inside the bounds only, counting the rest
+// S106 R96, R4: the value brushes write the plane (D1) inside the bounds only, counting the rest
 TEST(TilemapBrush, ValueBrushesStayInsideTheBoundsAndCountTheRest) {
     TileCells cells;
     TileLayerBounds bounds;
@@ -612,7 +612,7 @@ namespace {
 
 }
 
-// S104 AC9, R26, R42: a tile the brush paints on a Rule layer's cell hides the generated tiles
+// S106 AC9, R26, R42: a tile the brush paints on a Rule layer's cell hides the generated tiles
 // anchored there, which stay stored; erasing it shows them again. Undo restores the painted cell.
 TEST(TilemapBrush, APaintedTileHidesTheCellsGeneratedTilesAndErasingShowsThem) {
     TileRulesData rules;
@@ -818,7 +818,7 @@ TEST_F(TilemapBrushProjectTest, OneUndoRestoresEveryCellExactly) {
     EXPECT_EQ(layer.cells.read(), after);
 }
 
-// S104 AC9, D11: one TilemapCellsCmd holds a stroke's tiles, the baked entries it took and another
+// S106 AC9, D11: one TilemapCellsCmd holds a stroke's tiles, the baked entries it took and another
 // layer's values; one undo restores all three exactly, redo the stroke's result
 TEST_F(TilemapBrushProjectTest, OneUndoRestoresCellsValuesAndBakedEntriesExactly) {
     const Entity valuesEntity = scene->scene->createEntity();

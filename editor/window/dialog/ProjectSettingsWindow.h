@@ -9,9 +9,11 @@
 #include "imgui.h"
 #include "util/ShaderGlobalsEdit.h"
 #include "util/ShaderGlobalsUsage.h"
+#include "util/NativePluginMerge.h"
 
 #include <string>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <set>
 #include <unordered_map>
@@ -210,7 +212,6 @@ namespace jasperengine::editor {
         int m_androidTargetSdk = 33;
         bool m_androidAbiArmeabiV7a = true;
         bool m_androidAbiArm64V8a = true;
-        bool m_androidAbiX86 = true;
         bool m_androidAbiX86_64 = true;
         std::set<std::string> m_androidPermissions;
         int m_androidInternetAccessIndex = 0;
@@ -221,6 +222,7 @@ namespace jasperengine::editor {
         std::vector<std::string> m_gradleDependencies;
         std::vector<std::string> m_gradleRepositories;
         std::vector<std::string> m_gradleProperties;
+        std::vector<std::string> m_gradlePlugins;
         std::vector<std::string> m_extraPermissions;
         std::string m_manifestXml;
         std::string m_manifestApplicationXml;
@@ -237,6 +239,17 @@ namespace jasperengine::editor {
         NativePluginDialog m_nativePluginDialog;
         // plugins/native as last scanned (open, Refresh, after Create Plugin): not every frame
         std::string m_nativeSummary;
+        // the drop-in plugin folders merged with the project-wide settings (S103 R24), as last scanned
+        std::shared_ptr<NativePluginMerge::Effective> m_nativeMerge;
+        // a value field being typed (plugin -> value -> text); applied as one undoable step when it is left
+        std::map<std::string, std::map<std::string, std::string>> m_nativeValueEdits;
+        // New Plugin Folder...
+        bool m_newPluginFolderOpen = false;
+        std::string m_newPluginFolderName;
+        std::vector<std::string> m_newPluginFolderPlatforms;
+        std::string m_newPluginFolderError;
+        void drawNativePluginFolders();
+        void setNativePluginValue(const std::string& plugin, const std::string& value, const std::string& text);
         void refreshNativeSummary();
 
         // Player > iOS / macOS > Privacy Manifest (shared by both platforms)

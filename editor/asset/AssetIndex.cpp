@@ -60,7 +60,8 @@ namespace {
     }
 
     // 2: .titleart documents are referrers (S80)
-    constexpr int indexCacheVersion = 2;
+    // 3: HTML UI paths from the assets root, and the UI images scripts name (#261)
+    constexpr int indexCacheVersion = 3;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -182,7 +183,7 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
         case AssetType::AnimationClip:
         // its source textures, sheets and Aseprite files (S50), so exports keep them
         case AssetType::Tileset:
-        // its rule layers' tilesets (S104 R11)
+        // its rule layers' tilesets (S106 R11)
         case AssetType::TileRules:
         case AssetType::VoxelVolume:
             return true;
@@ -234,6 +235,11 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
     };
     const std::string directory = fs::path(relativePath).parent_path().generic_string();
     auto besideFile = [&](const std::string& target) { return indexJoinRelative(directory, target); };
+    // an HTML UI path: from the assets root when it starts with '/' (or asset://), else beside the file
+    auto uiTarget = [&](const std::string& target) {
+        const std::string fromRoot = TextReferences::assetRootTarget(target);
+        return fromRoot.empty() ? besideFile(target) : indexJoinRelative(roots.assetsDir, fromRoot);
+    };
 
     try {
         switch (type) {
@@ -269,13 +275,33 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 const std::vector<TextReference> references = type == AssetType::UIDocument && indexExtension(relativePath) != ".css"
                     ? TextReferences::scanHtml(text) : TextReferences::scanCss(text);
                 for (const TextReference& reference : references) {
-                    addText(reference, besideFile(reference.target));
+                    addText(reference, uiTarget(reference.target));
                 }
                 break;
             }
             case AssetType::Script: {
                 std::string text;
                 if (!assetio::readFile(full, text)) break;
+                // the HTML UI images a script names from the assets root ("/ui/a.png", or a
+                // url() of a style it writes): a computed path or a document-relative one can't be
+                // told from any other string, so a literal counts only when it names a texture
+                std::unordered_set<std::string> named;
+                for (const std::string& literal : TextReferences::scanStringLiterals(text, true)) {
+                    std::vector<std::string> targets{literal};
+                    for (const TextReference& reference : TextReferences::scanCss(literal)) {
+                        if (reference.kind == DepEdgeKind::UIImage) targets.push_back(reference.target);
+                    }
+                    for (const std::string& written : targets) {
+                        const std::string fromRoot = TextReferences::assetRootTarget(written);
+                        if (fromRoot.empty()) continue;
+                        const std::string target = indexJoinRelative(roots.assetsDir, fromRoot);
+                        const AssetDatabase::Resolution resolution = database.lookupPath(target);
+                        if (!resolution.found() || resolution.type != AssetType::Texture || !named.insert(target).second) continue;
+                        const size_t at = text.find(written);
+                        const uint32_t line = 1 + static_cast<uint32_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at == std::string::npos ? 0 : at), '\n'));
+                        addText({written, line, DepEdgeKind::UIImage}, target);
+                    }
+                }
                 for (const TextReference& reference : TextReferences::scanLua(text)) {
                     const std::string module = TextReferences::luaModulePath(reference.target);
                     std::string target = indexJoinRelative(roots.luaDir, module);
@@ -356,7 +382,7 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 break;
             }
             case AssetType::TileRules: {
-                // its rule layers' default tilesets, by the GUIDs its JSON holds (S104 R11, R25)
+                // its rule layers' default tilesets, by the GUIDs its JSON holds (S106 R11, R25)
                 std::string text;
                 if (!assetio::readFile(full, text)) break;
                 TileRulesData document;

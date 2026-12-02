@@ -25,7 +25,24 @@ The fields an entry shows are what its file declares:
   value); a buffer that does not load or run changes nothing;
 - a scene or a Prefab Mode stage you open shows the fields its scripts declare now, also when they
   changed while it was closed; that refresh does not mark the scene modified (the next save writes
-  it). Each file runs once per refresh, however many GameObjects use it.
+  it). Each file runs once per refresh, however many GameObjects use it;
+- a prefab takes the fields its scripts declare now when it is read and when a script changes, so
+  an instance made from it has them, and `set_script_properties` refreshes a GameObject's fields
+  first;
+- in a running game (a scene loaded with `SceneManager.loadScene` or `Transition.loadScene`, an
+  exported build), a declared property the stored scene lacks starts at its declared default.
+
+When a script's code changes a property's default, Project Settings > Scripting > **Changed
+Property Defaults** (`scripting.changed_property_defaults`) decides what happens to the values the
+scenes and prefabs store:
+
+- **Keep Stored Values** (`keep`): every stored value stays as it is, as in Unity; only a property
+  added, or one whose type changed, takes the default. Projects created now use it.
+- **Follow New Default** (`follow`): a stored value equal to the old default takes the new one (the
+  next save writes it), and the Console lists each change by scene, script and property with the
+  number of GameObjects. A project file without the setting (made before it) follows.
+
+The setting is one undo step in the window and saved in `project.yaml` (`changedPropertyDefaults`).
 
 ## Lists and Data Assets
 
@@ -208,14 +225,20 @@ it), or with MCP `write_file`. Nothing restarts:
   became a float (and other simple conversions) is converted. A property whose type changed
   in another way goes back to its default. A new property gets its default, and a removed one
   is cleared.
+- Coroutines started with `self:startCoroutine` keep running, and the instance keeps
+  `self.gameObject` and its other members.
 - Modules loaded with `require` are updated in place, so code that holds the module table sees
   the new functions. Module-local variables (upvalues) start over, so keep state in fields.
+  Callbacks and timers created by the module's old code stop, and its top level runs again, so
+  what it starts there runs once. The Console line names the reloaded modules.
 - **A broken file never stops the game.** The editor compiles and test-runs the new file in a
   separate Lua state first. If that fails, the old code keeps running and the Console shows
   `file:line: message (kept the old code)`. Fix the file and save again.
 
 The Console logs each reload:
 `[Script Reload] Reloaded Counter.lua (1 instance, ...; 0.4 ms, 160 ms after the save)`.
+A save during a recording (the Recorder, MCP `record_game`, even one that waits for its end)
+reloads in it the same way, at the frame the editor picks the change up.
 
 **Preferences > Scripting > Script Changes While Playing** chooses what a save during Play does:
 
@@ -224,6 +247,12 @@ The Console logs each reload:
 | Reload Scripts (default) | the swap described above |
 | Reload After Stopping Play | nothing until Play stops (MCP `external_changes.deferred` says so) |
 | Stop Play and Reload | Play stops and the change is picked up |
+
+The editor's Plays share one Lua state, but each Play starts clean: the project's modules are
+loaded again, and the globals the last Play set, changed or removed go back to what they were
+before it. A global you set in edit mode (in the Console or with MCP `eval_lua`) is kept. After
+Play stops, its globals stay readable until the next Play starts, and the Lua garbage of the Play
+is collected at once.
 
 ## C++ scripts during Play (opt-in)
 
@@ -470,7 +499,7 @@ is built or shipped.
 `Device` is the device the game runs on (`docs/device-tiers.md`):
 
 - the Device Tier it gets: `Device.tier` (a `DeviceTier`), `Device.gpuName`, `Device.tierReason`,
-  and `Device.tierApplied`;
+  `Device.tierApplied` and `Device.tierForced` (the project's Forced Tier);
 - a graphics menu's choice: `Device.setTier(DeviceTier.Low)`, then `Device.resetTier()` to go back;
 - the platform's thermal state: `Device.thermalState` (a `ThermalState`) and the event
   `Device.onThermalStateChanged(state)`;
@@ -503,3 +532,9 @@ reference (MCP doc `lua-api-reference`) are all produced from it. Each project g
   it instead of throwing, and `sound3D = false` keeps the Transform. A script that counted on the
   missing Transform (`findComponent` of a Transform, `sound3D` as "has a Transform") reads
   `spatialBlend` instead (`docs/mcp/guide/audio.md` section 7).
+- Lua state between editor Plays: a Play starts with the globals the last Play set, changed or
+  removed put back as they were before it (edit-mode globals stay), where they lasted until the
+  editor quit. A script that kept something from one Play to the next in a global keeps it in
+  `UserSettings` or a save instead. A hot-reloaded module now stops the callbacks and timers of
+  its old code. A reloaded script keeps `self:startCoroutine` and `self.gameObject`, which were nil
+  after a reload and broke its running coroutines.

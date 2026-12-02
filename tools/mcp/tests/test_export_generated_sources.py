@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -135,6 +136,14 @@ def hashes(root: Path, skip_internal: bool = True) -> dict[str, str]:
     return out
 
 
+def report_without_stamps(path: Path) -> dict:
+    """build-report.json without the id and created a build is named by"""
+    report = json.loads(path.read_text(encoding="utf-8"))
+    report.pop("id", None)
+    report.pop("created", None)
+    return report
+
+
 def changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
 
@@ -212,6 +221,12 @@ async def test_export_is_deterministic():
             a, b = hashes(first, skip_internal=False), hashes(second, skip_internal=False)
             # the build's own log names its folder; the rest is the game
             stamps = {name for name in a if name.endswith(".log")}
+            # the Build Report names its build by the time it was made (its history's id and
+            # created, #163): the rest of it is compared
+            if "build-report.json" in a:
+                stamps.add("build-report.json")
+                ed.check_eq(report_without_stamps(second / "build-report.json"), report_without_stamps(first / "build-report.json"),
+                            f"{label}: the two Build Reports differ only by the time they name")
             differ = [name for name in changed(a, b) if name not in stamps]
             ed.check_eq(differ, [], f"{label}: two builds of an unchanged project give the same bytes")
             ed.check(any(name.endswith(".jscn") for name in a), f"{label}: the cooked scene is compared: {len(a)} files")

@@ -573,6 +573,9 @@ private:
 	Element* GetPointerTarget(PointerId id);
 	PointerState* LookupPointer(PointerId id);
 	void UpdatePointerHover(PointerId id, PointerState& state, int key_modifier_state, bool moved);
+	// Fork (#544): what a press whose focus element is 'active' clicks when released over 'hover': the focus element of
+	// their nearest common ancestor (DOM), or none
+	static Element* FindClickTarget(Element* active, Element* hover);
 	void EndPointer(PointerId id, bool released, Vector2f position, int key_modifier_state);
 	void CancelPointerPan(PointerId id, PointerState& state, int key_modifier_state);
 	void ComputeTouchAction(PointerState& state, Element* target);

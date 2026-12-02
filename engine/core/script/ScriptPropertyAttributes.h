@@ -14,7 +14,7 @@ typedef struct lua_State lua_State;
 
 namespace jasperengine {
 
-    // Script property attributes, the enum type and gizmo hints (docs/specs/S104-level-design.md R43 to
+    // Script property attributes, the enum type and gizmo hints (docs/specs/S106-level-design.md R43 to
     // R46): the keys of a `properties` entry beyond name, type and default, read the same way by the
     // editor's parser and by the runtime's Data Asset reader; the one check of a value against them
     // (the Inspector's marks, MCP, the Scene view's gizmos and check_level call it); the clamp of an edit.

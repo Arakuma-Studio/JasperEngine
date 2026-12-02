@@ -224,6 +224,10 @@ bool ShaderPool::parseShaderTypeToken(const std::string& typeToken, ShaderType& 
         shaderType = ShaderType::CAVITY;
         return true;
     }
+    if (typeToken == "background") {
+        shaderType = ShaderType::BACKGROUND;
+        return true;
+    }
 
     return false;
 }
@@ -268,6 +272,13 @@ static std::set<ShaderKey>& failedShaders(){
 // Keys the build has no precompiled shader for: looked up once, then left to the
 // runtime compiler (or reported missing) without searching the build again.
 static std::set<ShaderKey>& notPrecompiledShaders(){
+    static std::set<ShaderKey>* set = new std::set<ShaderKey>();
+    return *set;
+};
+
+// Keys drawn with another variant's program: a build without them, its nearest variant
+// (getFallbackProperties) in their place
+static std::set<ShaderKey>& buildStandInShaders(){
     static std::set<ShaderKey>* set = new std::set<ShaderKey>();
     return *set;
 };
@@ -654,6 +665,7 @@ std::string ShaderPool::getShaderTypeName(ShaderType shaderType, bool lowerCase)
         case ShaderType::TITLE_GLINT_SPRITE: return lowerCase ? "titleglintsprite" : "Title Glint Sprite";
         case ShaderType::TITLE_GLINT: return lowerCase ? "titleglint" : "Title Glint";
         case ShaderType::CAVITY: return lowerCase ? "cavity" : "Cavity";
+        case ShaderType::BACKGROUND: return lowerCase ? "background" : "Background";
         default:                 return lowerCase ? "unknown": "Unknown";
     }
 }
@@ -723,6 +735,23 @@ uint64_t ShaderPool::getVertexColorViewProperties(int channel){
 
 uint64_t ShaderPool::getVertexColorViewMask(){
     return shaderPropertyBit(56) | shaderPropertyBit(57) | shaderPropertyBit(58) | shaderPropertyBit(59);
+}
+
+// MESH 60-62, after V1's 59 (S105 R57): 'Bk1' and 'Bk2' a field (ShaderPool::BakedLighting), 'Lpt'
+uint64_t ShaderPool::getBakedLightingProperty(BakedLighting field){
+    return (uint64_t)((int)field & 3) << 60;
+}
+
+ShaderPool::BakedLighting ShaderPool::getBakedLighting(uint64_t properties){
+    return (BakedLighting)((properties >> 60) & 3);
+}
+
+uint64_t ShaderPool::getLightPatternsProperty(){
+    return shaderPropertyBit(62);
+}
+
+uint64_t ShaderPool::getBakedLightingMask(){
+    return shaderPropertyBit(60) | shaderPropertyBit(61) | shaderPropertyBit(62);
 }
 
 uint64_t ShaderPool::getWaterExclusionProperty(){
@@ -826,7 +855,9 @@ uint64_t ShaderPool::getPostColorProperty(ShaderType shaderType){
 // case in getShaderPropertyName, the count raised to cover it)
 int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
     switch (shaderType) {
-        case ShaderType::MESH:   return 60;
+        // (through S105's 'Bk1', 'Bk2' and 'Lpt', 60-62: a build ships its baked variants, by
+        // names of their own)
+        case ShaderType::MESH:   return 63;
         case ShaderType::DEPTH:  return 27;
         case ShaderType::GBUFFER: return 28;
         case ShaderType::UI:     return 6;
@@ -841,7 +872,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::COMPOSITE: return 0;
         case ShaderType::SHADOW2D: return 0;
         case ShaderType::BLIT:   return 21;  // RenderSystem::UBER_FEATURE_COUNT (PostProcessingTiers.S13Bits checks it)
-        case ShaderType::BLOOM:  return 4;
+        case ShaderType::BLOOM:  return 5;  // 'Pre', 'Thr', 'Ups', 'Mix', 'Coc'
         case ShaderType::HTMLUI: return 1;
         case ShaderType::HTMLUI_GRADIENT: return 0;
         case ShaderType::HTMLUI_POST: return 8;
@@ -851,12 +882,13 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         // Lok (the look program), Mfl (the solver with manual filtering)
         case ShaderType::FLUID:  return 2;
         case ShaderType::SHADOW_CACHE: return 1;
-        // 'Pnt': the point lights' shadows (a shadowed point fog light, docs/specs/S101-vapor.md R14)
-        case ShaderType::VOLUMETRIC_FOG: return 1;
+        // 'Pnt': the point lights' shadows (a shadowed point fog light, docs/specs/S101-vapor.md R14);
+        // 'Btl': the BAKED lights' depth tiles (S105 R40)
+        case ShaderType::VOLUMETRIC_FOG: return 2;
         // the source's texture type: 2D (none), array, cube or 3D
         case ShaderType::PASS_PREVIEW: return 3;
         // ShaderPool::getParticlesProperties
-        case ShaderType::PARTICLES: return 14;
+        case ShaderType::PARTICLES: return 15;
         case ShaderType::HTMLUI_PRIM: return 0;
         // 'Oir': the OIT resolve, else the contact shadows' mask
         case ShaderType::LIGHTING_PASS: return 1;
@@ -975,6 +1007,10 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 57: return shortName ? "Vcs" : "Vertex Color View Channel";
             case 58: return shortName ? "Vk1" : "Vertex Color View Channel Bit 1";
             case 59: return shortName ? "Vk2" : "Vertex Color View Channel Bit 2";
+            // S105 R57 (getBakedLightingProperty): the baked lighting field, then light patterns
+            case 60: return shortName ? "Bk1" : "Baked Lighting Bit 1";
+            case 61: return shortName ? "Bk2" : "Baked Lighting Bit 2";
+            case 62: return shortName ? "Lpt" : "Light Patterns";
         }
     } else if (shaderType == ShaderType::DEPTH) {
         switch (bit) {
@@ -1096,6 +1132,7 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
     } else if (shaderType == ShaderType::VOLUMETRIC_FOG) {
         switch (bit) {
             case 0: return shortName ? "Pnt" : "Point Shadows";
+            case 1: return shortName ? "Btl" : "Baked Depth Tiles";
         }
     } else if (shaderType == ShaderType::PASS_PREVIEW) {
         switch (bit) {
@@ -1136,6 +1173,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // pixel particles (S49): the grid, the shapes and the dither; Analytic simulation
             case 12: return shortName ? "Pxl" : "Pixel";
             case 13: return shortName ? "Ana" : "Analytic";
+            // a blended system writing depth: its nearly transparent fragments discarded
+            case 14: return shortName ? "Clp" : "Alpha Clip";
         }
     } else if (shaderType == ShaderType::LINES) {
         switch (bit) {
@@ -1185,6 +1224,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 1: return shortName ? "Thr" : "Threshold";
             case 2: return shortName ? "Ups" : "Upsample";
             case 3: return shortName ? "Mix" : "Mix Level";
+            // depth of field (BLOOM_COC): with 'Pre' its prefilter (each tap weighted by its blur), alone its composite
+            case 4: return shortName ? "Coc" : "Circle of Confusion";
         }
     } else if (shaderType == ShaderType::FLUID) {
         // FluidSimulator's programs (fluid.frag): 0 is the solver
@@ -1411,6 +1452,10 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
                         if (loadPrecompiledShader(candidateKey, candidateStr, candidateData)){
                             Log::warn("Shader %s (%s) is not in this build, using %s",
                                       shaderStr.c_str(), getShaderLangStr().c_str(), candidateStr.c_str());
+                            {
+                                std::lock_guard<std::mutex> lock(shaderEntriesMutex());
+                                buildStandInShaders().insert(shaderKey);
+                            }
                             shared->createShader(candidateData);
                             fallback = true;
                             break;
@@ -1428,6 +1473,11 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
     }
 
     return shared;
+}
+
+bool ShaderPool::isBuildStandIn(ShaderType shaderType, uint64_t properties, uint16_t customId){
+    std::lock_guard<std::mutex> lock(shaderEntriesMutex());
+    return buildStandInShaders().count(getShaderKey(shaderType, properties, customId)) > 0;
 }
 
 bool ShaderPool::loadPrecompiledShader(ShaderKey shaderKey, const std::string& shaderStr, ShaderData& shaderData){
@@ -1455,8 +1505,10 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     // wakes or holes; then 'Dlo': the general variant draws a directional-only scene the same, with
     // the point and spot resources it binds by reflection. 'Dlo' is the built-in Lit's, the water
     // bits a manifest shader's: never in one variant. 'Lst' before them all: the smooth 2D light
-    // reads the same block)
-    static const int meshBits[] = {55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
+    // reads the same block. S105's baked lighting first of all: its texture and its members of the
+    // lights' block are bound and written by reflection, so its lights then draw as Realtime ones;
+    // 'Bk1' before 'Bk2', so the masks go after the bounce light)
+    static const int meshBits[] = {62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lpt Bk1 Bk2 Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
     static const int depthBits[] = {7, 0};                               // Ams Tex
     static const int gbufferBits[] = {16, 17, 8, 0};                     // Occ Uv2 Mrt Bct
 
@@ -2229,6 +2281,7 @@ uint64_t ShaderPool::getParticlesProperties(const ParticlesShaderFlags& flags){
     prop |= flags.fog            ? (1 <<  9) : 0;
     prop |= flags.pixel          ? (1 << 12) : 0;
     prop |= flags.analytic       ? (1 << 13) : 0;
+    prop |= flags.alphaClip      ? (1 << 14) : 0;
 
     return prop;
 }
@@ -2254,6 +2307,7 @@ void ShaderPool::clear(){
         missingShaderNames().clear();
         failedShaders().clear();
         notPrecompiledShaders().clear();
+        buildStandInShaders().clear();
     }
     for (auto& it: entries) {
         if (it.second)
@@ -2286,6 +2340,7 @@ void ShaderPool::clearUnused(){
         missingShaderNames().clear();
         failedShaders().clear();
         notPrecompiledShaders().clear();
+        buildStandInShaders().clear();
     }
     // its variants are keyed by the custom shader ids reset below
     RuntimeShaderCompiler::shutdown();

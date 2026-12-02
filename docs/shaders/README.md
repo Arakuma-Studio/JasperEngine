@@ -18,6 +18,11 @@ Where to read about the engine's shader library, its lighting and its post-proce
 | [../mcp/guide/html-ui.md#effects](../mcp/guide/html-ui.md#effects), [../mcp/guide/html-ui-effects.md](../mcp/guide/html-ui-effects.md) | HTML/CSS UI effects: `effect(<name>, ...)` in a document's CSS, the effects library (shader type `UI_EFFECT`, ids `@effects/<name>`, project effects declared with `@effect`), separate from `library:` shaders; its frame order with post-processing (`docs/html-ui/DESIGN.md`, "Integration with origin/main") |
 | [../mcp/guide/lua-api.md](../mcp/guide/lua-api.md) | Lua: `material.shader`, `setShaderParam` / `setShaderTexture` / `setShaderFeature`, the lobes (`material.clearcoatEnabled` ...), `light.shading`, `light.intensityUnit` / `colorTemperature`, `scene.maxLightsPerObject`, `scene.litQuality`, `scene.postProcessing` (custom passes: the post-processing guide) |
 
+The engine writes three uniform names every frame, so a shader declares them to read them and a
+custom parameter of that name fails at compile: `time` (seconds since startup), `sceneTime` (the
+scene clock: scaled game seconds, held while paused) and `resolution` (xy the render target size,
+zw one over it). Details: [../mcp/guide/shaders.md](../mcp/guide/shaders.md) (custom parameters).
+
 The same guides are served to coding agents by the editor's MCP server as
 `jasper://docs/shaders`, `jasper://docs/materials` and `jasper://docs/post-processing`
 (`list_shaders`, `check_shader`, `get_material_variant`, `set_light_unit`,

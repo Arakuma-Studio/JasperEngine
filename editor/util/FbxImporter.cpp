@@ -39,6 +39,9 @@ namespace {
 // Bump when the output changes, to redo existing imports (2: submeshes follow the material slots,
 // spec S94 F42)
 constexpr int IMPORTER_VERSION = 2;
+// The first importer whose submeshes follow the material slots: an older import has the Used
+// Materials order and no options in its marker
+constexpr int SLOT_ORDER_IMPORTER_VERSION = 2;
 // Bump when the model parts a scene saves (node entities, submesh indices) change for every file:
 // part of the source id, which tells an export that a saved scene's parts are old
 constexpr int PARTS_VERSION = 1;
@@ -513,7 +516,22 @@ std::string FbxImporter::getSourceId(const fs::path& fbxPath) {
 
 std::string FbxImporter::getImportId(const tinygltf::Model& model) {
     const ImportInfo info = readImportInfo(model);
-    return info.files.empty() ? std::string() : makeSourceId(info.files.front().hash, info.options);
+    if (info.files.empty()) {
+        return std::string();
+    }
+    const std::string id = makeSourceId(info.files.front().hash, info.options);
+    // an import made before the submeshes followed the material slots has the Used Materials order
+    return info.version < SLOT_ORDER_IMPORTER_VERSION ? legacySourceId(id) : id;
+}
+
+std::string FbxImporter::legacySourceId(const std::string& sourceId) {
+    const size_t dash = sourceId.find('-');
+    if (dash == std::string::npos || dash == 0 || dash + 1 == sourceId.size() || sourceId.find('-', dash + 1) != std::string::npos) {
+        return sourceId;
+    }
+    Options usedMaterials;
+    usedMaterials.usedMaterialsOrder = true;
+    return sourceId + "-" + optionsHash(usedMaterials.canonical());
 }
 
 bool FbxImporter::isCurrentImport(const tinygltf::Model& model, const fs::path& glbPath) {

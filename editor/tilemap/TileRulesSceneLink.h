@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The Tile Rules window and the open scenes (docs/specs/S104-level-design.md R110): the Scene
+// The Tile Rules window and the open scenes (docs/specs/S106-level-design.md R110): the Scene
 // view's outline of the cells where the selected rule added tiles, the Alt+click that selects the
 // rule which made a generated tile, and the coverage of a Rule layer (R27) for the window's panel,
 // whose cells frame the Scene view on a click.

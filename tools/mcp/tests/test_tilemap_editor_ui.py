@@ -3,7 +3,7 @@ R11/S05 hot reload), driven like a person (xdotool in the harness's Xvfb) on an 
 the Grid Inspector's fields with undo, its layer list (Add Layer, remove, drag to reorder = Order in
 Layer); the Layer Inspector's fields and Clear; a .tmj dropped in the Hierarchy opens the import
 preview and Import is one undo step; Create Tileset from Assets > Create > 2D (its command) and from
-a texture's context menu; Create Tile Rules (S104 R117) from the same menu and a tileset's context menu; a .tileset's Project window thumbnail is its contact sheet; a .tileset
+a texture's context menu; Create Tile Rules (S106 R117) from the same menu and a tileset's context menu; a .tileset's Project window thumbnail is its contact sheet; a .tileset
 edited on disk refreshes the pool and the drawn layer.
 """
 
@@ -262,7 +262,7 @@ async def test_map_dropped_in_the_hierarchy_opens_the_import_preview(ed: Editor)
     await ui(ed).drag(ui(ed).at(rect_centre(entry(state, "level.tmj"))), ui(ed).at(target), steps=16)
     shown = await dialog(ed)
     ed.check(shown, "the drop opened the import preview")
-    # S104 R82, R117: the import dialog's summary counts every kind it makes (the S50 preview listed Grids and layers only)
+    # S106 R82, R117: the import dialog's summary counts every kind it makes (the S50 preview listed Grids and layers only)
     ed.check(shown.get("message", "").startswith("1 Grid(s), 1 layer(s), 1 tileset(s), 0 Tile Rules, 0 object(s), 3 tile(s), "),
              f"the plan: {shown}")
     await shot(ed, "import-preview")
@@ -316,7 +316,7 @@ async def test_create_tileset_from_the_menu_and_a_texture(ed: Editor):
 
 
 async def test_create_tile_rules_from_the_menu_and_a_tileset(ed: Editor):
-    """S104 R117: Assets > Create > 2D > Tile Rules (its command) writes "New Tile Rules.tilerules" in
+    """S106 R117: Assets > Create > 2D > Tile Rules (its command) writes "New Tile Rules.tilerules" in
     the Project window's folder (one value Solid, colliding; one rule layer); a .tileset's context
     menu Create Tile Rules writes "<tileset>.tilerules" whose rule layer draws with that tileset; each
     is one project undo step"""

@@ -1,5 +1,5 @@
 # Grid tilemaps (docs/specs/S50-grid-tilemap.md): the cell store, layouts, tilesets, terrains,
-# chunk building and collider building; Tile Rules (docs/specs/S104-level-design.md): the asset,
+# chunk building and collider building; Tile Rules (docs/specs/S106-level-design.md): the asset,
 # its pool, the solver and the generated-tile store.
 
 set(JASPERENGINE_TILEMAP_SRCS

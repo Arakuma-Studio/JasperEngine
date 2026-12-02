@@ -163,6 +163,11 @@ public:
 	// Sets a single property as dirty.
 	void DirtyProperty(PropertyId id);
 
+	/// Fork (#275): how many times an element's definition or properties were dirtied, over every document (it wraps).
+	/// ElementDocument::UpdateLayoutForRead computes properties only when it moved since its last walk.
+	static unsigned int GetStyleChangeCount();
+	static void CountStyleChange();
+
 	/// Fork (S93 R31): the computed font size 'text-autosize' fitted, in place of the cascaded one (0: none).
 	void SetFontSizeOverride(float size);
 	float GetFontSizeOverride() const { return font_size_override; }

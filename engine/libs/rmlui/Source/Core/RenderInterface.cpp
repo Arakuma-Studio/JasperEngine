@@ -44,6 +44,11 @@ bool RenderInterface::SupportsGradientPrimitive(CompiledShaderHandle /*shader*/)
 
 void RenderInterface::RenderPrimitives(Span<const BoxPrimitive> /*primitives*/, Vector2f /*translation*/) {}
 
+bool RenderInterface::SetColourScale(float scale)
+{
+	return scale == 1.f;
+}
+
 void RenderInterface::SetTransform(const Matrix4f* /*transform*/) {}
 
 LayerHandle RenderInterface::PushLayer()

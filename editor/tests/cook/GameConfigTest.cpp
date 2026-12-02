@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 
 #include "Engine.h"
+#include "Scene.h"
+#include "manager/SceneManager.h"
 #include "Project.h"
 #include "System.h"
 #include "cook/GameConfig.h"
@@ -310,6 +312,60 @@ TEST(GameConfig, ApplySettingsAppliesTheCraftsmanSettings) {
     EXPECT_FALSE(Engine::isPauseOnFocusLoss());
     EXPECT_TRUE(Physics::getQueriesHitTriggers());
     EXPECT_EQ(savegame::settings().backups, savegame::SaveSettings().backups);
+}
+
+namespace {
+
+    std::vector<Scene*> startedScenes;
+    std::vector<Scene*> endedScenes;
+
+}
+
+// An Android activity relaunched in the same process (a configuration change) shuts the engine
+// down and runs the game again: Engine::systemShutdown ends the game (player::endGame), so the
+// next run builds its scene again instead of finding the last run's still registered as the main
+// scene, whose scripts held the closed Lua state's references (red before the fix: the second run
+// started no scene, and the first one's scripts were never released)
+TEST(GameConfig, AGameEndedAtShutdownStartsAgainFromNothing) {
+    player::PlayerConfig game;
+    player::GameScene scene;
+    scene.id = 7;
+    scene.name = "Main";
+    scene.file = "scenes/7.jscn";
+    scene.involved = {7};
+    scene.active = {7};
+    game.scenes = {scene};
+    game.startScene = 7;
+    player::ProjectHooks hooks;
+    hooks.initScripts = [](Scene* started) { startedScenes.push_back(started); };
+    hooks.cleanupScripts = [](Scene* ended) { endedScenes.push_back(ended); };
+    startedScenes.clear();
+    endedScenes.clear();
+    // a start with no main scene, as a process's first
+    Engine::removeAllScenes();
+    SceneManager::clearAll();
+
+    // (no cooked file: the scene is made empty, and its load says so)
+    player::runGame(game, hooks, "/nonexistent-game-content/");
+    ASSERT_EQ(startedScenes.size(), 1u);
+    Scene* first = startedScenes.front();
+    EXPECT_EQ(Engine::getMainScene(), first);
+    EXPECT_EQ(SceneManager::getScenePtr(7), first);
+
+    player::endGame();
+    EXPECT_EQ(endedScenes, std::vector<Scene*>{first}) << "the scene's scripts are released while the engine still runs";
+    EXPECT_EQ(Engine::getMainScene(), nullptr);
+    EXPECT_EQ(SceneManager::getScenePtr(7), nullptr);
+
+    // the relaunch: the game starts its scene again
+    player::runGame(game, hooks, "/nonexistent-game-content/");
+    ASSERT_EQ(startedScenes.size(), 2u) << "the second run started no scene";
+    EXPECT_EQ(Engine::getMainScene(), startedScenes.back());
+    EXPECT_EQ(endedScenes.size(), 1u);
+
+    player::endGame();
+    EXPECT_EQ(endedScenes.size(), 2u);
+    EXPECT_EQ(Engine::getMainScene(), nullptr);
 }
 
 }  // namespace GameConfigTest_cpp

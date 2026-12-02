@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "AudioSystem.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
 #include "PlatformConfig.h"
@@ -26,6 +28,7 @@
 #include "object/sound/SoundHandle.h"
 #endif
 #include "pool/SoundPool.h"
+#include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
 #include "Scene.h"
 
@@ -105,6 +108,18 @@ namespace {
         bool wants3D = false;
         // a clip's voice loops until stopped (S97 REQ-22; a Sound Event keeps its own loop)
         bool loop = false;
+        // the play's distance options (#460), merged over the event's spatial when it starts
+        std::optional<float> minDistance;
+        std::optional<float> maxDistance;
+        std::optional<float> rolloff;
+        std::optional<AudioSourceAttenuation> attenuation;
+        // the distance model its voices got, and the Spatial Blend (between 0 and 1: 2D voices whose
+        // gain and pan the update blends toward their 3D ones, as a source's, S97 D7)
+        SoundEventSpatial spatial;
+        float spatialBlend = 1.0f;
+        bool blended = false;
+        float blendGain = 1.0f;
+        float blendPan = 0.0f;
         Scene* targetScene = nullptr;
         Entity target = NULL_ENTITY;
         bool paused = false;
@@ -344,6 +359,52 @@ namespace {
         return clock;
     }
 
+    // one voice of a play: an audio clip, with every draw on the way to it added (its event's pick,
+    // its entry, and those of the events it is nested in), under the variation the played event picked
+    struct PickedVoice {
+        std::string path;
+        double volumeDb = 0.0;
+        double pitchSemitones = 0.0;
+        double delayMs = 0.0;
+        int variation = -1;
+    };
+
+    // The voices of a pick: an entry naming another Sound Event is that event's own pick (its bag and
+    // sequence advance), down to SoundEventLibrary::MAX_NESTING; one that loops back is skipped with
+    // a warning. `chain`: the keys of the events on the way, the played one first.
+    void expandPick(const SoundEventDef& def, const SoundEventPick& pick, const PickedVoice& base, std::vector<std::string>& chain,
+                    const SoundEventClock& now, std::vector<PickedVoice>& out) {
+        for (const int index : pick.clips) {
+            if (index < 0 || index >= (int)def.clips.size()) continue;
+            const SoundEventClip& clip = def.clips[index];
+            PickedVoice voice;
+            voice.path = clip.clip.path;
+            voice.volumeDb = base.volumeDb + pick.volumeDb + (double)clip.volumeDb;
+            voice.pitchSemitones = base.pitchSemitones + pick.pitchSemitones + (double)clip.pitchSemitones;
+            voice.delayMs = base.delayMs + pick.delayMs + (double)clip.delayMs;
+            voice.variation = base.variation >= 0 ? base.variation : index;
+            const std::string nested = SoundEventLibrary::nestedName(clip);
+            const SoundEventAsset* child = nested.empty() ? nullptr : SoundEventLibrary::find(nested);
+            if (!child) {
+                // an audio clip, or a nested event that does not resolve: its load fails and says so
+                out.push_back(std::move(voice));
+                continue;
+            }
+            if ((int)chain.size() > SoundEventLibrary::MAX_NESTING || std::find(chain.begin(), chain.end(), child->key) != chain.end()) {
+                if (soundEventWarnings().insert("nesting:" + chain.front() + ":" + child->key).second) {
+                    Log::warn("Sound Event '%s': nested Sound Event '%s' loops back or is nested deeper than %d: it is skipped",
+                              chain.front().c_str(), child->path.c_str(), SoundEventLibrary::MAX_NESTING);
+                }
+                continue;
+            }
+            const std::shared_ptr<const SoundEventDef> childDef = child->def;
+            const SoundEventPick childPick = SoundEventLibrary::pick(*child, now);
+            chain.push_back(child->key);
+            expandPick(*childDef, childPick, voice, chain, now, out);
+            chain.pop_back();
+        }
+    }
+
     // what the limit's steal needs: the instance's loudest voice now
     float instanceLoudness(const EventInstance& instance) {
         SoLoud::Soloud& soloud = AudioSystem::getSoloud();
@@ -513,14 +574,65 @@ namespace {
                listener.up * own.up.dotProduct(offset) + listener.forward * own.forward.dotProduct(offset);
     }
 
-    // One listener, the main scene's camera, hears every scene's 3D sources, so without a camera
-    // they play in 2D. The persistent scene's (DontDestroyOnLoad) positions are world positions
-    // of the main scene. A layer scene (a HUD, a scene drawn over another) is seen through its own
-    // camera: its sources are heard where they are in that camera's view, mapped into the main
-    // camera's (a layer without the main scene, or over a main scene without a camera, hears
-    // through its own)
+    // An Audio Listener of a scene (S104 R1): the first enabled one on an active GameObject with a
+    // Transform, heard from its position facing -Z with +Y up; more than one enabled warns once
+    bool componentListener(Scene& scene, CameraPose& pose, Entity& entity) {
+        auto listeners = scene.getComponentArray<AudioListenerComponent>();
+        if (listeners->size() == 0) return false;
+        bool found = false;
+        size_t enabled = 0;
+        for (size_t i = 0; i < listeners->size(); i++) {
+            const AudioListenerComponent& listener = listeners->getComponentFromIndex(i);
+            const Entity candidate = listeners->getEntity(i);
+            if (!listener.enabled || !scene.isEntityActiveInHierarchy(candidate)) continue;
+            const Transform* transform = scene.findComponent<Transform>(candidate);
+            if (!transform) continue;
+            enabled++;
+            if (found) continue;
+            found = true;
+            entity = candidate;
+            pose = CameraPose();
+            pose.valid = true;
+            // its speeds are a perspective camera's (units a second) unless the scene draws in 2D
+            const CameraComponent* camera = scene.findComponent<CameraComponent>(scene.getCamera());
+            pose.perspective = !camera || camera->type == CameraType::CAMERA_PERSPECTIVE;
+            pose.position = transform->worldPosition;
+            pose.forward = (transform->worldRotation * Vector3(0, 0, -1)).normalized();
+            pose.up = (transform->worldRotation * Vector3(0, 1, 0)).normalized();
+            pose.right = pose.forward.crossProduct(pose.up).normalized();
+            pose.view = pose.forward;
+            pose.worldUp = pose.up;
+        }
+        if (enabled > 1) {
+            static auto* warned = new std::set<const Scene*>();
+            if (warned->insert(&scene).second) {
+                Log::warn("Audio: %zu enabled Audio Listeners in a scene: the first one hears", enabled);
+            }
+        }
+        return found;
+    }
+
+    // what hears in a scene of its own: its Audio Listener, else its camera
+    CameraPose scenePose(Scene& scene, Entity* entity) {
+        CameraPose pose;
+        Entity found = NULL_ENTITY;
+        if (!componentListener(scene, pose, found)) {
+            pose = cameraPose(scene);
+            found = scene.getCamera();
+        }
+        if (entity) *entity = found;
+        return pose;
+    }
+
+    // One listener hears every scene's 3D sources: the main scene's Audio Listener, else the
+    // persistent scene's (a DontDestroyOnLoad player), else the main scene's camera; without one they
+    // play in 2D. The persistent scene's positions are world positions of the main scene. A layer
+    // scene (a HUD, a scene drawn over another) is seen through its own camera: its sources are heard
+    // where they are in that camera's view, mapped into the listener's (a layer with no listener in
+    // the main scene hears through its own)
     struct ListenerView {
         Scene* listenerScene = nullptr;
+        Entity listenerEntity = NULL_ENTITY;
         bool mapped = false;
         CameraPose listener;
         CameraPose own;
@@ -533,19 +645,197 @@ namespace {
 
     ListenerView listenerViewOf(Scene* scene) {
         ListenerView view;
-        const bool persistent = scene == SceneManager::getPersistentScene();
+        Scene* persistentScene = SceneManager::getPersistentScene();
+        const bool persistent = scene == persistentScene;
         Scene* mainScene = Engine::getMainScene();
-        view.listenerScene = scene;
-        if (persistent) {
-            view.listenerScene = mainScene;
-        } else if (mainScene && mainScene != scene && cameraPose(*mainScene).valid) {
-            view.listenerScene = mainScene;
+        CameraPose pose;
+        Entity entity = NULL_ENTITY;
+        Scene* chosen = nullptr;
+        if (mainScene && componentListener(*mainScene, pose, entity)) {
+            chosen = mainScene;
+        } else if (persistentScene && componentListener(*persistentScene, pose, entity)) {
+            chosen = persistentScene;
+        } else if (mainScene) {
+            pose = cameraPose(*mainScene);
+            entity = mainScene->getCamera();
+            chosen = mainScene;
         }
-        view.mapped = !persistent && view.listenerScene != scene;
-        view.listener = view.listenerScene ? cameraPose(*view.listenerScene) : CameraPose();
+        if (scene && !persistent && scene != mainScene && !pose.valid) {
+            pose = scenePose(*scene, &entity);
+            chosen = scene;
+        }
+        view.listenerScene = chosen;
+        view.listenerEntity = entity;
+        view.mapped = scene && !persistent && scene != mainScene && chosen != scene;
+        view.listener = pose;
         view.own = view.mapped ? cameraPose(*scene) : view.listener;
         view.hasListener = view.listener.valid && view.own.valid;
         return view;
+    }
+
+    // ---- Audio Reverb Zones (S104 R3): the strongest zone round the listener sets its group's Reverb
+
+    struct ReverbZoneState {
+        Scene* scene = nullptr;
+        Entity entity = NULL_ENTITY;
+        float weight = 0.0f;
+        std::string groupId;
+        std::string effectId;
+        // the targets it set, with their values: cleared when no zone is heard
+        std::vector<std::pair<std::string, float>> applied;
+    };
+
+    ReverbZoneState& reverbZoneState() {
+        static auto* state = new ReverbZoneState();
+        return *state;
+    }
+
+    bool reverbZonesWanted() {
+        if (!reverbZoneState().applied.empty()) return true;
+        for (Scene* scene : {Engine::getMainScene(), SceneManager::getPersistentScene()}) {
+            if (scene && scene->getComponentArray<AudioReverbZoneComponent>()->size() > 0) return true;
+        }
+        return false;
+    }
+
+    void clearReverbZoneTargets(ReverbZoneState& state) {
+        for (const auto& [target, value] : state.applied) AudioMixer::clearTarget(target);
+        state.applied.clear();
+    }
+
+    void updateReverbZones(const ListenerView& view, double unscaledDt) {
+        ReverbZoneState& state = reverbZoneState();
+        const AudioReverbZoneComponent* best = nullptr;
+        Scene* bestScene = nullptr;
+        Entity bestEntity = NULL_ENTITY;
+        float bestWeight = 0.0f;
+        if (view.hasListener) {
+            for (Scene* scene : {Engine::getMainScene(), SceneManager::getPersistentScene()}) {
+                if (!scene) continue;
+                auto zones = scene->getComponentArray<AudioReverbZoneComponent>();
+                for (size_t i = 0; i < zones->size(); i++) {
+                    const AudioReverbZoneComponent& zone = zones->getComponentFromIndex(i);
+                    const Entity entity = zones->getEntity(i);
+                    if (!zone.enabled || !scene->isEntityActiveInHierarchy(entity)) continue;
+                    const Transform* transform = scene->findComponent<Transform>(entity);
+                    if (!transform) continue;
+                    const float inner = std::isfinite(zone.minDistance) ? std::max(0.0f, zone.minDistance) : 0.0f;
+                    const float outer = std::isfinite(zone.maxDistance) ? std::max(inner, zone.maxDistance) : inner;
+                    const float distance = (transform->worldPosition - view.listener.position).length();
+                    const float weight = distance <= inner ? 1.0f : distance >= outer ? 0.0f : 1.0f - (distance - inner) / (outer - inner);
+                    if (weight > bestWeight) {
+                        bestWeight = weight;
+                        best = &zone;
+                        bestScene = scene;
+                        bestEntity = entity;
+                    }
+                }
+            }
+        }
+        state.scene = bestScene;
+        state.entity = bestEntity;
+        state.weight = bestWeight;
+
+        std::string effectId;
+        if (best) {
+            std::string groupId = best->outputGroup.empty() ? std::string() : AudioMixer::findGroupId(best->outputGroup);
+            if (groupId.empty() && AudioMixer::getDef().master()) groupId = AudioMixer::getDef().master()->id;
+            state.groupId = groupId;
+            effectId = AudioMixer::findEffectId(groupId, "reverb");
+            if (effectId.empty()) {
+                static auto* warned = new std::set<std::string>();
+                const std::string group = best->outputGroup.empty() ? std::string("Master") : best->outputGroup;
+                if (warned->insert(group).second) {
+                    Log::warn("Audio Reverb Zone: mixer group '%s' has no Reverb effect: add one to it (Audio Mixer) for the zone to be heard",
+                              group.c_str());
+                }
+            }
+        } else {
+            state.groupId.clear();
+        }
+        if (effectId != state.effectId) clearReverbZoneTargets(state);
+        state.effectId = effectId;
+        if (effectId.empty()) return;
+
+        const std::pair<const char*, float> values[] = {
+            {"wet", std::clamp(best->wet, 0.0f, 1.0f) * bestWeight}, {"roomSize", best->roomSize}, {"damp", best->damp}, {"width", best->width}};
+        std::vector<std::pair<std::string, float>> applied;
+        for (const auto& [param, value] : values) {
+            const std::string target = effectId + "/" + param;
+            const float wanted = std::isfinite(value) ? value : 0.0f;
+            auto before = std::find_if(state.applied.begin(), state.applied.end(), [&target](const auto& entry) { return entry.first == target; });
+            // over the frame, so a listener walking through the edge does not step the wet
+            if (before == state.applied.end() || std::fabs(before->second - wanted) > 1e-4f || !AudioMixer::isTargetOverridden(target)) {
+                AudioMixer::setTarget(target, wanted, (float)std::max(0.0, unscaledDt), true);
+            }
+            applied.emplace_back(target, wanted);
+        }
+        state.applied = std::move(applied);
+    }
+
+    // ---- occlusion (S104 R4, R5)
+
+    constexpr double OCCLUSION_PERIOD = 0.1;
+    constexpr double OCCLUSION_SMOOTHING = 0.15;
+    constexpr float OCCLUSION_OPEN_HZ = 22000.0f;
+
+    // a collider of the scene's 3D or 2D world between two world positions, past those ignored
+    bool occludedBetween(Scene* scene, const Vector3& from, const Vector3& to, const std::vector<Entity>& ignore) {
+        bool hit = false;
+        QueryOptions options;
+        options.layerMask = Physics::DEFAULT_RAYCAST_LAYERS;
+        options.ignore = &ignore;
+        options.triggers = QueryTriggerInteraction::IGNORE;
+#ifdef JASPERENGINE_PHYSICS_3D
+        const Vector3 delta = to - from;
+        const float distance = delta.length();
+        if (distance > 1e-4f) hit = Physics::raycast(scene, from, delta / distance, distance, options).hit;
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
+        const Vector2 flat(to.x - from.x, to.y - from.y);
+        const float flatDistance = flat.length();
+        if (!hit && flatDistance > 1e-4f) hit = Physics2D::raycast(scene, Vector2(from.x, from.y), flat / flatDistance, flatDistance, options).hit;
+#endif
+        (void)scene;
+        (void)from;
+        (void)to;
+        (void)options;
+        return hit;
+    }
+
+    // The source's occlusion this frame: a ray every OCCLUSION_PERIOD (staggered by entity) when the
+    // listener hears it at `position` (null: not placed, it opens), the amount smoothed toward its
+    // answer, and what that makes of its voices. True when its gain changed.
+    bool updateOcclusion(Scene* scene, AudioSourceComponent& audio, Entity entity, const Vector3* position, const ListenerView& view, double dt) {
+        if (position && view.hasListener) {
+            // a wait below 0: no ray yet
+            const bool first = audio.occlusionWait < 0.0;
+            if (!first) audio.occlusionWait -= std::max(0.0, dt);
+            if (first || audio.occlusionWait <= 0.0) {
+                std::vector<Entity> ignore;
+                for (Entity at = entity; at != NULL_ENTITY && ignore.size() < 64;) {
+                    ignore.push_back(at);
+                    const Transform* transform = scene->findComponent<Transform>(at);
+                    at = transform ? transform->parent : NULL_ENTITY;
+                }
+                if (view.listenerScene == scene) ignore.push_back(view.listenerEntity);
+                audio.occlusionTarget = occludedBetween(scene, view.listener.position, *position, ignore) ? 1.0f : 0.0f;
+                audio.occlusionWait = first ? OCCLUSION_PERIOD * (double)(entity % 10) / 10.0 : OCCLUSION_PERIOD;
+            }
+        } else {
+            audio.occlusionTarget = 0.0f;
+        }
+        const float step = (float)(std::max(0.0, dt) / OCCLUSION_SMOOTHING);
+        if (audio.occlusionAmount < audio.occlusionTarget) audio.occlusionAmount = std::min(audio.occlusionTarget, audio.occlusionAmount + step);
+        else if (audio.occlusionAmount > audio.occlusionTarget) audio.occlusionAmount = std::max(audio.occlusionTarget, audio.occlusionAmount - step);
+        const float amount = audio.occlusionAmount;
+        const float floorVolume = std::isfinite(audio.occlusionVolume) ? std::clamp(audio.occlusionVolume, 0.0f, 1.0f) : 1.0f;
+        const float cutoff = std::isfinite(audio.occlusionCutoff) ? std::clamp(audio.occlusionCutoff, 10.0f, OCCLUSION_OPEN_HZ) : OCCLUSION_OPEN_HZ;
+        audio.occlusionLowpass = std::exp(std::log(OCCLUSION_OPEN_HZ) * (1.0f - amount) + std::log(cutoff) * amount);
+        const float gain = 1.0f + (floorVolume - 1.0f) * amount;
+        const bool changed = gain != audio.occlusionGain;
+        audio.occlusionGain = gain;
+        return changed;
     }
 
     const SoundEventSpatial* eventSpatial(const std::shared_ptr<const SoundEventDef>& def) {
@@ -575,13 +865,12 @@ namespace {
         float pan = 0.0f;
     };
 
-    SpatialMix spatialMix(const AudioSourceComponent& audio, const SoundEventSpatial* spatial, const Vector3& position, const CameraPose& listener) {
+    SpatialMix spatialMixOf(AudioSourceAttenuation model, float minDistance, float maxDistance, float rolloff, const Vector3& position,
+                            const CameraPose& listener) {
         SpatialMix mix;
         const Vector3 offset = position - listener.position;
         const float distance = offset.length();
-        mix.gain = distanceGain(spatial ? spatial->attenuation : audio.attenuationModel, distance,
-                                spatial ? spatial->minDistance : audio.minDistance, spatial ? spatial->maxDistance : audio.maxDistance,
-                                spatial ? spatial->rolloff : audio.attenuationRolloffFactor);
+        mix.gain = distanceGain(model, distance, minDistance, maxDistance, rolloff);
         if (!(distance > 0.0f)) return mix;
         // SoLoud's listener space (lookatRH(view, up)): x is up x view, the listener's left
         const Vector3 direction = offset / distance;
@@ -600,6 +889,11 @@ namespace {
             mix.pan = std::clamp((float)(std::atan2(channel[1], channel[0]) * 4.0 / 3.14159265358979323846) - 1.0f, -1.0f, 1.0f);
         }
         return mix;
+    }
+
+    SpatialMix spatialMix(const AudioSourceComponent& audio, const SoundEventSpatial* spatial, const Vector3& position, const CameraPose& listener) {
+        if (spatial) return spatialMixOf(spatial->attenuation, spatial->minDistance, spatial->maxDistance, spatial->rolloff, position, listener);
+        return spatialMixOf(audio.attenuationModel, audio.minDistance, audio.maxDistance, audio.attenuationRolloffFactor, position, listener);
     }
 
     // A playing voice crosses Spatial Blend 1: SoLoud fixes a voice's 3D at play3d, so its 3D flag is
@@ -696,9 +990,12 @@ IosAudioSession AudioSystem::iosSessionFromName(const std::string& name){
 void AudioSystem::applyOutputStage(){
     SoLoud::Soloud& soloud = getSoloud();
     const bool linear = config.outputStage == AudioOutputStage::Linear;
-    // the mixer reads both once per mix
+    // the mixer thread reads both once per mix, holding the audio mutex (a local patch,
+    // engine/libs/soloud/CMakeLists.txt); setPostClipScaler takes it itself
+    soloud.lockAudioMutex_internal();
     soloud.mFlags = linear ? (soloud.mFlags & ~(unsigned int)SoLoud::Soloud::CLIP_ROUNDOFF)
                            : (soloud.mFlags | (unsigned int)SoLoud::Soloud::CLIP_ROUNDOFF);
+    soloud.unlockAudioMutex_internal();
     soloud.setPostClipScaler(linear ? 1.0f : 0.95f);
     Log::print("Audio output stage: %s", config.outputStage == AudioOutputStage::Linear ? "linear" : "roundoff");
 }
@@ -854,6 +1151,58 @@ void AudioSystem::pumpDeterministic(double unscaledSeconds){
 
 uint64_t AudioSystem::getMixedFrames(){
     return mixedFrames;
+}
+
+double AudioSystem::getDspTime(){
+    if (!inited) return 0.0;
+    SoLoud::Soloud& soloud = getSoloud();
+    soloud.lockAudioMutex_internal();
+    const unsigned long long frames = soloud.mMixedFrames;
+    soloud.unlockAudioMutex_internal();
+    return (double)frames / (double)std::max(1u, soloud.getBackendSamplerate());
+}
+
+double AudioSystem::getOutputLatency(){
+    if (!inited) return 0.0;
+    SoLoud::Soloud& soloud = getSoloud();
+    return (double)(soloud.mBackendLatencyFrames + getDeterministicLatency()) / (double)std::max(1u, soloud.getBackendSamplerate());
+}
+
+uint32_t AudioSystem::getFramesUntilDspTime(double dspTime){
+    if (!inited || !std::isfinite(dspTime)) return 0;
+    SoLoud::Soloud& soloud = getSoloud();
+    soloud.lockAudioMutex_internal();
+    const unsigned long long frames = soloud.mMixedFrames;
+    soloud.unlockAudioMutex_internal();
+    const double target = std::round(dspTime * (double)soloud.getBackendSamplerate());
+    if (!(target > (double)frames)) return 0;
+    return (uint32_t)std::min(target - (double)frames, (double)UINT32_MAX);
+}
+
+AudioSystem::ListenerStatus AudioSystem::getListenerStatus(){
+    ListenerStatus status;
+    Scene* scene = Engine::getMainScene() ? Engine::getMainScene() : SceneManager::getPersistentScene();
+    if (!scene) return status;
+    const ListenerView view = listenerViewOf(scene);
+    status.valid = view.listener.valid;
+    status.scene = view.listenerScene;
+    status.entity = view.listenerEntity;
+    status.position = view.listener.position;
+    status.component = view.listenerScene && view.listenerEntity != NULL_ENTITY &&
+                       view.listenerScene->findComponent<AudioListenerComponent>(view.listenerEntity) != nullptr;
+    return status;
+}
+
+AudioSystem::ReverbZoneStatus AudioSystem::getReverbZoneStatus(){
+    ReverbZoneStatus status;
+    const ReverbZoneState& state = reverbZoneState();
+    if (state.entity == NULL_ENTITY) return status;
+    status.scene = state.scene;
+    status.entity = state.entity;
+    status.weight = state.weight;
+    status.groupId = state.groupId;
+    status.hasReverb = !state.effectId.empty();
+    return status;
 }
 
 unsigned int AudioSystem::getDeterministicLatency(const std::string& groupId){
@@ -1477,6 +1826,8 @@ unsigned int AudioSystem::startVoice(AudioSourceComponent& audio, SoLoud::AudioS
     const std::string& groupId = extras.groupId ? *extras.groupId : audio.resolvedGroup;
     // a Spatial Blend between 0 and 1: the engine's attenuation (S97 REQ-18)
     if (!use3D && audio.blended) volume *= audio.blendGain;
+    // occluded now (S104 R5)
+    volume *= audio.occlusionGain;
 
     // the global budget (spec A11): past maxVoices the least important voice goes, the oldest
     // of them first; a new voice less important than all of them does not start
@@ -1682,8 +2033,20 @@ void AudioSystem::preloadEvent(AudioSourceComponent& audio){
     const std::string name = audio.event.guid.isNull() ? audio.event.path : audio.event.guid.str();
     const SoundEventAsset* event = SoundEventLibrary::find(name);
     if (!event) return;
-    for (const SoundEventClip& clip : event->def->clips) {
-        if (!clip.clip.path.empty()) SoundPool::loadClip(clip.clip.path, audio.loadType);
+    // its clips and those of the events nested in it, each event once
+    std::vector<const SoundEventAsset*> events = {event};
+    for (size_t at = 0; at < events.size(); at++) {
+        for (const SoundEventClip& clip : events[at]->def->clips) {
+            const std::string nested = SoundEventLibrary::nestedName(clip);
+            if (nested.empty()) {
+                if (!clip.clip.path.empty()) SoundPool::loadClip(clip.clip.path, audio.loadType);
+                continue;
+            }
+            const SoundEventAsset* child = SoundEventLibrary::find(nested);
+            if (child && std::find(events.begin(), events.end(), child) == events.end()) {
+                events.push_back(child);
+            }
+        }
     }
 }
 
@@ -1733,33 +2096,38 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
         }
     }
 
-    // 3. the pick, with the play's generator: consumed whatever happens to its voices
+    // 3. the pick, with the play's generator: consumed whatever happens to its voices; a nested
+    // event's entry is that event's own pick
     const SoundEventPick pick = SoundEventLibrary::pick(event, now);
+    std::vector<PickedVoice> picked;
+    std::vector<std::string> chain = {event.key};
+    expandPick(def, pick, PickedVoice(), chain, now, picked);
 
     // 4. a voice per clip of the pick, each through the source's cap and the global budget
     const unsigned int rate = getSoloud().getBackendSamplerate();
-    const SoundEventSpatial* spatial = def.spatial ? &*def.spatial : nullptr;
-    for (size_t layer = 0; layer < pick.clips.size(); layer++) {
-        const int index = pick.clips[layer];
-        const SoundEventClip& clip = def.clips[index];
+    const SoundEventSpatial* spatial = play.spatial ? play.spatial : def.spatial ? &*def.spatial : nullptr;
+    for (size_t layer = 0; layer < picked.size(); layer++) {
+        const PickedVoice& voice = picked[layer];
+        const int index = voice.variation;
+        const std::string& clipPath = voice.path;
         // 5. a clip that does not load is skipped; the other picks do not change
-        const SoundLoadResult loaded = SoundPool::loadClipNow(clip.clip.path, audio.loadType);
+        const SoundLoadResult loaded = SoundPool::loadClipNow(clipPath, audio.loadType);
         if (loaded.state != ResourceLoadState::Finished || !loaded.data) {
-            if (soundEventWarnings().insert("clip:" + event.key + ":" + clip.clip.path).second) {
-                Log::warn("Sound Event '%s': clip '%s' does not load", event.path.c_str(), clip.clip.path.c_str());
+            if (soundEventWarnings().insert("clip:" + event.key + ":" + clipPath).second) {
+                Log::warn("Sound Event '%s': clip '%s' does not load", event.path.c_str(), clipPath.c_str());
             }
-            logReject("missing_clip", play.entity, clip.clip.path, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
+            logReject("missing_clip", play.entity, clipPath, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
             continue;
         }
         const bool firstMain = !oneShot && started.handles.empty();
         if (!firstMain && !makeSourceRoom(audio, instance)) {
-            logReject("max_voices", play.entity, clip.clip.path, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
+            logReject("max_voices", play.entity, clipPath, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
             continue;
         }
 
-        const float volumeScale = (float)(std::pow(10.0, (pick.volumeDb + (double)clip.volumeDb) / 20.0) * (double)play.impactGain * (double)play.volumeScale);
-        const float speedScale = (float)(std::pow(2.0, (pick.pitchSemitones + (double)clip.pitchSemitones) / 12.0) * (double)play.speedScale);
-        const double delayMs = std::max(pick.delayMs + (double)clip.delayMs, 0.0);
+        const float volumeScale = (float)(std::pow(10.0, voice.volumeDb / 20.0) * (double)play.impactGain * (double)play.volumeScale);
+        const float speedScale = (float)(std::pow(2.0, voice.pitchSemitones / 12.0) * (double)play.speedScale);
+        const double delayMs = std::max(voice.delayMs, 0.0);
 
         VoiceExtras extras;
         extras.speedScale = speedScale;
@@ -1773,7 +2141,7 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
         extras.trigger = play.trigger;
         extras.impactSpeed = play.impactSpeed;
         extras.entity = play.entity;
-        extras.clip = clip.clip.path.c_str();
+        extras.clip = clipPath.c_str();
         extras.event = event.key.c_str();
         extras.eventPath = event.path.c_str();
         extras.variation = index;
@@ -1821,7 +2189,7 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
     return started;
 }
 
-bool AudioSystem::startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position){
+bool AudioSystem::startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position, uint32_t scheduledFrames){
     const std::string name = audio.event.guid.isNull() ? audio.event.path : audio.event.guid.str();
     const SoundEventAsset* event = resolveSourceEvent(name, entity, "main", "event", "", -1.0f);
     if (!event) return false;
@@ -1835,6 +2203,7 @@ bool AudioSystem::startMainEvent(AudioSourceComponent& audio, Entity entity, boo
         play.delayFrames = audio.timelineDelayFrames;
         play.speedScale = audio.timelineSpeedScale;
     }
+    play.delayFrames += scheduledFrames;
     const StartedPlay started = startEvent(*event, play);
     if (started.handles.empty()) return false;
     audio.mainEventName = audio.event.path;
@@ -1852,7 +2221,7 @@ void AudioSystem::preloadEvent(AudioSourceComponent&){
 void AudioSystem::clipVariation(AudioSourceComponent&, Entity, float&, float&){
 }
 
-bool AudioSystem::startMainEvent(AudioSourceComponent&, Entity, bool, const Vector3&){
+bool AudioSystem::startMainEvent(AudioSourceComponent&, Entity, bool, const Vector3&, uint32_t){
     return false;
 }
 
@@ -2194,6 +2563,9 @@ void AudioSystem::update(double dt){
     }
 #endif
 
+    // the main scene's system follows the listener through the reverb zones, sounds or not
+    if (inited && scene == Engine::getMainScene() && reverbZonesWanted()) updateReverbZones(listenerViewOf(scene), unscaledDt);
+
     // nothing to place: the next frame's speeds start afresh
     if (audios->size() == 0 && pendingPointVoices.empty() && pointVoices.empty() && !anyFree) {
         motionFresh = false;
@@ -2220,7 +2592,7 @@ void AudioSystem::update(double dt){
     listenerVelocity = Vector3(0, 0, 0);
     if (hasListener) {
         const Vector3 position = listenerPose.position;
-        const Entity cameraEntity = listenerScene->getCamera();
+        const Entity cameraEntity = view.listenerEntity;
         if (doppler && motionFresh && listenerTracked && listenerTrackedScene == listenerScene && listenerTrackedCamera == cameraEntity) {
             listenerVelocity = dopplerVelocity(cameraLastPosition, position, unscaledDt, 1.0f);
         }
@@ -2308,6 +2680,17 @@ void AudioSystem::update(double dt){
         }
         // the voices take the new gain with the volume, and the new pan below
         if (audio.blended != wasBlended || audio.blendGain != gainBefore) audio.lastVolumeApplied = -1;
+        // occlusion (S104): a mapped layer's sources are not where the ray would go
+        if (audio.occlusion) {
+            if (updateOcclusion(scene, audio, entity, placed && !view.mapped ? &worldPosition : nullptr, view, unscaledDt)) audio.lastVolumeApplied = -1;
+        } else if (audio.occlusionGain != 1.0f || audio.occlusionWait >= 0.0) {
+            audio.occlusionAmount = 0.0f;
+            audio.occlusionTarget = 0.0f;
+            audio.occlusionWait = -1.0;
+            audio.occlusionGain = 1.0f;
+            audio.occlusionLowpass = OCCLUSION_OPEN_HZ;
+            audio.lastVolumeApplied = -1;
+        }
         const bool repan = audio.blended != wasBlended || audio.blendPan != panBefore;
 
         // set, the event is what the source plays: its clip is ignored, with no fallback
@@ -2488,8 +2871,12 @@ void AudioSystem::update(double dt){
                     }
                     audio.state = AudioSourceState::Playing;
                     audio.voicePaused = desiredPause(audio);
+                    // AudioSource.playScheduled: its first sample at that DSP time
+                    const uint32_t scheduledFrames = audio.scheduledDspTime >= 0.0 ? getFramesUntilDspTime(audio.scheduledDspTime) : 0;
+                    audio.scheduledDspTime = -1.0;
+                    const uint32_t delayed = (audio.timelineStart ? audio.timelineDelayFrames : 0u) + scheduledFrames;
                     if (eventMode) {
-                        startMainEvent(audio, entity, use3DAudio, worldPosition);
+                        startMainEvent(audio, entity, use3DAudio, worldPosition, scheduledFrames);
                     } else {
                         audio.mainVolumeScale = 1.0f;
                         audio.mainSpeedScale = 1.0f;
@@ -2497,7 +2884,7 @@ void AudioSystem::update(double dt){
                         if (audio.timelineStart) audio.mainSpeedScale *= audio.timelineSpeedScale;
                         VoiceExtras extras;
                         extras.speedScale = audio.mainSpeedScale;
-                        extras.delayFrames = audio.timelineStart ? audio.timelineDelayFrames : 0;
+                        extras.delayFrames = (audio.timelineStart ? audio.timelineDelayFrames : 0) + scheduledFrames;
                         extras.cause = cause;
                         extras.entity = entity;
                         extras.clip = audio.filename.c_str();
@@ -2512,6 +2899,9 @@ void AudioSystem::update(double dt){
                         audio.playingTime = 0;
                         audio.state = AudioSourceState::Stopped;
                     } else {
+                        // its position runs at its speed through the delay: getPlaybackTime takes it off
+                        audio.mainDelayStream = (double)delayed / (double)std::max(1u, getSoloud().getBackendSamplerate()) *
+                                                (double)audio.speed * (double)audio.mainSpeedScale;
                         audio.lastVolumeApplied = audio.volume;
                         audio.needUpdate = true;
                         events.push_back({entity, EventStart});
@@ -2585,8 +2975,8 @@ void AudioSystem::update(double dt){
             const bool smooth = audio.fade.active && frame > 0.0;
             // (a moving blended source: its gain glides over the frame too)
             auto write = [&](unsigned int handle, float volume) {
-                volume *= audio.blendGain;
-                if (smooth || (audio.blended && frame > 0.0)) soloud.fadeVolume(handle, volume, frame);
+                volume *= audio.blendGain * audio.occlusionGain;
+                if (smooth || ((audio.blended || audio.occlusion) && frame > 0.0)) soloud.fadeVolume(handle, volume, frame);
                 else soloud.setVolume(handle, volume);
             };
             if (audio.handle != 0) write(audio.handle, (float)audio.volume * audio.mainVolumeScale);
@@ -2623,7 +3013,13 @@ void AudioSystem::update(double dt){
 
     updatePointVoices(unscaledDt, hasListener, heard);
     for (const PointVoice& voice : pointVoices) any3D = any3D || voice.is3D;
-    if (anyFree) updateFreeVoices(dt, unscaledDt, hasListener, heard, doppler && motionFresh, any3D);
+    if (anyFree) {
+        const FreeMix mixAt = [&listenerPose](const Vector3& position, const SoundEventSpatial& spatial) {
+            const SpatialMix mix = spatialMixOf(spatial.attenuation, spatial.minDistance, spatial.maxDistance, spatial.rolloff, position, listenerPose);
+            return std::make_pair(mix.gain, mix.pan);
+        };
+        updateFreeVoices(dt, unscaledDt, hasListener, heard, doppler && motionFresh, any3D, mixAt);
+    }
 
     // the next frame's velocities measure from this one's positions
     motionFresh = true;
@@ -2649,7 +3045,7 @@ void AudioSystem::update(double dt){
 
 void AudioSystem::placeListener(Scene& listenerScene){
     listenerPlacedScene = &listenerScene;
-    const CameraPose pose = cameraPose(listenerScene);
+    const CameraPose pose = scenePose(listenerScene, nullptr);
     const Vector3& position = pose.position;
     const Vector3& view = pose.view;
     const Vector3& up = pose.worldUp;
@@ -2718,8 +3114,16 @@ void AudioSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
 
 namespace {
 
-    constexpr uint32_t BOUND_HIT_2D = 1, BOUND_BEGIN_2D = 2, BOUND_SENSOR_2D = 4, BOUND_CONTACT_3D = 8;
+    // (each under the physics it binds: a player variant without that physics has no use for it)
+#ifdef JASPERENGINE_PHYSICS_2D
+    constexpr uint32_t BOUND_HIT_2D = 1, BOUND_BEGIN_2D = 2, BOUND_SENSOR_2D = 4;
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    constexpr uint32_t BOUND_CONTACT_3D = 8;
+#endif
+#if defined(JASPERENGINE_PHYSICS_2D) || defined(JASPERENGINE_PHYSICS_3D)
     constexpr const char* PHYSICS_TRIGGER_TAG = "jasperengine:audio:physics;";
+#endif
 
     std::string uiTriggerTag(Entity entity) {
         return "jasperengine:audio:e" + std::to_string(entity) + ";";
@@ -2964,6 +3368,18 @@ SoundHandle AudioSystem::playFree(const std::string& eventOrClip, const PlayOpti
         Log::warn("Audio.play('%s'): a value is not a number; nothing plays", eventOrClip.c_str());
         return SoundHandle();
     }
+    // the distance options as an AudioSource's 3D settings take them
+    const bool badMin = options.minDistance && !(std::isfinite(*options.minDistance) && *options.minDistance > 0.0f);
+    const bool badMax = options.maxDistance && !(std::isfinite(*options.maxDistance) && *options.maxDistance > 0.0f);
+    const bool badOrder = options.minDistance && options.maxDistance && *options.maxDistance < *options.minDistance;
+    const bool badRolloff = options.rolloff && !(std::isfinite(*options.rolloff) && *options.rolloff >= 0.0f);
+    const bool badModel = options.attenuation && ((int)*options.attenuation < (int)AudioSourceAttenuation::NO_ATTENUATION ||
+                                                  (int)*options.attenuation > (int)AudioSourceAttenuation::EXPONENTIAL_DISTANCE);
+    if (badMin || badMax || badOrder || badRolloff || badModel || !std::isfinite(options.spatialBlend)) {
+        Log::warn("Audio.play('%s'): minDistance and maxDistance are above 0 with maxDistance >= minDistance, rolloff is from 0, "
+                  "attenuation an AudioSourceAttenuation and spatialBlend a number; nothing plays", eventOrClip.c_str());
+        return SoundHandle();
+    }
     Scene* owner = options.scene ? options.scene : (options.targetScene ? options.targetScene : Engine::getMainScene());
     if (!owner) {
         Log::warn("Audio.play('%s'): no scene to play in", eventOrClip.c_str());
@@ -3000,6 +3416,11 @@ SoundHandle AudioSystem::playFree(const std::string& eventOrClip, const PlayOpti
     play.target = options.target;
     play.wants3D = options.target != NULL_ENTITY || options.position.has_value();
     play.loop = options.loop;
+    play.minDistance = options.minDistance;
+    play.maxDistance = options.maxDistance;
+    play.rolloff = options.rolloff;
+    play.attenuation = options.attenuation;
+    play.spatialBlend = std::clamp(options.spatialBlend, 0.0f, 1.0f);
     if (options.position) play.position = *options.position;
     const SoundHandle handle(slot + 1, play.generation);
     const uint32_t generation = play.generation;
@@ -3061,10 +3482,40 @@ bool AudioSystem::startFree(uint32_t slot){
         position = transform->worldPosition;
         play.position = position;
     }
-    play.is3D = play.wants3D && scene && cameraPose(*scene).valid;
+    const bool placeable = play.wants3D && scene && listenerViewOf(scene).hasListener;
+    play.is3D = placeable && play.spatialBlend >= 1.0f;
 
-    if (SoundEventLibrary::isEventName(play.name)) {
-        const SoundEventAsset* event = SoundEventLibrary::find(play.name);
+    const bool isEvent = SoundEventLibrary::isEventName(play.name);
+    const SoundEventAsset* event = isEvent ? SoundEventLibrary::find(play.name) : nullptr;
+    // the distance model: the event's spatial, else Unity's PlayClipAtPoint's, each value the play
+    // gives replacing its own
+    const bool spatialOptions = play.minDistance || play.maxDistance || play.rolloff || play.attenuation;
+    play.spatial = SoundEventSpatial();
+    play.spatial.attenuation = AudioSourceAttenuation::INVERSE_DISTANCE;
+    if (event && event->def->spatial) play.spatial = *event->def->spatial;
+    if (play.minDistance) play.spatial.minDistance = *play.minDistance;
+    if (play.maxDistance) play.spatial.maxDistance = *play.maxDistance;
+    if (play.rolloff) play.spatial.rolloff = *play.rolloff;
+    if (play.attenuation) play.spatial.attenuation = *play.attenuation;
+    play.spatial.maxDistance = std::max(play.spatial.maxDistance, play.spatial.minDistance);
+
+    // a blend between 0 and 1: 2D voices that start at their blended gain and pan
+    play.blended = placeable && play.spatialBlend > 0.0f && play.spatialBlend < 1.0f;
+    play.blendGain = 1.0f;
+    play.blendPan = play.pan;
+    if (play.blended) {
+        const ListenerView view = listenerViewOf(scene);
+        if (view.hasListener) {
+            const SpatialMix mix = spatialMix(defaults, &play.spatial, view.heard(position), view.listener);
+            play.blendGain = 1.0f + (mix.gain - 1.0f) * play.spatialBlend;
+            play.blendPan = play.pan + (mix.pan - play.pan) * play.spatialBlend;
+        }
+        defaults.blended = true;
+        defaults.blendGain = play.blendGain;
+        defaults.blendPan = play.blendPan;
+    }
+
+    if (isEvent) {
         if (!event) {
             if (soundEventWarnings().insert("event:" + play.name).second) {
                 Log::warn("Audio.play: Sound Event '%s' does not resolve: nothing plays", play.name.c_str());
@@ -3074,6 +3525,7 @@ bool AudioSystem::startFree(uint32_t slot){
             return false;
         }
         EventPlay request;
+        if (spatialOptions) request.spatial = &play.spatial;
         request.owner = EventPlay::Owner::OneShot;
         request.audio = &defaults;
         request.use3D = play.is3D;
@@ -3111,6 +3563,7 @@ bool AudioSystem::startFree(uint32_t slot){
         extras.delayFrames = play.delayFrames;
         // looped as an event's voice: from the clip's loop start, until stopped
         extras.eventLoop = play.loop;
+        extras.spatial = &play.spatial;
         const unsigned int handle = startVoice(defaults, *loaded.data, play.volume, play.is3D, position, false, extras);
         if (handle != 0) {
             FreeVoice free;
@@ -3130,7 +3583,7 @@ bool AudioSystem::startFree(uint32_t slot){
 }
 
 void AudioSystem::updateFreeVoices(double scaledDt, double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard,
-                                   bool doppler, bool& any3D){
+                                   bool doppler, bool& any3D, const FreeMix& mixAt){
     std::lock_guard<std::recursive_mutex> lock(freeMutex());
     std::vector<FreePlay>& plays = freePlays();
     const bool held = paused || !schedulerEnabled || listenerPaused;
@@ -3177,8 +3630,8 @@ void AudioSystem::updateFreeVoices(double scaledDt, double unscaledDt, bool hasL
             play.volume = (float)(fade.from + (fade.to - fade.from) * t);
             const double frame = std::max(0.0, unscaledDt);
             for (const FreeVoice& voice : play.voices) {
-                if (frame > 0.0) soloud.fadeVolume(voice.handle, play.volume * voice.volumeScale, frame);
-                else soloud.setVolume(voice.handle, play.volume * voice.volumeScale);
+                if (frame > 0.0) soloud.fadeVolume(voice.handle, play.volume * voice.volumeScale * play.blendGain, frame);
+                else soloud.setVolume(voice.handle, play.volume * voice.volumeScale * play.blendGain);
             }
             if (t >= 1.0) {
                 const AudioFade done = fade;
@@ -3194,7 +3647,7 @@ void AudioSystem::updateFreeVoices(double scaledDt, double unscaledDt, bool hasL
                     for (const FreeVoice& voice : play.voices) {
                         soloud.setPause(voice.handle, true);
                         pauseVoiceLine(voice.handle, true);
-                        soloud.setVolume(voice.handle, play.volume * voice.volumeScale);
+                        soloud.setVolume(voice.handle, play.volume * voice.volumeScale * play.blendGain);
                     }
                     play.appliedPause = true;
                 }
@@ -3213,6 +3666,23 @@ void AudioSystem::updateFreeVoices(double scaledDt, double unscaledDt, bool hasL
             play.lastHeard = place;
             play.heardTracked = true;
             any3D = true;
+        } else if (play.blended && hasListener && mixAt) {
+            // a Spatial Blend between 0 and 1: its 2D voices glide to this frame's blended gain and pan
+            const std::pair<float, float> mix = mixAt(heard(play.position), play.spatial);
+            const float gain = 1.0f + (mix.first - 1.0f) * play.spatialBlend;
+            const float pan = play.pan + (mix.second - play.pan) * play.spatialBlend;
+            if (gain != play.blendGain && !play.fade.active) {
+                const double frame = std::max(0.0, unscaledDt);
+                for (const FreeVoice& voice : play.voices) {
+                    if (frame > 0.0) soloud.fadeVolume(voice.handle, play.volume * voice.volumeScale * gain, frame);
+                    else soloud.setVolume(voice.handle, play.volume * voice.volumeScale * gain);
+                }
+            }
+            if (pan != play.blendPan) {
+                for (const FreeVoice& voice : play.voices) soloud.setPan(voice.handle, pan);
+            }
+            play.blendGain = gain;
+            play.blendPan = pan;
         }
     }
 }
@@ -3368,7 +3838,7 @@ void AudioSystem::freeSet(uint32_t id, uint32_t generation, FreeValue value, flo
         case FreeValue::Volume:
             play->volume = std::max(0.0f, amount);
             play->fade = AudioFade();
-            for (const FreeVoice& voice : play->voices) soloud.setVolume(voice.handle, play->volume * voice.volumeScale);
+            for (const FreeVoice& voice : play->voices) soloud.setVolume(voice.handle, play->volume * voice.volumeScale * play->blendGain);
             break;
         case FreeValue::Pitch:
             play->pitch = amount > 0.0f ? amount : 0.0001f;
@@ -3376,7 +3846,8 @@ void AudioSystem::freeSet(uint32_t id, uint32_t generation, FreeValue value, flo
             break;
         case FreeValue::Pan:
             play->pan = std::clamp(amount, -1.0f, 1.0f);
-            if (!play->is3D) {
+            // a blended play takes it into its pan at its next update
+            if (!play->is3D && !play->blended) {
                 for (const FreeVoice& voice : play->voices) soloud.setPan(voice.handle, play->pan);
             }
             break;
@@ -3513,7 +3984,7 @@ void AudioSystem::updateMusicSystem(double unscaledSeconds){
     AudioSystem& system = musicSystem();
     system.paused = isMusicHeld();
     bool any3D = false;
-    system.updateFreeVoices(unscaledSeconds, unscaledSeconds, false, [](const Vector3& position) { return position; }, false, any3D);
+    system.updateFreeVoices(unscaledSeconds, unscaledSeconds, false, [](const Vector3& position) { return position; }, false, any3D, FreeMix());
 }
 
 void AudioSystem::stopMusicSystem(const char* reason){
@@ -3555,7 +4026,7 @@ void AudioSystem::drainTriggers(){
 void AudioSystem::forgetFreeVoices(){
 }
 
-void AudioSystem::updateFreeVoices(double, double, bool, const std::function<Vector3(const Vector3&)>&, bool, bool&){
+void AudioSystem::updateFreeVoices(double, double, bool, const std::function<Vector3(const Vector3&)>&, bool, bool&, const FreeMix&){
 }
 
 AudioSystem::PhysicsCallbackScope::PhysicsCallbackScope(){

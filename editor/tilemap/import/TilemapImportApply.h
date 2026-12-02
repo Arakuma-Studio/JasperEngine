@@ -91,11 +91,11 @@ namespace jasperengine::editor::tilemapimport {
     ImportResult reimportLinked(Project* project, uint32_t sceneId, Entity gridEntity);
 
     // S05's hook: the linked imports of the open scenes whose map or one of its external files is
-    // among `changed` (absolute) re-import: S50's linked Grids here, S104's Map Import roots
+    // among `changed` (absolute) re-import: S50's linked Grids here, S106's Map Import roots
     // (LevelImportApply.h) after them. A failure is logged and keeps the previous version.
     void linkedSourcesChanged(Project& project, const std::vector<std::filesystem::path>& changed);
 
-    // What S50's apply and S104's (LevelImportApply.cpp) share
+    // What S50's apply and S106's (LevelImportApply.cpp) share
     namespace detail {
 
         bool readTextFile(const std::filesystem::path& path, std::string& out);

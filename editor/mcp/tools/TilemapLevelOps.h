@@ -3,7 +3,7 @@
 
 #pragma once
 
-// Levels for agents in edit_tilemap and get_tilemap (docs/specs/S104-level-design.md R65, R119,
+// Levels for agents in edit_tilemap and get_tilemap (docs/specs/S106-level-design.md R65, R119,
 // R121, R124, R129, R132; guide docs/mcp/guide/tilemaps.md "Levels"). TilemapGridTools.cpp asks
 // these first; they add no parameter to either tool: the ops are free-form objects, and get_tilemap
 // answers by the kind of its `entity`.

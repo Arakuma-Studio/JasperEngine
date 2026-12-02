@@ -3,12 +3,16 @@
 
 #pragma once
 
+#include "ecs/Entity.h"
 #include "mcp/McpJson.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace jasperengine::editor {
@@ -118,6 +122,20 @@ namespace jasperengine::editor::mcp {
     void registerEcsTools(McpRegistry& registry);
     void registerDiagnosticsTools(McpRegistry& registry);
     void registerAtmosphereTools(McpRegistry& registry);
+    void registerLightingTools(McpRegistry& registry);   // S105 (LightingTools.cpp): bake_lighting, apply_light_preset, get_lighting_info
+
+    // set_properties' next after an edit that made a baked light stale (S105 R77, LightingTools.cpp):
+    // the scene's staleness before the edit, compared after it, so free fields (colour, intensity,
+    // effect) never earn one. A scene without a bake takes no snapshot.
+    namespace lightingtools {
+        struct BakeBaseline {
+            bool active = false;
+            std::map<Entity, std::pair<int, uint32_t>> lights;   // state, stale reason bits
+        };
+        BakeBaseline bakeBaseline(Project* project, uint32_t sceneId);
+        // "" when no baked light went stale
+        std::string bakeNext(Project* project, uint32_t sceneId, const BakeBaseline& before);
+    }
     void registerProfilerTools(McpRegistry& registry);
     // S54: capture_model_lods (group meshes, shared with S53's model import tools)
     void registerMeshLodTools(McpRegistry& registry);
@@ -192,8 +210,8 @@ namespace jasperengine::editor::mcp {
     void registerNavigationTools(McpRegistry& registry);
     void registerVcsTools(McpRegistry& registry);   // S29 (VcsTools.cpp)
     void registerTilesetTools(McpRegistry& registry);   // S50 (TilesetTools.cpp): edit_tileset, import_tilemap
-    void registerTileRulesTools(McpRegistry& registry);   // S104 (TileRulesTools.cpp): edit_tile_rules
-    void registerLevelCheckTools(McpRegistry& registry);   // S104 (LevelCheckTools.cpp): check_level
+    void registerTileRulesTools(McpRegistry& registry);   // S106 (TileRulesTools.cpp): edit_tile_rules
+    void registerLevelCheckTools(McpRegistry& registry);   // S106 (LevelCheckTools.cpp): check_level
     void registerPaletteTools(McpRegistry& registry);   // S43 (PaletteTools.cpp): edit_palette, apply_palette
     void registerPixelArtTools(McpRegistry& registry);   // S42 (PixelArtTools.cpp): check_pixel_art
     void registerPixelFxTools(McpRegistry& registry);   // S48 (PixelFxTools.cpp): capture_contact_sheet

@@ -581,6 +581,14 @@
    "label": "Doppler",
    "path": "dopplerFactor",
    "read_only": false
+  },
+  {
+   "component": "audiosource",
+   "group": "3D Audio Source Settings",
+   "kind": "Bool",
+   "label": "Occlusion",
+   "path": "occlusion",
+   "read_only": false
   }
  ],
  "audio_source_3d#1": [
@@ -806,6 +814,14 @@
    "kind": "FloatPositive",
    "label": "Doppler",
    "path": "dopplerFactor",
+   "read_only": false
+  },
+  {
+   "component": "audiosource",
+   "group": "3D Audio Source Settings",
+   "kind": "Bool",
+   "label": "Occlusion",
+   "path": "occlusion",
    "read_only": false
   }
  ],
@@ -1871,6 +1887,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -1898,6 +1922,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -1993,6 +2025,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": true
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -2044,6 +2084,14 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
    "read_only": false
   }
  ],
@@ -2099,6 +2147,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": true
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -2150,6 +2206,14 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
    "read_only": false
   }
  ],
@@ -4707,6 +4771,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -4734,6 +4806,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -4933,6 +5013,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -4960,6 +5048,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -5517,6 +5613,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -5576,6 +5680,22 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Pattern",
+   "kind": "Enum",
+   "label": "Pattern",
+   "path": "pattern",
    "read_only": false
   }
  ],
@@ -7351,6 +7471,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -7442,6 +7570,22 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Pattern",
+   "kind": "Enum",
+   "label": "Pattern",
+   "path": "pattern",
    "read_only": false
   }
  ],
@@ -7585,6 +7729,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -7612,6 +7764,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -7723,6 +7883,14 @@
    "group": "",
    "kind": "Bool",
    "label": "Flip Y",
+   "path": "mirrorY",
+   "read_only": false
+  },
+  {
+   "component": "sprite",
+   "group": "",
+   "kind": "Bool",
+   "label": "Texture Flip Y",
    "path": "flipY",
    "read_only": false
   },
@@ -7965,6 +8133,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -7992,6 +8168,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -8537,6 +8721,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -8564,6 +8756,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {

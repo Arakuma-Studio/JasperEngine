@@ -358,6 +358,10 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
     RowSettings settingsCollision;
     settingsCollision.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineCollision);
     settingsCollision.help = "Mesh: static colliders of the generated mesh (3D); Chain 2D: a Box2D chain of the centreline";
+    RowSettings settingsChainSide;
+    settingsChainSide.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineChainSide);
+    settingsChainSide.help = "The side of the line that collides, looking along the spline (a line drawn left to right: Left is above it); "
+                             "Both: from either side, as Unity's Edge Collider 2D";
     RowSettings settings01;
     settings01.floatMin = 0.0f;
     settings01.floatMax = 1.0f;
@@ -405,6 +409,7 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
     }
     propertyRow(RowPropertyType::FloatPositive, cpType, "tilesPerMetreU", "Tiles Per Metre U", sceneProject, entities, settings);
     propertyRow(RowPropertyType::FloatPositive, cpType, "tilesPerMetreV", "Tiles Per Metre V", sceneProject, entities, settings);
+    propertyRow(RowPropertyType::Vector2, cpType, "uvOffset", "UV Offset", sceneProject, entities);
     if (swept){
         propertyRow(RowPropertyType::Enum, cpType, "corners", "Corners", sceneProject, entities, settingsCorners);
         propertyRow(RowPropertyType::Bool, cpType, "endCaps", "End Caps", sceneProject, entities);
@@ -420,6 +425,9 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
         propertyRow(RowPropertyType::FloatPositive, cpType, "stationSpacing", "Station Spacing", sceneProject, entities, settings);
     }
     propertyRow(RowPropertyType::Enum, cpType, "collision", "Collision", sceneProject, entities, settingsCollision);
+    if (extrude.collision == SplineCollision::Chain2D){
+        propertyRow(RowPropertyType::Enum, cpType, "chainSide", "Chain Side", sceneProject, entities, settingsChainSide);
+    }
     endTable();
 
     if (entities.size() != 1){
@@ -445,8 +453,20 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
             changed |= ImGui::Checkbox("Hard", &point.hard);
             ImGui::SameLine();
             changed |= ImGui::Checkbox("Grounded", &point.grounded);
+            // its own V (an atlas column; below 0: from the perimeter) and its face's material slot
+            ImGui::SetNextItemWidth(4.0f * ImGui::GetFontSize());
+            changed |= ImGui::DragFloat("V##v", &point.v, 0.005f, -1.0f, 64.0f, point.v < 0.0f ? "auto" : "%.3f");
+            const bool vDone = ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(3.0f * ImGui::GetFontSize());
+            int material = point.materialIndex;
+            if (ImGui::DragInt("Material##m", &material, 0.1f, 0, static_cast<int>(SPLINE_MAX_MATERIALS) - 1)){
+                point.materialIndex = std::clamp(material, 0, static_cast<int>(SPLINE_MAX_MATERIALS) - 1);
+                changed = true;
+            }
+            const bool materialDone = ImGui::IsItemDeactivatedAfterEdit();
             points[i] = point;
-            if ((changed && !ImGui::IsItemActive()) || done){
+            if ((changed && !ImGui::IsItemActive()) || done || vDone || materialDone){
                 setPoints(points);
             }
             ImGui::SameLine();

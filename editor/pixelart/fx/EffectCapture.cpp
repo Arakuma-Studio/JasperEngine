@@ -27,6 +27,7 @@
 #include "shader/SpriteTaps.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Framebuffer.h"
+#include "util/ScopedDefaultEntityPool.h"
 
 #include <algorithm>
 #include <chrono>
@@ -774,12 +775,17 @@ bool EffectCapture::advance(double budgetMs) {
             auto s = std::make_unique<CaptureScratch>();
             s->scene = new Scene(EntityPool::System);
             std::string failure;
+            // the target and the scene copied into the scratch are content: user ids, as where they come from
+            // (S98 D9); the scratch's own camera keeps a system one. A scene of more than 1000 GameObjects
+            // did not fit the system ids.
+            std::unique_ptr<ScopedDefaultEntityPool> contentPool = std::make_unique<ScopedDefaultEntityPool>(*s->scene, EntityPool::User);
             if (settings.mode == CaptureMode::Isolated) {
                 s->scene->setBackgroundColor(0.0f, 0.0f, 0.0f, 0.0f);
                 if (!target->build(s->scene, pass.seed, s->made, failure)) {
                     finish("The target could not be captured: " + failure + ".");
                     return true;
                 }
+                contentPool.reset();
                 s->camera = new Camera(s->scene);
                 s->camera->setType(CameraType::CAMERA_ORTHO);
                 s->camera->setAutoResize(false);
@@ -810,6 +816,7 @@ bool EffectCapture::advance(double budgetMs) {
                     const std::vector<Entity> made = EntityCloner::clone(source->scene, EntityCloner::collectHierarchy(source->scene, camera), s->scene);
                     if (!made.empty()) s->cameraEntity = made.front();
                 }
+                contentPool.reset();
                 if (s->cameraEntity == NULL_ENTITY) {
                     finish("The target's scene has no camera to capture through.");
                     return true;

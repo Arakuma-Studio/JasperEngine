@@ -77,6 +77,8 @@ namespace jasperengine{
     struct SimulationCullingComponent;
     struct DialogueRunnerComponent;
     struct AudioSnapshotComponent;
+    struct AudioListenerComponent;
+    struct AudioReverbZoneComponent;
     struct TitleArtRendererComponent;
     struct ScaleTracksComponent;
     struct ScaleTweenComponent;
@@ -85,14 +87,15 @@ namespace jasperengine{
     struct ShadowCaster2DComponent;
     struct SortingGroupComponent;
     struct OutlineComponent;
+    struct DecalProjectorComponent;
     struct SpriteBatchComponent;
     struct GridComponent;
     struct TilemapLayerComponent;
     struct TilemapCollider2DComponent;
-    struct LevelComponent;          // S104
-    struct LevelWorldComponent;     // S104
-    struct ObjectLayerComponent;    // S104
-    struct MapImportComponent;      // S104
+    struct LevelComponent;          // S106
+    struct LevelWorldComponent;     // S106
+    struct ObjectLayerComponent;    // S106
+    struct MapImportComponent;      // S106
     struct SkyboxComponent;
     struct SplineAnimateComponent;
     struct SplineComponent;

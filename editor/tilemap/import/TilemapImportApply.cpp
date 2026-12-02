@@ -573,7 +573,7 @@ namespace jasperengine::editor::tilemapimport {
             if (result.ok) Out::info("[Tilemap] Re-imported %s", grid->importSource.path.c_str());
             else Out::warning("[Tilemap] %s: %s (kept the previous version)", grid->importSource.path.c_str(), result.problem.message.c_str());
         }
-        // S104's imports (R80): the Map Import roots, matched by their source's GUID
+        // S106's imports (R80): the Map Import roots, matched by their source's GUID
         mapImportSourcesChanged(project, std::vector<fs::path>(files.begin(), files.end()));
     }
 

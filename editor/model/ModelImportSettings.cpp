@@ -64,6 +64,8 @@ namespace {
         {MaterialCreationMode::Import, "import", "Import"}, {MaterialCreationMode::None, "none", "None"}};
     // a model-level key, outside R8's per-platform settings
     const char* const materialModeKey = "materialCreationMode";
+    // S105 R15: one value for every platform, as the bake reads one lightmap UV set
+    const char* const lightmapUvsKey = "generateLightmapUvs";
 
     template<class E, size_t N>
     const EnumName<E>& entryOf(const EnumName<E> (&table)[N], E value){
@@ -104,8 +106,8 @@ namespace {
     const char* const settingKeys[] = {
         "optimizeMesh", "meshCompression", "weldVertices", "indexFormat", "readWrite", "normals", "smoothingAngle",
         "normalsWeighting", "smoothnessSource", "tangents", "generateLods", "lodCount", "lodReduction", "shipSource",
-        "restPose", "restPoseTake"};
-    const char* const modelOnlyKeys[] = {"smoothnessSource", "restPose", "restPoseTake"};
+        "restPose", "restPoseTake", "scaleFactor"};
+    const char* const modelOnlyKeys[] = {"smoothnessSource", "restPose", "restPoseTake", "scaleFactor"};
 
     bool isSettingKey(const std::string& key){
         return std::find_if(std::begin(settingKeys), std::end(settingKeys), [&](const char* k){ return key == k; }) != std::end(settingKeys);
@@ -183,6 +185,10 @@ namespace {
         r.boolean("shipSource", v.shipSource);
         r.enumeration("restPose", restPoseNames, v.restPose);
         r.text("restPoseTake", v.restPoseTake);
+        if (r.number("scaleFactor", v.scaleFactor, 0.0f, 10000.0f) && v.scaleFactor && *v.scaleFactor <= 0.0f){
+            v.scaleFactor.reset();
+            r.fail("scaleFactor", "must be above 0 (1 keeps the file's size)");
+        }
     }
 
     void writeValues(YAML::Node& node, const ModelSettingValues& v){
@@ -202,6 +208,7 @@ namespace {
         if (v.shipSource) node["shipSource"] = *v.shipSource;
         if (v.restPose) node["restPose"] = entryOf(restPoseNames, *v.restPose).name;
         if (v.restPoseTake) node["restPoseTake"] = *v.restPoseTake;
+        if (v.scaleFactor) node["scaleFactor"] = *v.scaleFactor;
     }
 
     // the first value that is set: the platform override, the model's, the project default
@@ -224,7 +231,7 @@ namespace {
 bool ModelSettingValues::empty() const{
     return !optimizeMesh && !meshCompression && !weldVertices && !indexFormat && !readWrite && !normals && !smoothingAngle &&
            !normalsWeighting && !smoothnessSource && !tangents && !generateLods && !lodCount && !lodReduction && !shipSource &&
-           !restPose && !restPoseTake;
+           !restPose && !restPoseTake && !generateLightmapUVs && !scaleFactor;
 }
 
 const char* editor::modelFamilyName(ModelFamily family){ return entryOf(familyNames, family).name; }
@@ -283,6 +290,7 @@ const std::vector<std::string>& editor::modelImporterKeys(){
     static const std::vector<std::string> keys = [](){
         std::vector<std::string> all(std::begin(settingKeys), std::end(settingKeys));
         all.push_back(materialModeKey);
+        all.push_back(lightmapUvsKey);
         return all;
     }();
     return keys;
@@ -305,6 +313,7 @@ bool ModelImportSettings::parse(const YAML::Node& node, ModelImportSettings& out
     out.version = currentVersion;
     readValues(r, out.values);
     r.enumeration(materialModeKey, materialModeNames, out.materialCreationMode);
+    r.boolean(lightmapUvsKey, out.values.generateLightmapUVs);
     if (const YAML::Node platforms = node["platforms"]){
         if (!platforms.IsMap()){
             r.fail("platforms", "expected a map of desktop, mobile, web");
@@ -328,7 +337,9 @@ bool ModelImportSettings::parse(const YAML::Node& node, ModelImportSettings& out
                 p.override = overrides.value_or(false);
                 for (const char* key : modelOnlyKeys)
                     if (block[key])
-                        pr.fail(key, "is a setting of the model, not of a platform (the FBX conversion reads it)");
+                        pr.fail(key, "is a setting of the model, not of a platform");
+                if (block[lightmapUvsKey])
+                    pr.fail(lightmapUvsKey, "is one value for every platform (the baked lighting reads one lightmap UV set)");
                 readValues(pr, p.values);
             }
         }
@@ -336,7 +347,7 @@ bool ModelImportSettings::parse(const YAML::Node& node, ModelImportSettings& out
     out.unknown = YAML::Node(YAML::NodeType::Map);
     for (const auto& entry : node){
         const std::string key = entry.first.as<std::string>();
-        if (key != "version" && key != "platforms" && key != materialModeKey && !isSettingKey(key))
+        if (key != "version" && key != "platforms" && key != materialModeKey && key != lightmapUvsKey && !isSettingKey(key))
             out.unknown[key] = YAML::Clone(entry.second);
     }
     if (!error.empty()){
@@ -351,6 +362,7 @@ YAML::Node ModelImportSettings::serialize() const{
     node["version"] = version;
     writeValues(node, values);
     if (materialCreationMode) node[materialModeKey] = entryOf(materialModeNames, *materialCreationMode).name;
+    if (values.generateLightmapUVs) node[lightmapUvsKey] = *values.generateLightmapUVs;
     YAML::Node platformsNode(YAML::NodeType::Map);
     for (size_t f = 0; f < kModelFamilyCount; f++){
         const ModelPlatformSettings& p = platforms[f];
@@ -415,6 +427,8 @@ ResolvedModelSettings ModelImportSettings::resolve(ModelFamily family, const Mod
     r.lodCount = pick(p.values.lodCount, o, v.lodCount, d.lodCount, r.lodCount);
     r.lodReduction = pick(p.values.lodReduction, o, v.lodReduction, d.lodReduction, r.lodReduction);
     r.shipSource = pick(p.values.shipSource, o, v.shipSource, d.shipSource, r.shipSource);
+    r.generateLightmapUVs = v.generateLightmapUVs.value_or(project.generateLightmapUVs);
+    r.scaleFactor = v.scaleFactor.value_or(1.0f);
     return r;
 }
 
@@ -443,12 +457,18 @@ std::string ResolvedModelSettings::canonical() const{
     // Automatic bakes the runtime's recipe whatever LOD Count and Reduction say
     if (generateLods == GenerateLods::On)
         out << ",\"lodCount\":" << lodCount << ",\"lodReduction\":\"" << lodReductionName(lodReduction) << "\"";
+    // written only when on: the keys of models without it stay what they were
+    if (generateLightmapUVs)
+        out << ",\"generateLightmapUvs\":1";
+    // written only when it scales: every older key stays (millionths: a small factor keeps its digits)
+    if (scaleFactor != 1.0f)
+        out << ",\"scaleFactor\":" << std::llround((double)scaleFactor * 1000000.0);
     out << "}";
     return out.str();
 }
 
 bool editor::validateModelSettingsField(const std::string& field, const YAML::Node& value, std::string& error){
-    if (!isSettingKey(field) && field != materialModeKey){
+    if (!isSettingKey(field) && field != materialModeKey && field != lightmapUvsKey){
         error = field + ": not a model import setting (" + joined(modelImporterKeys()) + ")";
         return false;
     }
@@ -482,6 +502,8 @@ YAML::Node editor::encodeModelProjectSettings(const ModelProjectSettings& settin
         node["fbxSubmeshOrder"] = fbxSubmeshOrderName(settings.fbxSubmeshOrder);
     if (settings.materialCreationMode != defaults.materialCreationMode)
         node[materialModeKey] = materialCreationModeName(settings.materialCreationMode);
+    if (settings.generateLightmapUVs != defaults.generateLightmapUVs)
+        node[lightmapUvsKey] = settings.generateLightmapUVs;
     YAML::Node budgets(YAML::NodeType::Map);
     for (size_t f = 0; f < kModelFamilyCount; f++){
         const RenderBudget& b = settings.renderBudgets[f];
@@ -574,6 +596,10 @@ void editor::decodeModelProjectSettings(const YAML::Node& node, ModelProjectSett
         if (valueOf(materialModeNames, name, value))
             settings.materialCreationMode = value;
     }
+    try{
+        if (node[lightmapUvsKey])
+            settings.generateLightmapUVs = node[lightmapUvsKey].as<bool>();
+    }catch (...){}
     if (const YAML::Node budgets = node["renderBudgets"]; budgets && budgets.IsMap()){
         for (size_t f = 0; f < kModelFamilyCount; f++){
             const YAML::Node block = budgets[modelFamilyName((ModelFamily)f)];

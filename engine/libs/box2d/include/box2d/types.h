@@ -111,6 +111,13 @@ typedef struct b2WorldDef
 	/// Bodies with allowFastRotation are not capped.
 	float maximumRotation;
 
+	// JASPER PATCH: contact offset
+	/// Gap kept between touching shapes, usually in meters (0 by default: Box2D's own contacts). Contacts
+	/// are made and solved as if every pair were this much larger, like Box2D v2's polygon skin (Unity's
+	/// Default Contact Offset); queries and casts see the shapes as they are. Clamped to
+	/// 0 .. 2 * B2_SPECULATIVE_DISTANCE, the reach of the broad-phase margins.
+	float contactOffset;
+
 	/// Mixing rule for friction. Default is b2_mixGeometricMean.
 	b2MixingRule frictionMixingRule;
 

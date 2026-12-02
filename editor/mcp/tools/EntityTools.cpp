@@ -200,6 +200,7 @@ const std::vector<EntityKind>& entityKinds() {
         {"local_volumetric_fog", EntityCreationType::LOCAL_VOLUMETRIC_FOG, "Local Volumetric Fog"},
         {"fog_zone", EntityCreationType::FOG_ZONE, "Fog Zone"},
         {"volumetric_clouds", EntityCreationType::VOLUMETRIC_CLOUDS, "Volumetric Clouds"},
+        {"decal_projector", EntityCreationType::DECAL_PROJECTOR, "Decal Projector"},
         {"reflection_probe", EntityCreationType::REFLECTION_PROBE, "Reflection Probe"},
         {"particle_system", EntityCreationType::PARTICLE_SYSTEM, "Particle System"},
         {"force_field", EntityCreationType::FORCE_FIELD, "Force Field"},
@@ -771,7 +772,12 @@ void createEntityRun(const CallPtr& call, bool waited) {
     }
     if (!changes.empty()) {
         stepCount++;
-        steps->addStep([project, sceneId, created, changes](std::string& why) -> Command* {
+        const bool meshChanges = !modelStored.empty() && std::any_of(changes.begin(), changes.end(),
+            [](const McpValues::Change& c) { return c.component == ComponentType::MeshComponent; });
+        steps->addStep([project, sceneId, created, changes, meshChanges](std::string& why) -> Command* {
+            // the Mesh has no submeshes until its model loads: a value written to one now lands in
+            // no submesh and the load replaces it (#48), so the load ends first
+            if (meshChanges) ModelLoadCmd::completePendingLoad(sceneId, *created);
             auto* multi = new MultiPropertyCmd();
             if (!McpValues::appendChangeCommands(project, project->getScene(sceneId), {*created}, changes, *multi, why)) {
                 delete multi;
@@ -1315,9 +1321,9 @@ void registerEntityTools(McpRegistry& registry) {
         tool.name = "create_entity";
         tool.title = "Create Entity";
         tool.description =
-            "GameObject > Create: parent, name (default: Unity's), local transform, components, values ({component: "
+            "GameObject > Create: parent, name (default: Unity's), transform, components, values ({component: "
             "{property: value}} or set_properties changes). empty: Transform only; bare: no components; model: a "
-            "model file; lattice: bound to targets. id: kept across rebuilds (1001+, free).";
+            "file; lattice: binds targets. id: kept on rebuilds (1001+, free).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"type", withDefault(stringEnum("", types), "empty")},

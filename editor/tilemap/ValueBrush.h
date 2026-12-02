@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The value brushes of a Values layer (docs/specs/S104-level-design.md R2, R4, R96, D1, D11): Paint,
+// The value brushes of a Values layer (docs/specs/S106-level-design.md R2, R4, R96, D1, D11): Paint,
 // Box, Line, Flood, Eraser and Picker over the layer's values, which live in its terrain plane (D1).
 // The one implementation the Scene-view tools and edit_tilemap's `values` op share. Pure over the
 // cell store and the layer's bounds: no Project, no UI.

@@ -6,9 +6,12 @@
 #include "command/CommandHistory.h"
 #include "command/type/RemoveFilesCmd.h"
 #include "command/type/WriteFilesCmd.h"
+#include "pose/PoseDofs.h"
 #include "pose/PoseRanges.h"
+#include "pose/PoseRig.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cctype>
 #include <fstream>
 #include <iterator>
@@ -336,4 +339,78 @@ bool editor::PoseTemplates::remove(CommandHistory& history, const fs::path& proj
 
 void editor::PoseTemplates::setFilesChangedHook(std::function<void(const std::vector<fs::path>&)> hook){
     filesChangedHook() = std::move(hook);
+}
+
+namespace {
+
+    // the checks of one template's text (PoseTemplates::check)
+    void checkTemplateText(const std::string& path, const std::string& text, std::vector<editor::PoseTemplates::CheckFinding>& out){
+        auto add = [&](const char* severity, const std::string& message){ out.push_back({path, severity, message}); };
+        std::optional<pose::PoseAnimationTemplateInfo> info;
+        pose::PoseAnimationData data;
+        std::vector<std::string> warnings;
+        std::string error;
+        if (!pose::parsePoseAnimation(text, data, warnings, &error, &info)){
+            add("error", "not a pose animation: " + error);
+            return;
+        }
+        if (!info){
+            add("error", "no \"template\" object (name, description, category): save it with Save Current as Template or save_template");
+            return;
+        }
+        for (const std::string& warning : warnings) add("warning", warning);
+        if (trim(info->description).empty()) add("warning", "template '" + info->name + "' has no description");
+        if (!data.settings.humanize.jointLimits){
+            add("warning", "joint limits are off: templates keep them on so they play within natural ranges on every rig");
+        }
+        for (size_t i = 0; i < data.poses.size(); i++){
+            const pose::PoseKey& key = data.poses[i];
+            const std::string where = "pose " + std::to_string(i) + " \"" + key.name + "\"";
+            pose::BodyPose limited = key.body;
+            for (int dof : pose::clampToLimits(limited)){
+                const pose::DofInfo& limit = pose::dofInfo(dof);
+                char line[192];
+                std::snprintf(line, sizeof(line), "%s: %s %.6g is outside its joint limits (%.6g..%.6g)", where.c_str(),
+                              pose::dofName(dof).c_str(), static_cast<double>(key.body.angles[dof]),
+                              static_cast<double>(limit.minDegrees), static_cast<double>(limit.maxDegrees));
+                add("warning", line);
+            }
+            if (key.grounded && key.lift != 0.0f){
+                add("warning", where + ": grounded with a leftover lift (lift only applies to airborne poses)");
+            }
+        }
+    }
+
+}
+
+std::vector<editor::PoseTemplates::CheckFinding> editor::PoseTemplates::check(const fs::path& projectPath, size_t* checked){
+    std::vector<CheckFinding> out;
+    size_t count = 0;
+    for (const PoseTemplateResource& resource : builtinResources()){
+        checkTemplateText("editor/resources/pose-templates/" + resource.fileName, resource.text, out);
+        count++;
+    }
+    const fs::path dir = userDirectory(projectPath);
+    std::error_code ec;
+    std::vector<fs::path> files;
+    if (fs::is_directory(dir, ec)){
+        for (fs::directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)){
+            if (lower(it->path().extension().string()) == ".poseanim" && fs::is_regular_file(it->path(), ec)){
+                files.push_back(it->path());
+            }
+        }
+    }
+    std::sort(files.begin(), files.end());
+    for (const fs::path& file : files){
+        const std::string rel = file.lexically_relative(projectPath).generic_string();
+        std::string text;
+        if (!readWhole(file, text)){
+            out.push_back({rel, "error", "cannot read the file"});
+        }else{
+            checkTemplateText(rel, text, out);
+        }
+        count++;
+    }
+    if (checked) *checked = count;
+    return out;
 }

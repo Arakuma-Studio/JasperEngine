@@ -45,7 +45,7 @@ namespace jasperengine::editor::tilemap {
         TileGridSpec grid;
         bool dualGrid = false;
         uint32_t seed = 0;               // the layer's random seed (R22)
-        // S104 R40: the layer's baked entries, which a painted or erased cell loses (null: none)
+        // S106 R40: the layer's baked entries, which a painted or erased cell loses (null: none)
         TileEntries* baked = nullptr;
     };
 
@@ -84,7 +84,7 @@ namespace jasperengine::editor::tilemap {
         uint32_t flags = 0;
     };
 
-    // one cell's baked entries before and after an edit (S104 D11)
+    // one cell's baked entries before and after an edit (S106 D11)
     struct TileEntriesChange {
         CellCoord cell;
         std::vector<TileEntry> oldEntries;
@@ -116,7 +116,7 @@ namespace jasperengine::editor::tilemap {
     // What one stroke (or one MCP call) accumulates across operations.
     struct BrushEdit {
         TileCellPatch patch;
-        TileEntriesPatch baked;          // S104 R40: the baked entries the cells' writes removed
+        TileEntriesPatch baked;          // S106 R40: the baked entries the cells' writes removed
         TerrainReport terrain;           // accumulated across terrain ops (no_tile_for_terrain cells)
         PixelProblem error;              // set when an op returns false; cleared at each op's start
     };

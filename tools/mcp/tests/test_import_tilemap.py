@@ -1,7 +1,7 @@
-"""import_tilemap (docs/specs/S50-grid-tilemap.md R78, R79, R81, AC8 part; docs/specs/S104-level-design.md
+"""import_tilemap (docs/specs/S50-grid-tilemap.md R78, R79, R81, AC8 part; docs/specs/S106-level-design.md
 AC19; editor/mcp/tools/TilesetTools.cpp, editor/tilemap/import/LevelImportApply.cpp): a preview writes
 nothing and reports the plan; output writes the tilesets and GameObjects in one undo step; a parse
-failure is typed; a linked map re-imports on a file change and keeps a user's component. S104: a linked
+failure is typed; a linked map re-imports on a file change and keeps a user's component. S106: a linked
 LDtk import re-imports by source id (the file renamed, a level moved and renamed, a layer renamed, an
 entity moved, a level added, an entity deleted), keeping what is the user's; a Grid imported under S50
 keeps S50's mapping until upgraded.
@@ -211,7 +211,7 @@ def edited_map(src: str) -> str:
 
 
 async def test_linked_ldtk_reimport_matches_by_source_id(ed: Editor):
-    """S104 AC19 (R68, R80, R143, D12): one re-import after the map file was renamed (its .meta with it)
+    """S106 AC19 (R68, R80, R143, D12): one re-import after the map file was renamed (its .meta with it)
     and edited keeps the user's components on a renamed layer and a moved object, the user's layer and
     the collision edited in the .tileset; it moves and renames the Level, creates and removes, and
     rewrites the field the file owns while another property of the same script stays. Matching by name
@@ -327,7 +327,7 @@ entities:
 
 
 async def test_an_s50_import_keeps_its_mapping_until_upgraded(ed: Editor):
-    """S104 AC19 (R81, R141): a scene imported under S50 re-imports with S50's mapping (no Map Import)
+    """S106 AC19 (R81, R141): a scene imported under S50 re-imports with S50's mapping (no Map Import)
     until import_tilemap upgrade converts the Grid in one undo step, its layer matched by name"""
     folder = ed.project / "assets/maps"
     folder.mkdir(parents=True, exist_ok=True)

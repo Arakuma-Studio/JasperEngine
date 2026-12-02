@@ -947,6 +947,8 @@ const FieldEntry kStruct_SplineProfilePoint_fields[] = {
     JE_RF(SplineProfilePoint, position, 0x2c603753u, Vector2),
     JE_RF(SplineProfilePoint, hard, 0x624475f0u, Bool),
     JE_RF(SplineProfilePoint, grounded, 0x20a281f3u, Bool),
+    JE_RF(SplineProfilePoint, v, 0x326040c5u, Float),
+    JE_RF(SplineProfilePoint, materialIndex, 0x878a205cu, Int),
 };
 const StructTable kStruct_SplineProfilePoint{"SplineProfilePoint", kStruct_SplineProfilePoint_fields, std::size(kStruct_SplineProfilePoint_fields)};
 void Codec<SplineProfilePoint>::write(Writer& w, const SplineProfilePoint& value) { writeStruct(w, kStruct_SplineProfilePoint, &value); }
@@ -1152,6 +1154,7 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, lodEnabled, 0xe14c9cceu, Bool),
     JE_RF(MeshComponent, lodBias, 0xa7883134u, Float),
     JE_RF(MeshComponent, allowGpuInstancing, 0x6e2e5003u, Bool),
+    JE_RF(MeshComponent, renderOnTop, 0x3804b44au, Bool),
     JE_RF(MeshComponent, sortingLayer, 0x3b86e957u, Int),
     JE_RF(MeshComponent, sortingOrder, 0x0084eb92u, Int),
     JE_RF(MeshComponent, lodFadeMode, 0xb8aa480cu, Enum),
@@ -1159,6 +1162,8 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, lodFadeTransitionWidth, 0x1f4ff698u, Float),
     JE_RF(MeshComponent, lodCullBelow, 0x719f5582u, Float),
     JE_RF(MeshComponent, renderInReflectionProbes, 0x189dfb8fu, Bool),
+    JE_RF(MeshComponent, contributeBakedLighting, 0x32f1f888u, Bool),
+    JE_RF(MeshComponent, lightmapScale, 0x0c906e1eu, Float),
     JE_RF(MeshComponent, transparent, 0xec94f958u, Bool),
     JE_RF(MeshComponent, autoTransparency, 0x70c3bb7bu, Bool),
     JE_RF(MeshComponent, cullingMode, 0x9693d699u, Enum),
@@ -1244,6 +1249,24 @@ const FieldEntry kBody_LightComponent_fields[] = {
     JE_RF(LightComponent, areaHeight, 0x91033c35u, Float),
     JE_RF(LightComponent, areaRadius, 0x3a021f6cu, Float),
     JE_RF(LightComponent, iesProfile, 0xf6ad894bu, AssetPath),
+    JE_RF(LightComponent, bakeMode, 0x89fc98bdu, Enum),
+    JE_RF(LightComponent, effect, 0x83b693b6u, Enum),
+    JE_RF(LightComponent, effectSpeed, 0x713e2de9u, Float),
+    JE_RF(LightComponent, effectMinimum, 0x87b4f57au, Float),
+    JE_RF(LightComponent, effectPhase, 0x28aef6fdu, Float),
+    JE_RF(LightComponent, effectRate, 0xeaf924d4u, Float),
+    JE_RF(LightComponent, effectSeed, 0x08e6edefu, UInt),
+    JE_RF(LightComponent, pattern, 0x3ddc453bu, Enum),
+    JE_RF(LightComponent, patternSpeed, 0xac310906u, Float),
+    JE_RF(LightComponent, patternFrequency, 0xefdd73b3u, Float),
+    JE_RF(LightComponent, patternPhase, 0xeaba3146u, Float),
+    JE_RF(LightComponent, rotorCenter, 0x0cd6642cu, Float),
+    JE_RF(LightComponent, discoVerticalSpeed, 0xdcda2b34u, Float),
+    JE_RF(LightComponent, shimmerScale, 0xd7c8a3d4u, Float),
+    JE_RF(LightComponent, shimmerMinimum, 0x3cd1973au, Float),
+    JE_RF(LightComponent, bakeBounce, 0x72e8fc36u, Bool),
+    JE_RF(LightComponent, indirectMultiplier, 0xd69d7a72u, Float),
+    JE_RF(LightComponent, bounceTint, 0x9266bb46u, Vector3),
 };
 const StructTable kBody_LightComponent{"light", kBody_LightComponent_fields, std::size(kBody_LightComponent_fields)};
 
@@ -1449,6 +1472,9 @@ const FieldEntry kBody_AudioSourceComponent_fields[] = {
     JE_RF(AudioSourceComponent, effects, 0x3ab94640u, Array),
     JE_RF(AudioSourceComponent, spatialBlend, 0x292dbcfdu, Float),
     JE_RF(AudioSourceComponent, slot, 0x851121bau, Int),
+    JE_RF(AudioSourceComponent, occlusion, 0xa4191723u, Bool),
+    JE_RF(AudioSourceComponent, occlusionVolume, 0xd1d4a0fdu, Float),
+    JE_RF(AudioSourceComponent, occlusionCutoff, 0xf8299946u, Float),
 };
 const StructTable kBody_AudioSourceComponent{"audiosource", kBody_AudioSourceComponent_fields, std::size(kBody_AudioSourceComponent_fields)};
 
@@ -1923,6 +1949,7 @@ const FieldEntry kBody_SpriteComponent_fields[] = {
     JE_RF(SpriteComponent, automaticFlipY, 0x3ef6b209u, Bool),
     JE_RF(SpriteComponent, flipY, 0xbacad8a4u, Bool),
     JE_RF(SpriteComponent, flipX, 0xbbcada37u, Bool),
+    JE_RF(SpriteComponent, mirrorY, 0xad45bc80u, Bool),
     JE_RF(SpriteComponent, size, 0xa6631eb7u, Vector2),
     JE_RF(SpriteComponent, textureScaleFactor, 0x1909ab5eu, Float),
     JE_RF(SpriteComponent, pivotPreset, 0xc80217ddu, Enum),
@@ -2252,6 +2279,7 @@ const FieldEntry kBody_CharacterControllerComponent_fields[] = {
     JE_RF(CharacterControllerComponent, pushBodies, 0xd9c38d8eu, Bool),
     JE_RF(CharacterControllerComponent, movingPlatforms, 0x07b788d0u, Bool),
     JE_RF(CharacterControllerComponent, inheritPlatformYaw, 0x383f8e01u, Bool),
+    JE_RF(CharacterControllerComponent, pushedByKinematics, 0x3bd8dbf0u, Bool),
     JE_RF(CharacterControllerComponent, detectCollisions, 0x157454b4u, Bool),
     JE_RF(CharacterControllerComponent, characterCollisions, 0x3f2d6684u, Bool),
     JE_RF(CharacterControllerComponent, enhancedEdgeRemoval, 0xd94665e7u, Bool),
@@ -2459,6 +2487,7 @@ const FieldEntry kBody_SplineExtrudeComponent_fields[] = {
     JE_RF(SplineExtrudeComponent, flowSpeed, 0xc4e52d08u, Float),
     JE_RF(SplineExtrudeComponent, tilesPerMetreU, 0xfa795b8bu, Float),
     JE_RF(SplineExtrudeComponent, tilesPerMetreV, 0xfb795d1eu, Float),
+    JE_RF(SplineExtrudeComponent, uvOffset, 0x0ff4a6cdu, Vector2),
     JE_RF(SplineExtrudeComponent, levelCourseV, 0xa18ff17au, Bool),
     JE_RF(SplineExtrudeComponent, corners, 0x94c91f51u, Enum),
     JE_RF(SplineExtrudeComponent, endCaps, 0x0dbae8e3u, Bool),
@@ -2469,6 +2498,7 @@ const FieldEntry kBody_SplineExtrudeComponent_fields[] = {
     JE_RF(SplineExtrudeComponent, slopeBlend, 0xe27ab4fbu, Float),
     JE_RF(SplineExtrudeComponent, stationSpacing, 0x8a5860c0u, Float),
     JE_RF(SplineExtrudeComponent, collision, 0x9236fa57u, Enum),
+    JE_RF(SplineExtrudeComponent, chainSide, 0xc7b610adu, Enum),
 };
 const StructTable kBody_SplineExtrudeComponent{"splineextrude", kBody_SplineExtrudeComponent_fields, std::size(kBody_SplineExtrudeComponent_fields)};
 
@@ -3052,6 +3082,32 @@ const FieldEntry kBody_FogZoneComponent_fields[] = {
 };
 const StructTable kBody_FogZoneComponent{"fogzone", kBody_FogZoneComponent_fields, std::size(kBody_FogZoneComponent_fields)};
 
+const FieldEntry kBody_DecalProjectorComponent_fields[] = {
+    JE_RF(DecalProjectorComponent, enabled, 0xf6dbbb39u, Bool),
+    JE_RF(DecalProjectorComponent, size, 0x9b93b3f9u, Vector3),
+    JE_RF(DecalProjectorComponent, maxAngle, 0xd9ecbfbdu, Float),
+    JE_RF(DecalProjectorComponent, surfaceOffset, 0x61024390u, Float),
+    JE_RF(DecalProjectorComponent, depthBias, 0xc9a4ccbcu, Float),
+};
+const StructTable kBody_DecalProjectorComponent{"decalprojector", kBody_DecalProjectorComponent_fields, std::size(kBody_DecalProjectorComponent_fields)};
+
+const FieldEntry kBody_AudioListenerComponent_fields[] = {
+    JE_RF(AudioListenerComponent, enabled, 0x694c4b02u, Bool),
+};
+const StructTable kBody_AudioListenerComponent{"audiolistener", kBody_AudioListenerComponent_fields, std::size(kBody_AudioListenerComponent_fields)};
+
+const FieldEntry kBody_AudioReverbZoneComponent_fields[] = {
+    JE_RF(AudioReverbZoneComponent, enabled, 0xf0d99db4u, Bool),
+    JE_RF(AudioReverbZoneComponent, minDistance, 0x30342466u, Float),
+    JE_RF(AudioReverbZoneComponent, maxDistance, 0x387b13c0u, Float),
+    JE_RF(AudioReverbZoneComponent, outputGroup, 0x7ca174b5u, String),
+    JE_RF(AudioReverbZoneComponent, wet, 0xac2bd3b9u, Float),
+    JE_RF(AudioReverbZoneComponent, roomSize, 0xec9f23f9u, Float),
+    JE_RF(AudioReverbZoneComponent, damp, 0xcde562b5u, Float),
+    JE_RF(AudioReverbZoneComponent, width, 0xde64eb81u, Float),
+};
+const StructTable kBody_AudioReverbZoneComponent{"audioreverbzone", kBody_AudioReverbZoneComponent_fields, std::size(kBody_AudioReverbZoneComponent_fields)};
+
 const FieldEntry kBody_LevelComponent_fields[] = {
     JE_RF(LevelComponent, size, 0x306189b8u, Vector2),
     JE_RF(LevelComponent, depth, 0x4244e3eeu, Int),
@@ -3214,6 +3270,9 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(SpriteSkinComponent, "spriteskin", 0x5e8efcadu),
     JE_RF_COMPONENT(VertexColorsComponent, "vertexcolors", 0x1504a1dfu),
     JE_RF_COMPONENT(FogZoneComponent, "fogzone", 0x7df84fedu),
+    JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
+    JE_RF_COMPONENT(AudioListenerComponent, "audiolistener", 0x05db817du),
+    JE_RF_COMPONENT(AudioReverbZoneComponent, "audioreverbzone", 0xe1dedfbbu),
     JE_RF_COMPONENT(LevelComponent, "level", 0x9b99e7ddu),
     JE_RF_COMPONENT(LevelWorldComponent, "levelworld", 0x4da2735bu),
     JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),

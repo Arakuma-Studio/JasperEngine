@@ -221,6 +221,9 @@ namespace jasperengine{
         bool warp(Entity agent, const Vector3& position);
         void move(Entity agent, const Vector3& offset);
         void completeOffMeshLink(Entity agent);
+        // Every agent leaves its crowd or grid with its path and runtime state; the next tick
+        // places each again from its Transform (the editor's Stop, after its snapshot restore)
+        void resetAgents();
         // the corners ahead of the agent (world), its path as it steers now
         bool getAgentPath(Entity agent, std::vector<Vector3>& corners);
         // the surface or grid the agent walks (NULL_ENTITY: none)

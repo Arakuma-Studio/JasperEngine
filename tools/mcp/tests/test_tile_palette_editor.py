@@ -3,10 +3,10 @@ driven like a person (xdotool in the harness's Xvfb, aimed where find_ui_item an
 screenshot's view_rect_in_window say things are drawn) on an isolated editor: a Grid created from
 GameObject > 2D Object > Tilemap, tiles chosen in the palette, paint, box, flood, erase, pick,
 terrain painting, Esc cancelling a stroke, the undo step names; the Tileset Editor painting
-peering values and applying a template; S104 AC25: the Tile Rules window building a rule by clicks,
+peering values and applying a template; S106 AC25: the Tile Rules window building a rule by clicks,
 undo, a drag reorder, a delete that asks with its counts, the template, terrain-set and remap dialogs,
 the window docked beside the Scene view, and Edit Rules from the Layer Inspector. The screenshots go to
-$JE_EVIDENCE_DIR (else the scratch directory for s50/, build/test-results/evidence for s104/).
+$JE_EVIDENCE_DIR (else the scratch directory for s50/, build/test-results/evidence for s106/).
 """
 
 from __future__ import annotations
@@ -612,7 +612,7 @@ async def test_a_stroke_never_lands_in_another_scene(ed: Editor):
         await ed.call("run_command", id="window.tilePalette")
 
 
-# ---- S104 M1, fast painting (docs/specs/S104-level-design.md R94 to R103, AC24): a Grid of three
+# ---- S106 M1, fast painting (docs/specs/S106-level-design.md R94 to R103, AC24): a Grid of three
 # layers, Ground (bottom), Detail and Top, in a scene of its own, driven like a person
 
 L: dict = {}
@@ -625,7 +625,7 @@ def evidence104(ed: Editor) -> Path:
     # JASPER_MCP_EVIDENCE_DIR reaches the image (tools/build.sh forwards JASPER_MCP_*); JE_EVIDENCE_DIR on the
     # host; else under build/, as test_level_editor.py keeps them, where the host can fetch them
     folder = Path(os.environ.get("JE_EVIDENCE_DIR") or os.environ.get("JASPER_MCP_EVIDENCE_DIR")
-                  or harness.REPO / "build" / "test-results" / "evidence") / "s104"
+                  or harness.REPO / "build" / "test-results" / "evidence") / "s106"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -1023,7 +1023,7 @@ async def test_create_tilemap_from_a_dropped_sheet(ed: Editor):
     ed.check(not tileset.exists(), "and the tileset it made")
 
 
-# ---------------------------------------------------------------- S104 AC25: the Tile Rules window
+# ---------------------------------------------------------------- S106 AC25: the Tile Rules window
 
 RULES = "assets/art/cave.tilerules"
 RULES_WINDOW = "Tile Rules"
@@ -1315,7 +1315,7 @@ async def terrain_set_and_remap_dialogs(ed: Editor) -> None:
 
 
 async def test_tile_rules_window(ed: Editor):
-    """S104 AC25 (R105 to R109): double-click opens the asset; a value added (the least used colour);
+    """S106 AC25 (R105 to R109): double-click opens the asset; a value added (the least used colour);
     a rule built by clicks: the value table's row chooses Solid, Add Group and Add Rule, the pattern
     grid's ring grows the pattern, a second click flips a cell to "not" and a right click clears it
     (stored trimmed), a tile picked; each a project undo step, and undo restores the file and the
@@ -1454,7 +1454,7 @@ async def test_tile_rules_window(ed: Editor):
         await ui(ed).release_all()
         await close_rules_window(ed)
     ed.check(len(rows) == 2, f"two groups at the end: {[g['name'] for g in rows]}")
-# ---- S104 M7, objects on the grid (docs/specs/S104-level-design.md R96, R98 to R100, R112; the
+# ---- S106 M7, objects on the grid (docs/specs/S106-level-design.md R96, R98 to R100, R112; the
 # objects part of AC26): an Object Layer made from the menu and from the palette, the Objects tab,
 # place, drag, duplicate, limits, right-drag erase, Alt+click pick, the lock and the Project
 # window's drops, driven like a person
@@ -1678,7 +1678,7 @@ async def test_objects_tab_takes_a_dragged_prefab_and_makes_object_layers(ed: Ed
 
 
 async def test_import_dialog_options_reach_the_importer(ed: Editor):
-    """S104 R117, AC26 (the import dialog): a .ldtk dragged into the Scene view opens the import dialog
+    """S106 R117, AC26 (the import dialog): a .ldtk dragged into the Scene view opens the import dialog
     with Linked, Levels, Levels as Prefabs, Auto-layers, the object mapping and the tilesets folder, and
     the report; the options it is answered with (one level, Rules, a prefab for Door) are the
     importer's"""
@@ -1725,7 +1725,7 @@ async def test_import_dialog_options_reach_the_importer(ed: Editor):
     ed.check_eq(len(gates), 1, "Cave's Door is an instance of the prefab the mapping named")
     await shot104(ed, "import-dialog-imported")
 
-# ---- S104 values (docs/specs/S104-level-design.md O1, R94, R96, R98 to R100, R104, R111, R134; the
+# ---- S106 values (docs/specs/S106-level-design.md O1, R94, R96, R98 to R100, R104, R111, R134; the
 # values parts of AC24): O1's fixed flow from an empty scene (a sheet dragged into the Scene view, the
 # template chosen in Create Tilemap, two paint strokes: 6 inputs, no MCP edit) ending with a collider
 # under the painted cells and art drawn by the rules on them; the value tools by real input, the Values
@@ -1740,7 +1740,7 @@ async def vshot(ed: Editor, name: str) -> None:
     """A screenshot of the editor into $JASPER_MCP_EVIDENCE_DIR (forwarded into the build image), else
     $JE_EVIDENCE_DIR, else the scratch directory"""
     root = os.environ.get("JASPER_MCP_EVIDENCE_DIR") or os.environ.get("JE_EVIDENCE_DIR") or str(ed.scratch.root)
-    folder = Path(root) / "s104-values"
+    folder = Path(root) / "s106-values"
     folder.mkdir(parents=True, exist_ok=True)
     await ed.screenshot("editor", folder / f"{name}.png", focus=False, max_width=0)
 

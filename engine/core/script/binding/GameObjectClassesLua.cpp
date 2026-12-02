@@ -10,6 +10,8 @@
 #include "object/spline/SplineExtrude.h"
 #include "object/spline/SplineInstantiate.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/PanelComponent.h"
@@ -40,6 +42,7 @@
 #include "Polygon.h"
 #include "Terrain.h"
 #include "Light.h"
+#include "lighting/LightingTypes.h"
 #include "Light2D.h"
 #include "ShadowCaster2D.h"
 #include "CapsuleShadowCaster.h"
@@ -127,6 +130,10 @@
 #include "Collision.h"
 #include <stdexcept>
 #endif
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -145,6 +152,61 @@ namespace{
         return out;
     }
 
+    // The registry table of the EntityHandle members a handle answers after its GameObject or
+    // its scene is gone (the getters of exists, entity, scene, entityOwned), keyed by function
+    const char entityHandleProbesKey = 0;
+
+    // after the EntityHandle class is bound: its probes' getter functions go into that table
+    void registerEntityHandleProbes(lua_State* L){
+        lua_newtable(L);
+        lua_rawgetp(L, LUA_REGISTRYINDEX, luabridge::detail::getClassRegistryKey<EntityHandle>());
+        lua_rawgetp(L, -1, luabridge::detail::getPropgetKey());
+        for (const char* probe : {"exists", "entity", "scene", "entityOwned"}){
+            lua_getfield(L, -1, probe);
+            if (!lua_isfunction(L, -1)){
+                lua_pop(L, 1);
+                continue;
+            }
+            lua_pushboolean(L, 1);
+            lua_rawset(L, -5);
+        }
+        lua_pop(L, 2);
+        lua_rawsetp(L, LUA_REGISTRYINDEX, &entityHandleProbesKey);
+    }
+
+    // the function the running member call is (level 0) is one of the probes
+    bool runningEntityHandleProbe(lua_State* L){
+        lua_Debug ar;
+        if (!lua_getstack(L, 0, &ar) || !lua_getinfo(L, "f", &ar))
+            return false;
+        lua_rawgetp(L, LUA_REGISTRYINDEX, &entityHandleProbesKey);
+        bool probe = false;
+        if (lua_istable(L, -1)){
+            lua_pushvalue(L, -2);
+            lua_rawget(L, -2);
+            probe = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 2);
+        return probe;
+    }
+
+}
+
+// A handle kept by Lua past its scene's deletion holds a dangling scene pointer, and one past its
+// GameObject's destruction makes each call log an engine error (or throw after logging): both are
+// refused here, before the call, with an error a pcall catches and nothing logged
+bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle){
+    if (handle->exists() || runningEntityHandleProbe(L))
+        return false;
+    const lua_Integer entity = static_cast<lua_Integer>(handle->getEntity());
+    if (!handle->hasLiveScene())
+        lua_pushfstring(L, "GameObject %I no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first", entity);
+    else if (handle->getEntity() == NULL_ENTITY)
+        lua_pushliteral(L, "empty GameObject handle (entity 0); test go.exists first");
+    else
+        lua_pushfstring(L, "GameObject %I no longer exists: it was destroyed; test go.exists first", entity);
+    return true;
 }
 
 // The Lua BitmapFont (docs/specs/S51-pixel-fonts.md R29): a loaded bitmap font's metrics and its
@@ -559,6 +621,42 @@ static GameObject& requireTransform(GameObject* self){
         throw std::runtime_error("GameObject '" + name + "' has no Transform");
     }
     return *self;
+}
+
+// The numeric getters (getPositionXYZ, Rigidbody2D:getLinearVelocityXY...): every read of a
+// Vector property makes a userdata, these push plain numbers, so per-frame code that reads
+// poses leaves no garbage (#415, #436). lua_CFunctions: LuaBridge returns a std::tuple as a table.
+// getSelf: the bad-self error of any member call, and a destroyed or deleted handle refused
+// before it is read (LuaBridge PATCHES.md 9)
+template<typename T>
+static T* luaNumericSelf(lua_State* L){
+    if (!lua_isuserdata(L, 1)){
+        luaL_error(L, "call it with ':' on its object");
+    }
+    return luabridge::detail::Userdata::getSelf<T>(L, false);
+}
+
+static int luaPushXYZ(lua_State* L, const Vector3& value){
+    lua_pushnumber(L, value.x);
+    lua_pushnumber(L, value.y);
+    lua_pushnumber(L, value.z);
+    return 3;
+}
+
+[[maybe_unused]] static int luaPushXY(lua_State* L, const Vector2& value){
+    lua_pushnumber(L, value.x);
+    lua_pushnumber(L, value.y);
+    return 2;
+}
+
+// x, y, z of the Transform; nothing (nil) without one, as the position property
+template<Vector3 (GameObject::*getter)() const>
+static int luaGameObjectXYZ(lua_State* L){
+    GameObject* self = luaNumericSelf<GameObject>(L);
+    if (!luaTransform(self)){
+        return 0;
+    }
+    return luaPushXYZ(L, (self->*getter)());
 }
 
 // GameObject:setParent / parent = : any GameObject handle, a script instance or nil (the root)
@@ -1311,6 +1409,113 @@ int luaCameraShakerShakeAt(lua_State* L){
 #ifndef DISABLE_LUA_BINDINGS
 namespace {
 
+    // Mesh:setGeometry's array `field` of the options table at `table`: VectorN values or a flat
+    // list of numbers, `components` a vertex; nil leaves `out` empty. Raw reads only: nothing
+    // here raises a Lua error while C++ values are alive
+    void meshGeometryFloats(lua_State* L, int table, const char* field, int components, std::vector<float>& out){
+        lua_getfield(L, table, field);
+        const int list = lua_gettop(L);
+        if (lua_isnil(L, list)){
+            lua_pop(L, 1);
+            return;
+        }
+        if (!lua_istable(L, list)){
+            lua_pop(L, 1);
+            throw std::runtime_error(std::string("Mesh:setGeometry: ") + field + " must be a list (Vector" + std::to_string(components) +
+                                     " values or numbers)");
+        }
+        const lua_Integer count = (lua_Integer)lua_rawlen(L, list);
+        out.reserve((size_t)count * (size_t)components);
+        for (lua_Integer i = 1; i <= count; i++){
+            lua_rawgeti(L, list, i);
+            bool ok = true;
+            if (lua_type(L, -1) == LUA_TNUMBER){
+                out.push_back((float)lua_tonumber(L, -1));
+            }else if (components == 2 && luabridge::isInstance<Vector2>(L, -1)){
+                const Vector2 v = luabridge::Stack<Vector2>::get(L, -1).value();
+                out.insert(out.end(), {v.x, v.y});
+            }else if (components == 3 && luabridge::isInstance<Vector3>(L, -1)){
+                const Vector3 v = luabridge::Stack<Vector3>::get(L, -1).value();
+                out.insert(out.end(), {v.x, v.y, v.z});
+            }else if (components == 4 && luabridge::isInstance<Vector4>(L, -1)){
+                const Vector4 v = luabridge::Stack<Vector4>::get(L, -1).value();
+                out.insert(out.end(), {v.x, v.y, v.z, v.w});
+            }else{
+                ok = false;
+            }
+            lua_pop(L, 1);
+            if (!ok){
+                lua_pop(L, 1);
+                throw std::runtime_error(std::string("Mesh:setGeometry: ") + field + "[" + std::to_string((long long)i) + "] must be a Vector" +
+                                         std::to_string(components) + " or a number");
+            }
+        }
+        lua_pop(L, 1);
+        if (out.size() % (size_t)components != 0){
+            throw std::runtime_error(std::string("Mesh:setGeometry: ") + field + " has " + std::to_string(out.size()) + " numbers: " +
+                                     std::to_string(components) + " a vertex");
+        }
+    }
+
+    // Mesh:setGeometry{positions =, normals =, uvs =, colors =, indices =, dynamic =}
+    void luaMeshSetGeometry(Mesh* self, const luabridge::LuaRef& options, lua_State* L){
+        if (!options.isTable()){
+            throw std::runtime_error("Mesh:setGeometry: call it with a table, mesh:setGeometry{positions = {...}, indices = {...}}");
+        }
+        options.push(L);
+        const int table = lua_gettop(L);
+        std::vector<float> positionValues, normalValues, uvValues, colorValues;
+        try{
+            meshGeometryFloats(L, table, "positions", 3, positionValues);
+            meshGeometryFloats(L, table, "normals", 3, normalValues);
+            meshGeometryFloats(L, table, "uvs", 2, uvValues);
+            meshGeometryFloats(L, table, "colors", 4, colorValues);
+        }catch (...){
+            lua_settop(L, table - 1);
+            throw;
+        }
+        std::vector<uint32_t> indices;
+        lua_getfield(L, table, "indices");
+        if (lua_istable(L, -1)){
+            const lua_Integer count = (lua_Integer)lua_rawlen(L, -1);
+            indices.reserve((size_t)count);
+            for (lua_Integer i = 1; i <= count; i++){
+                lua_rawgeti(L, -1, i);
+                const bool integer = lua_isinteger(L, -1) != 0;
+                const lua_Integer value = integer ? lua_tointeger(L, -1) : -1;
+                lua_pop(L, 1);
+                if (value < 0 || value > (lua_Integer)std::numeric_limits<uint32_t>::max()){
+                    lua_settop(L, table - 1);
+                    throw std::runtime_error("Mesh:setGeometry: indices[" + std::to_string((long long)i) +
+                                             "] must be an integer of 0 or more (indices are 0-based)");
+                }
+                indices.push_back((uint32_t)value);
+            }
+        }else if (!lua_isnil(L, -1)){
+            lua_settop(L, table - 1);
+            throw std::runtime_error("Mesh:setGeometry: indices must be a list of integers (0-based, three a triangle)");
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, table, "dynamic");
+        const bool dynamic = lua_toboolean(L, -1) != 0;
+        lua_settop(L, table - 1);
+
+        std::vector<Vector3> positions(positionValues.size() / 3);
+        for (size_t i = 0; i < positions.size(); i++) positions[i] = Vector3(positionValues[i * 3], positionValues[i * 3 + 1], positionValues[i * 3 + 2]);
+        std::vector<Vector3> normals(normalValues.size() / 3);
+        for (size_t i = 0; i < normals.size(); i++) normals[i] = Vector3(normalValues[i * 3], normalValues[i * 3 + 1], normalValues[i * 3 + 2]);
+        std::vector<Vector2> uvs(uvValues.size() / 2);
+        for (size_t i = 0; i < uvs.size(); i++) uvs[i] = Vector2(uvValues[i * 2], uvValues[i * 2 + 1]);
+        std::vector<Vector4> colors(colorValues.size() / 4);
+        for (size_t i = 0; i < colors.size(); i++)
+            colors[i] = Vector4(colorValues[i * 4], colorValues[i * 4 + 1], colorValues[i * 4 + 2], colorValues[i * 4 + 3]);
+
+        std::string error;
+        if (!self->setGeometry(positions, normals, uvs, colors, indices, dynamic, error)){
+            throw std::runtime_error("Mesh:setGeometry: " + error);
+        }
+    }
+
     // an Analytic effect raises no particle events (S49 R19): said once a system, when a script
     // first listens to one of them
     void warnAnalyticEvents(ParticleSystem& system){
@@ -1395,6 +1600,56 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addVariable("BOTH", LightShading::BOTH)
         .addVariable("PIXEL", LightShading::PIXEL)
         .addVariable("VERTEX", LightShading::VERTEX)
+        .endNamespace();
+
+    // baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md): a Light's Mode, its
+    // state against the scene's bake, its effect and its pattern
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightBakeMode")
+        .addVariable("REALTIME", LightBakeMode::REALTIME)
+        .addVariable("MIXED", LightBakeMode::MIXED)
+        .endNamespace();
+
+    // (C++'s OVERFLOWED: OVERFLOW is a macro of MSVC's math.h)
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightBakeState")
+        .addVariable("NONE", LightBakeState::NONE)
+        .addVariable("NOT_BAKED", LightBakeState::NOT_BAKED)
+        .addVariable("BAKED", LightBakeState::BAKED)
+        .addVariable("STALE", LightBakeState::STALE)
+        .addVariable("OVERFLOW", LightBakeState::OVERFLOWED)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightEffect")
+        .addVariable("NONE", LightEffect::NONE)
+        .addVariable("PULSE", LightEffect::PULSE)
+        .addVariable("FLICKER", LightEffect::FLICKER)
+        .addVariable("RANDOM", LightEffect::RANDOM)
+        .addVariable("STROBE", LightEffect::STROBE)
+        .addVariable("CANDLE", LightEffect::CANDLE)
+        .addVariable("FIRE", LightEffect::FIRE)
+        .addVariable("GENERATOR", LightEffect::GENERATOR)
+        .addVariable("LIGHTNING", LightEffect::LIGHTNING)
+        .addVariable("PULSAR", LightEffect::PULSAR)
+        .addVariable("FLUORESCENT_STARTER", LightEffect::FLUORESCENT_STARTER)
+        .addVariable("FLUORESCENT_CLICKER", LightEffect::FLUORESCENT_CLICKER)
+        .addVariable("FLUORESCENT_RANDOM", LightEffect::FLUORESCENT_RANDOM)
+        .addVariable("CLOUDY", LightEffect::CLOUDY)
+        .addVariable("OVERCAST", LightEffect::OVERCAST)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightPattern")
+        .addVariable("NONE", LightPattern::NONE)
+        .addVariable("WAVE", LightPattern::WAVE)
+        .addVariable("INTERFERENCE", LightPattern::INTERFERENCE)
+        .addVariable("ROTOR", LightPattern::ROTOR)
+        .addVariable("SHOCK", LightPattern::SHOCK)
+        .addVariable("DISCO", LightPattern::DISCO)
+        .addVariable("DISCOBALL", LightPattern::DISCOBALL)
+        .addVariable("WATER_SHIMMER", LightPattern::WATER_SHIMMER)
+        .addVariable("FIRE_SHIMMER", LightPattern::FIRE_SHIMMER)
         .endNamespace();
 
 #ifdef JASPERENGINE_PHYSICS_2D
@@ -1540,6 +1795,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addConstructor <void (Scene*), void (*) (Scene*, Entity)> ()
         .addProperty("scene", &EntityHandle::getScene)
         .addProperty("entity", &EntityHandle::getEntity)
+        .addProperty("exists", &EntityHandle::exists)
         .addProperty("name", &EntityHandle::getName, &EntityHandle::setName)
         .addProperty("entityOwned", &EntityHandle::isEntityOwned, &EntityHandle::setEntityOwned)
         .addFunction("setActive", &EntityHandle::setActive)
@@ -1556,7 +1812,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getScriptInChildren", &LuaBinding::luaGetScriptInChildren)
         .addFunction("getScriptsInChildren", &LuaBinding::luaGetScriptsInChildren)
         .addFunction("getScriptInParent", &LuaBinding::luaGetScriptInParent)
+        .addFunction("hasComponent", &LuaBinding::luaHasComponent)
+        .addFunction("getComponent", &LuaBinding::luaGetComponent)
         .endClass();
+    registerEntityHandleProbes(L);
 
     luabridge::getGlobalNamespace(L)
         .deriveClass<Fog, EntityHandle>("Fog")
@@ -1806,6 +2065,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // (x, y [, z = 0])
         .addFunction("setPosition", [](GameObject* self, float x, float y, std::optional<float> z) {
             requireTransform(self).setPosition(x, y, z.value_or(0.0f)); })
+        .addFunction("getPositionXYZ", &luaGameObjectXYZ<&GameObject::getPosition>)
+        .addFunction("getScaleXYZ", &luaGameObjectXYZ<&GameObject::getScale>)
+        .addFunction("getWorldPositionXYZ", &luaGameObjectXYZ<&GameObject::getWorldPosition>)
         .addFunction("getWorldPosition", [](const GameObject* self) -> std::optional<Vector3> {
             if (!luaTransform(self)) return std::nullopt;
             return self->getWorldPosition(); })
@@ -1848,6 +2110,31 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             if (!luaTransform(self)) return std::nullopt;
             return self->getNormalMatrix(); })
         .addFunction("updateTransform", &GameObject::updateTransform)
+        // Unity's Audio Listener and Audio Reverb Zone (S104 R10): nil without one; add returns the one it has
+        .addFunction("getAudioListener", [] (GameObject* self) -> AudioListenerComponent* {
+            return self->getScene()->findComponent<AudioListenerComponent>(self->getEntity());
+        })
+        .addFunction("addAudioListener", [] (GameObject* self) -> AudioListenerComponent* {
+            Scene* scene = self->getScene();
+            if (!scene->findComponent<AudioListenerComponent>(self->getEntity())) scene->addComponent<AudioListenerComponent>(self->getEntity(), {});
+            return scene->findComponent<AudioListenerComponent>(self->getEntity());
+        })
+        .addFunction("removeAudioListener", [] (GameObject* self) {
+            Scene* scene = self->getScene();
+            if (scene->findComponent<AudioListenerComponent>(self->getEntity())) scene->removeComponent<AudioListenerComponent>(self->getEntity());
+        })
+        .addFunction("getAudioReverbZone", [] (GameObject* self) -> AudioReverbZoneComponent* {
+            return self->getScene()->findComponent<AudioReverbZoneComponent>(self->getEntity());
+        })
+        .addFunction("addAudioReverbZone", [] (GameObject* self) -> AudioReverbZoneComponent* {
+            Scene* scene = self->getScene();
+            if (!scene->findComponent<AudioReverbZoneComponent>(self->getEntity())) scene->addComponent<AudioReverbZoneComponent>(self->getEntity(), {});
+            return scene->findComponent<AudioReverbZoneComponent>(self->getEntity());
+        })
+        .addFunction("removeAudioReverbZone", [] (GameObject* self) {
+            Scene* scene = self->getScene();
+            if (scene->findComponent<AudioReverbZoneComponent>(self->getEntity())) scene->removeComponent<AudioReverbZoneComponent>(self->getEntity());
+        })
 #ifdef JASPERENGINE_PHYSICS_2D
         // the Mixer Snapshot action's component (S40 R24), nil without one
         .addFunction("getAudioSnapshotComponent", [] (GameObject* self) -> AudioSnapshotComponent* {
@@ -2159,6 +2446,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("depthTest", &Camera::isDepthTest, &Camera::setDepthTest)
         .addProperty("cullingMask", &getLuaCullingMask<Camera>, &setLuaCullingMask<Camera>)
         .addFunction("screenToRay", &Camera::screenToRay)
+        .addFunction("worldToScreenPoint", &Camera::worldToScreenPoint)
+        .addFunction("screenToWorldPoint", &Camera::screenToWorldPoint)
         .addFunction("getDistanceFromTarget", &Camera::getDistanceFromTarget)
         .addFunction("updateCamera", &Camera::updateCamera)
         .endClass();
@@ -2232,6 +2521,29 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("contactShadowLength", &Light::getContactShadowLength, &Light::setContactShadowLength)
         .addProperty("contactShadowThickness", &Light::getContactShadowThickness, &Light::setContactShadowThickness)
         .addProperty("contactShadowSampleCount", &Light::getContactShadowSampleCount, &Light::setContactShadowSampleCount)
+        // baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R79): Mode, the
+        // effect (effectValue: this frame's multiplier), the pattern and bounce light
+        .addProperty("bakeMode", &Light::getBakeMode, &Light::setBakeMode)
+        .addProperty("effect", &Light::getEffect, &Light::setEffect)
+        .addProperty("effectSpeed", &Light::getEffectSpeed, &Light::setEffectSpeed)
+        .addProperty("effectMinimum", &Light::getEffectMinimum, &Light::setEffectMinimum)
+        .addProperty("effectPhase", &Light::getEffectPhase, &Light::setEffectPhase)
+        .addProperty("effectRate", &Light::getEffectRate, &Light::setEffectRate)
+        .addProperty("effectSeed", &Light::getEffectSeed, &Light::setEffectSeed)
+        .addProperty("effectValue", &Light::getEffectValue)
+        .addProperty("bakeState", &Light::getBakeState)
+        .addProperty("pattern", &Light::getPattern, &Light::setPattern)
+        .addProperty("patternSpeed", &Light::getPatternSpeed, &Light::setPatternSpeed)
+        .addProperty("patternFrequency", &Light::getPatternFrequency, &Light::setPatternFrequency)
+        .addProperty("patternPhase", &Light::getPatternPhase, &Light::setPatternPhase)
+        .addProperty("rotorCenter", &Light::getRotorCenter, &Light::setRotorCenter)
+        .addProperty("discoVerticalSpeed", &Light::getDiscoVerticalSpeed, &Light::setDiscoVerticalSpeed)
+        .addProperty("shimmerScale", &Light::getShimmerScale, &Light::setShimmerScale)
+        .addProperty("shimmerMinimum", &Light::getShimmerMinimum, &Light::setShimmerMinimum)
+        .addProperty("bakeBounce", &Light::isBakeBounce)
+        .addProperty("indirectMultiplier", &Light::getIndirectMultiplier, &Light::setIndirectMultiplier)
+        .addProperty("bounceTint", &Light::getBounceTint, &Light::setBounceTint)
+        .addFunction("applyPreset", &Light::applyPreset)
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -2512,14 +2824,19 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getWorldAABB", &Mesh::getWorldAABB)
         .addFunction("getNumSubmeshes", &Mesh::getNumSubmeshes)
         .addProperty("vertexCount", &Mesh::getVertexCount)
+        .addFunction("setGeometry", &luaMeshSetGeometry)
         .addProperty("receiveLights", &Mesh::isReceiveLights, &Mesh::setReceiveLights)
         .addProperty("receiveIBL", &Mesh::isReceiveIBL, &Mesh::setReceiveIBL)
         .addProperty("castShadows", &Mesh::isCastShadows, &Mesh::setCastShadows)
         .addProperty("staticShadowCaster", &Mesh::isStaticShadowCaster, &Mesh::setStaticShadowCaster)
         .addProperty("receiveShadows", &Mesh::isReceiveShadows, &Mesh::setReceiveShadows)
+        // baked dynamic lighting (S105 R14), set in the editor
+        .addProperty("contributeBakedLighting", &Mesh::isContributeBakedLighting)
+        .addProperty("lightmapScale", &Mesh::getLightmapScale)
         .addProperty("lodEnabled", &Mesh::isLodEnabled, &Mesh::setLodEnabled)
         .addProperty("lodBias", &Mesh::getLodBias, &Mesh::setLodBias)
         .addProperty("allowGpuInstancing", &Mesh::isAllowGpuInstancing, &Mesh::setAllowGpuInstancing)
+        .addProperty("renderOnTop", &Mesh::isRenderOnTop, &Mesh::setRenderOnTop)
         .addProperty("fadeMode", &Mesh::getLodFadeMode, &Mesh::setLodFadeMode)
         .addProperty("animateCrossFade", &Mesh::isLodAnimateCrossFading, &Mesh::setLodAnimateCrossFading)
         .addProperty("fadeTransitionWidth", &Mesh::getLodFadeTransitionWidth, &Mesh::setLodFadeTransitionWidth)
@@ -2961,7 +3278,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             self->stop(true, lua_gettop(L) >= 2 && lua_toboolean(L, 2) != 0);
         })
         .addFunction("restart", &ParticleSystem::restart)
-        // emit(count [, {position = Vector3, velocity = Vector3, size = n, color = Vector4, lifetime = n}])
+        // emit(count [, {position = Vector3, applyShapeToPosition = boolean, velocity = Vector3, size = n, color = Vector4, lifetime = n}]):
+        // applyShapeToPosition (Unity's EmitParams) spreads the particles over the Shape around position
         .addFunction("emit", +[](ParticleSystem* self, lua_State* L) {
             const unsigned int count = (unsigned int)luaL_checkinteger(L, 2);
             if (lua_gettop(L) < 3 || lua_isnil(L, 3)){
@@ -2976,6 +3294,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
                 overrides.hasPosition = true;
                 overrides.position[0] = v.x; overrides.position[1] = v.y; overrides.position[2] = v.z;
             }
+            lua_pop(L, 1);
+            lua_getfield(L, 3, "applyShapeToPosition");
+            overrides.applyShapeToPosition = lua_toboolean(L, -1) != 0;
             lua_pop(L, 1);
             lua_getfield(L, 3, "velocity");
             if (luaValueArg<Vector3>(L, -1, v)){
@@ -3433,8 +3754,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setSize", &Sprite::setSize)
         .addProperty("width", &Sprite::getWidth, &Sprite::setWidth)
         .addProperty("height", &Sprite::getHeight, &Sprite::setHeight)
+        // Unity's Flip Y (the image upside down, whatever the camera), Flip X and SpriteRenderer.size
+        // (world units; an axis at 0 follows width/height)
         .addProperty("flipY", &Sprite::isFlipY, &Sprite::setFlipY)
-        // Unity's Flip X and SpriteRenderer.size (world units; an axis at 0 follows width/height)
         .addProperty("flipX", &Sprite::isFlipX, &Sprite::setFlipX)
         .addProperty("size", &Sprite::getQuadSize, &Sprite::setQuadSize)
         .addProperty("textureScaleFactor", &Sprite::getTextureScaleFactor, &Sprite::setTextureScaleFactor)
@@ -4442,6 +4764,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("resetFootIK", &AnimationState::resetFootIK)
         // a humanoid clip, or a generic clip being retargeted
         .addProperty("isHumanoid", &AnimationState::isHumanoid)
+        // the clip's tracks (humanoid tracks aside), and how many found their GameObject: 0 of
+        // several plays and moves nothing (the clip's paths name another hierarchy)
+        .addProperty("trackCount", &AnimationState::getTrackCount)
+        .addProperty("boundTracks", &AnimationState::getBoundTracks)
         .endClass();
 
     // upstream's AnimatorStateInfo of the Animation Player (AnimationPlayer:getCurrentStateInfo):
@@ -4785,7 +5111,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getInteger", &Animator::getInteger)
         .addFunction("setBool", &Animator::setBool)
         .addFunction("getBool", &Animator::getBool)
-        .addFunction("setTrigger", &Animator::setTrigger)
+        // with maxAge: reset when no transition took it within maxAge seconds (else it waits for one)
+        .addFunction("setTrigger",
+            luabridge::overload<const std::string&>(&Animator::setTrigger),
+            luabridge::overload<const std::string&, float>(&Animator::setTrigger))
         .addFunction("resetTrigger", &Animator::resetTrigger)
         .addFunction("getParameterIndex", &Animator::getParameterIndex)
         .addFunction("getParameterCount", &Animator::getParameterCount)
@@ -4827,16 +5156,20 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("crossFadeInLayer", +[](Animator* self, const std::string& name, float seconds, int layer) { self->crossFade(name, seconds, layer); })
         .addFunction("hasController", +[](const Animator* self) -> bool { return !self->getController().empty(); })
         .addFunction("hasParameter", +[](const Animator* self, const std::string& name) -> bool { return self->getParameterIndex(name) >= 0; })
+        // a state name or "Layer.Machine.State", in any layer or in `layer`
+        .addFunction("hasState",
+            luabridge::constOverload<const std::string&>(&Animator::hasState),
+            luabridge::constOverload<const std::string&, int>(&Animator::hasState))
         .addFunction("getLayerCount", &Animator::getLayerCount)
         .addFunction("getLayerName", &Animator::getLayerName)
         .addFunction("getLayerIndex", &Animator::getLayerIndex)
         // a layer by index or by name (upstream's player-controller scripts name it), an optional
-        // fade in seconds
+        // fade in seconds. Before the controller loaded the weight waits for it (by index only)
         .addFunction("setLayerWeight", +[](Animator* self, lua_State* L) {
-            const int layer = lua_type(L, 2) == LUA_TSTRING ? self->getLayerIndex(lua_tostring(L, 2)) : (int)luaL_checkinteger(L, 2);
             const float weight = (float)luaL_checknumber(L, 3);
-            if (lua_isnumber(L, 4)) self->setLayerWeight(layer, weight, (float)lua_tonumber(L, 4));
-            else self->setLayerWeight(layer, weight);
+            const float fade = lua_isnumber(L, 4) ? (float)lua_tonumber(L, 4) : 0.0f;
+            if (lua_type(L, 2) == LUA_TSTRING) self->setLayerWeight(std::string(lua_tostring(L, 2)), weight, fade);
+            else self->setLayerWeight((int)luaL_checkinteger(L, 2), weight, fade);
         })
         .addFunction("getLayerWeight", +[](const Animator* self, lua_State* L) -> float {
             const int layer = lua_type(L, 2) == LUA_TSTRING ? self->getLayerIndex(lua_tostring(L, 2)) : (int)luaL_checkinteger(L, 2);
@@ -5176,6 +5509,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("seek", &AudioSource::seek)
         .addFunction("getLength", &AudioSource::getLength)
         .addFunction("getPlayingTime", &AudioSource::getPlayingTime)
+        .addFunction("getPlaybackTime", &AudioSource::getPlaybackTime)
+        .addFunction("playScheduled", &AudioSource::playScheduled)
         // read-only: the loaded clip's channels as it plays (1 under Force To Mono), 0 with no clip
         .addProperty("channels", &AudioSource::getChannels)
         .addFunction("isPlaying", &AudioSource::isPlaying)
@@ -5291,6 +5626,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("pushBodies", &CharacterController::isPushBodies, &CharacterController::setPushBodies)
         .addProperty("movingPlatforms", &CharacterController::isMovingPlatforms, &CharacterController::setMovingPlatforms)
         .addProperty("inheritPlatformYaw", &CharacterController::isInheritPlatformYaw, &CharacterController::setInheritPlatformYaw)
+        .addProperty("pushedByKinematics", &CharacterController::isPushedByKinematics, &CharacterController::setPushedByKinematics)
         .addProperty("detectCollisions", &CharacterController::isDetectCollisions, &CharacterController::setDetectCollisions)
         .addProperty("characterCollisions", &CharacterController::isCharacterCollisions, &CharacterController::setCharacterCollisions)
         .addProperty("enhancedEdgeRemoval", &CharacterController::isEnhancedEdgeRemoval, &CharacterController::setEnhancedEdgeRemoval)
@@ -5407,6 +5743,15 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("removeAllColliders", &Rigidbody2D::removeAllColliders)
         .addFunction("getBodyContacts", &Rigidbody2D::getBodyContacts)
         .addFunction("getColliderContacts", &Rigidbody2D::getColliderContacts)
+        // how many contacts touch the body (any of its shapes) or the collider `index` (from 0), as
+        // getBodyContacts / getColliderContacts list them, without making them
+        .addFunction("getContactCount", +[](Rigidbody2D* self, std::optional<size_t> index) -> size_t {
+            return index ? self->getColliderContactCount(*index) : self->getContactCount();
+        })
+        // getContactCount(index) > 0
+        .addFunction("isTouching", +[](Rigidbody2D* self, std::optional<size_t> index) -> bool {
+            return (index ? self->getColliderContactCount(*index) : self->getContactCount()) > 0;
+        })
         .addFunction("getNumColliders", &Rigidbody2D::getNumColliders)
         .addFunction("getColliderType", &Rigidbody2D::getColliderType)
         .addProperty("shapeDensity", (float(Rigidbody2D::*)()const)&Rigidbody2D::getColliderDensity, (void(Rigidbody2D::*)(float))&Rigidbody2D::setColliderDensity)
@@ -5466,6 +5811,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<>(&Rigidbody2D::isColliderSensorEvents),
             luabridge::overload<size_t>(&Rigidbody2D::isColliderSensorEvents))
         .addProperty("position", &Rigidbody2D::getPosition, (void(Rigidbody2D::*)(Vector2))&Rigidbody2D::setPosition)
+        .addFunction("getPositionXY", +[](lua_State* L) -> int {
+            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L)->getPosition());
+        })
         .addProperty("angle", &Rigidbody2D::getAngle, (void(Rigidbody2D::*)(float))&Rigidbody2D::setAngle)
         // S96 WP-C: teleports that may slide, Unity's MovePosition / MoveRotation / Move, and
         // colliders joining an ancestor's body
@@ -5485,7 +5833,16 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             return Rigidbody2D(self->getScene(), body);
         })
         .addProperty("linearVelocity", &Rigidbody2D::getLinearVelocity, &Rigidbody2D::setLinearVelocity)
+        .addFunction("getLinearVelocityXY", +[](lua_State* L) -> int {
+            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L)->getLinearVelocity());
+        })
+        // sets linearVelocity from numbers
+        .addFunction("setLinearVelocityXY", +[](Rigidbody2D* self, float x, float y) {
+            self->setLinearVelocity(Vector2(x, y));
+        })
         .addProperty("angularVelocity", &Rigidbody2D::getAngularVelocity, &Rigidbody2D::setAngularVelocity)
+        .addProperty("worldCenterOfMass", &Rigidbody2D::getWorldCenterOfMass)
+        .addFunction("getPointVelocity", &Rigidbody2D::getPointVelocity)
         .addProperty("linearDamping", &Rigidbody2D::getLinearDamping, &Rigidbody2D::setLinearDamping)
         .addProperty("angularDamping", &Rigidbody2D::getAngularDamping, &Rigidbody2D::setAngularDamping)
         .addProperty("enableSleep", &Rigidbody2D::isEnableSleep, &Rigidbody2D::setEnableSleep)
@@ -5577,6 +5934,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         })
         .addFunction("applyForceToCenter", [] (Rigidbody2D* self, const Vector2& force, std::optional<bool> wake) {
             self->applyForceToCenter(force, wake.value_or(true));
+        })
+        // applyForce with numbers: the force, then the world point
+        .addFunction("applyForceXY", [] (Rigidbody2D* self, float forceX, float forceY, float pointX, float pointY, std::optional<bool> wake) {
+            self->applyForce(Vector2(forceX, forceY), Vector2(pointX, pointY), wake.value_or(true));
+        })
+        // applyForceToCenter with numbers
+        .addFunction("applyForceToCenterXY", [] (Rigidbody2D* self, float forceX, float forceY, std::optional<bool> wake) {
+            self->applyForceToCenter(Vector2(forceX, forceY), wake.value_or(true));
         })
         .addFunction("applyTorque", [] (Rigidbody2D* self, float torque, std::optional<bool> wake) {
             self->applyTorque(torque, wake.value_or(true));
@@ -5887,6 +6252,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("waterDrag", &Rigidbody::getWaterDrag, &Rigidbody::setWaterDrag)
         .addProperty("waterAngularDrag", &Rigidbody::getWaterAngularDrag, &Rigidbody::setWaterAngularDrag)
         .addProperty("position", &Rigidbody::getPosition, (void(Rigidbody::*)(Vector3))&Rigidbody::setPosition)
+        .addFunction("getPositionXYZ", +[](lua_State* L) -> int {
+            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L)->getPosition());
+        })
         .addProperty("rotation", &Rigidbody::getRotation, (void(Rigidbody::*)(Quaternion))&Rigidbody::setRotation)
         // S96 WP-C: teleports that may slide, Unity's MovePosition / MoveRotation / Move, and
         // colliders joining an ancestor's body
@@ -5906,6 +6274,13 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             return Rigidbody(self->getScene(), body);
         })
         .addProperty("linearVelocity", &Rigidbody::getLinearVelocity, &Rigidbody::setLinearVelocity)
+        .addFunction("getLinearVelocityXYZ", +[](lua_State* L) -> int {
+            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L)->getLinearVelocity());
+        })
+        // sets linearVelocity from numbers
+        .addFunction("setLinearVelocityXYZ", +[](Rigidbody* self, float x, float y, float z) {
+            self->setLinearVelocity(Vector3(x, y, z));
+        })
         .addFunction("setLinearVelocityClamped", &Rigidbody::setLinearVelocityClamped)
         .addProperty("angularVelocity", &Rigidbody::getAngularVelocity, &Rigidbody::setAngularVelocity)
         .addFunction("setAngularVelocityClamped", &Rigidbody::setAngularVelocityClamped)
@@ -5917,6 +6292,11 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("applyForce", 
             luabridge::overload<const Vector3&>(&Rigidbody::applyForce),
             luabridge::overload<const Vector3&, const Vector3&>(&Rigidbody::applyForce))
+        // applyForce with numbers: at the centre of mass, or at the world point
+        .addFunction("applyForceXYZ",
+            +[](Rigidbody* self, float forceX, float forceY, float forceZ) { self->applyForce(Vector3(forceX, forceY, forceZ)); },
+            +[](Rigidbody* self, float forceX, float forceY, float forceZ, float pointX, float pointY, float pointZ) {
+                self->applyForce(Vector3(forceX, forceY, forceZ), Vector3(pointX, pointY, pointZ)); })
         .addFunction("applyTorque", &Rigidbody::applyTorque)
         .addFunction("applyImpulse", 
             luabridge::overload<const Vector3&>(&Rigidbody::applyImpulse),

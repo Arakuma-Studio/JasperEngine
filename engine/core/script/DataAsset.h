@@ -46,7 +46,7 @@ namespace jasperengine {
         };
         struct Index {
             std::map<std::string, ClassInfo> classes;
-            // the enum modules (Lua files whose first line is ---@enum, S104 R44) by name: their files,
+            // the enum modules (Lua files whose first line is ---@enum, S106 R44) by name: their files,
             // relative to the Lua directory, for a field's `enum = "<name>"`
             std::map<std::string, std::string> enums;
         };
@@ -58,7 +58,7 @@ namespace jasperengine {
             ScriptPropertyType elementType = ScriptPropertyType::Float;  // a list's
             std::string assetType;   // "texture", ...; ASSET_TYPE for a Data Asset reference
             std::string dataClass;   // the class a Data Asset reference names ("" = any)
-            ScriptPropertyAttributes attributes;  // min, max, enum names, gizmo... (S104 R43 to R45)
+            ScriptPropertyAttributes attributes;  // min, max, enum names, gizmo... (S106 R43 to R45)
         };
 
         // Editor Play: the index from the editor's project (nullptr: the exported file)
@@ -84,7 +84,7 @@ namespace jasperengine {
                               const std::function<bool(const std::string&)>& isDataClass, Field& field, std::string* error);
 
         // The schema of the class table at `classIndex`: its `properties` entries as fields, with their
-        // attributes (S104 R43); an entry that does not read is left out, warned. Lua, main thread
+        // attributes (S106 R43); an entry that does not read is left out, warned. Lua, main thread
         static std::vector<Field> readSchema(lua_State* L, int classIndex, const std::string& className);
         // The module require() takes for an enum field's `enum = "<written>"`: a file of the Lua directory
         // ("enums/Kind.lua"), else an enum module of the index by name. False with why

@@ -14,7 +14,7 @@ namespace jasperengine::editor {
 
     class Project;
 
-    // What Lua scripts declare about their properties beyond type and default (docs/specs/S104-level-design.md
+    // What Lua scripts declare about their properties beyond type and default (docs/specs/S106-level-design.md
     // R43 to R45: min, max, step, tooltip, header, multiline, required, the enum's names, the gizmo hint):
     // kept from the last read of each script file, the saved file or the code editor's buffer. Scenes never
     // store it (R137), so a GameObject decoded from a file, a paste or a prefab sees its script's current

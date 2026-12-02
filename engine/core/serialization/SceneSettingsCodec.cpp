@@ -188,6 +188,14 @@ void writeSceneSettings(Writer& w, const Scene& scene) {
     write(w, scene.getAmbientGroundColor());
     // format 1.13 (S95): the Fixed Timestep override
     w.f32(scene.getFixedTimestep());
+    // format 1.14 (S105 R83, R86): the scene's .lightbake and the settings it was asked to bake with
+    write(w, scene.getBakedLighting());
+    w.f32(scene.getBakeTexelsPerMeter());
+    w.svarint(scene.getBakeMaxAtlasSize());
+    w.svarint(scene.getBakeMaskChannels());
+    w.svarint(scene.getBakeBounceChannels());
+    w.svarint(scene.getBakeBounceSamples());
+    w.svarint(scene.getBakeDepthTileSize());
 }
 
 void readSceneSettings(Reader& r, Scene& scene) {
@@ -346,7 +354,7 @@ void readSceneSettings(Reader& r, Scene& scene) {
     // default samples, the project's (format 1.9)
     if (r.atEnd()) return;
     const uint8_t uiRenderMode = r.u8();
-    if (uiRenderMode <= static_cast<uint8_t>(UIRenderMode::CAMERA))
+    if (uiRenderMode <= static_cast<uint8_t>(UIRenderMode::OVERLAY_ABOVE_LAYERS))
         scene.setHtmlUiRenderMode(static_cast<UIRenderMode>(uiRenderMode));
     scene.setHtmlUiMsaaSamples(r.u8());
     // an older record ends here: the Color source and the default gradient (format 1.10)
@@ -364,6 +372,17 @@ void readSceneSettings(Reader& r, Scene& scene) {
     // a 1.10 to 1.12 record ends here: the project's fixed step (format 1.13)
     if (r.atEnd()) return;
     scene.setFixedTimestep(r.f32());
+    // a 1.13 record ends here: no baked lighting, the default bake settings (format 1.14)
+    if (r.atEnd()) return;
+    AssetRef lightBake;
+    read(r, lightBake);
+    scene.setBakedLighting(lightBake);
+    scene.setBakeTexelsPerMeter(r.f32());
+    scene.setBakeMaxAtlasSize(static_cast<int>(r.svarint()));
+    scene.setBakeMaskChannels(static_cast<int>(r.svarint()));
+    scene.setBakeBounceChannels(static_cast<int>(r.svarint()));
+    scene.setBakeBounceSamples(static_cast<int>(r.svarint()));
+    scene.setBakeDepthTileSize(static_cast<int>(r.svarint()));
 }
 
 }  // namespace jasperengine::cook

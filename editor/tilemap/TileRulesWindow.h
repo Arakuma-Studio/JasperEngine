@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The Tile Rules window (docs/specs/S104-level-design.md R105 to R110): double-click a .tilerules,
+// The Tile Rules window (docs/specs/S106-level-design.md R105 to R110): double-click a .tilerules,
 // Window > 2D > Tile Rules, or "Edit Rules" with a rule layer (editRules). On the left the value
 // table, the rule layers and the groups and rules of the selected rule layer (a reorderable list
 // with enable toggles and a thumbnail of each rule); on the right the selected rule's editor (the

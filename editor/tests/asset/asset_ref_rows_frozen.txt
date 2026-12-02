@@ -100,6 +100,7 @@ settings	-	defaultLinesShader	shader	shader	project	scene_settings
 settings	-	postProcess[].shader	shader	shader	project	scene_settings
 settings	-	postProcess[].textures{}	texture	texture	assets	scene_settings
 settings	-	postProcessing.lutTexture	asset	texture	assets	scene_settings
+settings	-	bakedLighting	asset	light_bake	assets	scene_settings
 scene	-	prefabs[]	prefab	prefab	project	scene_prefab_list
 scene	-	cppScripts[].path	asset	script	project	cpp_script
 scene	-	cppScripts[].headerPath	asset	script	project	cpp_script

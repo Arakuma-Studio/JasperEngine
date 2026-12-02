@@ -991,6 +991,20 @@ bool ParticleEffectCodec::validate(const ParticleEffectDocument& d, std::vector<
         if (d.collision.minKillSpeed > d.collision.maxKillSpeed)
             error(out, "collision.minKillSpeed", "Min Kill Speed is not above Max Kill Speed");
     }
+    if (d.limitVelocity.present && d.limitVelocity.enabled && !d.limitVelocity.separateAxes && d.limitVelocity.dampen > 0.0f &&
+            (!d.limitVelocity.drag.isZero() || d.limitVelocity.quadraticDrag > 0.0f)){
+        // a module added for its drag keeps its Speed limit (1 by default) and its Dampen (1:
+        // clamped): every particle is held under it, from its first tick
+        float limitLo = 0.0f, limitHi = 0.0f, speedLo = 0.0f, speedHi = 0.0f;
+        d.limitVelocity.limit.range(limitLo, limitHi);
+        d.main.startSpeed.range(speedLo, speedHi);
+        if (limitHi < speedHi){
+            char text[256];
+            std::snprintf(text, sizeof(text), "Limit Velocity holds every particle under %g units/s (Dampen %g) though Start Speed reaches %g: "
+                          "for drag only set dampen 0, else raise limit", limitHi, d.limitVelocity.dampen, speedHi);
+            warn(out, "limitVelocity.limit", text);
+        }
+    }
     if (d.orbit.present && d.orbit.enabled){
         const Vector3& a = d.orbit.axis;
         if (a.x == 0.0f && a.y == 0.0f && a.z == 0.0f)

@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// S104 R45, R46, R91, R92, R113, D9, AC29: the Scene view's script-field gizmos gathered from declared
+// S106 R45, R46, R91, R92, R113, D9, AC29: the Scene view's script-field gizmos gathered from declared
 // attributes and stored values, one test per hint kind (radius and area in world units and in cells of
 // the nearest Grid, points, path, loop, link to one target and to a list with a destroyed one, label,
 // tint), R45's error marks, nothing read with Field Gizmos off and nothing selected, the points' world

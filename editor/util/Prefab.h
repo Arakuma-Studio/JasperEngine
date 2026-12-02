@@ -221,7 +221,7 @@ public:
     // the copies it embeds, as it did (the file's followMaterialFiles: false, stamped by its
     // migration and written back on save)
     bool followMaterialFiles = true;
-    // The file's `placement` block (S104 R49, PREFABS.md "Placement block"): editor-only data the
+    // The file's `placement` block (S106 R49, PREFABS.md "Placement block"): editor-only data the
     // Tile Palette's Objects tab and the place operation read; none when the file has none (a
     // variant then uses its base's, tilemap/ObjectPlacement.h)
     std::shared_ptr<const PrefabPlacement> placement;

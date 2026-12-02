@@ -99,6 +99,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::FluidSimulationComponent, "GPU fluid with dye, bloom and sunrays, drawn on the sprite or mesh"},
             {ComponentType::LocalVolumetricFogComponent, "A box or sphere of extra volumetric fog"},
             {ComponentType::FogZoneComponent, "A box or sphere with its own fog look, blended by the camera's position"},
+            {ComponentType::DecalProjectorComponent, "Projects its Mesh's material onto the surfaces in its box: graffiti, dirt, signs (mobile too)"},
             {ComponentType::VolumetricCloudsComponent, "Raymarched clouds lit by the sun and the sky"},
             {ComponentType::TrailRendererComponent, "Draws a fading ribbon behind a moving object"},
         }},
@@ -135,6 +136,8 @@ ComponentAddDialog::ComponentAddDialog() {
         }},
         {"Audio", ICON_FA_VOLUME_HIGH, {
             {ComponentType::AudioSourceComponent, "Plays an audio clip"},
+            {ComponentType::AudioListenerComponent, "Where 3D sounds are heard from, instead of the main camera"},
+            {ComponentType::AudioReverbZoneComponent, "A sphere that sets a mixer group's Reverb while the listener is inside it"},
             {ComponentType::AudioSnapshotComponent, "On an Animation's action: moves the mixer to a snapshot while the action plays"},
         }},
         {"Video", ICON_FA_FILM, {
@@ -182,7 +185,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::LatticeTracksComponent, "Lattice point keyframes"},
             {ComponentType::BoneComponent, "Skeleton bone of a model"},
         }},
-        // S104 R55, R56, R48, D12
+        // S106 R55, R56, R48, D12
         {"Level Design", ICON_FA_MAP, {
             {ComponentType::LevelComponent, "Makes this GameObject a level: a rectangle of the world holding its children"},
             {ComponentType::LevelWorldComponent, "Lays out the Levels below it and, in Play, keeps active only those around the player"},

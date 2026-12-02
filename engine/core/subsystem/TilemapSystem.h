@@ -11,7 +11,7 @@
 // NavigationSystem and before PhysicsSystem, so a Tilemap Collider 2D's chunks rebuild before the
 // physics step. A scene with no layers stops at the empty component arrays.
 //
-// Tile Rules (docs/specs/S104-level-design.md R2-R9, R11, R23-R26, R33, R35-R42, R85, R88, R91):
+// Tile Rules (docs/specs/S106-level-design.md R2-R9, R11, R23-R26, R33, R35-R42, R85, R88, R91):
 // Values layers draw nothing and report their changed chunks to their collider (and, through their
 // revisions, NavGrids) without a tileset; each frame first finds what every Values layer's values
 // changed, then each Rule layer re-solves what that touched (R23's affected() rectangles, merged:
@@ -53,7 +53,7 @@ namespace jasperengine{
         // the chunk's revision last compared: a chunk out of view is not built, and its next edit
         // is still told from the ones before it (its colliders rebuild once per change, R58)
         uint64_t seenRevision = 0;
-        // and its entries' (S104: generated or baked tiles)
+        // and its entries' (S106: generated or baked tiles)
         uint64_t seenEntriesRevision = 0;
         float unseenSeconds = 0.0f;
         size_t listIndex = 0;
@@ -80,14 +80,14 @@ namespace jasperengine{
         // the chunks rebuilt last update (R33's, for tests)
         uint32_t rebuilt = 0;
 
-        // ---- S104: the entries drawn (TilemapSystem::drawnEntries), as last compared
+        // ---- S106: the entries drawn (TilemapSystem::drawnEntries), as last compared
         const TileEntries* entriesStore = nullptr;
         uint64_t entriesStoreRevision = 0;
         // the culling overhang (R38) of the tiles and of the entries' offsets, in pixels
         double tileOverhangX = 0.0, tileOverhangY = 0.0;
         double entryOverhangX = 0.0, entryOverhangY = 0.0;
 
-        // ---- S104: a Values layer: its plane's chunk revisions as last compared, and what changed
+        // ---- S106: a Values layer: its plane's chunk revisions as last compared, and what changed
         // the last frame they changed (valueSerial moves on then)
         std::unordered_map<ChunkCoord, uint64_t, ChunkCoordHash> valueSeen;
         const TileCells* valueStore = nullptr;
@@ -112,7 +112,7 @@ namespace jasperengine{
         // R9: the warning of a write in a game with Runtime Rules off was logged
         bool runtimeRulesWarned = false;
 
-        // ---- S104: a Rule layer: its generated entries (runtime, never saved: D3) and what they
+        // ---- S106: a Rule layer: its generated entries (runtime, never saved: D3) and what they
         // were solved from
         TileEntriesRef generated;
         bool ruleReady = false;                  // generated holds a whole output (solved or cooked)
@@ -160,7 +160,7 @@ namespace jasperengine{
         // the chunks rebuilt on the last update of this layer (tests, R33)
         uint32_t getRebuiltChunks(const TilemapLayerComponent& layer) const { return layer.state ? layer.state->rebuilt : 0; }
 
-        // ---- S104 Tile Rules
+        // ---- S106 Tile Rules
         // Edit mode (the editor's own scenes): Rule layers re-solve on every change of their inputs.
         // Off, the default (games and Play): a Rule layer draws its cooked entries, or solves once
         // when it has none, and re-solves value writes only when its Values layer's Runtime Rules

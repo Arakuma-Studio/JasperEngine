@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "tilemap/TilemapMeshAccess.h"
+#include "util/TextFit.h"
 #include "tilemap/TilePaletteWindow.h"
 
 #include "Out.h"
@@ -187,7 +188,7 @@ void TilePaletteWindow::gridLayers(SceneProject*& sceneProject, Entity& grid, st
     } else if (system) {
         grid = system->findGrid(selected[0]);
     }
-    // the Grid's Tilemap Layers and (S104) Object Layers
+    // the Grid's Tilemap Layers and (S106) Object Layers
     std::vector<std::pair<std::string, Entity>> named;
     forEachLayer(scene, [&](Entity entity, TileLayerKind) {
         if (system && system->findGrid(entity) != grid) return;
@@ -349,7 +350,7 @@ void TilePaletteWindow::drawLayers() {
     }
     if (moved != NULL_ENTITY && target != NULL_ENTITY) reorderLayers(project, sceneProject->id, rows, moved, target);
     if (grid != NULL_ENTITY && ImGui::SmallButton(ICON_FA_PLUS " Layer##addLayer")) createLayer(sceneProject, grid);
-    // S104 R48, R96: an Object Layer under the Grid, made the active layer (the Objects tab)
+    // S106 R48, R96: an Object Layer under the Grid, made the active layer (the Objects tab)
     if (grid != NULL_ENTITY) {
         ImGui::SameLine();
         if (ImGui::SmallButton(ICON_FA_CUBES " Object Layer##addObjectLayer")) {
@@ -564,7 +565,7 @@ void TilePaletteWindow::drawTerrains(const std::shared_ptr<const TilesetRuntime>
     TilemapTools& tools = TilemapTools::get();
     TileBrushState& brush = tools.brush();
     if (data->terrainSets.empty()) {
-        ImGui::TextDisabled("This Tileset has no terrain sets: add them in the Tileset Editor.");
+        textfit::wrappedDisabled("This Tileset has no terrain sets: add them in the Tileset Editor.");
         return;
     }
     if (ImGui::Selectable("None", !brush.terrainOn)) {
@@ -692,7 +693,7 @@ bool TilePaletteWindow::writeTileset(const TilesetData& data, const std::string&
     return true;
 }
 
-// S104 R96: a Values layer's tab: its value table as coloured rows; a click chooses the value the
+// S106 R96: a Values layer's tab: its value table as coloured rows; a click chooses the value the
 // brushes paint (the first row, Erase, paints 0) and arms Paint
 void TilePaletteWindow::drawValues(const TileLayerContext& context) {
     TilemapTools& tools = TilemapTools::get();
@@ -746,12 +747,12 @@ void TilePaletteWindow::drawValues(const TileLayerContext& context) {
     ImGui::EndTabBar();
 }
 
-// the active layer's tabs (the tile tabs: S104 R96 gives each layer kind its own, chosen here)
+// the active layer's tabs (the tile tabs: S106 R96 gives each layer kind its own, chosen here)
 void TilePaletteWindow::drawBody() {
     TilemapTools& tools = TilemapTools::get();
     const TileLayerContext context = tools.resolve();
     if (ObjectBrush::targetsObjects()) {
-        // S104 R96, R112: an Object Layer's tab
+        // S106 R96, R112: an Object Layer's tab
         if (ImGui::BeginTabBar("##TilePaletteObjectTabs")) {
             if (ImGui::BeginTabItem("Objects")) {
                 ObjectBrush::get().drawTab(project);
@@ -760,7 +761,7 @@ void TilePaletteWindow::drawBody() {
             ImGui::EndTabBar();
         }
     } else if (!context.layer) {
-        ImGui::TextDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
+        textfit::wrappedDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
     } else if (tilemapvalues::isValuesLayer(*context.layer)) {
         drawValues(context);
     } else if (!context.tileset) {

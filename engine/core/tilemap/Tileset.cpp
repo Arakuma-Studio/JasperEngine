@@ -1160,7 +1160,7 @@ bool tileset::parse(std::string_view text, TilesetData& out, std::vector<Tileset
     });
     if (!ok)
         return false;
-    // S104 R140: an exported tileset's opaque tiles
+    // S106 R140: an exported tileset's opaque tiles
     if (auto opaque = root.find("opaque"); opaque != root.end()){
         if (!opaque->is_array())
             return reader.fail("opaque", "expected an array of tile ids");

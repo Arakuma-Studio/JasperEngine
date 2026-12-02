@@ -1,7 +1,8 @@
 """Script properties follow the script (scripting catch-up, Doriax 3d7a91e4e): a saved Lua script
 that no longer declares a `properties` table has none in the Inspector, a scene opened after
 its scripts changed on disk shows their current fields without being marked modified, and a
-prefab saved before a field was added gives its new instances that field (#582)."""
+prefab saved before a field was added gives its new instances that field (#582); a new project keeps
+stored values when a default changes (scripting.changed_property_defaults = keep, #580)."""
 
 import os
 from pathlib import Path
@@ -86,7 +87,48 @@ async def test_prefab_saved_before_a_field_gives_it(ed: Editor):
     ed.check_eq(jump["value"], 4)
 
 
-# S104 R43 to R45: an agent sees an enum's names, the range and the values' errors, sets an enum by
+async def test_new_project_keeps_stored_values_when_a_default_changes(ed: Editor):
+    setting = "scripting.changed_property_defaults"
+    got = await ed.call("get_project_settings", keys=[setting])
+    ed.check_eq(got["settings"][setting], "keep", "a project made now keeps stored values")
+    await ed.call("save_project")
+    ed.check("changedPropertyDefaults: keep" in (ed.project / "project.yaml").read_text(), "project.yaml says so")
+
+    entity = (await ed.call("create_entity", name="Tuned", type="box"))["entity_id"]
+    made = await ed.call("create_script", kind="lua", name="Tuned", content=WITH_SPEED, entity=entity)
+    touch_write(ed.project / made["path"], WITH_SPEED.replace("default = 5.0", "default = 8.0"))
+    await ed.call("editor_status")
+    speed = next(p for p in (await ed.call("list_scripts", entity=entity))["scripts"][0]["properties"] if p["name"] == "speed")
+    ed.check_eq(speed["value"], 5, "the stored value stays when the default changes")
+
+    await ed.call("set_project_settings", values={setting: "follow"})
+    got = await ed.call("get_project_settings", keys=[setting])
+    ed.check_eq(got["settings"][setting], "follow")
+
+
+async def test_external_field_change_is_no_edit_and_play_keeps_the_file(ed: Editor):
+    # a script that gained a field on disk is not an edit of the scenes using it: Play does not
+    # save them for it (#504)
+    scene = (await ed.call("create_scene", name="Kept"))["scene"]["id"]
+    entity = (await ed.call("create_entity", name="Keeper", type="box"))["entity_id"]
+    made = await ed.call("create_script", kind="lua", name="Keeper", content=WITH_SPEED, entity=entity)
+    await ed.call("save_scene", path="Kept.scene")
+    scene_file = ed.project / "Kept.scene"
+    before = scene_file.read_bytes()
+
+    touch_write(ed.project / made["path"], WITH_JUMP)
+    await ed.call("editor_status")
+    listed = await ed.call("list_scripts", entity="Keeper")
+    ed.check_eq(names(listed["scripts"][0]), ["speed", "jump"], "the scene shows the script's new field")
+    scenes = (await ed.call("list_scenes"))["scenes"]
+    ed.check_eq(next(s for s in scenes if s["name"] == "Kept")["modified"], False, "the refresh is not an edit")
+
+    await ed.call("play", action="start", scene=scene)
+    await ed.call("play", action="stop")
+    ed.check(scene_file.read_bytes() == before, "Play left Kept.scene as it was saved")
+
+
+# S106 R43 to R45: an agent sees an enum's names, the range and the values' errors, sets an enum by
 # name, gets a typed error naming the names for one the list lacks, and has numbers clamped
 FIELDS = """local Sentinel = {
     properties = {

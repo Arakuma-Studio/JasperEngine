@@ -3,7 +3,7 @@
 
 #pragma once
 
-// Placing objects by hand (docs/specs/S104-level-design.md R96, R98 to R101, R112, D10): what the tile
+// Placing objects by hand (docs/specs/S106-level-design.md R96, R98 to R101, R112, D10): what the tile
 // tools do while the Tile Palette's active layer is an Object Layer, the Objects tab, the frames of
 // placed objects that draw nothing, and the Scene view's prefab drop onto a Grid. Every edit goes
 // through the place operation (ObjectPlacement.h) or a scene command, one undo step per gesture.

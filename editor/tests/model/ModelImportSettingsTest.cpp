@@ -235,4 +235,38 @@ TEST(ModelImportSettings, PreserveHierarchyForNewModelsMissingKeyIsOff){
     EXPECT_TRUE(decoded.preserveHierarchyForNewModels);
 }
 
+// #95: Scale Factor, a setting of the model (one size for every platform), above 0; 1 (or none)
+// keeps the cook key every older section had
+TEST(ModelImportSettings, ScaleFactorIsTheModelsAndAboveZero){
+    ModelImportSettings settings;
+    std::string error;
+    ASSERT_TRUE(ModelImportSettings::parse(YAML::Load("version: 1\nscaleFactor: 0.01\n"), settings, &error)) << error;
+    ASSERT_TRUE(settings.values.scaleFactor);
+    EXPECT_FLOAT_EQ(*settings.values.scaleFactor, 0.01f);
+    EXPECT_TRUE(!settings.unknown || settings.unknown.size() == 0) << "a known key";
+    ModelImportSettings again;
+    ASSERT_TRUE(ModelImportSettings::parse(settings.serialize(), again, &error)) << error;
+    EXPECT_TRUE(again == settings);
+    ModelProjectSettings project;
+    project.defaults[(size_t)ModelFamily::Mobile].shipSource = true;
+    for (size_t f = 0; f < kModelFamilyCount; f++)
+        EXPECT_FLOAT_EQ(settings.resolve((ModelFamily)f, project).scaleFactor, 0.01f) << f;
+    EXPECT_FLOAT_EQ(ModelImportSettings().resolve(ModelFamily::Desktop, project).scaleFactor, 1.0f);
+    EXPECT_NE(settings.resolve(ModelFamily::Desktop, project).canonical(), ModelImportSettings().resolve(ModelFamily::Desktop, project).canonical());
+    EXPECT_EQ(ResolvedModelSettings().canonical().find("scaleFactor"), std::string::npos);
+
+    ModelImportSettings refused;
+    EXPECT_FALSE(ModelImportSettings::parse(YAML::Load("platforms:\n  web: {override: true, scaleFactor: 2}\n"), refused, &error));
+    EXPECT_NE(error.find("platforms.web.scaleFactor"), std::string::npos) << error;
+    std::string fieldError;
+    EXPECT_FALSE(validateModelSettingsField("scaleFactor", YAML::Node(0.0), fieldError));
+    EXPECT_NE(fieldError.find("above 0"), std::string::npos) << fieldError;
+    EXPECT_FALSE(validateModelSettingsField("scaleFactor", YAML::Node(-2.0), fieldError));
+    EXPECT_TRUE(validateModelSettingsField("scaleFactor", YAML::Node(100.0), fieldError)) << fieldError;
+    EXPECT_TRUE(isModelOnlySettingKey("scaleFactor"));
+    ModelProjectSettings decoded;
+    decodeModelProjectSettings(YAML::Load("defaults:\n  desktop: {scaleFactor: 2}\n"), decoded);
+    EXPECT_FALSE(decoded.defaults[(size_t)ModelFamily::Desktop].scaleFactor) << "not a project default";
+}
+
 }  // namespace ModelImportSettingsTest_cpp

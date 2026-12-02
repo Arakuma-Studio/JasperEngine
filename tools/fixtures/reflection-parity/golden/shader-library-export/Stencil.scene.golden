@@ -68,6 +68,8 @@ shaderKeys:
   - type: mesh
     properties: 2199023256579
   - type: mesh
+    properties: 2199056809987
+  - type: mesh
     properties: 2199056811011
   - type: sky
   - type: depth
@@ -123,6 +125,9 @@ shaderKeys:
     customShader: library:unlit#BLEND_ALPHA
   - type: mesh
     properties: 33555459
+    customShader: library:unlit#BLEND_ALPHA
+  - type: mesh
+    properties: 2199056809987
     customShader: library:unlit#BLEND_ALPHA
   - type: mesh
     properties: 1027

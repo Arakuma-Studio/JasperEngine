@@ -4,7 +4,10 @@
 // Particle systems on the headless device (docs/specs/S20-particles.md AC6, AC8): one golden per
 // render mode family: the billboard alignments, stretched billboards, mesh particles, frame
 // blending, six-way lighting, soft particles with the near fade, and trails and ribbons, and
-// particles in a ground mist taking the meshes' height fog (docs/specs/S101-vapor.md AC8). Each
+// particles in a ground mist taking the meshes' height fog (docs/specs/S101-vapor.md AC8); the port's
+// render rows: a culled world-space system comes back when its emitter does (R138), a depth-writing
+// blend drops its clear corners (R176), a missing texture is read once (R410), the Pixel Art
+// module's per-corner placeholder (R458), the Renderer's Filter Mode (R231). Each
 // system is seeked to a fixed time with a fixed seed and paused, so every frame draws the same
 // particles. Goldens in engine/tests/core/golden/particles_*.png, made on glcore
 // (JASPER_TEST_UPDATE_GOLDEN=1) and matched on the other backends within the cross-backend bound.
@@ -22,7 +25,10 @@
 #include "object/environment/Fog.h"
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleEffectLibrary.h"
+#include "render/ShaderRender.h"
+#include "shader/ShaderBuildTypes.h"
 #include "subsystem/ParticleSubsystem.h"
+#include "subsystem/ParticleSystemState.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
 
@@ -896,6 +902,146 @@ TEST_F(ParticlesGpu, HeightFogMatchesTheMeshFog){
             EXPECT_NEAR(particle[c], mesh[c], 3) << (probe.white ? "white" : "black") << " probe at " << distance << " m, channel " << c;
     }
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+}  // namespace particles_height_fog_test
+
+namespace particles_height_fog_test {
+
+// the port's R138: a looping world-space system (Culling Mode Automatic: paused when no camera
+// drew it) whose particles were left off screen came back neither when its emitter moved into view
+TEST_F(ParticlesGpu, AMovedWorldSpaceEmitterComesBackIntoView){
+    JASPER_REQUIRE_GPU();
+    ParticleClockRestore restore;
+    Engine::setFixedDeltatime(1.0 / 60.0);
+    systems.push_back(std::make_unique<ParticleSystem>(&scene));
+    ParticleSystem& ps = *systems.back();
+    ps.setPosition(Vector3(-200.0f, 1.0f, 0.0f));
+    ASSERT_TRUE(ps.setInlineEffect(R"({"version": 1, "duration": 1, "looping": true, "seed": 3, "maxParticles": 500, "simulationSpace": "world",
+        "modules": [
+            {"type": "main", "startLifetime": 100, "startSpeed": 0, "startSize": 0.5, "gravityModifier": 0},
+            {"type": "emission", "rateOverTime": 30},
+            {"type": "shape", "enabled": false},
+            {"type": "renderer", "renderMode": "billboard", "untexturedShape": "square"}]})"));
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+    ParticleSubsystem* subsystem = scene.getSystem<ParticleSubsystem>().get();
+    const Entity entity = ps.getEntity();
+    auto culled = [subsystem, entity](){
+        const particles::ParticleSystemState* state = subsystem->getState(entity);
+        return state && state->culled;
+    };
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return culled() && ps.getParticleCount() > 0; })) << "off screen it is not culled";
+    const uint32_t frozen = ps.getParticleCount();
+    int frames = 0;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&frames](){ return ++frames >= 10; }));
+    ASSERT_EQ(ps.getParticleCount(), frozen) << "a culled looping system pauses";
+
+    ps.setPosition(Vector3(0.0f, 1.0f, 0.0f));
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return !culled() && ps.getParticleCount() > frozen + 5; }, 120))
+        << "the emitter is in view and the system stays paused: " << ps.getParticleCount() << " particles, culled " << culled();
+    const particles::ParticleSystemState* state = subsystem->getState(entity);
+    ASSERT_NE(state, nullptr);
+    EXPECT_GT(state->drawnViews, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// the port's R176: a soft particle that writes depth cut a square out of what was drawn after it
+// (its clear corners went to the depth buffer); they are dropped now (PARTICLE_ALPHA_CLIP)
+TEST_F(ParticlesGpu, ADepthWritingBlendHidesNothingWithItsClearCorners){
+    JASPER_REQUIRE_GPU();
+    // near: a red soft disc writing depth; far: a green square behind it, drawn after it (Sort Priority)
+    system(Vector3(0.0f, 1.0f, 3.0f), R"({"version": 1, "duration": 5, "looping": false, "seed": 3, "maxParticles": 4, "modules": [
+        {"type": "main", "startLifetime": 100, "startSpeed": 0, "startSize": 2, "startColor": [1, 0, 0, 1], "gravityModifier": 0},
+        {"type": "emission", "rateOverTime": 0, "bursts": [{"time": 0, "count": 1}]},
+        {"type": "shape", "enabled": false},
+        {"type": "renderer", "renderMode": "billboard", "untexturedShape": "disc", "depthWrite": true}]})");
+    system(Vector3(0.0f, 1.0f, -2.0f), R"({"version": 1, "duration": 5, "looping": false, "seed": 3, "maxParticles": 4, "modules": [
+        {"type": "main", "startLifetime": 100, "startSpeed": 0, "startSize": 8, "startColor": [0, 1, 0, 1], "gravityModifier": 0},
+        {"type": "emission", "rateOverTime": 0, "bursts": [{"time": 0, "count": 1}]},
+        {"type": "shape", "enabled": false},
+        {"type": "renderer", "renderMode": "billboard", "untexturedShape": "square", "sortPriority": 10}]})");
+    ASSERT_TRUE(render(0.5));
+    EXPECT_NO_ENGINE_ERRORS();
+    const particles::ParticleSystemState* nearState = scene.getSystem<ParticleSubsystem>()->getState(systems[0]->getEntity());
+    ASSERT_NE(nearState, nullptr);
+    EXPECT_NE(nearState->render.properties & shaderPropertyBit(14), 0u) << "the depth-writing system draws with its alpha clip";
+    Framebuffer& target = GpuEnvironment::target();
+    std::vector<uint8_t> rgba;
+    ASSERT_TRUE(readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba));
+    const CameraComponent& view = scene.getComponent<CameraComponent>(scene.getCamera());
+    int centre[3], corner[3];
+    ASSERT_TRUE(probeColor(rgba, view, Vector3(0.0f, 1.0f, 3.0f), centre));
+    // inside the near quad, outside its disc (radius 1): nothing of it shows there
+    ASSERT_TRUE(probeColor(rgba, view, Vector3(0.88f, 1.88f, 3.0f), corner));
+    EXPECT_GT(centre[0], 150) << "the near disc is in front: " << centre[0] << "," << centre[1];
+    EXPECT_GT(corner[1], 150) << "the green behind the near quad's corner is cut out: " << corner[0] << "," << corner[1] << "," << corner[2];
+}
+
+// the port's R410: a texture that cannot be read was read again at every load attempt of the system:
+// its two references (the particle and the trail texture) took turns reading it, so it never loaded
+TEST_F(ParticlesGpu, AMissingTextureIsReadOnce){
+    JASPER_REQUIRE_GPU();
+    struct RestoreAsyncLoading {
+        bool was = Engine::isAsyncLoading();
+        ~RestoreAsyncLoading(){ Engine::setAsyncLoading(was); }
+    } restoreAsync;
+    // (a load that reads in the background, as the editor and a player's do)
+    Engine::setAsyncLoading(true);
+    const LogCapture log;
+    ParticleSystem& ps = system(Vector3(0.0f, 1.0f, 0.0f), burst(R"("renderMode": "billboard", "texture": "particles/textures/r410-missing.png")"));
+    ps.play();
+    Scene* current = &scene;
+    const particles::ParticleSystemState* state = nullptr;
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){
+        state = current->getSystem<ParticleSubsystem>()->getState(ps.getEntity());
+        return state && state->render.loaded;
+    }, 120)) << "the system never loaded: its texture is read again and again";
+    int frames = 0;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&frames](){ return ++frames >= 30; }));
+    EXPECT_LE(log.count(D_LOG_ERROR, "r410-missing.png"), 4u) << log.describeErrors();
+    ASSERT_NE(state, nullptr);
+    EXPECT_GT(state->drawnViews, 0u) << "a texture that cannot be read draws as no texture";
+}
+
+// the port's R458: the Pixel Art module on a billboard declared its pixel record per instance on a
+// 64-byte placeholder no stream replaces (only Render Mode Pixel streams one): more than 16
+// particles read past it. It is read per corner then; per instance where the stream is
+TEST_F(ParticlesGpu, ThePixelRecordIsPerInstanceOnlyWithItsStream){
+    JASPER_REQUIRE_GPU();
+    ParticleSystem& moduleSystem = system(Vector3(-1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard")",
+        R"(, {"type": "pixelArt", "snap": false, "pixelSizes": false, "integerSize": false, "fade": "alpha"})", 40));
+    ParticleSystem& pixel = system(Vector3(1.5f, 1.0f, 0.0f), burst(R"("renderMode": "pixel")", "", 40));
+    ASSERT_TRUE(render(0.5));
+    EXPECT_NO_ENGINE_ERRORS();
+    auto perInstance = [this](const ParticleSystem& ps){
+        const particles::ParticleSystemState* state = scene.getSystem<ParticleSubsystem>()->getState(ps.getEntity());
+        EXPECT_TRUE(state && state->render.loaded && state->render.shader);
+        if (!state || !state->render.shader) return -1;
+        const int location = state->render.shader->shaderData.getAttrIndex(AttributeType::PARTICLEPIXEL);
+        EXPECT_GE(location, 0) << "the pixel variant reads the record";
+        return state->render.quads.isInputPerInstance(location) ? 1 : 0;
+    };
+    EXPECT_EQ(moduleSystem.getParticleCount(), 40u);
+    EXPECT_EQ(perInstance(moduleSystem), 0) << "the Pixel Art module's billboards read the placeholder per instance";
+    EXPECT_EQ(perInstance(pixel), 1) << "Render Mode Pixel streams a record per particle";
+}
+
+// the port's R231: point-filtered textures drew bilinear unless the Pixel Art module was on; the
+// Renderer's Filter Mode samples them as asked, Default as the project's default
+TEST_F(ParticlesGpu, TheRenderersFilterModeSamplesTheTexture){
+    JASPER_REQUIRE_GPU();
+    ParticleSystem& point = system(Vector3(-1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard", "texture": "particles/textures/spark.png", "textureFilter": "point")"));
+    ParticleSystem& plain = system(Vector3(1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard", "texture": "particles/textures/spark.png")"));
+    ASSERT_TRUE(render(0.5));
+    EXPECT_NO_ENGINE_ERRORS();
+    const particles::ParticleSystemState* a = scene.getSystem<ParticleSubsystem>()->getState(point.getEntity());
+    const particles::ParticleSystemState* b = scene.getSystem<ParticleSubsystem>()->getState(plain.getEntity());
+    ASSERT_TRUE(a && b);
+    EXPECT_EQ(a->render.texture.getMinFilter(), TextureFilter::NEAREST);
+    EXPECT_EQ(a->render.texture.getMagFilter(), TextureFilter::NEAREST);
+    EXPECT_EQ(b->render.texture.getMinFilter(), Engine::getDefaultTextureFilter());
+    EXPECT_EQ(b->render.texture.getMagFilter(), Engine::getDefaultTextureFilter());
 }
 
 }  // namespace particles_height_fog_test

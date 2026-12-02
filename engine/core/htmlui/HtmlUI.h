@@ -36,6 +36,11 @@ namespace jasperengine {
         static bool loadFontFace(const std::string& path, bool fallback = false,
                                  const std::string& family = "", int weight = 0 /*0 = from file*/, bool italic = false);
 
+        // #277: drops the decoded texture of an image file (every query and region of it) from every context's texture
+        // database and from the image cache, now instead of when the contexts die; an element still showing it decodes it
+        // again when next drawn. `path` as CSS names the file from the assets (asset:// too). The number of textures released
+        static size_t releaseImage(const std::string& path);
+
         static RmlSystem& getSystemInterface();
         static RmlFile& getFileInterface();
         static RmlFontEngine& getFontEngine();

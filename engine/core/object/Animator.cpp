@@ -41,6 +41,15 @@ void Animator::unknown(const std::string& what, const std::string& name) const{
     }
 }
 
+void Animator::unknownBone(const std::string& bone) const{
+    anim::AnimatorInstance* instance = runtime();
+    const std::string message = "bone \"" + bone + "\"";
+    if (!instance || instance->warnOnce(message)){
+        Log::warn("Animator '%s': unknown %s: name a humanoid slot (snake_case: hips, head, left_hand, right_foot ...), a path below "
+                  "the Animator (\"Armature/Hips\") or a bone name no other bone has", scene->getEntityName(entity).c_str(), message.c_str());
+    }
+}
+
 void Animator::setController(const std::string& path){
     AnimatorComponent& component = getComponent<AnimatorComponent>();
     component.controller = path;
@@ -132,6 +141,12 @@ void Animator::setTrigger(const std::string& name){
     else mismatch(name, AnimatorParameterType::Trigger);
 }
 
+void Animator::setTrigger(const std::string& name, float maxAge){
+    anim::AnimatorInstance* instance = runtime();
+    if (!instance || !instance->setTrigger(name, maxAge)) unknown("parameter", name);
+    else mismatch(name, AnimatorParameterType::Trigger);
+}
+
 void Animator::resetTrigger(const std::string& name){
     anim::AnimatorInstance* instance = runtime();
     if (!instance || !instance->resetTrigger(name)) unknown("parameter", name);
@@ -151,6 +166,15 @@ std::string Animator::getParameterName(int index) const{
     anim::AnimatorInstance* instance = runtime();
     if (!instance || !instance->controller || index < 0 || (size_t)index >= instance->controller->parameters.size()) return std::string();
     return instance->controller->parameters[(size_t)index].name;
+}
+
+bool Animator::hasState(const std::string& state) const{
+    return hasState(state, -1);
+}
+
+bool Animator::hasState(const std::string& state, int layer) const{
+    anim::AnimatorInstance* instance = runtime();
+    return instance && instance->controller && instance->controller->findState(state, layer) >= 0;
 }
 
 void Animator::play(const std::string& state){
@@ -243,13 +267,18 @@ int Animator::getLayerIndex(const std::string& name) const{
 }
 
 void Animator::setLayerWeight(int layer, float weight){
-    anim::AnimatorInstance* instance = runtime();
-    if (instance) instance->setLayerWeight(layer, weight);
+    setLayerWeight(layer, weight, 0.0f);
 }
 
 void Animator::setLayerWeight(int layer, float weight, float fade){
     anim::AnimatorInstance* instance = runtime();
-    if (instance) instance->setLayerWeight(layer, weight, fade);
+    if (instance && !instance->setLayerWeight(layer, weight, fade) && std::isfinite(weight)) unknown("layer", std::to_string(layer));
+}
+
+void Animator::setLayerWeight(const std::string& layer, float weight, float fade){
+    const int index = getLayerIndex(layer);
+    if (index >= 0) setLayerWeight(index, weight, fade);
+    else unknown("layer", layer);
 }
 
 float Animator::getLayerWeight(int layer) const{
@@ -491,15 +520,15 @@ void Animator::setLookAt(const Vector3& position, float weight){
 
 bool Animator::hasBone(const std::string& bone) const{
     anim::AnimatorInstance* instance = runtime();
-    return instance && instance->bound && instance->resolveBone(bone) >= 0;
+    return instance && instance->bound && instance->resolveBoneOrName(bone) >= 0;
 }
 
 Vector3 Animator::getBonePosition(const std::string& bone) const{
     anim::AnimatorInstance* instance = runtime();
     if (!instance || !instance->bound) return Vector3(0, 0, 0);
-    const int index = instance->resolveBone(bone);
+    const int index = instance->resolveBoneOrName(bone);
     if (index < 0 || (size_t)index >= instance->rigPositions().size()){
-        unknown("bone", bone);
+        unknownBone(bone);
         return Vector3(0, 0, 0);
     }
     const Transform& root = getComponent<Transform>();
@@ -509,9 +538,9 @@ Vector3 Animator::getBonePosition(const std::string& bone) const{
 Quaternion Animator::getBoneRotation(const std::string& bone) const{
     anim::AnimatorInstance* instance = runtime();
     if (!instance || !instance->bound) return Quaternion();
-    const int index = instance->resolveBone(bone);
+    const int index = instance->resolveBoneOrName(bone);
     if (index < 0 || (size_t)index >= instance->rigRotations().size()){
-        unknown("bone", bone);
+        unknownBone(bone);
         return Quaternion();
     }
     const Transform& root = getComponent<Transform>();

@@ -72,6 +72,7 @@
 #include "component/FogComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/ForceFieldComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/LightComponent.h"
@@ -1646,6 +1647,30 @@ editor::ProjectUtils::LuaPropertiesResult editor::ProjectUtils::readLuaScriptPro
     return result;
 }
 
+namespace {
+    // The line a function `name` of the script table (or of the tables its metatables' __index
+    // chain leads to, read raw: no metamethod runs) is defined at, 0 when unknown; -1: none
+    int scriptMethodLine(lua_State* L, int script, const std::string& name) {
+        const int top = lua_gettop(L);
+        lua_pushvalue(L, script);
+        int line = -1;
+        for (int depth = 0; depth < 16 && lua_istable(L, -1); depth++) {
+            lua_pushlstring(L, name.data(), name.size());
+            if (lua_rawget(L, -2) == LUA_TFUNCTION) {
+                lua_Debug info{};
+                line = lua_getinfo(L, ">S", &info) ? std::max(info.linedefined, 0) : 0;
+                break;
+            }
+            lua_pop(L, 1);
+            if (!lua_getmetatable(L, -1)) break;
+            lua_pushliteral(L, "__index");
+            lua_rawget(L, -2);
+        }
+        lua_settop(L, top);
+        return line;
+    }
+}
+
 editor::ProjectUtils::LuaPropertiesResult editor::ProjectUtils::runLuaScriptProperties(lua_State* L, ScriptEntry& entry, const std::string& code, const std::string& chunkName) {
     LuaPropertiesResult result;
     if (!L) return result;
@@ -1665,6 +1690,7 @@ editor::ProjectUtils::LuaPropertiesResult editor::ProjectUtils::runLuaScriptProp
         return result;
     }
     if (lua_istable(L, -1)) {
+        const int script = lua_gettop(L);
         result.returnedTable = true;
         lua_getfield(L, -1, "properties");
         result.noPropertiesField = lua_isnil(L, -1);
@@ -1673,10 +1699,18 @@ editor::ProjectUtils::LuaPropertiesResult editor::ProjectUtils::runLuaScriptProp
         if (result.noPropertiesField) {
             // the script declares no properties (any it had are gone)
             entry.properties.clear();
-        } else if (!parseLuaPropertiesTableProtected(L, entry, &result.message)) {
-            result.status = LuaPropertiesResult::PropertyError;
+        } else {
+            lua_pushvalue(L, script);   // the parse pops it
+            if (!parseLuaPropertiesTableProtected(L, entry, &result.message)) {
+                result.status = LuaPropertiesResult::PropertyError;
+            } else if (result.propertiesTable) {
+                for (const ScriptProperty& property : entry.properties) {
+                    const int line = scriptMethodLine(L, script, property.name);
+                    if (line >= 0) result.hiddenMethods.emplace_back(property.name, line);
+                }
+            }
         }
-        // what the file declares besides types and defaults, for the GameObjects using it (S104 R43)
+        // what the file declares besides types and defaults, for the GameObjects using it (S106 R43)
         if (result.status == LuaPropertiesResult::Ok && (result.noPropertiesField || result.propertiesTable)) {
             ScriptFieldInfo::record(std::filesystem::path(chunkName), entry.properties);
         }
@@ -1726,7 +1760,7 @@ static void readLuaPropertyType(const std::string& typeName, ScriptPropertyType&
     ptrTypeName = typeName;
 }
 
-// ---- S104 R43 to R45: property attributes and enums ----
+// ---- S106 R43 to R45: property attributes and enums ----
 
 // `enum = "<written>"`: a file of the Lua directory ("enums/Kind.lua"), else an enum module found by
 // name as data classes are (a Lua file whose first line is ---@enum)
@@ -1786,7 +1820,7 @@ static void checkLuaPropertyDefault(lua_State* L, ScriptProperty& prop) {
     prop.value = prop.defaultValue;
 }
 
-// ---- end of S104 R43 to R45 ----
+// ---- end of S106 R43 to R45 ----
 
 static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
 
@@ -2088,6 +2122,7 @@ editor::ProjectUtils::EntityClassInfo editor::ProjectUtils::getEntityClassInfo(S
     if (signature.test(scene->getComponentId<LineRendererComponent>()))       return objectClass("LineRenderer");
     if (signature.test(scene->getComponentId<PolygonComponent>()))     return objectClass("Polygon");
     if (signature.test(scene->getComponentId<MeshPolygonComponent>())) return meshClass("MeshPolygon");
+    if (signature.test(scene->getComponentId<DecalProjectorComponent>())) return objectClass("DecalProjector");
     if (signature.test(scene->getComponentId<MirrorComponent>()))      return meshClass("Mirror");
     if (signature.test(scene->getComponentId<MeshComponent>()))        return meshClass("Mesh");
     if (signature.test(scene->getComponentId<SkyboxComponent>()))         return handleClass("Skybox");

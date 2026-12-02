@@ -15,9 +15,13 @@
 #                                      PLAYER_PLATFORM=linux (default; PLAYER_BACKENDS="glcore gles3 vulkan")
 #                                      or web (single-thread and pthreads) or android; PLAYER_FLAVOURS="release development";
 #                                      PLAYER_ZIP=1 also writes the archives into build/players/archives/;
+#                                      PLAYERS_OUT=<dir> puts the runtimes (and archives) there instead, in or out of the checkout;
 #                                      PLAYER_VARIANTS="full lite3d" the release variants (default: every one of
 #                                      engine/player/variants.json; the development flavour is the full player);
-#                                      android: PLAYER_ANDROID_ABIS=x86_64 builds only those ABIs (an emulator's)
+#                                      android: PLAYER_ANDROID_ABIS=x86_64 builds only those ABIs (an emulator's);
+#                                      ENGINELIB=1 also packages each tree's engine library archive (S102 R1;
+#                                      Android one per ABI) into build/enginelibs/<id>/, its zips with PLAYER_ZIP=1
+#                                      into build/enginelibs/archives/
 #   tools/build.sh shell <target>      interactive shell in that target's image
 #   tools/build.sh exec <target> <command...>  that command in the image (e.g. exec linux tools/ci/check-presets.sh)
 #                                      (target runtime: the no-compiler image, docker/runtime.Dockerfile:
@@ -45,7 +49,9 @@
 # <image-tag> and passes it, .github/actions/image).
 # unit-tests: UNIT_TEST_ARGS goes to both test binaries (e.g. --gtest_filter=Vector3.*), RUN=0
 # builds only, UNIT_SUITE=core or editor builds and runs one of the two; UNIT_SHARD=K/N runs shard K
-# of N of the tests UNIT_TEST_ARGS selects (whole suites, tools/ci/unit_split.py args);
+# of N of the tests UNIT_TEST_ARGS selects (whole suites, tools/ci/unit_split.py args); UNIT_PROCESSES=N
+# runs each binary's tests in N processes one after another, each a shard of them with its own
+# <result>-<k>.xml (the TSan lane: its runtime keeps the memory of everything a process ran);
 # UNIT_BUILD_PART=K/N compiles only part K of N of the test binary's objects and stops (CI's unit
 # jobs share their parts through ccache, tools/ci/unit_split.py objects); JASPER_TEST_UPDATE_GOLDEN=1
 # rewrites the core goldens (glcore only) and the reflection snapshot; JASPER_REFLECT_WRITE_FIXTURE=1
@@ -320,7 +326,8 @@ for name in JASPER_HTMLUI_UPDATE_GOLDEN JASPER_HTMLUI_WRITE_ACTUAL JASPER_TEST_U
             JASPER_TEST_UPDATE_FIXTURES JASPER_SLOW_BUILD JASPER_SLOW_TESTS JASPER_BUILD_TIMEOUT JASPER_MCP_PERF_SLACK \
             JASPER_UPDATE_GOLDEN JASPER_PARTICLES_UPDATE_GOLDEN JASPER_POST_FX_UPDATE_GOLDEN JASPER_REFLECTION_UPDATE_GOLDEN \
             JASPER_RENDER_UPDATE_GOLDEN JASPER_SCENE_VIEW_UPDATE_GOLDEN JASPER_SHADOW_UPDATE_GOLDEN \
-            JASPERENGINE_VERSION JASPERENGINE_EDITOR_VERSION JASPERENGINE_DEBUG_INFO; do
+            JASPERENGINE_VERSION JASPERENGINE_EDITOR_VERSION JASPERENGINE_DEBUG_INFO \
+            JASPER_ENGINE_LIBS_DIR JASPER_ENGINE_LIBS_ANY_VERSION JASPER_ENGINE_LIBRARY JASPER_LINUX_TOOLCHAIN_DIR; do
     # (JASPER_HTMLUI_PERF_SLACK: the HTML UI performance tests' tolerance on a loaded host, compat_perf_test.cpp;
     # JASPER_TEST_PERF_SLACK: the core tests' wall-clock budgets are enforced only when it is set;
     # JASPER_PICK_SIMD: the picking BVH's slab test path, scalar|avx2|neon, S26 AC2;
@@ -328,7 +335,10 @@ for name in JASPER_HTMLUI_UPDATE_GOLDEN JASPER_HTMLUI_WRITE_ACTUAL JASPER_TEST_U
     # JASPER_SLOW_BUILD, JASPER_SLOW_TESTS, JASPER_BUILD_TIMEOUT, JASPER_MCP_PERF_SLACK: the MCP suite's opt-ins;
     # JASPER_*_UPDATE_GOLDEN: the MCP tests' golden update modes, so mcp-tests can rewrite them in the image;
     # JASPERENGINE_VERSION / JASPERENGINE_EDITOR_VERSION: a release's stamp, which package_player.py names archives by;
-    # JASPERENGINE_DEBUG_INFO: for the games the editor and the scripts configure in the image, below)
+    # JASPERENGINE_DEBUG_INFO: for the games the editor and the scripts configure in the image, below;
+    # JASPER_ENGINE_LIBS_DIR, JASPER_ENGINE_LIBS_ANY_VERSION, JASPER_ENGINE_LIBRARY: the engine library archives a
+    # compiled game links, S102 R4, R17, AC8, a path the image sees;
+    # JASPER_LINUX_TOOLCHAIN_DIR: the pinned Linux toolchain the players build with, when not the image's)
     [[ -n "${!name:-}" ]] && ENV_FLAGS+=(-e "$name=${!name}")
 done
 # Sanitizer runtime options for every run (tools/sanitizers/*.supp: third-party code only)
@@ -546,9 +556,33 @@ web)
 players)
     PLAYER_PLATFORM="${PLAYER_PLATFORM:-linux}"
     PLAYER_FLAVOURS="${PLAYER_FLAVOURS:-release development}"
-    PLAYERS_OUT=build/players
+    # PLAYERS_OUT: where the runtimes go (default build/players); a directory outside the checkout
+    # is mounted into the container. The build trees stay in the checkout (build/players-build, and
+    # Gradle's engine/workspaces/androidstudio/app/build)
+    mkdir -p "${PLAYERS_OUT:-$ROOT/build/players}"
+    PLAYERS_OUT_HOST="$(cd "${PLAYERS_OUT:-$ROOT/build/players}" && pwd -P)"
+    ROOT_REAL="$(cd "$ROOT" && pwd -P)"
+    if [[ "$PLAYERS_OUT_HOST" == "$ROOT_REAL" ]]; then
+        echo "PLAYERS_OUT is the checkout itself: name a directory inside it or outside" >&2; exit 2
+    elif [[ "$PLAYERS_OUT_HOST" == "$ROOT_REAL"/* ]]; then
+        PLAYERS_OUT="${PLAYERS_OUT_HOST#"$ROOT_REAL"/}"
+    elif [[ $IN_IMAGE == 1 ]]; then
+        PLAYERS_OUT="$PLAYERS_OUT_HOST"
+    else
+        [[ "$PLAYERS_OUT_HOST" != *:* ]] || { echo "PLAYERS_OUT cannot hold ':' (a Docker mount)" >&2; exit 2; }
+        MOUNT_FLAGS+=(-v "$PLAYERS_OUT_HOST:/players-out")
+        PLAYERS_OUT=/players-out
+    fi
+    # (expanded inside the container's bash -c)
+    [[ "$PLAYERS_OUT" =~ ^[A-Za-z0-9._/+-]+$ ]] || { echo "PLAYERS_OUT must be a path of [A-Za-z0-9._/+-] (got '$PLAYERS_OUT_HOST')" >&2; exit 2; }
+    echo "players: the runtimes go to $PLAYERS_OUT_HOST"
     ZIP_FLAG=""
     [[ "${PLAYER_ZIP:-0}" == 1 ]] && ZIP_FLAG="--zip $PLAYERS_OUT/archives"
+    # the engine library archives (docs/specs/S102-prebuilt-engine-library.md R1) of the same trees
+    ENGINELIBS_OUT=build/enginelibs
+    ENGINELIB_ZIP=""
+    [[ "${PLAYER_ZIP:-0}" == 1 ]] && ENGINELIB_ZIP="--zip $ENGINELIBS_OUT/archives"
+    ENGINELIB="${ENGINELIB:-0}"
     for flavour in $PLAYER_FLAVOURS; do
         [[ "$flavour" =~ ^(release|development)$ ]] || { echo "PLAYER_FLAVOURS lists release and development (got $flavour)" >&2; exit 1; }
     done
@@ -572,6 +606,7 @@ players)
         BUILD_PLAYER_FLAGS=""
         [[ -n "$BUILD_JOBS" ]] && BUILD_PLAYER_FLAGS="--jobs $BUILD_JOBS"
         [[ "${KEEP_GOING:-0}" == 1 ]] && BUILD_PLAYER_FLAGS="$BUILD_PLAYER_FLAGS --keep-going"
+        [[ "$ENGINELIB" == 1 ]] && BUILD_PLAYER_FLAGS="$BUILD_PLAYER_FLAGS --enginelib $ENGINELIBS_OUT"
         run bash -euo pipefail -c "
             for flavour in $PLAYER_FLAVOURS; do
                 variants='$RELEASE_VARIANTS'; [[ \$flavour == development ]] && variants='full:'
@@ -607,6 +642,11 @@ players)
                     python3 tools/players/package_player.py --platform web --arch wasm32 --backend gles3 --flavour \$flavour \
                         --variant \$variant --build build/players-build/\$id-threadsOFF --build-mt build/players-build/\$id-threadsON \
                         --out $PLAYERS_OUT $ZIP_FLAG
+                    if [[ $ENGINELIB == 1 ]]; then
+                        python3 tools/players/package_enginelib.py --platform web --arch wasm32 --backend gles3 --flavour \$flavour \
+                            --variant \$variant --build build/players-build/\$id-threadsOFF --build-mt build/players-build/\$id-threadsON \
+                            --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                    fi
                 done
             done
         "
@@ -627,6 +667,20 @@ players)
                             tools/players/android_player.sh \$flavour \$dir \$backend \$variant
                         python3 tools/players/package_player.py --platform android --arch universal --backend \$backend --flavour \$flavour \
                             --variant \$variant --android-dir \$dir --symbols \$dir/symbols --out $PLAYERS_OUT $ZIP_FLAG
+                        # one engine library archive per ABI, from each of Gradle's native trees (.cxx/<type>/<hash>/<abi>)
+                        # configured again with machine-code objects: the player's ThinLTO bitcode passes R14 (S102 §9)
+                        if [[ $ENGINELIB == 1 ]]; then
+                            trees=\$(find engine/workspaces/androidstudio/app/.cxx -path '*/enginelib/fingerprint.txt' | sed 's|/enginelib/fingerprint.txt\$||' | sort)
+                            [[ -n \"\$trees\" ]] || { echo 'ENGINELIB=1: no Android tree wrote enginelib/' >&2; exit 1; }
+                            for tree in \$trees; do
+                                abi=\$(basename \$tree)
+                                libtree=build/players-build/enginelib-android-\$abi
+                                JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS tools/players/android_enginelib.sh \$tree \$libtree
+                                python3 tools/players/package_enginelib.py --platform android --arch universal --abi \$abi \
+                                    --backend \$backend --flavour \$flavour --variant \$variant --build \$libtree --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                                rm -rf \$libtree
+                            done
+                        fi
                         # packaged: the variant's native trees (every ABI's objects with debug information, about
                         # 35 GB) only fill the disk; the next variant configures trees of its own. All five took 151
                         # GB, and the linker died of SIGBUS on a full 96 GB disk (nightly 46192772195)
@@ -667,6 +721,8 @@ unit-tests)
     CORE_MIN=$CORE_MIN_TESTS
     EDITOR_MIN=$EDITOR_MIN_TESTS
     UNIT_SHARD="${UNIT_SHARD:-}"
+    UNIT_PROCESSES="${UNIT_PROCESSES:-1}"
+    [[ "$UNIT_PROCESSES" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_PROCESSES is a positive number" >&2; exit 1; }
     UNIT_BUILD_PART="${UNIT_BUILD_PART:-}"
     for part in "$UNIT_SHARD" "$UNIT_BUILD_PART"; do
         [[ -z "$part" || "$part" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "UNIT_SHARD and UNIT_BUILD_PART are K/N, e.g. 1/2" >&2; exit 1; }
@@ -700,7 +756,7 @@ unit-tests)
         # <binary>: the test arguments, with UNIT_SHARD narrowed to that shard's suites
         test_args() {
             if [[ -n '$UNIT_SHARD' ]]; then
-                python3 -I tools/ci/unit_split.py args --binary \"\$1\" --shard '$UNIT_SHARD' -- ${UNIT_TEST_ARGS:-}
+                $TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \"\$1\" --shard '$UNIT_SHARD' -- ${UNIT_TEST_ARGS:-}
             else
                 echo '${UNIT_TEST_ARGS:-}'
             fi
@@ -718,21 +774,31 @@ unit-tests)
         [[ '${RUN:-1}' == 0 || -n '$UNIT_BUILD_PART' ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob
         status=0
+        # <binary> <result> <min tests> [env...]: its tests, gated; with UNIT_PROCESSES=N in N processes,
+        # each shard k of them in <result>-k.xml with its share of the minimum (the listing runs under
+        # TEST_WRAP too: a TSan binary needs it to start)
+        run_binary() {
+            local binary=\$1 result=\$2 min=\$3 base args out k rc=0
+            shift 3
+            base=\$(test_args \$binary) || return 1
+            for ((k = 1; k <= $UNIT_PROCESSES; k++)); do
+                out=$RESULTS/\$result.xml
+                args=\$base
+                if [[ $UNIT_PROCESSES -gt 1 ]]; then
+                    out=$RESULTS/\$result-\$k.xml
+                    args=\$($TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \$binary --shard \$k/$UNIT_PROCESSES -- \$base) || { rc=1; continue; }
+                fi
+                rm -f \$out
+                env \"\$@\" tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:\$out \$args || rc=1
+                $GTEST_GATE --xml \$out --min-tests \$(( (min + $UNIT_PROCESSES - 1) / $UNIT_PROCESSES )) --max-skipped 0 || rc=1
+            done
+            return \$rc
+        }
         if [[ $CORE == 1 ]]; then
-            rm -f $RESULTS/$CORE_RESULT.xml
-            if args=\$(test_args $CORE_DIR/tests/core/jasperengine-core-tests); then
-                env $VK_ENV tools/with-xvfb.sh $TEST_WRAP \
-                    $CORE_DIR/tests/core/jasperengine-core-tests --gtest_output=xml:$RESULTS/$CORE_RESULT.xml \$args || status=1
-            fi
-            $GTEST_GATE --xml $RESULTS/$CORE_RESULT.xml --min-tests $CORE_MIN --max-skipped 0 || status=1
+            run_binary $CORE_DIR/tests/core/jasperengine-core-tests $CORE_RESULT $CORE_MIN $VK_ENV || status=1
         fi
         if [[ $EDITOR == 1 ]]; then
-            rm -f $RESULTS/$EDITOR_RESULT.xml
-            if args=\$(test_args $EDITOR_DIR/jasperengine-editor-tests); then
-                tools/with-xvfb.sh $TEST_WRAP \
-                    $EDITOR_DIR/jasperengine-editor-tests --gtest_output=xml:$RESULTS/$EDITOR_RESULT.xml \$args || status=1
-            fi
-            $GTEST_GATE --xml $RESULTS/$EDITOR_RESULT.xml --min-tests $EDITOR_MIN --max-skipped 0 || status=1
+            run_binary $EDITOR_DIR/jasperengine-editor-tests $EDITOR_RESULT $EDITOR_MIN || status=1
         fi
         exit \$status
     "
@@ -841,8 +907,8 @@ android)
         PROJECT_ENV="JASPERENGINE_PROJECT_ROOT=/src/tools/test-projects/$ANDROID_PROJECT"
     fi
     if [[ -n "${ANDROID_ABIS:-}" ]]; then
-        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86|x86_64)(,(arm64-v8a|armeabi-v7a|x86|x86_64))*$ ]] \
-            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
+        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86_64)(,(arm64-v8a|armeabi-v7a|x86_64))*$ ]] \
+            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
         # app/build.gradle builds only these
         PROJECT_ENV="$PROJECT_ENV JASPERENGINE_ANDROID_ABIS=$ANDROID_ABIS"
     fi

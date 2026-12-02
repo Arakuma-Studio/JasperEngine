@@ -4,7 +4,7 @@
 #ifndef TILEMAP_TILE_ENTRIES_H
 #define TILEMAP_TILE_ENTRIES_H
 
-// The generated and baked tile store of a Tilemap Layer (docs/specs/S104-level-design.md R35, R40,
+// The generated and baked tile store of a Tilemap Layer (docs/specs/S106-level-design.md R35, R40,
 // R90, R135, §6.4): tiles that are not a cell's single slot, the Tile Rules solver's output and an
 // import's stacked or off-grid tiles. Kept apart from the cells (TileCells): a layer without
 // entries allocates nothing.

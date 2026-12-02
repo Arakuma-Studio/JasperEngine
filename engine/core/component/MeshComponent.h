@@ -155,6 +155,12 @@ namespace jasperengine{
         int16_t bases = -1;       // lightDataBases
         int16_t occlusion = -1;   // contactViewport, contactParams, capsuleParams
         int16_t lights2D = -1;    // lights2DAmbient, lights2DAtlasInfo
+        // S105's baked receiver members (includes/lights.glsl LIGHT_DATA_BAKED): bakedPlacement,
+        // bakedLayers, bakedParams; the block form's bakedLights and bakedLights2; the block's whole size
+        int16_t baked = -1;
+        int16_t bakedLights = -1;
+        int16_t bakedLights2 = -1;
+        uint16_t size = 0;
     };
 
     struct JASPERENGINE_API SubmeshExtraPass{
@@ -350,6 +356,10 @@ namespace jasperengine{
         // the records form's tail in its lights' block
         std::pair<int, int> slotLightRecords = {-1, -1};
         LightDataTail lightDataTail;
+        // u_bakedLighting of a baked receiver variant (S105, includes/baked_lighting.glsl)
+        std::pair<int, int> slotBakedLighting = {-1, -1};
+        // u_bakedDepth of a depth tile variant (S105 R38)
+        std::pair<int, int> slotBakedDepth = {-1, -1};
 
         int slotVSDepthParams = -1;
         unsigned int sizeVSDepthParams = 0; // reflected: an older fork declares the block without mvpMatrix
@@ -409,6 +419,12 @@ namespace jasperengine{
         unsigned int vertexCount = 0;
 
         uint64_t overrideFields = 0; // SubmeshOverrideFlags edited after import, kept across loads
+
+        // what a model load built it from (runtime, never saved): the glTF node and the primitive of
+        // its mesh, or an OBJ's material (node -1); -1 for a submesh no load made. The loader lists a
+        // node's primitives last first: submesh i of n is primitive n-1-i (MeshSystem::getSubmeshSource)
+        int sourceNode = -1;
+        int sourcePrimitive = -1;
 
         // material.lighting the shader variant was picked for
         MaterialLighting loadedLighting = MaterialLighting::AUTO;
@@ -676,6 +692,15 @@ namespace jasperengine{
         // transform, a mesh reload, a buffer or depth texture update): the shadow cache's input
         uint32_t shadowCasterRevision = 0;
         bool renderInReflectionProbes = true; // when false the mesh is skipped by probe captures
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R14): a contributor
+        // occludes in the scene's bake when castShadows is on, and receives the baked shadow
+        // masks when receiveShadows is on and it has a valid lightmap UV set (its second UV set)
+        bool contributeBakedLighting = false;
+        // Scale In Lightmap: a multiplier on the texels the bake gives it (0.01..16)
+        float lightmapScale = 1.0f;
+        // runtime (editor): the contributeBakedLighting a built-in primitive's lightmap UV set was
+        // last matched to; MeshSystem builds the primitive again when they differ (S105 R16)
+        bool primitiveLightmapMatched = false;
 
         // authored (saved): transparent drawn when autoTransparency is off
         bool transparent = false;
@@ -711,6 +736,9 @@ namespace jasperengine{
         // draws them as one entry per priority (RenderSystem's opaque and transparent queues,
         // through the entries' submesh masks; Unity's per-material render queue)
         bool splitPriorities = false;
+        // set at load: the submeshes (the first 32) whose loaded extra pass draws in the
+        // transparent queue (MaterialPassOrder::TRANSPARENT_QUEUE): one more transparent-queue entry
+        uint32_t transparentPassMask = 0;
         // what it was registered to read before it loaded (RenderSystem::predictSceneInputUsers),
         // done once per load
         bool sceneInputsPredicted = false;
@@ -722,6 +750,12 @@ namespace jasperengine{
         // material and pipeline when the project's GPU Instancing is on (Unity's per-material
         // switch, here per renderer); off draws it alone
         bool allowGpuInstancing = true;
+        // Render On Top (Unity's overlay camera for one object): its colour draws take the front
+        // of the view's depth range (RenderSystem::renderOnTopMVP), so it is drawn over the world
+        // while its own surfaces still hide each other; shadows, the depth passes and the
+        // effects reading the scene depth see it where it is. Opaque meshes; it draws alone (no
+        // batching or instancing)
+        bool renderOnTop = false;
         // Sorting Layer (a SortingLayers id) and Order in Layer (spec S52 R2): the 2D draw order
         // and the transparent queue's first keys; 0 and 0 draw as before
         int32_t sortingLayer = 0;

@@ -4,7 +4,7 @@
 #ifndef TILEMAP_TILE_RULE_SOLVER_H
 #define TILEMAP_TILE_RULE_SOLVER_H
 
-// The Tile Rules solver (docs/specs/S104-level-design.md R16-R19, R22-R25, R27, R28, R34, D4, D5,
+// The Tile Rules solver (docs/specs/S106-level-design.md R16-R19, R22-R25, R27, R28, R34, D4, D5,
 // §6.5): pure functions from a Values layer's plane (the TileCells terrain plane, D1), a Tile Rules
 // asset, a tileset and a context to generated tile entries (TileEntries). The editor, the cook
 // step, MCP and Lua call the same code, and nothing in a decision is floating point, so every

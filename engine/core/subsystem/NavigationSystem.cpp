@@ -2345,7 +2345,7 @@ namespace {
             } else if (const TilemapLayerComponent* layer = scene->findComponent<TilemapLayerComponent>(source)) {
                 hasher.string(layer->tileset.path);
                 if (tilemapvalues::isValuesLayer(*layer)) {
-                    // S104 R7: a Values layer's areas come from its table and its bounds (R4)
+                    // S106 R7: a Values layer's areas come from its table and its bounds (R4)
                     hasher.string(layer->tileRules.path);
                     hasher.u64(layer->valueTable.isSet() ? 0 : TileRulesPool::revision());
                     const TileLayerBounds bounds = tilemapvalues::layerBounds(scene, source);
@@ -2423,7 +2423,7 @@ bool NavigationSystem::rebuildGrid(Entity grid, std::string& error) {
         for (const NavGridTileArea& row : component->tileAreas)
             areas[row.rect] = (uint8_t)std::clamp(row.area, 0, nav::AREA_COUNT - 1);
         if (tileLayer && tilemapvalues::isValuesLayer(*tileLayer)) {
-            // a Values layer (S104 R7): a value's nav_area; a solid value without one is not
+            // a Values layer (S106 R7): a value's nav_area; a solid value without one is not
             // walkable; any other cell (empty, outside the layer's bounds: R4) the default area
             const TileValueTableRef table = tilemapvalues::tableOf(*tileLayer);
             if (!table.known()) {
@@ -2821,6 +2821,49 @@ void NavigationSystem::move(Entity entity, const Vector3& offset) {
         scene->getSystem<PhysicsSystem>()->writeTransformWorldPose(entity, world, transform->worldRotation);
         state.previousPosition = state.currentPosition = state.writtenPosition = transform->worldPosition;
     }
+}
+
+void NavigationSystem::resetAgents() {
+    if (!runtime)
+        return;
+    Runtime& r = *runtime;
+    for (auto& entry : r.agents) {
+        Runtime::Agent& agent = entry.second;
+        if (agent.placed && !agent.onGrid && agent.crowdIndex >= 0) {
+            auto surface = r.surfaces.find(agent.surface);
+            if (surface != r.surfaces.end() && surface->second.crowd)
+                surface->second.crowd->removeAgent(agent.crowdIndex);
+        }
+        auto grid = r.grids.find(agent.surface);
+        if (grid != r.grids.end()) {
+            grid->second.reservations.release((uint32_t)entry.first);
+            for (uint32_t& holder : grid->second.occupancy) {
+                if (holder == (uint32_t)entry.first)
+                    holder = 0;
+            }
+        }
+        if (NavMeshAgentComponent* component = scene->findComponent<NavMeshAgentComponent>(entry.first)) {
+            // what the agent's runtime state was before anything placed it
+            const NavMeshAgentComponent fresh;
+            component->destination = fresh.destination;
+            component->hasPath = fresh.hasPath;
+            component->isStopped = fresh.isStopped;
+            component->pathPending = fresh.pathPending;
+            component->pathStatus = fresh.pathStatus;
+            component->remainingDistance = fresh.remainingDistance;
+            component->velocity = fresh.velocity;
+            component->desiredVelocity = fresh.desiredVelocity;
+            component->nextPosition = fresh.nextPosition;
+            component->isOnNavMesh = fresh.isOnNavMesh;
+            component->isOnOffMeshLink = fresh.isOnOffMeshLink;
+            component->stuckTime = fresh.stuckTime;
+            component->lastPathFailure = fresh.lastPathFailure;
+        }
+    }
+    r.agents.clear();
+    r.gridRequests.clear();
+    r.events.clear();
+    r.orderDirty = true;
 }
 
 void NavigationSystem::completeOffMeshLink(Entity entity) {

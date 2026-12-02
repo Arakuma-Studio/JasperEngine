@@ -393,7 +393,7 @@ void SoundBrowserWindow::drawToolbar() {
         if (on) ImGui::PopStyleColor();
         ImGui::SameLine();
     };
-    ImGui::SetNextItemWidth(120.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
     if (ImGui::BeginCombo("##sound_type", typeFilter.empty() ? "Any type" : typeFilter.c_str())) {
         if (ImGui::Selectable("Any type", typeFilter.empty())) {
             typeFilter.clear();
@@ -427,7 +427,7 @@ void SoundBrowserWindow::drawToolbar() {
     };
     tri("Tonal", filters.tonal);
     tri("Loop", filters.loop);
-    ImGui::SetNextItemWidth(70.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(70.0f));
     float maxSeconds = filters.maxMs < 0.0 ? 0.0f : (float)(filters.maxMs / 1000.0);
     if (ImGui::DragFloat("##max_seconds", &maxSeconds, 0.05f, 0.0f, 600.0f, maxSeconds <= 0.0f ? "Any length" : "< %.1f s")) {
         filters.maxMs = maxSeconds <= 0.0f ? -1.0 : maxSeconds * 1000.0;
@@ -583,7 +583,7 @@ void SoundBrowserWindow::show() {
         ImGui::SetNextWindowFocus();
         focusRequested = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(760.0f, 520.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(760.0f, 520.0f)), ImGuiCond_FirstUseEver);
     // clear of the Hierarchy and the Inspector, the windows a card is dragged to
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.2f, viewport->WorkPos.y + 60.0f), ImGuiCond_FirstUseEver);

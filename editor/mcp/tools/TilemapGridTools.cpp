@@ -319,7 +319,7 @@ bool compositeImage(const TileCells& cells, const TilesetRuntime* tileset, const
     params.tileAnchorX = anchorX;
     params.tileAnchorY = anchorY;
     params.dualGrid = dualGrid;
-    // S104 R121: a Rule layer's generated tiles, or an import's baked ones
+    // S106 R121: a Rule layer's generated tiles, or an import's baked ones
     params.entries = entries;
     params.cellsHideEntries = cellsHideEntries;
     tm::TilesetPagePixels pages;
@@ -347,7 +347,7 @@ struct LayerSlot {
     bool dualGrid = false;
     bool setDualGrid = false;             // a new layer made from a dual-grid terrain set
     uint32_t seed = 0;
-    // S104: a Values layer (its values in the plane, its table), a Rule layer's Value Source, and
+    // S106: a Values layer (its values in the plane, its table), a Rule layer's Value Source, and
     // the baked entries a paint or erase removes (R40), a private copy as `cells`
     bool values = false;
     TileValueTableRef table;
@@ -388,7 +388,7 @@ struct GridEdit {
     std::shared_ptr<const TilesetRuntime> firstLayerTileset;
     std::string firstLayerTilesetPath;
 
-    // S104 R119: the values op and a create from a .tilerules (TilemapValueOps.h)
+    // S106 R119: the values op and a create from a .tilerules (TilemapValueOps.h)
     tilemapvalueops::ValueEdit valueEdit;
 
     explicit GridEdit(const CallPtr& c): call(c), args(c->args()), project(c->ctx().project()), sceneProject(nullptr), scene(nullptr) {}
@@ -1144,7 +1144,7 @@ bool commitEdit(GridEdit& e, const TilesetArg& tilesetArg, Problem& error) {
     }
 
     if (e.createGrid && e.valueEdit.creating()) {
-        // S104 R119: the Grid, the Values layer (slot 0), its Rule layers and collider
+        // S106 R119: the Grid, the Values layer (slot 0), its Rule layers and collider
         Entity values = NULL_ENTITY;
         if (!e.valueEdit.commitCreate(e.project, e.sceneProject, e.args["create"], e.spec, e.gridEntity, values, error)) {
             rollback();
@@ -1405,7 +1405,7 @@ Json editResult(GridEdit& e, CellRect touched, const Json& ascii, bool created) 
 // Free Tilemap. Legacy-only arguments on a create keep making a Free Tilemap: rects can be any
 // pixel rectangle, which no .tileset source can hold
 bool editTilemapGrid(const CallPtr& call) {
-    // S104 R119: add_level, move_level and resize_level (TilemapLevelOps.cpp)
+    // S106 R119: add_level, move_level and resize_level (TilemapLevelOps.cpp)
     if (tilemaplevelops::editLevels(call)) return true;
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -1432,7 +1432,7 @@ bool editTilemapGrid(const CallPtr& call) {
     if (hasArg(args, "entity")) {
         entity = McpRefs::resolveEntity(sceneProject, args["entity"], refError);
         if (entity == NULL_ENTITY) return false;
-        // S104: an Object Layer stands for its Grid (TilemapObjectOps.h)
+        // S106: an Object Layer stands for its Grid (TilemapObjectOps.h)
         const bool isGrid = scene->findComponent<GridComponent>(entity) || scene->findComponent<TilemapLayerComponent>(entity) ||
                             (scene->findComponent<ObjectLayerComponent>(entity) && gridAbove(scene, entity) != NULL_ENTITY);
         if ((isGrid || (convertFirst && scene->findComponent<TilemapComponent>(entity))) && legacyOnly) {
@@ -1516,6 +1516,17 @@ bool editTilemapGrid(const CallPtr& call) {
     const bool createNew = !hasArg(args, "entity");
     if (createNew) {
         e.createGrid = true;
+        // the registry checks only the top-level keys: a Grid setting given inside create was dropped
+        if (hasArg(args, "create") && args["create"].is_object()) {
+            for (auto it = args["create"].begin(); it != args["create"].end(); ++it) {
+                const std::string& key = it.key();
+                if (key == "name" || key == "parent" || key == "position") continue;
+                const bool topLevel = key == "cell_size" || key == "layout" || key == "texture" || key == "tileset";
+                failTyped(call, makeProblem("unknown_property", "create." + key, "create takes name, parent and position",
+                                            topLevel ? "pass " + key + " beside create, as an argument of edit_tilemap" : "remove " + key));
+                return true;
+            }
+        }
         if (hasArg(args, "layout")) {
             const std::string layout = args["layout"].is_string() ? lowered(args["layout"].get<std::string>()) : "";
             if (layout == "rectangle") e.spec.layout = TileGridLayout::Rectangle;
@@ -1559,7 +1570,7 @@ bool editTilemapGrid(const CallPtr& call) {
 
     // ---- the tileset (a slice object writes <texture>.tileset at commit)
     TilesetArg tilesetArg;
-    // S104 R119: a .tilerules makes the Grid, its Values layer, its Rule layers and the collider
+    // S106 R119: a .tilerules makes the Grid, its Values layer, its Rule layers and the collider
     const bool rulesTileset = tilemapvalueops::ValueEdit::namesTileRules(args);
     if (rulesTileset) {
         if (!e.valueEdit.resolveCreate(project, args, createNew, error)) {
@@ -1627,7 +1638,7 @@ bool editTilemapGrid(const CallPtr& call) {
     const Problem noLayer = makeProblem("unknown_layer", "entity", targetName + " has no Tilemap Layer to edit", "add one first: ops [{\"op\": \"add_layer\"}, ...]");
 
     // ---- run the ops on private copies; any failure just stops here, nothing was written
-    // S104 R119: the place ops are checked here and applied with the commit (TilemapObjectOps.h)
+    // S106 R119: the place ops are checked here and applied with the commit (TilemapObjectOps.h)
     tilemapobjects::PlaceOps objectOps(project, sceneProject);
     for (size_t i = 0; i < ops.size(); i++) {
         const std::string where = "ops[" + std::to_string(i) + "]";
@@ -1663,7 +1674,7 @@ bool editTilemapGrid(const CallPtr& call) {
         }
         LayerSlot& slot = e.slots[static_cast<size_t>(slotIndex)];
         ensureOpened(e, slot);
-        // S104 R119: values go on a Values layer, which takes no tile or terrain op (R2)
+        // S106 R119: values go on a Values layer, which takes no tile or terrain op (R2)
         if (kind == "values" || slot.values) {
             if (kind != "values") error = tilemapvalueops::ValueEdit::tileOpOnValuesLayer(kind, slot.name, where);
             if (kind != "values" || !e.valueEdit.runValues(scene, slot.entity, slot.values, slot.name, slot.valueSource, slot.table.values, slot.cells, e.spec, op, where,
@@ -1725,7 +1736,7 @@ bool editTilemapGrid(const CallPtr& call) {
     Json ascii = Json::object();
     if (flagArg(args, "return_grid", true)) {
         if (chosenSlot.values) {
-            // S104 R119: a Values layer's grid is its values
+            // S106 R119: a Values layer's grid is its values
             ascii = tilemapvalueops::valueGrid(chosenSlot.cells, chosenSlot.table, touched, intArg(args, "max_cells", kDefaultMaxCells));
             ascii["cell_size"] = Json::array({e.spec.cellWidth, e.spec.cellHeight});
         } else {
@@ -1737,7 +1748,7 @@ bool editTilemapGrid(const CallPtr& call) {
     if (converted) result["converted"] = true;
     if (!objectOps.empty()) objectOps.report(result);
     {
-        // S104 R119, R127: what the values op did, and the Rule layers' gaps it made
+        // S106 R119, R127: what the values op did, and the Rule layers' gaps it made
         const LayerSlot* valuesSlot = chosenSlot.values ? &chosenSlot : nullptr;
         for (const LayerSlot& slot : e.slots) {
             if (!valuesSlot && slot.values) valuesSlot = &slot;
@@ -1780,7 +1791,7 @@ bool editTilemapGrid(const CallPtr& call) {
 // ---------------------------------------------------------------- get_tilemap
 
 bool getTilemapGrid(const CallPtr& call) {
-    // S104 R121: a Level or a Level World answers with the overview (TilemapLevelOps.cpp)
+    // S106 R121: a Level or a Level World answers with the overview (TilemapLevelOps.cpp)
     if (tilemaplevelops::getLevels(call)) return true;
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -1792,7 +1803,7 @@ bool getTilemapGrid(const CallPtr& call) {
     Scene* scene = sceneProject->scene;
     const bool objectLayer = scene->findComponent<ObjectLayerComponent>(entity) && gridAbove(scene, entity) != NULL_ENTITY;
     if (!scene->findComponent<GridComponent>(entity) && !scene->findComponent<TilemapLayerComponent>(entity) && !objectLayer) return false;
-    // S104 R121: a Grid of Object Layers alone (TilemapObjectOps.h)
+    // S106 R121: a Grid of Object Layers alone (TilemapObjectOps.h)
     if (tilemapobjects::replyGridWithoutLayers(call, project, sceneProject, entity)) return true;
 
     GridEdit e(call);
@@ -1823,7 +1834,7 @@ bool getTilemapGrid(const CallPtr& call) {
         }
         region = CellRect::of(CellCoord{given[0].get<int32_t>(), given[1].get<int32_t>()}, CellCoord{given[2].get<int32_t>(), given[3].get<int32_t>()});
     }
-    // S104 R121: a Rule layer reads as it draws: its generated tiles under the painted ones, solved
+    // S106 R121: a Rule layer reads as it draws: its generated tiles under the painted ones, solved
     // now from its inputs (by default over every cell its rules reach)
     std::unique_ptr<tilemapvalueops::RuleOutput> rule;
     std::string ruleWarning;
@@ -1863,7 +1874,7 @@ bool getTilemapGrid(const CallPtr& call) {
                      {"cells", cells.cellCount()},
                      {"used_rect", usedRect},
                      {"dual_grid", component.dualGrid}};
-        // S104 R121: values, rules or tiles, and what a Values or Rule layer reads
+        // S106 R121: values, rules or tiles, and what a Values or Rule layer reads
         tilemapvalueops::describeLayer(project, sceneProject, component, item);
         layers.push_back(std::move(item));
     }
@@ -1894,7 +1905,7 @@ bool getTilemapGrid(const CallPtr& call) {
     if (rule) result["generated_tiles"] = rule->entries.entryCount();
     if (!ruleWarning.empty()) result["warnings"].push_back(ruleWarning);
 
-    // S104 R121: a Values layer's plane holds values: their grid with a legend of value names
+    // S106 R121: a Values layer's plane holds values: their grid with a legend of value names
     if (flagArg(args, "include_terrain")) {
         result["terrain"] = slot.values ? tilemapvalueops::valueGrid(slot.cells, slot.table, region, maxCells) : terrainGrid(slot.cells, data, region, maxCells);
     }
@@ -1927,9 +1938,9 @@ bool getTilemapGrid(const CallPtr& call) {
         });
         result["cells"] = list;
         result["tile_list"] = tileList;
-        // S104 R121: the Grid's objects
+        // S106 R121: the Grid's objects
         result["objects"] = tilemapobjects::gridObjects(project, sceneProject, e.gridEntity, limit);
-        // S104 R121: the tileset's whole tile list only here (every read carried it before), and a
+        // S106 R121: the tileset's whole tile list only here (every read carried it before), and a
         // Rule layer's generated or an import's baked entries
         result["rects"] = data ? legacyRects(*data) : Json::array();
         if (rule) result["entries"] = tilemapvalueops::entriesJson(rule->entries, region, limit, data);

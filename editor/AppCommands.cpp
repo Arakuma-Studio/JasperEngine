@@ -213,6 +213,14 @@ void editor::App::registerCommands(){
         return !ImGui::GetIO().WantTextInput && !project.isAnyScenePlaying() && lastFocusedWindow == LastFocusedWindow::AnySceneWindow &&
                project.getSelectedScene() && project.getSelectedEntities(sceneId).size() == 1;
     });
+    bind("hierarchy.focusSearch", [this](const CommandArgs&) { hierarchyWindow->focusSearch(); });
+    // the arrows move the selection over the rows, not while typing (a rename, the search field)
+    for (auto [id, key] : {std::pair{"hierarchy.selectPrevious", HierarchyKey::Up}, std::pair{"hierarchy.selectNext", HierarchyKey::Down},
+                           std::pair{"hierarchy.selectFirst", HierarchyKey::Home}, std::pair{"hierarchy.selectLast", HierarchyKey::End},
+                           std::pair{"hierarchy.collapse", HierarchyKey::Left}, std::pair{"hierarchy.expand", HierarchyKey::Right}}) {
+        bind(id, [this, key = key](const CommandArgs&) { hierarchyWindow->navigateByKey(key); }, nullptr,
+             []() { return !ImGui::GetIO().WantTextInput; });
+    }
     enable("edit.frameSelected", [this]() {
         const SceneProject* scene = project.getSelectedScene();
         return scene && !ImGui::GetIO().WantTextInput && !project.isAnyScenePlaying() &&
@@ -355,7 +363,7 @@ void editor::App::registerCommands(){
     }, pixelScene, noDrag);
     onView("sceneView.togglePickLock", [](SceneViewController& view, SceneProject& scene) { view.togglePickLockSelection(scene); });
     onView("sceneView.measure", [](SceneViewController& view, SceneProject& scene) { view.setMeasuring(scene, !view.isMeasuring(scene.id)); });
-    // S104 R116: the depth the Level frames edit, while they show in the selected scene's view
+    // S106 R116: the depth the Level frames edit, while they show in the selected scene's view
     auto levelFramesShown = [this, sceneShown]() {
         return sceneShown() && levelframes::LevelFrames::get().showing(project.getSelectedSceneId());
     };
@@ -500,10 +508,12 @@ void editor::App::registerCommands(){
     bind("project.delete", [this](const CommandArgs&) { projectWindow->requestDeleteSelection(); },
          [this]() { return projectWindow->hasAssetSelection(); }, projectKeys);
     bind("project.rename", [this](const CommandArgs&) { projectWindow->renameSelectedOrHovered(); }, nullptr, projectKeys);
+    bind("project.focusSearch", [this](const CommandArgs&) { projectWindow->focusSearch(); });
 
     // ---- Console
     bind("console.copy", [this](const CommandArgs&) { consoleWindow->copySelectedMessage(); },
          [this]() { return consoleWindow->hasSelectedMessage(); });
+    bind("console.focusSearch", [this](const CommandArgs&) { consoleWindow->focusSearch(); });
 
     // ---- Animation window (clip mode) and Pose Animation window: their own commands
     AnimationWindowClip::bindCommands(catalog, [this]() { return animationWindow->getClipMode(); });
@@ -763,7 +773,7 @@ editor::ShortcutState editor::App::shortcutState() const{
     if (pixelArtCheckWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCheck);
     if (pixelArtCleanupWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCleanup);
     // the Tile Palette, or a Scene view with a tile tool up under the pointer or focused (R64), or
-    // under the pointer with a Grid or a layer selected (S104 R97)
+    // under the pointer with a Grid or a layer selected (S106 R97)
     if (tilePaletteWindow->takesKeys() || (tilemap::TilemapTools::get().isToolActive() && (sceneWindow->isFocused() || sceneWindow->isHovered())) ||
         (sceneWindow->isHovered() && tilemap::selectionTakesToolKeys(project)))
         state.panels.push_back(ShortcutContext::TilePalette);

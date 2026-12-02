@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 //
-// Levels and Level Worlds in Lua (docs/specs/S104-level-design.md R60-R63, R125, §6.4): LevelWorld,
+// Levels and Level Worlds in Lua (docs/specs/S106-level-design.md R60-R63, R125, §6.4): LevelWorld,
 // WorldLevel (not Level: games have script classes of that name, D15), LevelNeighbour, LevelLayout
 // and LevelStreaming. Lua is compiled as C: luaL_error longjmps over C++ frames, so the functions
 // that raise errors hold nothing with a destructor when they do.

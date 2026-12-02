@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Levels (docs/specs/S104-level-design.md R48, R55, R56, R60, D12, §6.3): the Level, Level World,
+// Levels (docs/specs/S106-level-design.md R48, R55, R56, R60, D12, §6.3): the Level, Level World,
 // Object Layer and Map Import components on the generic codec. Field order is the YAML key order.
 // A scene without them is unchanged (R133): new components, no version bump.
 

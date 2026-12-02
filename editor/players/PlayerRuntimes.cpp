@@ -292,70 +292,61 @@ const std::vector<PlayerArchiveHash>& PlayerRuntimes::releaseHashes() {
     return hashes;
 }
 
-bool PlayerRuntimes::install(const fs::path& archive, const fs::path& override, std::string& installedId, std::vector<std::string>& warnings,
-                             std::string& error, const std::vector<PlayerArchiveHash>* hashes) {
-    const std::vector<PlayerArchiveHash>& known = hashes ? *hashes : releaseHashes();
+bool PlayerRuntimes::checkArchiveHash(const fs::path& archive, const std::string& tableId, const std::string& what,
+                                      const std::vector<PlayerArchiveHash>& known, std::vector<std::string>& warnings, std::string& error) {
+    if (known.empty()) {
+        warnings.push_back("this development editor has no release hashes: " + archive.filename().string() +
+                           " is checked against its own " + what + " hashes only");
+        return true;
+    }
     std::string archiveHash;
-    uint64_t archiveSize = 0;
-    if (!sha256File(archive, archiveHash, &error, &archiveSize)) return false;
-
-    ZipReader zip;
-    if (!zip.open(archive, error)) return false;
-    std::vector<uint8_t> infoBytes;
-    if (!zip.read("player-info.json", infoBytes, error)) {
-        error = archive.filename().string() + " is not a player runtime archive: " + error;
+    if (!sha256File(archive, archiveHash, &error)) return false;
+    const PlayerArchiveHash* expected = nullptr;
+    for (const PlayerArchiveHash& hash : known)
+        if (tableId == hash.id) expected = &hash;
+    if (!expected) {
+        error = what + " " + tableId + " is not one of editor " + editorVersion() + "'s archives";
         return false;
     }
-    PlayerInfo info;
-    if (!PlayerInfo::fromJson(std::string(infoBytes.begin(), infoBytes.end()), info, error)) return false;
-
-    if (!known.empty()) {
-        const PlayerArchiveHash* expected = nullptr;
-        for (const PlayerArchiveHash& hash : known)
-            if (info.id == hash.id) expected = &hash;
-        if (!expected) {
-            error = "player " + info.id + " is not one of editor " + editorVersion() + "'s runtimes";
-            return false;
-        }
-        if (archiveHash != expected->sha256) {
-            error = archive.filename().string() + " is not the release's archive of " + info.id + " (SHA-256 " + archiveHash +
-                    ", expected " + expected->sha256 + "): download it again";
-            return false;
-        }
-    } else {
-        warnings.push_back("this development editor has no release hashes: " + archive.filename().string() +
-                           " is checked against its own player-info.json only");
+    if (archiveHash != expected->sha256) {
+        error = archive.filename().string() + " is not the release's archive of " + tableId + " (SHA-256 " + archiveHash +
+                ", expected " + expected->sha256 + "): download it again";
+        return false;
     }
+    return true;
+}
 
-    const fs::path root = installRoot(override);
-    const fs::path target = root / info.id;
+bool PlayerRuntimes::installExtracted(ZipReader& zip, const fs::path& root, const std::string& id,
+                                      const std::map<std::string, std::string>& sha256s, bool executables, std::string& error) {
+    const fs::path target = root / id;
     std::error_code ec;
     fs::create_directories(root, ec);
-    const fs::path temp = root / (".installing-" + info.id + "-" + std::to_string(io::currentProcessId()));
+    const fs::path temp = root / (".installing-" + id + "-" + std::to_string(io::currentProcessId()));
     fs::remove_all(temp, ec);
     auto cleanup = [&]() { fs::remove_all(temp, ec); };
     if (!zip.extractAll(temp, error)) {
         cleanup();
         return false;
     }
-    for (const auto& [relative, sha] : info.executables) {
+    for (const auto& [relative, sha] : sha256s) {
         std::string hex;
         std::string why;
         if (!sha256File(temp / editor::FileUtils::pathFromUtf8(relative), hex, &why)) {
             cleanup();
-            error = "player " + info.id + ": " + why;
+            error = id + ": " + why;
             return false;
         }
         if (hex != sha) {
             cleanup();
-            error = "player " + info.id + ": " + relative + " does not match its player-info.json SHA-256 (a damaged archive)";
+            error = id + ": " + relative + " does not match its recorded SHA-256 (a damaged archive)";
             return false;
         }
-        fs::permissions(temp / editor::FileUtils::pathFromUtf8(relative), fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
-                        fs::perm_options::add, ec);
+        if (executables)
+            fs::permissions(temp / editor::FileUtils::pathFromUtf8(relative), fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+                            fs::perm_options::add, ec);
     }
-    // the old one aside first, so the swap never leaves no runtime
-    const fs::path previous = root / (".previous-" + info.id + "-" + std::to_string(io::currentProcessId()));
+    // the old one aside first, so the swap never leaves none
+    const fs::path previous = root / (".previous-" + id + "-" + std::to_string(io::currentProcessId()));
     if (fs::exists(target, ec) && !renameRetry(target, previous)) {
         cleanup();
         error = "cannot replace " + target.string();
@@ -368,6 +359,26 @@ bool PlayerRuntimes::install(const fs::path& archive, const fs::path& override, 
         return false;
     }
     fs::remove_all(previous, ec);
+    return true;
+}
+
+bool PlayerRuntimes::install(const fs::path& archive, const fs::path& override, std::string& installedId, std::vector<std::string>& warnings,
+                             std::string& error, const std::vector<PlayerArchiveHash>* hashes) {
+    const std::vector<PlayerArchiveHash>& known = hashes ? *hashes : releaseHashes();
+    ZipReader zip;
+    if (!zip.open(archive, error)) return false;
+    std::vector<uint8_t> infoBytes;
+    if (!zip.read("player-info.json", infoBytes, error)) {
+        error = archive.filename().string() + " is not a player runtime archive: " + error;
+        return false;
+    }
+    PlayerInfo info;
+    if (!PlayerInfo::fromJson(std::string(infoBytes.begin(), infoBytes.end()), info, error)) return false;
+    if (!checkArchiveHash(archive, info.id, "player", known, warnings, error)) return false;
+    if (!installExtracted(zip, installRoot(override), info.id, info.executables, true, error)) {
+        error = "player " + error;
+        return false;
+    }
     installedId = info.id;
     return true;
 }
@@ -405,13 +416,8 @@ uint64_t PlayerRuntimes::archiveSize(const std::string& id) {
     return 0;
 }
 
-bool PlayerRuntimes::download(const std::string& id, const fs::path& override, const std::atomic<bool>* cancel, std::string& installedId,
-                              std::vector<std::string>& warnings, std::string& error, std::atomic<uint64_t>* received) {
-    if (!isReleaseEditor() && !std::getenv("JASPER_PLAYERS_URL")) {
-        error = "a development editor (" + editorVersion() + ") downloads no players: it trusts only local ones (tools/build.sh players, "
-                "--players-dir or JASPER_PLAYERS_DIR, or players install <zip>)";
-        return false;
-    }
+bool PlayerRuntimes::fetch(const std::string& url, const std::atomic<bool>* cancel, std::atomic<uint64_t>* received,
+                           const std::function<bool(const fs::path& file, std::string& error)>& use, std::string& error) {
     if (cancel && cancel->load()) {
         error = "cancelled";
         return false;
@@ -431,7 +437,7 @@ bool PlayerRuntimes::download(const std::string& id, const fs::path& override, c
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     });
-    const htmlui::HttpResponse response = client.get(downloadUrl(id));
+    const htmlui::HttpResponse response = client.get(url);
     done.store(true);
     watcher.join();
     if (cancel && cancel->load()) {
@@ -439,14 +445,28 @@ bool PlayerRuntimes::download(const std::string& id, const fs::path& override, c
         return false;
     }
     if (!response.ok()) {
-        error = "download of " + downloadUrl(id) + " failed: " + response.error;
+        error = "download of " + url + " failed: " + response.error;
         return false;
     }
-    if (cancel && cancel->load()) {
-        error = "cancelled";
+    // (the body file goes with the client)
+    return use(response.bodyFile, error);
+}
+
+bool PlayerRuntimes::download(const std::string& id, const fs::path& override, const std::atomic<bool>* cancel, std::string& installedId,
+                              std::vector<std::string>& warnings, std::string& error, std::atomic<uint64_t>* received) {
+    if (!isReleaseEditor() && !std::getenv("JASPER_PLAYERS_URL")) {
+        error = "a development editor (" + editorVersion() + ") downloads no players: it trusts only local ones (tools/build.sh players, "
+                "--players-dir or JASPER_PLAYERS_DIR, or players install <zip>)";
         return false;
     }
-    if (!install(response.bodyFile, override, installedId, warnings, error)) return false;
+    const bool fetched = fetch(downloadUrl(id), cancel, received, [&](const fs::path& file, std::string& why) {
+        if (cancel && cancel->load()) {
+            why = "cancelled";
+            return false;
+        }
+        return install(file, override, installedId, warnings, why);
+    }, error);
+    if (!fetched) return false;
     if (installedId != id) {
         error = "the archive of " + id + " holds player " + installedId;
         return false;

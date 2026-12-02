@@ -664,7 +664,9 @@ TEST_F(SharedMeshBuffersTest, ThousandsOfStaticGltfAndObjCopiesAllDrawFromOneSet
     s.countMeshes(loaded, failed);
     EXPECT_EQ(loaded, size_t(perFile * 2));
     EXPECT_EQ(failed, 0u);
-    EXPECT_GE(Engine::getFrameStats().drawCalls, uint32_t(perFile * 2));
+    // every copy is drawn (the pixels below say so too); since #680 (#370) the small quads may draw
+    // GPU-instanced, so the count is of the instances, not of the draws
+    EXPECT_GE(Engine::getFrameStats().instances, uint32_t(perFile * 2));
 
     Screen screen;
     ASSERT_TRUE(screen.read());

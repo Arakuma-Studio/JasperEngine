@@ -443,8 +443,9 @@ the library is static and links with the game's units into one binary, with no C
 - **AC2. Archives build.** The `players-*` jobs of `build-release.yml` produce the archive of every R2 combination. A check
   fails the job when an archive exceeds R14, when it holds a per-game unit (R6), or when (Windows) an object holds a
   `.debug$S` section. The sizes are recorded in section M.
-- **AC3. Prebuilt link per platform.** A `prebuilt-enginelib-<platform>` job per target builds `tools/fixtures/prefab-runtime`
-  (C++ scripts) against that run's archive. Ninja's log (Xcode/Gradle logs on iOS/Android) shows only the game's units:
+- **AC3. Prebuilt link per platform.** A `prebuilt-enginelib-<platform>` job per target builds `tools/fixtures/cpp-cube`
+  (a C++ script on a lit cube; prefab-runtime draws nothing, so its frames would match without proving anything)
+  against that run's archive. Ninja's log (Xcode/Gradle logs on iOS/Android) shows only the game's units:
   scripts, generated scenes, R6. Then:
   - Linux, Windows, macOS: S30's `test_player_cli.py` checks on the result, with headless frames against the shared-tree
     build's golden (`pngdiff.py --tolerance 8 --max-fraction 0.002`, S30 AC5's bar);
@@ -454,7 +455,8 @@ the library is static and links with the game's units into one binary, with no C
 - **AC4. Linux: the pinned toolchain only, plus negatives.**
   - The Linux archive links and passes AC3's run with R18's toolchain, in a container with no system compiler at all
     (`! command -v gcc g++ cc c++`). That proves the sysroot is complete.
-  - Negative cases, each falling back to the shared tree with its reason:
+  - Negative cases, each stopping the build with its reason and the fix (R5, D9: a toolchain reason blocks in Auto and
+    offers the install; only a compiler the user chose in Preferences, or the explicit Compile Locally, uses the shared tree):
     - the system GCC with the toolchain absent;
     - the toolchain of another revision;
     - a toolchain archive with one byte changed, which install refuses with a sha256 error and no partial directory.
@@ -468,7 +470,8 @@ the library is static and links with the game's units into one binary, with no C
   - A macOS game links them with only the Command Line Tools installed (no Xcode in `/Applications`).
   - The job checks `xcodebuild -version` under its `DEVELOPER_DIR` and fails if that is not 26.1.1 (R19).
 - **AC6. Unchanged behaviour.** For each platform, the AC3 build and a shared-tree build of the same commit (`--engine-library
-  local`) are compared:
+  local`, compiling the modules of the archive variant the AC3 build linked, so both hold the same engine code) are
+  compared:
   - the same frames (AC3's bar);
   - the same exported dynamic symbols;
   - the same linker (`readelf -p .comment` on Linux);
@@ -692,3 +695,67 @@ with measurements.
 - **(e) Android native builds move into the editor** (S103). This replaces the route through Android Studio that
   `runPlayerBuild`'s refusal gives today (`editor/ExporterPrebuilt.cpp:310-322`), for every project whose reasons S103
   handles.
+- **(f) The Linux compiler choice is one Preferences row** (R20, D9 finding 5): Preferences > External Tools > Linux
+  Compiler, "Pinned Clang toolchain" (default) or "System compiler" (`preferences.linux_compiler`, stored as
+  `externalTools.linuxCompiler: system` in the editor's settings, so older settings files load unchanged).
+- **(g) The Linux toolchain's inputs and contents, as built** (R18). Four details differ from R18's text:
+  - **The LLVM tarball's signature is its Sigstore build attestation.** LLVM signs its Linux release binaries only
+    with a GitHub artifact attestation (`LLVM-<ver>-Linux-X64.tar.zst.jsonl`); the GPG `.sig` files cover the source
+    tarballs. The build checks the attestation with `gh attestation verify`, pinned to `llvm/llvm-project`, the
+    `release-binaries.yml` workflow and the release tag, and then the sha256 the description file pins.
+  - **The compiler archive also carries `llvm-objcopy`/`llvm-strip`, `llvm-nm` and `llvm-readelf`.** The release link
+    splits symbols with objcopy and strip, S34's size tools read `nm`, and AC6 compares `readelf -p .comment`.
+  - **The sysroot carries Vulkan-Headers 1.3.296 beside Ubuntu's packages,** in `usr/local/include`, as
+    `docker/linux.Dockerfile` does: sokol's Vulkan backend needs headers 1.3.235 or newer, and Ubuntu 22.04's
+    `libvulkan-dev` has 1.3.204. Its licence is Apache-2.0 or MIT, so it needs no source offer.
+  - **Ubuntu's packages come from a dated snapshot** (`snapshot.ubuntu.com`), whose `InRelease` is signed with the same
+    archive key, so a rebuild finds the same files after the archive has moved on. The image installs the toolchain under
+    `/opt/jasper-toolchains/<name>/`, where the name includes the revision.
+- **(h) R6's list has five more units.** `core/player/ContentManifest.cpp` reads the player's id, and `core/net/Http.cpp`,
+  `core/audio/AudioCapture.cpp`, `core/save/SaveGameStore.cpp` and `core/script/ToolchainFingerprint.cpp` read the
+  editor version. As per-game units they keep an archive independent of the version string, which R17's override needs
+  (a pull request's editor links the last nightly's archive).
+- **(i) A player's engine objects equal a game's.** So that R1's archives repack the player objects, the player's id
+  definitions moved from the whole tree to the player's own sources and `ContentManifest.cpp`, the project's folders
+  from every target's include path to the game executable's, and the crash handler and hang watchdog switches are always
+  defined (ON when a project does not set them, as `core/Engine.cpp`'s defaults). None of this changes the code.
+- **(j) Archive layouts per platform.** The web archive holds the single-thread build in `lib/` and the pthreads one in
+  `lib-mt/`, under the player's one id, with `configurations.mt` in `enginelib-info.json`. An Android archive's id
+  carries the ABI as `arm64`, `armv7` or `x64` (an ABI name has dashes), and `abi` names it. The iOS archive is
+  one `lib/JasperEngine.xcframework` of the merged libraries, with a fingerprint per SDK.
+- **(k) AC2's Windows check.** Every MSVC object has a `.debug$S` section, with the object's name and the compiler's
+  flags (`S_OBJNAME`, `S_COMPILE3`), with or without `/Z7`. The check refuses `.debug$T`, line tables and any other
+  symbol record in `.debug$S`, and `/GL`'s anonymous objects.
+- **(l) What R7 hashes.** Debug-information, link-time-optimisation, warning and diagnostic flags are left out: they
+  change neither code nor ABI, and the archive and a game differ there by design (a Windows archive compiles without
+  `/Z7`, a Linux or Android archive is machine code that a game links with or without ThinLTO, CI's player trees build with warnings). Of
+  `engine/CMakeLists.txt`, the options and the library section count: an export patches the rest. For MSVC and Apple
+  Clang the toolchain input is the compatibility class (R8); the archive's `compiler.txt` is the floor a game's
+  configure checks separately.
+- **(m) Linux and Android archives are machine code, so a prebuilt build has no LTO.** The full player's x86_64
+  ThinLTO bitcode (Android) zipped to 200.2 MB, over R14, and fat objects would be larger still, so §9's default applies
+  to both pinned-Clang platforms: the archive is a second configure of the player's own configuration with machine-code
+  objects, building only its libraries (Linux: `JASPERENGINE_RELEASE_LTO=OFF` in `tools/players/build_linux_player.sh
+  --enginelib`; Android: `JASPERENGINE_ANDROID_THINLTO=OFF` from Gradle's tree, `tools/players/android_enginelib.sh`),
+  not a repack of the player's objects. Apple, web and Windows archives keep D5's plan (Windows' second compile without
+  `/Z7`). What follows:
+  - **R10 and D4's parity hold for prebuilt builds only without LTO.** A game linked against the archive is the same
+    code as a shared-tree build without LTO (prefab-runtime, Linux: the same frame, exported symbols and linker,
+    sections within 0.035 %), not the players' ThinLTO code.
+  - **What a user gets** (prefab-runtime, Linux glcore, GCC 11 as a stand-in, since the pinned toolchain was not
+    installable yet; measured): the prebuilt build's binary is 69.3 MB against 57.3 MB for a shared-tree LTO build
+    (21 % larger, about S34 M9's LTO saving), and its link takes 3.5 s against 119.5 s. Frame time showed no
+    measurable difference (1.26 against 1.33 ms per frame, headless on llvmpipe: rough).
+  - **An LTO build for shipping** is the Compile Locally choice (`build.engineLibrary: local`, `--engine-library
+    local`): the shared tree, with the release link's ThinLTO.
+  - **R13's relink budget holds without LTO** (3.5 s, against 30 s). Its ThinLTO-cache clause no longer applies to
+    prebuilt builds. The players keep their ThinLTO for their own size, but a prebuilt game no longer shares their
+    LTO code.
+- **(n) AC6 compares the archive with a shared tree built alike.** `tools/ci/enginelib_link.py --compare-local` builds the
+  shared-tree game with the modules of the archive variant the prebuilt build linked (Strip Engine Code off in its copy:
+  only the full variant can be compared so) and, for a machine-code archive, without LTO (`JASPERENGINE_RELEASE_LTO=OFF`).
+  A machine-code release link through lld folds identical code (`--icf=safe`) as the ThinLTO one does, and packaging
+  keeps each object's `.llvm_addrsig` table valid through the strip. The Android leg is not like with like yet:
+  `JASPERENGINE_ANDROID_THINLTO` takes no default from the environment, so Android's shared-tree build still links with
+  ThinLTO against the machine-code archive. It needs that switch, as `JASPERENGINE_RELEASE_LTO` has, before its
+  sections can compare within 1 %.

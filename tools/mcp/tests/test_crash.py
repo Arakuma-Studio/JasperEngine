@@ -79,6 +79,36 @@ async def test_debug_crash_is_refused_without_the_flag(ed: Editor):
     ed.check(health["watchdog"]["enabled"], "the editor runs the hang watchdog by default")
 
 
+async def test_health_while_the_project_loads():
+    """#503: while the editor opens its project (held 8 s by JASPER_TEST_PROJECT_LOAD_DELAY_MS) the
+    main thread answers nothing: get_editor_health says the project is loading and with what, and a
+    call waiting in the queue hears it as progress before it runs."""
+    env = {"JASPER_TEST_PROJECT_LOAD_DELAY_MS": "8000"}
+    # the harness's device check (JASPER_MCP_EXPECT_DEVICE) is a main-thread call: it would wait out the load
+    expected_device = os.environ.pop("JASPER_MCP_EXPECT_DEVICE", None)
+    try:
+        async with Editor(create=True, name="Crash Loading CI", env=env) as ed:
+            await loading_answers(ed)
+    finally:
+        if expected_device is not None:
+            os.environ["JASPER_MCP_EXPECT_DEVICE"] = expected_device
+
+
+async def loading_answers(ed: Editor) -> None:
+    health = await ed.call("get_editor_health", timeout=10)
+    ed.check(health.get("project_loading"), f"the load shows: {health}")
+    notes: list = []
+
+    async def heard(progress, total, message):
+        notes.append(message or "")
+
+    r = await ed.call_raw("editor_status", progress=heard, timeout=120)
+    ed.check(not r.is_error, r.text)
+    ed.check(any("opening the project" in note for note in notes), f"progress while it waited: {notes}")
+    health = await ed.call("get_editor_health")
+    ed.check("project_loading" not in health, f"the load is over: {health}")
+
+
 async def test_health_off_main():
     async with Editor(create=True, name="Crash Health CI", extra_args=["--allow-debug-crash"]) as ed:
         await ed.call("set_hang_watchdog", threshold_ms=1000)
@@ -219,6 +249,30 @@ async def test_notice_after_abnormal_exit():
         ed.check(notice.get("id") != session, f"the dismissed report is not noticed again: {reports}")
         killed = [r for r in reports["reports"] if r["id"] == session]
         ed.check(killed and killed[0]["handled"], f"it stays handled: {reports['reports']}")
+
+
+async def test_sigterm_is_a_clean_exit():
+    """#82: SIGTERM asks for the clean exit, which removes the session marker, so the next start
+    reports no unexpected close (the marker of a dead process is what it reports)."""
+    root = Path(tempfile.mkdtemp(prefix="jasper-sigterm-root-"))
+    env = {"JASPERENGINE_CRASH_REPORT_DIR": str(root)}
+    ed = Editor(create=True, name="Sigterm CI", env=env)
+    await ed.__aenter__()
+    try:
+        session = (await ed.call("get_crash_reports"))["session"]
+        pid = int(session.rsplit("-", 1)[1])
+        marker = root / "sessions" / f"{pid}.json"
+        ed.check(marker.is_file(), "the session marker exists while it runs")
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 120   # a hang guard: the exit waits for nothing slow
+        while marker.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        ed.check(not marker.exists(), "SIGTERM ended the session cleanly: its marker is gone")
+        abnormal = [r for r in (root / "reports").glob("*") if r.name == session]
+        ed.check(not abnormal, f"no report of the stopped session: {abnormal}")
+    finally:
+        await ed.close()
+        shutil.rmtree(root, ignore_errors=True)
 
 
 async def test_notice_after_crash():

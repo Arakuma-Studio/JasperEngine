@@ -117,3 +117,27 @@ async def test_two_scene_play_repeats(ed: Editor):
     await ed.check_alive()
     for scene, name in ((main, "MainProbe"), (child, "ChildProbe"), (child, "ChildLight")):
         await ed.call("get_entity", scene=scene, entity=name)
+
+
+CAMERA_PROBE = """local CameraProbe = {}
+function CameraProbe:init()
+    initCamera = self.scene.camera
+end
+return CameraProbe
+"""
+
+
+async def test_script_init_reads_the_main_camera(ed: Editor):
+    # an export resolves the main camera before any script runs; Play read the Scene view's (#412)
+    scene = (await ed.call("create_scene", name="CameraInit", type="3D"))["scene"]["id"]
+    camera = (await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
+    await ed.call("set_main_camera", scene=scene, entity=camera)
+    made = await ed.call("create_entity", scene=scene, name="CameraProbe", type="empty")
+    await ed.call("create_script", kind="lua", name="CameraProbe", content=CAMERA_PROBE, scene=scene,
+                  entity=made["entity_id"])
+    await ed.call("save_scene", scene=scene, path="CameraInit.scene")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        ed.check_eq((await ed.call("eval_lua", code="return initCamera"))["values"], [camera])
+    finally:
+        await ed.call("play", action="stop")

@@ -44,7 +44,10 @@ void ElementCascade::MarkHasSubject(Element* element, bool in_non_subject)
 	if (in_non_subject)
 		DirtyDefinition(element, true);
 	else
+	{
 		element->dirty_definition_self = true;
+		ElementStyle::CountStyleChange();
+	}
 }
 
 Element*& ElementCascade::PseudoElementSlot(Element& element, PseudoElementType type)

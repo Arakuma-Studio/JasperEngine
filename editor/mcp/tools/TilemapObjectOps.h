@@ -3,7 +3,7 @@
 
 #pragma once
 
-// edit_tilemap's `place` op and get_tilemap's objects (docs/specs/S104-level-design.md R119 to R121,
+// edit_tilemap's `place` op and get_tilemap's objects (docs/specs/S106-level-design.md R119 to R121,
 // R124; agent guide docs/mcp/guide/tilemaps.md "Objects"). TilemapGridTools.cpp hands these the ops
 // it does not know and the objects part of its reads; the place operation itself is
 // tilemap/ObjectPlacement.h, the one the Scene tool uses.

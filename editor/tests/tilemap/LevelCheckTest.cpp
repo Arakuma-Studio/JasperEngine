@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Level checks (docs/specs/S104-level-design.md R123, R124, R128, R129, §6.7, AC23; tilemap/LevelCheck.h):
+// Level checks (docs/specs/S106-level-design.md R123, R124, R128, R129, §6.7, AC23; tilemap/LevelCheck.h):
 // each rule's finding on a scene built to trip it, and PASS once fixed: references (required unset, a
 // destroyed GameObject, another scene, into and from a prefab instance), fields (enum, range), bounds
 // (an object, a value and a tile outside a Level without a Level World; an object in a solid cell),

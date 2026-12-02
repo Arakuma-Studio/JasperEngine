@@ -192,7 +192,7 @@ namespace {
                 rt::writeComponent(w, *table, &copy, ctx);
             } else if (std::string_view(table->cppName) == "TilemapLayerComponent" &&
                        !static_cast<const TilemapLayerComponent*>(component)->tileRules.empty()) {
-                // S104 R138: a Rule layer ships its solved tiles, a Values layer its value table,
+                // S106 R138: a Rule layer ships its solved tiles, a Values layer its value table,
                 // so a player needs no .tilerules (and solves nothing at load)
                 TilemapLayerComponent copy = *static_cast<const TilemapLayerComponent*>(component);
                 copy.state.reset();

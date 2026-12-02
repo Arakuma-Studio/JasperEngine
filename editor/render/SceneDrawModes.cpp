@@ -36,6 +36,9 @@ namespace{
         {ViewDrawMode::LOD_LEVEL, "lod_level", "LOD Level"},
         {ViewDrawMode::OVERDRAW, "overdraw", "Overdraw"},
         {ViewDrawMode::VERTEX_COLOR, "vertex_color", "Vertex Color"},
+        {ViewDrawMode::BAKED_SHADOW_MASK, "baked_shadow_mask", "Baked Shadow Mask"},
+        {ViewDrawMode::LIGHTMAP_TEXEL_DENSITY, "lightmap_texel_density", "Lightmap Texel Density"},
+        {ViewDrawMode::BAKED_BOUNCE, "baked_bounce", "Baked Bounce"},
     };
 
     struct ChannelName{

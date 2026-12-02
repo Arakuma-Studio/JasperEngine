@@ -115,6 +115,38 @@ workspaces/androidstudio/gradlew`, or `python3 jasperengine.py` and `bash ./grad
 Project Settings > Player > Window Title can hold any text: it reaches the game's compile as
 escaped bytes, so `;`, `#`, quotes and every language build.
 
+## Toolchains
+
+Native builds use pinned toolchains that the editor installs on demand under
+`<user cache>/jasperengine/toolchains/` (`JASPER_TOOLCHAINS_DIR` moves it). Each download is checked against the
+SHA-256 compiled into the editor (`tools/toolchains/*.json` records where each one came from), unpacked into a
+temporary folder and renamed into place whole, so a refused, failed or cancelled install leaves nothing.
+
+| Tool | Pinned | Needed by |
+|---|---|---|
+| Temurin JDK | 21.0.13.1+2 | Android |
+| Android SDK command-line tools, build-tools, platform, NDK, CMake | 23.0, 35.0.0, android-34/35/36, r28c (28.2.13676358), 3.22.1 | Android |
+| Gradle | 9.6.0 (the template's wrapper, with `distributionSha256Sum`) | Android builds with SDK dependencies |
+| emsdk | 6.0.10 | prebuilt web builds |
+| Linux Clang toolchain and glibc 2.35 sysroot | `linux-x64-clang-23.1.6-r1` | Linux C++ builds |
+
+Visual Studio and Xcode are not installed by the editor; it checks them against a floor: an MSVC toolset of 14.44
+or newer (Visual Studio 2022 17.14), with Update Visual Studio or Install Visual Studio, and Xcode 26.1.1 or newer
+(a macOS game also takes the Command Line Tools of that version, Install Command Line Tools).
+
+Preferences > External Tools > Toolchains lists each with its state and Install. From a shell:
+
+```
+jasperengine-editor toolchains list [--json]
+jasperengine-editor toolchains install android | android-template | web | linux | <tool>...
+jasperengine-editor toolchains remove <tool>
+```
+
+The Android SDK is Google's, under its licence: the install shows it, in a dialog or on the terminal, and only the
+user accepts it. A decline installs nothing of the SDK. A user's own SDK, JDK or Gradle (Preferences > External
+Tools) is used only when chosen there, and the Linux compiler is the pinned toolchain unless Preferences >
+External Tools > Linux Compiler says System compiler; the build reports either as unpinned.
+
 ## Player runtimes
 
 A runtime is named `<platform>-<arch>-<backend>-<flavour>`, for example
@@ -129,7 +161,7 @@ the installed ones, with Remove and Install from file.
 | Windows | d3d11, glcore, vulkan | x64 | `<Game>.exe` (its icon and version resource patched in), `content/` |
 | Linux | glcore, gles3, vulkan | x64 | `<Game>` (executable), `<Game>.desktop`, the content |
 | macOS | metal, glcore | universal | `<Game>.app` (Info.plist, icon, signed when `codesign` or `rcodesign` is set up; warning `W-MAC-UNSIGNED` otherwise) |
-| Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86, x86_64) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
+| Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86_64; no 32-bit x86: an old project's x86 is dropped with a warning) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
 | iOS | metal | arm64 | the Xcode project; on a Mac with Xcode the `.ipa` (or a simulator `.app`) |
 | Web | gles3 (WebGL 2), single-thread and pthreads | wasm32 | `index.html`, the two players, `content.jpak`, `coi-serviceworker.js` |
 
@@ -143,9 +175,12 @@ jasperengine-editor players remove <id>
 ```
 
 An engine checkout builds its own runtimes: `tools/build.sh players` (Linux; `PLAYER_PLATFORM=web`
-and `PLAYER_PLATFORM=android` for those), into `build/players/`; point the editor at them with
-`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. A runtime is locked to the editor version
-it was built with, and reads the cooked content format of that version (`contentFormatVersion`,
+and `PLAYER_PLATFORM=android` for those), into `build/players/`, or into the directory
+`PLAYERS_OUT` names (inside the checkout or outside it); point the editor at them with
+`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Its build trees stay in the checkout
+(`build/players-build/`, and Gradle's `engine/workspaces/androidstudio/app/build/` for Android).
+A runtime is locked to the editor version it was built with, and reads the cooked content
+format of that version (`contentFormatVersion`,
 major.minor). A newer minor only adds what an older player skips: the editor does not use a
 runtime of an older minor than it cooks ("reads content format ..., older than the ... this
 editor writes: update the player runtime") unless the player-mismatch option asks for it (warning
@@ -154,6 +189,39 @@ a build without a Build Profile is 1.5, which every 1.5 runtime serves; a profil
 and an older runtime is refused for it even with the player-mismatch option. A player runs content of a newer minor
 without what is newer, with one warning ("content ... was made by a newer editor; features newer
 than ... are skipped"), and refuses another major at start (exit 5).
+
+## Prebuilt engine library
+
+A compiled build (C++ scripts, a native plugin, Build Method Compile) compiles only the game's own code
+and links the **prebuilt engine library** of the editor's release, instead of compiling the engine
+(docs/specs/S102-prebuilt-engine-library.md). Each one is named like a player runtime, `enginelib-<id>`
+(`enginelib-linux-x64-glcore-release-ui`); a build downloads the one it needs the first time, the
+smallest variant that holds the modules it compiles, checked against the SHA-256 values built into the
+editor, into `<user cache>/jasperengine/enginelibs/<editor version>/`.
+
+The **Engine Library** row of Build Settings says what the build links: "Prebuilt (downloaded)",
+"Prebuilt (download NN MB)", or "Compiled locally: <reason>". Its combo (Project Settings > Player,
+`player.engine_library`, `build.engineLibrary` in project.yaml) is Auto, Prebuilt (fail, listing every
+reason, when it cannot be used) or Compile Locally. Auto compiles the engine, and says why, when the
+editor is not a release, the project has a `ProjectBuild.cmake`, the build is not Release C++20, no
+variant holds its modules, or the archive's fingerprint is not this engine's.
+
+A toolchain that cannot link the library stops the build instead: Android needs NDK r28c, the web the
+editor's emsdk 6.0.10, Linux the pinned Clang toolchain, Windows Visual Studio 2022 17.14 or newer,
+macOS and iOS Xcode 26.1.1 or newer (a macOS game: or its Command Line Tools). The row offers the fix
+(Install, Update Visual Studio, Install Command Line Tools) beside **Compile Locally**, the explicit
+choice to compile the engine with the tools you have.
+
+```
+jasperengine-editor build --project P --platform linux --out D [--engine-library auto|prebuilt|local]
+jasperengine-editor players download enginelib-linux-x64-glcore-release
+jasperengine-editor players install jasperengine-enginelib-<id>-<version>.zip
+```
+
+`build` prints `engine_library: prebuilt <id>` or `engine_library: local (<reason>)`; MCP `build_project`
+returns `engine_library` and `engine_library_reasons`, with `next` naming the fix. An engine checkout
+points the editor at its own archives with `--engine-libs-dir` or `JASPER_ENGINE_LIBS_DIR`;
+`JASPER_ENGINE_LIBRARY=local` forces the engine's compile (the MCP tests of the compile path).
 
 ## Player size: Strip Engine Code
 
@@ -175,7 +243,8 @@ navigation meshes. The build finds what the project reaches:
   build already cooks (moving, spawning prefabs, playing sounds and animations, physics, the
   light capacity, shadow and lit quality are all cooked);
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
-  `require` of a computed name), or C++ scripts: every module.
+  `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
+  its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
 
 A prebuilt build then uses the smallest player variant with those modules: `full`, `ui` (no
 video), `core` (no HTML UI), `lite3d` (3D physics and navigation only) or `lite2d` (2D physics and
@@ -311,8 +380,9 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   bundletool 1.17.2, which the first bundle build downloads from Google's GitHub releases into the
   user's cache (`jasperengine/tools/`). Its SHA-256 is pinned: a file that differs is not kept. A
   broken download is retried and resumed; offline, the build fails with the URL and where to put
-  the file by hand. No NDK, CMake or Gradle. Set the SDK and JDK in Preferences > External Tools
-  when they are not in `ANDROID_HOME` / `JAVA_HOME`.
+  the file by hand. No NDK, CMake or Gradle. The SDK and JDK the editor installs ([Toolchains](#toolchains))
+  are used first; else set them in Preferences > External Tools when they are not in `ANDROID_HOME` /
+  `JAVA_HOME`.
 
   Signing: without a keystore the debug key (`~/.android/debug.keystore`, made when missing) signs
   the build, fine for testing and refused by stores (a release build warns `W-ANDROID-DEBUG-KEY`).
@@ -321,6 +391,11 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   `JASPER_ANDROID_KEY_PASS`), go to the tools through owner-only files, and are never saved or
   logged. The key is checked before any packaging: a wrong store password, a wrong key password
   and an unknown alias each fail at once and say which.
+
+  What Google Play refuses is a warning, from a release build and from a source export: a Target
+  SDK below the level Play requires for new apps and updates (36 since 31 August 2026,
+  `W-ANDROID-TARGET-SDK`), and armeabi-v7a without arm64-v8a under Architectures
+  (`W-ANDROID-64-BIT`). The build goes on, for stores and sites outside Play.
 
   A source export is an Android Studio project (`workspaces/androidstudio`, `./gradlew assembleDebug`,
   `./gradlew bundleRelease`):
@@ -366,6 +441,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   Build Settings shows each choice's download size, from the installed runtime's libraries.
   Unselect the ABIs a game does not need under Architectures (arm64-v8a covers nearly every
   device sold since 2017).
+
+  Both routes declare the app a game (`android:appCategory="game"`): an app targeting API 36 or
+  later that is not a game loses its orientation lock and fixed size on large screens (600 dp and
+  wider: tablets, foldables), while a game keeps the orientation Player settings give it.
 - **iOS** needs a Mac with a full Xcode (the Command Line Tools have no `xcodebuild`). The build
   uses `DEVELOPER_DIR` when set, else the active developer directory, else the Xcode in
   `/Applications` (the Mac's `xcode-select` setting is not changed). On other computers, or
@@ -382,7 +461,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
     and an unsigned archive; a signed `.ipa` has not been made in any test, as that needs an
     Apple developer account.
 - **macOS**: the bundle is signed ad hoc by `codesign` on a Mac, or by `rcodesign` anywhere
-  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon.
+  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon. With
+  `JASPER_MACOS_SIGN_IDENTITY` set to a Developer ID Application identity, `codesign` signs with
+  the hardened runtime and a secure timestamp, which is what notarization checks; then notarize
+  and staple by hand (`xcrun notarytool submit --wait`, `xcrun stapler staple`).
 - **Web**: the page runs the pthreads player when the page is cross-origin isolated (COOP/COEP
   headers, `_headers` for hosts that read it). On a host that sends no such headers it installs
   `coi-serviceworker.js` once, reloads, and runs the pthreads player; when the browser does not

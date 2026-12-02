@@ -83,11 +83,31 @@ def expected_safe(view: dict, insets: tuple, device: tuple) -> list:
 
 
 def edit_expected(insets: tuple, device: tuple) -> list:
-    """Screen.safeArea in edit mode: the project canvas, each edge the same fraction of it as on the
-    device (whatever size the Game view has now)."""
+    """Screen.safeArea in edit mode: in the canvas a Play on the device has (#610: Fit Width, the
+    project canvas's width at the device's aspect), each edge at that Play's scale."""
     dw, dh = device
-    left, top, right, bottom = insets[0] / dw * CANVAS[0], insets[1] / dh * CANVAS[1], insets[2] / dw * CANVAS[0], insets[3] / dh * CANVAS[1]
-    return [left, top, CANVAS[0] - left - right, CANVAS[1] - top - bottom]
+    k = CANVAS[0] / dw
+    left, top, right, bottom = (v * k for v in insets)
+    return [left, top, CANVAS[0] - left - right, dh * CANVAS[0] // dw - top - bottom]
+
+
+async def settled_view(ed: Editor, view: dict, aspect: float) -> dict:
+    """The Game view's settings once it renders at the aspect it was given: the edit-mode canvas and
+    safe area follow its render size, which the window takes in a frame it draws (wait for the state)."""
+    for _ in range(60):
+        rw, rh = view["render_size"]
+        if rh and abs(rw / rh - aspect) < 0.01:
+            return view
+        await ed.call("screenshot", view="game", max_width=64)
+        view = await ed.call("configure_game_view")
+    ed.fail(f"the Game view never rendered at aspect {aspect:.3f}: {view['render_size']}")
+    return view
+
+
+def edit_canvas(view: dict) -> list:
+    """The whole edit-mode canvas of the Game view's render size, as a safe area without insets."""
+    rw, rh = view["render_size"]
+    return [0, 0, CANVAS[0], rh * CANVAS[0] // rw]
 
 
 def near(ed: Editor, got, want, what: str, tolerance: float = 1.0):
@@ -104,6 +124,7 @@ def rect_values(rect) -> list:
 async def test_device_safe_area_play_rotation_and_event(ed: Editor):
     s = await setup(ed)
     view = await ed.call("configure_game_view", device="iphone_13", orientation="portrait")
+    view = await settled_view(ed, view, IPHONE_13["width"] / IPHONE_13["height"])
     ed.check_in("custom", view["devices"])
     near(ed, view["safe_area"], edit_expected(IPHONE_13["portrait"], (IPHONE_13["width"], IPHONE_13["height"])),
          "edit mode: the project canvas laid out as on the phone", 1.5)
@@ -264,8 +285,8 @@ async def test_html_env_is_the_live_inset(ed: Editor):
 async def test_custom_device_and_none(ed: Editor):
     s = await setup(ed)
     # a resolution preset is a size without insets; a device's screen wins over it
-    view = await ed.call("configure_game_view", device="none", resolution="1080x2400")
-    near(ed, view["safe_area"], [0, 0, CANVAS[0], CANVAS[1]], "a resolution preset: no insets", 0.01)
+    view = await settled_view(ed, await ed.call("configure_game_view", device="none", resolution="1080x2400"), 1080 / 2400)
+    near(ed, view["safe_area"], edit_canvas(view), "a resolution preset: no insets", 0.01)
     view = await ed.call("configure_game_view", custom_device={"width": 1000, "height": 2000, "dpi": 420,
                                                               "insets": {"top": 200, "bottom": 100}, "corner_radius": 50})
     ed.check_eq(view["device"], "custom")
@@ -284,7 +305,7 @@ async def test_custom_device_and_none(ed: Editor):
         await ed.call("play", action="stop")
 
     view = await ed.call("configure_game_view", device="none", resolution="free")
-    near(ed, view["safe_area"], [0, 0, CANVAS[0], CANVAS[1]], "no device: the whole canvas", 0.01)
+    near(ed, view["safe_area"], edit_canvas(view), "no device: the whole canvas", 0.01)
     try:
         await ed.call("play", action="start", scene=s["scene"])
         await ed.call("wait", frames=3)
@@ -293,3 +314,124 @@ async def test_custom_device_and_none(ed: Editor):
         ed.check_eq((await ed.call("get_play_state"))["safe_area"]["device"], None)
     finally:
         await ed.call("play", action="stop")
+
+
+DEVICE_HTML = """<!DOCTYPE html>
+<html><head><link rel="stylesheet" href="device.css"></head>
+<body><div id="bar"></div></body></html>
+"""
+DEVICE_CSS = """html, body { margin: 0; }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background-color: #ff0000; }
+"""
+
+
+async def test_edit_mode_document_lays_out_at_the_game_view_canvas(ed: Editor):
+    """#610 (WS55): outside Play a UI Document lays out at the canvas a Play on the Game view's resolution
+    has (Fit Width: 390 x 866 on 1080 x 2400), as the Game view shows it: a bar at bottom: 0 is in the
+    edit-mode screenshot, not cut off below a 390 x 844 project canvas."""
+    s = await setup(ed)
+    (ed.project / "assets" / "ui").mkdir(parents=True, exist_ok=True)
+    (ed.project / "assets" / "ui" / "device.html").write_text(DEVICE_HTML, encoding="utf-8")
+    (ed.project / "assets" / "ui" / "device.css").write_text(DEVICE_CSS, encoding="utf-8")
+    ent = await ed.call("create_entity", scene=s["scene"], type="ui_document", name="Device")
+    await ed.call("set_properties", scene=s["scene"], entity=ent["entity_id"], values={"uidocument": {"filename": "assets/ui/device.html"}})
+    try:
+        view = await settled_view(ed, await ed.call("configure_game_view", device="none", resolution="1080x2400"), 1080 / 2400)
+        height = edit_canvas(view)[3]
+        ed.check(abs(height - 866) <= 2, f"a 1080 x 2400 view: {view['render_size']}")
+        r = await ed.call("inspect_ui", scene=s["scene"], entity="Device", selector="#bar", depth=0)
+        ed.check_eq(r["document"]["viewport"], [390, height], f"the edit-mode layout is the Play canvas: {r['document']}")
+        ed.check_eq([round(v) for v in r["elements"][0]["box"]], [0, height - 40, 390, 40], f"the bar sits at its bottom: {r['elements'][0]}")
+        shot = await ed.call_raw("screenshot", {"view": "game", "scene": s["scene"], "max_width": 270})
+        ed.check(not shot.is_error and shot.images, shot.text[:300])
+        (ed.scratch.root / "edit-mode-1080x2400.png").write_bytes(shot.images[0][0])
+        width, height, ch, rows = decode_png(shot.images[0][0])
+        bottom = rows[height - 3][(width // 2) * ch:(width // 2) * ch + 3]
+        ed.check(bottom[0] > 200 and bottom[1] < 60 and bottom[2] < 60, f"the red bar is at the image's bottom edge: {list(bottom)}")
+    finally:
+        await ed.call("configure_game_view", device="none", resolution="free")
+        await ed.call("delete_entities", scene=s["scene"], entities=[ent["entity_id"]])
+
+
+def rect_value(got: dict, key: str):
+    value = got["components"]["recttransform"][key]
+    return value["value"] if isinstance(value, dict) and "value" in value else value
+
+
+async def test_saved_layout_is_the_project_canvas(ed: Editor):
+    """#610 follow-up (#646): the Game view lays a stretched element out at its own canvas, but the scene file,
+    get_entity and a prefab made from it hold its layout at the project canvas (390 x 844): the same bytes at two
+    Game view sizes, and the prefab instance gains no override."""
+    s = await setup(ed)
+    await ed.call("create_ui", scene=s["scene"], root={"type": "image", "name": "Stretch", "color": [0, 0, 1, 1],
+                                                       "layout": {"anchor": "stretch"}})
+    await ed.call("create_prefab", scene=s["scene"], entity="Stretch", path="prefabs/Stretch.prefab")
+    scene_file = ed.project / "scenes" / "SafeMain.scene"
+    texts = []
+    try:
+        for resolution, aspect in (("1080x2400", 1080 / 2400), ("1170x2000", 1170 / 2000)):
+            view = await settled_view(ed, await ed.call("configure_game_view", device="none", resolution=resolution), aspect)
+            ed.check(edit_canvas(view)[3] != 844, f"the view's canvas is not the project's: {view['render_size']}")
+            await ed.call("save_scene", scene=s["scene"])
+            texts.append(scene_file.read_text(encoding="utf-8"))
+            got = await ed.call("get_entity", scene=s["scene"], entity="Stretch", components=["recttransform"])
+            ed.check_eq((rect_value(got, "width"), rect_value(got, "height"), got.get("layout_canvas")), (390, 844, [390, 844]),
+                        f"get_entity reads the stored layout at {resolution}")
+            info = await ed.call("get_prefab_info", scene=s["scene"], entity="Stretch")
+            ed.check_eq(info.get("overrides", []), [], f"no override at {resolution}")
+        ed.check(texts[0] == texts[1], "the saved scene does not depend on the Game view's size")
+        prefab = (ed.project / "prefabs" / "Stretch.prefab").read_text(encoding="utf-8")
+        ed.check("height: 844" in prefab, "the prefab holds the project canvas layout")
+        # the tools that write values work in that layout too, and say so (#691 follow-up)
+        laid = await ed.call("set_rect_layout", scene=s["scene"], items=[{"entity": "Stretch", "anchor": "stretch"}])
+        ed.check_eq((laid["items"][0]["layout"]["size"], laid.get("layout_canvas")), ([390, 844], [390, 844]),
+                    f"set_rect_layout reads back the stored layout: {laid}")
+        made = await ed.call("create_ui", scene=s["scene"], root={"type": "image", "name": "Corner", "layout": {"anchor": "bottom_left", "size": [10, 10]}})
+        ed.check_eq(made.get("layout_canvas"), [390, 844], f"create_ui says its canvas: {made}")
+        await ed.call("delete_entities", scene=s["scene"], entity="Corner")
+    finally:
+        await ed.call("configure_game_view", device="none", resolution="free")
+        await ed.call("delete_entities", scene=s["scene"], entity="Stretch")
+        await ed.call("save_scene", scene=s["scene"])
+
+
+async def stored_layout_ms(ed: Editor) -> tuple:
+    """Median ms per frame of the stored-layout re-layouts and of the whole frame, over 60 frames."""
+    capture = await ed.call("capture_profile", frames=60, gpu=False)
+    stored = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], view="flat", frame="median", filter="UI Stored Layout")
+    frame = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], view="flat", frame="median", filter="Frame")
+    stored_ms = stored["rows"][0]["total_ms"] if stored.get("rows") else 0.0
+    frame_ms = frame["rows"][0]["total_ms"] if frame.get("rows") else 0.0
+    return stored_ms, frame_ms
+
+
+async def test_inspector_stored_layout_cost(ed: Editor):
+    """#610 follow-up (#691): the Inspector shows a selected UI element's stored values. Its cost with 300 UI
+    elements in a scene whose Game view canvas differs from the project canvas, against nothing selected and
+    against equal canvases (logged: the benchmark run on a quiet machine reads the [bench] lines). With
+    nothing changing no frame re-lays the scene out: the stored values are kept until an edit, the
+    selection or a canvas changes; nothing UI selected, or equal canvases, costs no re-layout at all."""
+    s = await setup(ed)
+    made = await ed.call("create_scene", name="ManyUi", type="UI", path="scenes/ManyUi")
+    scene = made["scene"]["id"]
+    nodes = [{"type": "text", "name": f"Row{i}", "text": f"Row {i}",
+              "layout": {"anchor": "top_wide", "size": [0, 20], "position": [0, i * 2]}} for i in range(299)]
+    await ed.call("create_ui", scene=scene, root={"type": "panel", "name": "List", "layout": {"anchor": "stretch"}, "children": nodes})
+    await ed.call("select_scene", scene=scene)
+    await ed.call("focus_window", window="inspector")
+    results = {}
+    try:
+        for label, resolution, aspect, selection in (("differ, selected", "1080x2400", 1080 / 2400, ["List/Row0"]),
+                                                     ("differ, none selected", "1080x2400", 1080 / 2400, []),
+                                                     ("equal, selected", "390x844", 390 / 844, ["List/Row0"])):
+            await settled_view(ed, await ed.call("configure_game_view", device="none", resolution=resolution), aspect)
+            await ed.call("select_entities", scene=scene, entities=selection)
+            results[label] = await stored_layout_ms(ed)
+            print(f"[bench] Inspector stored layout, 300 UI elements, canvases {label}: {results[label][0]:.3f} ms re-layout, "
+                  f"{results[label][1]:.3f} ms frame (median of 60)", flush=True)
+        ed.check_eq(results["differ, selected"][0], 0.0, "selected, nothing changing: the stored layout is kept, no re-layout a frame")
+        ed.check_eq(results["differ, none selected"][0], 0.0, "nothing UI selected: no re-layout")
+        ed.check_eq(results["equal, selected"][0], 0.0, "equal canvases: no re-layout")
+    finally:
+        await ed.call("configure_game_view", device="none", resolution="free")
+        await ed.call("select_scene", scene=s["scene"])

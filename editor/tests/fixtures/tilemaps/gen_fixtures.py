@@ -8,7 +8,7 @@ reproducible (docs/specs/S50-grid-tilemap.md AC8):
   infinite_zlib.tmj, infinite_csv.tmx            chunked (infinite) layers
   <orientation>_*.tmj / .tmx                     every orientation; each cell holds its own tile
 
-and the S104 level-design fixtures (docs/specs/S104-level-design.md AC16 to AC21):
+and the S106 level-design fixtures (docs/specs/S106-level-design.md AC16 to AC21):
 
   ldtk_levels.ldtk                               a Free world: depths, level fields and backgrounds,
                                                  values with groups and numbers past 254, stacked,
@@ -180,7 +180,7 @@ def main():
     write_tiled_objects()
 
 
-# ---- LDtk (S104)
+# ---- LDtk (S106)
 
 LDTK_GRID = 16
 LDTK_COLUMNS = 8             # the tileset is 8 x 8 tiles of 16 px
@@ -686,7 +686,7 @@ def write_worlds():
     write_json("ldtk_multiworld.ldtk", doc)
 
 
-# ---- Tiled object layers (S104 R79)
+# ---- Tiled object layers (S106 R79)
 
 def tiled_objects():
     """The object layers of objects.tmj and objects.tmx, as .tmj objects."""

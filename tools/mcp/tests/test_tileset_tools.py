@@ -3,7 +3,7 @@ the tilemaps group is hidden until enabled, a preview writes nothing and returns
 contact sheet, output writes one undo step, templates assign peering values, the coverage check
 answers PASS/WARN/FAIL, and every property and peering error is typed.
 
-edit_tile_rules (docs/specs/S104-level-design.md R122, R124, R129, R130, AC23; editor/mcp/tools/
+edit_tile_rules (docs/specs/S106-level-design.md R122, R124, R129, R130, AC23; editor/mcp/tools/
 TileRulesTools.cpp): hidden until the group is enabled; a preview writes nothing and adds no undo
 step, and its image has the same bytes on every run; output writes one undo step; template (and its
 regeneration), rules by id, from_terrain_set, remap; check answers PASS/WARN/FAIL; deleting a used
@@ -54,7 +54,7 @@ async def fails(ed: Editor, args: dict, kind: str) -> dict:
 async def test_group_hidden_until_enabled(ed: Editor):
     default = {t.name for t in await ed.tools(groups=None)}
     ed.check("edit_tileset" not in default and "import_tilemap" not in default, "tilemaps is hidden by default")
-    ed.check("edit_tile_rules" not in default, "edit_tile_rules is hidden by default (S104 AC23)")
+    ed.check("edit_tile_rules" not in default, "edit_tile_rules is hidden by default (S106 AC23)")
     await ed.call("tool_groups", enable=["tilemaps"])
     listed = {t.name for t in await ed.tools(groups=None)}
     ed.check("edit_tileset" in listed and "import_tilemap" in listed, "listed once tool_groups enables tilemaps")
@@ -213,7 +213,7 @@ async def test_an_image_imported_first_switches_to_the_sprite_import(ed: Editor)
     ed.check_eq(kept["stored"].get("filter_mode"), "bilinear", f"the user's later choice stays: {kept['stored']}")
 
 
-# ---------------------------------------------------------------- edit_tile_rules (S104)
+# ---------------------------------------------------------------- edit_tile_rules (S106)
 
 RULES_TEXTURE = "assets/art/rules.png"
 RULES_TILESET = "assets/art/rules.tileset"

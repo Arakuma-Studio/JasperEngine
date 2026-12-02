@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The LDtk importer's level-design view (docs/specs/S104-level-design.md R67 to R82, D12): worlds
+// The LDtk importer's level-design view (docs/specs/S106-level-design.md R67 to R82, D12): worlds
 // and their layouts, levels with their rectangles, depths, backgrounds and fields, each layer
 // instance as a Values, Tiles, Rules or Objects layer, entities with typed fields, entity
 // definitions, enums, and a note for every source item that is not imported. Parsing stays pure:

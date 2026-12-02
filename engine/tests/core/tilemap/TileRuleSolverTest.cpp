@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// AC3, AC4, AC10 and the solver budgets of AC29 (docs/specs/S104-level-design.md R16-R19, R22-R28,
+// AC3, AC4, AC10 and the solver budgets of AC29 (docs/specs/S106-level-design.md R16-R19, R22-R28,
 // R34, R86, R87, D4, D5, §6.5). Goldens are entry lists written by hand from the spec's rules for
 // small fixture grids, except the random ones: the hash, noise and pick values were computed by an
 // independent Python implementation of the documented mix (MurmurHash3's block step and finaliser,

@@ -55,9 +55,12 @@
 #include "component/SafeAreaComponent.h"
 #include "component/CapsuleShadowCasterComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/HitStopExemptComponent.h"   // S48
 #include "component/GridComponent.h"
@@ -67,7 +70,7 @@
 #include "component/SimulationCullingComponent.h"
 #include "component/DialogueRunnerComponent.h"
 #include "component/VertexColorsComponent.h"   // V1
-#include "component/LevelComponent.h"          // S104
+#include "component/LevelComponent.h"          // S106
 #include "component/LevelWorldComponent.h"
 #include "component/ObjectLayerComponent.h"
 #include "component/MapImportComponent.h"

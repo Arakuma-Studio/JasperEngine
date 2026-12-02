@@ -1,4 +1,4 @@
-# Levels and Level Worlds' editor code (docs/specs/S104-level-design.md R55-R66, R117): the
+# Levels and Level Worlds' editor code (docs/specs/S106-level-design.md R55-R66, R117): the
 # components' reflection tables, the undoable Level edits, the Scene view's frames and thumbnails,
 # the overview, and the Inspector's neighbours and Create Level.
 

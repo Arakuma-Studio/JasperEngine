@@ -83,7 +83,7 @@ namespace jasperengine::cook {
         }
     };
 
-    // a Tilemap Layer's baked or cooked entries (S104 R135, R138): whether the store is set (a
+    // a Tilemap Layer's baked or cooked entries (S106 R135, R138): whether the store is set (a
     // cooked Rule layer's output may be empty), then its chunks' raw bytes in the save order
     template<>
     struct Codec<TileEntriesRef> {
@@ -119,7 +119,7 @@ namespace jasperengine::cook {
         }
     };
 
-    // a Values layer's cooked value table (S104 R138): whether it was cooked, then each value
+    // a Values layer's cooked value table (S106 R138): whether it was cooked, then each value
     template<>
     struct Codec<TileValueTable> {
         static void write(Writer& w, const TileValueTable& table) {

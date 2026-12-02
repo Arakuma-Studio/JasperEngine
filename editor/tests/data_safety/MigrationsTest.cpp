@@ -6,6 +6,8 @@
 #include "support/EditorTestSupport.h"
 
 #include "DocumentFile.h"
+#include "LoadReport.h"
+#include "Out.h"
 #include "Scene.h"
 #include "util/Prefab.h"
 
@@ -104,6 +106,39 @@ TEST(Migrations, NewerFormatGated) {
     EXPECT_EQ(prefabReport.issues[0].message, "Written by a newer JasperEngine (prefab format 99; this editor writes " +
                                                   std::to_string(Prefab::FILE_VERSION) + ").");
     EXPECT_EQ(StreamMigrations::currentVersion(DocumentKind::Prefab), Prefab::FILE_VERSION);
+}
+
+// #83: a file read in an older format is migrated on every read (each Play reads the prefabs again)
+// and its report says so each time (get_load_report); the Console gets its line once per file
+TEST(Migrations, MigrationLineLoggedOncePerFile) {
+    if (!Out::memorySinkId()) Out::startLogging();
+    auto readOld = [](const std::string& documentPath) {
+        LoadReport report;
+        report.documentPath = documentPath;
+        {
+            ScopedLoadReport scope(report);
+            DocumentFiles::read(fixture("migrations/prefab-v8-sprites.prefab"), DocumentKind::Prefab);
+        }
+        return report;
+    };
+    auto migrationLines = [](uint64_t cursor) {
+        size_t lines = 0;
+        for (const jasperengine::editor::LogEntry& entry : Out::getLogsSince(cursor)) {
+            if (entry.message.find("read as prefab format 8") != std::string::npos) lines++;
+        }
+        return lines;
+    };
+    const uint64_t cursor = Out::lastLogId();
+    const LoadReport first = readOld("prefabs/MigratedOncePerFile.prefab");
+    ASSERT_EQ(first.infos(), 1u);
+    logLoadReport(first);
+    EXPECT_EQ(migrationLines(cursor), 1u);
+    const LoadReport second = readOld("prefabs/MigratedOncePerFile.prefab");
+    EXPECT_EQ(second.infos(), 1u) << "the report of every read still has it";
+    logLoadReport(second);
+    EXPECT_EQ(migrationLines(cursor), 1u) << "the next read of the same file logs no second line";
+    logLoadReport(readOld("prefabs/MigratedOncePerFileOther.prefab"));
+    EXPECT_EQ(migrationLines(cursor), 2u) << "another file has its own line";
 }
 
 }  // namespace MigrationsTest_cpp

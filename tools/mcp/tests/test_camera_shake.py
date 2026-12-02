@@ -250,3 +250,22 @@ async def test_e_pixel_shake(ed: Editor):
         ed.check(all(b - a >= 2 for a, b in zip(changes, changes[1:])), f"Tick Rate 30 at 60 fps: at most every other frame {changes}")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+async def test_f_missing_shaker_warns_in_each_play(ed: Editor):
+    """#586: CameraShake.shake with no global Camera Shaker warns once in every Play, not once per editor process."""
+    scene = (await ed.call("create_scene", name="NoShaker", type="3D", path="scenes/NoShaker"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Bare Camera")
+    await ed.call("set_main_camera", scene=scene, entity="Bare Camera")
+    await ed.call("save_scene", scene=scene)
+    for session in (1, 2):
+        await ed.console_since(None, limit=1)
+        await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+        try:
+            await ed.call("wait", frames=2)
+            await ed.call("eval_lua", code="CameraShake.shake('earthquake') CameraShake.shake('earthquake')")
+            await ed.call("wait", frames=1)
+            found = await ed.console_since(contains="no global Camera Shaker", limit=10)
+            ed.check_eq(len(found), 1, f"Play {session}: one warning: {[e.get('message', '') for e in found]}")
+        finally:
+            await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)

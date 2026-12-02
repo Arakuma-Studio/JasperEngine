@@ -2,7 +2,8 @@
 made (fa493bae4, tools/mcp/tests/fixtures/palette-regressions): three 2D scenes using
 library:sprite's COLOR_REPLACE and the library:gameboy and library:posterize post passes, with
 their textures. Each opens, draws its Game view at 640 x 360 as the golden, and re-saves byte for
-byte but for the format version line (main's to stamp: its later versions migrate on save)."""
+byte but for the format version line (main's to stamp: its later versions migrate on save) and
+the line S92's scene 9 -> 10 migration adds."""
 
 from __future__ import annotations
 
@@ -54,6 +55,12 @@ async def test_old_scenes_render_and_resave_unchanged(ed: Editor):
         ed.check(before is not None and after is not None and int(after.group(1)) >= int(before.group(1)),
                  f"{name}.scene keeps its format version line")
         original, resaved = original[before.end():], resaved[after.end():]
+        # the scene 9 -> 10 migration (S92, PR #10) gives a scene without an HTML UI Render Mode
+        # Screen Space - Camera, where it drew its UI before: its one line is the migration's
+        migrated = b"  htmlUiRenderMode: camera\n"
+        if int(before.group(1)) < 10 and b"htmlUiRenderMode:" not in original:
+            ed.check_eq(resaved.count(migrated), 1, f"{name}.scene keeps drawing its UI in the camera pass (S92's migration)")
+            resaved = resaved.replace(migrated, b"", 1)
         if resaved != original:
             diff = "".join(difflib.unified_diff(original.decode().splitlines(True), resaved.decode().splitlines(True),
                                                 f"{name}.scene (before S43)", f"{name}.scene (re-saved)", n=1))

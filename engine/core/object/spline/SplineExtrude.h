@@ -68,6 +68,9 @@ namespace jasperengine{
         float getTilesPerMetreU() const;
         void setTilesPerMetreV(float value);
         float getTilesPerMetreV() const;
+        // added to U and V after the tiling
+        void setUVOffset(Vector2 value);
+        Vector2 getUVOffset() const;
         void setLevelCourseV(bool value);
         bool isLevelCourseV() const;
         void setCorners(SplineCornerStyle value);
@@ -88,6 +91,8 @@ namespace jasperengine{
         float getStationSpacing() const;
         void setCollision(SplineCollision value);
         SplineCollision getCollision() const;
+        void setChainSide(SplineChainSide value);
+        SplineChainSide getChainSide() const;
 
         // what the last build made (SplineSystem::getExtrudeStats)
         unsigned int getVertexCount() const;

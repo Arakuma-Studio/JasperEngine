@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 // A Grid's layers as the Tile Palette lists them and the brushes choose among them
-// (docs/specs/S104-level-design.md R95, R97, R99): their rows in draw order, top first, with a kind,
+// (docs/specs/S106-level-design.md R95, R97, R99): their rows in draw order, top first, with a kind,
 // the Hierarchy's visibility and pick lock; the drag that reorders them; the Alt+click choice of the
 // topmost layer with something under the pointer; the selection that takes the tool keys.
 //
-// A new kind of layer (S104's values, rules and objects) is one more TileLayerKind, found and told
+// A new kind of layer (S106's values, rules and objects) is one more TileLayerKind, found and told
 // apart in forEachLayer alone, and named by kindIcon and kindName; the rows, the pick and the key
 // gate follow.
 
@@ -34,7 +34,7 @@ namespace jasperengine::editor {
 
 namespace jasperengine::editor::tilemap {
 
-    // Objects: an Object Layer (S104 R48), whose rows the palette lists with the tile layers and whose
+    // Objects: an Object Layer (S106 R48), whose rows the palette lists with the tile layers and whose
     // tab is the Objects tab (R96). Values: a Tilemap Layer with Tile Rules and no Rule Layer (R2), whose
     // tab is the Values tab; Rules: one with both (R11), painted as a tile layer (its overrides, R26)
     enum class TileLayerKind { Tiles, Values, Rules, Objects };

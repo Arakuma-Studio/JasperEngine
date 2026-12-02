@@ -13,6 +13,7 @@
 #include "InspectorWindow.h"
 #include "component/MeshComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/Transform.h"
 #include "component/TerrainComponent.h"
 
@@ -405,6 +406,19 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
                                    ? " (turn Include Children on to outline the Meshes below it)" : ", nor has any GameObject below it");
         }
     }
+    if (cpType == ComponentType::DecalProjectorComponent && entities.size() == 1) {
+        // what the last build covered: none means the box holds no surface facing its +Z
+        const DecalProjectorComponent* projector = sceneProject->scene->findComponent<DecalProjectorComponent>(entities[0]);
+        if (projector && projector->enabled && projector->builtTriangles == 0 && !projector->needRebuild) {
+            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+            ImGui::SameLine();
+            ImGui::TextWrapped("No surface in the box faces the projector: move it against a wall or floor, its +Z facing out, "
+                               "or make Size larger.");
+        } else if (projector && projector->enabled) {
+            ImGui::TextDisabled("%u triangles of the surfaces in its box. The material is its Mesh's (texture: the Mesh's Base Color).",
+                                projector->builtTriangles);
+        }
+    }
     if (cpType == ComponentType::LocalVolumetricFogComponent && !entities.empty()) {
         // it shows through the scene's volumetric fog only
         drawAtmosphereDiagnostics(sceneProject, entities[0], true);
@@ -552,7 +566,7 @@ editor::InspectorWindow::ComponentDrawer editor::InspectorWindow::componentDrawe
         // 2D sorting and Sprite Batch (InspectorSorting.cpp)
         case ComponentType::SortingGroupComponent: return &InspectorWindow::drawSortingGroupComponent;
         case ComponentType::SpriteBatchComponent: return &InspectorWindow::drawSpriteBatchComponent;
-        // S104 Levels (InspectorLevels.cpp)
+        // S106 Levels (InspectorLevels.cpp)
         case ComponentType::LevelComponent: return &InspectorWindow::drawLevelComponent;
         case ComponentType::LevelWorldComponent: return &InspectorWindow::drawLevelWorldComponent;
         default: return nullptr;

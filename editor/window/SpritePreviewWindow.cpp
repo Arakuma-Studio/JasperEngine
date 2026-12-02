@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 #include "SpritePreviewWindow.h"
+#include "util/TextFit.h"
 
 #include <chrono>
 #include <thread>
 
 #include "AppSettings.h"
 #include "command/UndoTimeline.h"
+#include "widget/CanvasNavigation.h"
 #include "pixelart/draw/SpriteDocCache.h"
 #include "pixelart/draw/SpriteEditEvents.h"
 #include "widget/ColorField.h"
@@ -835,7 +837,7 @@ void SpritePreviewWindow::show() {
     }
 
     if (assetPath.empty()) {
-        ImGui::TextDisabled("Select an .aseprite file in the Project window, or use Open Sprite Preview in its Inspector.");
+        textfit::wrappedDisabled("Select an .aseprite file in the Project window, or use Open Sprite Preview in its Inspector.");
     } else {
         drawToolbar();
         drawAgentEditLine();
@@ -1222,6 +1224,11 @@ void SpritePreviewWindow::drawCanvas(const ImVec2& size) {
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
     const bool hovered = ImGui::IsItemHovered();
     const bool dragging = ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Middle);
+    // whole zoom steps: a wheel notch or a pinch's notch each; a two-finger drag pans, a double tap fits
+    CanvasNavOptions navOptions;
+    navOptions.stepped = true;
+    const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), hovered, navOptions);
+    if (nav.frame) fitRequested = true;
     ImDrawList* draw = ImGui::GetWindowDrawList();
 
     const int w = canvasWidth(), h = canvasHeight();
@@ -1247,7 +1254,7 @@ void SpritePreviewWindow::drawCanvas(const ImVec2& size) {
         // wraps, the dock settles) and when the window is resized
     }
     if (hovered) {
-        const float wheel = ImGui::GetIO().MouseWheel;
+        const float wheel = nav.zoomNotches();
         if (wheel > 0.0f) zoomBy(1);
         else if (wheel < 0.0f) zoomBy(-1);
     }
@@ -1255,6 +1262,10 @@ void SpritePreviewWindow::drawCanvas(const ImVec2& size) {
         fitRequested = false;
         pan.x += ImGui::GetIO().MouseDelta.x;
         pan.y += ImGui::GetIO().MouseDelta.y;
+    } else if (nav.panX != 0.0f || nav.panY != 0.0f) {
+        fitRequested = false;
+        pan.x += nav.panX;
+        pan.y += nav.panY;
     }
 
     const float z = static_cast<float>(zoom);

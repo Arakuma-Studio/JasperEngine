@@ -157,7 +157,10 @@ but at rest (see [Troubleshooting](#troubleshooting)).
   exact, and sockets come for free. It works for skinned characters and rigid hierarchies, where
   each moving part becomes a bone with its vertices at weight 1. Bones-mode bones live in the
   texture, not the 128-bone skinning array, so a destruction with hundreds of pieces fits (up to
-  65,535).
+  65,535). The rest mesh is the character as it stands, even when its bind space is scaled (a
+  Mixamo FBX through Blender: a centimetre mesh under a 0.01 armature), and each bone stores its
+  motion from there, so the GPU's blend between two frames follows the motion. An older bake of such
+  a source kept the scaled bind space and can come apart between frames: rebake it.
 - **Auto** (default) bakes Bones when skinning and rigid parts explain every vertex within the
   tolerance, and Vertices otherwise. The report says why ("morph targets move vertices up to 4.1
   mm beyond what the bones explain"). Non-uniform scale or shear on a bone also picks Vertices
@@ -190,7 +193,9 @@ settings:
   (**On** *Name*: a ray down onto its mesh, or its heights for a terrain; where the ray misses,
   the plane).
 - **Min Spacing**: the smallest distance between instances. When the area is too small, fewer
-  are placed, and the message says how many.
+  fit: before creating anything the dialog says how many ("Only 443 of 500 fit: ..."). **Create
+  443** makes the crowd of those; **Back** returns to the settings, to enlarge the area or lower
+  the spacing.
 - **Random Yaw**, and a **Scale** range.
 - **Clips (weights)**: which clip each instance starts with, for example 70 Walk and 30 Idle
   (only the ratios count). With no weights, every instance plays the default clip. The picks are
@@ -511,9 +516,19 @@ copy and delete:
   staleness and Rebake.
 - **`<name>.vat.glb`**: the render mesh and the baked texture, written only by the baker and the
   importers. The Project window marks it "generated": don't edit it. It holds one mesh with the
-  source's materials and textures. Each vertex has a `_VAT_INDEX` attribute: its row in the
-  texture, the same for every LOD. The payload is in the glTF extension
-  `JASPER_vertex_animation`, and the mesh bounds cover every frame, so culling is right.
+  source's materials and textures. Each vertex has a `_VAT_INDEX` attribute: its index in each
+  frame's block of the texture (Vertices mode), the same for every LOD. The payload is in the glTF
+  extension `JASPER_vertex_animation`, and the mesh bounds cover every frame, so culling is right.
+
+The baked texture (RGBA16F or RGBA32F, the preset's width, 2048 texels for Mobile & Web) is one
+run of texels read row by row: texel `t` is at column `t % width`, row `t / width`. In Vertices
+mode a frame is a block of `vertices x texels per sample` texels, so vertex `v` of frame `f` (the
+clip's first frame plus its local frame) starts at `t = (f * vertices + v) * texels per sample`:
+the first texel is the position offset from the rest position (xyz; absolute for a clip baked
+with `rest: none`), the second, when the bake has **Normals**, a tangent-frame quaternion (xyzw)
+taking +X, +Y, +Z to the tangent, bitangent and normal. Bones mode stores two texels per bone and
+frame the same way (a rotation quaternion, then the translation and a uniform scale).
+`engine/shaderlib/includes/vat.glsl` reads it.
 
 The `.vat.glb` names the project's texture files by paths relative to itself. When you move or
 copy the pair to another folder, the editor rewrites those paths, so the mesh still uses the same
@@ -652,8 +667,12 @@ when the bake, import or write fails (`too_large`, `no_animation`, `output_exist
 recipe source is gone...), and 2 for a usage error: a bad option or value, a missing `--project` or
 `--source`, a source that is not something to bake (not a model, `.anim`, `.poseanim`, GameObject
 or export: the routing refusals, `invalid_source`), an unknown
-scene or GameObject, or a project that doesn't load. See `jasperengine-editor bake-vat --help` for
-every option.
+scene or GameObject, or a project that doesn't load. It is 3 (`project_locked`) when another editor
+has the project open: close it, or bake there (`bake_vertex_animation`); a `--dry-run` writes
+nothing, so it reads an open project. A model outside the assets folder bakes from where it is:
+`--source tools/crowd/cat.glb` writes `assets/tools/crowd/cat.vat` (an FBX imports only under the
+assets folder, so it must be moved there or exported as `.glb`). See
+`jasperengine-editor bake-vat --help` for every option.
 
 ## Troubleshooting
 

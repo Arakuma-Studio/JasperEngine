@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// docs/specs/S104-level-design.md AC16 to AC18, the apply halves (R67 to R80, D12, §9): the plan's
+// docs/specs/S106-level-design.md AC16 to AC18, the apply halves (R67 to R80, D12, §9): the plan's
 // level-design view applied to a scene built from the synthetic fixtures of
 // editor/tests/fixtures/tilemaps (gen_fixtures.py): Levels and their layouts, Values layers with
 // their numbers, baked tiles with offsets and alpha, Rule layers that solve to the file's art,

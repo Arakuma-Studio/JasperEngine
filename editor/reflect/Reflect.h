@@ -60,8 +60,9 @@ namespace jasperengine::editor::reflect {
         Dialogue,       // a .dialogue (dialogue-graphs.md R13)
         VertexColors,   // a .vcolors (V1's Vertex Colors)
         FogProfile,     // a .fogprofile (docs/specs/S101-vapor.md R1)
-        TileRules,      // a .tilerules (docs/specs/S104-level-design.md R10: a Tilemap Layer's Tile Rules)
-        MapSource       // a Tiled or LDtk map (.tmj, .tmx, .ldtk; S104 R143: a Map Import's source)
+        LightBake,      // a .lightbake (docs/specs/S105-baked-dynamic-lighting.md R84)
+        TileRules,      // a .tilerules (docs/specs/S106-level-design.md R10: a Tilemap Layer's Tile Rules)
+        MapSource       // a Tiled or LDtk map (.tmj, .tmx, .ldtk; S106 R143: a Map Import's source)
     };
 
     // How a field holds an asset reference (editor/asset/AssetRefSchema generates its table from the

@@ -16,6 +16,7 @@
 #include "SceneBackup.h"
 #include "diag/CrashHandler.h"
 #include "Project.h"
+#include "toolchains/Toolchains.h"
 #include "export/SizeBudget.h"
 #include "util/TitleArtLanguage.h"
 #include "localization/StringTableDocument.h"
@@ -43,6 +44,7 @@
 #include "reflect/Reflect.h"
 #include "input/InputActions.h"
 #include "players/PlayerRuntimes.h"
+#include "export/EngineLibrary.h"
 #include "texture/TextureCookQueue.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureImportSettings.h"
@@ -55,6 +57,7 @@
 #include "export/AssetStripping.h"
 #include "util/CxxStandards.h"
 #include "util/FileUtils.h"
+#include "util/NativeExportAndroid.h"
 #include "util/NativePlugins.h"
 #include "util/SystemFonts.h"
 #include "window/ConsoleWindow.h"
@@ -1009,6 +1012,28 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 d.thermalResponse[g] = on;
                 return true;
             }));
+        {
+            Setting forced = deviceSetting(std::string("quality.forced_tier.") + DeviceNames::group(group), "enum",
+                std::string("The tier every ") + DeviceNames::groupLabel(group) + " player uses whatever its GPU; detect: the detected tier. "
+                "Device.setTier and --device-tier still choose another.",
+                [g](const DeviceSettings& d) { return Json(d.forcedTier[g] ? DeviceNames::tier(*d.forcedTier[g]) : "detect"); },
+                [g](DeviceSettings& d, const Json& v, std::string& e) {
+                    std::string text;
+                    if (!readString(v, text, e, 16)) return false;
+                    DeviceTier tier = DeviceTier::Low;
+                    if (text == "detect") {
+                        d.forcedTier[g].reset();
+                    } else if (DeviceNames::tierFromName(text.c_str(), tier)) {
+                        d.forcedTier[g] = tier;
+                    } else {
+                        e = "must be detect, low, medium, high or ultra";
+                        return false;
+                    }
+                    return true;
+                });
+            forced.values = {"detect", "low", "medium", "high", "ultra"};
+            add(forced);
+        }
         add(deviceSetting(std::string("graphics.upload_budget_mb.") + DeviceNames::group(group), "int",
             std::string("MB of queued texture and buffer uploads a ") + DeviceNames::groupLabel(group) +
             " frame runs at most (a larger one goes alone); the rest waits for the next frames.",
@@ -1553,6 +1578,10 @@ std::vector<Setting> mcpSettingsTable() {
         nameChoice("player.build_method", "Build Settings > Build Method: auto (a prebuilt player unless the project needs native code), prebuilt or compile.",
                    {"auto", "prebuilt", "compile"}, [](Project& p) { return p.getBuildMethod(); },
                    [](Project& p, const std::string& v) { p.setBuildMethod(v); });
+        nameChoice("player.engine_library", "Build Settings > Engine Library of a compiled build: auto (the prebuilt engine library when it "
+                   "fits, else the engine compiles), prebuilt (fail when it cannot be used) or local (always compile the engine).",
+                   {"auto", "prebuilt", "local"}, [](Project& p) { return p.getEngineLibrary(); },
+                   [](Project& p, const std::string& v) { p.setEngineLibrary(v); });
         add(boolSetting("player.pack_content", "Prebuilt builds keep their content in one content.jpak (the web always packs it).",
                         [](Project& p) { return p.isPackContent(); }, [](Project& p, bool v) { p.setPackContent(v); }));
         add(boolSetting("player.strip_engine_code", "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
@@ -1848,31 +1877,29 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "android.abis";
             s.type = "list";
-            s.values = {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"};
-            s.description = "Android ABIs to build (at least one of armeabi-v7a, arm64-v8a, x86, x86_64).";
+            s.values = {"armeabi-v7a", "arm64-v8a", "x86_64"};
+            s.description = "Android ABIs to build (at least one of armeabi-v7a, arm64-v8a, x86_64).";
             s.get = [](SettingsContext& ctx) {
                 const auto& a = ctx.project()->getAndroidProjectSettings();
                 Json list = Json::array();
                 if (a.abiArmeabiV7a) list.push_back("armeabi-v7a");
                 if (a.abiArm64V8a) list.push_back("arm64-v8a");
-                if (a.abiX86) list.push_back("x86");
                 if (a.abiX86_64) list.push_back("x86_64");
                 return list;
             };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 if (!value.is_array() || value.empty()) {
-                    error = "must be a non-empty list of: armeabi-v7a, arm64-v8a, x86, x86_64";
+                    error = "must be a non-empty list of: armeabi-v7a, arm64-v8a, x86_64";
                     return false;
                 }
-                bool v7 = false, v8 = false, x86 = false, x64 = false;
+                bool v7 = false, v8 = false, x64 = false;
                 for (const Json& item : value) {
                     const std::string abi = item.is_string() ? item.get<std::string>() : "";
                     if (abi == "armeabi-v7a") v7 = true;
                     else if (abi == "arm64-v8a") v8 = true;
-                    else if (abi == "x86") x86 = true;
                     else if (abi == "x86_64") x64 = true;
                     else {
-                        error = "unknown ABI " + item.dump() + "; use armeabi-v7a, arm64-v8a, x86, x86_64";
+                        error = "unknown ABI " + item.dump() + "; use armeabi-v7a, arm64-v8a, x86_64";
                         return false;
                     }
                 }
@@ -1880,7 +1907,6 @@ std::vector<Setting> mcpSettingsTable() {
                     auto& a = ctx.project()->getAndroidProjectSettings();
                     a.abiArmeabiV7a = v7;
                     a.abiArm64V8a = v8;
-                    a.abiX86 = x86;
                     a.abiX86_64 = x64;
                 }
                 return true;
@@ -1945,6 +1971,12 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().gradleProperties; },
                             [](const std::string& v) { return (v.find('=') == std::string::npos || v.find('=') == 0 || v.find('\n') != std::string::npos)
                                 ? std::string("is not a key=value line") : std::string(); }));
+        add(stringListField("android.gradle_plugins", "Native plugins: Gradle plugins \"plugin.id:version\" (com.google.gms.google-services:4.4.2), "
+                            "declared at the root and applied to the app module; their config files (google-services.json) go at the top "
+                            "of plugins/native/android.",
+                            [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().gradlePlugins; },
+                            [](const std::string& v) { return NativeExportAndroid::gradlePluginLine(v).empty()
+                                ? std::string("is not a Gradle plugin (plugin.id:version)") : std::string(); }));
         add(stringListField("android.extra_permissions", "Native plugins: <uses-permission> by full name (com.google.android.gms.permission.AD_ID).",
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().extraPermissions; },
                             [](const std::string& v) { return (v.find('.') == std::string::npos || v.find_first_of("\"<>& ") != std::string::npos)
@@ -2226,7 +2258,7 @@ std::vector<Setting> mcpSettingsTable() {
                 const std::string family = modelFamilyName((ModelFamily)f);
                 // each R8 setting's default for models that do not set it ("" = the built-in default)
                 for (const std::string& metaKey : modelSettingKeys()) {
-                    // the FBX conversion's keys are each model's own
+                    // the model-only keys (the FBX conversion's, Scale Factor) are each model's own
                     if (isModelOnlySettingKey(metaKey)) continue;
                     const std::vector<std::string>& choices = modelEnumValues(metaKey);
                     const bool isBool = metaKey == "weldVertices" || metaKey == "shipSource";
@@ -2355,6 +2387,16 @@ std::vector<Setting> mcpSettingsTable() {
                             bool flag = false;
                             if (!readBool(v, flag, e)) return false;
                             m.preserveHierarchyForNewModels = flag;
+                            return true;
+                        });
+            meshSetting("mesh.generate_lightmap_uvs", "bool",
+                        "Generate Lightmap UVs of models that do not set their own: the cook unwraps each mesh into its second UV "
+                        "set for baked lighting.",
+                        [](const ModelProjectSettings& m) { return Json(m.generateLightmapUVs); },
+                        [](ModelProjectSettings& m, const Json& v, std::string& e) {
+                            bool flag = false;
+                            if (!readBool(v, flag, e)) return false;
+                            m.generateLightmapUVs = flag;
                             return true;
                         });
             meshSetting("mesh.material_creation_mode", "enum",
@@ -4093,6 +4135,25 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        {
+            Setting s;
+            s.key = "scripting.changed_property_defaults";
+            s.type = "enum";
+            s.values = {"keep", "follow"};
+            s.description = "A script property's default changed in code: keep leaves every stored value (Unity); follow moves the "
+                            "values equal to the old default to the new one and logs each. Projects from before it follow.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->followsPropertyDefaults() ? "follow" : "keep"); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                const std::string text = value.is_string() ? value.get<std::string>() : std::string();
+                if (text != "keep" && text != "follow") {
+                    error = "must be keep or follow";
+                    return false;
+                }
+                if (apply) ctx.project()->setChangedPropertyDefaults(text == "keep" ? ChangedPropertyDefaults::Keep : ChangedPropertyDefaults::Follow);
+                return true;
+            };
+            add(s);
+        }
         for (const bool lua : {true, false}) {
             Setting s;
             s.key = lua ? "scripting.lua_dir" : "editor.assets_dir";
@@ -4647,7 +4708,9 @@ std::vector<Setting> mcpSettingsTable() {
                          [] { return AppSettings::getEmsdkPath(); }, [](const std::string& v) { AppSettings::setEmsdkPath(v); });
         for (const auto& [key, description, getter, setter] : std::initializer_list<std::tuple<const char*, const char*, bool (*)(), void (*)(bool)>>{
                  {"preferences.sound_browser_autoplay", "Sound Browser: selecting a sound plays it.", &AppSettings::getSoundBrowserAutoplay, &AppSettings::setSoundBrowserAutoplay},
-                 {"preferences.sound_browser_match_loudness", "Sound Browser: auditions play at -20 LUFS-M, so sounds compare by character.", &AppSettings::getSoundBrowserMatchLoudness, &AppSettings::setSoundBrowserMatchLoudness}}) {
+                 {"preferences.sound_browser_match_loudness", "Sound Browser: auditions play at -20 LUFS-M, so sounds compare by character.", &AppSettings::getSoundBrowserMatchLoudness, &AppSettings::setSoundBrowserMatchLoudness},
+                 {"preferences.textures.uncompressed_previews", "Textures: the editor's desktop cooks are uncompressed, for a software renderer (llvmpipe, CI) that decodes block formats per texel; builds still cook BC.",
+                  &AppSettings::getUncompressedTexturePreviews, &AppSettings::setUncompressedTexturePreviews}}) {
             Setting s;
             s.key = key;
             s.type = "bool";
@@ -4661,6 +4724,30 @@ std::vector<Setting> mcpSettingsTable() {
                 }
                 if (apply) {
                     setter(value.get<bool>());
+                    AppSettings::saveSettings();
+                }
+                return true;
+            };
+            add(s);
+        }
+        {
+            Setting s;
+            s.key = "preferences.scene_view.two_finger_drag";
+            s.type = "enum";
+            s.values = {"pan", "zoom"};
+            s.preference = true;
+            s.description = "Scene View: what a trackpad's two-finger drag does in the Scene view and the other pannable views "
+                            "(pan; zoom: as a mouse wheel). A pinch zooms either way.";
+            s.get = [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().twoFingerZoom ? "zoom" : "pan"); };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value.get<std::string>() != "pan" && value.get<std::string>() != "zoom")) {
+                    error = "must be pan or zoom";
+                    return false;
+                }
+                if (apply) {
+                    SceneViewSettings settings = AppSettings::getSceneViewSettings();
+                    settings.twoFingerZoom = value.get<std::string>() == "zoom";
+                    AppSettings::setSceneViewSettings(settings);
                     AppSettings::saveSettings();
                 }
                 return true;
@@ -4717,6 +4804,29 @@ std::vector<Setting> mcpSettingsTable() {
         };
         toolPreference("preferences.android_sdk_path", "androidSdk", "External Tools: the Android SDK of prebuilt Android builds (\"\" = ANDROID_HOME / ANDROID_SDK_ROOT).");
         toolPreference("preferences.jdk_path", "jdk", "External Tools: the JDK (keytool, jarsigner, java) of Android builds (\"\" = JAVA_HOME / PATH).");
+        toolPreference("preferences.gradle_path", "gradle", "External Tools: your own Gradle for Android template builds, used unpinned (\"\" = the pinned Gradle the editor installs).");
+        {
+            // S102 R20, finding 5: the pinned Clang toolchain unless the user picks the system's compiler
+            Setting s;
+            s.key = "preferences.linux_compiler";
+            s.type = "enum";
+            s.values = {"pinned", "system"};
+            s.preference = true;
+            s.description = "External Tools: the compiler of Linux C++ builds. pinned: the Clang toolchain the editor installs, the "
+                            "players' own. system: the system's compiler, which the build reports as unpinned.";
+            s.get = [](SettingsContext&) {
+                return Json(AppSettings::getExternalToolPath("linuxCompiler") == "system" ? "system" : "pinned");
+            };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value.get<std::string>() != "pinned" && value.get<std::string>() != "system")) {
+                    error = "must be pinned or system";
+                    return false;
+                }
+                if (apply) AppSettings::setExternalToolPath("linuxCompiler", value.get<std::string>() == "system" ? "system" : "");
+                return true;
+            };
+            add(s);
+        }
         toolPreference("preferences.adb_path", "adb", "External Tools: adb of Build And Run on Android devices (\"\" = the Android SDK's platform-tools, then PATH).");
         toolPreference("preferences.steamcmd_path", "steamcmd", "External Tools: SteamCMD for Steam uploads (\"\" = STEAMCMD_HOME / PATH).");
         toolPreference("preferences.rcodesign_path", "rcodesign", "External Tools: rcodesign, which signs macOS builds on any computer (\"\" = PATH).");
@@ -4859,6 +4969,7 @@ const Placement placements[] = {
     {"player.include_tests", "Player", "Publishing Settings", "Include Tests", "tests run_tests run-tests development"},
     {"player.pack_native_resources", "Player", "Publishing Settings", "Native Resource Pack", "resources pak"},
     {"player.build_method", "Player", "Publishing Settings", "Build Method", "prebuilt compile player"},
+    {"player.engine_library", "Player", "Publishing Settings", "Engine Library", "prebuilt engine library compile locally c++ scripts download"},
     {"player.pack_content", "Player", "Publishing Settings", "Content Pack", "jpak pack"},
     {"player.strip_engine_code", "Player", "Publishing Settings", "Strip Engine Code", "size modules variant smaller"},
     {"player.size_budgets", "Player", "Publishing Settings", "Size Budgets", "size budget download limit megabytes build report"},
@@ -4913,7 +5024,7 @@ const Placement placements[] = {
     {"android.min_sdk", "Player", "Android", "Min SDK", "android api level"},
     {"android.target_sdk", "Player", "Android", "Target SDK", "android api level"},
     {"android.internet_access", "Player", "Android", "Internet Access", "android internet permission network http"},
-    {"android.abis", "Player", "Android", "Architectures", "android abi arm64 x86"},
+    {"android.abis", "Player", "Android", "Architectures", "android abi arm64 x86_64"},
     {"android.permissions", "Player", "Android", "Permissions", "android"},
     {"android.allow_backup", "Player", "Android", "Application Options", "android allow backup"},
     {"android.fullscreen", "Player", "Android", "Screen Options", "android fullscreen"},
@@ -5075,6 +5186,7 @@ const Placement placements[] = {
     {"scripting.lua_dir", "Scripting", "", "Lua Directory", "lua"},
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},
+    {"scripting.changed_property_defaults", "Scripting", "", "Changed Property Defaults", "lua script property default keep follow serialized value"},
     {"editor.version_control_files", "Editor", "Version Control", "Version Control Files", "git gitignore gitattributes vcs"},
     {"editor.vcs.provider", "Editor", "Version Control", "Provider", "git svn subversion vcs repository"},
     {"editor.vcs.lfs", "Editor", "Version Control", "Git LFS", "lfs large files lockable binaries"},
@@ -5095,6 +5207,7 @@ const Placement placements[] = {
     {"android.gradle_dependencies", "Native Plugins", "Android", "Gradle Dependencies", "android gradle dependencies sdk api implementation"},
     {"android.gradle_repositories", "Native Plugins", "Android", "Maven Repositories", "android gradle maven repository url"},
     {"android.gradle_properties", "Native Plugins", "Android", "Gradle Properties", "android gradle properties"},
+    {"android.gradle_plugins", "Native Plugins", "Android", "Gradle Plugins", "android gradle plugins google-services firebase crashlytics"},
     {"android.extra_permissions", "Native Plugins", "Android", "Extra Permissions", "android uses-permission permissions"},
     {"android.manifest_xml", "Native Plugins", "Android", "Manifest XML", "android manifest xml queries uses-feature"},
     {"android.manifest_application_xml", "Native Plugins", "Android", "Application XML", "android manifest application xml meta-data activity provider"},
@@ -5120,7 +5233,9 @@ const Placement placements[] = {
     {"preferences.default_export_dir", "General", "", "Default Build Directory", "output export"},
     {"preferences.sound_browser_autoplay", "General", "Sound Browser", "Auto-play", "sound browser audition select play"},
     {"preferences.sound_browser_match_loudness", "General", "Sound Browser", "Match Loudness", "sound browser audition loudness lufs"},
+    {"preferences.textures.uncompressed_previews", "General", "Textures", "Uncompressed Desktop Previews", "texture cook bc7 bc1 compression software renderer llvmpipe ci uncompressed rgba8 preview"},
     {"preferences.project_hub_at_startup", "General", "", "Show Project Hub at Startup", "project hub startup launcher templates"},
+    {"preferences.scene_view.two_finger_drag", "Scene View", "Navigation", "Two-Finger Drag", "trackpad touchpad gesture pinch scroll pan zoom magic mouse"},
     {"preferences.cjk_font_language", "General", "Editor Font", "CJK Font Language", "cjk chinese japanese korean kanji hanja han font language glyphs"},
     {"preferences.cmake_path", "External Tools", "Desktop Build", "CMake", "cmake executable"},
     {"preferences.build_c_compiler", "External Tools", "Desktop Build", "Compiler", "compiler kit c"},
@@ -5131,6 +5246,8 @@ const Placement placements[] = {
     {"preferences.ffmpeg_path", "External Tools", "Video Import", "FFmpeg", "video av1"},
     {"preferences.android_sdk_path", "External Tools", "Shipping", "Android SDK", "android sdk aapt2 apksigner build-tools"},
     {"preferences.jdk_path", "External Tools", "Shipping", "JDK", "java keytool jarsigner"},
+    {"preferences.gradle_path", "External Tools", "Shipping", "Gradle", "gradle android template wrapper"},
+    {"preferences.linux_compiler", "External Tools", "Toolchains", "Linux Compiler", "linux clang gcc system compiler toolchain pinned"},
     {"preferences.adb_path", "External Tools", "Shipping", "adb", "android device emulator run device platform-tools"},
     {"preferences.steamcmd_path", "External Tools", "Shipping", "SteamCMD", "steam upload steampipe"},
     {"preferences.rcodesign_path", "External Tools", "Shipping", "rcodesign", "macos signing codesign"},
@@ -5160,7 +5277,7 @@ void shaderCreationRowPlacement(const std::string& key, SettingRow& row) {
     }
 }
 
-// Quality > Device Tiers (quality.device_tiers.<group>.<tier>), Quality > Thermal Response
+// Quality > Device Tiers (quality.device_tiers.<group>.<tier>, quality.forced_tier.<group>), Quality > Thermal Response
 // (quality.thermal_response.<group>), Graphics > Upload Budget (graphics.upload_budget_mb.<group>)
 bool deviceRowPlacement(const std::string& key, SettingRow& row) {
     auto groupLabel = [](const std::string& name) {
@@ -5170,6 +5287,14 @@ bool deviceRowPlacement(const std::string& key, SettingRow& row) {
     static const std::string tiers = "quality.device_tiers.";
     static const std::string thermal = "quality.thermal_response.";
     static const std::string upload = "graphics.upload_budget_mb.";
+    static const std::string forced = "quality.forced_tier.";
+    if (key.rfind(forced, 0) == 0) {
+        row.page = "Quality";
+        row.section = "Device Tiers";
+        row.label = "Forced Tier (" + groupLabel(key.substr(forced.size())) + ")";
+        row.keywords = "device tier force fixed override detection low medium high ultra";
+        return true;
+    }
     if (key.rfind(tiers, 0) == 0) {
         const std::string rest = key.substr(tiers.size());
         const size_t dot = rest.find('.');
@@ -5342,7 +5467,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Scripting", SettingsScope::Preference, 3, "hot reload during play external script editor"},
         {"Undo", SettingsScope::Preference, 4, "undo redo history"},
         {"Lattice", SettingsScope::Preference, 5, "lattice cage deformer"},
-        {"Scene View", SettingsScope::Preference, 6, "picking pick drop surface rulers animation preview particles"},
+        {"Scene View", SettingsScope::Preference, 6, "navigation trackpad touchpad pinch picking pick drop surface rulers animation preview particles"},
         {"External Tools", SettingsScope::Preference, 7, "cmake compiler emscripten ffmpeg"},
         {"Logging", SettingsScope::Preference, 8, "log levels"},
         {"Pixel Art", SettingsScope::Preference, 9, "sprite preview agent edits highlight"},
@@ -5465,6 +5590,26 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
             for (const PlayerInfo& info : PlayerRuntimes::list()) players.push_back(Json{{"id", info.id}, {"engine_version", info.engineVersion}});
             return players;
         }, "The installed prebuilt player runtimes: Remove, Install from file... (install_player_runtime installs one)."));
+    addOrAbort(registry, uiRow("preferences.engine_libraries", "External Tools", "Shipping", "Engine Libraries",
+        "prebuilt engine library c++ scripts download install remove",
+        [](SettingsContext&) {
+            Json libraries = Json::array();
+            for (const EngineLibraryInfo& info : EngineLibrary::list())
+                libraries.push_back(Json{{"id", EngineLibrary::qualifiedId(info.id)}, {"engine_version", info.engineVersion}});
+            return libraries;
+        }, "The installed prebuilt engine libraries: Remove, Install from file... (jasperengine-editor players download enginelib-<id>)."));
+    // S102 R11, S103 R1: the pinned toolchains and the vendor ones, each with its state and what fixes it
+    addOrAbort(registry, uiRow("preferences.toolchains", "External Tools", "Toolchains", "Toolchains",
+        "android sdk ndk jdk gradle emsdk emscripten clang linux visual studio xcode install licence",
+        [](SettingsContext&) {
+            Json tools = Json::array();
+            for (const toolchains::Probe& p : toolchains::probeAll(toolchains::toolIds())) {
+                Json item{{"tool", p.tool}, {"status", toolchains::statusCode(p.status)}, {"pinned", p.pinned}};
+                if (!p.next.empty()) item["next"] = p.next;
+                tools.push_back(item);
+            }
+            return tools;
+        }, "The toolchains native builds need, installed with Install (the CLI: jasperengine-editor toolchains install <tool>)."));
     const char* general = "General";
     addOrAbort(registry, uiRow("preferences.editor_vsync", general, "", "Editor VSync", "vertical sync refresh",
         [](SettingsContext&) { return Json(AppSettings::getEditorVSyncEnabled()); }));

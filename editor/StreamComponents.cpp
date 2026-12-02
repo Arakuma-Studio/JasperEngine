@@ -166,9 +166,17 @@ YAML::Node editor::Stream::encodeMeshComponent(const MeshComponent& mesh, bool e
     node["shadowsBillboard"] = YamlNumbers::text(mesh.shadowsBillboard);
     if (mesh.staticShadowCaster)
         node["staticShadowCaster"] = YamlNumbers::text(mesh.staticShadowCaster);
+    // S105 R14: written only away from their defaults
+    if (mesh.contributeBakedLighting)
+        node["contributeBakedLighting"] = YamlNumbers::text(mesh.contributeBakedLighting);
+    if (mesh.lightmapScale != 1.0f)
+        node["lightmapScale"] = YamlNumbers::text(mesh.lightmapScale);
     // (S55) written when off
     if (!mesh.allowGpuInstancing)
         node["allowGpuInstancing"] = YamlNumbers::text(mesh.allowGpuInstancing);
+    // (#379) written when on
+    if (mesh.renderOnTop)
+        node["renderOnTop"] = YamlNumbers::text(mesh.renderOnTop);
     node["transparent"] = YamlNumbers::text(mesh.transparent);
     node["autoTransparency"] = YamlNumbers::text(mesh.autoTransparency);
 
@@ -295,8 +303,13 @@ MeshComponent editor::Stream::decodeMeshComponent(const YAML::Node& node, const 
     if (node["shadowsBillboard"]) mesh.shadowsBillboard = YamlNumbers::as<bool>(node["shadowsBillboard"]);
     // omitted when false
     mesh.staticShadowCaster = node["staticShadowCaster"] ? YamlNumbers::as<bool>(node["staticShadowCaster"]) : false;
+    // omitted at their defaults (S105 R14); a scale out of 0.01..16 is clamped into it
+    mesh.contributeBakedLighting = node["contributeBakedLighting"] ? YamlNumbers::as<bool>(node["contributeBakedLighting"]) : false;
+    mesh.lightmapScale = std::clamp(decodeFinite(node["lightmapScale"], 1.0f), 0.01f, 16.0f);
     // omitted when true (scenes from before S55 allow it)
     mesh.allowGpuInstancing = node["allowGpuInstancing"] ? YamlNumbers::as<bool>(node["allowGpuInstancing"]) : true;
+    // omitted when false (older scenes have none)
+    mesh.renderOnTop = node["renderOnTop"] ? YamlNumbers::as<bool>(node["renderOnTop"]) : false;
     if (node["transparent"]) mesh.transparent = YamlNumbers::as<bool>(node["transparent"]);
     if (node["autoTransparency"]) mesh.autoTransparency = YamlNumbers::as<bool>(node["autoTransparency"]);
 
@@ -447,12 +460,16 @@ void editor::Stream::decodeSortingFields(const YAML::Node& node, int32_t& sortin
 YAML::Node editor::Stream::encodeSpriteComponent(const SpriteComponent& sprite) {
     YAML::Node node;
     node["enabled"] = YamlNumbers::text(sprite.enabled);
-    node["width"] = YamlNumbers::integerText(sprite.width);
-    node["height"] = YamlNumbers::integerText(sprite.height);
+    // #549: a size taken from the frame shown stays 0, so the sprite follows its frames once loaded
+    const bool sizedByFrame = sprite.isAutoSized();
+    node["width"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.width);
+    node["height"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.height);
     node["automaticFlipY"] = YamlNumbers::text(sprite.automaticFlipY);
     node["flipY"] = YamlNumbers::text(sprite.flipY);
     // S94: written only when set (a scene of before is unchanged)
     if (sprite.flipX) node["flipX"] = YamlNumbers::text(sprite.flipX);
+    // #371: Unity's Flip Y, written only when set
+    if (sprite.mirrorY) node["mirrorY"] = YamlNumbers::text(sprite.mirrorY);
     node["textureScaleFactor"] = YamlNumbers::text(sprite.textureScaleFactor);
     node["pivotPreset"] = pivotPresetToString(sprite.pivotPreset);
     if (sprite.size.x != 0.0f || sprite.size.y != 0.0f) node["size"] = encodeVector2(sprite.size);
@@ -504,6 +521,7 @@ SpriteComponent editor::Stream::decodeSpriteComponent(const YAML::Node& node, co
     if (node["automaticFlipY"]) sprite.automaticFlipY = YamlNumbers::as<bool>(node["automaticFlipY"]);
     if (node["flipY"]) sprite.flipY = YamlNumbers::as<bool>(node["flipY"]);
     sprite.flipX = node["flipX"] ? YamlNumbers::as<bool>(node["flipX"]) : false;
+    sprite.mirrorY = node["mirrorY"] ? YamlNumbers::as<bool>(node["mirrorY"]) : false;
     if (node["size"]){
         const Vector2 size = decodeVector2(node["size"]);
         sprite.size = Vector2(std::isfinite(size.x) ? std::max(0.0f, size.x) : 0.0f, std::isfinite(size.y) ? std::max(0.0f, size.y) : 0.0f);
@@ -2502,6 +2520,7 @@ YAML::Node editor::Stream::encodeCharacterControllerComponent(const CharacterCon
     node["pushBodies"] = controller.pushBodies;
     node["movingPlatforms"] = controller.movingPlatforms;
     node["inheritPlatformYaw"] = controller.inheritPlatformYaw;
+    node["pushedByKinematics"] = controller.pushedByKinematics;
     node["detectCollisions"] = controller.detectCollisions;
     node["characterCollisions"] = controller.characterCollisions;
     node["enhancedEdgeRemoval"] = controller.enhancedEdgeRemoval;
@@ -2529,6 +2548,7 @@ CharacterControllerComponent editor::Stream::decodeCharacterControllerComponent(
     if (node["pushBodies"]) controller.pushBodies = YamlNumbers::as<bool>(node["pushBodies"]);
     if (node["movingPlatforms"]) controller.movingPlatforms = YamlNumbers::as<bool>(node["movingPlatforms"]);
     if (node["inheritPlatformYaw"]) controller.inheritPlatformYaw = YamlNumbers::as<bool>(node["inheritPlatformYaw"]);
+    if (node["pushedByKinematics"]) controller.pushedByKinematics = YamlNumbers::as<bool>(node["pushedByKinematics"]);
     if (node["detectCollisions"]) controller.detectCollisions = YamlNumbers::as<bool>(node["detectCollisions"]);
     if (node["characterCollisions"]) controller.characterCollisions = YamlNumbers::as<bool>(node["characterCollisions"]);
     if (node["enhancedEdgeRemoval"]) controller.enhancedEdgeRemoval = YamlNumbers::as<bool>(node["enhancedEdgeRemoval"]);

@@ -111,6 +111,8 @@ SITES = {
     ("tilemap/TileRulesWindow.cpp", "Duplicate and Remap###TileRulesRemap"): "not driven here: the Tile Rules window's tests; edit_tile_rules remap does the same for agents",
     ("tilemap/CreateTilemap.cpp", "Choose Tileset###ChooseTileset"): "not driven: opens when Create Tilemap makes a layer and the project has several tilesets; edit_tilemap names the tileset for agents",
     ("window/dialog/PixelArtPresetDialog.cpp", "POPUP_NAME"): "not driven here: a button of Project Settings > Pixel Art opens it; test_pixel_art_check_window.py's test_preset_dialog answers it",
+    ("window/dialog/ProjectSettingsWindow.cpp", "New Plugin Folder"): "not driven: Project Settings > Native Plugins > New Plugin Folder... opens it; native_plugins creates a plugin folder for agents",
+    ("toolchains/ToolchainInstallTask.cpp", "LICENCE_TITLE"): "not driven: S103's Android SDK install shows Google's licence text it downloads, and waits for the answer; it needs the network and an install task",
     ("window/dialog/CreateTerrainDialog.cpp", "Create Terrain##CreateTerrainModal"): "not driven: from the Hierarchy's create menu and the Terrain window's empty state; create_entity type terrain, then edit_terrain create, does the same for agents (TerrainGenerateSeamTest drives its presets)",
     ("terrainworld/TerrainWorldPanel.cpp", "Create Terrain World##CreateTerrainWorldModal"): "not driven: from the Hierarchy's create menu and the Terrain World panel; edit_terrain_world create does the same for agents (test_terrain_world)",
     ("terrainworld/TerrainWorldPanel.cpp", "Convert to Terrain World##ConvertTerrainWorldModal"): "not driven: from a Terrain's Inspector; edit_terrain_world create.from_terrain does the same for agents (test_terrain_world)",
@@ -211,11 +213,12 @@ async def test_sites_table_is_complete(ed: Editor):
     # S42's Fix All and Apply Pixel Art Preset: 78; T1's Create Terrain and its three Terrain Settings
     # dialogs, T4's three Terrain World dialogs, T5's Remove Tree Prototype and Mass Place Trees, T6's
     # Create Voxel Volume: 88; S82's Expose as Parameter and Replace the whole title: 90; S50's Apply
-    # Terrain Template and the map import dialog (S104 R117: the Hierarchy's preview before): 92; S87's Edit Languages, Remove
+    # Terrain Template and the map import dialog (S106 R117: the Hierarchy's preview before): 92; S87's Edit Languages, Remove
     # Language and Import Title Art (ImGui modals before, which the lint refused): 95; V1's Export as
-    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99; S104's Create
-    # Tilemap and Choose Tileset, and the Tile Rules window's four: 105
-    ed.check_eq(sum(found.values()), 105, "the 105 sites")
+    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99;
+    # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101; S106's
+    # Create Tilemap and Choose Tileset, and the Tile Rules window's four: 107
+    ed.check_eq(sum(found.values()), 107, "the 107 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

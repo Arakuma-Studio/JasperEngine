@@ -39,6 +39,7 @@
 #include "util/Base64.h"
 #include "util/FileUtils.h"
 #include "util/Scheduler.h"
+#include "util/ScopedDefaultEntityPool.h"
 
 #include "lua.hpp"
 
@@ -103,17 +104,23 @@ struct PreviewTime {
     // a Game Time document samples the same seconds
     std::optional<double> fixedGame = HtmlUIClock::getFixedGameTime();
     double runningGame = HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME);
+    // and an Unscaled Time (Pausable) one (#254)
+    std::optional<double> fixedPausable = HtmlUIClock::getFixedPausableTime();
+    double runningPausable = HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE);
     AnimEngine::ScopedTickPause animePause;
 
     explicit PreviewTime(double seconds, std::vector<std::shared_ptr<AnimTimer>>* created = nullptr) : animePause(created) {
         HtmlUIClock::setFixedTime(seconds);
         HtmlUIClock::setFixedGameTime(seconds);
+        HtmlUIClock::setFixedPausableTime(seconds);
     }
     ~PreviewTime() {
         HtmlUIClock::setFixedTime(fixed ? fixed : std::optional<double>(running));
         if (!fixed) HtmlUIClock::setFixedTime(std::nullopt);
         HtmlUIClock::setFixedGameTime(fixedGame ? fixedGame : std::optional<double>(runningGame));
         if (!fixedGame) HtmlUIClock::setFixedGameTime(std::nullopt);
+        HtmlUIClock::setFixedPausableTime(fixedPausable ? fixedPausable : std::optional<double>(runningPausable));
+        if (!fixedPausable) HtmlUIClock::setFixedPausableTime(std::nullopt);
     }
 };
 
@@ -385,7 +392,12 @@ private:
             SceneProject* source = project->getScene(args.scene);
             if (!source || !source->scene) { error = "The source scene was closed: reopen it and retry."; return false; }
             std::unordered_map<Entity, Entity> remap;
-            const auto copies = EntityCloner::clone(source->scene, sourceEntities, scratch.get(), NULL_ENTITY, &remap);
+            // the scene's documents are content: user ids in the scratch, as in their scene (S98 D9)
+            std::vector<Entity> copies;
+            {
+                ScopedDefaultEntityPool contentPool(*scratch, EntityPool::User);
+                copies = EntityCloner::clone(source->scene, sourceEntities, scratch.get(), NULL_ENTITY, &remap);
+            }
             for (Entity entity : copies) {
                 ScriptComponent* scripts = scratch->findComponent<ScriptComponent>(entity);
                 if (!scripts) continue;
@@ -519,6 +531,7 @@ private:
             auto advanceAnimations = [&](double seconds) {
                 HtmlUIClock::setFixedTime(seconds);
                 HtmlUIClock::setFixedGameTime(seconds);
+                HtmlUIClock::setFixedPausableTime(seconds);
                 collectRoots(sampledTime);
                 for (size_t i = 0; i < roots.size(); i++) {
                     const PreviewRoot root = roots[i];

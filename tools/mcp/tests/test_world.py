@@ -207,3 +207,65 @@ async def test_sprite_frames_past_old_capacity(ed: Editor):
     frames = [{"name": f"f{i}", "rect": [i % 8, 0, 1, 1]} for i in range(200)]
     sprite = await ed.call("set_sprite_frames", scene=sid, create={"name": "Many"}, texture=texture, frames=frames, inline=True)
     ed.check_eq(len(sprite["frames"]), 200, "every frame is kept")
+
+
+async def test_collider_fields_are_checked(ed: Editor):
+    """edit_colliders refuses a field its shapes do not take, naming the one they do, instead of
+    fitting the box and dropping it (#577: get_entity's width/height/depth/position set nothing)"""
+    sid = await scene(ed, "3d", "ColliderFields")
+    entity = (await ed.call("create_entity", scene=sid, name="Door", type="box"))["entity_id"]
+    msg = await ed.call("edit_colliders", scene=sid, entity=entity, body_type="static",
+                        add=[{"shape": "box", "width": 1.6, "height": 2, "depth": 0.2}], expect_error=True)
+    # (the first of width/height/depth in the arguments' key order)
+    ed.check("unknown field" in msg and "size: [width, height, depth]" in msg, f"width/height/depth name size: {msg}")
+    ed.check("rigidbody" not in await components(ed, sid, entity), "nothing was made")
+    await ed.call("edit_colliders", scene=sid, entity=entity, body_type="static", add=[{"shape": "box", "size": [1.6, 2, 0.2]}])
+    msg = await ed.call("edit_colliders", scene=sid, entity=entity, update=[{"index": 0, "position": [0, 1, 0]}], expect_error=True)
+    ed.check("unknown field \"position\"" in msg and "center" in msg, f"position names center: {msg}")
+    listed = await ed.call("edit_colliders", scene=sid, entity=entity)
+    size = listed["colliders"][0]["size"]
+    ed.check(all(abs(a - b) < 1e-4 for a, b in zip(size, [1.6, 2, 0.2])), f"the refused update changed nothing: {size}")
+    sid2 = await scene(ed, "2d", "ColliderFields2D")
+    sprite = (await ed.call("create_entity", scene=sid2, name="Floor", type="empty"))["entity_id"]
+    msg = await ed.call("edit_colliders", scene=sid2, entity=sprite, add=[{"shape": "box", "size": [10, 2], "depth": 1}],
+                        expect_error=True)
+    ed.check("unknown field \"depth\"" in msg and "size: [width, height]" in msg, f"2D: {msg}")
+
+
+async def test_tilemap_create_takes_only_its_keys(ed: Editor):
+    """A Grid setting given inside create is refused, pointing at the argument (#545: create.cell_size
+    was dropped and the Grid kept the tile size)"""
+    sid = await scene(ed, "2d", "CreateKeys")
+    texture = "assets/create-keys.png"
+    image_file(ed, texture)
+    msg = await ed.call("edit_tilemap", scene=sid, create={"name": "Level", "cell_size": [64, 64]}, texture=texture,
+                        tileset={"columns": 2, "rows": 1}, expect_error=True)
+    ed.check("cell_size beside create" in msg, f"cell_size is an argument: {msg}")
+    ed.check(not await exists(ed, sid, "Level"), "no Grid was made")
+
+
+async def test_material_takes_its_file_texture_node(ed: Editor):
+    """create_material takes a texture node as the .material file writes it (#509: minFilter and the
+    other camelCase keys were refused)"""
+    image_file(ed, "assets/brick.png")
+    node = {"textureType": "2D", "source": "path", "path": "assets/brick.png", "guid": "0" * 32, "minFilter": "nearest",
+            "magFilter": "nearest", "wrapU": "clamp_to_edge", "wrapV": "repeat", "releaseDataAfterLoad": True}
+    await ed.call("create_material", path="materials/brick.material", values={"baseColorTexture": node})
+    text = (ed.project / "materials" / "brick.material").read_text()
+    for line in ("minFilter: nearest", "magFilter: nearest", "wrapU: clamp_to_edge", "brick.png"):
+        ed.check(line in text, f"{line!r} in the file:\n{text}")
+    msg = await ed.call("create_material", path="materials/twice.material",
+                        values={"baseColorTexture": {"path": "assets/brick.png", "minFilter": "nearest", "min_filter": "linear"}},
+                        expect_error=True)
+    ed.check("min_filter twice" in msg, f"both names: {msg}")
+
+
+async def test_unknown_property_names_the_nested_one(ed: Editor):
+    """A mesh property given by its last part names the paths it belongs to (#499: a bare
+    "Unknown property" for mesh.sortPriority)"""
+    sid = await scene(ed, "3d", "SortKeys")
+    entity = (await ed.call("create_entity", scene=sid, name="Outline", type="box"))["entity_id"]
+    msg = await ed.call("set_properties", scene=sid, entity=entity, values={"mesh": {"sortPriority": 2}}, expect_error=True)
+    ed.check("submeshes[i].material.sortPriority" in msg and "sortingOrder" in msg, f"the keys it meant: {msg}")
+    await ed.call("set_properties", scene=sid, entity=entity, values={"mesh": {"submeshes[0].material.sortPriority": 2,
+                                                                                "sortingOrder": 3}})

@@ -18,7 +18,8 @@ clamps, echoes what it clamped and keeps the undo history.
    their angles, `poses` picks some by index). With a rig (the file's `preview_model`, or `model`: a model GameObject of the scene) every pose has
    `metrics`: foot heights and contacts, `balanced` / `balance_margin`, `limit_hits`; `rig` says which
    model it is, how many slots are `mapped` (`bones`: slot -> bone), the `missing` required slots and
-   `human_scale` (or the `error` that kept the model from being a usable humanoid).
+   `human_scale` (or the `error` that kept the model from being a usable humanoid); `palms` when the
+   rig's neutral palms do not face the body, with the `set_humanoid` twist that turns them.
 2. `edit_pose_animation {path, ops: [...]}`: change several poses and settings in one call (not one
    call per pose).
 3. Check the metrics of the touched poses the result returns: standing poses balanced with a foot in
@@ -57,10 +58,10 @@ in `limit_hits`) unless `humanize.joint_limits` is on (the default, independent 
 | `hips` | `lean` + forward (-180..180) | `side` + toward the left (-180..180) | `turn` + turn left (-180..180) |
 | `spine`, `chest`, `upper_chest` | `bend` + forward (-25..35) | `side` + toward the left (-25..25) | `twist` + turn left (-25..25) |
 | `neck`, `head` | `bend` + forward / chin down (-40..45) | `side` + toward the left (-35..35) | `twist` + turn left (-55..55) |
-| `left_shoulder` | `raise` + shrug up (-15..35) | `forward` + forward (-20..25) | `twist` (-10..10) |
+| `left_shoulder` | `raise` + shrug up (-40..35) | `forward` + forward (-20..25) | `twist` (-10..10) |
 | `left_upper_arm` | `raise` + out to the side, 90 = horizontal (-40..175) | `forward` + swing forward (-70..175) | `twist` + outward (-95..95) |
-| `left_lower_arm` | `bend` + elbow flex (0..155) | `side` (-12..12) | `twist` (-90..90) |
-| `left_hand` | `bend` + toward the palm (-75..80) | `side` + toward the thumb (-25..35) | `twist` (-15..15) |
+| `left_lower_arm` | `bend` + elbow flex (0..155) | `side` (-12..12) | `twist` + palm turns forward / up with the elbow bent (supination), - backward / down (-90..90) |
+| `left_hand` | `bend` + toward the palm (-75..80) | `side` + toward the thumb (-25..35) | `twist` same sign as the lower arm's (-15..15) |
 | `left_upper_leg` | `forward` + hip flex, leg forward (-35..125) | `out` + out to the side (-35..70) | `twist` + toes out (-45..50) |
 | `left_lower_leg` | `bend` + knee flex, foot back (0..155) | `side` (-8..8) | `twist` (-12..12) |
 | `left_foot` | `point` + toes down (-35..55) | `side` + toes out (-25..35) | `roll` + sole inward (-25..30) |
@@ -69,7 +70,7 @@ in `limit_hits`) unless `humanize.joint_limits` is on (the default, independent 
 The 22 slots: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_/right_` +
 `shoulder`, `upper_arm`, `lower_arm`, `hand`, `upper_leg`, `lower_leg`, `foot`, `toes`. A rig may
 lack the optional ones (`chest`, `upper_chest`, `neck`, shoulders, toes): their angles are ignored.
-Fingers, eyes and jaw keep their rest pose.
+Eyes and jaw keep their rest pose; the fingers too unless the pose has `hands` (Poses).
 
 Useful numbers: a relaxed arm is `upper_arm.raise` 8..15 and `lower_arm.bend` 10..20; a walk
 contact has the front `upper_leg.forward` about 25 and the back one about -15; a crouch is
@@ -91,6 +92,7 @@ standing knees at 2 or more (soft knees) so the frames stay off the 0 limit.
 | `lift` | when `grounded` is false: height above the floor in body units (about metres for a human; 0..3) |
 | `offset` | `{left, forward}`: hips horizontal offset in body units (-5..5), the character's own axes |
 | `angles` | `{dof: degrees}`; only DOFs at least 0.05 degrees away from 0 are listed |
+| `hands` | hand shapes, only for a hand that has one: `{left, right}`, each `{thumb, index, middle, ring, little}` (curl, 0 = the model's rest fingers, 1 = curled into the palm) and `spread` (0..1, fingers fanned). Edit with a preset name (`rest`, `relaxed`, `open`, `fist`, `point`) or a partial object: `hands: {right: "fist", left: {index: 0}}`. They move with the hand's timing; an animation without any leaves the fingers to clips |
 
 `start_time` (read only) is when the pose is reached. Timing: pose 0 at 0; each pose holds `hold`,
 then moves to the next one in its transition's `duration`; a looping animation also moves from the
@@ -104,11 +106,12 @@ last pose back to the first. `length` = all holds + all transitions; a one-pose 
 
 | op | arguments |
 |---|---|
-| `add_pose` | `after` (-1 = first; default last), `name`, `from` (pose to copy; default `after`, neutral when empty), `blend_to` + `blend` (0..1: angles, offset and lift lerped toward that pose: in-betweens), `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` |
-| `update_pose` | `index` + any of `name`, `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` (`null` clears the custom one). Metadata never changes angles or offset |
+| `add_pose` | `after` (-1 = first; default last), `name`, `from` (pose to copy; default `after`, neutral when empty), `blend_to` + `blend` (0..1: angles, offset and lift lerped toward that pose: in-betweens), `from_clip` + `time` (instead of `from`: the pose of a clip at that second, see Poses from a clip), `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `hands`, `transition` |
+| `import_clip` | `clip`, `poses` (how many, evenly spaced) or `step` (seconds apart; default 8 poses), `extremes` (true: at the moments the motion turns or pauses, at least `step` (0.1 s) apart, up to `poses`), `start`, `end` (seconds), `mode` (`replace`, the default, or `append`): see Poses from a clip |
+| `update_pose` | `index` + any of `name`, `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `hands`, `transition` (`null` clears the custom one). Metadata never changes angles or offset |
 | `delete_pose` | `index` (the last pose cannot be deleted) |
 | `move_pose` | `index`, `to` |
-| `mirror_pose` | `index`, `as_new` (true: a mirrored copy inserted after it), `name`. Exact: mirroring twice gives the pose back |
+| `mirror_pose` | `index`, `as_new` (true: a mirrored copy inserted after it), `name` (default: L and R swapped, `Contact R` -> `Contact L`). Exact: mirroring twice gives the pose back |
 | `set_settings` | any of `loop`, `frame_rate` (12..120), `transition`, `step_rate`, `overlap`, `looseness`, `weights {spine, head, arms, legs}`, `humanize {...}` (partial objects), `clear_custom` (true: every pose uses the animation's transition again) |
 | `apply_preset` | `name`: one of the feel presets below; `clear_custom` as in `set_settings` |
 | `auto_timing` | holds and transition durations from how far each pose moves (bigger moves get longer snaps); the total length stays |
@@ -138,9 +141,26 @@ Pose Animator:
 `model` is a model file (project-relative path) inside ops (`set_preview_model`, `set_humanoid`) and
 a model GameObject of the scene in `get` / `render` / `bake`; `rig.model` is that file or `{id, name, path}`.
 
+## Poses from a clip
+
+Start from motion capture, then tweak: `add_pose {from_clip, time}` takes one pose, `import_clip` many.
+The clip is a project-relative `.anim` or a model's clip (`"assets/models/hero.fbx#Walk"`); a generic
+clip reads through its model's humanoid mapping. The angles are the clip's joint rotations exactly;
+each hand's twist moves into its lower arm (rigs like Mixamo's keep the forearm roll in the hand, beyond
+`hand.twist`'s limit: joint limits would break the wrist), the pose looks the same. Frames whose hips
+are above where grounding puts them (on the preview model) become airborne poses with their `lift`.
+`import_clip` takes the clip's horizontal travel out (pose animations play in place) and times every
+pose to reach the next at its clip time with the `auto` curve (even spacing: the animation's transition;
+`extremes` or `append`: each pose's own); a looping clip imported whole loops. Fewer poses
+(`extremes: true`, 6-8 `poses`) keep it easy to edit; check the result with `render_pose_animation
+{mode: "motion"}`.
+
 ## Feel (`feel`) and humanize (`humanize`)
 
-- `transition.curve`: `spring` (overshoot and wind-up), `linear`, `smooth` (no overshoot).
+- `transition.curve`: `spring` (overshoot and wind-up), `linear`, `smooth` (no overshoot, stops at every
+  pose), `auto` (one smooth curve through the poses: no stop and no speed jump at a pose without a hold, so
+  6-8 extremes or poses sampled from a clip play fluidly; a pose with a hold still rests; looseness does
+  not stretch it).
   `duration` (0.02..1 s): the snap time, the target is first reached then; `overshoot` (0..0.9): how
   far past the target the spring swings; `anticipation` (0..0.5): wind-up before the move.
 - `step_rate` (0..30): choppiness, poses per second like stop motion (0 = off). `overlap` (0..0.3 s):
@@ -186,7 +206,8 @@ foot under the body or lean the torso over it; `offset` moves the feet too), not
 
 People pose in the Scene view while the Pose Animation window poses a character: hand and foot
 spheres drag the limb (IK, feet snap to the floor), the hips cube moves the body with the feet
-planted, joint dots show rotation rings that stop at the joint limits (Shift: horizontal drag,
+planted, joint dots show rotation rings that stop at the joint limits (feet slide on the floor's plane,
+Shift lifts them; Shift keeps a hand horizontal,
 Ctrl/Cmd: 5 degree ring steps, E: Global Edit). The floor disc shows contact rings and the centre
 of mass; ghosts show the previous/next pose. Each drag is one project undo step, like your edits.
 

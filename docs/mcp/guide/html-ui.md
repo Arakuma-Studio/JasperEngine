@@ -33,6 +33,10 @@ lists, forms or animation. Edit mode runs no Lua: a document's script logic runs
   VHS, pixelate and the other post effects leave them sharp; `camera` (Screen Space - Camera)
   composites them in the camera's pass, so render scale and post-processing apply to them, as
   to the component UI. Set `camera` for a HUD that should go through a CRT or VHS look.
+  `overlay_above_layers` (Screen Space - Overlay (Above Layers)) composites them as `overlay`
+  once every scene has drawn: over the scenes stacked as layers after it, their component UI
+  (on-screen buttons and sticks of a `ui` scene) and documents, which it also takes input
+  before. Set it on the scene of a pause, shop or results screen that must cover touch controls.
 - In game views (the Game view, Play, exported games) Overlay documents fill the viewport
   under every camera: perspective, orthographic of any size, UI. Under `camera`, UI and
   orthographic cameras show the canvas in world space, moving with the camera.
@@ -57,7 +61,7 @@ lists, forms or animation. Edit mode runs no Lua: a document's script logic runs
 | `enabled` | bool | Shown and receiving input (the Inspector's checkbox; Lua `doc.visible`, `show()`, `hide()`). |
 | `interactive` | bool | Receives pointer, keyboard and text input (default true). Off: every event goes to the game. |
 | `renderMode` | enum | `screen` (default), `texture` or `world` (Inspector "World Space"). |
-| `updateMode` | enum | `unscaled` (default, "Unscaled Time") or `game` ("Game Time"): the clock of its animations (Animation, below). |
+| `updateMode` | enum | `unscaled` (default, "Unscaled Time"), `game` ("Game Time") or `pausable` ("Unscaled Time (Pausable)"): the clock of its animations (Animation, below). |
 | `textureWidth`, `textureHeight` | int | `texture` and `world` modes: texture size, 1..8192 (default 1024 x 1024). |
 | `pixelsPerUnit` | float | `world` mode: texture pixels per world unit (default 100). |
 | `billboard` | bool | `world` mode: the quad turns to the camera (default false). |
@@ -139,7 +143,8 @@ return Terminal
 - `getTargetTexture()` returns a `Framebuffer` (RGBA8, **straight alpha**, top-left origin,
   linear filtering), `nil` for a screen document. It is the same object while the component
   exists: give it to the mesh once. Size and ratio changes apply at once; a `renderMode`
-  change at the next load.
+  change at the next load. `setTexture` fills the mesh shader's main texture (an unlit screen:
+  `library:unlit`'s `u_baseTexture`); `setShaderTexture(uniform, texture)` fills another slot.
 - The texture is redrawn only when the document changed. A hidden document leaves a
   transparent texture; a texture document is not drawn over the screen.
 - Pointer input: a press that no screen document and no component UI took is cast as a ray
@@ -635,7 +640,7 @@ The index runs on across elements (`Hello <b>World</b>` waves as one text) and l
 shadows (`font-effect`, `text-shadow`) follow each glyph. `text-effect-iteration: infinite |
 <integer>` repeats the one-shot functions (typewriter, fade-in, grow, unfold), then `texteffectend`
 (bubbles) fires at the element that declares the effect; `text-effect-time: auto` (default: the
-document's Update Mode), `ui` (unscaled: runs at `Engine.timeScale = 0`) or `game`. `doc:setReducedMotion(true)` holds the motion functions
+document's Update Mode), `ui` (unscaled: runs at `Engine.timeScale = 0`), `game` or `pausable`. `doc:setReducedMotion(true)` holds the motion functions
 still (wave, bounce, shake, pulse, grow, unfold; an effect of only those still ends). Lua:
 `el.style.textEffect = "bounce()"` (set, changed or `none` at runtime; new content types again, a
 new line wrap does not), `el:restartTextEffect()` (on any element of the effect: all of it). An animating text regenerates its glyphs each frame (never its layout):
@@ -697,7 +702,7 @@ is the global `document`.
 | Forms | `value`, `checked`, `disabled` (read the new value in `input`/`change` listeners from `event.target.value`) |
 | Focus and actions | `focus()`, `blur()`, `click()`; `<dialog>`: `show()`, `showModal()`, `close([value])`; `<lottie>`: `play()`, `pause()`, `stop()`, `seek(s)`, ... |
 | Geometry and scroll | `getBoundingClientRect()` (`x y width height top left right bottom`, document px = canvas px for screen documents, through transforms), `offsetLeft/Top/Width/Height`, `clientWidth/Height`, `scrollTop`, `scrollLeft`, `scrollWidth`, `scrollHeight` (all 0 for an element with `display: none` on it or an ancestor, a `data-if` that is false, or one not in the document, as in a browser), `scrollIntoView([alignToTop])`, `scrollTo(x, y[, smooth])`, `scrollBy(dx, dy[, smooth])`, `scrollVelocity` (Vector2 px/s, settable), `stopScrolling()` (drag scrolling, Input and focus) |
-| Events | `addEventListener(type, fn[, capture or {capture=, once=}])`, `removeEventListener(type, fn[, capture])`, `dispatchEvent(type[, detail[, bubbles]])` (false when a listener prevented it) |
+| Events | `addEventListener(type, fn[, capture or {capture=, once=, passive=}])`, `removeEventListener(type, fn[, capture])`, `dispatchEvent(type[, detail[, bubbles]])` (false when a listener prevented it) |
 
 Queries that find nothing return `nil`. The engine's own attributes (`data-htmlui-*`) and
 classes (`htmlui-*`) are invisible to scripts. Show and hide parts of a page with a class or
@@ -812,6 +817,25 @@ by its path.
 ```lua
 local pressed = doc:addStyleSheet(".btn::before { content: '>'; } .btn { color: #ffd040; }", "press-tint")
 pressed.enabled = false
+```
+
+### Elements over GameObjects (world anchors)
+
+A name tag over an enemy, a marker over a pickup: `doc:setWorldAnchor(element, gameObject[, offset[,
+camera]])` pins an element of a screen document over a GameObject. Each frame, after everything moved
+(the late transform pass included), the engine writes the element's `left` and `top` (document px) as
+the point `gameObject`'s world position + `offset` (a Vector3, world units) has through `camera` (the
+GameObject's scene's camera when left out), and hides it (`visibility`) while that point is behind the
+camera or the GameObject is inactive. Give the element `position: absolute` and centre it on the point
+with `transform: translate(-50%, -100%)`; the anchor owns its `left`, `top` and `visibility`. A Vector3
+in place of the GameObject pins a fixed world point (of the camera's scene, else the main scene).
+`doc:clearWorldAnchor(element)` lets go (the element stays where it was), `doc.worldAnchorCount` counts
+them; an anchor ends with its element. Documents drawn into a texture or the world are refused.
+`inspect_ui` shows the element's `left`, `top` and `visibility`. Without anchors this costs nothing.
+
+```lua
+local tag = doc:getElementById("enemy-tag")
+doc:setWorldAnchor(tag, enemy, Vector3(0, 2, 0))
 ```
 
 ### Scripts inside a document: `<script type="text/lua">`
@@ -1181,6 +1205,11 @@ menu animates while the game is frozen; deterministic with `play {fixed_fps}`; s
   text effects follow `Engine.timeScale`, and stop while the game is paused and in the editor
   outside Play. Input timing (double click, long press, scroll inertia) stays unscaled. A change
   keeps running animations where they are.
+- A countdown that must last its real seconds but hold in a pause (a power-up timer) takes
+  **Update Mode Unscaled Time (Pausable)** (`updateMode: pausable`;
+  `UIDocumentUpdateMode.UNSCALED_PAUSABLE`): real time that `Engine.timeScale` does not speed up,
+  held at `Engine.timeScale = 0`, in the editor's Pause and outside Play. One animation:
+  `clock = "pausable"` (anime), `text-effect-time: pausable`.
 
 - **CSS** transitions and `@keyframes` for state changes and loops declared in the stylesheet
   (hover, `.open`, a pulsing badge). They start on any change, including a class set from Lua.
@@ -1217,7 +1246,8 @@ anime.animate(stats, { hp = 0, duration = 2000, modifier = anime.utils.round(0),
 - **Parameters**: `duration` (ms, default 1000), `delay`, `loop` (count or `true`), `loopDelay`,
   `alternate`, `reversed`, `autoplay` (default true), `playbackRate`, `frameRate`, `ease`
   (default `"out(2)"`), `composition` (`"replace"`, `"none"`, `"blend"`), `modifier`, `id`,
-  `root`, `clock = "game"` (scaled game time: freezes with the game) or `"ui"`; without it, the
+  `root`, `clock = "game"` (scaled game time: freezes with the game), `"pausable"` (real time,
+  held while the game is paused) or `"ui"`; without it, the
   clock of the targets' document (a timeline: of its first animated targets).
 - **Callbacks** (they get the animation): `onBegin`, `onBeforeUpdate`, `onUpdate`, `onRender`,
   `onLoop`, `onPause`, `onComplete`; `anim:andThen(fn)` is Anime's `then()`.
@@ -1682,8 +1712,9 @@ prefers a TTF/OTF source when one is supplied and imports WOFF/WOFF2 sources oth
   `doc:getDiagnostics()` once the text is drawn, a warning from `check --ui` for the static text of
   the document's own fonts.
   Fix it with a font that has them, or name one after the first in `font-family`.
-- A character no loaded font covers draws a missing-glyph box; control characters draw
-  nothing. Text is rasterized at each context's pixel ratio (the screen's, or `pixelRatio` for
+- A character no loaded font covers draws a missing-glyph box, and `HTMLUI-FONT-0002` (a
+  warning in `doc:getDiagnostics()` and the Console once the text is drawn) names it: no emoji
+  or symbol font is built in, so add a font that has it. Control characters draw nothing. Text is rasterized at each context's pixel ratio (the screen's, or `pixelRatio` for
   documents on meshes), so it stays sharp.
 
 ### Prewarming text and images
@@ -1706,6 +1737,10 @@ HtmlUI.prewarmImage({ "ui/power-ups.png", "ui/atlas.png#sprite=star" })
 - The glyphs are made on background jobs and put in the atlas within `HtmlUI.prewarmBudgetMs` a
   frame (default 2); images decode in the background and upload a few a frame. With a fixed clock
   (play's `fixed_fps`, a fixed UI time) a prewarm is done at the next update.
+- A scene's documents keep the texture of every image they drew until the scene ends. A sequence
+  of large pictures (a cutscene's paintings) frees each one it is done with:
+  `HtmlUI.releaseImage("ui/paintings/intro1.png")` (C++ `HtmlUI::releaseImage`). An element still
+  showing it decodes it again.
 
 ### Icons
 
@@ -1780,7 +1815,8 @@ page or the document.**
   `data-event-*`) on the document or `doc.body`. The Console and `doc:getDiagnostics()` then
   note `HTMLUI-INPUT-0001` once. It is decided per document and follows the listeners:
   removing the last one gives the empty parts back. `body` is only as tall as its content, so
-  listen on the document to catch every empty part.
+  listen on the document to catch every empty part. A listener added with `{passive = true}`
+  only observes: it hears every press on the document's elements and takes nothing.
 - Move, up, over, out, enter and leave listeners on the page take nothing (a drag tracker on
   `body` does not block the game's joystick); a `wheel` listener takes only the wheel.
 

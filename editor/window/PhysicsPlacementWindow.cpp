@@ -13,6 +13,7 @@
 #include "physics/PlacementWorld.h"
 #include "external/IconsFontAwesome6.h"
 #include "util/Angle.h"
+#include "util/TextFit.h"
 #include "util/UIUtils.h"
 #include "window/MainToolbar.h"
 #include "window/TerrainEditWindow.h"
@@ -20,6 +21,7 @@
 #include "imgui_internal.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -107,11 +109,13 @@ namespace {
     bool segmentedButtons(const char* id, int& value, const char* const* labels, const char* const* tooltips, int count){
         bool changed = false;
         const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-        const float width = std::max(1.0f, (ImGui::GetContentRegionAvail().x - spacing * (float)(count - 1)) / (float)count);
         ImGui::PushID(id);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, ImGui::GetStyle().ItemSpacing.y));
+        // a column too narrow for every label on one line: one button a line, as wide as the column
+        const float equal = editor::textfit::equalButtonWidth(labels, count);
+        const float width = equal > 0.0f ? equal : -FLT_MIN;
         for (int i = 0; i < count; i++){
-            if (i > 0) ImGui::SameLine();
+            if (i > 0 && equal > 0.0f) ImGui::SameLine();
             const bool selected = value == i;
             if (selected){
                 ImGui::PushStyleColor(ImGuiCol_Button, editor::Theme::Colors::ButtonActivated);
@@ -943,15 +947,17 @@ void editor::PhysicsPlacementWindow::drawPanel(){
         {
             ConvexDecompositionCache* cache = placementDecompositionCache(project);
             const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-            const float width = std::max(1.0f, (ImGui::GetContentRegionAvail().x - spacing) * 0.5f);
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, ImGui::GetStyle().ItemSpacing.y));
+            const char* bakeLabels[] = {"Bake selection##bake_selection", "Bake scene##bake_scene"};
+            const float equal = editor::textfit::equalButtonWidth(bakeLabels, 2);
+            const float width = equal > 0.0f ? equal : -FLT_MIN;
             ImGui::BeginDisabled(!cache || !sceneProject || selection.empty());
             if (ImGui::Button("Bake selection##bake_selection", ImVec2(width, 0.0f))){
                 bake(sceneProject, placementRoots(project, sceneId, selection));
             }
             ImGui::EndDisabled();
             ImGui::SetItemTooltip(cache ? "The meshes of the selected objects, as they would move" : "Needs an open project");
-            ImGui::SameLine();
+            if (equal > 0.0f) ImGui::SameLine();
             ImGui::BeginDisabled(!cache || !sceneProject);
             if (ImGui::Button("Bake scene##bake_scene", ImVec2(width, 0.0f))){
                 // every mesh, each as its own object: a group too large to move still has
@@ -1002,8 +1008,12 @@ void editor::PhysicsPlacementWindow::drawPanel(){
             PlacementSession* session = shown ? sessionFor(sceneId) : nullptr;
             const bool canRun = session && !session->isBusy() && selection.size() >= 2;
             const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-            const float width = std::max(1.0f, (ImGui::GetContentRegionAvail().x - spacing * 3.0f) / 4.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, ImGui::GetStyle().ItemSpacing.y));
+            // Gather and the three axes on one line where they fit, else Gather on a line of its own
+            const char* gatherLabels[] = {"Gather##gather", "X", "Y", "Z"};
+            const float equal = editor::textfit::equalButtonWidth(gatherLabels, 4);
+            const float width = equal > 0.0f ? equal : -FLT_MIN;
+            const float axisWidth = equal > 0.0f ? equal : std::max(1.0f, (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f);
             const char* disabledTip = !shown ? "Turn Physics (G) on in a 3D scene" : "Select two or more objects";
             ImGui::BeginDisabled(!canRun);
             if (ImGui::Button("Gather##gather", ImVec2(width, 0.0f))){
@@ -1014,8 +1024,8 @@ void editor::PhysicsPlacementWindow::drawPanel(){
             ImGui::SetItemTooltip("%s", canRun ? "Toward the selection's centre; they stop where they touch" : disabledTip);
             const char* axes[] = {"X##distribute_x", "Y##distribute_y", "Z##distribute_z"};
             for (int axis = 0; axis < 3; axis++){
-                ImGui::SameLine();
-                if (ImGui::Button(axes[axis], ImVec2(width, 0.0f))){
+                if (axis > 0 || equal > 0.0f) ImGui::SameLine();
+                if (ImGui::Button(axes[axis], ImVec2(axisWidth, 0.0f))){
                     const SessionCall call(sessionCalls);
                     session->distribute(selection, axis);
                     findSession(sceneId)->input = GestureInput::None;

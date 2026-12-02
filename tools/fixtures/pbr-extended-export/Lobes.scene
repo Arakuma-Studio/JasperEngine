@@ -1879,8 +1879,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image1.png
                     guid: 5cbf7e7adb35c88cf1e9513d6dc6a7bb
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2122,8 +2122,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image2.png
                     guid: 456056e35a3edcf08af7f3998646788a
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2208,8 +2208,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image3.png
                     guid: 7ac721600f5bc20b2a103399aaf07d0b
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2294,8 +2294,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image3.png
                     guid: 7ac721600f5bc20b2a103399aaf07d0b
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2548,8 +2548,8 @@ entities:
                         source: path
                         path: assets/models/ClearCoatTest/ClearCoatTest_image4.jpg
                         guid: 1ae42dfb1ece1d7c4b7fb2ffdfd6318c
-                        minFilter: nearest
-                        magFilter: nearest
+                        minFilter: linear
+                        magFilter: linear
                         wrapU: repeat
                         wrapV: repeat
                         releaseDataAfterLoad: true
@@ -2628,8 +2628,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image4.jpg
                     guid: 1ae42dfb1ece1d7c4b7fb2ffdfd6318c
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2714,8 +2714,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image3.png
                     guid: 7ac721600f5bc20b2a103399aaf07d0b
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2800,8 +2800,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image3.png
                     guid: 7ac721600f5bc20b2a103399aaf07d0b
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2821,8 +2821,8 @@ entities:
                         source: path
                         path: assets/models/ClearCoatTest/ClearCoatTest_image3.png
                         guid: 7ac721600f5bc20b2a103399aaf07d0b
-                        minFilter: nearest
-                        magFilter: nearest
+                        minFilter: linear
+                        magFilter: linear
                         wrapU: repeat
                         wrapV: repeat
                         releaseDataAfterLoad: true
@@ -2901,8 +2901,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image3.png
                     guid: 7ac721600f5bc20b2a103399aaf07d0b
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -2987,8 +2987,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3073,8 +3073,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3159,8 +3159,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3245,8 +3245,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3331,8 +3331,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3417,8 +3417,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3503,8 +3503,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3589,8 +3589,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true
@@ -3675,8 +3675,8 @@ entities:
                     source: path
                     path: assets/models/ClearCoatTest/ClearCoatTest_image5.png
                     guid: ea8479dbf18f1212e50374f4a79e2d75
-                    minFilter: nearest
-                    magFilter: nearest
+                    minFilter: linear
+                    magFilter: linear
                     wrapU: repeat
                     wrapV: repeat
                     releaseDataAfterLoad: true

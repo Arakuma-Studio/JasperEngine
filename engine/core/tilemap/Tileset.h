@@ -194,7 +194,7 @@ namespace jasperengine{
         std::vector<TileDef> tiles;      // sorted by id
         std::vector<TileStamp> stamps;
         int32_t nextId = 0;
-        // R140 (S104): the ids of the tiles that are opaque (every pixel at full alpha) and fill
+        // R140 (S106): the ids of the tiles that are opaque (every pixel at full alpha) and fill
         // their cell exactly, sorted. Written ("opaque") only into exported .tileset files, where
         // a game cannot read pixels; the editor computes the bits from the page pixels when it
         // resolves a tileset (TilesetPool::setOpacityProvider) and ignores this list then.
@@ -245,7 +245,7 @@ namespace jasperengine{
         // parses a document: false on a fatal problem (kind "parse", with its JSON path or line);
         // non-fatal problems (an unknown key, a dangling animation frame) are added and skipped
         JASPERENGINE_API bool parse(std::string_view text, TilesetData& out, std::vector<TilesetProblem>& problems);
-        // the document: keys in §6.2's order (then "opaque" when the list is not empty, S104
+        // the document: keys in §6.2's order (then "opaque" when the list is not empty, S106
         // R140), tiles by id, unset per-tile fields left out (R14), two-space indent, one tile
         // per line; parse(write(d)) == d and write(parse(t)) == t for
         // what write produced

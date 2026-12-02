@@ -111,7 +111,7 @@ namespace jasperengine{
         void push_value(lua_State *vm, const GameObject& o);
         // the Video Player of an event (onPrepareCompleted, ...)
         void push_value(lua_State *vm, const VideoPlayer &o);
-        // a Level World's events (S104 R61): the Level, nil for an empty handle (no previous Level)
+        // a Level World's events (S106 R61): the Level, nil for an empty handle (no previous Level)
         void push_value(lua_State *vm, const WorldLevel &o);
         // a Dialogue Runner's events (DialogueClassesLua.cpp, with the dialogue module): the runner,
         // a line as a plain table, a variable's value

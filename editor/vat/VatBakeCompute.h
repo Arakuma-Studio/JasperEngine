@@ -12,8 +12,13 @@
 //     renderer's mesh deformed at rest with identity skin matrices (bind pose plus its rest morph
 //     weights and lattices), `vatIndex` = the vertex's row;
 //   * Bones: one candidate bone per (skinned renderer, joint used) with matrix
-//     restToRoot^-1-relative skin A_f * S_j * A_0^-1, and one per renderer for its unskinned
-//     vertices (A_f * A_0^-1: rigid hierarchies, weight 1); candidates equal at every frame merge.
+//     A_f * S_j * C^-1 * A_0^-1 against the rest A_0 * C * bind, and one per renderer for its
+//     unskinned vertices (A_f * A_0^-1: rigid hierarchies, weight 1); candidates equal at every
+//     frame merge. C, the renderer's bind space, is the skin matrix at rest of its most weighted
+//     joint when its joints' rest skins agree (the rest is the bind pose) or that one is scaled
+//     (a centimetre mesh under a 0.01 armature), else identity: the rest is then the mesh as it
+//     stands, and each bone its motion from there (small, unscaled), which the shader's separate
+//     T/R/S interpolation follows. C cancels at the frames: any choice reproduces them exactly.
 //     Each bone matrix decomposes into rotation (hemisphere-continuous per bone along a clip),
 //     translation and a uniform scale (negative for a mirror); reconstructing every vertex from
 //     the decomposed bones against the exact CpuSkin result is the bones error;
@@ -63,6 +68,9 @@ namespace jasperengine::editor::vat{
         std::string name;                       // its path below the root ("" = the root), for messages
         cpuskin::CpuSkinSource source;
         jasperengine::Matrix4 restToRoot;       // its mesh space -> the root's object space, at rest
+        // its skin matrices at rest (cpuskin::computeSkinMatrices; empty: unskinned, or not known):
+        // where the Bones rest stands (computeVatBake's bind space)
+        std::vector<jasperengine::Matrix4> restSkin;
         std::array<float, MAX_MORPHTARGETS> restMorph{};
         cpuskin::CpuSkinLattice restLattice;
         // per source.submeshes entry: an index into VatBakeInput::materials, -1 = default material

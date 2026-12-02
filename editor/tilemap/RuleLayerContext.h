@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // A Rule layer's solve inputs as the editor reads them outside the TilemapSystem (docs/specs/
-// S104-level-design.md R3, R4, R11, R17, R25, R27, R28, R104, R121): its Values layer, its Tile
+// S106-level-design.md R3, R4, R11, R17, R25, R27, R28, R104, R121): its Values layer, its Tile
 // Rules and rule layer, its own tileset, its Grid's layout, the Values layer's bounds and its seed and
 // enabled groups, checked as the TilemapSystem checks them, with the refusal's typed kind. MCP's
 // explain, layer check and Rule-layer reads, and the Scene view's status pill, solve through it, so

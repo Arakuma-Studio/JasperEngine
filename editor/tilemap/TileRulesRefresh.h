@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The open scenes re-solve their Rule layers after an edit of a Tile Rules asset or of a tileset
-// a rule layer draws with (docs/specs/S104-level-design.md R33, R106): the Tile Rules window calls
+// a rule layer draws with (docs/specs/S106-level-design.md R33, R106): the Tile Rules window calls
 // it after each write (and its undo), the hot reload of a .tilerules or a .tileset after the file
 // changed on disk. The asset itself goes through TileRulesPool first (set after a write,
 // invalidate after a change on disk); this makes the Rule layers that read it solve again at the

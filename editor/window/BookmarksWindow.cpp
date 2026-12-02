@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "BookmarksWindow.h"
+#include "util/TextFit.h"
 #include "window/HierarchyWindow.h"
 #include "window/ProjectWindow.h"
 
@@ -185,8 +186,8 @@ void BookmarksWindow::show() {
     const std::vector<Bookmark> list = project->getOrganisation().bookmarks();
     const BookmarkLookups lookups = Bookmarks::projectLookups(project);
     if (list.empty()) {
-        ImGui::TextDisabled("Drag assets, folders, scenes or GameObjects here,");
-        ImGui::TextDisabled("or use Add to Bookmarks in the Project window and the Hierarchy.");
+        textfit::wrappedDisabled("Drag assets, folders, scenes or GameObjects here,");
+        textfit::wrappedDisabled("or use Add to Bookmarks in the Project window and the Hierarchy.");
     }
 
     int removeIndex = -1;

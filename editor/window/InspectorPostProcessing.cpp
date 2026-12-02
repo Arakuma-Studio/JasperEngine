@@ -9,6 +9,7 @@
 // SceneSettings.cpp shows up here without code.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "PaletteAssetField.h"
 #include "widget/ColorPickerWindow.h"
 #include "log/LogFormatCheck.h"
@@ -228,6 +229,16 @@ namespace {
                  "only makes the texture, e.g. for frosted UI panels). Panels sample it in a layer scene (a HUD) drawn "
                  "after the post-processed scene; in that scene itself the texture is black.",
                  [](PostProcessingSettings& s) { s.blurEnabled = true; }, nullptr},
+                {"Depth of Field", "depth_of_field_enabled",
+                 {{"depth_of_field_focus_distance", "Focus Distance"}, {"depth_of_field_focus_range", "Focus Range"},
+                  {"depth_of_field_falloff", "Falloff"}, {"depth_of_field_radius", "Radius"}, {"depth_of_field_near_blur", "Near Blur"}},
+                 "Blurs what lies away from Focus Distance (metres from the camera): sharp within Focus Range around it, "
+                 "fully blurred Falloff beyond that, as much as Radius (each step doubles the reach). A sharp object "
+                 "leaves no halo on the blurred background; a near blur stays inside the near object's outline. Reads "
+                 "the scene depth: a depth pre-pass of the opaque meshes when nothing else draws one (none extra with "
+                 "SSAO or SSR); the UI the camera draws is blurred with the scene, a layer scene's or Screen Space - "
+                 "Overlay document's is not.",
+                 [](PostProcessingSettings& s) { s.depthOfFieldEnabled = true; }, nullptr},
             }},
             {"Resolution", {
                 {"Render Scale", nullptr, {{"render_scale", "Render Scale"}},
@@ -532,9 +543,9 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
                 ImGui::EndCombo();
             }
             if (std::strcmp(f.name, "palettePrecision") == 0 && settings.palettePrecision == PalettePrecision::HIGH)
-                ImGui::TextDisabled("Slower to bake: for palettes of many close shades");
+                editor::textfit::wrappedDisabled("Slower to bake: for palettes of many close shades");
             if (std::strcmp(f.name, "lutInputEncoding") == 0) {
-                // what the .cube's encoding resolves to (Auto: the proposal from its title and range)
+                // what the LUT's encoding resolves to (Auto: the proposal from a .cube's title and range, sRGB for a strip)
                 const std::shared_ptr<const CubeLut> lut = getCachedColorLut(settings.lutTexture, settings.lutFlipGreen);
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextDisabled("%s", describeLutInputEncoding(settings.lutInputEncoding, lut.get(),

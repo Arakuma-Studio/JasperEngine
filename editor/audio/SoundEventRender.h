@@ -32,6 +32,9 @@ namespace jasperengine::editor {
             // SoundSearch::eventProblems' reads
             std::vector<std::filesystem::path> clipFiles;
             std::filesystem::path cacheDirectory;
+            // the Sound Events its clips name (nested containers), by SoundEventLibrary::nestedName,
+            // with their keys and defs (SoundEventDocument::nested)
+            std::map<std::string, std::pair<std::string, SoundEventDef>> nested;
         };
         static Input prepare(const Project& project, const SoundEventDef& event);
 

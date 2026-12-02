@@ -4,6 +4,7 @@
 #include "Catalog.h"
 #include "component/ButtonComponent.h"
 #include "component/Transform.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/TilemapCollider2DComponent.h"
@@ -323,7 +324,7 @@ ComponentType editor::Catalog::getConflictingComponent(ComponentType type){
         // both draw the Mesh instanced from buffers of their own (S52 R10)
         case ComponentType::SpriteBatchComponent: return ComponentType::InstancedMeshComponent;
         case ComponentType::InstancedMeshComponent: return ComponentType::SpriteBatchComponent;
-        // a GameObject is a Level or the parent laying Levels out, not both (S104 R55, R56)
+        // a GameObject is a Level or the parent laying Levels out, not both (S106 R55, R56)
         case ComponentType::LevelComponent: return ComponentType::LevelWorldComponent;
         case ComponentType::LevelWorldComponent: return ComponentType::LevelComponent;
         default: return ComponentType::Transform;
@@ -339,6 +340,15 @@ std::string editor::Catalog::getComponentConflict(EntityRegistry* registry, Enti
     if (type == ComponentType::SpriteBatchComponent && registry && registry->isEntityCreated(entity) &&
             !registry->findComponent<SpriteComponent>(entity))
         return "A Sprite Batch goes on a GameObject with a Sprite (add a Sprite first).";
+    // a Decal Projector draws its own Mesh (docs/specs/decal-projector.md): not one that has
+    // geometry of its own (a primitive, a model's, a sprite's)
+    if (type == ComponentType::DecalProjectorComponent && registry && registry->isEntityCreated(entity)) {
+        const MeshComponent* mesh = registry->findComponent<MeshComponent>(entity);
+        if (mesh && (mesh->buffer.getCount() > 0 || registry->findComponent<ModelComponent>(entity)) &&
+                !registry->findComponent<DecalProjectorComponent>(entity))
+            return "A Decal Projector draws its own Mesh: add it to a GameObject without one (create_entity type "
+                   "decal_projector, or GameObject > Effects > Decal Projector).";
+    }
     if (type == ComponentType::VertexColorsComponent && registry && registry->isEntityCreated(entity)) {
         const std::string refusal = vertexColorsRefusal(registry, entity);
         if (!refusal.empty()) return refusal;
@@ -1708,7 +1718,7 @@ void editor::Catalog::copyPropertyValue(EntityRegistry* sourceRegistry, Entity s
                 std::string field;
                 if (ScriptOverrideNames::split(property, scriptId, field)) {
                     // one property of one script (a list, a Prefab): its value alone, the script
-                    // found by index or class in each (prefab overrides, S104 R47)
+                    // found by index or class in each (prefab overrides, S106 R47)
                     ScriptComponent* source = sourceRegistry->findComponent<ScriptComponent>(sourceEntity);
                     ScriptComponent* target = targetRegistry->findComponent<ScriptComponent>(targetEntity);
                     const size_t sourceIndex = source ? ScriptOverrideNames::findScript(source->scripts, scriptId) : 0;

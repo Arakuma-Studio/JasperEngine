@@ -51,7 +51,7 @@ namespace {
         fs::file_time_type time{};
         uintmax_t size = 0;
         bool dataClass = false;
-        bool enumModule = false;    // ---@enum (S104 R44)
+        bool enumModule = false;    // ---@enum (S106 R44)
     };
 
     struct ClassCache {
@@ -86,9 +86,8 @@ namespace {
         std::vector<fs::path> files;
         for (fs::recursive_directory_iterator it(luaDir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
             if (ec) break;
-            const std::string name = it->path().filename().string();
             if (it->is_directory(ec)) {
-                if (AssetTypes::isSkippedDirectory(name)) it.disable_recursion_pending();
+                if (AssetTypes::isSkippedDirectoryAt(it->path())) it.disable_recursion_pending();
                 continue;
             }
             std::string extension = it->path().extension().string();
@@ -467,7 +466,7 @@ bool DataAssets::fromJson(Project* project, const ScriptProperty& field, const J
             out = value.get<std::string>();
             return true;
         case ScriptPropertyType::Enum:
-            // by name (S104 R44). A name the list lacks reads as stored (kept and flagged); strict, it is refused
+            // by name (S106 R44). A name the list lacks reads as stored (kept and flagged); strict, it is refused
             // (a field read without its script's attributes has no list to check against)
             if (!value.is_string()) {
                 error = "expected an enum name (a string)";

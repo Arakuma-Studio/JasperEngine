@@ -48,6 +48,8 @@
 #include "component/ScriptComponent.h"
 #include "dataasset/DataAssets.h"
 #include "component/RectTransformComponent.h"
+#include "component/LightComponent.h"
+#include "lighting/LightModeRules.h"
 #include "component/TextComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/UIDocumentComponent.h"
@@ -94,6 +96,7 @@
 #include "util/YamlNumbers.h"
 #include "util/TerrainDetailRules.h"
 
+#include <unordered_set>
 #include <algorithm>
 #include <climits>
 #include <limits>
@@ -668,7 +671,8 @@ const EnumOptions& waterWakeResolutionOptions() {
 const EnumOptions& uiRenderModeOptions() {
     static const EnumOptions options = {
         {(int)UIRenderMode::OVERLAY, "overlay", "Screen Space - Overlay"},
-        {(int)UIRenderMode::CAMERA, "camera", "Screen Space - Camera"}
+        {(int)UIRenderMode::CAMERA, "camera", "Screen Space - Camera"},
+        {(int)UIRenderMode::OVERLAY_ABOVE_LAYERS, "overlay_above_layers", "Screen Space - Overlay (Above Layers)"}
     };
     return options;
 }
@@ -1274,6 +1278,17 @@ bool McpValues::assetPathFromJson(Project* project, const std::string& requested
     return true;
 }
 
+bool McpValues::storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error) {
+    const fs::path given = FileUtils::pathFromUtf8(text);
+    std::error_code ec;
+    if (!text.empty() && isSafeRelative(given) && !project->isInsideAssetsPath(project->getProjectPath() / given) &&
+            fs::is_regular_file(project->resolveAssetPath(given), ec)) {
+        stored = project->normalizeToAssetsRelative(project->resolveAssetPath(given)).generic_string();
+        return true;
+    }
+    return assetPathFromJson(project, text, stored, error);
+}
+
 namespace {
 
 // ---- Animation Player clip references (spec 5, 9.R41): stored relative to the assets folder
@@ -1288,19 +1303,6 @@ std::string clipPathToJson(Project* project, const std::string& stored) {
         return anim::formatSubClipReference(McpValues::assetPathToJson(project, reference.model), reference.clip);
     }
     return McpValues::assetPathToJson(project, stored);
-}
-
-// A path as MCP passes it (project-relative), or the stored form of an existing file, to the
-// stored form
-bool storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error) {
-    const fs::path given = FileUtils::pathFromUtf8(text);
-    std::error_code ec;
-    if (!text.empty() && isSafeRelative(given) && !project->isInsideAssetsPath(project->getProjectPath() / given) &&
-            fs::is_regular_file(project->resolveAssetPath(given), ec)) {
-        stored = project->normalizeToAssetsRelative(project->resolveAssetPath(given)).generic_string();
-        return true;
-    }
-    return McpValues::assetPathFromJson(project, text, stored, error);
 }
 
 bool isClipFilePath(const std::string& path) {
@@ -1334,7 +1336,7 @@ bool clipPathFromJson(Project* project, const std::string& text, std::string& st
     if (anim::parseSubClipReference(text, reference)) {
         std::string model;
         std::error_code ec;
-        if (!storedAssetPathFromJson(project, reference.model, model, why)) {
+        if (!McpValues::storedAssetPathFromJson(project, reference.model, model, why)) {
             error = "clip: " + why + CLIP_PATH_EXAMPLE;
             return false;
         }
@@ -1367,7 +1369,7 @@ bool clipPathFromJson(Project* project, const std::string& text, std::string& st
         error = "clip must be a .anim file or <model>#<animation>" + std::string(CLIP_PATH_EXAMPLE) + ".";
         return false;
     }
-    if (!storedAssetPathFromJson(project, text, stored, why)) {
+    if (!McpValues::storedAssetPathFromJson(project, text, stored, why)) {
         error = "clip: " + why + CLIP_PATH_EXAMPLE;
         return false;
     }
@@ -1410,7 +1412,7 @@ bool vatPathFromJson(Project* project, const std::string& text, std::string& sto
         return true;
     }
     std::string why;
-    if (!storedAssetPathFromJson(project, text, stored, why)) {
+    if (!McpValues::storedAssetPathFromJson(project, text, stored, why)) {
         error = "animation must be a " + std::string(VAT_PATH_EXAMPLE) + ": " + why;
         stored.clear();
         return false;
@@ -1481,7 +1483,7 @@ bool animAssetPathFromJson(Project* project, const std::string& text, bool mask,
     const char* example = mask ? ".mask file, e.g. assets/anim/arm.mask (write one with write_file)"
                                : ".controller file, e.g. assets/anim/granjero.controller (create one with edit_animator_controller)";
     std::string why;
-    if (!storedAssetPathFromJson(project, text, stored, why)) {
+    if (!McpValues::storedAssetPathFromJson(project, text, stored, why)) {
         error = std::string("must be a ") + example + ": " + why;
         stored.clear();
         return false;
@@ -1922,7 +1924,8 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
         }
         float scale = 1.0f;
         const std::string clean = TextureData::parseSvgScalePath(path.get<std::string>(), &scale);
-        if (!assetPathFromJson(project, clean, stored, error)) return false;
+        // project-relative, or the stored form a Particle System's texture takes (both name one file)
+        if (!storedAssetPathFromJson(project, clean, stored, error)) return false;
         if (!stored.empty() && !textureFileExists(project, stored)) {
             error = "texture file \"" + clean + "\" does not exist.";
             return false;
@@ -1931,9 +1934,30 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
         return true;
     };
 
+    // an image a model embeds, as get_entity shows a model's textures: "<model>|gltf-image|<image>|s<sampler>",
+    // drawn once the model is loaded
+    // (0: not one, 1: assigned, -1: refused)
+    auto embeddedImage = [&](const Json& id) {
+        const std::string text = id.is_string() ? id.get<std::string>() : std::string();
+        const size_t marker = text.find("|gltf-image|");
+        if (marker == std::string::npos || marker == 0) return 0;
+        const std::string model = text.substr(0, marker);
+        if (!textureFileExists(project, model)) {
+            error = "the model of the embedded texture \"" + text + "\" (" + model + ") is not in the project.";
+            return -1;
+        }
+        out = Stream::savedTexture();
+        out.setId(text);
+        return 1;
+    };
+
     if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) {
         out = Stream::savedTexture();
         return true;
+    }
+    if (value.is_string()) {
+        const int embedded = embeddedImage(value);
+        if (embedded != 0) return embedded > 0;
     }
     // a link id as a scene file keeps it: "camera|<entity id>", "fluid|<entity id>", "video|<entity id>"
     if (value.is_string()) {
@@ -1960,12 +1984,56 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
                 "{\"cube\": [front, back, left, right, up, down] or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
         return false;
     }
+    // a texture node copied from a .material or scene file: its camelCase keys are the tool's
+    // snake_case ones, and its bookkeeping (the 2D type, the source kind, the GUID the path is
+    // resolved to again, releaseDataAfterLoad) needs no translation by the caller (#509)
+    static const std::map<std::string, std::string> fileKeys = {
+        {"minFilter", "min_filter"}, {"magFilter", "mag_filter"}, {"wrapU", "wrap_u"}, {"wrapV", "wrap_v"},
+        {"alphaBorder", "alpha_border"}, {"svgScale", "svg_scale"}};
+    if (value.contains("textureType") || value.contains("source") || value.contains("guid") || value.contains("releaseDataAfterLoad") ||
+        std::any_of(fileKeys.begin(), fileKeys.end(), [&value](const auto& key) { return value.contains(key.first); })) {
+        Json converted = Json::object();
+        int releaseData = -1;   // as the path gives it, unless the node says
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            const std::string& key = it.key();
+            if (key == "textureType") {
+                if (!it.value().is_string() || (it.value().get<std::string>() != "2D" && it.value().get<std::string>() != "2d")) {
+                    error = "textureType " + it.value().dump() + ": only a 2D texture node is taken here (a cube map: {\"cube\": ...}).";
+                    return false;
+                }
+            } else if (key == "source") {
+                if (!it.value().is_string() || it.value().get<std::string>() != "path") {
+                    error = "source " + it.value().dump() + ": only a texture node with source: path is taken here (give its image path).";
+                    return false;
+                }
+            } else if (key == "guid") {
+                // the GUID of path: the editor finds it again when it stores the path
+            } else if (key == "releaseDataAfterLoad") {
+                if (!it.value().is_boolean()) {
+                    error = "releaseDataAfterLoad must be true or false.";
+                    return false;
+                }
+                releaseData = it.value().get<bool>() ? 1 : 0;
+            } else {
+                const auto alias = fileKeys.find(key);
+                const std::string name = alias != fileKeys.end() ? alias->second : key;
+                if (converted.contains(name)) {
+                    error = "the texture gives " + name + " twice (" + key + " is its file name).";
+                    return false;
+                }
+                converted[name] = it.value();
+            }
+        }
+        if (!textureFromJson(project, scene, converted, out, camera, error)) return false;
+        if (releaseData >= 0) out.setReleaseDataAfterLoad(releaseData == 1);
+        return true;
+    }
     static const std::set<std::string> keys = {"path", "cube", "camera", "fluid", "video", "id", "min_filter", "mag_filter", "wrap_u",
                                                "wrap_v", "alpha_border", "svg_scale"};
     for (auto it = value.begin(); it != value.end(); ++it) {
         if (!keys.count(it.key())) {
             error = "unknown texture key \"" + it.key() + "\"; valid: path, cube, camera, fluid, video, min_filter, mag_filter, "
-                    "wrap_u, wrap_v, alpha_border, svg_scale.";
+                    "wrap_u, wrap_v, alpha_border, svg_scale (or a .material file's minFilter, magFilter, wrapU, wrapV, alphaBorder, svgScale).";
             return false;
         }
     }
@@ -2036,8 +2104,12 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
             return false;
         }
     } else if (value.contains("id")) {
-        error = "an embedded texture (\"id\") can't be assigned; give an image path instead.";
-        return false;
+        const int embedded = embeddedImage(value["id"]);
+        if (embedded == 0) {
+            error = "an embedded texture (\"id\") is assigned only as a model's image (\"<model>|gltf-image|<image>|s<sampler>\"); give an image path instead.";
+            return false;
+        }
+        if (embedded < 0) return false;
     } else {
         out = Stream::savedTexture();
     }
@@ -2694,7 +2766,7 @@ const ScriptProperty* findScriptPropertyNamed(Scene* scene, Entity entity, Compo
     return nullptr;
 }
 
-// ---- S104 R43/R44: values set on script properties, as their scripts declare them ----
+// ---- S106 R43/R44: values set on script properties, as their scripts declare them ----
 
 // the property "scripts[N].<name>" names, with what its script declares (min, max, the enum's names)
 bool declaredScriptProperty(Project* project, Scene* scene, Entity entity, const std::string& name, ScriptProperty& out) {
@@ -2753,7 +2825,7 @@ bool McpValues::scriptFieldValue(Project* project, Scene* scene, Entity entity, 
 
 namespace {
 
-// ---- end of S104 R43/R44 ----
+// ---- end of S106 R43/R44 ----
 
 // a list script property's value (S95 REQ-20): its elements as single values read
 Json scriptListToJson(Project* project, SceneProject* scene, const ScriptProperty& prop, const ScriptPropertyList& list) {
@@ -3009,7 +3081,7 @@ Command* McpValues::buildPropertyCommand(Project* project, uint32_t sceneId, Ent
                                          const std::string& propertyName, const PropertyData& property,
                                          const Json& value, std::string& error, std::function<void()> onChanged,
                                          const std::string* shaderReference, const std::set<std::string>* editedKeys) {
-    // a script property's declared range clamps, its enum takes only its names (S104 R43, R44)
+    // a script property's declared range clamps, its enum takes only its names (S106 R43, R44)
     Json declared = value;
     if (component == ComponentType::ScriptComponent && project && project->getScene(sceneId) && project->getScene(sceneId)->scene &&
             !scriptFieldValue(project, project->getScene(sceneId)->scene, entity, propertyName, value, declared, error)) {
@@ -3112,7 +3184,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
         case PropertyType::Shader: {
             if (!value.is_string()) return expect("a string");
             std::string text = value.get<std::string>();
-            // S104 R134: a layer whose plane holds terrains does not become a Values layer
+            // S106 R134: a layer whose plane holds terrains does not become a Values layer
             if (component == ComponentType::TilemapLayerComponent && propertyName == "tileRules" && !text.empty()) {
                 if (const TilemapLayerComponent* layer = scene->scene->findComponent<TilemapLayerComponent>(entity)) {
                     const std::string refusal = tilemapvalues::tileRulesRefusal(*layer);
@@ -3248,7 +3320,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                     }
                 } else {
                     std::string stored;
-                    if (!storedAssetPathFromJson(project, text, stored, error)) return nullptr;
+                    if (!McpValues::storedAssetPathFromJson(project, text, stored, error)) return nullptr;
                     std::string content;
                     if (!ProjectChecks::readFile(project->resolveAssetPath(stored), content)) {
                         error = "startPreset: " + text + " does not exist (write it first: write_file with a .shake).";
@@ -3277,7 +3349,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                     return nullptr;
                 }
             }
-            if (isAssetPathProperty(component, propertyName) && !assetPathFromJson(project, text, text, error)) return nullptr;
+            if (isAssetPathProperty(component, propertyName) && !storedAssetPathFromJson(project, text, text, error)) return nullptr;
             // a light's IES Profile (S99 R36): an .ies file the renderer reads (TILT=NONE, Type C)
             if (component == ComponentType::LightComponent && propertyName == "iesProfile" && !text.empty()) {
                 std::string contents;
@@ -3851,7 +3923,8 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                 Command* cmd = nullptr;
                 if (endsWith(propertyName, "shaderTextures")) {
                     std::vector<std::pair<std::string, Texture>> textures;
-                    if (shaderTexturesFromJson(project, scene, manifest.get(), library, value, textures, why, editedKeys)) {
+                    const auto* current = static_cast<const std::vector<std::pair<std::string, Texture>>*>(property.ref);
+                    if (shaderTexturesFromJson(project, scene, manifest.get(), library, value, textures, why, editedKeys, current)) {
                         cmd = new PropertyCmd<std::vector<std::pair<std::string, Texture>>>(project, sceneId, entity, component, propertyName, textures, onChanged);
                     }
                 } else if (endsWith(propertyName, "shaderFeatures")) {
@@ -4067,6 +4140,13 @@ Json McpValues::videoStatusToJson(Scene* scene, Entity entity) {
                 {"buffered", round3(s.bufferedSeconds)}};
     out["error"] = s.error.empty() ? Json(nullptr) : Json(s.error);
     return out;
+}
+
+Json McpValues::layoutCanvas(Scene* scene) {
+    UISystem* ui = scene ? scene->findSystem<UISystem>().get() : nullptr;
+    if (!ui) return nullptr;
+    const Vector2 canvas = ui->getCanvasSize();
+    return Json::array({std::lround(canvas.x), std::lround(canvas.y)});
 }
 
 Json McpValues::canvasGroupStateToJson(Scene* scene, Entity entity) {
@@ -4342,6 +4422,56 @@ static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues:
     return true;
 }
 
+// A Light's Mode and Pattern follow its type (docs/specs/S105-baked-dynamic-lighting.md R10, R44): a
+// write of Mixed on a light that cannot be Mixed, or of Discoball on a Spot light, is refused; a type
+// change that leaves either invalid resets it in the same command, as the Inspector's Type row does.
+// A call that writes none of the three leaves an odd value a file holds as it is.
+static bool withLightModeWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes, std::string& error) {
+    const LightComponent* light = scene->findComponent<LightComponent>(entity);
+    if (!light) return true;
+    LightType type = light->type;
+    LightBakeMode bakeMode = light->bakeMode;
+    LightPattern pattern = light->pattern;
+    bool typeSet = false;
+    bool bakeModeSet = false;
+    bool patternSet = false;
+    for (const McpValues::Change& change : changes) {
+        if (change.component != ComponentType::LightComponent || change.op != "set") continue;
+        const bool isType = change.property == "type";
+        const bool isBakeMode = change.property == "bakeMode";
+        const bool isPattern = change.property == "pattern";
+        if (!isType && !isBakeMode && !isPattern) continue;
+        const McpValues::EnumOptions* options = McpValues::enumOptions(ComponentType::LightComponent, change.property);
+        int value = 0;
+        std::string why;
+        // (a value that does not parse is the property command's error)
+        if (!options || !McpValues::enumFromJson(change.value, *options, value, why)) continue;
+        if (isType) {
+            type = static_cast<LightType>(value);
+            typeSet = true;
+        } else if (isBakeMode) {
+            bakeMode = static_cast<LightBakeMode>(value);
+            bakeModeSet = true;
+        } else {
+            pattern = static_cast<LightPattern>(value);
+            patternSet = true;
+        }
+    }
+    if (bakeModeSet && bakeMode == LightBakeMode::MIXED && !lightmode::takesMixed(type)) {
+        error = lightmode::mixedRefused(type);
+        return false;
+    }
+    if (patternSet && !lightmode::takesPattern(type, pattern)) {
+        error = lightmode::discoballRefused();
+        return false;
+    }
+    if (!typeSet) return true;
+    const lightmode::TypeResets resets = lightmode::typeResets(bakeMode, pattern, type);
+    if (resets.bakeMode) changes.push_back({ComponentType::LightComponent, "bakeMode", "set", Json("realtime"), -1});
+    if (resets.pattern) changes.push_back({ComponentType::LightComponent, "pattern", "set", Json("none"), -1});
+    return true;
+}
+
 namespace {
 
     // The numbers of a value outside [min, max] (a number, or the lanes of a vector or colour)
@@ -4443,7 +4573,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
         const std::string label = "GameObject " + std::to_string(entity) + " \"" + scene->scene->getEntityName(entity) + "\"";
         std::vector<Change> changes = withCameraTargetWrites(scene->scene, entity,
             withCameraClipWrites(scene->scene, entity, withPlayerLayerList(project, scene->scene, entity, allChanges)));
-        if (!withAnchorWrites(scene->scene, entity, changes, error)) {
+        if (!withAnchorWrites(scene->scene, entity, changes, error) || !withLightModeWrites(scene->scene, entity, changes, error)) {
             error += " (" + label + ")";
             return false;
         }
@@ -4726,8 +4856,39 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                             for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, component)) {
                                 names.push_back(name);
                             }
+                            // a nested property given by its last part ({"mesh": {"sortPriority": 1}}): the paths that end
+                            // with it, their indices as [i] (#499)
+                            std::vector<std::string> nested;
+                            auto addNested = [&nested](std::string path) {
+                                std::string generic;
+                                for (size_t i = 0; i < path.size(); i++) {
+                                    if (path[i] == '[') {
+                                        const size_t close = path.find(']', i);
+                                        if (close != std::string::npos) {
+                                            generic += "[i]";
+                                            i = close;
+                                            continue;
+                                        }
+                                    }
+                                    generic += path[i];
+                                }
+                                if (std::find(nested.begin(), nested.end(), generic) == nested.end()) nested.push_back(generic);
+                            };
+                            if (edit.property.find('.') == std::string::npos) {
+                                for (const std::string& name : names) {
+                                    if (name.size() > edit.property.size() && name.compare(name.size() - edit.property.size(), std::string::npos, edit.property) == 0 &&
+                                        name[name.size() - edit.property.size() - 1] == '.') addNested(name);
+                                }
+                            }
+                            // the per-renderer draw order is the mesh's own Order in Layer; a material keeps its sortPriority
+                            const bool meshSort = component == ComponentType::MeshComponent && edit.property == "sortPriority";
+                            if (meshSort) addNested("submeshes[0].material.sortPriority");
+                            std::string nestedText;
+                            for (const std::string& path : nested) nestedText += (nestedText.empty() ? "" : ", ") + path;
+                            const std::string suggestion = nested.empty() ? NearestIdentifierSuffix(edit.property, names)
+                                : " (it is part of " + nestedText + (meshSort ? "; the renderer's Order in Layer is sortingOrder" : "") + ")";
                             error = "Unknown property \"" + edit.property + "\" of " + componentLabel + " on " + label +
-                                    NearestIdentifierSuffix(edit.property, names) + ". Properties: " + propertyNamesText(scene, entity, component) +
+                                    suggestion + ". Properties: " + propertyNamesText(scene, entity, component) +
                                     " (custom ones also by their scene-file keys, see get_entity detail=\"yaml\").";
                             // the Vertex Animator's edit-mode Preview is a runtime flag, never saved
                             // (no undo step, no scene change): its route is Lua
@@ -4806,6 +4967,37 @@ void McpValues::refreshTransforms(SceneProject* scene) {
     for (size_t i = 0; i < transforms->size(); i++) {
         render->updateTransform(transforms->getComponentFromIndex(i), transforms->getEntity(i));
     }
+}
+
+Json McpValues::meshBoundsJson(Scene* scene, Entity entity) {
+    if (!scene || !scene->isEntityCreated(entity)) return nullptr;
+    auto transforms = scene->getComponentArray<Transform>();
+    const Transform* root = scene->findComponent<Transform>(entity);
+    // the GameObject and every child below it (Transform order has parents first)
+    std::unordered_set<Entity> subtree = {entity};
+    if (transforms) {
+        for (size_t i = 0; i < transforms->size(); i++) {
+            if (subtree.count(transforms->getComponentFromIndex(i).parent)) subtree.insert(transforms->getEntity(i));
+        }
+    }
+    const Matrix4 toLocal = root ? root->modelMatrix.inverse() : Matrix4();
+    AABB local;
+    AABB world;
+    for (Entity member : subtree) {
+        const MeshComponent* mesh = scene->findComponent<MeshComponent>(member);
+        // (ZERO: no geometry yet, a model still loading or an empty mesh)
+        if (!mesh || mesh->aabb.isNull() || mesh->aabb.isInfinite() || mesh->aabb == AABB::ZERO) continue;
+        const Transform* transform = scene->findComponent<Transform>(member);
+        const Matrix4 model = transform ? transform->modelMatrix : Matrix4();
+        world.merge(model * mesh->aabb);
+        local.merge(toLocal * model * mesh->aabb);
+    }
+    if (world.isNull()) return nullptr;
+    auto box = [](const AABB& b) {
+        return Json{{"center", toJson(b.getCenter())}, {"size", toJson(b.getSize())},
+                    {"min", toJson(b.getMinimum())}, {"max", toJson(b.getMaximum())}};
+    };
+    return Json{{"local", box(local)}, {"world", box(world)}};
 }
 
 void McpStepsCmd::refresh() {

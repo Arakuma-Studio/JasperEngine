@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Check Level in the Inspector (docs/specs/S104-level-design.md R123, R128): a button on the Level,
+// Check Level in the Inspector (docs/specs/S106-level-design.md R123, R128): a button on the Level,
 // Level World and Grid Inspectors runs check_level's default rules (tilemap/LevelCheck.h) on that
 // GameObject and lists the findings in the Console, one line each; a click on a line selects the
 // GameObject it is about, and frames its cells in the Scene view when it names cells.

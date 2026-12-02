@@ -423,6 +423,9 @@ namespace{
         std::vector<Affine> restToRoot;
         std::vector<Affine> rootToRest;            // inverse(restToRoot)
         std::vector<int> identitySize;             // per renderer: identity skin matrices for its bone ids
+        // per renderer: its bind space C (Bones rest = A_0 * C * bind, see the header) and C^-1
+        std::vector<Affine> bindToRest;
+        std::vector<Affine> restToBind;
 
         // rest (root space)
         std::vector<double> bindPositions;         // 3 per merged vertex: the pre-skin rest (Bones rest)
@@ -480,6 +483,9 @@ namespace{
 
         bool buildTopology(std::string& error);
         bool restDeform(std::string& error);
+        // renderer r's bind space C from its rest skin (identity when it has none to use);
+        // `deformed` holds its rest deform
+        Affine bindSpace(size_t r) const;
         bool deformSample(const VatSampleState& sample, const char* what, std::string& error);
         Affine candidateMatrix(int candidate, const VatSampleState& sample) const;
         bool framesPass(std::string& error);
@@ -695,6 +701,63 @@ namespace{
         return true;
     }
 
+    Affine Baker::bindSpace(size_t r) const{
+        const Affine identity = Affine();
+        const std::vector<Matrix4>& restSkin = in.renderers[r].restSkin;
+        if (restSkin.empty()) return identity;
+        // its most weighted joint
+        std::map<int, double> weightOf;
+        for (const MergedVertex& vertex : merged){
+            if (vertex.renderer != (int)r) continue;
+            for (int k = 0; k < 4; k++){
+                if (vertex.candidates[k] < 0) continue;
+                const int joint = candidates[(size_t)vertex.candidates[k]].joint;
+                if (joint >= 0) weightOf[joint] += vertex.weights[k];
+            }
+        }
+        int dominant = -1;
+        double most = 0.0;
+        for (const auto& [joint, weight] : weightOf){
+            if (weight > most){
+                most = weight;
+                dominant = joint;
+            }
+        }
+        if (dominant < 0 || (size_t)dominant >= restSkin.size()) return identity;
+        const Affine bind = Affine::from(restSkin[(size_t)dominant]);
+        Affine inverse;
+        if (bind.nearlyEqual(identity, 1e-6) || !bind.inverse(inverse)) return identity;
+        const double scale = std::cbrt(std::fabs(bind.determinant()));
+        if (std::fabs(scale - 1.0) > 1e-3) return bind;
+        // unscaled: only when every joint stands where the dominant one puts the mesh (the rest
+        // is the bind pose), else the joints' own rest skins keep the bones small as they are
+        const Affine& a = restToRoot[r];
+        const cpuskin::CpuSkinResult& rest = deformed[r];
+        jasperengine::vat::VatBounds bounds;
+        double worst = 0.0;
+        for (const MergedVertex& vertex : merged){
+            if (vertex.renderer != (int)r) continue;
+            const Vector3& x = rest.positions[vertex.vertex];
+            const double xd[3] = {x.x, x.y, x.z};
+            double placed[3], root[3];
+            bind.point(xd, placed);
+            a.point(placed, root);
+            floatBounds(bounds, root);
+            for (int k = 0; k < 4; k++){
+                if (vertex.candidates[k] < 0) continue;
+                const int joint = candidates[(size_t)vertex.candidates[k]].joint;
+                if (joint < 0) continue;
+                if ((size_t)joint >= restSkin.size()) return identity;
+                double other[3], d[3], dr[3];
+                Affine::from(restSkin[(size_t)joint]).point(xd, other);
+                for (int i = 0; i < 3; i++) d[i] = other[i] - placed[i];
+                a.vector(d, dr);
+                worst = std::max(worst, length3(dr));
+            }
+        }
+        return worst <= 1e-5 * std::max(boundsDiagonal(bounds), 1e-9) ? bind : identity;
+    }
+
     bool Baker::restDeform(std::string& error){
         const size_t vertexCount = merged.size();
         bindPositions.assign(vertexCount * 3, 0.0);
@@ -711,10 +774,20 @@ namespace{
                 return false;
             }
         }
+        bindToRest.assign(in.renderers.size(), Affine());
+        restToBind.assign(in.renderers.size(), Affine());
+        std::vector<Affine> skinnedToRoot(restToRoot);
+        for (size_t r = 0; r < in.renderers.size(); r++){
+            bindToRest[r] = bindSpace(r);
+            bindToRest[r].inverse(restToBind[r]);
+            skinnedToRoot[r] = restToRoot[r] * bindToRest[r];
+        }
         for (size_t v = 0; v < vertexCount; v++){
             const MergedVertex& vertex = merged[v];
             const cpuskin::CpuSkinResult& result = deformed[vertex.renderer];
-            const Affine& a = restToRoot[vertex.renderer];
+            // a skinned vertex rests in its renderer's bind space, an unskinned one where it is
+            const bool skinned = candidates[(size_t)vertex.candidates[0]].joint >= 0;
+            const Affine& a = skinned ? skinnedToRoot[vertex.renderer] : restToRoot[vertex.renderer];
             double normal[3][3];
             a.normalMatrix(normal);
             const Vector3& p = result.positions[vertex.vertex];
@@ -816,7 +889,7 @@ namespace{
         // a joint past the matrices reads zero, as robust buffer access does on the GPU
         const Affine joint = candidate.joint >= 0 && (size_t)candidate.joint < skin.size() ? Affine::from(skin[(size_t)candidate.joint])
                                                                                            : Affine::zero();
-        return now * joint * restInverse;
+        return now * joint * restToBind[(size_t)candidate.renderer] * restInverse;
     }
 
     void Baker::vertexValue(int globalFrame, size_t vertex, double offset[3]) const{

@@ -15,7 +15,10 @@
 # Each is packaged by tools/players/package_player.py into build/players/<id>/ and
 # build/players/archives/. Log: build/test-results/players-apple-<target>.log. JASPERENGINE_VERSION is
 # the version the runtimes are locked to (default git describe); JOBS and ccache on PATH (macOS
-# runtimes) as in tools/ci/platform-common.sh. Exit 2 on bad arguments.
+# runtimes) as in tools/ci/platform-common.sh. ENGINELIB=1 also packages each runtime's engine library archive
+# from the same trees (docs/specs/S102-prebuilt-engine-library.md R1, R2: macOS universal, iOS an xcframework of
+# both SDKs) with tools/players/package_enginelib.py into build/enginelibs/<id>/ and build/enginelibs/archives/;
+# the Xcode it records is DEVELOPER_DIR's (R19). Exit 2 on bad arguments.
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=platform-common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/platform-common.sh"
@@ -48,6 +51,11 @@ build_macos() {
             "$PY" tools/players/package_player.py --platform macos --arch universal --backend "$backend" --flavour "$flavour" \
                 --variant "$variant" --build "$tree" --symbols "$tree/symbols" --out build/players --zip build/players/archives \
                 ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
+            if [[ "${ENGINELIB:-0}" == 1 ]]; then
+                "$PY" tools/players/package_enginelib.py --platform macos --arch universal --backend "$backend" --flavour "$flavour" \
+                    --variant "$variant" --build "$tree" --out build/enginelibs --zip build/enginelibs/archives \
+                    ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
+            fi
         done
     done
     ls -la build/players/archives
@@ -64,6 +72,13 @@ build_ios() {
             "$PY" tools/players/package_player.py --platform ios --arch arm64 --backend metal --flavour "$flavour" \
                 --variant "$variant" --ios-dir "$dir" --out build/players --zip build/players/archives \
                 ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
+            if [[ "${ENGINELIB:-0}" == 1 ]]; then
+                # (tools/players/ios_player.sh's CMake trees, one per SDK)
+                "$PY" tools/players/package_enginelib.py --platform ios --arch arm64 --backend metal --flavour "$flavour" \
+                    --variant "$variant" --build "build/players-build/ios-iphoneos-$flavour-$variant" \
+                    --build-sim "build/players-build/ios-iphonesimulator-$flavour-$variant" --out build/enginelibs \
+                    --zip build/enginelibs/archives ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
+            fi
         done
     done
     ls -la build/players/archives

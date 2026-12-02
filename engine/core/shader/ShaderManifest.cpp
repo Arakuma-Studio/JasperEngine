@@ -501,6 +501,7 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                 else if (input == "rawcolor") rule.require |= ShaderRequire_RawColor;
                 else if (input == "smoothnormals") rule.require |= ShaderRequire_SmoothNormals;
                 else if (input == "vertexnormals") rule.require |= ShaderRequire_VertexNormals;
+                else if (input == "vertexuv1") rule.require |= ShaderRequire_VertexUV1;
                 else if (input == "scenedepth") rule.require |= ShaderRequire_SceneDepth;
                 else if (input == "scenecolor") rule.require |= ShaderRequire_SceneColor;
                 else if (input == "environment") rule.require |= ShaderRequire_Environment;
@@ -509,7 +510,7 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                 // the world position the volumes and the map are tested at comes with them
                 else if (input == "waterexclusion") rule.require |= ShaderRequire_WaterExclusion | ShaderRequire_Position;
                 else if (input == "waterwake") rule.require |= ShaderRequire_WaterWake | ShaderRequire_Position;
-                else report(lineNumber, true, "unknown input '" + arg.text + "' (normals, vertexnormals, tangents, uv1, uv2, color, rawcolor, position, smoothnormals, scenedepth, scenecolor, environment, normalmap, planarreflection, waterexclusion, waterwake)");
+                else report(lineNumber, true, "unknown input '" + arg.text + "' (normals, vertexnormals, tangents, uv1, vertexuv1, uv2, color, rawcolor, position, smoothnormals, scenedepth, scenecolor, environment, normalmap, planarreflection, waterexclusion, waterwake)");
             }
             if (!valid)
                 continue;
@@ -771,6 +772,12 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                         report(lineNumber, true, "@property instance= takes fx.x, fx.y, fx.z or fx.w, on a one-number property");
                         valid = false;
                     }
+                }else if (!args[a].quoted && lower(args[a].text) == "main"){
+                    if (!isColorKind(property.kind)){
+                        report(lineNumber, true, "@property '" + property.member + "' main: only a color or hdrcolor property is the main colour");
+                        valid = false;
+                    }
+                    property.main = true;
                 }else if (args[a].quoted && property.label.empty()){
                     property.label = args[a].text;
                 }else{
@@ -778,12 +785,20 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                     valid = false;
                 }
             }
+            if (valid && property.main){
+                for (const ShaderManifestProperty& other : properties){
+                    if (other.main){
+                        report(lineNumber, true, "@property '" + property.member + "' main: '" + other.member + "' is the main colour already");
+                        valid = false;
+                    }
+                }
+            }
             if (valid)
                 properties.push_back(property);
 
         }else if (directive == "texture"){
             if (args.size() < 2){
-                report(lineNumber, true, "@texture takes <uniform> <default> [\"label\"] [cube] [main] [feature=F] [default[F]=<default>]");
+                report(lineNumber, true, "@texture takes <uniform> <default> [\"label\"] [cube] [main] [linear] [lookup] [feature=F] [default[F]=<default>]");
                 continue;
             }
             auto parseDefault = [](const std::string& name, ShaderTextureDefault& value){
@@ -835,6 +850,10 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                     texture.cube = true;
                 }else if (!args[a].quoted && lower(args[a].text) == "main"){
                     texture.main = true;
+                }else if (!args[a].quoted && lower(args[a].text) == "linear"){
+                    texture.linear = true;
+                }else if (!args[a].quoted && lower(args[a].text) == "lookup"){
+                    texture.lookup = true;
                 }else if (args[a].quoted && texture.label.empty()){
                     texture.label = args[a].text;
                 }else{
@@ -1059,6 +1078,110 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
 
         }else{
             report(lineNumber, false, "unknown directive @" + directive + " (ignored)");
+        }
+    }
+}
+
+void ShaderManifest::checkVertexHooks(const std::string& source, const std::string& file){
+    if (type != ShaderType::MESH)
+        return;
+    // the code without its comments (a commented-out read is no read), newlines kept for the lines
+    std::string code;
+    code.reserve(source.size());
+    for (size_t i = 0; i < source.size(); i++){
+        if (source.compare(i, 2, "//") == 0){
+            while (i < source.size() && source[i] != '\n')
+                i++;
+        }else if (source.compare(i, 2, "/*") == 0){
+            size_t end = source.find("*/", i + 2);
+            end = end == std::string::npos ? source.size() : end + 2;
+            for (; i < end; i++){
+                if (source[i] == '\n')
+                    code += '\n';
+            }
+            i = end - 1;
+            continue;
+        }
+        if (i < source.size())
+            code += source[i];
+    }
+    auto isIdentifier = [](char c){ return std::isalnum((unsigned char)c) || c == '_'; };
+
+    const uint32_t inputs = getPossibleRequire();
+    // a lit mode adds the normals the lights need (RenderSystem::getSubmeshShaderVariant)
+    const bool litNormals = std::any_of(lighting.begin(), lighting.end(), [](ShaderLightingMode mode){ return mode != ShaderLightingMode::NONE; });
+    const bool hasNormals = litNormals || (inputs & (ShaderRequire_Normals | ShaderRequire_Tangents | ShaderRequire_VertexNormals)) != 0;
+    const bool hasUV = (inputs & (ShaderRequire_UV1 | ShaderRequire_VertexUV1)) != 0;
+    if (hasNormals && hasUV)
+        return;
+
+    // (hook, the index of its normal parameter, of its uv parameter)
+    static const struct { const char* name; size_t normal; size_t uv; } hooks[] = {
+        {"surfaceDisplace", 1, 3}, {"surfaceDisplaceNormal", 1, 3}, {"surfaceVertex", 1, 3}};
+    for (const auto& hook : hooks){
+        const std::string name = hook.name;
+        size_t at = 0;
+        while ((at = code.find(name, at)) != std::string::npos){
+            const size_t start = at;
+            at += name.size();
+            if ((start > 0 && isIdentifier(code[start - 1])) || (at < code.size() && isIdentifier(code[at])))
+                continue;
+            size_t open = at;
+            while (open < code.size() && std::isspace((unsigned char)code[open]))
+                open++;
+            if (open >= code.size() || code[open] != '(')
+                continue;
+            const size_t close = code.find(')', open);
+            if (close == std::string::npos)
+                break;
+            size_t brace = close + 1;
+            while (brace < code.size() && std::isspace((unsigned char)code[brace]))
+                brace++;
+            // a definition (a call or a prototype has no body)
+            if (brace >= code.size() || code[brace] != '{')
+                continue;
+            // its parameters' names: the last identifier of each
+            std::vector<std::string> params;
+            size_t from = open + 1;
+            while (from <= close){
+                size_t comma = code.find(',', from);
+                if (comma == std::string::npos || comma > close)
+                    comma = close;
+                size_t e = comma;
+                while (e > from && !isIdentifier(code[e - 1]))
+                    e--;
+                size_t b = e;
+                while (b > from && isIdentifier(code[b - 1]))
+                    b--;
+                params.push_back(code.substr(b, e - b));
+                from = comma + 1;
+            }
+            size_t end = brace + 1;
+            for (int depth = 1; end < code.size() && depth > 0; end++){
+                if (code[end] == '{')
+                    depth++;
+                else if (code[end] == '}')
+                    depth--;
+            }
+            const std::string body = code.substr(brace, end - brace);
+            auto reads = [&](size_t index){
+                if (index >= params.size() || params[index].empty())
+                    return false;
+                const std::string& param = params[index];
+                for (size_t p = body.find(param); p != std::string::npos; p = body.find(param, p + 1)){
+                    if ((p == 0 || !isIdentifier(body[p - 1])) && (p + param.size() >= body.size() || !isIdentifier(body[p + param.size()])))
+                        return true;
+                }
+                return false;
+            };
+            const int line = 1 + (int)std::count(code.begin(), code.begin() + (std::ptrdiff_t)start, '\n');
+            if (!hasUV && reads(hook.uv))
+                diagnostics.push_back({file, line, false, name + " reads its uv, which is 0 without @require uv1 or vertexuv1 "
+                                                          "(vertexuv1: the vertex stage alone, no v_uv1)"});
+            if (!hasNormals && reads(hook.normal))
+                diagnostics.push_back({file, line, false, name + " reads its normal, which is the model's +Y without @require "
+                                                          "normals or vertexnormals (vertexnormals: the vertex stage alone, no v_normal)"});
+            at = end;
         }
     }
 }
@@ -1315,6 +1438,17 @@ const ShaderManifestTexture* ShaderManifest::getMainTexture() const{
             return &texture;
     }
     return textures.empty() ? nullptr : &textures.front();
+}
+
+const ShaderManifestProperty* ShaderManifest::getMainColor() const{
+    const ShaderManifestProperty* named = nullptr;
+    for (const ShaderManifestProperty& property : properties){
+        if (property.main)
+            return &property;
+        if (!named && property.member == "baseColor" && isColorKind(property.kind))
+            named = &property;
+    }
+    return named;
 }
 
 const ShaderManifestPalette* ShaderManifest::findPalette(const std::string& uniform) const{
@@ -1687,7 +1821,8 @@ std::vector<std::string> ShaderManifest::getRequireNames(uint32_t require){
         {ShaderRequire_SceneDepth, "scenedepth"}, {ShaderRequire_SceneColor, "scenecolor"},
         {ShaderRequire_Environment, "environment"}, {ShaderRequire_NormalMap, "normalmap"},
         {ShaderRequire_PlanarReflection, "planarreflection"}, {ShaderRequire_WaterExclusion, "waterexclusion"},
-        {ShaderRequire_WaterWake, "waterwake"}, {ShaderRequire_VertexNormals, "vertexnormals"}};
+        {ShaderRequire_WaterWake, "waterwake"}, {ShaderRequire_VertexNormals, "vertexnormals"},
+        {ShaderRequire_VertexUV1, "vertexuv1"}};
     std::vector<std::string> result;
     for (const auto& name : names){
         if (require & name.first)
@@ -2017,6 +2152,25 @@ bool ShaderLibraryValues::setTexture(std::vector<std::pair<std::string, Texture>
     return true;
 }
 
+bool ShaderLibraryValues::setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const Texture& texture){
+    for (size_t t = 0; t < textures.size(); t++){
+        if (textures[t].first != uniform)
+            continue;
+        if (texture.empty()){
+            textures.erase(textures.begin() + t);
+            return true;
+        }
+        if (textures[t].second == texture)
+            return false;
+        textures[t].second = texture;
+        return true;
+    }
+    if (texture.empty())
+        return false;
+    textures.push_back({uniform, texture});
+    return true;
+}
+
 bool ShaderLibraryValues::setCubeTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const std::string& path){
     if (path.empty())
         return setTexture(textures, uniform, path);
@@ -2120,8 +2274,10 @@ std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& re
         if (frag != sources.end()){
             found = true;
             manifest->parse(frag->second, "engine/shaderlib/" + fragPath);
-            if (auto vert = sources.find(vertPath); vert != sources.end())
+            if (auto vert = sources.find(vertPath); vert != sources.end()){
                 manifest->parse(vert->second, "engine/shaderlib/" + vertPath);
+                manifest->checkVertexHooks(vert->second, "engine/shaderlib/" + vertPath);
+            }
             manifest->checkComplete("engine/shaderlib/" + fragPath, true);
         }
     }else{
@@ -2132,8 +2288,11 @@ std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& re
             found = true;
             manifest->parse(content, fragFile);
             manifest->litStochasticParams = ShaderManifest::definesLitStochasticParams(content);
-            if (c.forkReader(vertFile, content))
+            if (c.forkReader(vertFile, content)){
                 manifest->parse(content, vertFile);
+                if (manifest->present)
+                    manifest->checkVertexHooks(content, vertFile);
+            }
             if (manifest->present)
                 manifest->checkComplete(fragFile, false);
         }

@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// AC25's logic below the UI (docs/specs/S104-level-design.md R105, R107, R109, O5):
+// AC25's logic below the UI (docs/specs/S106-level-design.md R105, R107, R109, O5):
 // editor/tilemap/TileRulesWindowLogic, what the Tile Rules window does to a document apart from
 // drawing it.
 //

@@ -64,6 +64,8 @@ namespace jasperengine{
         bool isMovingPlatforms() const;
         void setInheritPlatformYaw(bool inherit);
         bool isInheritPlatformYaw() const;
+        void setPushedByKinematics(bool pushed);
+        bool isPushedByKinematics() const;
         void setDetectCollisions(bool detect);
         bool isDetectCollisions() const;
         void setCharacterCollisions(bool collide);

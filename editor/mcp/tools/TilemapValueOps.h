@@ -3,7 +3,7 @@
 
 #pragma once
 
-// edit_tilemap's values work and get_tilemap's Values and Rule layers (docs/specs/S104-level-design.md
+// edit_tilemap's values work and get_tilemap's Values and Rule layers (docs/specs/S106-level-design.md
 // R2, R4, R119, R121, R124, R127; agent guide docs/mcp/guide/tilemaps.md "Values and Tile Rules").
 // TilemapGridTools.cpp hands these the `values` op, a `tileset` naming a .tilerules on a create, and
 // the Values and Rule layer parts of its reads; the writes are tilemap/ValueBrush.h's (the Scene

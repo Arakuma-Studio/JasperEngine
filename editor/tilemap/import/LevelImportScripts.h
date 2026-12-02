@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The files a map import generates for its objects and enums (docs/specs/S104-level-design.md R74,
+// The files a map import generates for its objects and enums (docs/specs/S106-level-design.md R74,
 // R77, R78): an entity's Lua script whose `properties` declare its fields (types, ranges,
 // defaults, enum, gizmo hints), the `---@enum` module of an LDtk enum, and the placement block a
 // generated prefab carries. Pure text: the same plan gives the same bytes (R129, R139).

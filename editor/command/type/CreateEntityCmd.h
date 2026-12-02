@@ -98,6 +98,8 @@ namespace jasperengine::editor{
         LATTICE,
         LOCAL_VOLUMETRIC_FOG,
         VOLUMETRIC_CLOUDS,
+        // a Decal Projector and the Mesh it draws (docs/specs/decal-projector.md)
+        DECAL_PROJECTOR,
         // GameObject › Spline (S18 R23): a spline configured by its preset (SplinePresets).
         // SPLINE_DRAW is an empty spline the Draw Spline tool starts on.
         SPLINE_EMPTY,
@@ -147,7 +149,10 @@ namespace jasperengine::editor{
         // (1 x 1, upright, facing +Z)
         CONE,
         QUAD,
-        // GameObject > 2D Object > Level, Level World, Object Layer (S104 R117): a Transform and the
+        // GameObject > Light > Presets > <preset> (docs/specs/S105-baked-dynamic-lighting.md R71): the
+        // preset's Point light; the Hierarchy makes it (LightPresetCmd::create, a POINT_LIGHT)
+        LIGHT_PRESET,
+        // GameObject > 2D Object > Level, Level World, Object Layer (S106 R117): a Transform and the
         // component (a Level in the scene's least used palette colour, R108)
         LEVEL,
         LEVEL_WORLD,

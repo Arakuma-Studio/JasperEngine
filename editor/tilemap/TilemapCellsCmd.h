@@ -5,7 +5,7 @@
 // layer, the changed cells (coordinate, old and new value and terrain). The cells were already
 // applied by the stroke (TilemapBrush writes as it goes); execute reapplies them for redo. The
 // TilemapSystem rebuilds the touched chunks by their revisions, so writing the store is all an
-// edit does. S104 D11: a layer's changes may also hold baked-entry changes per cell (R40), which
+// edit does. S106 D11: a layer's changes may also hold baked-entry changes per cell (R40), which
 // undo and redo put back with the cells; a Values layer's values are its terrain plane (D1).
 
 #pragma once

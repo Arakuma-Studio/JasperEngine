@@ -432,6 +432,12 @@ void spawn(Session& session, const std::string& project, const char* executableN
         throw Failure{Connection, tail.substr(locked, end == std::string::npos ? std::string::npos : end - locked) +
                                   " (attach to that editor with --port, or close it)"};
     }
+    // the project did not load (its project.yaml, a missing folder): the caller's to fix
+    const size_t unavailable = tail.find("project_unavailable: could not");
+    if (unavailable != std::string::npos) {
+        const size_t end = tail.find('\n', unavailable);
+        throw Failure{Usage, tail.substr(unavailable, end == std::string::npos ? std::string::npos : end - unavailable)};
+    }
     lastSpawnFailed = true;
     throw Failure{error.exitCode, std::string(error.what())};
 }
@@ -957,6 +963,8 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
             std::cout << "Usage: " << commandName(executableName) << " batch [options] [--continue] [--atomic] < calls.ndjson\n\n"
                       << "One {\"tool\": name, \"arguments\": {...}} per line (blank and # lines skipped), run in order over one\n"
                       << "session; one JSON envelope line per call. Stops at the first failure unless --continue.\n"
+                      << "A line that fails the schema check stops the batch before any call; with --continue it\n"
+                      << "prints its usage envelope and the valid lines run.\n"
                       << "--atomic sends the lines as one batch call with undo_group (one undo step; at most 200 lines).\n"
                       << "The exit code is the highest of the calls'. Options as for call (call --help).\n";
             return Ok;
@@ -1004,10 +1012,28 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
         Session session;
         connect(session, o, executableName);
         editor = session.editor;
-        for (const BatchLine& line : lines) {
-            const Json& def = findToolOrThrow(session.catalog, line.tool);
-            const std::vector<std::string> errors = validate(closedSchema(def), line.arguments, true);
-            if (!errors.empty()) throw UsageError("line " + std::to_string(line.line) + " (" + line.tool + "): " + errors[0]);
+        // every line is checked against the live schemas before anything runs. Without --continue
+        // (and with --atomic: one batch call) one invalid line stops the batch before any call; with
+        // --continue an invalid line is a failed outcome of its own and the valid ones run (#57)
+        std::vector<std::string> invalid(lines.size());
+        size_t invalidCount = 0;
+        for (size_t k = 0; k < lines.size(); k++) {
+            const BatchLine& line = lines[k];
+            try {
+                const Json& def = findToolOrThrow(session.catalog, line.tool);
+                const std::vector<std::string> errors = validate(closedSchema(def), line.arguments, true);
+                if (!errors.empty()) invalid[k] = errors[0];
+            } catch (const UsageError& e) {
+                invalid[k] = e.what();
+            }
+            if (invalid[k].empty()) continue;
+            invalid[k] = "line " + std::to_string(line.line) + " (" + line.tool + "): " + invalid[k];
+            invalidCount++;
+        }
+        if (invalidCount > 0 && (!o.continueOnError || o.atomic)) {
+            const auto first = std::find_if(invalid.begin(), invalid.end(), [](const std::string& e) { return !e.empty(); });
+            throw UsageError(*first + "; nothing ran (" + std::to_string(invalidCount) + " of " + std::to_string(lines.size()) +
+                             " lines invalid" + (o.atomic ? "" : "; --continue runs the valid ones") + ")");
         }
 
         int worst = Ok;
@@ -1016,7 +1042,8 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
             for (const BatchLine& line : lines) calls.push_back(Json{{"tool", line.tool}, {"arguments", line.arguments}});
             CallOutcome whole = outcomeOf(o, "batch", toolCall(session, o, "batch", Json{{"calls", calls}, {"undo_group", true},
                                                                                      {"stop_on_error", !o.continueOnError}}));
-            if (whole.exit != Ok || !whole.structured.contains("results")) {
+            // a batch with a failed call is an error result that keeps its results (#578)
+            if ((whole.exit != Ok && whole.exit != ToolError) || !whole.structured.is_object() || !whole.structured.contains("results")) {
                 print(o, whole, session.editor);
                 return whole.exit == Ok ? Internal : whole.exit;
             }
@@ -1035,7 +1062,17 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
             }
             return worst;
         }
-        for (const BatchLine& line : lines) {
+        for (size_t k = 0; k < lines.size(); k++) {
+            const BatchLine& line = lines[k];
+            if (!invalid[k].empty()) {
+                CallOutcome skipped;
+                skipped.tool = line.tool;
+                skipped.exit = Usage;
+                skipped.error = invalid[k] + " (not run)";
+                print(o, skipped, session.editor);
+                worst = std::max(worst, skipped.exit);
+                continue;
+            }
             CallOutcome out = outcomeOf(o, line.tool, toolCall(session, o, line.tool, line.arguments));
             print(o, out, session.editor);
             worst = std::max(worst, out.exit);

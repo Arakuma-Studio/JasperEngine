@@ -3,6 +3,7 @@
 
 #include "TextureSynthesisWindow.h"
 #include "util/FileUtils.h"
+#include "widget/CanvasNavigation.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -1130,12 +1131,17 @@ void TextureSynthesisWindow::drawCanvas(const ImVec2& size) {
     ImGuiIO& io = ImGui::GetIO();
     const bool overExample = showExample && exMax.x > exMin.x && ImGui::IsMouseHoveringRect(exMin, exMax);
     const bool canPaint = paintMode && overExample && !isRunning();
-    if (hovered && io.MouseWheel != 0.0f) {
+    // a trackpad: a pinch zooms as the wheel, a two-finger drag pans
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##SynthesisCanvasNavigation"), hovered);
+    pan.x += nav.panX;
+    pan.y += nav.panY;
+    if (nav.wheelY != 0.0f || nav.zoom != 0.0f) {
         if (io.KeyCtrl && paintMode) {
-            brushSize = std::clamp(brushSize * (io.MouseWheel > 0 ? 1.15f : 1.0f / 1.15f), 1.0f, 256.0f);
+            const float step = nav.wheelY != 0.0f ? (nav.wheelY > 0 ? 1.15f : 1.0f / 1.15f) : std::pow(1.15f, nav.zoom);
+            brushSize = std::clamp(brushSize * step, 1.0f, 256.0f);
         } else {
             // zoom about the cursor
-            const float factor = io.MouseWheel > 0 ? 1.2f : 1.0f / 1.2f;
+            const float factor = nav.wheelY != 0.0f ? (nav.wheelY > 0 ? 1.2f : 1.0f / 1.2f) : std::pow(1.2f, nav.zoom);
             const float next = std::clamp(zoom * factor, 0.1f, 64.0f);
             const ImVec2 areaCenter = view == View::SideBySide && !overExample
                                           ? ImVec2(resultArea.x + resultSize.x * 0.5f, resultArea.y + resultSize.y * 0.5f)

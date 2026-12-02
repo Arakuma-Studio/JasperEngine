@@ -12,7 +12,7 @@ namespace jasperengine::editor {
     class Project;
     struct SceneProject;
 
-    // The Scene view's side of the script-field gizmos (docs/specs/S104-level-design.md R45, R46, R113):
+    // The Scene view's side of the script-field gizmos (docs/specs/S106-level-design.md R45, R46, R113):
     // each frame it gathers the selected objects' gizmos, or every object's while Gizmos > Field
     // Gizmos is on (FieldGizmos), and draws them over the view's image, batched by kind; the error
     // marks always. The selected objects' points, path and loop values get handles: a drag moves one,

@@ -4,7 +4,7 @@
 // AC14 (docs/specs/S50-grid-tilemap.md R51): a NavGrid whose source is a Tilemap Layer takes each
 // cell's area from the tile at its centre: the tile's nav_area wins, else S19's tile-name table,
 // else walkable; an empty cell takes emptyCellArea. The tile at a point is the drawn one: on a
-// dual-grid layer, half a cell down-left (R27). S104 AC7 (R7): a Values layer gives each value's
+// dual-grid layer, half a cell down-left (R27). S106 AC7 (R7): a Values layer gives each value's
 // nav_area; a solid value without one is not walkable, any other cell the default area.
 
 #include "NavTestUtil.h"
@@ -139,7 +139,7 @@ TEST_F(NavGridTilemapTest, TileAnchorGivesTheDrawnTile) {
     EXPECT_EQ(navGrid.getCellArea(GridCell{3, 1}), 4);
 }
 
-// S104 R7: a Values layer as the source: nav_area first, a solid value without one blocks, every
+// S106 R7: a Values layer as the source: nav_area first, a solid value without one blocks, every
 // other cell (an empty one, a value without an area) is walkable; the table missing fails the
 // rebuild with the reason (R136)
 TEST_F(NavGridTilemapTest, ValuesLayerAreasComeFromTheValueTable) {

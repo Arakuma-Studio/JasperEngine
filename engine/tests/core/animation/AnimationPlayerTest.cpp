@@ -30,6 +30,7 @@
 #include "animation/ClipBinding.h"
 
 #include "lua.hpp"
+#include "LuaBridge.h"
 
 #include <algorithm>
 #include <atomic>
@@ -257,6 +258,74 @@ TEST_F(Player, DuplicateStateNamesWarnOncePerPlayer){
         if (warning.find("Animation Player 'Other': duplicate state names") != std::string::npos) forOther++;
     }
     EXPECT_EQ(forOther, 1u);
+}
+
+// #360: a playing clip whose tracks name no GameObject under the player warns once (not again
+// on the retries of its unresolved paths), and its state tells it to scripts
+TEST_F(Player, AClipThatBindsNothingWarnsOnce){
+    AnimationPlayer object = player({{"other", playerSlide("mixamorig:Arm", 3.0f)}, {"slide", playerSlide("Arm", 3.0f)}});
+    auto unbound = [](){
+        size_t count = 0;
+        for (const std::string& warning : animtest::takeWarnings()){
+            if (warning.find("binds none of its") == std::string::npos) continue;
+            EXPECT_NE(warning.find("Animation Player 'Hero': state 'other' plays but binds none of its 1 tracks"), std::string::npos) << warning;
+            EXPECT_NE(warning.find("'mixamorig:Arm'"), std::string::npos) << warning;
+            count++;
+        }
+        return count;
+    };
+    animtest::takeWarnings();
+    step(0.0);
+    EXPECT_EQ(unbound(), 0u) << "not playing: quiet";
+    object.play("other");
+    step(0.1);
+    EXPECT_EQ(unbound(), 1u);
+    step(0.3, 5);
+    EXPECT_EQ(unbound(), 0u) << "once per state and clip";
+    EXPECT_EQ(object.getState("other").getTrackCount(), 1);
+    EXPECT_EQ(object.getState("other").getBoundTracks(), 0);
+    object.play("slide");
+    step(0.1);
+    EXPECT_EQ(unbound(), 0u);
+    EXPECT_EQ(object.getState("slide").getBoundTracks(), 1);
+
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_TRUE(L != nullptr);
+    luabridge::setGlobal(L, object, "unboundPlayer");
+    ASSERT_EQ(luaL_dostring(L,
+        "local p = unboundPlayer\n"
+        "unboundResult = tostring(p:getState('other').boundTracks) .. '/' .. tostring(p:getState('other').trackCount) .. '|' ..\n"
+        "  tostring(p:getState('slide').boundTracks) .. '/' .. tostring(p:getState('slide').trackCount)"), LUA_OK) << lua_tostring(L, -1);
+    lua_getglobal(L, "unboundResult");
+    const std::string result = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+    lua_pop(L, 1);
+    EXPECT_EQ(result, "0/1|1/1");
+    luabridge::setGlobal(L, luabridge::LuaRef(L), "unboundPlayer");
+}
+
+// #532: a clip path in the editor's "assets/..." form plays (read relative to the assets folder);
+// a folder that is really named "assets" keeps its path; from Lua too
+TEST_F(Player, AddClipReadsTheAssetsFormRelativeToTheAssetsFolder){
+    const std::string path = clip("slide", playerSlide("Arm", 3.0f));
+    AnimationPlayer object(&scene, root);
+    object.setPlayAutomatically(false);
+    ASSERT_TRUE(object.addClip("assets/" + path, "slide"));
+    EXPECT_EQ(object.getState("slide").getClip(), path);
+    animtest::writeAsset("assets/" + prefix + "real.anim", anim::writeClip(playerSlide("Arm", 5.0f)));
+    ASSERT_TRUE(object.addClip("assets/" + prefix + "real.anim", "real"));
+    EXPECT_EQ(object.getState("real").getClip(), "assets/" + prefix + "real.anim");
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_TRUE(L != nullptr);
+    luabridge::setGlobal(L, object, "assetsPlayer");
+    ASSERT_EQ(luaL_dostring(L, ("assetsPlayer:addClip('assets/" + path + "', 'lua')").c_str()), LUA_OK) << lua_tostring(L, -1);
+    luabridge::setGlobal(L, luabridge::LuaRef(L), "assetsPlayer");
+    EXPECT_EQ(object.getState("lua").getClip(), path);
+    object.play("slide");
+    step(0.5);
+    EXPECT_NEAR(x(arm), 1.5f, 1e-4f) << "the clip loaded";
+    object.play("real");
+    step(0.5);
+    EXPECT_NEAR(x(arm), 2.5f, 1e-4f);
 }
 
 TEST_F(Player, DefaultClipAndNoAutoplay){

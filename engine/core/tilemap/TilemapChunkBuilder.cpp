@@ -51,7 +51,7 @@ namespace{
         CellCoord cell;
         uint32_t value = 0;
         const TileRenderInfo* info = nullptr;
-        // an entry's (S104 R37): its pixel offset and alpha
+        // an entry's (S106 R37): its pixel offset and alpha
         int16_t offsetX = 0;
         int16_t offsetY = 0;
         uint8_t alpha = 255;
@@ -177,7 +177,7 @@ void tilechunk::build(const TilemapChunkParams& params, ChunkCoord coord, Sprite
     std::vector<PlacedCell> placed;
     // one page (the usual tileset) needs no grouping by page
     bool severalPages = false;
-    // S104: an entry with an offset reaches past its cell; a cell drawing more than one tile
+    // S106: an entry with an offset reaches past its cell; a cell drawing more than one tile
     // stacks them, in an order a grouping by page must not break
     bool offsetEntries = false;
     bool stacked = false;
@@ -188,7 +188,7 @@ void tilechunk::build(const TilemapChunkParams& params, ChunkCoord coord, Sprite
     auto place = [&](int index, uint32_t value, int16_t offsetX, int16_t offsetY, uint8_t alpha){
         const TileRenderInfo* info = params.tileset->tile(cellValueTile(value));
         if (!info)
-            return false;                // R90 (S104 R25): a missing id draws nothing and keeps its cell
+            return false;                // R90 (S106 R25): a missing id draws nothing and keeps its cell
         severalPages = severalPages || (!placed.empty() && placed.front().info->page != info->page);
         placed.push_back({CellCoord{origin.x + index % size, origin.y + index / size}, value, info, offsetX, offsetY, alpha});
         return true;
@@ -238,7 +238,7 @@ void tilechunk::build(const TilemapChunkParams& params, ChunkCoord coord, Sprite
             next = end;
         }
     }
-    // R32: where tiles may overlap the painter's order wins; otherwise one draw per page (S104
+    // R32: where tiles may overlap the painter's order wins; otherwise one draw per page (S106
     // R36: entries with offsets, or stacks across pages, take the painter's path too)
     bool overlap = params.individual || tilegrid::layoutOverlaps(params.grid) || offsetEntries || (stacked && severalPages);
     const double ppu = params.pixelsPerUnit;

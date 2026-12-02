@@ -24,6 +24,16 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 77, 0, 0, 1]
+  AudioListenerComponent:
+    position: [113, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 113, 0, 0, 1]
+  AudioReverbZoneComponent:
+    position: [114, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 114, 0, 0, 1]
   AudioSnapshotComponent:
     position: [91, 0, 0]
     rotation: [1, 0, 0, 0]
@@ -89,6 +99,11 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 22, 0, 0, 1]
+  DecalProjectorComponent:
+    position: [112, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 112, 0, 0, 1]
   DialogueRunnerComponent:
     position: [107, 0, 0]
     rotation: [1, 0, 0, 0]
@@ -180,15 +195,15 @@ AllComponents:
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 47, 0, 0, 1]
   LevelComponent:
-    position: [112, 0, 0]
+    position: [115, 0, 0]
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
-    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 112, 0, 0, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 115, 0, 0, 1]
   LevelWorldComponent:
-    position: [113, 0, 0]
+    position: [116, 0, 0]
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
-    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 113, 0, 0, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 116, 0, 0, 1]
   Light2DComponent:
     position: [49, 0, 0]
     rotation: [1, 0, 0, 0]
@@ -210,10 +225,10 @@ AllComponents:
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 58, 0, 0, 1]
   MapImportComponent:
-    position: [115, 0, 0]
+    position: [118, 0, 0]
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
-    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 115, 0, 0, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 118, 0, 0, 1]
   MeshComponent:
     position: [2, 0, 0]
     rotation: [1, 0, 0, 0]
@@ -270,10 +285,10 @@ AllComponents:
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 67, 0, 0, 1]
   ObjectLayerComponent:
-    position: [114, 0, 0]
+    position: [117, 0, 0]
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
-    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 114, 0, 0, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 117, 0, 0, 1]
   OnScreenButtonComponent:
     position: [82, 0, 0]
     rotation: [1, 0, 0, 0]

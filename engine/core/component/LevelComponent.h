@@ -12,7 +12,7 @@
 
 namespace jasperengine{
 
-    // A Level (docs/specs/S104-level-design.md R55, R58, §6.3): its GameObject is a rectangle of
+    // A Level (docs/specs/S106-level-design.md R55, R58, §6.3): its GameObject is a rectangle of
     // the world with content, its descendants (Grids, layers, Object Layers, objects). The
     // rectangle runs from the GameObject's position, its bottom-left corner, `size` world units
     // right and up. Under a Level World its neighbours and activation follow (R56-R62); alone it
