@@ -47,8 +47,9 @@ if [[ -n "${MCP_RELEASE_PLAYERS:-}" ]]; then
     # (from here: the web build and the tests run meanwhile; a file that needs the runtime waits for it)
     tools/ci/nightly-mcp-players.sh "${players_from[@]}" "$JASPER_MCP_RELEASE_PLAYERS" &
     FETCH=$!
-    # a shard that never needed the runtime does not wait for it
-    trap '[[ -n "$FETCH" ]] && kill "$FETCH" 2> /dev/null; true' EXIT
+    # a shard that never needed the runtime does not wait for it. (`|| true`: under set -e a failed kill, the
+    # fetcher having ended already, made the trap exit 1, so a shard that had passed its gate failed)
+    trap 'kill "$FETCH" 2> /dev/null || true' EXIT
 fi
 if [[ "${MCP_WEB_BUILD:-0}" == 1 ]]; then
     LANE=nightly

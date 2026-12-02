@@ -161,6 +161,43 @@ class NightlyMcpPlayersTest(unittest.TestCase):
             self.assertEqual(self.run_script(*args).returncode, 2, args)
 
 
+class ShardExitTest(unittest.TestCase):
+    """mcp_shard.sh with MCP_RELEASE_PLAYERS exits with its gate's verdict whether the fetcher has ended or still runs
+    (nightly 46746928762: 8 shards that passed their gate failed, the trap's kill of the ended fetcher exiting 1)."""
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp(prefix="mcp-shard-exit-test-"))
+        (self.repo / "tools/ci").mkdir(parents=True)
+        shutil.copy2(HERE / "mcp_shard.sh", self.repo / "tools/ci/mcp_shard.sh")
+        stubs = {"tools/build.sh": "#!/bin/bash\nexit 0\n",
+                 "tools/ci/mcp_gate.py": "import sys\nsys.exit(0)\n",
+                 "tools/ci/nightly-mcp-players.sh": '#!/bin/bash\nexec sleep "$MCP_STUB_FETCH_SECONDS"\n',
+                 "build/linux/editor-install/bin/jasperengine-editor": "#!/bin/bash\n",
+                 "plan/mcp-plan/plan-1.json": "{}\n"}
+        for name, text in stubs.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+            (self.repo / name).chmod(0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.repo, ignore_errors=True)
+
+    def shard(self, fetch_seconds: str) -> subprocess.CompletedProcess:
+        environ = dict(os.environ, MCP_RELEASE_PLAYERS=f"run 42 {VERSION}", MCP_STUB_FETCH_SECONDS=fetch_seconds)
+        return subprocess.run(["bash", str(self.repo / "tools/ci/mcp_shard.sh"), "1", "plan"], capture_output=True, text=True,
+                              env=environ, timeout=60)
+
+    def test_a_passed_shard_passes_after_the_fetcher_ended(self):
+        p = self.shard("0")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_a_passed_shard_passes_and_stops_a_fetcher_still_waiting(self):
+        t0 = time.monotonic()
+        p = self.shard("30")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertLess(time.monotonic() - t0, 20)
+
+
 class NightlyWiringTest(unittest.TestCase):
     """The shards take the players of the release decide names, without waiting for the release job."""
 
