@@ -759,3 +759,12 @@ with measurements.
   `JASPERENGINE_ANDROID_THINLTO` takes no default from the environment, so Android's shared-tree build still links with
   ThinLTO against the machine-code archive. It needs that switch, as `JASPERENGINE_RELEASE_LTO` has, before its
   sections can compare within 1 %.
+- **(o) R7's Apple slices: a game of any slice of a universal archive fits it.** R7 hashes the toolchain identity, whose
+  `toolchain-arch` line names the configure's `CMAKE_OSX_ARCHITECTURES`. The macOS archives are universal (R2), and the
+  editor's game configure names no architecture: the compiler builds the host's slice, as a shared-tree build does. The
+  first nightly with the archives (run 46746928762) fell back to the shared tree on every macOS leg with `this build has
+  'toolchain-arch ' where the archive has 'toolchain-arch arm64,x86_64 '`. So a game's line names the slice it compiles
+  (`CMAKE_SYSTEM_PROCESSOR` when it names none), and a game whose slices are all in the archive's, with the same SDK,
+  matches: `ld` links that slice of the universal libraries. The game stays the host's slice, the same as its
+  shared-tree build (R10). Another slice, or another SDK, is still a mismatch. The archives and their fingerprints are
+  unchanged (`jasperengine_enginelib_fit_architectures`, `tools/tests/enginelib-fingerprint/run.cmake`).
