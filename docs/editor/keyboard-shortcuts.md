@@ -429,6 +429,25 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Select Parent | Escape | Title Designer |
 | Bake Now | Ctrl+B | Title Designer |
 
+## Visual Effect Designer
+
+| Command | Shortcut | Context |
+|---|---|---|
+| Play / Pause | Space | Visual Effect Designer |
+| Orbit Tool | V | Visual Effect Designer |
+| Draw Path Tool | D | Visual Effect Designer |
+| Previous Frame | , | Visual Effect Designer |
+| Next Frame | . | Visual Effect Designer |
+| Go to Start | Home | Visual Effect Designer |
+| Go to End | End | Visual Effect Designer |
+| Add Marker | M | Visual Effect Designer |
+| Delete | Delete / Backspace | Visual Effect Designer |
+| Duplicate Layers | Ctrl+D | Visual Effect Designer |
+| Copy Layers | Ctrl+C | Visual Effect Designer |
+| Paste Layers | Ctrl+V | Visual Effect Designer |
+| Select All Layers | Ctrl+A | Visual Effect Designer |
+| Frame Selection | F | Visual Effect Designer |
+
 ## Sound Browser
 
 | Command | Shortcut | Context |
