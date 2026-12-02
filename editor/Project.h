@@ -1413,6 +1413,7 @@ namespace jasperengine::editor{
         // and the modules a build needs, what the build ships (S34)
         friend class ModuleUsageDetector;
         friend class ScriptAttach;
+        friend class ModelUsageIndex;
         std::shared_ptr<PlaySession> buildRuntimeSceneStack(uint32_t sceneId, std::vector<size_t>& stackIndices);
         Entity getSceneCamera(const SceneProject* sceneProject) const;
         void cleanupPlaySession(const std::shared_ptr<PlaySession>& session);
