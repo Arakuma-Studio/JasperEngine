@@ -912,7 +912,16 @@ entry (S80's), extended with the files above.
   (types into the property search), `library` (`{tab, family, query}`), `preview_as`, `background`,
   `device` (`{profile, orientation, display_height}`), `zoom` (number or `"fit"`). The result adds
   `state`: `{path, selection, panel, zoom, preview_as, busy, staged, preview_active, last_render_ms,
-  rect}`.
+  rect}`. `busy` is true while the canvas will change without an edit: a render running, the view
+  not settled (R29), an Auto draft waiting for its full render (R68), or the view still drawing a
+  finished image (`canvas.settling`: its settle frames, more while its scene loads); `canvas.title_drawn`
+  is true once a complete draw showed the image; `messages_until` is the seconds until the last
+  timed status-bar message (a notice, an agent edit's chip, a toast, an error) clears; `covered` is
+  true while the editor's Loading modal (a resource build) dims every window, and `busy` with it;
+  `previews: {pending, parked, failed}` counts the Layers thumbnails and Library tiles still to come:
+  `pending` those shown and rendering or settling (their shader builds open that modal), with `busy`;
+  `parked` those the window cannot show now (a hidden tab or scroll, the editor minimised), which
+  render once shown and are not waited for; `failed` those shown whose last render failed (#646).
 - **R79. `screenshot`** (core) gains the view `"title_designer"`: the editor framebuffer cropped to
   the window's rect (fronting its tab, as `focus`), so an agent sees exactly what a person sees; the
   title alone at full resolution stays `render_title`'s.

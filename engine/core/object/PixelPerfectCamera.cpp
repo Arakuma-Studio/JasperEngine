@@ -101,6 +101,28 @@ Vector4 PixelPerfectCamera::getLetterboxColor() const{
     return getComponent<PixelPerfectCameraComponent>().letterboxColor;
 }
 
+int jasperengine::pixelPerfectPixelsPerUnit(const PixelPerfectCameraComponent& component){
+    return component.assetsPixelsPerUnit > 0 ? (int)std::min(component.assetsPixelsPerUnit, 256u) : Engine::getPixelsPerUnit();
+}
+
+void PixelPerfectCamera::setAssetsPixelsPerUnit(unsigned int pixelsPerUnit){
+    getComponent<PixelPerfectCameraComponent>().assetsPixelsPerUnit = std::min(pixelsPerUnit, 256u);
+    markChanged<PixelPerfectCameraComponent>();
+}
+
+unsigned int PixelPerfectCamera::getAssetsPixelsPerUnit() const{
+    return getComponent<PixelPerfectCameraComponent>().assetsPixelsPerUnit;
+}
+
+void PixelPerfectCamera::setKeepProjectCanvas(bool keepProjectCanvas){
+    getComponent<PixelPerfectCameraComponent>().keepProjectCanvas = keepProjectCanvas;
+    markChanged<PixelPerfectCameraComponent>();
+}
+
+bool PixelPerfectCamera::isKeepProjectCanvas() const{
+    return getComponent<PixelPerfectCameraComponent>().keepProjectCanvas;
+}
+
 int PixelPerfectCamera::getPixelRatio() const{
     return getComponent<PixelPerfectCameraComponent>().layout.scale;
 }
@@ -142,11 +164,14 @@ Vector3 PixelPerfectCamera::drawnOrigin() const{
     if (component.active)
         return component.snappedPosition;
     const Transform* transform = scene->findComponent<Transform>(entity);
-    return transform ? pixelart::snapWorld(transform->worldPosition, Engine::getPixelsPerUnit()) : Vector3(0, 0, 0);
+    return transform ? pixelart::snapWorld(transform->worldPosition, pixelPerfectPixelsPerUnit(component)) : Vector3(0, 0, 0);
 }
 
 float PixelPerfectCamera::baseHeight() const{
     const PixelPerfectCameraComponent& component = getComponent<PixelPerfectCameraComponent>();
+    // keeping the canvas, the camera spans a fraction of base pixels (S41 addendum A)
+    if (component.layout.extentHeight > 0.0f)
+        return component.layout.extentHeight;
     if (component.layout.baseHeight > 0)
         return (float)component.layout.baseHeight;
     if (component.referenceHeight > 0)
@@ -156,7 +181,7 @@ float PixelPerfectCamera::baseHeight() const{
 
 Vector2 PixelPerfectCamera::worldToPixel(Vector3 world) const{
     const Vector3 origin = drawnOrigin();
-    const float ppu = (float)Engine::getPixelsPerUnit();
+    const float ppu = (float)pixelPerfectPixelsPerUnit(getComponent<PixelPerfectCameraComponent>());
     const float x = (world.x - origin.x) * ppu;
     // a UI camera's world is y down from the image's top
     const float y = isUICamera() ? baseHeight() - (world.y - origin.y) * ppu : (world.y - origin.y) * ppu;
@@ -165,11 +190,11 @@ Vector2 PixelPerfectCamera::worldToPixel(Vector3 world) const{
 
 Vector3 PixelPerfectCamera::pixelToWorld(Vector2 pixel) const{
     const Vector3 origin = drawnOrigin();
-    const float ppu = (float)Engine::getPixelsPerUnit();
+    const float ppu = (float)pixelPerfectPixelsPerUnit(getComponent<PixelPerfectCameraComponent>());
     const float y = isUICamera() ? (baseHeight() - pixel.y) / ppu : pixel.y / ppu;
     return Vector3(origin.x + pixel.x / ppu, origin.y + y, origin.z);
 }
 
 Vector3 PixelPerfectCamera::roundToPixel(Vector3 world) const{
-    return pixelart::snapWorld(world, Engine::getPixelsPerUnit());
+    return pixelart::snapWorld(world, pixelPerfectPixelsPerUnit(getComponent<PixelPerfectCameraComponent>()));
 }

@@ -2808,6 +2808,8 @@ const FieldEntry kBody_PixelPerfectCameraComponent_fields[] = {
     JE_RF(PixelPerfectCameraComponent, rotationMode, 0xf779ad8au, Enum),
     JE_RF(PixelPerfectCameraComponent, subpixelSmoothing, 0xdd22b981u, Bool),
     JE_RF(PixelPerfectCameraComponent, letterboxColor, 0x7cab54bfu, Vector4),
+    JE_RF(PixelPerfectCameraComponent, keepProjectCanvas, 0x8b43cc2fu, Bool),
+    JE_RF(PixelPerfectCameraComponent, assetsPixelsPerUnit, 0x264184e8u, UInt),
 };
 const StructTable kBody_PixelPerfectCameraComponent{"pixelperfectcamera", kBody_PixelPerfectCameraComponent_fields, std::size(kBody_PixelPerfectCameraComponent_fields)};
 

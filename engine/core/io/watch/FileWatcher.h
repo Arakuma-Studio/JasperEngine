@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -77,9 +78,17 @@ namespace jasperengine {
         // The watch exclusions (S05 R2, the rule McpAutoSync used): a name starting with '.',
         // and build, node_modules and trash in any case. Applied to every component.
         JASPERENGINE_API bool isExcludedName(const std::string& name);
-        // Whether `path` (under `root`) has an excluded component below the root. Lexical, no
-        // filesystem call (no fs::relative: a path outside the root is excluded).
+        // Whether `path` (under `root`) has an excluded component below the root, or the
+        // application's predicate excludes it. Lexical, no filesystem call (no fs::relative: a
+        // path outside the root is excluded).
         JASPERENGINE_API bool isExcludedPath(const std::filesystem::path& root, const std::filesystem::path& path);
+        // Folders of the watched tree the application leaves out (the editor's Excluded Folders,
+        // docs/specs/excluded-folders.md): it gets a root-relative generic path ("docs/shots").
+        // Nothing is registered or reported inside them. Any thread; an empty function: none.
+        using ExcludedPredicate = std::function<bool(const std::string& relative)>;
+        JASPERENGINE_API void setExcludedPredicate(ExcludedPredicate excluded);
+        // The application's predicate alone, for a root-relative generic path ("" is the root)
+        JASPERENGINE_API bool isExcludedRelative(const std::string& relative);
         // Safe-save temporaries and backups (S05 R3): *.tmp, *~, .#*, *.swp, *.swx, 4913,
         // *.crdownload, *___jb_tmp___, *___jb_old___, *.kra~ and the atomic writer's *.je-tmp.
         // They take part in rename pairing but never reach a subscriber.

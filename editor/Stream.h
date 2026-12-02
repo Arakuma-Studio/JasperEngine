@@ -469,6 +469,9 @@ namespace jasperengine::editor {
         static TextureAlphaBorder stringToTextureAlphaBorder(const std::string& str);
 
         static YAML::Node encodeProject(Project* project);
+        // project.yaml excludedFolders: the valid entries (an invalid one is left out, and said
+        // when `report`)
+        static std::vector<std::string> decodeExcludedFolders(const YAML::Node& projectNode, bool report = true);
         // The workspace supplies the per-user half of the project (tabs, cameras,
         // viewport toggles); project.yaml no longer carries it. See Workspace.h.
         static void decodeProject(Project* project, const YAML::Node& node, const Workspace& workspace);

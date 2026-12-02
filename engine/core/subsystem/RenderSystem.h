@@ -786,6 +786,11 @@ namespace jasperengine{
 		// the sub-pixel smoothing's move of the image, base pixels (x right, y up of the image)
 		Vector2 shift;
 		Vector4 letterboxColor = Vector4(0, 0, 0, 1);
+		// Keep Project Canvas (S41 addendum A): the world over the project's view, no bars, the
+		// canvas and input untouched; layout.extentWidth/Height the base pixels it spans
+		bool keepCanvas = false;
+		// a perspective camera's: the z = 0 plane at k screen pixels per base pixel
+		bool perspective = false;
 	};
 
 	// The shaders one submesh draws with
@@ -2516,6 +2521,7 @@ namespace jasperengine{
 		float dynamicResolutionOverride = 0.0f;
 		// > 0: GPU milliseconds given to the controller in place of a measurement (MCP fake_gpu_ms)
 		float dynamicResolutionFakeGpuMs = 0.0f;
+		float dynamicResolutionFedFakeGpuMs = 0.0f;   // the pin the controller's measurements came from
 		// running, it keeps the GPU timer on for its GPU law (S15 R5)
 		bool dynamicResolutionGpuTiming = false;
 		void setDynamicResolutionGpuTiming(bool on);
@@ -2685,7 +2691,8 @@ namespace jasperengine{
 		// the main camera's of the view being drawn (the Game view's own in a secondary view)
 		const PixelPerfectDrive* viewPixelPerfect() const;
 		bool makePixelPerfectDrive(Entity cameraEntity, const CameraComponent& camera, const PixelPerfectCameraComponent& component,
-		                           bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive) const;
+		                           bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive,
+		                           const Rect& projectView) const;
 		void applyPixelPerfectClips(CameraComponent& camera, const PixelPerfectDrive& drive) const;
 		// R8: the view at the camera's snapped position, its residual into the drive (shift)
 		void snapPixelPerfectView(CameraComponent& camera, const Transform& transform, PixelPerfectDrive& drive) const;

@@ -1788,6 +1788,10 @@ namespace jasperengine::editor{
         // A build's settings snapshot (makeSettingsSnapshot): its setters keep their values and
         // apply nothing to the engine, the editor or the files of the project it was made from
         bool settingsSnapshot = false;
+        std::vector<std::string> excludedFolders;
+        // the predicate (ExcludedFolders, the watcher's) set from excludedFolders; rescan: what
+        // already walked the project (asset database, watcher, auto-sync, search) starts again
+        void applyExcludedFolders(bool rescan);
         // what the engine's SortingLayers holds for the open project, a snapshot's own (a Build
         // Profile's graphics.transparency_sort_* override)
         std::vector<SortingLayerInfo> snapshotSortingLayers;
@@ -2135,6 +2139,13 @@ namespace jasperengine::editor{
         std::filesystem::path getAssetsDir() const;
         // Scans the project's assets (S04): every asset gets its GUID before anything references it
         void openAssetDatabase();
+
+        // Project Settings > Editor > Excluded Folders (project.yaml excludedFolders,
+        // docs/specs/excluded-folders.md): project-relative globs no editor scan enters. A change
+        // applies at once: the asset database rescans, the file watcher and the MCP auto-sync
+        // start again on the new set.
+        const std::vector<std::string>& getExcludedFolders() const { return excludedFolders; }
+        void setExcludedFolders(const std::vector<std::string>& globs);
 
         void setLuaDir(const std::filesystem::path& luaDir);
         std::filesystem::path getLuaDir() const;

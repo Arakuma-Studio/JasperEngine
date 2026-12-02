@@ -19,13 +19,16 @@
 #include "texsynth/SynthesisRecipe.h"
 #include "texsynth/SynthesisSession.h"
 #include "util/Base64.h"
+#include "util/TestJobHold.h"
 #include "window/TextureSynthesisWindow.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <random>
 #include <set>
+#include <thread>
 
 namespace jasperengine::editor::mcp {
 
@@ -700,7 +703,11 @@ void synthesizeTextureTool(const CallPtr& call) {
         if (p.etaSeconds >= 0.0) message += ", about " + fixed(p.etaSeconds, 0) + " s left";
         job->setProgress(p.fraction, message);
     };
-    ts::SynthesisRun::Finished onFinished = [context, state, job](ts::SynthesisRun&) {
+    ts::SynthesisRun::Finished onFinished = [context, state, job](ts::SynthesisRun& run) {
+        // (JASPER_TEST_JOB_HOLD, on the run's own thread: a test's cancel lands before the end; shutdown cancels the run)
+        while (testJobHeld(state->root) && !job->cancelRequested() && !run.cancelRequested()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
         getEditorHost().enqueueMainThreadTask([context, state, job]() {
             // a continuation writes beneath the project, as the tool's run did
             McpWriteScope writeScope;

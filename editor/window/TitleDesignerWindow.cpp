@@ -37,6 +37,7 @@
 #include "util/SystemFonts.h"
 #include "util/UIProbe.h"
 #include "window/DeviceProfiles.h"
+#include "window/EditorModal.h"
 #include "window/InspectorWindowTitleArt.h"
 
 #include "imgui.h"
@@ -324,8 +325,8 @@ void TitleDesignerWindow::commitNamed(const ta::Json& ops, const std::string& na
 bool TitleDesignerWindow::needsFrames() const {
     if (!windowOpen || !canvas) return false;
     const titledesigner::CanvasRenderInfo& info = canvas->info();
-    return info.busy || info.rebuilding || now() - lastViewChange < 0.5 || doc.gestureActive() || (thumbnails && thumbnails->pendingCount() > 0) ||
-           (libraryTiles && libraryTiles->pendingCount() > 0) ||
+    return info.busy || info.rebuilding || info.settling || timedMessagesLeft() > 0.0 || now() - lastViewChange < 0.5 || doc.gestureActive() ||
+           (thumbnails && thumbnails->counts().pending > 0) || (libraryTiles && libraryTiles->counts().pending > 0) ||
            textEditing() || drag != Drag::None || !livePreviews.empty() || titledesigner::engineFramesWanted();
 }
 
@@ -545,7 +546,25 @@ ta::Json TitleDesignerWindow::state() const {
                                                            {"display_height", v->device.displayHeight}}
                                                      : ta::Json();
     out["tool"] = toolName(currentTool);
-    out["busy"] = canvas ? canvas->info().busy || canvasRendersAgain() : false;
+    // the editor's Loading modal dims the window, as a screenshot shows it, until it closes by itself
+    out["covered"] = EditorModal::progressOpen();
+    // the Layers thumbnails and Library tiles still to come change the window too (and their
+    // shader builds open the Loading modal); those the window cannot show now (a hidden tab, the
+    // editor minimised) are parked, not waited for, and a failed one is said
+    titledesigner::TitleLayerThumbnails::PreviewCounts previews;
+    for (const titledesigner::TitleLayerThumbnails* t : {thumbnails.get(), libraryTiles.get()}) {
+        if (!t) continue;
+        const titledesigner::TitleLayerThumbnails::PreviewCounts c = t->counts();
+        previews.pending += c.pending;
+        previews.parked += c.parked;
+        previews.failed += c.failed;
+    }
+    if (!Backend::getApp().isWindowVisible()) {
+        previews.parked += previews.pending;
+        previews.pending = 0;
+    }
+    out["previews"] = {{"pending", previews.pending}, {"parked", previews.parked}, {"failed", previews.failed}};
+    out["busy"] = (canvas ? canvas->info().busy || canvasRendersAgain() : false) || EditorModal::progressOpen() || previews.pending > 0;
     out["staged"] = doc.gestureActive() && doc.hasStaged();
     out["preview_active"] = doc.previewActive();
     out["last_render_ms"] = canvas ? canvas->info().lastRenderMs : 0.0;
@@ -554,7 +573,7 @@ ta::Json TitleDesignerWindow::state() const {
         const titledesigner::CanvasRenderInfo& info = canvas->info();
         ta::Json problems = ta::Json::array();
         for (const ta::TitleProblem& p : info.problems) problems.push_back(p.code);
-        out["canvas"] = {{"has_image", info.hasImage}, {"title_drawn", info.titleDrawn}, {"draft", info.draft}, {"px_scale", info.shownPxScale},
+        out["canvas"] = {{"has_image", info.hasImage}, {"title_drawn", info.titleDrawn}, {"settling", info.settling}, {"draft", info.draft}, {"px_scale", info.shownPxScale},
                          {"image", ta::Json::array({info.imageWidth, info.imageHeight})},
                          {"frame", ta::Json::array({info.shownFrame.x, info.shownFrame.y, info.shownFrame.width, info.shownFrame.height})},
                          {"error", info.error}, {"problems", problems}};
@@ -600,6 +619,7 @@ ta::Json TitleDesignerWindow::state() const {
     ta::Json notices = ta::Json::array();
     if (cjkNoticeShown) notices.push_back("cjk_font_missing");
     out["notices"] = notices;
+    out["messages_until"] = timedMessagesLeft();
     if (rectValid) out["rect"] = ta::Json::array({rectMin.x, rectMin.y, rectMax.x - rectMin.x, rectMax.y - rectMin.y});
     return out;
 }
@@ -1483,6 +1503,16 @@ void TitleDesignerWindow::regionFocus(int region) {
         const ImVec2 max(min.x + ImGui::GetWindowWidth(), min.y + ImGui::GetWindowHeight());
         ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x + 1.0f, min.y + 1.0f), ImVec2(max.x - 1.0f, max.y - 1.0f), ImGui::GetColorU32(ImGuiCol_NavCursor), 3.0f, 0, 2.0f);
     }
+}
+
+double TitleDesignerWindow::timedMessagesLeft() const {
+    const double t = now();
+    double until = 0.0;
+    if (!notice.empty()) until = std::max(until, noticeUntil);
+    if (!chipText.empty()) until = std::max(until, chipUntil);
+    if (!toasts.empty()) until = std::max(until, toastUntil);
+    if (!errorText.empty()) until = std::max(until, errorUntil);
+    return std::max(0.0, until - t);
 }
 
 void TitleDesignerWindow::drawNotices() {

@@ -95,6 +95,7 @@ loaded a model in the background while that file exists, so what else loads the 
 (a Project window thumbnail's preview) comes first (`tools/mcp/tests/test_model_texture_bind.py`).
 `JASPER_TEST_MCP_LOG_MAX_BYTES=<bytes>` lowers the MCP call log's 16 MB rotation size (`test_call_log` in `tools/mcp/tests/test_protocol.py`).
 `JASPER_TEST_MATERIAL_THUMBNAIL_STUCK=<project-relative file>` keeps a material thumbnail loading while that file exists (`test_material_thumbnail.py`).
+`JASPER_TEST_JOB_HOLD=<project-relative file>` keeps a VAT bake, a texture synthesis and a sprite atlas build from finishing while that file exists, so a test cancels one or outlasts a timeout on any machine (`test_bake_vertex_animation.py`, `test_synthesize_texture_tool.py`, `test_sprite_atlas.py`).
 `JASPER_TEST_TRANSITION_TWIN_SKEW=<coverage>` shifts the CPU evaluation a transition capture's `transition_edges` compares the frames with, for the lint's red path (`tools/mcp/tests/test_contact_sheet.py`).
 `JASPER_TEST_STAGING_HOLD=<path>` holds a Project Hub import or template copy with part of its files in
 its staging folder while that file exists, after creating `<path>.held`: the tests kill the editor
@@ -1771,7 +1772,9 @@ Its tests: `python3 -I tools/ci/test_time_budget.py`.
 - An MCP shard: `tools/build.sh linux`, download the run's `plan` artifact into `build/ci-plan`, then
   `tools/ci/mcp_shard.sh <k> build/ci-plan`.
 - Windows: `tools/ci/windows.sh <step>` in Git Bash inside an x64 Native Tools prompt. macOS:
-  `tools/ci/macos.sh <step>` with Xcode.
+  `tools/ci/macos.sh <step>` with Xcode. A unit test's line is the `tests` step narrowed to it
+  (`TEST_SUITES=<suite> GTEST_FILTER=<test> tools/ci/windows.sh tests`), after the `editor` or `engine`
+  step built that suite.
 
 ### Job setup
 

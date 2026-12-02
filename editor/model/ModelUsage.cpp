@@ -9,6 +9,7 @@
 #include "util/Util.h"
 
 #include "yaml-cpp/yaml.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <fstream>
@@ -238,7 +239,7 @@ void ModelUsageIndex::refresh(Project& project){
         const fs::path relativePath = path.lexically_relative(root);
         const std::string first = relativePath.begin() != relativePath.end() ? relativePath.begin()->string() : std::string();
         if (it->is_directory(ec)){
-            if (!first.empty() && (first[0] == '.' || Project::isNonAssetTopLevelDir(first) || first == "build"))
+            if (!first.empty() && (first[0] == '.' || Project::isNonAssetTopLevelDir(first) || first == "build" || ExcludedFolders::isExcluded(path)))
                 it.disable_recursion_pending();
             continue;
         }

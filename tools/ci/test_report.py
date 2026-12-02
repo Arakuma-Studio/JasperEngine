@@ -215,7 +215,16 @@ class GtestTest(unittest.TestCase):
     def test_htmlui_and_other_commands_narrow(self):
         self.assertEqual(report.narrow_gtest("JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests", "htmlui-glcore", "Golden.Text"),
                          "JASPER_HTMLUI_PERF_SLACK=3 HTMLUI_TEST_ARGS=--gtest_filter=Golden.Text tools/build.sh htmlui-tests")
-        self.assertEqual(report.narrow_gtest("tools/ci/windows.sh tests", "core", "A.B"), "GTEST_FILTER=A.B tools/ci/windows.sh tests")
+        self.assertEqual(report.narrow_gtest("make check", "core", "A.B"), "GTEST_FILTER=A.B make check")
+
+    def test_windows_and_macos_narrow_to_their_tests_step(self):
+        # the lanes' JASPER_CI_REPRO is the bare script; the test run is its tests step, one suite
+        self.assertEqual(report.narrow_gtest("tools/ci/windows.sh", "editor-windows", "A.B"),
+                         "TEST_SUITES=editor GTEST_FILTER=A.B tools/ci/windows.sh tests")
+        self.assertEqual(report.narrow_gtest("tools/ci/windows.sh tests", "core-windows", "A.B:C.D"),
+                         "TEST_SUITES=core GTEST_FILTER=A.B:C.D tools/ci/windows.sh tests")
+        self.assertEqual(report.narrow_gtest("tools/ci/macos.sh", "core-macos", "A.B"),
+                         "TEST_SUITES=core GTEST_FILTER=A.B tools/ci/macos.sh tests")
 
 
 class BuildLogTest(unittest.TestCase):

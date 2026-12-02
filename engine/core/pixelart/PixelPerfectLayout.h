@@ -38,6 +38,9 @@ namespace jasperengine::pixelart {
         Rect viewport;                          // whole screen pixels: where the image goes
         float canvasWidth = 0, canvasHeight = 0;// B / PPU world units
         bool cropped = false;                   // the screen is smaller than the reference
+        // Keep Project Canvas (S41 addendum A): the base pixels the camera spans, the view over k
+        // (a fraction when k does not divide it); 0 = B
+        float extentWidth = 0, extentHeight = 0;
 
         bool operator==(const PixelPerfectLayout& other) const;
         bool operator!=(const PixelPerfectLayout& other) const { return !(*this == other); }
@@ -47,6 +50,14 @@ namespace jasperengine::pixelart {
     // sub-pixel smoothing to T; a reference of 0 x 0, or a screen of 0 x 0, gives an empty layout
     JASPERENGINE_API PixelPerfectLayout computePixelPerfectLayout(int screenWidth, int screenHeight, int referenceWidth,
         int referenceHeight, PixelUpscaleMode mode, int forcedScale, bool smoothing, int pixelsPerUnit);
+
+    // Keep Project Canvas (S41 addendum A, #350): the world on k x k screen pixels per base pixel
+    // over a view of viewWidth x viewHeight screen pixels that keeps the project's canvas: k the
+    // largest whole number at which the reference fits (forcedScale > 0 caps it), the camera
+    // spanning view / k base pixels (extentWidth/Height; base the floors), the viewport the whole
+    // view, no bars, drawn directly. Empty for an empty reference or view
+    JASPERENGINE_API PixelPerfectLayout computeWorldPixelLayout(int viewWidth, int viewHeight, int referenceWidth, int referenceHeight,
+        int forcedScale, int pixelsPerUnit);
 
     // the largest scale that fits the reference on the screen (at least 1)
     JASPERENGINE_API int fitScale(int screenWidth, int screenHeight, int referenceWidth, int referenceHeight);

@@ -13,6 +13,7 @@
 
 #include "asset/AssetIndex.h"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,9 @@ namespace jasperengine::editor {
             std::string lastPath;      // project-relative, the hint the referrers hold
             AssetType expected = AssetType::Unknown;
             std::vector<Referrer> referrers;
+            // the Excluded Folders entry over lastPath ("" when none): the file may be there, without
+            // identity (docs/specs/excluded-folders.md)
+            std::string excludedBy;
         };
 
         struct ResolvedByPath {
@@ -66,6 +70,8 @@ namespace jasperengine::editor {
         std::vector<ResolvedByPath> resolvedByPath;
         std::vector<AssetDatabase::OrphanMeta> orphanMetas;
         std::vector<std::string> readOnlyLinked;
+        // the paths whose Excluded Folders warning the Console has had (once each)
+        std::set<std::string> excludedWarned;
         uint64_t databaseVersion = UINT64_MAX;
         uint64_t indexVersion = UINT64_MAX;
         uint64_t version = 0;

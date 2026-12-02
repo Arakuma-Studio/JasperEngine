@@ -35,8 +35,9 @@ namespace jasperengine::editor::platform {
 
     // Writes the icons named `name` (ic_launcher: <res>/mipmap-*/ic_launcher.png,
     // ic_launcher_round.png, ...) into resDir. The legacy and round icons come from the Launcher
-    // Icon, else from the adaptive layers composed. Paths relative to projectPath. Without an
-    // adaptive icon, a mipmap-anydpi-v26 XML of that name an earlier export left is removed.
+    // Icon, else from the adaptive layers composed. Paths relative to projectPath. With a Launcher
+    // Icon and no adaptive one, the mipmap-anydpi-v26 XML of that name (the template's default, or
+    // an earlier export's) is removed; with neither, nothing is written and the template's stay.
     bool writeAndroidLauncherIcons(const AndroidProjectSettings& settings, const std::filesystem::path& projectPath,
                                    const std::filesystem::path& resDir, const std::string& name, AndroidIcons& icons, std::string& error);
 

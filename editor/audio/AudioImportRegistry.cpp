@@ -15,6 +15,7 @@
 #include "util/FileUtils.h"
 
 #include "json.hpp"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -92,7 +93,7 @@ std::map<std::string, ClipImportSettings> AudioImportRegistry::collect(const Pro
         std::error_code entryEc;
         if (it->is_directory(entryEc)) {
             const std::string name = path.filename().string();
-            if (!name.empty() && name[0] == '.') it.disable_recursion_pending();
+            if ((!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
             continue;
         }
         // only a meta names settings: an audio file without one is not even opened

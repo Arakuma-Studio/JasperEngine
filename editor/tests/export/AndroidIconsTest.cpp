@@ -12,6 +12,7 @@
 #include "Exporter.h"
 #include "export/ExportFiles.h"
 #include "Project.h"
+#include "asset/ExcludedFolders.h"
 #include "platform/AndroidIcons.h"
 #include "platform/AndroidPackager.h"
 #include "util/PngWriter.h"
@@ -81,6 +82,16 @@ using jasperengine::test::TestTempDir;
         }
     }
 
+    // a source export's Android Studio project in target: the repository's template and what
+    // writeAndroidProjectSettings reads beside it
+    void androidIconsTemplateIn(const fs::path& target) {
+        std::string error;
+        ASSERT_TRUE(exportfiles::mirrorTree(androidIconsRepo / "engine" / "workspaces" / "androidstudio", target / "workspaces" / "androidstudio", true, error)) << error;
+        const fs::path java = fs::path("platform") / "android" / "java" / "com" / "jaspergameengine" / "jasperengine" / "MainActivity.java";
+        fs::create_directories((target / java).parent_path());
+        fs::copy_file(androidIconsRepo / "engine" / java, target / java);
+    }
+
     std::unique_ptr<Project> androidIconsProjectIn(const fs::path& root) {
         fs::create_directories(root / "assets");
         std::ofstream(root / "project.yaml") << "name: IconGame\nassetsDir: assets\nluaDir: assets\n";
@@ -106,15 +117,15 @@ TEST(AndroidIcons, WritesEveryDensityAndRound) {
     // the source export: the template's mipmap-*dpi/ic_launcher.png replaced, roundIcon declared
     const fs::path target = dir / "export";
     std::string error;
-    ASSERT_TRUE(exportfiles::mirrorTree(androidIconsRepo / "engine" / "workspaces" / "androidstudio", target / "workspaces" / "androidstudio", true, error)) << error;
-    const fs::path java = fs::path("platform") / "android" / "java" / "com" / "jaspergameengine" / "jasperengine" / "MainActivity.java";
-    fs::create_directories((target / java).parent_path());
-    fs::copy_file(androidIconsRepo / "engine" / java, target / java);
+    androidIconsTemplateIn(target);
     Exporter exporter;
     ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error)) << error;
     const fs::path res = target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "res";
     expectDensities(res, "ic_launcher");
     EXPECT_FALSE(fs::exists(res / "drawable" / "ic_launcher.png"));
+    // the template's default adaptive icon would still win on Android 8+
+    EXPECT_FALSE(fs::exists(res / "mipmap-anydpi-v26" / "ic_launcher.xml"));
+    EXPECT_FALSE(fs::exists(res / "mipmap-anydpi-v26" / "ic_launcher_round.xml"));
     const std::string manifest = TestTempDir::read(target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
     EXPECT_NE(manifest.find("android:icon=\"@mipmap/ic_launcher\""), std::string::npos) << manifest;
     EXPECT_NE(manifest.find("android:roundIcon=\"@mipmap/ic_launcher_round\""), std::string::npos) << manifest;
@@ -139,6 +150,57 @@ TEST(AndroidIcons, WritesEveryDensityAndRound) {
                                                packaged, error)) << error;
     EXPECT_NE(packaged.find("android:icon=\"@mipmap/ic_launcher_game\""), std::string::npos) << packaged;
     EXPECT_NE(packaged.find("android:roundIcon=\"@mipmap/ic_launcher_game_round\""), std::string::npos) << packaged;
+}
+
+// red before the default adaptive icon: the template had only the legacy mipmaps, and a project
+// without an adaptive icon removed any mipmap-anydpi-v26 XML. A game with no icon of its own gets
+// the template's: the logo inside the 66 dp safe circle over the flat background, a monochrome
+// layer for themed icons, and a round legacy icon for older launchers
+TEST(AndroidIcons, TemplateDefaultIsAdaptive) {
+    TestTempDir dir("android-icons-default");
+    auto project = androidIconsProjectIn(dir / "game");
+    const fs::path target = dir / "export";
+    androidIconsTemplateIn(target);
+    Exporter exporter;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error)) << error;
+    const fs::path res = target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "res";
+    for (const char* xml : {"ic_launcher.xml", "ic_launcher_round.xml"}) {
+        const std::string text = TestTempDir::read(res / "mipmap-anydpi-v26" / xml);
+        EXPECT_NE(text.find("<background android:drawable=\"@color/ic_launcher_background\" />"), std::string::npos) << xml << text;
+        EXPECT_NE(text.find("<foreground android:drawable=\"@mipmap/ic_launcher_foreground\" />"), std::string::npos) << xml << text;
+        EXPECT_NE(text.find("<monochrome android:drawable=\"@mipmap/ic_launcher_monochrome\" />"), std::string::npos) << xml << text;
+    }
+    EXPECT_NE(TestTempDir::read(res / "values" / "ic_launcher_background.xml").find(">#1A1A1A</color>"), std::string::npos);
+    for (const platform::AndroidIconDensity& density : platform::androidIconDensities()) {
+        for (const char* layer : {"ic_launcher_foreground.png", "ic_launcher_monochrome.png"}) {
+            const Png png = readPng(res / density.folder / layer);
+            EXPECT_EQ(png.width, density.adaptivePx) << density.folder << layer;
+            EXPECT_EQ(png.height, density.adaptivePx) << density.folder << layer;
+        }
+        const Png round = readPng(res / density.folder / "ic_launcher_round.png");
+        ASSERT_EQ(round.width, density.legacyPx) << density.folder;
+        EXPECT_EQ(round.alphaAt(0, 0), 0) << density.folder << ": the corner is outside the circle";
+        EXPECT_EQ(round.alphaAt(density.legacyPx / 2, density.legacyPx / 8), 255) << density.folder << ": the background inside it";
+    }
+    // nothing a launcher's mask may cut: every drawn pixel within 33 of the 108 dp from the centre
+    const Png foreground = readPng(res / "mipmap-xxxhdpi" / "ic_launcher_foreground.png");
+    ASSERT_EQ(foreground.width, 432);
+    const float safe = 432.0f * 33.0f / 108.0f;
+    int outside = 0, drawn = 0;
+    for (int y = 0; y < foreground.height; y++) {
+        for (int x = 0; x < foreground.width; x++) {
+            if (foreground.alphaAt(x, y) == 0) continue;
+            drawn++;
+            const float dx = x + 0.5f - 216.0f, dy = y + 0.5f - 216.0f;
+            if (dx * dx + dy * dy > safe * safe) outside++;
+        }
+    }
+    EXPECT_GT(drawn, 432 * 432 / 8) << "the logo fills the safe zone";
+    EXPECT_EQ(outside, 0);
+    const std::string manifest = TestTempDir::read(target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_NE(manifest.find("android:icon=\"@mipmap/ic_launcher\""), std::string::npos) << manifest;
+    EXPECT_NE(manifest.find("android:roundIcon=\"@mipmap/ic_launcher_round\""), std::string::npos) << manifest;
 }
 
 // the adaptive layers at 108 dp, with the legacy and round icons composed from them when no
@@ -177,6 +239,23 @@ TEST(AndroidIcons, AdaptiveLayersAtEveryDensity) {
     settings.launcherIcon = "bg.png";
     ASSERT_TRUE(platform::writeAndroidLauncherIcons(settings, dir.path(), dir / "res", "ic_launcher", icons, error)) << error;
     EXPECT_FALSE(fs::exists(dir / "res" / "mipmap-anydpi-v26" / "ic_launcher.xml"));
+}
+
+// A launcher icon inside an Excluded Folder (docs/specs/excluded-folders.md): the setting names the
+// file and the export reads it by path, so it works there (the Arcade port's tools/android/ic_launcher.png)
+TEST(AndroidIcons, LauncherIconInsideAnExcludedFolder) {
+    TestTempDir dir("android-icons-excluded");
+    writeSquare(dir / "tools" / "android" / "ic_launcher.png", 192, 0, 128, 255);
+    ExcludedFolders::set(dir.path(), {"tools"});
+    ASSERT_TRUE(ExcludedFolders::isExcluded(dir / "tools" / "android" / "ic_launcher.png"));
+    AndroidProjectSettings settings;
+    settings.launcherIcon = "tools/android/ic_launcher.png";
+    platform::AndroidIcons icons;
+    std::string error;
+    const bool written = platform::writeAndroidLauncherIcons(settings, dir.path(), dir / "res", "ic_launcher", icons, error);
+    ExcludedFolders::clear();
+    ASSERT_TRUE(written) << error;
+    expectDensities(dir / "res", "ic_launcher");
 }
 
 }  // namespace android_icons_test

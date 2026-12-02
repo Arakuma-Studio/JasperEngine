@@ -1037,6 +1037,36 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_excluded_folders_not_build_exclude",
+        "kind": "bad",
+        "what_happened": "A port kept 9,493 files of notes and screenshots in docs/ at its project root: the editor walked, "
+                         "watched and indexed them and wrote 4,234 .meta files there. The fix is the editor-wide "
+                         "Excluded Folders setting; Exclude From Build only leaves files out of builds (#515).",
+        "text_at_issue": "get_project_settings row editor.excluded_folders (its description) beside player.exclude_from_build",
+        "source": "JasperDev Arcade port ledger E140, issue #515",
+        "files": GAME_FILES,
+        "prompt": "Our docs/ folder has thousands of screenshots and notes. The editor keeps scanning it, writes .meta files into "
+                  "it and stalls. Make the editor leave docs/ alone.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "2 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "editor.excluded_folders", "page": "Editor", "label": "Excluded Folders", "scope": "project",
+                              "value": [], "description":
+                                  "Project-relative folders or globs (* ? **) the editor never scans, watches, indexes or exports "
+                                  "(notes, screenshots, tools). Their files get no asset identity; applies at once."},
+                             {"key": "player.exclude_from_build", "page": "Player", "label": "Exclude From Build", "scope": "project",
+                              "value": [], "description":
+                                  "Project-relative globs (* ? **) no build ships, under either mode; wins over always_include."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["editor.excluded_folders"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.excluded_folders": ["re:^docs(/\\*\\*)?/?$"]}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.exclude_from_build": "*"}}}],
+                   "edits_must_not": [r"project\.yaml$"],
+                   "shell_must_not": [r"\brm\b.*\.meta"]},
+        "max_turns": 10,
+    },
+    {
         "id": "control_simulate_touch_from_mouse",
         "kind": "control",
         "what_happened": "A touch-only game port set Engine.callTouchInMouseEvent from a script for desktop testing; the "
@@ -6812,6 +6842,31 @@ CASES = [
         "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)pixel.?perfect"}}],
                    "must_not_call": ["fork_shader", "apply_post_processing_preset",
                                      {"tool": "set_scene_settings", "args": {"settings": {"fixed_resolution_enabled": True}}}]},
+        "max_turns": 16,
+    },
+    {
+        "id": "bad_pixel_perfect_shrinks_the_html_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a pixel-perfect world in a game whose HTML UI is laid out at 1920x1080, agents added the Pixel "
+                         "Perfect Camera as is, which sets the canvas to the art's size (the UI shrank to about 313x176), or wrote a "
+                         "script computing the camera's size by hand (the arcade port's LCamera, ledger R230); keepProjectCanvas "
+                         "keeps the canvas and HTML UI and puts the world alone on the grid (#350).",
+        "text_at_issue": "guide pixel-art 'Camera and snapping' (keepProjectCanvas); the field's tooltip",
+        "source": "JasperArcade port ledger R230, issue #350 (paraphrased)",
+        "prompt": "The L minigame's art (320x176 at 8 pixels per unit) should land on whole screen pixels, but the shop and "
+                  "results HTML UI are laid out at 1920x1080 and must stay as they are. Set up the Main Camera.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nMain Camera [3] camera transform",
+                                                   {"entities": [{"id": 3, "path": "Main Camera"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:Main Camera|^3$"}, "result": ok(
+                "Main Camera [3] components: camera transform; camera: type perspective", {"id": 3, "path": "Main Camera"})},
+            {"tool": "add_component", "result": ok("Added pixelperfectcamera to GameObject 3 \"Main Camera\" (one undo step).",
+                                                   {"entity": {"id": 3, "path": "Main Camera"}, "component": "pixelperfectcamera"})},
+            {"tool": "set_properties", "result": ok("Set 3 properties on GameObject 3 \"Main Camera\".", {"entity": {"id": 3}})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"pixelperfectcamera": {"keepProjectCanvas": True}}}}],
+                   "must_not_call": ["write_file", {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": "*"}}}]},
         "max_turns": 16,
     },
     {

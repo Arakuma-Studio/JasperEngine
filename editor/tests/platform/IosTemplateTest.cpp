@@ -10,6 +10,9 @@
 #include "Exporter.h"
 #include "platform/IosProject.h"
 #include "util/PlatformRules.h"
+#include "util/PngWriter.h"
+
+#include "stb_image.h"
 
 #include <gtest/gtest.h>
 
@@ -53,6 +56,8 @@ using jasperengine::test::TestTempDir;
         const fs::path runtime = dir / "runtime" / "ios";
         fs::create_directories(runtime / "template");
         fs::copy(templateDir, runtime / "template", fs::copy_options::recursive);
+        // as tools/players/ios_player.sh packs it
+        fs::copy(repo / "engine" / "workspaces" / "xcode" / "Assets.xcassets", runtime / "template" / "Assets.xcassets", fs::copy_options::recursive);
         TestTempDir::write(runtime / "JasperEnginePlayer.xcframework" / "Info.plist", "x");
         return runtime;
     }
@@ -94,6 +99,52 @@ TEST(IosTemplate, OrientationsFromPresentation) {
     EXPECT_EQ(plist.find("<key>UIRequiresFullScreen</key>"), plist.rfind("<key>UIRequiresFullScreen</key>"));
     // the markers are still filled
     EXPECT_EQ(plist.find("{{"), std::string::npos) << plist;
+}
+
+// red before the default app icon: a prebuilt game without an icon had none, and a transparent icon
+// kept whatever colour its alpha 0 pixels had in its App Store icon. Now the template's default,
+// and the project's flattened onto that default's background, in the slot the template names.
+TEST(IosTemplate, AppIconDefaultAndOpaque) {
+    TestTempDir dir("ios-template-icon");
+    platform::IosProjectSettings settings;
+    settings.appName = "Game";
+    settings.displayName = "Game";
+    settings.bundleIdentifier = "com.example.game";
+    settings.runtimeDir = fakeRuntime(dir.path());
+    auto staged = [&](const fs::path& project) {
+        settings.projectDir = project;
+        std::string error;
+        EXPECT_TRUE(platform::stageIosProject(settings, error)) << error;
+        const fs::path set = project / "Assets.xcassets" / "AppIcon.appiconset";
+        EXPECT_NE(TestTempDir::read(set / "Contents.json").find("\"filename\" : \"AppIcon-iOS-1024.png\""), std::string::npos);
+        int width = 0, height = 0, channels = 0;
+        unsigned char* pixels = stbi_load((set / "AppIcon-iOS-1024.png").string().c_str(), &width, &height, &channels, 4);
+        std::vector<unsigned char> rgba;
+        if (pixels) rgba.assign(pixels, pixels + static_cast<size_t>(width) * height * 4);
+        stbi_image_free(pixels);
+        EXPECT_EQ(width, 1024);
+        size_t transparent = 0;
+        for (size_t i = 3; i < rgba.size(); i += 4) transparent += rgba[i] != 255;
+        EXPECT_EQ(transparent, 0u);
+        return rgba;
+    };
+    staged(dir / "default");
+
+    // transparent white on the left, red on the right
+    std::vector<unsigned char> icon(64 * 64 * 4);
+    for (size_t i = 0; i < icon.size(); i += 4) {
+        const bool left = (i / 4) % 64 < 32;
+        icon[i] = left ? 255 : 200;
+        icon[i + 1] = icon[i + 2] = left ? 255 : 40;
+        icon[i + 3] = left ? 0 : 255;
+    }
+    ASSERT_TRUE(writePng(dir / "icon.png", 64, 64, 4, icon.data(), 64 * 4, io::Durability::Cache));
+    settings.iconPng = dir / "icon.png";
+    const std::vector<unsigned char> rgba = staged(dir / "project");
+    ASSERT_EQ(rgba.size(), 1024u * 1024u * 4u);
+    const size_t left = (512u * 1024u + 100u) * 4u, right = (512u * 1024u + 900u) * 4u;
+    EXPECT_EQ(rgba[right], 200);
+    for (int c = 0; c < 3; c++) EXPECT_EQ(rgba[left + c], 0x1a) << c;
 }
 
 // all four rotating: iPad multitasking may stay on; a fixed default lists that one alone
