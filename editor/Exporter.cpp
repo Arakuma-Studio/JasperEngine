@@ -71,6 +71,7 @@
 #include "util/FileUtils.h"
 #include "util/Util.h"
 #include "util/ShellEnv.h"
+#include "toolchains/Toolchains.h"
 #include "util/MsBuildProgress.h"
 #include "util/ShaderHeaderBuilder.h"
 #include "pool/ShaderPool.h"
@@ -8650,6 +8651,13 @@ editor::EmsdkInfo editor::Exporter::detectEmsdk(const std::string& overridePath)
                 break;
             }
         }
+    }
+
+    // none of the user's: the pinned one the editor installed (S102 R8), with which a prebuilt web
+    // build links anyway
+    if (!info.found) {
+        const toolchains::EmsdkToolset pinned = toolchains::emsdk({});
+        if (!pinned.problem) tryRoot(pinned.root, "the pinned emsdk");
     }
 
     return info;

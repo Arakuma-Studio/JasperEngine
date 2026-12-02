@@ -768,3 +768,9 @@ with measurements.
   matches: `ld` links that slice of the universal libraries. The game stays the host's slice, the same as its
   shared-tree build (R10). Another slice, or another SDK, is still a mismatch. The archives and their fingerprints are
   unchanged (`jasperengine_enginelib_fit_architectures`, `tools/tests/enginelib-fingerprint/run.cmake`).
+- **(p) The pinned emsdk is also the one a web build finds when the user has none.** R8 has the user's own emsdk build
+  the shared tree, and the pinned one link a prebuilt web build. But the editor only looked for the user's (Preferences,
+  `EMSDK`, `emcc` on `PATH`), and its build check runs before the engine library is chosen. So with only the emsdk the
+  editor installs, a web C++ game was refused: `the web build of native code needs emsdk (EMSDK or emcc on PATH)`. The
+  nightly's web image set `EMSDK` and hid this. Now, when the user has none, `Exporter::detectEmsdk` takes the installed
+  pinned one. The shared tree then compiles with the archive's emsdk, and a user's own emsdk still comes first.
