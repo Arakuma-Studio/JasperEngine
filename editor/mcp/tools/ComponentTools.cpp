@@ -42,7 +42,11 @@
 #include "command/type/ObjectTransformCmd.h"
 #include "command/type/RemoveComponentCmd.h"
 #include "component/FogComponent.h"
+#include "component/GridComponent.h"
+#include "component/LevelComponent.h"
+#include "component/LevelWorldComponent.h"
 #include "component/MeshComponent.h"
+#include "component/ObjectLayerComponent.h"
 #include "render/FogResolve.h"
 #include "pixelart/PaletteMaterial.h"
 #include "pixelart/PaletteSwapChecks.h"
@@ -521,6 +525,14 @@ void getEntityTool(const CallPtr& call) {
         }
     }
     if (elided) data["note"] = std::to_string(elided) + " large custom value(s) elided; name them in properties to read them.";
+    // S106 R119, R121: agents read a Grid or a Level World here and then placed objects or rooms at
+    // world positions they computed, off the cells and over other Levels; edit_tilemap's ops do it
+    if (registry->findComponent<LevelComponent>(entity) || registry->findComponent<LevelWorldComponent>(entity)) {
+        data["next"] = "Before adding or moving a Level, get_tilemap on its Level World lists each Level's rect and neighbours; "
+                       "edit_tilemap's add_level, move_level and resize_level change them (jasper://docs/tilemaps).";
+    } else if (registry->findComponent<GridComponent>(entity) || registry->findComponent<ObjectLayerComponent>(entity)) {
+        data["next"] = "Objects go on its cells with edit_tilemap's place op, never at world positions (jasper://docs/tilemaps).";
+    }
     call->ok(text, data);
 }
 

@@ -672,7 +672,9 @@ async def test_place_on_a_grid_of_object_layers_alone(ed: Editor):
     door = await object_prefab(ed, sid, "Door4", DOOR_LUA)
     await ed.call("run_command", id="gameobject.create.2DObject.objectLayer")
     layer = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
-    parent = (await ed.call("get_entity", scene=sid, entity=layer)).get("parent")
+    read_layer = await ed.call("get_entity", scene=sid, entity=layer)
+    ed.check("place op" in read_layer.get("next", ""), f"an Object Layer's read names the place op: {read_layer.get('next')}")
+    parent = read_layer.get("parent")
     grid = parent if isinstance(parent, int) else parent["id"]
     placed = await ed.call("edit_tilemap", scene=sid, entity=layer, ops=[{"op": "place", "prefab": door, "at": [3, -2], "values": {"hp": 7}}])
     ed.check_eq([(o["cell"], o["layer"]) for o in placed["objects"]], [([3, -2], "Objects")], f"placed on the existing layer: {placed}")
@@ -874,6 +876,8 @@ async def test_level_ops_add_move_resize_and_the_overview(ed: Editor):
     hall = level_named(overview, "Hall")
     ed.check_eq(hall["neighbours"], [{"level": "Kitchen", "side": "e", "span": [0, 22]}], "Hall's neighbour with its span")
     ed.check_eq((hall["depth"], hall["layers"], hall["objects"]), (0, 0, 0), "an empty Level")
+    read_world = await ed.call("get_entity", scene=sid, entity=world)
+    ed.check("get_tilemap" in read_world.get("next", ""), f"a Level World's read names the overview: {read_world.get('next')}")
 
     # content: a Grid under Hall, then the counts and the image
     await ed.call("edit_tilemap", scene=sid, create={"name": "Hall Grid", "parent": "Hall"}, tileset=TILESET,
