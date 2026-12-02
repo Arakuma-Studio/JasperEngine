@@ -992,6 +992,7 @@ void editor::SceneRender::updateRenderSystem(){
     scene->getSystem<UIDocumentSystem>()->update(0);
     // to avoid gizmos delays
     scene->getSystem<RenderSystem>()->update(0);
+    renderSystemUpdates++;
 }
 
 void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<Entity> entities, Entity mainCamera, const SceneDisplaySettings& settings){
