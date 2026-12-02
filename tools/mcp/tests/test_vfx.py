@@ -243,6 +243,8 @@ async def test_preview_repeats_and_changes_nothing(ed: Editor):
     ed.check(first.images[0][0] == second.images[0][0], "the same request gives the same filmstrip bytes")
     ed.check_eq(first.value["state_hash"], second.value["state_hash"])
     ed.check_eq(len(first.value["image"]["cells"]) >= 3, True, "a cell per time")
+    ed.check_eq(len(first.value["frame_stats"]), first.value["frames"], "measured stats for every rendered frame")
+    ed.check(first.value["totals"]["pixels"]["max_coverage"] > 0, f"the filmstrip is not empty: {first.value['totals']}")
     ed.check("estimate" in first.text, "cost is labelled an estimate (R97)")
     report = await ed.call("preview_vfx", path=SLASH, frames=0)
     ed.check_eq(report["frames"], 0, "frames 0: the report alone")

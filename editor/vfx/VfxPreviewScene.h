@@ -27,8 +27,8 @@
 //   pattern and card images, the first draw's pipelines or any pipeline being compiled hold it, or
 //   while the screen program is not built: a stand-in is never read back. Call again on a later
 //   frame; the scene keeps what it loaded.
-// - Engine headers only: the GPU suite (engine/tests/core/vfx/VfxPreviewSceneGpuTest.cpp) compiles
-//   it as it compiles S90's evaluator.
+// - Editor builds only: it draws through Engine::drawView. Its GPU behaviour is checked through
+//   preview_vfx and bake_vfx (tools/mcp/tests/test_vfx.py).
 // - Thread-safety: main thread.
 
 #include "VfxPreviewMath.h"

@@ -6,7 +6,7 @@
 // framed once from a run's bounds (every corner of the box in view, from each view), the orbit
 // convention and the projections both ways, what a frame drawn on black and on white measures,
 // the cell over its background, the pixel hash, the busiest time and the capture's frame times.
-// The GPU half is engine/tests/core/vfx/VfxPreviewSceneGpuTest.cpp.
+// The GPU half is checked through preview_vfx and bake_vfx (tools/mcp/tests/test_vfx.py).
 
 #include "vfx/VfxCompiled.h"
 #include "vfx/VfxDocument.h"
