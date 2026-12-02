@@ -257,6 +257,31 @@ TEST(AppleTemplates, ProjectIconReplacesItsOwnSlots) {
     EXPECT_EQ(ios.at(100, 512)[3], 255);
 }
 
+// A game without Lua scripts exports no project/lua, which both apps' Resources copy: xcodebuild
+// failed the copy ("lstat .../project/lua: No such file", S102 AC3's iOS leg on cpp-cube). The
+// export makes it, empty (red before)
+TEST(AppleTemplates, TheXcodeWorkspaceOfAGameWithoutLuaHasItsLuaFolder) {
+    jasperengine::test::TestTempDir dir("apple-no-lua");
+    fs::create_directories(dir / "game" / "assets");
+    std::ofstream(dir / "game" / "project.yaml") << "name: NoLua\nassetsDir: assets\nluaDir: assets\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    const fs::path target = dir / "export";
+    fs::create_directories(target / "workspaces");
+    fs::copy(repo / "engine/workspaces/xcode", target / "workspaces" / "xcode", fs::copy_options::recursive);
+    fs::create_directories(target / "project" / "assets");
+    const std::string pbx = readTemplateFile(target / "workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj");
+    for (const char* app : {"JasperEngine iOS", "JasperEngine macOS"})
+        EXPECT_NE(resourcesOf(pbx, app).find("/* lua in Resources */"), std::string::npos) << app;
+
+    Exporter exporter;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::writeAppleProjectSettings(exporter, &project, target, error)) << error;
+    ASSERT_TRUE(fs::is_directory(target / "project" / "lua"));
+    EXPECT_TRUE(fs::is_empty(target / "project" / "lua"));
+}
+
 // Doriax 323fc511e: the engine API sync walks no SDK bundle (none is vendored now; a guard)
 TEST(AppleTemplates, EngineApiSyncSkipsSdkBundles) {
     EXPECT_TRUE(Project::isEngineApiSkippedDir("engine/platform/apple/Sdk.xcframework"));
