@@ -200,6 +200,7 @@
 #include "subsystem/TitleArtSystem.h"
 #include "titleart/runtime/TitleArtRuntimeEditor.h"
 #include "subsystem/RenderSystem.h"
+#include "component/TrailRendererComponent.h"
 #include "subsystem/UISystem.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "htmlui/HtmlUiAutoImport.h"
@@ -4538,6 +4539,9 @@ void editor::App::engineRender(){
 
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
+    // the thumbnails wait while a take records: their preview scenes and the shaders they make
+    // would keep its frames from settling (a large project's first open makes them for minutes)
+    if (projectWindow) projectWindow->setThumbnailWorkPaused(recorder::RecorderSession::get().recording());
 
     // a frame that began drawing (EditorFrame: frameReady): PoseRender::renderNow may draw
     // from here on, main-thread tasks included, until the end of this function
@@ -4981,11 +4985,19 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
     // which never comes while the recorder waits for them
     if (Engine::isSimulationHeld()) {
         for (Scene* running : Engine::getSceneLayers()) {
-            if (!running || running == sceneProject.scene) continue;
-            running->getSystem<MeshSystem>()->update(0);
-            running->getSystem<UISystem>()->update(0);
-            running->getSystem<UIDocumentSystem>()->update(0);
-            running->getSystem<RenderSystem>()->update(0);
+            if (!running) continue;
+            if (running != sceneProject.scene) {
+                running->getSystem<MeshSystem>()->update(0);
+                running->getSystem<UISystem>()->update(0);
+                running->getSystem<UIDocumentSystem>()->update(0);
+                running->getSystem<RenderSystem>()->update(0);
+            }
+            // a trail's GPU object is made in TrailSystem's update, which also moves the trail: only
+            // the making, so a held trail loads without a point added
+            std::shared_ptr<RenderSystem> render = running->getSystem<RenderSystem>();
+            auto trails = running->getComponentArray<TrailRendererComponent>();
+            for (size_t i = 0; i < trails->size(); i++)
+                render->updateTrail(trails->getEntity(i), trails->getComponentFromIndex(i), 0.0f);
         }
     }
 

@@ -353,6 +353,8 @@ namespace jasperengine::editor {
         // thumbnail generation: one request per step of a Background strand
         jobs::SerialQueue thumbnails{"thumbnails", jobs::Lane::Background};
         std::atomic<bool> thumbnailStepScheduled{false};
+        // a take records the Game view: no preview scene of the thumbnails runs meanwhile
+        std::atomic<bool> thumbnailWorkPaused{false};
         bool thumbnailWarmupDone = false; // the strand's steps only
         std::mutex thumbnailMutex;
         std::queue<ThumbnailRequest> thumbnailQueue;
@@ -564,6 +566,9 @@ namespace jasperengine::editor {
         void notifyProjectPathChange();
         void cancelThumbnailWork();
         void resumeThumbnailWork();
+        // While paused no thumbnail renders or starts (the queue is kept): a recording owns the
+        // frames, and every preview scene and shader a thumbnail makes would hold its take back
+        void setThumbnailWorkPaused(bool paused);
         // Stops thumbnail generation for good, before the engine view goes
         // (App::engineViewDestroyed): a step renders preview scenes off the main thread and
         // commits their render commands, which must be executed before the queue shuts down.
