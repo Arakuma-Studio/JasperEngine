@@ -21055,8 +21055,10 @@ bool RenderSystem::depthRepeatable(const OpaqueRenderData& entry) const{
         return false;
 #endif
     const Submesh& submesh = mesh.submeshes[s];
+    // (needUpdateDepthTexture is cleared only for an alpha-tested depth variant, which is left out:
+    // an opaque one reads no texture)
     if (submesh.manifest || submesh.hasSkinning || submesh.hasMorphTarget || submesh.vertexCount == 0 ||
-            submesh.needUpdateDepthTexture || submesh.needUpdateTexture || !submesh.batch || !submesh.depthShader ||
+            !submesh.batch || !submesh.depthShader ||
             submesh.slotVSDepthLattice != -1 || submesh.slotVSDepthVat != -1 || submesh.slotVSDepthSprite != -1 ||
             submesh.slotVSDepthFade != -1 || submesh.customVSDepthParams.slot != -1 || submesh.customFSDepthParams.slot != -1 ||
             !submesh.depthLibraryBindings.textures.empty() || (submesh.depthShaderProperties & (1u << 0)) ||
