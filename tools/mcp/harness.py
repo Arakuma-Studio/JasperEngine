@@ -543,7 +543,9 @@ def compile_env(name: str, lto: bool = False, local: bool = False) -> dict[str, 
     lto=False: the release game links without GCC's link-time optimisation (JASPERENGINE_RELEASE_LTO=OFF,
     engine/CMakeLists.txt), which costs a quarter of an hour of link and changes nothing the test
     checks; the suite's LTO check is test_build.py's compiled game (lto=True, docs/testing.md).
-    local: the engine is compiled even when the run has engine library archives (engine_library_env)."""
+    local: the engine is compiled even when the run has engine library archives (engine_library_env); otherwise the
+    editor waits as it starts for the archives the nightly's shards fetch while they run
+    (build_cache.release_engine_library_env)."""
     home = REPO / "build" / "mcp-compile-home" / name
     env = {"XDG_CACHE_HOME": str(home), **build_cache.engine_library_env(local)}
     if not lto:
@@ -760,9 +762,14 @@ class Editor:
             if self.xvfb_mode == "harness":
                 self._xvfb = Xvfb()
                 display = self._xvfb.start()
+            extra_env = self.extra_env
+            if extra_env and extra_env.get(build_cache.ENGINE_LIBRARY):
+                # (a compile test's editor, compile_env: the release's engine library may still be on its way)
+                with self.busy():
+                    extra_env = await asyncio.to_thread(build_cache.release_engine_library_env, extra_env)
             argv, env, cwd = launch_spec(
                 self.scratch, create=self.create, name=self.name, command=self.command,
-                display=display, extra_args=self.extra_args, inherit_display=inherit, extra_env=self.extra_env,
+                display=display, extra_args=self.extra_args, inherit_display=inherit, extra_env=extra_env,
                 ui_probe=self.ui_probe, open_last=self.open_last)
             self.argv = argv
             self._stderr_file = open(self.scratch.stderr_log, "w", buffering=1)

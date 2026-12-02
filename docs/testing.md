@@ -281,7 +281,10 @@ The cache cannot hide a bug:
   `JASPER_MCP_RELEASE_PLAYERS=<dir>`, `build_cache.py` waits for it, installs it with the editor's
   `players install`, and uses it in place of a build, but only when its `engineVersion` is the
   editor's. Such a runtime is linked with LTO, as shipped. A runtime the release lacks (a development
-  flavour) or one that did not come is built as above.
+  flavour) or one that did not come is built as above. The runtime's engine library archive comes with it
+  (uploaded with the full release runtime), unpacked into `<dir>/engine-libs`, the editors'
+  `JASPER_ENGINE_LIBS_DIR`; with archives the shard also points `JASPER_LINUX_TOOLCHAIN_DIR` at the image's
+  pinned Linux toolchain, which a prebuilt Linux link needs (S102 R8).
 - The compiled games (`method="compile"`) build through ccache too: their editors get
   `harness.compile_env(name)`, a user cache (where the kit's compile tree goes) at the fixed path
   `build/mcp-compile-home/<file>/`, emptied as the file's first editor starts (not as the file loads:
@@ -295,7 +298,9 @@ The cache cannot hide a bug:
   engine (`JASPER_ENGINE_LIBRARY=local`). The other compile tests link the run's engine library archives when it
   names them in `JASPER_ENGINE_LIBS_DIR`, strictly (`prebuilt`: a fallback fails the build with its reasons), or
   with a fallback for another version's archives (R17's override, `JASPER_ENGINE_LIBS_ANY_VERSION=1`:
-  `auto`); without archives the editor chooses (`tools/mcp/build_cache.py` `engine_library_env`).
+  `auto`); without archives the editor chooses (`tools/mcp/build_cache.py` `engine_library_env`). In the nightly a
+  compile test's editor waits as it starts for the release's archive, and compiles the engine when it did not come
+  (`build_cache.release_engine_library_env`).
 
 A new test that needs a game that runs builds it prebuilt. One that needs what only a compiled
 game has (C++ scripts, `ProjectBuild.cmake`, capacities above the player's, native plugins a player cannot carry, no runtime

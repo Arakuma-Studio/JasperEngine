@@ -774,3 +774,12 @@ with measurements.
   editor installs, a web C++ game was refused: `the web build of native code needs emsdk (EMSDK or emcc on PATH)`. The
   nightly's web image set `EMSDK` and hid this. Now, when the user has none, `Exporter::detectEmsdk` takes the installed
   pinned one. The shared tree then compiles with the archive's emsdk, and a user's own emsdk still comes first.
+- **(q) AC8 in the nightly: the archive comes with the release's runtime, and the image's toolchain is named.** The
+  shards do not wait for the player jobs (§10's ordering): build-release.yml uploads the full release runtime's
+  engine library alone beside the runtime, and `tools/ci/nightly-mcp-players.sh` fetches both while the shard runs
+  (`<dir>/engine-libs`, the editors' `JASPER_ENGINE_LIBS_DIR`); a compile test's editor waits for it as it starts,
+  and compiles the engine when it did not come. A prebuilt Linux link needs the pinned toolchain (R8), which the
+  editor only found in its own install folder, with its install marker; the image's copy under
+  `/opt/jasper-toolchains/<name>` has none. So the editor also reads `JASPER_LINUX_TOOLCHAIN_DIR`, the variable
+  `engine/cmake/JasperLinuxClang.cmake` reads, and takes the toolchain there when its stamps are the pin's; the
+  shards set it whenever they have archives. With it the shards' shared-tree builds use the pinned Clang too (R20).
