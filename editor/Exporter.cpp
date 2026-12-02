@@ -6819,6 +6819,16 @@ bool editor::Exporter::writeAppleProjectSettings() {
         setError("Apple export template has no CLANG_CXX_LANGUAGE_STANDARD setting");
         return false;
     }
+    // Both apps' Resources copy project/lua, which only a game with Lua scripts gets (copyLua):
+    // without it xcodebuild fails the copy ("lstat .../project/lua"), so it is there, empty
+    if (!xcodeProject.empty()) {
+        std::error_code luaEc;
+        fs::create_directories(getExportProjectRoot() / "lua", luaEc);
+        if (luaEc) {
+            setError("Failed to create " + FileUtils::pathToGenericUtf8(getExportProjectRoot() / "lua") + ": " + luaEc.message());
+            return false;
+        }
+    }
     XcodeNativeLayout layout;
     layout.nativeRoot = getExportProjectRoot() / NativePlugins::relativeRoot();
     layout.pluginsPath = "$(SRCROOT)/../../project/plugins/native";
