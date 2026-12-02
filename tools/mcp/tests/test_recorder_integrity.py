@@ -558,19 +558,36 @@ async def test_layer_scene_settles_while_held():
         ed.check_eq(r["warnings"], [], "the child scene settled while the take held the game")
 
 
+TRAIL_ADDER = """local TrailAdder = { properties = {} }
+function TrailAdder:init()
+    self.go = GameObject(self.scene, self.entity)
+    self.frame = 0
+    if self.go.name == "Start" then self.go:addTrailRenderer() end
+    RegisterEngineEvent(self, "onUpdate")
+end
+function TrailAdder:onUpdate()
+    if self.frame == 5 and self.go.name == "Late" then self.go:addTrailRenderer() end
+    self.frame = self.frame + 1
+end
+return TrailAdder
+"""
+
+
 async def test_trail_settles_while_held():
-    """A Trail Renderer is made by TrailSystem's update, which a held game does not run: the take's first
-    frame (held until everything is ready) waited 6 s for it and recorded "not loaded: Trail (trail)"
+    """A Trail Renderer is made by TrailSystem's update, which a held game does not run: a trail a script
+    adds (at its start, or during the take) held the frame 6 s and recorded "not loaded: Start (trail)"
     (the arcade's minigame A, WakeTrail). Its making runs during the hold now, without moving the trail"""
     async with Editor(create=True, name="Held Trail") as ed:
         await ed.call("tool_groups", enable=["editor_tools"])
         scene = (await ed.call("create_scene", name="Trail", type="3D", path="scenes/Trail"))["scene"]["id"]
-        await ed.call("create_entity", scene=scene, type="trail_renderer", name="Trail")
+        for name in ("Start", "Late"):
+            entity = (await ed.call("create_entity", scene=scene, type="empty", name=name))["entity_id"]
+            await ed.call("create_script", kind="lua", name=f"TrailAdder{name}", content=TRAIL_ADDER, scene=scene, entity=entity)
         await ed.call("save_scene", scene=scene)
-        r = await ed.call("record_game", frames=10, fps=30, format="png", width=64, height=64, output=str(ed.scratch.root / "trail"),
+        r = await ed.call("record_game", frames=15, fps=30, format="png", width=64, height=64, output=str(ed.scratch.root / "trail"),
                           timeout_seconds=600)
-        ed.check_eq(r["frames"], 10, f"{json.dumps(r)[:400]}")
-        ed.check_eq(r["warnings"], [], "the trail was made while the first frame was held")
+        ed.check_eq(r["frames"], 15, f"{json.dumps(r)[:400]}")
+        ed.check_eq(r["warnings"], [], "both trails were made while their frames were held")
 
 
 async def test_thumbnails_wait_during_a_take():
