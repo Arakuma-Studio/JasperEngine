@@ -11,7 +11,9 @@
 #   tools/ci/macos.sh engine                 the engine sample project and jasperengine-core-tests (Metal,
 #                                            preset engine-macos-tests)
 #   tools/ci/macos.sh tests                  the CPU unit tests (-*Gpu*) through tools/ci/gtest-gate.py; XML in
-#                                            build/test-results/{core,editor}-macos.xml
+#                                            build/test-results/{core,editor}-macos.xml (TEST_SUITES=core or
+#                                            editor: that suite alone; GTEST_FILTER=<filter>: only those tests,
+#                                            as the CI report's reproduce line runs one)
 #   tools/ci/macos.sh xcode <macos|ios>      xcodebuild of engine/workspaces/xcode (Debug; the iOS simulator SDK);
 #                                            XCODE_CAS=<dir>: through Xcode's compilation cache in that directory,
 #                                            without debug symbols (the ios job's cache entry)
@@ -217,25 +219,30 @@ step_engine() {
     cmake --build "$ENGINE_TREE" --target jasperengine-project jasperengine-core-tests ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"}
 }
 
-min_tests() { sed -n "s/^$1=//p" tools/build.sh; }
-
 step_tests() {
-    local status=0
+    local status=0 suite
     local core="$ENGINE_TREE/tests/core/jasperengine-core-tests" editor="$EDITOR_TREE/jasperengine-editor-tests"
-    [[ -x "$core" ]] || { echo "no $core: run tools/ci/macos.sh engine first" >&2; exit 1; }
-    [[ -x "$editor" ]] || { echo "no $editor: run tools/ci/macos.sh editor (without EDITOR_TESTS=0) first" >&2; exit 1; }
+    local suites="${TEST_SUITES:-core editor}"
+    [[ "$suites" =~ ^(core|editor|core\ editor)$ ]] || ci_usage "TEST_SUITES: core, editor or \"core editor\" (got '$suites')"
+    if [[ " $suites " == *" core "* ]]; then
+        [[ -x "$core" ]] || { echo "no $core: run tools/ci/macos.sh engine first" >&2; exit 1; }
+    fi
+    if [[ " $suites " == *" editor "* ]]; then
+        [[ -x "$editor" ]] || { echo "no $editor: run tools/ci/macos.sh editor (without EDITOR_TESTS=0) first" >&2; exit 1; }
+    fi
     mkdir -p "$RESULTS"
-    rm -f "$RESULTS/core-macos.xml" "$RESULTS/editor-macos.xml"
     # the GPU suites need a device the runner's VM does not offer to tests (Linux runs them,
-    # docs/testing.md); minimum counts and skip limit as tools/build.sh unit-tests
-    "$core" --gtest_filter=-*Gpu* --gtest_output=xml:"$RESULTS/core-macos.xml" || status=1
-    "$editor" --gtest_filter=-*Gpu* --gtest_output=xml:"$RESULTS/editor-macos.xml" || status=1
-    # what arm64 and Apple's own HTTP stack do not have: the 8-wide (AVX2) curl noise, the curl
-    # backend's missing-library seam
-    "$PY" tools/ci/gtest-gate.py --xml "$RESULTS/core-macos.xml" --min-tests "$(min_tests CORE_MIN_TESTS)" --max-skipped 0 \
-        --allow-skip-reason 'count(s)? allocations|allocation counter' --allow-skip-reason 'no 8-wide curl noise on this processor' || status=1
-    "$PY" tools/ci/gtest-gate.py --xml "$RESULTS/editor-macos.xml" --min-tests "$(min_tests EDITOR_MIN_TESTS)" --max-skipped 0 \
-        --allow-skip-reason 'count(s)? allocations|allocation counter' --allow-skip-reason "the missing library is the curl backend's \\(Linux\\)" || status=1
+    # docs/testing.md); minimum counts and skip limit as tools/build.sh unit-tests. The skips allowed:
+    # what arm64 and Apple's own HTTP stack do not have (the 8-wide (AVX2) curl noise, the curl
+    # backend's missing-library seam)
+    for suite in $suites; do
+        local binary="$core" minimum=CORE_MIN_TESTS skip='no 8-wide curl noise on this processor'
+        [[ "$suite" == editor ]] && binary="$editor" minimum=EDITOR_MIN_TESTS skip="the missing library is the curl backend's \\(Linux\\)"
+        rm -f "$RESULTS/$suite-macos.xml"
+        "$binary" --gtest_filter="$(ci_gtest_filter)" --gtest_output=xml:"$RESULTS/$suite-macos.xml" || status=1
+        "$PY" tools/ci/gtest-gate.py --xml "$RESULTS/$suite-macos.xml" --min-tests "$(ci_min_tests "$minimum")" --max-skipped 0 \
+            --allow-skip-reason 'count(s)? allocations|allocation counter' --allow-skip-reason "$skip" || status=1
+    done
     return "$status"
 }
 

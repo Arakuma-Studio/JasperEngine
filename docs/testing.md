@@ -1771,7 +1771,9 @@ Its tests: `python3 -I tools/ci/test_time_budget.py`.
 - An MCP shard: `tools/build.sh linux`, download the run's `plan` artifact into `build/ci-plan`, then
   `tools/ci/mcp_shard.sh <k> build/ci-plan`.
 - Windows: `tools/ci/windows.sh <step>` in Git Bash inside an x64 Native Tools prompt. macOS:
-  `tools/ci/macos.sh <step>` with Xcode.
+  `tools/ci/macos.sh <step>` with Xcode. A unit test's line is the `tests` step narrowed to it
+  (`TEST_SUITES=<suite> GTEST_FILTER=<test> tools/ci/windows.sh tests`), after the `editor` or `engine`
+  step built that suite.
 
 ### Job setup
 
