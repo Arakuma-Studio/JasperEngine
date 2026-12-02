@@ -4,9 +4,12 @@
 #include "VfxLibraryCli.h"
 
 #include "CallCommand.h"
+#include "asset/AssetTypes.h"
 #include "io/AtomicFile.h"
 #include "pose/PoseImage.h"
 #include "titleart/library/TitleLibraryCliTools.h"
+#include "util/FileUtils.h"
+#include "vfx/VfxBuiltinResources.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxLibrary.h"
 #include "vfx/VfxLibraryVerify.h"
@@ -137,6 +140,23 @@ namespace {
         return out;
     }
 
+    // the built-in images (patterns, sprites) `doc` names, with their .meta, into the scratch
+    // project, as a committed edit writes them into a real one (missingBuiltinWriteItems): the
+    // documents here are written as files, so nothing else puts them there, and an effect's
+    // pattern the project lacks never loads
+    bool vfxCliWriteBuiltins(const fs::path& scratch, const vfx::VfxDocument& doc, std::string& error) {
+        for (const std::string& path : vfxedit::collectBuiltinResources(doc)) {
+            const fs::path target = scratch / "assets" / FileUtils::pathFromUtf8(path);
+            std::error_code ec;
+            if (fs::exists(target, ec)) continue;
+            std::string bytes;
+            if (!vfxedit::vfxBuiltinResource(path, bytes)) continue;
+            if (!vfxCliWrite(target, bytes, error) || !vfxCliWrite(AssetTypes::metaPathFor(target), vfxedit::builtinResourceMeta(path), error))
+                return false;
+        }
+        return true;
+    }
+
     // writes each entry's document into the scratch project; the items that wrote
     std::vector<VfxCliItem> vfxCliPlan(vfxedit::VfxLibrary& library, const std::vector<const vfxedit::VfxLibraryEntry*>& entries,
                                        const fs::path& scratch, std::vector<std::string>& failures) {
@@ -154,7 +174,8 @@ namespace {
             item.document = "items/" + item.name + vfx::kVfxExtension;
             item.recipe = vfxedit::vfxThumbnailRecipe(*entry, library);
             item.duration = doc.duration;
-            if (!vfxCliWrite(scratch / "assets" / item.document, vfx::VfxCodec::write(doc), error)) {
+            if (!vfxCliWrite(scratch / "assets" / item.document, vfx::VfxCodec::write(doc), error) ||
+                    !vfxCliWriteBuiltins(scratch, doc, error)) {
                 failures.push_back(entry->id + ": " + error);
                 continue;
             }
