@@ -12,6 +12,7 @@
 #include "util/Color.h"
 #include "util/ScriptFieldInfo.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -35,23 +36,6 @@ namespace {
     // of 500 GameObjects sharing a few scripts asks the lookup a handful of times (R92)
     class FieldGizmoAttributeCache {
     public:
-        explicit FieldGizmoAttributeCache(const FieldAttributesLookup& lookup): lookup(lookup) {}
-
-        const ScriptPropertyAttributes& get(const ScriptEntry& entry, size_t index) {
-            Script& script = scriptOf(entry);
-            const ScriptProperty& property = entry.properties[index];
-            // entries of one script list its properties in the same order
-            if (index < script.properties.size() && script.properties[index].name == property.name) {
-                return script.properties[index].attributes;
-            }
-            for (const Declared& declared : script.properties) {
-                if (declared.name == property.name) return declared.attributes;
-            }
-            script.properties.push_back(Declared{property.name, lookup ? lookup(entry, property) : ScriptPropertyAttributes()});
-            return script.properties.back().attributes;
-        }
-
-    private:
         struct Declared {
             std::string name;
             ScriptPropertyAttributes attributes;
@@ -61,7 +45,20 @@ namespace {
             std::string path;
             std::deque<Declared> properties;    // a deque: references given out stay valid
         };
+        // The nearest Grid of the GameObjects under one parent: the objects of an Object Layer share
+        // it, so a gather walks the parent chain once per layer instead of once per object
+        struct NearestGrid {
+            bool known = false;
+            Entity parent = NULL_ENTITY;
+            const GridComponent* grid = nullptr;
+            Entity gridEntity = NULL_ENTITY;
+        };
 
+        explicit FieldGizmoAttributeCache(const FieldAttributesLookup& lookup): lookup(lookup) {}
+
+        NearestGrid nearest;
+
+        // an entry's script, asked once per entry: its properties then compare one name each
         Script& scriptOf(const ScriptEntry& entry) {
             if (last && last->type == entry.type && last->path == entry.path.path) return *last;
             const std::string key = std::string(entry.type == ScriptType::LUA ? "l:" : "c:") + entry.path.path + "|" + entry.className;
@@ -79,6 +76,20 @@ namespace {
             return *last;
         }
 
+        const ScriptPropertyAttributes& get(Script& script, const ScriptEntry& entry, size_t index) {
+            const ScriptProperty& property = entry.properties[index];
+            // entries of one script list its properties in the same order
+            if (index < script.properties.size() && script.properties[index].name == property.name) {
+                return script.properties[index].attributes;
+            }
+            for (const Declared& declared : script.properties) {
+                if (declared.name == property.name) return declared.attributes;
+            }
+            script.properties.push_back(Declared{property.name, lookup ? lookup(entry, property) : ScriptPropertyAttributes()});
+            return script.properties.back().attributes;
+        }
+
+    private:
         const FieldAttributesLookup& lookup;
         std::unordered_map<std::string, Script> scripts;
         Script* last = nullptr;
@@ -104,8 +115,8 @@ namespace {
             return true;
         }
         if (const int* i = std::get_if<int>(&property.value)) {
-            std::snprintf(buffer, sizeof(buffer), "%d", *i);
-            out = buffer;
+            // a label per object and frame: no format parsing for the common whole number
+            out.assign(buffer, std::to_chars(buffer, buffer + sizeof(buffer), *i).ptr);
             return true;
         }
         if (const float* f = std::get_if<float>(&property.value)) {
@@ -144,8 +155,10 @@ namespace {
                (property.type == ScriptPropertyType::List && property.elementType == ScriptPropertyType::Enum);
     }
 
-    Vector4 fieldGizmoTinted(const Vector4& color, bool tinted, const Vector4& tint) {
-        return tinted ? Vector4(tint.x, tint.y, tint.z, color.w) : color;
+    // a tint replaces a gizmo's colour and keeps its alpha
+    template <typename Gizmo>
+    void fieldGizmoTint(std::vector<Gizmo>& gizmos, size_t first, const Vector4& tint) {
+        for (size_t i = first; i < gizmos.size(); i++) gizmos[i].color = Vector4(tint.x, tint.y, tint.z, gizmos[i].color.w);
     }
 
     // one GameObject's gizmos
@@ -164,7 +177,21 @@ namespace {
             if (gridKnown) return;
             gridKnown = true;
             Entity gridEntity = NULL_ENTITY;
-            grid = FieldGizmos::nearestGrid(scene, entity, &gridEntity);
+            const Entity parent = transform ? transform->parent : NULL_ENTITY;
+            FieldGizmoAttributeCache::NearestGrid& nearest = cache.nearest;
+            if (parent != NULL_ENTITY && !scene->findComponent<GridComponent>(entity)) {
+                // the parent's nearest Grid is this object's
+                if (!nearest.known || nearest.parent != parent) {
+                    nearest.known = true;
+                    nearest.parent = parent;
+                    nearest.gridEntity = NULL_ENTITY;
+                    nearest.grid = FieldGizmos::nearestGrid(scene, parent, &nearest.gridEntity);
+                }
+                grid = nearest.grid;
+                gridEntity = nearest.gridEntity;
+            } else {
+                grid = FieldGizmos::nearestGrid(scene, entity, &gridEntity);
+            }
             plane = FieldGizmos::planeOf(grid);
             if (const Transform* gridTransform = grid ? scene->findComponent<Transform>(gridEntity) : nullptr) {
                 gridScale = gridTransform->worldScale;
@@ -178,31 +205,31 @@ namespace {
             return Vector2(grid->cellSize.x * std::fabs(gridScale.x), grid->cellSize.y * std::fabs(scaleV));
         };
 
-        // the tint first: every gizmo of the object takes it
+        // the object's first Tint colours every gizmo of the object: the properties are read once,
+        // and the tint goes onto what the object added (the ranges from these counts on)
         bool tinted = false;
         Vector4 tint;
-        for (size_t s = 0; s < component.scripts.size() && !tinted; s++) {
-            const ScriptEntry& entry = component.scripts[s];
-            for (size_t p = 0; p < entry.properties.size(); p++) {
-                if (cache.get(entry, p).gizmo == ScriptPropertyGizmo::Tint && fieldGizmoColor(entry.properties[p], tint)) {
-                    tinted = true;
-                    break;
-                }
-            }
-        }
+        const size_t firstCircle = out.circles.size(), firstRect = out.rects.size(), firstPolyline = out.polylines.size();
+        const size_t firstArrow = out.arrows.size(), firstLabel = out.labels.size();
 
         int labelLine = 0;
         std::vector<ScriptPropertyIssue> issues;
         for (size_t s = 0; s < component.scripts.size(); s++) {
             const ScriptEntry& entry = component.scripts[s];
+            if (entry.properties.empty()) continue;
+            FieldGizmoAttributeCache::Script& script = cache.scriptOf(entry);
             for (size_t p = 0; p < entry.properties.size(); p++) {
                 const ScriptProperty& property = entry.properties[p];
-                const ScriptPropertyAttributes& a = cache.get(entry, p);
+                const ScriptPropertyAttributes& a = cache.get(script, entry, p);
                 if (fieldGizmoChecked(property, a)) {
                     std::vector<ScriptPropertyIssue> found = scriptPropertyIssues(property.name, property.type, property.elementType, a, property.value);
                     for (ScriptPropertyIssue& issue : found) issues.push_back(std::move(issue));
                 }
-                if (a.gizmo == ScriptPropertyGizmo::None || a.gizmo == ScriptPropertyGizmo::Tint) continue;
+                if (a.gizmo == ScriptPropertyGizmo::Tint) {
+                    if (!tinted) tinted = fieldGizmoColor(property, tint);
+                    continue;
+                }
+                if (a.gizmo == ScriptPropertyGizmo::None) continue;
                 const FieldGizmoSource source{entity, static_cast<uint32_t>(s), static_cast<uint32_t>(p)};
                 switch (a.gizmo) {
                     case ScriptPropertyGizmo::Radius: {
@@ -215,7 +242,7 @@ namespace {
                         circle.center = origin;
                         circle.plane = plane;
                         circle.radius = radius;
-                        circle.color = fieldGizmoTinted(kFieldGizmoRadiusColor, tinted, tint);
+                        circle.color = kFieldGizmoRadiusColor;
                         out.circles.push_back(circle);
                         break;
                     }
@@ -233,7 +260,7 @@ namespace {
                         rect.center = origin;
                         rect.plane = plane;
                         rect.size = world;
-                        rect.color = fieldGizmoTinted(kFieldGizmoAreaColor, tinted, tint);
+                        rect.color = kFieldGizmoAreaColor;
                         out.rects.push_back(rect);
                         break;
                     }
@@ -253,7 +280,7 @@ namespace {
                         line.vec3 = property.elementType == ScriptPropertyType::Vector3;
                         line.origin = origin;
                         line.plane = plane;
-                        line.color = fieldGizmoTinted(kFieldGizmoPointsColor, tinted, tint);
+                        line.color = kFieldGizmoPointsColor;
                         for (const ScriptPropertyElement& element : list->items) {
                             out.points.push_back(FieldGizmos::pointToWorld(origin, plane, element));
                         }
@@ -276,7 +303,7 @@ namespace {
                             arrow.from = origin;
                             arrow.to = target->worldPosition;
                             arrow.target = ref->entity;
-                            arrow.color = fieldGizmoTinted(kFieldGizmoLinkColor, tinted, tint);
+                            arrow.color = kFieldGizmoLinkColor;
                             out.arrows.push_back(arrow);
                         };
                         if (property.type == ScriptPropertyType::EntityReference) {
@@ -294,7 +321,7 @@ namespace {
                         label.source = source;
                         label.at = origin;
                         label.line = labelLine++;
-                        label.color = fieldGizmoTinted(kFieldGizmoLabelColor, tinted, tint);
+                        label.color = kFieldGizmoLabelColor;
                         out.labels.push_back(std::move(label));
                         break;
                     }
@@ -304,7 +331,14 @@ namespace {
                 }
             }
         }
-        if (tinted) out.frames.push_back(FieldGizmoFrame{entity, origin, Vector4(tint.x, tint.y, tint.z, 1.0f)});
+        if (tinted) {
+            fieldGizmoTint(out.circles, firstCircle, tint);
+            fieldGizmoTint(out.rects, firstRect, tint);
+            fieldGizmoTint(out.polylines, firstPolyline, tint);
+            fieldGizmoTint(out.arrows, firstArrow, tint);
+            fieldGizmoTint(out.labels, firstLabel, tint);
+            out.frames.push_back(FieldGizmoFrame{entity, origin, Vector4(tint.x, tint.y, tint.z, 1.0f)});
+        }
         if (!issues.empty()) out.errors.push_back(FieldGizmoError{entity, origin, std::move(issues)});
     }
 
@@ -312,13 +346,13 @@ namespace {
     bool fieldGizmoStroke(const Vector3* world, size_t count, bool closed, const Vector4& color, const FieldGizmoProjector& toScreen,
                           FieldGizmoScreen& out) {
         const size_t first = out.points.size();
+        out.points.resize(first + count);
+        Vector2* screen = out.points.data() + first;
         for (size_t i = 0; i < count; i++) {
-            Vector2 screen;
-            if (!toScreen(world[i], screen)) {
+            if (!toScreen(world[i], screen[i])) {
                 out.points.resize(first);
                 return false;
             }
-            out.points.push_back(screen);
         }
         out.strokes.push_back(FieldGizmoScreen::Stroke{static_cast<uint32_t>(first), static_cast<uint32_t>(count), closed, color});
         return true;
