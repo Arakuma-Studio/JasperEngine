@@ -14,7 +14,8 @@ hero_animated.gltf "Walk"/"Idle"/"Wave") and synthetic Houdini VAT 3 / OpenVAT e
   an explicit existing output is
   refused without overwrite;
 - rebake keeps hand edits (clip rename, speed, events) and the GUID;
-- a long bake is a job (timeout_seconds) that get_job follows; cancel_job cancels one, nothing written;
+- a bake past its timeout_seconds is a job that get_job follows; cancel_job cancels one, nothing written
+  (both held unfinished by JASPER_TEST_JOB_HOLD, so on any machine);
 - place beside / replace (one scene undo step; the source disabled) and crowd;
 - imports of a synthetic OpenVAT export (preview + write) and a Houdini VAT 3 soft export;
 - get_asset_info on a .vat (clips, layout, staleness, users) and on its .vat.glb (generated_by);
@@ -41,7 +42,9 @@ from pathlib import Path
 from harness import Editor, TestFailure
 from htmlui_pixels import decode_png
 
-EDITOR = {"create": True, "name": "VatBake"}
+# a job does not finish while this file is in the project (JASPER_TEST_JOB_HOLD; a dot file is no asset)
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "VatBake", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 CI = True
 TIMEOUT = 1500
 
@@ -277,10 +280,16 @@ async def test_rebake_keeps_hand_edits(ed: Editor):
 
 async def test_job_and_cancel(ed: Editor):
     big = {"source": HERO, "mode": "vertices", "fps": 240, "preset": "desktop"}
-    r = await ed.call_raw("bake_vertex_animation", {**big, "timeout_seconds": 1}, timeout=600)
+    hold = ed.project / HOLD
+    # held past its timeout: the call returns the job, which finishes once let go
+    hold.write_text("")
+    try:
+        r = await ed.call_raw("bake_vertex_animation", {**big, "timeout_seconds": 1}, timeout=600)
+    finally:
+        hold.unlink()
     check(not r.is_error, r.text)
     v = r.structured
-    check(v.get("status") == "running" and v.get("job_id"), f"a long bake returns a job: {v}")
+    check(v.get("status") == "running" and v.get("job_id"), f"a bake past its timeout returns a job: {v}")
     state = {}
     for _ in range(1200):
         state = await ed.call("get_job", job_id=v["job_id"])
@@ -290,16 +299,21 @@ async def test_job_and_cancel(ed: Editor):
     check(state["status"] == "succeeded", f"the job finishes: {state}")
     check(state["result"]["mode"] == "vertices" and state["result"]["written"] is False, f"its result is the report: {state['result']}")
 
+    # held, a bake is still running when its cancel arrives
     out = "assets/vat/cancelled.vat"
-    r = await ed.call_raw("bake_vertex_animation", {**big, "output": out, "wait": False})
-    job = r.structured["job_id"]
-    cancel = await ed.call("cancel_job", job_id=job)
-    check("ancel" in json.dumps(cancel), f"cancel_job: {cancel}")
-    for _ in range(200):
-        state = await ed.call("get_job", job_id=job)
-        if state["status"] != "running":
-            break
-        await asyncio.sleep(0.2)
+    hold.write_text("")
+    try:
+        r = await ed.call_raw("bake_vertex_animation", {**big, "output": out, "wait": False})
+        job = r.structured["job_id"]
+        cancel = await ed.call("cancel_job", job_id=job)
+        check("ancel" in json.dumps(cancel), f"cancel_job: {cancel}")
+        for _ in range(200):
+            state = await ed.call("get_job", job_id=job)
+            if state["status"] != "running":
+                break
+            await asyncio.sleep(0.2)
+    finally:
+        hold.unlink()
     check(state["status"] == "cancelled", f"cancelled: {state}")
     check(not (ed.project / out).exists(), "nothing written")
 
