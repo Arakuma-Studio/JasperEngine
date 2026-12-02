@@ -3751,8 +3751,11 @@ namespace jasperengine{
 		// be such a repeat at all; isRepeatDraw: whether cur repeats prev; drawRepeatInstance appends
 		// it to the batch runRender's draw is held in (false: draw it the full way)
 		bool instanceRepeatable(const OpaqueRenderData& entry) const;
-		bool isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur, const LodView* lodView) const;
-		bool drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender);
+		bool isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const;
+		bool drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender, int runLod, PipelineType pipType,
+		                        int instanceView, const LodView* lodView);
+		// the level the last drawMesh drew (-1: none, or a fade), the fast path's run level
+		int passDrawnLod = -1;
 		bool submitMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType,
 		                InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView);
 		bool submitUI(Entity entity, UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride);

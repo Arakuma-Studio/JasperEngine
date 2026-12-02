@@ -11534,6 +11534,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             if (!selectMeshDraw(entity, mesh, transform, instmesh, terrain || tilemap, instanceView, lodView, draw)){
                 return false;
             }
+            // (the instance fast path's run: the level its batch draws)
+            passDrawnLod = draw.plan.fading() ? -1 : (int)draw.lod;
         }
         unsigned int instanceCount = draw.instanceCount;
 
@@ -20928,7 +20930,7 @@ bool RenderSystem::instanceRepeatable(const OpaqueRenderData& entry) const{
     return true;
 }
 
-bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur, const LodView* lodView) const{
+bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const{
     if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass)
         return false;
     if (!instanceRepeatable(prev) || !instanceRepeatable(cur))
@@ -20936,22 +20938,6 @@ bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRender
     const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
     const MeshComponent& a = *prev.mesh;
     const MeshComponent& b = *cur.mesh;
-    // detail levels: the level each draws (selectMeshDraw's, a view that does not fade); a fading
-    // view's plans are the full path's (they keep their state per mesh)
-    const bool levels = (a.lodEnabled && a.numLods > 1) || (b.lodEnabled && b.numLods > 1);
-    if (levels){
-        if (!lodView || lodView->fades)
-            return false;
-        auto levelOf = [this, lodView](const MeshComponent& mesh, const Transform& transform){
-            const float worldScale = std::max(std::abs(transform.worldScale.x), std::max(std::abs(transform.worldScale.y), std::abs(transform.worldScale.z)));
-            const float distance = mesh.worldAABB.isNull() ? 0.0f : mesh.worldAABB.distance(lodView->origin);
-            return selectMeshLod(mesh, lodView, distance, worldScale);
-        };
-        if (levelOf(a, *prev.transform) != levelOf(b, *cur.transform))
-            return false;
-    }
-    const Submesh& sa = a.submeshes[s];
-    const Submesh& sb = b.submeshes[s];
     // the variant and its buffers (the batch key holds the pipeline, the mesh's buffers and part of
     // the material: the rest of what the draw applies is compared here)
     if (sa.shader.get() != sb.shader.get() || sa.shaderProperties != sb.shaderProperties ||
@@ -20983,20 +20969,34 @@ bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRender
     return true;
 }
 
-bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender){
+bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender, int runLod,
+                                      PipelineType pipType, int instanceView, const LodView* lodView){
     MeshComponent& mesh = *cur.mesh;
     Transform& transform = *cur.transform;
     const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
-    const Submesh& submesh = mesh.submeshes[s];
-    // drawMesh's steps for such a draw: its MVP, its culling, its matrices; it never mirrors here
+    Submesh& submesh = mesh.submeshes[s];
+    // drawMesh's steps for such a draw: its MVP, its culling, its level (a plan is made once a
+    // frame: the full path, if it draws it after all, gets the same), its matrices
     ensureBatchMVP(cur.entity, transform);
-    if (!cur.preCulled && !isBatchVisible(cur.entity, mesh, transform, nullptr, 0, camera.farClip, camera.frustumPlanes))
+    if (!cur.preCulled && !isBatchVisible(cur.entity, mesh, transform, nullptr, instanceView, camera.farClip, camera.frustumPlanes))
         return true;
+    MeshDraw draw;
+    if (!selectMeshDraw(cur.entity, mesh, transform, nullptr, false, instanceView, lodView, draw))
+        return true;
+    // a level the batch does not draw, or a fade (its two levels drawn alone): the full way
+    if (draw.plan.fading() || (int)draw.lod != runLod)
+        return false;
     Matrix4 scratch[3];
     const Matrix4* block = objectMatrices(transform, scratch);
     if (isMirroredDraw(mesh, block[0]))
         return false;
-    return runRender.appendBatchInstance(block, uniformUploadSize(sizeof(float) * 48, submesh.sizeVSParams));
+    if (!runRender.appendBatchInstance(block, uniformUploadSize(sizeof(float) * 48, submesh.sizeVSParams)))
+        return false;
+    // a view that fades: the mesh's fade variant is asked for, as for a draw of it that does not fade
+    if (lodView && lodView->fades && lodView->enabled && lodView->crossFade && mesh.lodEnabled && mesh.numLods > 1 &&
+            canLodFade(mesh) && !mesh.needVariantReload)
+        mesh.lodFadeReady = prepareSubmeshLodFade(submesh, pipType, false);
+    return true;
 }
 
 // One camera's color pass, with the effects its destination asks for: SSR, SSAO, the
@@ -21992,20 +21992,24 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // in (a pass without editor per-object overrides, in the shaded Draw Mode)
         const OpaqueRenderData* runEntry = nullptr;
         ObjectRender* runRender = nullptr;
+        int runLod = -1;
         bool fastPath = isInstanceFastPathEnabled() && SystemRender::isDrawBatching() && !passNoFaceCulling() && !passHidesEditorHidden;
 #ifdef JE_VIEW_DRAW_MODES
         fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED;
 #endif
         for (const OpaqueRenderData& opaque : opaqueRenders){
-            if (fastPath && runEntry && isRepeatDraw(*runEntry, opaque, lodView) && drawRepeatInstance(opaque, camera, *runRender))
+            if (fastPath && runEntry && isRepeatDraw(*runEntry, opaque) &&
+                    drawRepeatInstance(opaque, camera, *runRender, runLod, colorPip, instanceView, lodView))
                 continue;
             // (a transparent mesh here is split: its opaque submeshes)
             passSubmeshQueue = opaque.mesh->isTransparent() ? SubmeshQueue::OPAQUE : SubmeshQueue::ALL;
             passSubmeshMask = opaque.submeshMask;
             passPreCulled = opaque.preCulled;
             passLodFade = opaque.lodPass;
+            passDrawnLod = -1;
             submitMesh(opaque.entity, *opaque.mesh, *opaque.transform, camera, cameraTransform, colorPip, opaque.instmesh, opaque.terrain, opaque.tilemap, terrainView, instanceView, lodView);
             runEntry = &opaque;
+            runLod = passDrawnLod;
             runRender = (std::popcount(opaque.submeshMask) == 1 && (unsigned int)std::countr_zero(opaque.submeshMask) < opaque.mesh->numSubmeshes)
                 ? &opaque.mesh->submeshes[std::countr_zero(opaque.submeshMask)].render : nullptr;
             if (!runRender)
