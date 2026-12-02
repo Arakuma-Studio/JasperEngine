@@ -4938,7 +4938,7 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
     // scene a load put in its place) would keep a pending load or variant swap until the hold ends,
     // which never comes while the recorder waits for them
     if (Engine::isSimulationHeld()) {
-        for (Scene* running : Engine::getScenesSnapshot()) {
+        for (Scene* running : Engine::getSceneLayers()) {
             if (!running || running == sceneProject.scene) continue;
             running->getSystem<MeshSystem>()->update(0);
             running->getSystem<UISystem>()->update(0);
