@@ -225,6 +225,10 @@ namespace jasperengine{
         // of the batched instances, those the instance fast path appended without setting up a
         // draw (docs/specs/instance-fast-path.md)
         uint32_t appendedInstances = 0;
+        // the verify mode (JASPER_INSTANCE_FAST_PATH=verify): draws it predicted to join their batch,
+        // and those that did not (each one a per-object input the repeat check misses)
+        uint32_t predictedRepeats = 0;
+        uint32_t mispredictedRepeats = 0;
     };
 
 }

@@ -23,6 +23,7 @@
 #include "util/Angle.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
@@ -1878,10 +1879,32 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
             frustum.eye = eye;
             buildVisibleQueue(depthQueue, frustum, PIP_SHADOW_DEPTH, true);
             SystemRender::beginDrawBatch();
+            // the instance fast path (docs/specs/instance-fast-path.md): a repeat of the last caster
+            // drawn the full way is one more instance of its batch
+            const OpaqueRenderData* runEntry = nullptr;
+            ObjectRender* runRender = nullptr;
+            int runLod = -1;
+            const bool fastPath = isInstanceFastPathEnabled() && !passNoFaceCulling();
             for (const OpaqueRenderData& entry : depthQueue){
                 passSubmeshMask = entry.submeshMask;
                 passPreCulled = entry.preCulled;
+                passRepeatPredicted = false;
+                if (fastPath && runEntry && isRepeatDepthDraw(*runEntry, entry)){
+                    // (drawCaster's block for a caster that is no billboard)
+                    const Matrix4& model = objectModel(*entry.transform);
+                    const Matrix4& lightVP = shadowCamera.lightViewProjectionMatrix;
+                    const vs_depth_t params = {model, lightVP, lightVP * model};
+                    if (drawRepeatDepthInstance(entry, shadowCamera.nearFar.y, shadowCamera.frustumPlanes, params, *runRender, runLod, instanceView, lodView))
+                        continue;
+                }
+                if (fastPath && runRender && !passRepeatPredicted && isInstanceFastPathVerifying())
+                    runRender->predictBatchRepeat(false);
+                passDrawnLod = -1;
                 drawCaster(entry.entity, *entry.mesh, *entry.transform, entry.instmesh, entry.terrain, entry.tilemap);
+                const unsigned int submesh = (unsigned int)std::countr_zero(entry.submeshMask);
+                runEntry = (std::popcount(entry.submeshMask) == 1 && submesh < entry.mesh->numSubmeshes) ? &entry : nullptr;
+                runRender = runEntry ? &entry.mesh->submeshes[submesh].depthRender : nullptr;
+                runLod = passDrawnLod;
             }
             SystemRender::endDrawBatch();
             passSubmeshMask = 0xFFFFFFFFu;

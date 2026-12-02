@@ -3763,6 +3763,13 @@ namespace jasperengine{
 		                        int instanceView, const LodView* lodView);
 		// the level the last drawMesh drew (-1: none, or a fade), the fast path's run level
 		int passDrawnLod = -1;
+		// the verify mode predicted the entry being drawn to join its run's batch
+		bool passRepeatPredicted = false;
+		// the same for the shadow passes' depth draws (drawMeshDepth)
+		bool depthRepeatable(const OpaqueRenderData& entry) const;
+		bool isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const;
+		bool drawRepeatDepthInstance(const OpaqueRenderData& cur, float cameraFar, const Plane frustumPlanes[6], const vs_depth_t& params,
+		                             ObjectRender& runRender, int runLod, int instanceView, const LodView* lodView);
 		bool submitMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType,
 		                InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView);
 		bool submitUI(Entity entity, UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride);
@@ -4764,6 +4771,9 @@ namespace jasperengine{
 		// draw walks drawMesh (JASPER_INSTANCE_FAST_PATH=0 at start, tests through the setter)
 		static bool isInstanceFastPathEnabled();
 		static void setInstanceFastPathEnabled(bool enabled);
+		// JASPER_INSTANCE_FAST_PATH=verify: every repeat is drawn the full way and must join its batch
+		static bool isInstanceFastPathVerifying();
+		static void setInstanceFastPathVerifying(bool verify);
 		bool hasPendingMeshLods() const;
 
 		// the detail levels the main view (draw()) drew in its last frame

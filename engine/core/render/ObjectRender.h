@@ -128,6 +128,10 @@ namespace jasperengine {
         // one more instance of the draw batch this object's last draw is held in, with this
         // object block (docs/specs/instance-fast-path.md); false: nothing appended, draw it
         bool appendBatchInstance(const void* objectBlock, unsigned int size);
+        // (the fast path's verify mode) whether appendBatchInstance would append, and the prediction
+        // that the next draw held joins this object's batch (SokolDrawBatch::predictRepeat)
+        bool canAppendBatchInstance();
+        void predictBatchRepeat(bool predict = true);
         // the per-instance data of this draw from the frame's stream buffer instead of original
         // (the same layout; spec S55: a shadow slot's terrain nodes): false when it does not fit
         bool bindStreamVertexBuffer(BufferRender* original, const void* data, size_t bytes);

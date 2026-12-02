@@ -12149,6 +12149,8 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
             if (!selectMeshDraw(entity, mesh, transform, instmesh, terrain || tilemap, instanceView, lodView, draw)){
                 return false;
             }
+            // (the instance fast path's run: the level its batch draws)
+            passDrawnLod = draw.plan.fading() ? -1 : (int)draw.lod;
         }
         unsigned int instanceCount = draw.instanceCount;
         // the depth pre-pass leaves a fading mesh out: a pre-pass of both levels would hold the
@@ -20875,22 +20877,38 @@ void RenderSystem::drawCameras(bool includeMain){
 }
 
 namespace {
-    // JASPER_INSTANCE_FAST_PATH=0 turns it off (a benchmark's comparison), tests through the setter
-    bool& instanceFastPathFlag(){
-        static bool enabled = [](){
+    // JASPER_INSTANCE_FAST_PATH=0 turns it off (a benchmark's comparison), =verify draws every repeat
+    // the full way and checks it joins its batch (DrawBatchStats::mispredictedRepeats); tests set it
+    struct InstanceFastPathMode {
+        bool enabled = true;
+        bool verify = false;
+    };
+    InstanceFastPathMode& instanceFastPathMode(){
+        static InstanceFastPathMode mode = [](){
+            InstanceFastPathMode read;
             const char* value = std::getenv("JASPER_INSTANCE_FAST_PATH");
-            return !(value && value[0] == '0');
+            read.enabled = !(value && value[0] == '0');
+            read.verify = value && std::strcmp(value, "verify") == 0;
+            return read;
         }();
-        return enabled;
+        return mode;
     }
 }
 
 bool RenderSystem::isInstanceFastPathEnabled(){
-    return instanceFastPathFlag();
+    return instanceFastPathMode().enabled;
 }
 
 void RenderSystem::setInstanceFastPathEnabled(bool enabled){
-    instanceFastPathFlag() = enabled;
+    instanceFastPathMode().enabled = enabled;
+}
+
+bool RenderSystem::isInstanceFastPathVerifying(){
+    return instanceFastPathMode().verify;
+}
+
+void RenderSystem::setInstanceFastPathVerifying(bool verify){
+    instanceFastPathMode().verify = verify;
 }
 
 // What a draw of the built-in shader reads of its own beyond the pass's blocks (drawMesh): the
@@ -21000,6 +21018,14 @@ bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraCompone
     const Matrix4* block = objectMatrices(transform, scratch);
     if (isMirroredDraw(mesh, block[0]))
         return false;
+    // the verify mode: drawn the full way, predicted to join (SokolDrawBatch counts what does not)
+    if (isInstanceFastPathVerifying()){
+        if (runRender.canAppendBatchInstance()){
+            runRender.predictBatchRepeat();
+            passRepeatPredicted = true;
+        }
+        return false;
+    }
     if (!runRender.appendBatchInstance(block, uniformUploadSize(sizeof(float) * 48, submesh.sizeVSParams)))
         return false;
     // a view that fades: the mesh's fade variant is asked for, as for a draw of it that does not fade
@@ -21007,6 +21033,86 @@ bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraCompone
             canLodFade(mesh) && !mesh.needVariantReload)
         mesh.lodFadeReady = prepareSubmeshLodFade(submesh, pipType, false);
     return true;
+}
+
+// The shadow passes' repeats (drawMeshDepth): what a caster's depth draw reads of its own is its
+// buffers, depth variant, alpha-cutoff material block, shadow indices, level and matrices. A
+// billboard caster (its own view matrix), alpha-clip textures, depth library textures, custom,
+// sprite or fade blocks, skinning, morphs, a lattice or Vertex Animation take the full path
+bool RenderSystem::depthRepeatable(const OpaqueRenderData& entry) const{
+    if (!entry.mesh || !entry.transform || entry.instmesh || entry.terrain || entry.tilemap || entry.fading || entry.batchKey == 0 ||
+            std::popcount(entry.submeshMask) != 1)
+        return false;
+    const MeshComponent& mesh = *entry.mesh;
+    const unsigned int s = (unsigned int)std::countr_zero(entry.submeshMask);
+    if (s >= mesh.numSubmeshes || !mesh.loaded || mesh.needReload || mesh.needVariantReload || mesh.needUpdateBuffer ||
+            mesh.renderOnTop || mesh.spriteInstanced || mesh.vat.variantActive != VatVariant::NONE || !mesh.castsShadowMaps())
+        return false;
+    if (entry.transform->billboard && mesh.shadowsBillboard)
+        return false;
+#if JASPERENGINE_VOXEL
+    if (mesh.voxelTier != 0)
+        return false;
+#endif
+    const Submesh& submesh = mesh.submeshes[s];
+    if (submesh.manifest || submesh.hasSkinning || submesh.hasMorphTarget || submesh.vertexCount == 0 ||
+            submesh.needUpdateDepthTexture || submesh.needUpdateTexture || !submesh.batch || !submesh.depthShader ||
+            submesh.slotVSDepthLattice != -1 || submesh.slotVSDepthVat != -1 || submesh.slotVSDepthSprite != -1 ||
+            submesh.slotVSDepthFade != -1 || submesh.customVSDepthParams.slot != -1 || submesh.customFSDepthParams.slot != -1 ||
+            !submesh.depthLibraryBindings.textures.empty() || (submesh.depthShaderProperties & (1u << 0)) ||
+            std::min((unsigned int)sizeof(vs_depth_t), submesh.sizeVSDepthParams) != 48 * sizeof(float))
+        return false;
+    return true;
+}
+
+bool RenderSystem::isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const{
+    if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass)
+        return false;
+    if (!depthRepeatable(prev) || !depthRepeatable(cur))
+        return false;
+    const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
+    const Submesh& sa = prev.mesh->submeshes[s];
+    const Submesh& sb = cur.mesh->submeshes[s];
+    if (sa.depthShader.get() != sb.depthShader.get() || sa.depthShaderProperties != sb.depthShaderProperties ||
+            sa.vertexCount != sb.vertexCount || sa.depthRender.getIndexBufferId() != sb.depthRender.getIndexBufferId() ||
+            sa.shadowIndices.get() != sb.shadowIndices.get() ||
+            usesShadowIndices(*prev.mesh, sa, nullptr, nullptr) != usesShadowIndices(*cur.mesh, sb, nullptr, nullptr))
+        return false;
+    // the depth material block (the alpha and cutoff, Stochastic Tiling's values)
+    if (sa.slotFSDepthMaterial != sb.slotFSDepthMaterial || sa.sizeFSDepthMaterial != sb.sizeFSDepthMaterial)
+        return false;
+    if (sa.slotFSDepthMaterial != -1){
+        const Material& ma = sa.material;
+        const Material& mb = sb.material;
+        if (ma.baseColorFactor.w != mb.baseColorFactor.w || ma.alphaCutoff != mb.alphaCutoff ||
+                ma.stochasticCellSize != mb.stochasticCellSize || ma.stochasticBlendSharpness != mb.stochasticBlendSharpness ||
+                ma.stochasticContrast != mb.stochasticContrast || ma.stochasticRotation != mb.stochasticRotation)
+            return false;
+    }
+    return true;
+}
+
+bool RenderSystem::drawRepeatDepthInstance(const OpaqueRenderData& cur, float cameraFar, const Plane frustumPlanes[6], const vs_depth_t& params,
+                                           ObjectRender& runRender, int runLod, int instanceView, const LodView* lodView){
+    MeshComponent& mesh = *cur.mesh;
+    Transform& transform = *cur.transform;
+    if (!cur.preCulled && !isBatchVisible(cur.entity, mesh, transform, nullptr, instanceView, cameraFar, frustumPlanes))
+        return true;
+    MeshDraw draw;
+    if (!selectMeshDraw(cur.entity, mesh, transform, nullptr, false, instanceView, lodView, draw))
+        return true;
+    if (draw.plan.fading() || (int)draw.lod != runLod)
+        return false;
+    if (isMirroredDraw(mesh, objectModel(transform)))
+        return false;
+    if (isInstanceFastPathVerifying()){
+        if (runRender.canAppendBatchInstance()){
+            runRender.predictBatchRepeat();
+            passRepeatPredicted = true;
+        }
+        return false;
+    }
+    return runRender.appendBatchInstance(&params, 48 * sizeof(float));
 }
 
 // One camera's color pass, with the effects its destination asks for: SSR, SSAO, the
@@ -22008,9 +22114,13 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED;
 #endif
         for (const OpaqueRenderData& opaque : opaqueRenders){
+            passRepeatPredicted = false;
             if (fastPath && runEntry && isRepeatDraw(*runEntry, opaque) &&
                     drawRepeatInstance(opaque, camera, *runRender, runLod, colorPip, instanceView, lodView))
                 continue;
+            // (the verify mode: a prediction is this entry's own, never one an earlier draw left)
+            if (fastPath && runRender && !passRepeatPredicted && isInstanceFastPathVerifying())
+                runRender->predictBatchRepeat(false);
             // (a transparent mesh here is split: its opaque submeshes)
             passSubmeshQueue = opaque.mesh->isTransparent() ? SubmeshQueue::OPAQUE : SubmeshQueue::ALL;
             passSubmeshMask = opaque.submeshMask;

@@ -473,6 +473,8 @@ DrawBatchStats SystemRender::getDrawBatchStats(){
     stats.splitUniformSlots = frame.splitUniformSlots;
     stats.splitBindingParts = frame.splitBindingParts;
     stats.appendedInstances = frame.appendedInstances;
+    stats.predictedRepeats = frame.predictedRepeats;
+    stats.mispredictedRepeats = frame.mispredictedRepeats;
     return stats;
 }
 
