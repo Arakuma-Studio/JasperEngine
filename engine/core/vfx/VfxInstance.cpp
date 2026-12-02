@@ -1230,6 +1230,22 @@ namespace {
             return true;
         }
 
+        bool waitingFor(std::string& what) override{
+            if (!data)
+                return false;
+            const vfx::CompiledEffect& compiled = data->compiled();
+            for (size_t i = 0; i < layerStates.size() && i < compiled.layers.size(); i++){
+                VfxiLayer& layer = layerStates[i];
+                if (!layer.prepared || !layer.title || compiled.layers[i].type != vfx::LayerType::Lettering)
+                    continue;
+                if (layer.title->pending(compiled.layers[i].lettering.animation, layer.letteringTime)){
+                    what = "the title of the Lettering layer '" + compiled.layers[i].name + "'";
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // R16: the title's frame at the layer's time on the instance's quad
         void drawLettering(vfx::VfxDrawContext& context, VfxiLayer& layer, const vfx::VfxLayerShared& s, const vfx::CompiledLayer& source){
             if (!layer.title || !layer.surface)

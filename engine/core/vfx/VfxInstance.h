@@ -172,6 +172,13 @@ namespace jasperengine { namespace vfx {
         virtual VfxBounds bounds() const = 0;
         // whether anything would draw: the owner skips the queue item otherwise
         virtual bool hasDraws() const = 0;
+        // whether a layer the last update prepared has nothing on the GPU to draw yet and will
+        // have (a Lettering layer's title loading or rendering), with what in `what`: a preview
+        // waits for it, a game draws on. Asking starts the loads it waits for.
+        virtual bool waitingFor(std::string& what){
+            (void)what;
+            return false;
+        }
         // fills the queue item for this instance (drawable, bounds, sort point, scene inputs)
         virtual void fillQueueItem(VfxQueueItem& item) const = 0;
         // live particles over all Particles layers (statistics, reports), and a hash of the

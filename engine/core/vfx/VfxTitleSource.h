@@ -72,6 +72,9 @@ namespace jasperengine { namespace vfx {
         // The frame of animation `animation` (a name the title does not have shows the still) at
         // `time` seconds. False when there is nothing to draw yet.
         bool frameAt(const std::string& animation, double time, VfxTitleFrame& out);
+        // frameAt() has nothing yet and will have: the bake's image still loading, or a Realtime
+        // render under way (not a bake or render that failed)
+        bool pending(const std::string& animation, double time);
         // the last request went to the Realtime path
         bool isRealtime() const;
 

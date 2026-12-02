@@ -495,6 +495,10 @@ bool VfxPreviewScene::effectReady(std::string& waitingFor){
             }
         }
     }
+    // a Lettering layer draws nothing until its title's image is on the GPU: a first preview
+    // showed the effect without its lettering, a second one with it
+    if (instance && instance->waitingFor(waitingFor))
+        return false;
     return true;
 }
 

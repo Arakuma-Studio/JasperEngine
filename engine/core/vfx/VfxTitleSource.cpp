@@ -102,6 +102,7 @@ struct vfx::VfxTitleSource::Impl {
     // the last request went to the live state, which has an image of its own
     bool realtime = false;
     bool liveImage = false;
+    bool liveFailed = false;
     float liveAspect = 1.0f;
     Texture liveTexture;
 
@@ -240,10 +241,21 @@ void vfx::VfxTitleSource::request(const std::string& animation, double time){
     titleart::TitleArtRuntime::setState(*d.live, d.liveState);
     const titleart::TitleArtLiveStatus status = titleart::TitleArtRuntime::status(*d.live);
     d.liveImage = status.hasImage;
+    d.liveFailed = status.failed;
     if (status.displayWidth > 0 && status.displayHeight > 0)
         d.liveAspect = (float)status.displayWidth / (float)status.displayHeight;
     if (status.failed)
         vfxTitleSayOnce(d.path, status.error);
+}
+
+bool vfx::VfxTitleSource::pending(const std::string& animation, double time){
+    VfxTitleFrame frame;
+    if (frameAt(animation, time, frame) && frame.texture)
+        return false;
+    Impl& d = *impl;
+    if (d.realtime)
+        return d.live && !d.liveFailed;
+    return d.hasBake && d.bakeTexture.load().state == ResourceLoadState::Loading;
 }
 
 bool vfx::VfxTitleSource::isRealtime() const{
@@ -335,6 +347,12 @@ bool vfx::VfxTitleSource::frameAt(const std::string& animation, double time, Vfx
     (void)animation;
     (void)time;
     out = VfxTitleFrame();
+    return false;
+}
+
+bool vfx::VfxTitleSource::pending(const std::string& animation, double time){
+    (void)animation;
+    (void)time;
     return false;
 }
 
