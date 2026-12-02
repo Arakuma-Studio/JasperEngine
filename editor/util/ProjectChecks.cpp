@@ -46,6 +46,7 @@
 #include "lua.hpp"
 #include "yaml-cpp/yaml.h"
 #include "util/FileUtils.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -185,11 +186,14 @@ std::string editor::ProjectChecks::projectRelative(const fs::path& projectRoot, 
 
 bool editor::ProjectChecks::isSkippedDir(const fs::path& dir) {
     const std::string name = editor::FileUtils::pathToUtf8(dir.filename());
-    return name.empty() || name[0] == '.' || name == "build";
+    if (name.empty() || name[0] == '.' || name == "build") return true;
+    // Excluded Folders: a walker gives the full path (a bare name says nothing about where it is)
+    return dir.is_absolute() && ExcludedFolders::isExcluded(dir);
 }
 
 bool editor::ProjectChecks::isInSkippedDir(const fs::path& relative) {
     const fs::path parent = relative.lexically_normal().parent_path();
+    if (ExcludedFolders::isExcludedRelative(editor::FileUtils::pathToGenericUtf8(parent))) return true;
     bool top = true;
     for (const fs::path& part : parent) {
         if (part == ".") continue;

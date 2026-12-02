@@ -60,6 +60,7 @@
 #include "stb_image.h"
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <atomic>
@@ -665,6 +666,7 @@ void estimateBuildJob(BuildRun& run, Project* project) {
     for (auto it = fs::recursive_directory_iterator(project->getAssetsPath(), fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::recursive_directory_iterator() && seen < 200000; it.increment(ec), seen++) {
         std::error_code entryError;
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(entryError)) continue;
         const uintmax_t size = it->file_size(entryError);
         run.workFiles++;

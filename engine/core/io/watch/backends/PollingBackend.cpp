@@ -271,9 +271,10 @@ void PollingBackend::scanFolders(std::vector<RawEvent>& events) {
         for (fs::directory_iterator end; !ec && it != end; it.increment(ec)) {
             const std::string entryName = pathToUtf8(it->path().filename());
             if (!ProjectFileIndex::indexes(entryName)) continue;
+            const std::string child = dir.empty() ? entryName : dir + "/" + entryName;
+            if (isExcludedRelative(child)) continue;
             PathStat stat;
             if (!statPath(it->path(), stat)) continue;
-            const std::string child = dir.empty() ? entryName : dir + "/" + entryName;
             added[child] = stat;
             std::error_code typeEc;
             if (stat.directory && !it->is_symlink(typeEc)) walkNew(child);
@@ -297,6 +298,7 @@ void PollingBackend::scanFolders(std::vector<RawEvent>& events) {
             const std::string entryName = pathToUtf8(it->path().filename());
             if (!ProjectFileIndex::indexes(entryName)) continue;
             const std::string child = dir.empty() ? entryName : dir + "/" + entryName;
+            if (isExcludedRelative(child)) continue;
             present.insert(child);
             ProjectFileIndex::Entry known;
             const bool isKnown = index.find(it->path(), known);

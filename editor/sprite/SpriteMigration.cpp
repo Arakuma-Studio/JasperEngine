@@ -23,6 +23,7 @@
 #include "sprite/SpriteSheetPool.h"
 
 #include "stb_image.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cmath>
@@ -284,7 +285,7 @@ namespace jasperengine::editor::sprite {
              it != fs::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) break;
             const std::string name = it->path().filename().string();
-            if (it->is_directory(ec) && (name.empty() || name[0] == '.' || name == "build")) {
+            if (it->is_directory(ec) && (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path()))) {
                 it.disable_recursion_pending();
                 continue;
             }

@@ -70,7 +70,7 @@ void ProjectFileIndex::walk(const std::string& key, std::map<std::string, Entry>
     for (fs::directory_iterator end; !ec && it != end; it.increment(ec)) {
         if (cancel && cancel->load(std::memory_order_relaxed)) return;
         const std::string name = watch::pathToUtf8(it->path().filename());
-        if (!indexes(name)) continue;
+        if (!indexes(name) || watch::isExcludedRelative(childKey(key, name))) continue;
         // a linked folder could loop: its link is listed, and followed only when the link follower
         // says (a folder out of the root, once)
         const bool link = watch::isLink(*it);
@@ -211,7 +211,7 @@ std::vector<FileChange> ProjectFileIndex::diff(const fs::path& dir, const std::a
     if (!key.empty()) {
         Entry self;
         const std::string name = watch::pathToUtf8(dir.filename());
-        if (indexes(name) && watch::statPath(dir, self)) {
+        if (indexes(name) && !watch::isExcludedRelative(key) && watch::statPath(dir, self)) {
             disk[key] = self;
             if (self.directory) {
                 if (!links || !watch::isLink(dir)) {

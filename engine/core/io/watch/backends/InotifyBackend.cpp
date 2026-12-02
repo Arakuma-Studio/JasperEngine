@@ -165,8 +165,8 @@ bool InotifyBackend::addTree(const fs::path& folder, std::vector<RawEvent>* foun
     std::error_code ec;
     fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec);
     for (fs::directory_iterator end; !ec && it != end; it.increment(ec)) {
-        const std::string entryName = it->path().filename().string();
-        if (isExcludedName(entryName)) continue;
+        // an excluded folder holds no watch (the editor's Excluded Folders save their watches too)
+        if (isExcludedPath(root, it->path())) continue;
         std::error_code typeEc;
         const bool link = it->is_symlink(typeEc);
         const bool directory = it->is_directory(typeEc);
@@ -266,6 +266,7 @@ void InotifyBackend::drainLocked() {
             const std::string entryName = ev->name;
             if (isExcludedName(entryName)) continue;
             const fs::path path = folder / entryName;
+            if (isExcludedPath(root, path)) continue;
             const bool directory = (ev->mask & IN_ISDIR) != 0;
 
             if (ev->mask & IN_CREATE) {

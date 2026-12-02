@@ -11,6 +11,7 @@
 #include "util/AssetDatabase.h"
 #include "util/ProjectChecks.h"
 #include "util/TitleArtLanguage.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -370,7 +371,7 @@ std::vector<fs::path> findTables(const fs::path& projectPath) {
     for (fs::recursive_directory_iterator it(fs::exists(assets, ec) ? assets : projectPath, fs::directory_options::skip_permission_denied, ec), end;
             !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
-        if (it->is_directory(ec) && (name == ".jasperengine" || name == "build" || (!name.empty() && name[0] == '.'))) {
+        if (it->is_directory(ec) && (name == ".jasperengine" || name == "build" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(it->path()))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -387,7 +388,7 @@ std::vector<fs::path> findOwners(const fs::path& projectPath) {
     for (fs::recursive_directory_iterator it(fs::exists(assets, ec) ? assets : projectPath, fs::directory_options::skip_permission_denied, ec), end;
             !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
-        if (it->is_directory(ec) && (name == ".jasperengine" || name == "build" || (!name.empty() && name[0] == '.'))) {
+        if (it->is_directory(ec) && (name == ".jasperengine" || name == "build" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(it->path()))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -417,6 +418,7 @@ std::string namespaceOwner(const fs::path& projectPath, const std::string& ns, c
     const fs::path assets = projectPath / "assets";
     for (fs::recursive_directory_iterator it(fs::exists(assets, ec) ? assets : projectPath, fs::directory_options::skip_permission_denied, ec), end;
             !ec && it != end; it.increment(ec)) {
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->path().extension() != ".titleart" || !it->is_regular_file(ec)) continue;
         std::string text;
         if (!ProjectChecks::readFile(it->path(), text)) continue;
@@ -599,7 +601,7 @@ namespace {
         for (fs::recursive_directory_iterator it(projectPath, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = it->path().filename().string();
             if (it->is_directory(ec)) {
-                if (name == "build" || (!name.empty() && name[0] == '.')) it.disable_recursion_pending();
+                if (name == "build" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(it->path())) it.disable_recursion_pending();
                 continue;
             }
             const std::string extension = lower(it->path().extension().string());

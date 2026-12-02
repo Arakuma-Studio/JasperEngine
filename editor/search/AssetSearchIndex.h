@@ -48,6 +48,8 @@ namespace jasperengine::editor {
         void detach();
         // Main thread: the records brought up to date (cheap when nothing changed)
         void refresh();
+        // Excluded Folders changed: the folder list is walked again and the records rebuilt
+        void rewalkFolders() { walkWanted = true; databaseVersion = 0; }
         uint64_t version() const { return revision; }
 
         size_t size() const override { return records->size(); }

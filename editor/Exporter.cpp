@@ -107,6 +107,7 @@
 #include "tinyxml2.h"
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <chrono>
@@ -391,7 +392,7 @@ namespace {
                 const std::string name = path.filename().string();
                 std::error_code entryError;
                 if (it->is_directory(entryError)) {
-                    if (!name.empty() && name[0] == '.') it.disable_recursion_pending();
+                    if ((!name.empty() && name[0] == '.') || editor::ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
                     continue;
                 }
                 std::string extension = path.extension().string();
@@ -4249,6 +4250,8 @@ void editor::Exporter::walkTree(const fs::path& root, const TreeVisitor& visit, 
             const fs::directory_entry& entry = *it;
             const fs::path name = entry.path().filename();
             const fs::path relPath = relDir / name;
+            // Excluded Folders never ship (docs/specs/excluded-folders.md); false out of the project
+            if (ExcludedFolders::isExcluded(dir / name)) continue;
             const bool link = watch::isLink(entry);
             const fs::path real = link ? safewrite::resolvedPath(dir / name) : branch.back() / name;
             std::error_code typeError;
@@ -4690,6 +4693,7 @@ void editor::Exporter::collectFontOnlySources() {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(assetsRoot, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
         if (ec) break;
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(ec) || !Util::isBitmapFontFile(it->path().string())) continue;
         const std::string rel = it->path().lexically_relative(assetsRoot).generic_string();
         std::shared_ptr<::jasperengine::pixelart::BitmapFont> font = ::jasperengine::pixelart::BitmapFont::load(rel);
@@ -6034,6 +6038,7 @@ std::string editor::Exporter::videoUrlScene() const {
         files.push_back(sceneProject.filepath);
     std::error_code ec;
     for (watch::LinkedDirectoryIterator it(project->getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->is_regular_file(ec) && Util::isPrefabFile(it->path().string()))
             files.push_back(it->path());
     }
@@ -8698,6 +8703,8 @@ std::string editor::Exporter::webTreePathRefusal(const std::vector<fs::path>& ro
         if (const std::string refusal = webPathRefusal({root}); !refusal.empty()) return refusal;
         watch::LinkedDirectoryIterator it(root, fs::directory_options::skip_permission_denied, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
+            // an excluded folder never ships: its names need no check
+            if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
             if (++seen > maxEntries) {
                 return "Web builds on Windows check every file name for % and this project has more than " + std::to_string(maxEntries) +
                        " files in " + root.string() + ": too many to check";
