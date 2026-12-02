@@ -90,6 +90,18 @@ class NightlyMcpPlayersTest(unittest.TestCase):
         self.assertEqual((self.out / "archives" / archive(GLCORE)).read_text(), "glcore")
         self.assertFalse((self.out / "download").exists())
 
+    def test_the_full_runtime_uploaded_alone_is_taken_while_the_job_still_builds(self):
+        # (nightly 46746928762: the whole artifact came at the job's end, 57 min into the shards)
+        folder = self.state / "artifacts" / "42" / "player-full-release-linux-glcore"
+        folder.mkdir(parents=True)
+        (folder / archive(GLCORE)).write_text("glcore early")
+        self.set_job("42", "glcore", "in_progress")
+        p = self.run_script("run", "42", VERSION, str(self.out), MCP_PLAYERS_WAIT_MINUTES="0")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.status()["archives"], {GLCORE: f"archives/{archive(GLCORE)}"}, self.status()["why"])
+        self.assertEqual((self.out / "archives" / archive(GLCORE)).read_text(), "glcore early")
+        self.assertNotIn("-n player-archives-linux-glcore", (self.state / "calls.log").read_text())
+
     def test_a_runs_archive_is_waited_for_while_its_job_runs(self):
         self.set_job("42", "glcore", "in_progress")
         later = threading.Timer(2.5, self.add_artifact, args=("42", "glcore"))
@@ -235,6 +247,15 @@ class NightlyWiringTest(unittest.TestCase):
         # the player archives; the engine library archives of the same folder (S102 R1) go in an artifact of their own
         upload = players.split("name: player-archives-linux-${{ matrix.backend }}")[1]
         self.assertIn("build/players/archives/*.zip", upload)
+        # the full release runtime is built and uploaded alone before the job's other runtimes
+        early = "name: player-full-release-linux-${{ matrix.backend }}\n"
+        self.assertIn(early + "          path: build/players/archives/jasperengine-player-linux-x64-${{ matrix.backend }}-release-"
+                      "${{ inputs.version }}.zip\n", players)
+        first = players.index("name: Build the full release runtime")
+        self.assertIn("PLAYER_FLAVOURS=release PLAYER_VARIANTS=full ", players[first:players.index(early)])
+        self.assertLess(players.index(early), players.index("name: Build the other runtimes"))
+        # (not a player-archives-* artifact: the release's hashes and assets take those, and would take it twice)
+        self.assertFalse(early.split(": ")[1].startswith("player-archives-"))
         # (the caller's job name prefixes the reusable workflow's: "Nightly release / Players (Linux glcore)")
         self.assertIn("\n  release:\n    name: Nightly release\n", self.nightly)
 

@@ -6,7 +6,7 @@
 # (default linux-x64-glcore-release; the full runtime only, no module variant):
 #
 #   tools/ci/nightly-mcp-players.sh run <run id> <version> <dir> [<runtime id>...]
-#       that run's player-archives-linux-<backend> artifacts, waited for while the release builds them
+#       that run's player-full-<flavour>-linux-<backend> (else player-archives-linux-<backend>) artifacts, waited for
 #   tools/ci/nightly-mcp-players.sh published <version> <dir> [<runtime id>...]
 #       the published release <version> (the nightly job's decide found it is of this commit), each file
 #       checked against its SHA256SUMS
@@ -14,8 +14,8 @@
 # <dir>/pending lists the ids at once; <dir>/status.json is written last, whatever happened:
 # {"version", "from", "archives": {<id>: "archives/<file>"}, "why"}, an id it could not fetch left out
 # and "why" saying so. A run's artifact is waited for until it is there, its Players (Linux <backend>)
-# job ended without it, or MCP_PLAYERS_WAIT_MINUTES passed (default 60: it comes about 20 min into a
-# shard, and a shard that falls back to its own build still ends inside its 180; polled every
+# job ended without it, or MCP_PLAYERS_WAIT_MINUTES passed (default 60: the full one comes about 20 min into the
+# job, and a shard that falls back to its own build still ends inside its 180; polled every
 # MCP_PLAYERS_POLL seconds, default 30). gh on the host (GITHUB_REPOSITORY, GH_TOKEN). Exit 0 with
 # status.json written (an archive missing is the tests' fallback, a build, not a failure), 2 on bad arguments.
 set -euo pipefail
@@ -99,20 +99,24 @@ run)
             --jq '.jobs[] | "\(.name)\t\(.status)\t\(.conclusion // "")"' 2>/dev/null || true)"
         still=()
         for id in "${left[@]}"; do
-            backend="$(backend_of "$id")" name="player-archives-linux-$(backend_of "$id")"
-            if grep -qx "$name" <<< "$have"; then
-                # (once per artifact, which holds every flavour and variant of the backend: 1.5 GB; a folder of
-                # its own, emptied before a retry: gh refuses to overwrite a file)
+            # the job's full runtime of the flavour, uploaded alone as soon as it is built (26 MB, about 20 min into
+            # the job), else the backend's whole artifact (every flavour and variant, 1.5 GB, at the job's end)
+            backend="$(backend_of "$id")" name=""
+            for candidate in "player-full-${id##*-}-linux-$backend" "player-archives-linux-$backend"; do
+                if grep -qx "$candidate" <<< "$have"; then name="$candidate"; break; fi
+            done
+            if [[ -n "$name" ]]; then
+                # (once per artifact; a folder of its own, emptied before a retry: gh refuses to overwrite a file)
                 # shellcheck disable=SC2016  # (the inner script's own arguments)
-                if [[ -f "$DIR/download/$backend.done" ]] || tools/ci/retry.sh bash -c \
+                if [[ -f "$DIR/download/$name.done" ]] || tools/ci/retry.sh bash -c \
                         'rm -rf "$4" && gh run download "$1" --repo "$2" -n "$3" -D "$4" && touch "$4.done"' _ \
-                        "$RUN" "$REPO" "$name" "$DIR/download/$backend"; then
-                    take "$id" "$DIR/download/$backend"
+                        "$RUN" "$REPO" "$name" "$DIR/download/$name"; then
+                    take "$id" "$DIR/download/$name"
                 else
                     WHY+=("$id: $name did not download")
                 fi
             elif awk -F'\t' -v b="Players (Linux $backend)" 'index($1, b) && $2 == "completed" { found = 1 } END { exit !found }' <<< "$jobs"; then
-                WHY+=("$id: the run's Players (Linux $backend) job ended without $name")
+                WHY+=("$id: the run's Players (Linux $backend) job ended without player-archives-linux-$backend")
             else
                 still+=("$id")
             fi
