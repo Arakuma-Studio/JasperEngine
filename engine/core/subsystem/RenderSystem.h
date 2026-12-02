@@ -3327,6 +3327,8 @@ namespace jasperengine{
 		// the detail levels of a point light's cube face (as shadowLodView for its atlas)
 		LodView pointFaceLodView(const LightComponent& light, int lightIndex, int face) const;
 		bool usesShadowIndices(const MeshComponent& mesh, const Submesh& submesh, const InstancedMeshComponent* instmesh, const TerrainComponent* terrain) const;
+		// the position-only indices a shadow pass's depth draw of the submesh binds (null: its own)
+		ShadowIndexBuffer* shadowDrawIndices(MeshComponent& mesh, Submesh& submesh, const InstancedMeshComponent* instmesh, const TerrainComponent* terrain);
 		// what the next draw of this object may join (ObjectRender::setNextDrawBatch), when the
 		// draw can batch: the plain pipeline of a batch-variant submesh
 		void offerDrawBatch(ObjectRender& render, ObjectRender* variant, int objectSlot, bool mirrored);
@@ -3767,7 +3769,7 @@ namespace jasperengine{
 		bool passRepeatPredicted = false;
 		// the same for the shadow passes' depth draws (drawMeshDepth)
 		bool depthRepeatable(const OpaqueRenderData& entry) const;
-		bool isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const;
+		bool isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur);
 		bool drawRepeatDepthInstance(const OpaqueRenderData& cur, float cameraFar, const Plane frustumPlanes[6], const vs_depth_t& params,
 		                             ObjectRender& runRender, int runLod, int instanceView, const LodView* lodView);
 		bool submitMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType,

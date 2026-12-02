@@ -12318,13 +12318,7 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
                 }
             }else{
                 // a shadow pass draws position-only indices where they pay off (spec S55 R5)
-                ShadowIndexBuffer* shadowIndices = nullptr;
-                if (pipelineType == PIP_SHADOW_DEPTH && usesShadowIndices(mesh, mesh.submeshes[i], instmesh, terrain)){
-                    if (!mesh.submeshes[i].shadowIndices)
-                        mesh.submeshes[i].shadowIndices = shadowIndexBuffer(mesh, mesh.submeshes[i]);
-                    if (mesh.submeshes[i].shadowIndices->count == mesh.submeshes[i].vertexCount)
-                        shadowIndices = mesh.submeshes[i].shadowIndices.get();
-                }
+                ShadowIndexBuffer* shadowIndices = (pipelineType == PIP_SHADOW_DEPTH) ? shadowDrawIndices(mesh, mesh.submeshes[i], instmesh, terrain) : nullptr;
                 if (!instmesh && !terrain)
                     offerDrawBatch(depthRender, mesh.submeshes[i].batch ? &mesh.submeshes[i].batch->depthRender : nullptr, mesh.submeshes[i].slotVSDepthParams, mirroredDraw || passNoFaceCulling());
                 passShadowIndices = shadowIndices;
@@ -12350,6 +12344,14 @@ bool RenderSystem::usesShadowIndices(const MeshComponent& mesh, const Submesh& s
     const uint64_t positionsOnly = ShaderPool::getAutoInstancingProperty(ShaderType::DEPTH) | ShaderPool::getDepthNormalsProperty() |
                                    ShaderPool::getDepthMeshProperties(false, false, false, false, false, false, true, false, false, true);
     return (submesh.depthShaderProperties & ~positionsOnly) == 0;
+}
+
+ShadowIndexBuffer* RenderSystem::shadowDrawIndices(MeshComponent& mesh, Submesh& submesh, const InstancedMeshComponent* instmesh, const TerrainComponent* terrain){
+    if (!usesShadowIndices(mesh, submesh, instmesh, terrain))
+        return nullptr;
+    if (!submesh.shadowIndices)
+        submesh.shadowIndices = shadowIndexBuffer(mesh, submesh);
+    return submesh.shadowIndices->count == submesh.vertexCount ? submesh.shadowIndices.get() : nullptr;
 }
 
 void RenderSystem::loadSSAO(){
@@ -21067,18 +21069,19 @@ bool RenderSystem::depthRepeatable(const OpaqueRenderData& entry) const{
     return true;
 }
 
-bool RenderSystem::isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const{
+bool RenderSystem::isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur){
     if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass)
         return false;
     if (!depthRepeatable(prev) || !depthRepeatable(cur))
         return false;
     const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
-    const Submesh& sa = prev.mesh->submeshes[s];
-    const Submesh& sb = cur.mesh->submeshes[s];
+    Submesh& sa = prev.mesh->submeshes[s];
+    Submesh& sb = cur.mesh->submeshes[s];
+    // (the index buffer the draw binds: the shadow indices are shared by geometry, made at a
+    // caster's first depth draw, which a repeat's fast path skips)
     if (sa.depthShader.get() != sb.depthShader.get() || sa.depthShaderProperties != sb.depthShaderProperties ||
             sa.vertexCount != sb.vertexCount || sa.depthRender.getIndexBufferId() != sb.depthRender.getIndexBufferId() ||
-            sa.shadowIndices.get() != sb.shadowIndices.get() ||
-            usesShadowIndices(*prev.mesh, sa, nullptr, nullptr) != usesShadowIndices(*cur.mesh, sb, nullptr, nullptr))
+            shadowDrawIndices(*prev.mesh, sa, nullptr, nullptr) != shadowDrawIndices(*cur.mesh, sb, nullptr, nullptr))
         return false;
     // the depth material block (the alpha and cutoff, Stochastic Tiling's values)
     if (sa.slotFSDepthMaterial != sb.slotFSDepthMaterial || sa.sizeFSDepthMaterial != sb.sizeFSDepthMaterial)
