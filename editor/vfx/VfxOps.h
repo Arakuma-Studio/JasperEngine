@@ -92,10 +92,11 @@ namespace jasperengine::editor::vfxedit {
 
     // a .titleart the caller creates for a Lettering layer added from text (R17)
     struct VfxTitleRequest {
-        std::string layer;                  // the new layer's id (its Title already names `path`)
+        std::string layer;                  // the new layer's id (its Title already names `title`)
         std::string text;
         std::string templateRef;            // "sfx/impact"
-        std::string path;                   // project-relative, next to the effect
+        std::string path;                   // project-relative, next to the effect: where the file is written
+        std::string title;                  // the same file assets-relative, as the layer's Title names it
         std::string animation;              // the layer's Animation ("SFX", TitleSfx's)
     };
 
@@ -107,7 +108,10 @@ namespace jasperengine::editor::vfxedit {
     struct VfxOpContext {
         std::string activePath;             // the Designer's active path id ("" none)
         float playhead = 0.0f;              // seconds
-        std::string effectPath;             // the .vfx's project-relative path ("Effects/slash.vfx")
+        std::string effectPath;             // the .vfx's project-relative path ("assets/Effects/slash.vfx")
+        // its assets-relative path ("Effects/slash.vfx"), the form a layer's asset paths take; "" when it
+        // equals effectPath
+        std::string effectAssetPath;
         // Layer Presets, Surface Styles, element Gradients, Color Schemes, and Starters and Kits
         // when resolveDocument is not set; null: ops that need the library are refused
         VfxLibrary* library = nullptr;

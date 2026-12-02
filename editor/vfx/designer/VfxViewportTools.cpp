@@ -379,6 +379,7 @@ void VfxViewportTools::drawToolbar(const VfxDesignerContext& context){
         opContext.activePath = context.activePath;
         opContext.playhead = (float)context.playhead;
         opContext.effectPath = context.document->projectPath();
+        opContext.effectAssetPath = context.document->assetPath();
         VfxOpResult result;
         if (!applyOps(next, vfx::Json::array({op}), opContext, result) || result.addedPaths.empty()){
             m.say(vfxOpErrorText(result.error) + " " + VFX_NOTHING_APPLIED);

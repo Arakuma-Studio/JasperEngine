@@ -209,6 +209,7 @@ vfxedit::VfxOpContext opContext(Project* project, const std::string& relative) {
     vfxedit::VfxOpContext context;
     context.library = &library;
     context.effectPath = relative;
+    if (project) context.effectAssetPath = project->normalizeToAssetsRelative(project->getProjectPath() / FileUtils::pathFromUtf8(relative)).generic_string();
     return context;
 }
 

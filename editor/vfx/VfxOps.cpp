@@ -639,8 +639,15 @@ namespace {
         return true;
     }
 
-    // a project-relative title path next to the effect: "Effects/slash.zan.titleart"
-    std::string vfxOpsTitlePath(const VfxOpsRun& run, const std::string& text){
+    std::string vfxOpsDirOf(const std::string& path){
+        const size_t slash = path.find_last_of('/');
+        return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    }
+
+    // a title next to the effect: its file name ("slash.zan.titleart") in the effect's folder, under
+    // the project (request.path, where it is written) and under the assets folder (request.title, what
+    // the layer names: the runtime resolves asset paths from there)
+    void vfxOpsTitlePath(const VfxOpsRun& run, const std::string& text, VfxTitleRequest& request){
         std::string slug;
         for (const char c : text){
             const char l = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
@@ -651,20 +658,21 @@ namespace {
         while (!slug.empty() && slug.back() == '_') slug.pop_back();
         if (slug.empty()) slug = "title";
         const std::string& effect = run.ctx.effectPath;
-        const size_t slash = effect.find_last_of('/');
-        const std::string dir = slash == std::string::npos ? std::string() : effect.substr(0, slash + 1);
-        std::string stem = slash == std::string::npos ? effect : effect.substr(slash + 1);
+        const std::string& asset = run.ctx.effectAssetPath.empty() ? effect : run.ctx.effectAssetPath;
+        std::string stem = effect.substr(vfxOpsDirOf(effect).size());
         const size_t dot = stem.find_last_of('.');
         if (dot != std::string::npos) stem = stem.substr(0, dot);
-        const std::string base = dir + (stem.empty() ? std::string() : stem + ".") + slug;
+        const std::string base = (stem.empty() ? std::string() : stem + ".") + slug;
+        const std::string assetDir = vfxOpsDirOf(asset);
         std::set<std::string> taken;
         for (const auto& e : run.doc.layers){
             if (e.value.known() && e.value.type == vfx::LayerType::Lettering) taken.insert(vfx::tokenOf(e.value, "title"));
         }
-        for (const VfxTitleRequest& r : run.result.titleRequests) taken.insert(r.path);
-        std::string path = base + ".titleart";
-        for (int n = 2; taken.count(path); n++) path = base + "_" + std::to_string(n) + ".titleart";
-        return path;
+        for (const VfxTitleRequest& r : run.result.titleRequests) taken.insert(r.title);
+        std::string name = base + ".titleart";
+        for (int n = 2; taken.count(assetDir + name); n++) name = base + "_" + std::to_string(n) + ".titleart";
+        request.path = vfxOpsDirOf(effect) + name;
+        request.title = assetDir + name;
     }
 
     bool vfxOpAddLayer(VfxOpsRun& run, const vfx::Json& op){
@@ -776,9 +784,9 @@ namespace {
             if (!vfxOpsString(run, op, "text", true, request.text) || !vfxOpsString(run, op, "template", true, request.templateRef)) return false;
             if (request.templateRef.find('/') == std::string::npos) request.templateRef = VFX_OPS_SFX_FAMILY + request.templateRef;
             request.layer = layer.id;
-            request.path = vfxOpsTitlePath(run, request.text);
+            vfxOpsTitlePath(run, request.text, request);
             request.animation = VFX_OPS_SFX_ANIMATION;
-            vfx::setValue(layer, "title", vfx::tokenValue(request.path));
+            vfx::setValue(layer, "title", vfx::tokenValue(request.title));
             vfx::setValue(layer, "animation", vfx::tokenValue(request.animation));
             run.result.titleRequests.push_back(std::move(request));
         }

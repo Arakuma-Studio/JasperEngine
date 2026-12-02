@@ -249,16 +249,26 @@ TEST(VfxOps, LetteringFromTextAsksForATitleNextToTheEffect){
     vfx::VfxDocument doc = vfxOpsDoc();
     ev::VfxOpResult r;
     ev::VfxOpContext ctx;
-    ctx.effectPath = "Effects/slash.vfx";
+    // the file is written under the project, and the layer names it as the runtime resolves asset
+    // paths: from the assets folder, which need not be the project's root
+    ctx.effectPath = "assets/Effects/slash.vfx";
+    ctx.effectAssetPath = "Effects/slash.vfx";
     ASSERT_TRUE(vfxOpsRun(doc, R"([{"op": "add_layer", "type": "lettering", "text": "Zan!", "template": "impact"}])", r, ctx))
         << ev::vfxOpErrorText(r.error);
     ASSERT_EQ(r.titleRequests.size(), 1u);
     const ev::VfxTitleRequest& request = r.titleRequests[0];
-    EXPECT_EQ(request.path, "Effects/slash.zan.titleart");
+    EXPECT_EQ(request.path, "assets/Effects/slash.zan.titleart");
+    EXPECT_EQ(request.title, "Effects/slash.zan.titleart");
     EXPECT_EQ(request.templateRef, "sfx/impact");
     EXPECT_EQ(request.text, "Zan!");
     const vfx::Layer& layer = vfxOpsLayer(doc, request.layer);
-    EXPECT_EQ(vfx::tokenOf(layer, "title"), request.path);
+    EXPECT_EQ(vfx::tokenOf(layer, "title"), request.title);
+    // a second title from the same text takes the next free name
+    ASSERT_TRUE(vfxOpsRun(doc, R"([{"op": "add_layer", "type": "lettering", "text": "Zan!", "template": "impact"}])", r, ctx))
+        << ev::vfxOpErrorText(r.error);
+    ASSERT_EQ(r.titleRequests.size(), 1u);
+    EXPECT_EQ(r.titleRequests[0].path, "assets/Effects/slash.zan_2.titleart");
+    EXPECT_EQ(r.titleRequests[0].title, "Effects/slash.zan_2.titleart");
     EXPECT_EQ(vfx::tokenOf(layer, "animation"), "SFX");
 
     EXPECT_FALSE(vfxOpsRun(doc, R"([{"op": "add_layer", "type": "lettering", "text": "Zan!"}])", r, ctx));

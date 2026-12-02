@@ -279,6 +279,7 @@ struct VfxLibraryPanel::Impl {
         context.activePath = c.activePath;
         context.playhead = (float)c.playhead;
         context.effectPath = c.document->projectPath();
+        context.effectAssetPath = c.document->assetPath();
         context.library = &VfxLibrary::get();
         return context;
     }
