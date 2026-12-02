@@ -191,6 +191,9 @@ async def test_canvas_shows_edits(ed: Editor):
         await asyncio.sleep(min(1.0, state["messages_until"] + 0.05))
         state = (await focus(ed))["state"]
     ed.check_eq(state.get("messages_until"), 0, "the timed status messages cleared")
+    # busy goes false once everything shown has drawn: no thumbnail or tile still to come, none failed
+    previews = state.get("previews", {})
+    ed.check_eq((previews.get("pending"), previews.get("failed")), (0, 0), f"every shown preview drawn: {previews}")
     first = await ed.screenshot("title_designer", max_width=600)
     again = await ed.screenshot("title_designer", max_width=600)
     ed.check_eq(first, again, "an idle canvas gives the same image")

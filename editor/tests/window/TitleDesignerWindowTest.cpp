@@ -88,6 +88,9 @@ namespace jasperengine::editor {
         static bool hasCanvas(W& w) { return w.canvas != nullptr; }
         static titledesigner::TitleCanvasView* canvas(W& w) { return w.canvas.get(); }
         static void tick(W& w) { w.tick(); }
+        static void setThumbnailClock(W& w, std::function<double()> clock) {
+            if (w.thumbnails) w.thumbnails->setClock(std::move(clock));
+        }
         static void notice(W& w, const std::string& text, double seconds) {
             w.notice = text;
             w.noticeUntil = w.now() + seconds;
@@ -691,7 +694,7 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
         // what busy still waits for is the Layers thumbnail (its render needs a device and time),
         // not the canvas
         const ta::Json idle = window->state();
-        EXPECT_EQ(idle.value("busy", true), idle.value("previews_pending", 0) > 0) << idle.dump();
+        EXPECT_EQ(idle.value("busy", true), idle["previews"].value("pending", 0) > 0) << idle.dump();
         EXPECT_EQ(canvas->drawCount(), draws) << "an idle canvas draws nothing";
     });
 }
@@ -766,8 +769,85 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileLayerThumbnailsRender) {
         DesignerAccess::canvas(*window)->clear();
         for (int i = 0; i < 3; i++) DesignerAccess::drawFrame(*window);
         const ta::Json state = window->state();
-        EXPECT_GT(state.value("previews_pending", 0), 0) << "the Title layer's thumbnail is still to come";
+        EXPECT_GT(state["previews"].value("pending", 0), 0) << "the Title layer's thumbnail is still to come";
         EXPECT_TRUE(state.value("busy", false)) << "busy while it is";
+    });
+}
+
+// #646, what busy waits for in the Layers thumbnails must end: (1) a render that fails (here every
+// one: no device) leaves `pending` and is counted as failed; (2) a thumbnail the window cannot show
+// (the window not drawn, the editor minimised, the window closed with its requests queued) is
+// parked, not waited for; (3) shown again (reopened), it renders again. The thumbnails' settle
+// clock is the test's; the preview queue runs one frame per frame.
+TEST(TitleDesignerWindowDeathTest, ThumbnailsThatCannotRenderDoNotKeepItBusy) {
+    IN_EDITOR("thumbsend", {
+        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
+        const fs::path file = newTitle(w, "thumbsend");
+        std::string error;
+        double t = 1000.0;
+        auto openShown = [&]() {
+            ASSERT_TRUE(window->open(file, &error)) << error;
+            ASSERT_TRUE(window->setPanel("layers", &error)) << error;
+            ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
+            DesignerAccess::canvas(*window)->clear();
+            DesignerAccess::setThumbnailClock(*window, [&t]() { return t; });
+        };
+        auto frame = [&](bool draw, bool runQueue) {
+            t += 1.0;
+            if (draw) {
+                DesignerAccess::drawFrame(*window);
+            } else {
+                ImGui::NewFrame();
+                ImGui::EndFrame();
+            }
+            if (runQueue) TitlePreviewQueue::editor().runFrame();
+            DesignerAccess::tick(*window);
+            titledesigner::TitleCanvasView::processFrame();
+        };
+        auto previews = [&]() { return window->state()["previews"]; };
+        openShown();
+        frame(true, false);
+        frame(true, false);
+        ASSERT_GT(previews().value("pending", 0), 0) << "the thumbnail's render is asked for: " << previews().dump();
+
+        // (2) the window not drawn: parked, busy does not wait for it
+        frame(false, false);
+        frame(false, false);
+        EXPECT_EQ(previews().value("pending", -1), 0) << previews().dump();
+        EXPECT_GT(previews().value("parked", 0), 0);
+        EXPECT_FALSE(window->state()["busy"].get<bool>()) << window->state().dump();
+        // the editor minimised: the same while it is drawn
+        w.app->setWindowVisible(false);
+        frame(true, false);
+        EXPECT_EQ(previews().value("pending", -1), 0) << previews().dump();
+        EXPECT_GT(previews().value("parked", 0), 0);
+        w.app->setWindowVisible(true);
+        frame(true, false);
+        EXPECT_GT(previews().value("pending", 0), 0) << "shown again, it is waited for again";
+
+        // (1) its render fails (no device here): no longer pending, counted as failed
+        int frames = 0;
+        while (previews().value("pending", 0) > 0 && frames < 600) {
+            frame(true, true);
+            frames++;
+        }
+        EXPECT_EQ(previews().value("pending", -1), 0) << "after " << frames << " frames: " << previews().dump();
+        EXPECT_GT(previews().value("failed", 0), 0) << previews().dump();
+        EXPECT_FALSE(window->state()["busy"].get<bool>()) << window->state().dump();
+
+        // closed with a request queued: the queue holds none of it, nothing is counted
+        const ta::Json ops = ta::Json::array({{{"op", "set"}, {"layer", "id:" + titleDesignerWindowTitleLayer(*window)}, {"values", {{"text", "AGAIN"}}}}});
+        ASSERT_TRUE(window->runOps(ops, "Edit", &error)) << error;
+        frame(true, false);
+        frame(true, false);
+        ASSERT_GT(previews().value("pending", 0), 0) << "the changed layer's thumbnail is asked for";
+        window->setOpen(false);
+        EXPECT_EQ(TitlePreviewQueue::editor().stats().queued, 0u);
+        // (3) reopened, it is asked for again
+        openShown();
+        frame(true, false);
+        frame(true, false);
+        EXPECT_GT(previews().value("pending", 0), 0) << "reopened, the thumbnail renders again: " << previews().dump();
     });
 }
 

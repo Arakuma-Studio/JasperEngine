@@ -326,7 +326,7 @@ bool TitleDesignerWindow::needsFrames() const {
     if (!windowOpen || !canvas) return false;
     const titledesigner::CanvasRenderInfo& info = canvas->info();
     return info.busy || info.rebuilding || info.settling || timedMessagesLeft() > 0.0 || now() - lastViewChange < 0.5 || doc.gestureActive() ||
-           (thumbnails && thumbnails->changingCount() > 0) || (libraryTiles && libraryTiles->changingCount() > 0) ||
+           (thumbnails && thumbnails->counts().pending > 0) || (libraryTiles && libraryTiles->counts().pending > 0) ||
            textEditing() || drag != Drag::None || !livePreviews.empty() || titledesigner::engineFramesWanted();
 }
 
@@ -548,11 +548,23 @@ ta::Json TitleDesignerWindow::state() const {
     out["tool"] = toolName(currentTool);
     // the editor's Loading modal dims the window, as a screenshot shows it, until it closes by itself
     out["covered"] = EditorModal::progressOpen();
-    // the Layers thumbnails and Library tiles still rendering change the window too (and their
-    // shader builds open the Loading modal)
-    const size_t previews = (thumbnails ? thumbnails->changingCount() : 0) + (libraryTiles ? libraryTiles->changingCount() : 0);
-    out["previews_pending"] = previews;
-    out["busy"] = (canvas ? canvas->info().busy || canvasRendersAgain() : false) || EditorModal::progressOpen() || previews > 0;
+    // the Layers thumbnails and Library tiles still to come change the window too (and their
+    // shader builds open the Loading modal); those the window cannot show now (a hidden tab, the
+    // editor minimised) are parked, not waited for, and a failed one is said
+    titledesigner::TitleLayerThumbnails::PreviewCounts previews;
+    for (const titledesigner::TitleLayerThumbnails* t : {thumbnails.get(), libraryTiles.get()}) {
+        if (!t) continue;
+        const titledesigner::TitleLayerThumbnails::PreviewCounts c = t->counts();
+        previews.pending += c.pending;
+        previews.parked += c.parked;
+        previews.failed += c.failed;
+    }
+    if (!Backend::getApp().isWindowVisible()) {
+        previews.parked += previews.pending;
+        previews.pending = 0;
+    }
+    out["previews"] = {{"pending", previews.pending}, {"parked", previews.parked}, {"failed", previews.failed}};
+    out["busy"] = (canvas ? canvas->info().busy || canvasRendersAgain() : false) || EditorModal::progressOpen() || previews.pending > 0;
     out["staged"] = doc.gestureActive() && doc.hasStaged();
     out["preview_active"] = doc.previewActive();
     out["last_render_ms"] = canvas ? canvas->info().lastRenderMs : 0.0;

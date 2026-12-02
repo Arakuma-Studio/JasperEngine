@@ -60,9 +60,15 @@ namespace jasperengine::editor::titledesigner {
         void process();
         void cancelAll();
         size_t pendingCount() const;
-        // the pictures shown (visible) last frame that change without an edit: rendering, or a new
-        // key settling before its render is asked for
-        size_t changingCount() const;
+        // The pictures still to come. `pending`: shown (visible) last frame and rendering, or a new
+        // key settling before its render is asked for: the window changes without an edit.
+        // `parked`: the same for a picture not shown last frame (its window, tab or scroll hides
+        // it): it renders once shown again. `failed`: shown, its last render failed (no new
+        // picture comes until the layer changes)
+        struct PreviewCounts {
+            size_t pending = 0, parked = 0, failed = 0;
+        };
+        PreviewCounts counts() const;
         size_t requestCount() const { return requests; }
         // tests: the settle clock
         void setClock(std::function<double()> clock) { clockFn = std::move(clock); }
@@ -82,6 +88,7 @@ namespace jasperengine::editor::titledesigner {
             int side = 48;
             bool visible = false;
             int frame = -1;                 // the ImGui frame that last asked for it
+            bool failed = false;            // the last render of requestKey failed
         };
         Project* project = nullptr;
         TitlePreviewOwner owner = 0;

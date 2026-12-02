@@ -918,8 +918,10 @@ entry (S80's), extended with the files above.
   is true once a complete draw showed the image; `messages_until` is the seconds until the last
   timed status-bar message (a notice, an agent edit's chip, a toast, an error) clears; `covered` is
   true while the editor's Loading modal (a resource build) dims every window, and `busy` with it;
-  `previews_pending` counts the shown Layers thumbnails and Library tiles still rendering or settling
-  (their shader builds open that modal), and `busy` with them (#646).
+  `previews: {pending, parked, failed}` counts the Layers thumbnails and Library tiles still to come:
+  `pending` those shown and rendering or settling (their shader builds open that modal), with `busy`;
+  `parked` those the window cannot show now (a hidden tab or scroll, the editor minimised), which
+  render once shown and are not waited for; `failed` those shown whose last render failed (#646).
 - **R79. `screenshot`** (core) gains the view `"title_designer"`: the editor framebuffer cropped to
   the window's rect (fronting its tab, as `focus`), so an agent sees exactly what a person sees; the
   title alone at full resolution stays `render_title`'s.
