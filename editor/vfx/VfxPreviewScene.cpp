@@ -674,6 +674,12 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
         waitingFor = "pipelines being compiled";
         return Status::Wait;
     }
+    // a Look's passes (posterize, duotone, halftone) load in the draw once their shaders are built:
+    // a frame drawn before lacks them (Ink and Paper showed its dark scene, not its paper)
+    if (lookOn && !render.isPostProcessChainLoaded()){
+        waitingFor = "the Look's passes";
+        return Status::Wait;
+    }
     if (Texture::getLoadingAnswerCount() != loadingBefore){
         waitingFor = "textures still loading";
         return Status::Wait;

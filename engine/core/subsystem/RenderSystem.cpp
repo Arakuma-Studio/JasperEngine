@@ -14283,6 +14283,16 @@ void RenderSystem::invalidatePostProcessTextures(){
     postProcessNeedReload = true;
 }
 
+bool RenderSystem::isPostProcessChainLoaded() const{
+    if (postProcessLoaded && !postProcessNeedReload)
+        return true;
+    for (const PostProcessPass& pass : scene->getPostProcessPasses()){
+        if (pass.enabled)
+            return false;
+    }
+    return true;
+}
+
 void RenderSystem::loadPostProcess(){
     if (postProcessLoaded && !postProcessNeedReload)
         return;
