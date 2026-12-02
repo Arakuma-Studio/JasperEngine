@@ -31,9 +31,19 @@ events come under another path). Folders the watcher leaves out by name that the
 walks, as before.
 
 Each file has a serial, changed by every event about it: what reads a file keeps what it read
-while the serial is the same. The MCP auto-sync's stat baseline is not this list: it tracks other
-files (no scenes or prefabs) by other rules, for another question (what changed since the last
-call), so it stays as it is.
+while the serial is the same.
+
+`ProjectChecks::findProjectFiles` (about forty callers, the shader keys' Lua and HTML UI scans
+among them) walks by looser rules: it also enters a nested project and the root's Recordings,
+EditorSettings and Tests folders. On the main thread, for the open project, it answers from the
+list and walks only those folders (`ProjectFileList::checksFiles`), else it walks as before.
+
+### Deviation
+
+The issue asked to reuse the MCP auto-sync's file list. That list tracks code and image files
+only (no scenes or prefabs), by its own folder rules, and exists only once an MCP call has taken
+its baseline, so it cannot answer `findProjectFiles`. The new list reads the same feed the
+auto-sync reads (the watcher's journal, behind the same barrier); the auto-sync is unchanged.
 
 ## 2. The shader keys
 
@@ -68,7 +78,29 @@ those a refresh on the main thread gives. The MCP tools and the Mesh Audit windo
 It now lists the files `findProjectFiles` lists: a scene in a hidden folder, a `build` folder below
 the root or a nested project, which no build ships, no longer counts.
 
-## 5. Tests
+## 5. Measured
+
+A copy of the Arcade port, the session of #721 (open, idle, three rounds of the calls
+`tools/je/je.py` makes, each with Play and Stop), with temporary walk counters:
+
+| | main | #721, nothing excluded | this, nothing excluded | this, `docs` + `tools` excluded |
+|---|---|---|---|---|
+| "Not responding" reports (longest) | 11 (23 s) | 17 (33 s) | 0 | 0 |
+| Whole-project walks on the main thread | 973 | 973 | 4 | 4 |
+| ... of them during the session (not the load) | 973 | 973 | 1 | 1 |
+| Play start, three rounds | 209 s | 284 s | 85 s | 76 s |
+| Stop to idle | | | 0.4 s | 0.4 s |
+| First answer after the open (the load) | | | 10.4 s | 9.0 s |
+| Open to idle (the cook pass ended) | | | 30.2 s | 28.3 s |
+| Slowest answer during the cook pass | | | 1.8 s | 2.1 s |
+
+The four walks left on the main thread: two of the list and one of `ProjectChecks` while the
+project loads (the editor's menus and the engine API's Lua stubs ask before the watcher can vouch
+for its journal), and the MCP auto-sync's baseline at the first call. Folders named `Trash` in
+the port's assets (the watcher leaves them out by name) are walked on each call of the list:
+about a millisecond each. The asset database's walks run on workers.
+
+## 6. Tests
 
 - `ProjectFileListTest.TheJournalAnswersAsAColdWalkDoes`: after files added, written, deleted,
   renamed, a folder renamed and one copied in, an Excluded Folder and `node_modules` written to, the
@@ -80,3 +112,6 @@ the root or a nested project, which no build ships, no longer counts.
   build's cook writes, the selected scene first; a cancelled pass's rest is cooked by the script
   build.
 - `ModelUsage.AReadOnAWorkerGivesTheSameIndex`.
+
+The red control (the list walking every call, the cook pass in one frame, the index read at once)
+fails the first, the third and the fourth.
