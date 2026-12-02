@@ -1663,6 +1663,17 @@ it; the next run's `changes` reads it.
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
   labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
   are kept); the slow lanes do not hold it back.
+- **Who starts the scheduled workflows**: GitHub's `schedule` is best effort (a 03:17 nightly fired 10 h late,
+  the next not at all), so a cron job on the CI host (`trigger-scheduled.sh`, outside the repository) dispatches
+  `nightly.yml` (03:17 UTC), `mcp-timings-refit.yml` (05:43 UTC) and `images.yml` (Mondays 04:41 UTC) on `main` at
+  those times, unless a dispatched or scheduled run of it was created in the last 20 h (120 h for `images.yml`).
+  Each keeps its `schedule:` as the backup, guarded: a `schedule` run first runs `tools/ci/scheduled_guard.py`
+  (`nightly.yml`'s `decide` job, the others' `scheduled` job, with `actions: read`), which skips the run when
+  another `workflow_dispatch` or `schedule` run of the same workflow on `main` was created in that window; a
+  scheduled run that skipped itself does not count. Then every other job is skipped, the run stays green, and
+  its summary and the step `Skipped: another run of this workflow ran` say why. A dispatch, by the cron job or
+  a person, is never skipped; an API error runs the workflow. `tools/ci/test_scheduled_guard.py` tests the
+  guard and that a skip leaves every other job skipped.
 - **The engine library archives** (S102 AC3-AC6, S103 AC1, AC2, AC4, AC7, AC12), after the nightly's release,
   with its archives (the `enginelib-archives-*` artifacts) and its editors: `prebuilt-enginelib-<platform>`
   for Linux, Windows, macOS, iOS, web and Android builds `tools/fixtures/cpp-cube` (a C++ script on a lit cube) against the archive
