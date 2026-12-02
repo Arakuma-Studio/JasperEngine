@@ -55,7 +55,8 @@
     ],
     "canvas_note": "640 × 1600, transparent; vertical text, stored with the Japanese sample",
     "provenance": {
-      "source": "jasperengine"
+      "source": "jasperengine",
+      "license_note": "made for JasperEngine; no upstream file is copied"
     },
     "sfx": {
       "chaos": 0.25,

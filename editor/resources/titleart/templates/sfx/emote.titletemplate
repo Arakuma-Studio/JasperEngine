@@ -55,7 +55,8 @@
     ],
     "canvas_note": "512 × 512, transparent; one text layer",
     "provenance": {
-      "source": "jasperengine"
+      "source": "jasperengine",
+      "license_note": "made for JasperEngine; no upstream file is copied"
     },
     "sfx": {
       "chaos": 0.2,
