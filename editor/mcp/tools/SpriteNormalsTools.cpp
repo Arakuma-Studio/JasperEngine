@@ -729,6 +729,8 @@ Json applyArgs(Project* project, const NormalsCall& state, const std::vector<std
         }
         return value;
     };
+    // a normal map shows only under lights: an unlit sprite (a new one is, #364) takes them, as apply does
+    if (!mesh->receiveLights) values["receiveLights"] = true;
     for (size_t t = 0; t < state.targets.size() && t < written.size(); t++) {
         const sn::Prepared& p = state.targets[t].run->prepared();
         const std::string normal = pathOf(written[t], "normal");
@@ -973,11 +975,15 @@ void finishNormals(const NormalsCallPtr& state) {
                     data["apply_args"] = args;
                     data["entity"] = McpRefs::entityJson(project->getScene(state->sourceScene), state->sourceEntity);
                     std::string normal;
+                    const SceneProject* source = project->getScene(state->sourceScene);
+                    const MeshComponent* sourceMesh = source && source->scene ? source->scene->findComponent<MeshComponent>(state->sourceEntity) : nullptr;
+                    const bool unlit = sourceMesh && !sourceMesh->receiveLights;
                     for (const sn::OutputFile& f : written[0]) {
                         if (f.role == "normal") normal = f.path;
                     }
                     const std::string use = "Use it: set_properties {entity: " + std::to_string(state->sourceEntity) +
-                                            ", values: {mesh: {\"submeshes[0].material.normalTexture\": \"" + normal + "\"}}}" +
+                                            ", values: {mesh: {\"submeshes[0].material.normalTexture\": \"" + normal + "\"" +
+                                            (unlit ? ", \"receiveLights\": true" : "") + "}}}" +
                                             (args.size() > 1 ? " (the full calls, frames and Sprite Animation included, are in apply_args)" : std::string(" (apply_args)")) +
                                             ", or call again with apply: true.";
                     writeText += " " + use;

@@ -419,6 +419,8 @@ async def test_sprite_source_and_apply(ed: Editor):
     args = r.structured.get("apply_args")
     check(args and args[0]["tool"] == "set_properties" and "submeshes[0].material.normalTexture" in args[0]["arguments"]["values"]["mesh"], f"apply_args: {args}")
     check("Use it: set_properties" in r.text, r.text)
+    # a new Sprite is unlit (#364): the calls light it, as apply does
+    check(args[0]["arguments"]["values"]["mesh"].get("receiveLights") is True and '"receiveLights": true' in r.text, f"apply_args light it: {args}")
     await ed.call("undo", scope="project")
     r = await gen(ed, source="Hero", output=True, apply=True)
     v = r.structured
@@ -426,6 +428,8 @@ async def test_sprite_source_and_apply(ed: Editor):
     check(v["entity"]["name"] == "Hero" and v["applied"]["normal_texture"] is True, f"applied: {v}")
     mat = (await ed.call("get_entity", entity="Hero", components=["mesh"]))["components"]["mesh"]["submeshes[0].material"]
     check(mat["normalTexture"]["path"] == f"{SPR}/sheet_normal.png", f"normalTexture: {mat['normalTexture']}")
+    lit = (await ed.call("get_entity", entity="Hero", components=["mesh"], properties=["receiveLights"]))["components"]["mesh"]
+    check(lit.get("receiveLights") is True, f"apply lights the new (unlit) Sprite: {lit}")
     check(mat["normalTexture"]["min_filter"] == mat["baseColorTexture"]["min_filter"] == "nearest" and mat["normalTexture"]["mag_filter"] == "nearest",
           f"filters copied: {mat['normalTexture']}")
     await ed.call("undo", scope="scene")

@@ -33,8 +33,8 @@ tick **Mesh Renderer > Receive Lights**: Lua `sprite.receiveLights = true`, MCP
 `set_properties {"values": {"mesh": {"receiveLights": true}}}`. That holds for every way a Sprite
 is made: GameObject > 2D Object, a texture dropped in the Scene view, Add Component, `create_entity`,
 an Aseprite file's setup, a PSD's layer prefab, Title Art, a Fluid Simulation and `Sprite(scene)`
-in Lua or C++. Applying a generated normal map turns it on, as a normal map shows only under
-lights. A Sprite saved before keeps its own value: a scene or prefab without the key draws it lit,
+in Lua or C++. Applying a generated normal map, or setting one from a script (`setNormalTexture`),
+turns it on, as a normal map shows only under lights. A Sprite saved before keeps its own value: a scene or prefab without the key draws it lit,
 as it always did.
 
 ## A texture's Sprite Mode
