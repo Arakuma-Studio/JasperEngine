@@ -385,7 +385,19 @@ namespace {
     };
 
     // AC23: the sixteen Looks on the reference blast
-    class VfxLooksGpu : public VfxInstanceGpu {};
+    // the Looks' grain, noise and tape passes read the shader clock: pinned, as golden tests do
+    class VfxLooksGpu : public VfxInstanceGpu {
+    protected:
+        void SetUp() override{
+            VfxInstanceGpu::SetUp();
+            Engine::setPinnedShaderTime(1.0);
+        }
+
+        void TearDown() override{
+            Engine::setPinnedShaderTime(-1.0);
+            VfxInstanceGpu::TearDown();
+        }
+    };
 
     const char* const kVfxLookSlugs[] = {"anime_glow", "cel_shade", "ink_and_paper", "ink_negative", "manga_tone", "pixel_art",
                                          "game_boy", "neon_night", "pastel_dream", "comic_pop", "noir", "retro_tape",
