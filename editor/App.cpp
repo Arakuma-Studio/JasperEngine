@@ -2803,8 +2803,14 @@ void editor::App::setup() {
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
-    // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need
-    vfxedit::installVfxPreviews(&project, [this]() { requestRedraw(); });
+    // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
+    // A waiting preview waits for the Engine's frame work (loaded textures handed over, shader variants
+    // and pipelines made, the frame index its effects prepare by), which runs only when a scene draws:
+    // without a scene to redraw a headless editor's first preview of a pattern or variant never ended
+    vfxedit::installVfxPreviews(&project, [this]() {
+        requestRedraw();
+        if (SceneProject* selected = project.getSelectedScene()) selected->needUpdateRender = true;
+    });
 
     // Title Art (S80 R6, R34, R50): a changed document (commit, undo, redo, outside edit, a font
     // or image it reads) rebakes with Auto Bake and its thumbnail is drawn again
