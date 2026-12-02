@@ -1,0 +1,255 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+#include "project/ProjectFileList.h"
+
+#include "io/watch/FileWatchService.h"
+#include "jobs/JobSystem.h"
+#include "util/FileUtils.h"
+
+#include <algorithm>
+#include <chrono>
+
+using namespace jasperengine;
+using namespace jasperengine::editor;
+namespace fs = std::filesystem;
+
+namespace {
+
+    // The journal barrier: the auto-sync's (McpAutoSync JOURNAL_FLUSH_TIMEOUT)
+    constexpr std::chrono::milliseconds PROJECT_FILE_LIST_FLUSH{250};
+
+    // A file whose presence decides which folders the project walk enters (a nested project, a
+    // Tests folder): a change of one walks again
+    bool projectFileListDecidesFolders(const std::string& relative) {
+        const size_t slash = relative.rfind('/');
+        const std::string name = slash == std::string::npos ? relative : relative.substr(slash + 1);
+        if (name == "tests.yaml") return true;
+        return name == "project.yaml" && slash != std::string::npos;
+    }
+
+    bool projectFileListUnder(const std::string& path, const std::string& folder) {
+        return folder.empty() || (path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && path[folder.size()] == '/');
+    }
+
+}
+
+struct ProjectFileList::PrimeResult {
+    jobs::Task<void> task;
+    Walked walked;
+    uint64_t cursor = 0;
+    uint64_t rules = 0;
+    fs::path root;
+};
+
+ProjectFileList::ProjectFileList() = default;
+
+ProjectFileList::~ProjectFileList() {
+    if (pending) pending->task.wait();
+}
+
+void ProjectFileList::setProject(const fs::path& rootIn, const Walk& walkIn, const Keeps& keepsIn) {
+    if (pending) pending->task.wait();
+    pending.reset();
+    root = rootIn;
+    walk = walkIn;
+    keeps = keepsIn;
+    clear();
+}
+
+void ProjectFileList::setRulesVersion(uint64_t version) {
+    if (version == rules) return;
+    rules = version;
+    valid = false;
+}
+
+void ProjectFileList::clear() {
+    valid = false;
+    entries.clear();
+    blind.clear();
+    blindEntries.clear();
+    sorted.clear();
+    sortedDirty = true;
+    linked = false;
+}
+
+bool ProjectFileList::journalUsable() const {
+    const FileWatchService& watcher = FileWatchService::get();
+    if (!watcher.isAttached() || !watcher.flushIsDrain()) return false;
+    const fs::path watched = watcher.root();
+    std::error_code ec;
+    return !watched.empty() && (watched == root || fs::equivalent(watched, root, ec));
+}
+
+void ProjectFileList::prime() {
+    if (root.empty() || !walk || pending) return;
+    auto result = std::make_shared<PrimeResult>();
+    result->root = root;
+    result->rules = rules;
+    // changes from here on are in the journal: the first files() applies them on top of the walk
+    result->cursor = FileWatchService::get().journalHead();
+    jobs::SubmitOptions options;
+    options.name = "project-file-list";
+    result->task = jobs::submit([result, walkFn = walk]() { result->walked = walkFn(""); }, options);
+    pending = std::move(result);
+}
+
+bool ProjectFileList::takePrime() {
+    if (!pending) return false;
+    std::shared_ptr<PrimeResult> result = std::move(pending);
+    pending.reset();
+    result->task.wait();
+    if (result->task.status() != jobs::TaskStatus::Completed || result->root != root || result->rules != rules) return false;
+    counters.walks++;
+    adopt(std::move(result->walked), result->cursor);
+    return true;
+}
+
+void ProjectFileList::adopt(Walked walked, uint64_t journalCursor) {
+    entries.clear();
+    for (std::string& file : walked.files) entries.emplace(std::move(file), nextSerial++);
+    blind = std::move(walked.blindFolders);
+    blindEntries.clear();
+    linked = walked.linked;
+    cursor = journalCursor;
+    valid = true;
+    touched();
+}
+
+void ProjectFileList::walkNow() {
+    const uint64_t journalCursor = FileWatchService::get().journalHead();
+    counters.walks++;
+    adopt(walk(""), journalCursor);
+}
+
+void ProjectFileList::touched() {
+    listVersion++;
+    sortedDirty = true;
+}
+
+uint64_t ProjectFileList::serialOf(const std::string& relative) const {
+    auto it = entries.find(relative);
+    if (it != entries.end()) return it->second;
+    it = blindEntries.find(relative);
+    return it != blindEntries.end() ? it->second : 0;
+}
+
+void ProjectFileList::eraseUnder(const std::string& relative) {
+    bool changed = entries.erase(relative) > 0;
+    for (auto it = entries.lower_bound(relative + "/"); it != entries.end() && projectFileListUnder(it->first, relative);) {
+        it = entries.erase(it);
+        changed = true;
+    }
+    if (changed) touched();
+}
+
+void ProjectFileList::addFolder(const std::string& relative) {
+    if (!keeps(relative)) return;
+    Walked walked = walk(relative);
+    if (walked.linked || !walked.blindFolders.empty()) {
+        // a link or a folder the watcher does not see arrived: from now on the whole walk decides
+        valid = false;
+        return;
+    }
+    for (std::string& file : walked.files) entries[std::move(file)] = nextSerial++;
+    touched();
+}
+
+bool ProjectFileList::applyJournal() {
+    if (!FileWatchService::get().flushJournal(PROJECT_FILE_LIST_FLUSH)) return false;
+    const std::vector<FileChange> changes = FileWatchService::get().journalSince(cursor);
+    const auto relativeOf = [this](const fs::path& path, std::string& out) {
+        const fs::path rel = path.lexically_normal().lexically_relative(root);
+        if (rel.empty()) return false;
+        out = FileUtils::pathToGenericUtf8(rel);
+        return out != "." && out.rfind("..", 0) != 0;
+    };
+    for (const FileChange& change : changes) {
+        if (change.kind == FileChangeKind::Rescan) return false;
+        std::string rel;
+        std::string oldRel;
+        const bool inside = relativeOf(change.path, rel);
+        const bool oldInside = change.kind == FileChangeKind::Moved && relativeOf(change.oldPath, oldRel);
+        if ((inside && projectFileListDecidesFolders(rel)) || (oldInside && projectFileListDecidesFolders(oldRel))) return false;
+        counters.changesApplied++;
+        switch (change.kind) {
+            case FileChangeKind::Added:
+            case FileChangeKind::Modified:
+                if (!inside) break;
+                if (change.directory) {
+                    if (change.kind == FileChangeKind::Added) addFolder(rel);
+                } else if (keeps(rel)) {
+                    entries[rel] = nextSerial++;
+                    touched();
+                }
+                break;
+            case FileChangeKind::Removed:
+                if (inside) eraseUnder(rel);
+                break;
+            case FileChangeKind::Moved:
+                if (oldInside) eraseUnder(oldRel);
+                if (!inside) break;
+                if (change.directory) {
+                    addFolder(rel);
+                } else if (keeps(rel)) {
+                    entries[rel] = nextSerial++;
+                    touched();
+                }
+                break;
+            case FileChangeKind::Rescan:
+                break;
+        }
+        if (!valid) return false;
+    }
+    counters.journalReads++;
+    return true;
+}
+
+void ProjectFileList::walkBlind() {
+    std::map<std::string, uint64_t> found;
+    for (const std::string& folder : blind) {
+        for (std::string& file : walk(folder).files) {
+            // the same content keeps its serial only while the file is unchanged: no journal here
+            found.emplace(std::move(file), nextSerial++);
+        }
+    }
+    if (found.size() != blindEntries.size() || !std::equal(found.begin(), found.end(), blindEntries.begin(),
+                                                           [](const auto& a, const auto& b) { return a.first == b.first; })) {
+        touched();
+    }
+    blindEntries = std::move(found);
+    if (!blind.empty()) touched();
+}
+
+const std::vector<std::string>& ProjectFileList::files() {
+    if (root.empty() || !walk) {
+        sorted.clear();
+        return sorted;
+    }
+    if (!journalUsable() || linked) {
+        // nothing vouches for what changed: walked as before, every call
+        if (pending) {
+            pending->task.wait();
+            pending.reset();
+        }
+        walkNow();
+        valid = false;
+    } else if (!valid) {
+        // the walk prime() started (or one now), then what the journal holds since it began
+        if (!takePrime()) walkNow();
+        if (!applyJournal()) walkNow();
+    } else if (!applyJournal()) {
+        walkNow();
+    }
+    walkBlind();
+    if (sortedDirty) {
+        sorted.clear();
+        sorted.reserve(entries.size() + blindEntries.size());
+        for (const auto& [path, serial] : entries) sorted.push_back(path);
+        for (const auto& [path, serial] : blindEntries) sorted.push_back(path);
+        std::sort(sorted.begin(), sorted.end());
+        sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+        sortedDirty = false;
+    }
+    return sorted;
+}
