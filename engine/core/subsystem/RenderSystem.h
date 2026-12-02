@@ -4330,6 +4330,8 @@ namespace jasperengine{
 		// below 0 releases it (deterministic captures)
 		void setPostProcessingDebugTime(double seconds);
 		double getPostProcessingDebugTime() const { return postDebugTime; }
+		// the post-processing settings last set are applied (a new uber variant is built, or failed)
+		bool isPostProcessingApplied() const { return !postProcessingDirty; }
 		// the frame's own view draws without the scene's post-processing (the editor's edit-mode
 		// Scene view): the colour passes bypass the post colour (no variant change), no uber pass
 		void setDisablePostProcessing(bool disablePostProcessing);

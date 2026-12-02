@@ -624,6 +624,11 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
         waitingFor = "the preview's loading";
         return Status::Wait;
     }
+    // a Look applies once its post-processing variant is built: a frame before it lacks the Look
+    if (lookOn && !render.isPostProcessingApplied()){
+        waitingFor = "the Look's post-processing";
+        return Status::Wait;
+    }
     if (!effectReady(waitingFor))
         return Status::Wait;
 
