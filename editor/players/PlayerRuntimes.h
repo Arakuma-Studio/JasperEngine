@@ -88,6 +88,13 @@ namespace jasperengine::editor {
         // nightly-YYYYMMDD)
         static std::string editorVersion();
         static bool isReleaseEditor();
+        // Where a development editor gets the runtime `id` when it is missing, for an editor
+        // running on `host` (buildPlatformName: linux, windows, macos): tools/build.sh players for
+        // Linux, web and Android runtimes; the Mac or Windows script for the others, and when this
+        // host cannot run it, that requirement and the source export that works here instead
+        static std::string localRuntimeHint(const std::string& id, const std::string& host);
+        // whether `host` can build the runtime `id` (an Apple runtime needs a Mac, a Windows one Windows)
+        static bool hostBuildsRuntime(const std::string& id, const std::string& host);
         static bool isReleaseVersion(const std::string& version);
 
         // where runtimes are looked for, in order; `override` (--players-dir) first

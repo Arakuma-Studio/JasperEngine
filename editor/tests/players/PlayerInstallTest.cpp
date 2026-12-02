@@ -231,4 +231,54 @@ TEST(PlayerInstall, StableAndNightlyEditorsDownloadFromTheirOwnRelease) {
               "https://github.com/Arakuma-Studio/JasperEngine/releases/download/v1.2.3/jasperengine-player-linux-x64-glcore-release-v1.2.3.zip");
 }
 
+// #469: a development editor missing a runtime this computer cannot build is told where it is built
+// and what works here instead, not to run tools/build.sh players (which builds none of them)
+TEST(PlayerInstall, AMissingRuntimeSaysWhereItIsBuilt) {
+    TestTempDir dir("players");
+    std::string error;
+    EXPECT_FALSE(PlayerRuntimes::find("ios-arm64-metal-development", dir / "root", false, error).has_value());
+#if defined(__APPLE__)
+    EXPECT_NE(error.find("tools/ci/players-apple.sh ios development builds this one"), std::string::npos) << error;
+#else
+    EXPECT_NE(error.find("iOS player runtimes are built on a Mac with Xcode: tools/ci/players-apple.sh ios development there"),
+              std::string::npos) << error;
+    EXPECT_NE(error.find("`jasperengine-editor export --platform ios`"), std::string::npos) << error;
+#endif
+    EXPECT_EQ(error.find("tools/build.sh players"), std::string::npos) << error;
+    EXPECT_FALSE(PlayerRuntimes::find("android-universal-gles3-development", dir / "root", false, error).has_value());
+    EXPECT_NE(error.find("tools/build.sh players"), std::string::npos) << error;
+}
+
+TEST(PlayerInstall, TheLocalRuntimeHintPerHostAndPlatform) {
+    const std::string buildSh = "a development editor uses local players: tools/build.sh players, then --players-dir or JASPER_PLAYERS_DIR";
+    for (const char* host : {"linux", "macos", "windows"}) {
+        for (const char* id : {"linux-x64-glcore-release", "web-wasm32-gles3-development", "android-universal-gles3-development-ui"}) {
+            EXPECT_EQ(PlayerRuntimes::localRuntimeHint(id, host), buildSh) << host << " " << id;
+            EXPECT_TRUE(PlayerRuntimes::hostBuildsRuntime(id, host)) << host << " " << id;
+        }
+    }
+    struct Case { const char* id; const char* builder; const char* script; const char* source; };
+    const Case cases[] = {
+        {"ios-arm64-metal-development", "macos", "tools/ci/players-apple.sh ios development", "--platform ios`) writes the project that ./jasperengine.py --platform ios-xcode builds on a Mac"},
+        {"macos-universal-glcore-release-lite3d", "macos", "tools/ci/players-apple.sh macos-glcore release", "--platform macos`) writes the project that ./jasperengine.py --platform macos builds on a Mac"},
+        {"windows-x64-vulkan-development", "windows", "tools/ci/players-windows.sh vulkan development", "--platform windows`) writes the project that ./jasperengine.py --platform windows builds on Windows"},
+    };
+    for (const Case& c : cases) {
+        for (const char* host : {"linux", "macos", "windows"}) {
+            const std::string hint = PlayerRuntimes::localRuntimeHint(c.id, host);
+            const bool builds = std::string(host) == c.builder;
+            EXPECT_EQ(PlayerRuntimes::hostBuildsRuntime(c.id, host), builds) << host << " " << c.id;
+            EXPECT_NE(hint.find(c.script), std::string::npos) << hint;
+            EXPECT_EQ(hint.find("tools/build.sh players"), std::string::npos) << hint;
+            if (builds) {
+                EXPECT_NE(hint.find("builds this one"), std::string::npos) << hint;
+                EXPECT_EQ(hint.find("export --platform"), std::string::npos) << hint;
+            } else {
+                EXPECT_NE(hint.find(std::string(c.script) + " there, from this editor's commit"), std::string::npos) << hint;
+                EXPECT_NE(hint.find(c.source), std::string::npos) << hint;
+            }
+        }
+    }
+}
+
 }  // namespace player_install_test

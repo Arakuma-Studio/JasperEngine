@@ -20,6 +20,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import zipfile
 import zlib
 from pathlib import Path
@@ -81,6 +82,11 @@ async def test_build_info_platforms(ed: Editor):
         ed.check(isinstance(info["platforms"][name]["tools_missing"], list), f"{name} tools_missing")
     ed.check(info["platforms"]["ios"]["tools_missing"], "iOS needs a Mac with Xcode here")
     ed.check_eq(info["build_method"], "auto")
+    if sys.platform.startswith("linux"):
+        # #469: a development editor's missing Apple runtime names the Mac that builds it and the export
+        # that works here, as build_project's error does (not tools/build.sh players)
+        ios = " ".join(info["platforms"]["ios"]["tools_missing"])
+        ed.check("built on a Mac with Xcode: tools/ci/players-apple.sh ios" in ios and "export --platform ios" in ios, ios)
 
 
 async def test_prebuilt_linux_build(ed: Editor):
@@ -102,6 +108,10 @@ async def test_prebuilt_linux_build(ed: Editor):
     out = ed.scratch.root / "game-linux"
     r = await ed.call("build_project", mode="player", platform="linux", output_dir=str(out), timeout_seconds=600)
     ed.check_eq(r["status"], "succeeded", f"{r}")
+    if sys.platform.startswith("linux"):
+        # #469: the error of a missing iOS runtime names the Mac that builds it, not tools/build.sh players
+        msg = await ed.call("build_project", mode="player", platform="ios", method="prebuilt", timeout_seconds=600, expect_error=True)
+        ed.check("built on a Mac with Xcode" in msg and "tools/build.sh players" not in msg, msg)
     result = r["result"]
     # S99 R13, R14: an estimate at submit; the report's fallbacks are the downgrades the build took:
     # here at most the bigger player variant, exactly when the build warned W-PLAYER-VARIANT
@@ -451,6 +461,8 @@ async def build_ios(ed: Editor, name: str) -> tuple[dict, Path]:
     out = ed.scratch.root / name
     r = await ed.call("build_project", mode="player", platform="ios", output_dir=str(out), timeout_seconds=600)
     ed.check_eq(r["status"], "succeeded", f"{r}")
+    if sys.platform != "darwin":
+        ed.check(any("iOS needs a Mac with Xcode" in n for n in r["result"].get("notes", [])), f"{r['result'].get('notes')}")
     project_dirs = [p for p in out.iterdir() if (p / "JasperEnginePlayer.xcodeproj").is_dir()]
     ed.check_eq(len(project_dirs), 1, f"{list(out.iterdir())}")
     return r, project_dirs[0]
