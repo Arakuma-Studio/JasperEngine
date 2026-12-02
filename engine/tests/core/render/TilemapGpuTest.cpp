@@ -917,9 +917,9 @@ TEST_F(TilemapGpuRules, AnimatedGeneratedTileReuploadsOnlyItsChunk) {
 
 // R88 (AC8's timing): 100 value writes in one frame of a game (Runtime Rules on) are one solve of
 // their merged regions and one rebuild per touched chunk, within 0.5 ms desktop: the writes and
-// the TilemapSystem update that solves and rebuilds, on a 64 x 64 Values layer in view. Asserted for
-// a 10 x 10 block (a blast, a dug room); 100 writes scattered over 24 x 24 cells reach about 700
-// cells, R87's 1,000-cell box with its 3 ms, and are printed only
+// the TilemapSystem update that solves and rebuilds, on a 64 x 64 Values layer in view. A 10 x 10
+// block (a blast, a dug room) within 0.5 ms; 100 writes scattered over 24 x 24 cells merge into a
+// region under 1,000 cells, so within R87's 3 ms for a 1,000-cell box
 TEST_F(TilemapGpuRules, HundredValueWritesInAFrameWithinTheBudget) {
     JASPER_REQUIRE_GPU();
     GpuEnvironment::setView(1024, 1024, 1024, 1024, Scaling::STRETCH);
@@ -958,10 +958,11 @@ TEST_F(TilemapGpuRules, HundredValueWritesInAFrameWithinTheBudget) {
     const double block = timed(10, true);
     const double scattered = timed(24, false);
     std::printf("[bench] tile rules: 100 value writes in a frame, one solve and the touched chunks' rebuilds: a 10 x 10 block %.3f ms "
-                "(budget 0.5 ms desktop, 2 ms mobile), scattered over 24 x 24 %.3f ms (printed only)\n", block, scattered);
+                "(budget 0.5 ms desktop, 2 ms mobile), scattered over 24 x 24 %.3f ms (budget R87's 3 ms)\n", block, scattered);
     const double slack = testsupport::perfSlack();
     if (slack > 0.0) {
         EXPECT_LT(block, 0.5 * slack);
+        EXPECT_LT(scattered, 3.0 * slack);
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
