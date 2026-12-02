@@ -834,6 +834,9 @@ TEST(TitleDesignerWindowDeathTest, ThumbnailsThatCannotRenderDoNotKeepItBusy) {
         }
         EXPECT_EQ(previews().value("pending", -1), 0) << "after " << frames << " frames: " << previews().dump();
         EXPECT_GT(previews().value("failed", 0), 0) << previews().dump();
+        // (the canvas view's own settle frames, which the next frames run out)
+        for (int i = 0; i <= titledesigner::TitleCanvasView::SETTLE_FRAMES; i++) frame(true, true);
+        EXPECT_GT(previews().value("failed", 0), 0) << "a failed render is not asked for again until the layer changes";
         EXPECT_FALSE(window->state()["busy"].get<bool>()) << window->state().dump();
 
         // closed with a request queued: the queue holds none of it, nothing is counted
