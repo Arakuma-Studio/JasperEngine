@@ -82,7 +82,9 @@ std::vector<FixChange> referenceFilterChanges(Project& project, const std::strin
                 out.push_back({scenePath + "#" + path, field,
                                {{"min_filter", rules::filterName(texture.getMinFilter())}, {"mag_filter", rules::filterName(texture.getMagFilter())}}, to});
             };
-            if (const MeshComponent* mesh = scene.scene->findComponent<MeshComponent>(entity); mesh && mesh->numSubmeshes > 0)
+            // (not gated on numSubmeshes: a sprite just created holds its texture there before a
+            // frame builds its quad, and an MCP call can come first)
+            if (const MeshComponent* mesh = scene.scene->findComponent<MeshComponent>(entity))
                 add(mesh->submeshes[0].material.baseColorTexture, "mesh.submeshes[0].material.baseColorTexture");
             if (const UIComponent* ui = scene.scene->findComponent<UIComponent>(entity))
                 add(ui->texture, "ui.texture");

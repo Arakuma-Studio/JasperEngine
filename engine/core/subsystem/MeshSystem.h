@@ -300,6 +300,11 @@ namespace jasperengine{
         void createCylinder(MeshComponent& mesh, float baseRadius=1, float topRadius=1, float height=2, unsigned int slices=36, unsigned int stacks=18);
         void createCapsule(MeshComponent& mesh, float baseRadius=1, float topRadius=1, float height=2, unsigned int slices=36, unsigned int stacks=18);
         void createTorus(MeshComponent& mesh, float radius=1, float ringRadius=0.5, unsigned int sides=36, unsigned int rings=16);
+        // S105 R16: a mesh one of the create* above made (as a scene keeps it: its buffers, not its
+        // shape) made again with or without its lightmap UV set, as contributeBakedLighting says.
+        // The shape is read back from the geometry; false (nothing changed) when no primitive
+        // gives that geometry. The editor calls it when the flag changes.
+        bool rebuildPrimitiveLightmap(MeshComponent& mesh);
         // Unity's Mesh.vertices / normals / uv / colors / triangles: one triangle submesh from
         // per-vertex arrays. normals: smooth (area weighted) from the triangles when empty; uvs
         // (0, 0) and colours white when empty; indices: 0-based, three a triangle, the vertices in

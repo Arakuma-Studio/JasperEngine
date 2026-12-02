@@ -28,8 +28,8 @@ TiledLights::Grid TiledLights::makeGrid(int width, int height, int columns, int 
     return grid;
 }
 
-int TiledLights::textureRows(const Grid& grid){
-    const int texels = LIGHT_TEXELS + grid.tileCount() * TILE_TEXELS;
+int TiledLights::textureRows(const Grid& grid, bool bakedRows){
+    const int texels = LIGHT_TEXELS + grid.tileCount() * TILE_TEXELS + (bakedRows ? MAX_LIGHTS_PER_VIEW * BAKED_TEXELS : 0);
     return (texels + TEXTURE_WIDTH - 1) / TEXTURE_WIDTH;
 }
 
@@ -120,13 +120,13 @@ bool TiledLights::projectSphere(const View& view, const Vector3& center, float r
     return true;
 }
 
-void TiledLights::build(const View& view, const std::vector<Light>& lights, std::vector<float>& texels, Stats& stats){
+void TiledLights::build(const View& view, const std::vector<Light>& lights, std::vector<float>& texels, Stats& stats, bool bakedRows){
     const Grid& grid = view.grid;
     const int tiles = grid.tileCount();
     stats = Stats();
     stats.tiles = tiles;
 
-    const size_t size = (size_t)TEXTURE_WIDTH * (size_t)textureRows(grid) * 4;
+    const size_t size = (size_t)TEXTURE_WIDTH * (size_t)textureRows(grid, bakedRows) * 4;
     texels.assign(size, 0.0f);
     viewLights.clear();
     candidates.clear();
@@ -186,6 +186,15 @@ void TiledLights::build(const View& view, const std::vector<Light>& lights, std:
             record[t * 4 + 1] = light.record[t].y;
             record[t * 4 + 2] = light.record[t].z;
             record[t * 4 + 3] = light.record[t].w;
+        }
+        if (bakedRows){
+            float* baked = texels.data() + ((size_t)LIGHT_TEXELS + (size_t)tiles * TILE_TEXELS + (size_t)local * BAKED_TEXELS) * 4;
+            for (int t = 0; t < BAKED_TEXELS; t++){
+                baked[t * 4 + 0] = light.baked[t].x;
+                baked[t * 4 + 1] = light.baked[t].y;
+                baked[t * 4 + 2] = light.baked[t].z;
+                baked[t * 4 + 3] = light.baked[t].w;
+            }
         }
     }
 
