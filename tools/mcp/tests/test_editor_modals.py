@@ -119,6 +119,7 @@ SITES = {
     ("window/VoxelCreateDialog.cpp", "Create Voxel Volume"): "not driven: from the Hierarchy's create menu; edit_voxels create does the same for agents",
     ("window/GameWindow.cpp", "Save Snapshot##GamePlayDataSnapshot"): "not driven: the Game view's Play Data menu in Play opens it; a snapshot is a folder of files under Tests/Data/ an agent writes as files",
     ("window/TestRunnerWindow.cpp", "Create Test Script##TestRunner"): "not driven: the Test Runner window's Create menu opens it; an agent writes Tests/<name>.test.lua as a file",
+    ("lighting/LightingWindow.cpp", "Clear Baked Data?##lighting"): "not driven: the Lighting window's Bake menu opens it when the scene has baked data; bake_lighting mode clear does the same for agents",
 }
 # InspectorWindow's error boxes share one shape: they open when a file picker's answer is refused
 INSPECTOR_BOXES = 11
@@ -210,8 +211,9 @@ async def test_sites_table_is_complete(ed: Editor):
     # Terrain Template and the Hierarchy's map import preview: 92; S87's Edit Languages, Remove
     # Language and Import Title Art (ImGui modals before, which the lint refused): 95; V1's Export as
     # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99;
-    # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101
-    ed.check_eq(sum(found.values()), 101, "the 101 sites")
+    # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101;
+    # the Lighting window's Clear Baked Data? (an ImGui modal before, which the lint refused): 102
+    ed.check_eq(sum(found.values()), 102, "the 102 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):
