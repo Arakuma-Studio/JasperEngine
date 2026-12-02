@@ -235,8 +235,9 @@ namespace vfx {
     // currentBake: the effect has a current bake (VfxEffectAsset::hasCurrentBake), so an instance
     // may draw its Baked quad (library:vfx_card#FRAME_BLEND, R37)
     JASPERENGINE_API void collectShaderKeys(const VfxDocument& document, bool postColor, std::set<ShaderKey>& keys, bool currentBake = false);
-    // S32: requests every key (ShaderPool::warmUp); how many are not ready yet. Call again (once a
-    // frame) until 0; nothing that draws waits for it.
+    // S32: requests every key (ShaderPool::warmUp); how many are not ready yet (one that failed to
+    // build is not counted: it is never made). Call again (once a frame) until 0; nothing that
+    // draws waits for it.
     JASPERENGINE_API size_t requestWarmUp(const std::set<ShaderKey>& keys);
 
     // ---------------------------------------------------------------- draw values

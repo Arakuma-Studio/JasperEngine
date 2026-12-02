@@ -450,8 +450,14 @@ void vfx::collectShaderKeys(const VfxDocument& document, bool postColor, std::se
 size_t vfx::requestWarmUp(const std::set<ShaderKey>& keys){
     size_t pending = 0;
     for (const ShaderKey& key : keys){
-        if (!ShaderPool::warmUp(key))
-            pending++;
+        if (ShaderPool::warmUp(key))
+            continue;
+        // a variant that failed to build is not made later: its layer draws nothing, as an object
+        // whose shader failed (RenderSystem's isShaderUnavailable), and nothing waits for it
+        if (ShaderPool::isShaderBuildFailed(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key),
+                                            ShaderPool::getCustomIdFromKey(key)))
+            continue;
+        pending++;
     }
     return pending;
 }
