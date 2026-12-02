@@ -2980,7 +2980,10 @@ void Engine::runFrame(bool draw){
         if (Engine::onUpdate.isEnabled()) {
             MainThreadQueue::drain();
         }
-        Engine::onUpdate.call();
+        {
+            JE_PROFILE_SCOPE("Engine onUpdate");
+            Engine::onUpdate.call();
+        }
         // Pause On Focus Loss without a listener: one warning in the first frame of a Play
         if (pauseRequestCheckPending && Engine::onUpdate.isEnabled()){
             pauseRequestCheckPending = false;
