@@ -21,11 +21,13 @@ namespace jasperengine::editor {
     // (issue #515: the shader-key collection walked the project hundreds of times a session).
     //
     // A call first takes the watcher's barrier (FileWatchService::flushJournal: every change that
-    // completed on disk before it is journaled), then applies what the journal holds since the
-    // last call. Without a watcher that can vouch for that (none, off, polling, a flush that timed
-    // out) the list is walked again, as before. The first list is walked on a worker (prime(), when
-    // the project opens); a Rescan in the journal, a changed project.yaml or tests.yaml below the root
-    // (they decide which folders are walked) and a change of the rules (Excluded Folders) walk again.
+    // completed on disk before it is journaled; FSEvents' once per editor frame), then applies what
+    // the journal holds since the last call. Without a native watcher that can vouch for that (none,
+    // off, polling, a barrier that timed out) the list is walked again, as before. The first list is
+    // walked on a worker (prime(), when the project opens). A watcher overflow costs no walk here
+    // (the service rescans that folder and journals what it found); falling behind the journal, a
+    // changed project.yaml or tests.yaml below the root (they decide which folders are walked) and a
+    // change of the rules (Excluded Folders) walk again.
     //
     // What the watcher never sees is walked on every call: folders it leaves out by name that the
     // project walk enters (node_modules, Trash, a "Build" folder) and, when the walk met a link, the
@@ -59,8 +61,11 @@ namespace jasperengine::editor {
         void prime();
         void clear();
 
-        // Every file, sorted. Applies the journal, or walks (on this thread) when it cannot
-        const std::vector<std::string>& files();
+        // Every file, sorted. Applies the journal, or walks (on this thread) when it cannot.
+        // `barrier` false: what the journal holds now, without waiting for the watcher's barrier (a
+        // reader that runs again later, like a background refresh: a change still on its way to the
+        // journal comes with its next call)
+        const std::vector<std::string>& files(bool barrier = true);
         // Bumped whenever a file is added, removed, renamed or written (by the journal), and on every walk
         uint64_t version() const { return listVersion; }
         // The serial of a file's last change: equal serials, equal content (0: not listed). Only
@@ -96,6 +101,8 @@ namespace jasperengine::editor {
         bool valid = false;
         bool linked = false;
         bool journalVouched = false;
+        bool barrierTaken = false;
+        uint64_t barrierFrame = 0;
         uint64_t cursor = 0;
         uint64_t nextSerial = 1;
         uint64_t listVersion = 0;
@@ -113,7 +120,7 @@ namespace jasperengine::editor {
         void walkNow();
         bool takePrime();
         // false: walk again
-        bool applyJournal();
+        bool applyJournal(bool barrier);
         void addFolder(const std::string& relative);
         void eraseUnder(const std::string& relative);
         void walkBlind();

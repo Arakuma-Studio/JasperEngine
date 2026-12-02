@@ -7,6 +7,7 @@
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "util/Util.h"
+#include "util/FileUtils.h"
 
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectFileList.h"
@@ -246,16 +247,26 @@ void ModelUsageIndex::readDocument(Project& project, const fs::path& absolute, c
     }
 }
 
-ModelUsageIndex::Plan ModelUsageIndex::plan(Project& project){
+ModelUsageIndex::Plan ModelUsageIndex::plan(Project& project, bool barrier){
     Plan out;
     // the project's file list (what findProjectFiles walks, kept from the watcher's journal): a file
     // whose serial is the one it was read at is unchanged, without a stat (#515: this walked and
-    // stated the whole project every two seconds while models waited to cook)
-    const std::vector<fs::path> files = project.findProjectFiles([](const std::string& path){
+    // stated the whole project every two seconds while models waited to cook). A background refresh
+    // reads it without the watcher's barrier (FSEvents': a marker's trip through fseventsd): what is
+    // still on its way is read by the next refresh
+    const auto reads = [](const std::string& path){
         return Util::isSceneFile(path) || Util::isPrefabFile(path) || Util::isScriptFile(path) ||
                fs::path(path).extension() == ".cpp" || fs::path(path).extension() == ".h";
-    });
+    };
     ProjectFileList* list = project.getProjectFileList();
+    std::vector<fs::path> files;
+    if (!barrier && list && jobs::isMainThread()){
+        for (const std::string& file : list->files(false))
+            if (reads(file))
+                files.push_back(FileUtils::pathFromUtf8(file));
+    }else{
+        files = project.findProjectFiles(reads);
+    }
     const bool vouched = list && list->vouched() && jobs::isMainThread();
     for (const fs::path& relativePath : files){
         const std::string relative = relativePath.generic_string();
@@ -408,7 +419,7 @@ bool ModelUsageIndex::refreshInBackground(Project& project){
         if (pending)
             return false;
     }
-    Plan next = plan(project);
+    Plan next = plan(project, false);
     if (next.reads.empty()){
         apply(project, next);
         return true;
@@ -436,7 +447,7 @@ void ModelUsageIndex::refresh(Project& project){
     if (root.empty())
         return;
     finishPending(&project, true);
-    Plan next = plan(project);
+    Plan next = plan(project, true);
     read(project, next);
     apply(project, next);
 }

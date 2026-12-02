@@ -23,6 +23,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -161,6 +162,8 @@ namespace {
         // again, an index that has read nothing)
         void expectTheSame(const std::string& after) {
             ProjectFileList& list = *project->getProjectFileList();
+            // a frame of the editor (FSEvents' barrier is taken once per frame)
+            FileWatchService::get().pump(0.0);
             const size_t walksBefore = list.stats().walks;
             const Answers journal = answers(ModelUsageIndex::get());
             EXPECT_EQ(list.stats().walks, walksBefore) << after << ": the journal answered without a walk";
@@ -184,6 +187,7 @@ namespace {
             EXPECT_EQ(journal.panelDocuments, walked.panelDocuments) << after;
         }
         bool listed(const std::string& relative) {
+            FileWatchService::get().pump(0.0);
             const std::vector<std::string>& files = project->getProjectFileList()->files();
             return std::find(files.begin(), files.end(), relative) != files.end();
         }
@@ -234,6 +238,32 @@ TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
     EXPECT_GT(project->getProjectFileList()->stats().changesApplied, 0u);
 }
 
+// A watcher overflow (inotify's queue, ReadDirectoryChangesW's buffer, FSEvents' MustScanSubDirs,
+// UserDropped and KernelDropped) loses events: the service rescans against its index on its own
+// thread and journals what it found; the list follows that, without a walk, and vouches again
+TEST_F(ProjectFileListTest, DroppedEventsCostNoWalk) {
+    ProjectFileList& list = *project->getProjectFileList();
+    FileWatchService::get().pump(0.0);
+    (void)list.files();
+    ASSERT_TRUE(list.vouched());
+    const size_t walks = list.stats().walks;
+
+    FileWatchService& watcher = FileWatchService::get();
+    watcher.setSuppressDeliveryForTesting(true);
+    projectFileListWrite(dir.path() / "scripts" / "Lost.lua", "-- its event is dropped\n");
+    fs::remove(dir.path() / "prefabs" / "Bullet.prefab");
+    (void)watcher.flush(std::chrono::milliseconds(500));
+    watcher.injectOverflowForTesting();
+    watcher.setSuppressDeliveryForTesting(false);
+
+    FileWatchService::get().pump(0.0);
+    EXPECT_TRUE(listed("scripts/Lost.lua"));
+    EXPECT_FALSE(listed("prefabs/Bullet.prefab"));
+    EXPECT_TRUE(list.vouched());
+    EXPECT_EQ(list.stats().walks, walks) << "the service's rescan, not a walk of the list";
+    EXPECT_GE(watcher.stats().overflows, 1u);
+}
+
 // Every closed scene read in one pass reads the same prefabs: gathered once, the keys are those
 // each scene's own gathering gives (a pass of one scene per call)
 TEST(ProjectFileListShaderKeys, ClosedScenesReadTogetherAsOneByOne) {
@@ -261,6 +291,62 @@ TEST(ProjectFileListShaderKeys, ClosedScenesReadTogetherAsOneByOne) {
     ASSERT_EQ(together.size(), 2u);
     EXPECT_FALSE(together.begin()->second.empty());
     EXPECT_EQ(together, oneByOne);
+}
+
+// Opt-in (`--gtest_also_run_disabled_tests`): a project of the Arcade port's size (17,831 entries:
+// 945 folders, 1,189 scripts, 80 prefabs, 41 scenes, images) and a session of 60 editor frames,
+// each asking what the shader keys, the UI effects' Lua scan and the model usage index ask, a
+// file written every tenth frame. Prints the list's whole-project walks and the slowest frame,
+// with the watcher (the journal) and without it (a walk per call, as before #515)
+TEST(ProjectFileListBench, DISABLED_APortSizedSession) {
+    ensureEngine();
+    for (bool watched : {false, true}) {
+        jasperengine::test::TestTempDir dir{watched ? "port-sized-watched" : "port-sized-walked"};
+        projectFileListFixture(dir.path());
+        size_t entries = 0;
+        for (int folder = 0; folder < 940; folder++) {
+            const fs::path base = dir.path() / "assets" / ("pack" + std::to_string(folder / 40)) / ("set" + std::to_string(folder));
+            for (int file = 0; file < 17; file++) {
+                const int n = folder * 17 + file;
+                const std::string name = n < 1189 ? "s" + std::to_string(n) + ".lua" : "i" + std::to_string(n) + ".png";
+                projectFileListWrite(base / name, n < 1189 ? "return {}\n" : "png");
+                entries++;
+            }
+            entries++;
+        }
+        auto project = std::make_unique<Project>();
+        project->setSkipProjectLock(true);
+        ASSERT_TRUE(project->loadProject(dir.path(), false));
+        HotReloadService& service = HotReloadService::get();
+        if (watched) {
+            service.startWatching(*project);
+            ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(10000)));
+        }
+        ProjectFileList& list = *project->getProjectFileList();
+        SceneProject* main = nullptr;
+        for (SceneProject& scene : project->getScenes()) {
+            if (scene.scene) main = &scene;
+        }
+        ASSERT_NE(main, nullptr);
+        ModelUsageIndex usage;
+        (void)list.files();
+        const size_t walksBefore = list.stats().walks;
+        double slowest = 0.0;
+        for (int frame = 0; frame < 60; frame++) {
+            if (frame % 10 == 0) projectFileListWrite(dir.path() / "scripts" / ("w" + std::to_string(frame) + ".lua"), "return {}\n");
+            const auto start = std::chrono::steady_clock::now();
+            FileWatchService::get().pump(0.0);
+            std::set<ShaderKey> keys;
+            project->collectRequiredShaderKeys(main, keys);
+            (void)ProjectChecks::findProjectFiles(dir.path(), {".lua"});
+            usage.refresh(*project);
+            slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::printf("[port-sized] %s: %zu entries, 60 frames: %zu whole-project walks of the list, slowest frame %.1f ms, vouched %d\n",
+                    watched ? "watched" : "walked", entries, list.stats().walks - walksBefore, slowest, list.vouched() ? 1 : 0);
+        if (watched) service.stopWatching();
+        closeProject(*project);
+    }
 }
 
 }  // namespace ProjectFileListTest_cpp

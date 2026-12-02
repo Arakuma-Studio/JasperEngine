@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <chrono>
 
 using namespace jasperengine;
@@ -17,8 +18,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    // The journal barrier: the auto-sync's (McpAutoSync JOURNAL_FLUSH_TIMEOUT)
-    constexpr std::chrono::milliseconds PROJECT_FILE_LIST_FLUSH{250};
+    // The journal barrier's limit. A drain (inotify, ReadDirectoryChangesW) takes well under a
+    // millisecond; FSEvents' barrier waits for its marker file, at the stream's 50 ms latency and
+    // longer on a loaded machine. Past it the list walks, as a walk takes about as long
+    constexpr std::chrono::milliseconds PROJECT_FILE_LIST_FLUSH{1000};
 
     // A file whose presence decides which folders the project walk enters (a nested project, a
     // Tests folder): a change of one walks again
@@ -105,6 +108,7 @@ void ProjectFileList::setRulesVersion(uint64_t version) {
 
 void ProjectFileList::clear() {
     valid = false;
+    barrierTaken = false;
     entries.clear();
     blind.clear();
     checksOnly.clear();
@@ -115,8 +119,10 @@ void ProjectFileList::clear() {
 }
 
 bool ProjectFileList::journalUsable() const {
+    // a native watcher (inotify, ReadDirectoryChangesW, FSEvents): each has a barrier. The polling
+    // one's is a walk of the project, which is what this list saves
     const FileWatchService& watcher = FileWatchService::get();
-    if (!watcher.isAttached() || !watcher.flushIsDrain() || watcher.stats().state != FileWatchService::State::Watching) return false;
+    if (!watcher.isAttached() || watcher.stats().state != FileWatchService::State::Watching) return false;
     const fs::path watched = watcher.getRoot();
     std::error_code ec;
     return !watched.empty() && (watched == root || fs::equivalent(watched, root, ec));
@@ -206,9 +212,22 @@ void ProjectFileList::addFolder(const std::string& relative) {
     touched();
 }
 
-bool ProjectFileList::applyJournal() {
-    if (!FileWatchService::get().flushJournal(PROJECT_FILE_LIST_FLUSH)) return false;
-    const std::vector<FileChange> changes = FileWatchService::get().journalSince(cursor);
+bool ProjectFileList::applyJournal(bool barrier) {
+    // The barrier: every change completed on disk before it is in the journal. A drain is taken on
+    // every call; FSEvents' (a marker's trip through fseventsd) once per editor frame: what the editor
+    // writes is journaled as it writes (reportEditorWrite), and what another program completed
+    // before the frame is in by its first call
+    FileWatchService& watcher = FileWatchService::get();
+    const bool drain = watcher.flushIsDrain();
+    const uint64_t frame = watcher.pumpCount();
+    if (barrier && (drain || !barrierTaken || frame != barrierFrame)) {
+        if (!watcher.flushJournal(PROJECT_FILE_LIST_FLUSH)) return false;
+        barrierTaken = true;
+        barrierFrame = frame;
+    }
+    bool fellBehind = false;
+    const std::vector<FileChange> changes = watcher.journalSince(cursor, SIZE_MAX, &fellBehind);
+    if (fellBehind) return false;
     const auto relativeOf = [this](const fs::path& path, std::string& out) {
         const fs::path rel = path.lexically_normal().lexically_relative(root);
         if (rel.empty()) return false;
@@ -216,7 +235,10 @@ bool ProjectFileList::applyJournal() {
         return out != "." && out.rfind("..", 0) != 0;
     };
     for (const FileChange& change : changes) {
-        if (change.kind == FileChangeKind::Rescan) return false;
+        // a watcher overflow (inotify's queue, ReadDirectoryChangesW's buffer, FSEvents' MustScanSubDirs
+        // or dropped events): the service rescanned that folder against its index, on its own thread,
+        // and journaled what it found right after this entry
+        if (change.kind == FileChangeKind::Rescan) continue;
         std::string rel;
         std::string oldRel;
         const bool inside = relativeOf(change.path, rel);
@@ -272,7 +294,7 @@ void ProjectFileList::walkBlind() {
     if (!blind.empty()) touched();
 }
 
-const std::vector<std::string>& ProjectFileList::files() {
+const std::vector<std::string>& ProjectFileList::files(bool barrier) {
     if (root.empty() || !walk) {
         sorted.clear();
         return sorted;
@@ -289,8 +311,8 @@ const std::vector<std::string>& ProjectFileList::files() {
     } else if (!valid) {
         // the walk prime() started (or one now), then what the journal holds since it began
         if (!takePrime()) walkNow();
-        if (!applyJournal()) walkNow();
-    } else if (!applyJournal()) {
+        if (!applyJournal(true)) walkNow();
+    } else if (!applyJournal(barrier)) {
         walkNow();
     }
     if (valid) journalVouched = true;

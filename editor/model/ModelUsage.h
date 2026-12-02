@@ -132,7 +132,7 @@ namespace jasperengine::editor {
         struct Pending;
         std::shared_ptr<Pending> pending;
 
-        Plan plan(Project& project);
+        Plan plan(Project& project, bool barrier);
         // (any thread: the project's paths only)
         static void read(Project& project, Plan& plan);
         void apply(Project& project, Plan& plan);
