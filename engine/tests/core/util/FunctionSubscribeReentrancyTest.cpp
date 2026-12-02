@@ -8,11 +8,14 @@
 // call in progress finishes on the list it started with, also when the event goes away, so a
 // component array relocating its components mid-call loses no callback). A copy has the same
 // subscribers, changed apart from the original's; the crash guard (CrashHook) drops a crashing
-// subscriber without touching the possibly destroyed event. The cases come from upstream's
+// subscriber without touching the possibly destroyed event, and installs its signal handlers once
+// per call, not once per subscriber (#104: 10,000 scripts' onUpdate in editor Play paid ten
+// sigaction calls and a mask save each). The cases come from upstream's
 // FunctionSubscribe rewrite; FunctionSubscribeCompatTest and SignalTest hold S09's own.
 
 #include <gtest/gtest.h>
 
+#include "util/CrashGuard.h"
 #include "util/CrashHook.h"
 #include "util/FunctionSubscribe.h"
 
@@ -372,6 +375,54 @@ TEST(FunctionSubscribe, CrashGuardDropsTheCrashingSubscriber) {
     log.clear();
     event.call();
     EXPECT_EQ(log, (std::vector<std::string>{"again"}));
+}
+
+// #104: one call guards all its subscribers with one install of the handlers, a nested call and a
+// guarded call inside a subscriber included; two subscribers faulting in one call are both
+// recovered (the mask the first fault's jump left is put back before the second), and the
+// handlers before the call are in place after it
+TEST(FunctionSubscribe, CrashGuardInstallsItsHandlersOncePerCall) {
+    std::vector<std::string> crashes;
+    CrashHandlerScope scope([&](const std::string& tag, const std::string&){
+        crashes.push_back(tag);
+    });
+    struct sigaction before{};
+    ASSERT_EQ(sigaction(SIGFPE, nullptr, &before), 0);
+
+    std::vector<std::string> log;
+    Event inner;
+    inner.add("inner", [&](){ log.push_back("inner"); });
+    Event event;
+    for (int i = 0; i < 8; i++)
+        event.add("quiet" + std::to_string(i), [&](){ log.push_back("quiet"); });
+    event.add("nested", [&](){ inner.call(); });
+    event.add("guarded", [&](){
+        std::string error;
+        EXPECT_FALSE(CrashHook::runGuarded([](void*){ std::raise(SIGFPE); }, nullptr, error));
+        log.push_back("guarded:" + error.substr(0, error.find(' ')));
+    });
+    event.add("crasher1", [&](){ log.push_back("crasher1"); std::raise(SIGFPE); });
+    event.add("crasher2", [&](){ log.push_back("crasher2"); std::raise(SIGFPE); });
+    event.add("last", [&](){ log.push_back("last"); });
+
+    const unsigned long installs = crashGuardInstalls();
+    event.call();
+    EXPECT_EQ(crashGuardInstalls() - installs, 1u) << "the handlers installed once for the call's 13 guarded runs";
+    EXPECT_EQ(log.size(), 13u);
+    EXPECT_EQ(log[8], "inner");
+    EXPECT_EQ(log[9], "guarded:SIGFPE");
+    EXPECT_EQ(log[10], "crasher1");
+    EXPECT_EQ(log[11], "crasher2");
+    EXPECT_EQ(log[12], "last");
+    EXPECT_EQ(crashes, (std::vector<std::string>{"crasher1", "crasher2"}));
+
+    struct sigaction after{};
+    ASSERT_EQ(sigaction(SIGFPE, nullptr, &after), 0);
+    EXPECT_EQ((void*)after.sa_sigaction, (void*)before.sa_sigaction) << "the handlers before the call are back";
+    // a guard outside any call still recovers (the mask is whole again)
+    std::string error;
+    EXPECT_FALSE(CrashHook::runGuarded([](void*){ std::raise(SIGFPE); }, nullptr, error));
+    EXPECT_EQ(error.substr(0, error.find(' ')), "SIGFPE");
 }
 
 TEST(FunctionSubscribe, CrashGuardWithReturnValueTriesTheNext) {

@@ -342,6 +342,7 @@ namespace jasperengine {
                 // the list, not the member: a subscriber may destroy this event
                 List* slots = state.get();
                 const bool guarded = CrashHook::active();
+                CrashHook::GuardBatch batch(guarded);
                 slots->invoke([&](Slot& slot) {
                     runSlot(*slots, slot, guarded, [&](std::function<Ret(Args...)>& function) { function(args...); });
                     return true;
@@ -358,6 +359,7 @@ namespace jasperengine {
             if (!enabled || !state || ownerKey == 0) return;
             List* slots = state.get();
             const bool guarded = CrashHook::active();
+            CrashHook::GuardBatch batch(guarded);
             slots->invoke([&](Slot& slot) {
                 if (slot.ownerKey == ownerKey) {
                     runSlot(*slots, slot, guarded, [&](std::function<Ret(Args...)>& function) { function(args...); });
@@ -375,6 +377,7 @@ namespace jasperengine {
             }
             List* slots = state.get();
             const bool guarded = CrashHook::active();
+            CrashHook::GuardBatch batch(guarded);
             Ret result = def;
             slots->invoke([&](Slot& slot) {
                 Ret value{};

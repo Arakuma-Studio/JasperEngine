@@ -56,6 +56,19 @@ namespace jasperengine {
         // handled (call it in a catch) in the log, at most once a second per tag; a callback
         // throwing every frame is not described (rethrown, demangled) each time. Any thread.
         static void logFailure(const std::string& tag);
+
+        // The guarded calls of one dispatch (FunctionSubscribe's subscribers) while it lives:
+        // the crash guard's signal handlers are installed once for all of them, not per call
+        // (CrashGuardBatch). Inactive (false, or inside another batch): nothing. Calling thread.
+        class JASPERENGINE_API GuardBatch {
+        public:
+            explicit GuardBatch(bool active);
+            ~GuardBatch();
+            GuardBatch(const GuardBatch&) = delete;
+            GuardBatch& operator=(const GuardBatch&) = delete;
+        private:
+            bool begun = false;
+        };
     };
 
 }
