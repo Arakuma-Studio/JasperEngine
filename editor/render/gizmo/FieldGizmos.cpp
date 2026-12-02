@@ -376,12 +376,30 @@ void FieldGizmos::gather(Scene* scene, const std::vector<Entity>& selected, bool
 
 void FieldGizmos::project(const FieldGizmoSet& set, const FieldGizmoProjector& toScreen, FieldGizmoScreen& out) {
     out.clear();
+    // the unit circle once: a sine and a cosine per segment of every circle were most of a frame of
+    // 500 objects (R92's 0.5 ms)
+    struct UnitRing {
+        float c[CIRCLE_SEGMENTS];
+        float s[CIRCLE_SEGMENTS];
+        UnitRing() {
+            for (int i = 0; i < CIRCLE_SEGMENTS; i++) {
+                const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(CIRCLE_SEGMENTS);
+                c[i] = std::cos(angle);
+                s[i] = std::sin(angle);
+            }
+        }
+    };
+    static const UnitRing unit;
+    out.points.reserve(set.circles.size() * CIRCLE_SEGMENTS + set.rects.size() * 4 + set.points.size());
+    out.strokes.reserve(set.circles.size() + set.rects.size() + set.polylines.size());
+    out.dots.reserve(set.points.size());
+    out.arrows.reserve(set.arrows.size());
+    out.texts.reserve(set.labels.size());
     Vector3 ring[CIRCLE_SEGMENTS];
     for (const FieldGizmoCircle& circle : set.circles) {
-        for (int i = 0; i < CIRCLE_SEGMENTS; i++) {
-            const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(CIRCLE_SEGMENTS);
-            ring[i] = circle.center + circle.plane.u * (std::cos(angle) * circle.radius) + circle.plane.v * (std::sin(angle) * circle.radius);
-        }
+        const Vector3 u = circle.plane.u * circle.radius;
+        const Vector3 v = circle.plane.v * circle.radius;
+        for (int i = 0; i < CIRCLE_SEGMENTS; i++) ring[i] = circle.center + u * unit.c[i] + v * unit.s[i];
         fieldGizmoStroke(ring, CIRCLE_SEGMENTS, true, circle.color, toScreen, out);
     }
     for (const FieldGizmoRect& rect : set.rects) {
