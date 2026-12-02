@@ -673,6 +673,8 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
         waitingFor = "textures still loading";
         return Status::Wait;
     }
+    if (instance && instance->lastDrawLoading(waitingFor))
+        return Status::Wait;
     if (!screenDrawn)
         return Status::Wait;
     targetWidth = width;

@@ -7,6 +7,8 @@
 #include "component/Transform.h"
 #include "device/Device.h"
 #include "math/Quaternion.h"
+#include "particles/EmitterRuntime.h"
+#include "render/ShaderRender.h"
 #include "particles/ParticlePath.h"
 #include "shader/ShaderManifest.h"
 #include "spline/SplineData.h"
@@ -170,10 +172,22 @@ namespace {
         }
     };
 
+    // live particles an emitter's draw left out because its render is still being made (a shader
+    // variant compiling); one whose shader failed is not made later
+    bool vfxiEmitterLoading(const VfxiEmitter& emitter){
+        const auto& render = emitter.state.render;
+        if (render.loaded || (render.shader && render.shader->isFailed()))
+            return false;
+        const particles::EmitterRuntime& runtime = emitter.state.runtime;
+        return (runtime.isAnalytic() ? runtime.analyticAlive() : runtime.totalCount()) > 0;
+    }
+
     struct VfxiLayer {
         bool hidden = false;
         // something to draw this frame (set by update)
         bool prepared = false;
+        // the last draw left its live particles out: their render was still being made
+        bool emitterLoading = false;
         bool shakeLive = false;
         std::unique_ptr<vfx::SurfaceLayerGpu> surface;     // Mesh, Occluder, Media, Lettering
         std::unique_ptr<vfx::RibbonLayerGpu> ribbon;
@@ -604,6 +618,8 @@ namespace {
         }
 
         void drawVfx(vfx::VfxDrawContext& context) override{
+            for (VfxiLayer& layer : layerStates)
+                layer.emitterLoading = false;
             // a document replaced since update() (an editor commit, a hot reload) has other
             // layers than the prepared ones: nothing draws until the next update rebinds
             if (!data || !anyPrepared || data->revision() != boundRevision)
@@ -646,7 +662,8 @@ namespace {
                         break;
                     case vfx::LayerType::Particles:
                         if (layer.emitter)
-                            context.drawEmitter(layer.emitter->state, layer.emitter->place);
+                            layer.emitterLoading = context.drawEmitter(layer.emitter->state, layer.emitter->place) == 0 &&
+                                                   vfxiEmitterLoading(*layer.emitter);
                         break;
                     default:
                         break;
@@ -1240,6 +1257,19 @@ namespace {
                     continue;
                 if (layer.title->pending(compiled.layers[i].lettering.animation, layer.letteringTime)){
                     what = "the title of the Lettering layer '" + compiled.layers[i].name + "'";
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool lastDrawLoading(std::string& what) const override{
+            if (!data)
+                return false;
+            const vfx::CompiledEffect& compiled = data->compiled();
+            for (size_t i = 0; i < layerStates.size() && i < compiled.layers.size(); i++){
+                if (layerStates[i].emitterLoading){
+                    what = "the particles of the layer '" + compiled.layers[i].name + "'";
                     return true;
                 }
             }

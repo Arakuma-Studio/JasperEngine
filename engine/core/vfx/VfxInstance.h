@@ -179,6 +179,12 @@ namespace jasperengine { namespace vfx {
             (void)what;
             return false;
         }
+        // whether the last drawVfx left something out that is still being made (live particles
+        // whose shader variant compiles), with what in `what`: a preview does not read that frame
+        virtual bool lastDrawLoading(std::string& what) const{
+            (void)what;
+            return false;
+        }
         // fills the queue item for this instance (drawable, bounds, sort point, scene inputs)
         virtual void fillQueueItem(VfxQueueItem& item) const = 0;
         // live particles over all Particles layers (statistics, reports), and a hash of the
