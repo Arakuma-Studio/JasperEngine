@@ -56,6 +56,7 @@ import importlib.util
 import inspect
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -294,13 +295,29 @@ def prebuilt_players(files: list[Path]) -> list[str]:
     return wanted
 
 
+# a runtime a test names (build_cache.player_runtime(ed, "glcore", "development"), player_env(...))
+RUNTIME_USE = re.compile(r'build_cache\.(?:player_runtime|ensure_player|player_env|players_dir)\((?:ed,\s*)?'
+                         r'"(glcore|gles3|vulkan)",\s*"(release|development)"\)')
+
+
+def undeclared_players(f: Path) -> list[str]:
+    """The runtimes the file's tests name that its PREBUILT_PLAYERS leaves out: the run would not build
+    them as it starts, nor hold the file until they are there, so the tests would wait for the build."""
+    named = {f"{backend}-{flavour}" for backend, flavour in RUNTIME_USE.findall(f.read_text(encoding="utf-8", errors="replace"))}
+    return sorted(named - set(prebuilt_players([f])))
+
+
 def ci_files(tests: Path = TESTS) -> tuple[list[Path], list[str], list[tuple[str, str]]]:
     """The CI = True files, the problems that stop a CI run, and the files the CI suite leaves out
     with the reason of each. No file is left out silently: one that is not CI = True either needs
     the default fixture (CI has no copy of it) or says why in CI_EXCLUDED = "..."; any other is a
-    problem (mark it CI = True, or give the reason)."""
+    problem (mark it CI = True, or give the reason). A file whose tests name a runtime its
+    PREBUILT_PLAYERS leaves out is a problem too."""
     files, problems, excluded = [], [], []
     for f in sorted(tests.glob("test_*.py")):
+        if missing := undeclared_players(f):
+            problems.append(f"{f.name}: its tests build games with {', '.join(missing)}, which PREBUILT_PLAYERS does not "
+                            "declare (add it: the run builds it as it starts, and starts the file once it is there)")
         fixture = default_fixture_reason(f)
         declared = ci_excluded(f)
         if is_ci_file(f):

@@ -21,6 +21,7 @@ import audio_refs as ar  # noqa: E402
 
 CI = True
 TIMEOUT = 1800
+PREBUILT_PLAYERS = ["glcore-development"]
 RATE = 48000
 REPO = Path(__file__).resolve().parents[3]
 # a new project's assets folder is the project's
