@@ -9,9 +9,10 @@ description: >
   A Namespace runner with a cache volume (NSC_CACHE_PATH, the lane's: tools/ci/plan_lanes.py
   NAMESPACE_CACHE) keeps the cache there instead, under volume-max-size: Linux binds build/.cache/ccache
   onto it (nscloud-cache-action), macOS and Windows point CCACHE_DIR into it, and every OS seeds it from
-  the lane's entry while it holds none. ccache-save writes the entry back, or trims the volume's (and
-  refreshes its seed), on push to main only (docs/superpowers/specs/2026-11-12-ci-design.md §10.2):
-  Namespace commits a volume from a push's jobs only. Prints which run saved the cache it restored.
+  the lane's entry while it holds none. ccache-save writes the entry back on push to main only
+  (docs/superpowers/specs/2026-11-12-ci-design.md §10.2), and trims the volume's, which Namespace commits
+  from the jobs of a push and of the merge queue (a push also refreshes its seed). Prints which run saved
+  the cache it restored.
   read-only: the cache is another workflow's (the nightly reading a CI lane's): ccache-save prints the
   statistics and changes and saves nothing.
 inputs:
@@ -105,7 +106,7 @@ runs:
             maxsize=3G
             echo "JASPER_CCACHE_LOCAL=1" >> "$GITHUB_ENV"
         elif [[ -n "${NSC_CACHE_PATH:-}" ]]; then
-            # a Namespace runner's cache volume, a fork of what main's jobs last committed: no download;
+            # a Namespace runner's cache volume, a fork of what a push or the merge queue committed: no download;
             # the trim stays ccache-save's, to the volume's cap (docs/testing.md "Namespace runners")
             # (Windows: K:\cache, as K:/cache like the workspace's path above)
             [[ "$RUNNER_OS" == Linux ]] || dir="$(cygpath -m "$NSC_CACHE_PATH" 2> /dev/null || echo "$NSC_CACHE_PATH")/ccache/$LANE"
@@ -179,7 +180,7 @@ runs:
             echo "JASPER_CCACHE_START=$(date +%s)"
             echo "JASPER_CCACHE_RESTORED_SIZE=$size"
         } >> "$GITHUB_ENV"
-        # (ccache-save writes it on main)
+        # (ccache-save writes it in what a push, the queue or a schedule keeps)
         if [[ -f "$CCACHE_DIR/saved-by.txt" ]]; then
             echo "ccache-restore: restored $size, saved by $(cat "$CCACHE_DIR/saved-by.txt")"
         else

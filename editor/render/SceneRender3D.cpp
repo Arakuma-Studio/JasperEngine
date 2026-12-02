@@ -1205,6 +1205,11 @@ void editor::SceneRender3D::createSpotLightCones(const Transform& transform, con
     // Colors for inner and outer cones
     Vector4 innerConeColor = Vector4(1.0, 1.0, 0.0, 0.8); // Yellow for inner cone
     Vector4 outerConeColor = Vector4(1.0, 0.5, 0.0, 0.6); // Orange for outer cone
+    // S105 R70: an inner cone wider than the outer one is a mistake the shader hides: both draw red
+    if (light.innerConeCos < light.outerConeCos){
+        innerConeColor = Vector4(1.0, 0.15, 0.15, 0.9);
+        outerConeColor = Vector4(1.0, 0.15, 0.15, 0.9);
+    }
 
     if (light.spotMaskReady){
         float outerHalfWidth = outerRadius * light.spotMaskAspect;

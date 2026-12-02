@@ -374,6 +374,7 @@ jobs:
         with:
           lane: linux
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -555,6 +556,7 @@ jobs:
         with:
           lane: unit-${{ matrix.suite }}
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -633,6 +635,7 @@ jobs:
         with:
           lane: asan-${{ matrix.suite }}
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -706,6 +709,7 @@ jobs:
         with:
           lane: htmlui
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -873,6 +877,7 @@ jobs:
         with:
           lane: smoke
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -960,6 +965,7 @@ jobs:
         with:
           lane: web
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -1032,6 +1038,7 @@ jobs:
         with:
           lane: android
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -1174,6 +1181,7 @@ jobs:
         with:
           lane: windows-${{ matrix.part }}
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -1224,6 +1232,7 @@ jobs:
         with:
           lane: windows-compile
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -1291,6 +1300,7 @@ jobs:
         with:
           lane: macos
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -1377,6 +1387,7 @@ jobs:
         with:
           lane: linux-clang
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -1452,6 +1463,7 @@ jobs:
         with:
           lane: prebuilt-enginelib-linux
           prune: 'true'
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:

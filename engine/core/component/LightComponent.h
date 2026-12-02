@@ -15,6 +15,7 @@
 #include "math/Plane.h"
 #include "render/CameraRender.h"
 #include "asset/AssetRef.h"
+#include "lighting/LightingTypes.h"
 
 namespace jasperengine{
 
@@ -165,6 +166,41 @@ namespace jasperengine{
         // how much a point or spot light lights the volumetric fog (High atmosphere quality;
         // 0: none). The sun's share of the fog is the Fog's directional inscattering.
         float volumetricIntensity = 1.0f;
+
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md). Every field below is
+        // optional in a scene file and omitted at its default.
+
+        // Mode (R10): Mixed on a point or spot light takes its shadows from static geometry out
+        // of the scene's bake. Its bake inputs (R11) are the world position, range, softShadows
+        // with shadowSourceRadius and bakeBounce; everything else stays free at run time
+        LightBakeMode bakeMode = LightBakeMode::REALTIME;
+
+        // Effect (R1-R5): an animated multiplier on the intensity, a pure function of the game
+        // time (lighting/LightEffects.h); it is never written back to intensity
+        LightEffect effect = LightEffect::NONE;
+        float effectSpeed = 1.0f;       // a multiplier on the effect's own rate (>= 0)
+        float effectMinimum = 0.25f;    // 0..1: the lowest multiplier the effect reaches
+        float effectPhase = 0.0f;       // 0..1: an offset into the effect's cycle or noise
+        float effectRate = 30.0f;       // 1..120 Hz: the steps a second of Flicker, Random and Strobe
+        uint32_t effectSeed = 0;        // 0: derived from the light's entity number
+        // Runtime: the effect's multiplier this frame (1 without an effect); Light.effectValue
+        float effectValue = 1.0f;
+
+        // Pattern (R41-R44): a per-pixel animated shape on a point or spot light's radiance
+        LightPattern pattern = LightPattern::NONE;
+        float patternSpeed = 1.0f;          // negative reverses
+        float patternFrequency = 1.0f;      // >= 0
+        float patternPhase = 0.0f;          // 0..1
+        float rotorCenter = 0.1f;           // -1..1 (Rotor)
+        float discoVerticalSpeed = 1.0f;    // (Disco)
+        float shimmerScale = 12.25f;        // > 0 (Water Shimmer, Fire Shimmer)
+        float shimmerMinimum = 0.8f;        // 0..1 (Water Shimmer, Fire Shimmer)
+
+        // Bounce light (R45-R49): one baked diffuse bounce of a Mixed light. bakeBounce is a bake
+        // input; the other two are free at run time
+        bool bakeBounce = false;
+        float indirectMultiplier = 1.0f;                    // >= 0
+        Vector3 bounceTint = Vector3(1.0f, 1.0f, 1.0f);     // linear
 
         // Shadows (docs/rendering/shadows.md). Unity's Shadow Type is shadows + softShadows:
         // No Shadows, Hard Shadows (one bilinear comparison) or Soft Shadows (the tier's filter)

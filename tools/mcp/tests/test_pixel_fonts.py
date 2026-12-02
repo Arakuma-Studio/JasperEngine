@@ -293,7 +293,10 @@ async def test_text_effect(ed: Editor):
                                        "fx:setLayer(1, {type = TextEffectType.Wave, amplitude = 0.3, duration = 1}) fx:play()")
         await ed.call("wait", frames=10)
         _, _, a = await shot(ed)
-        await ed.call("wait", frames=20)
+        # half the wave's one-second cycle of game time, not a count of frames: the headless editor's
+        # Play frames came about 0.1 s apart, so 20 of them were two whole cycles (measured 1.97 s:
+        # the glyphs back where they were, 15 to 19 runs in 25 on a 6-core host, before this effort too)
+        await ed.call("wait", game_seconds=0.5)
         _, _, b = await shot(ed)
         ed.check(a != b, "the effect moves the glyphs")
         for rows in (a, b):
