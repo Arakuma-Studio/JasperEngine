@@ -67,9 +67,9 @@ namespace light_bake_export_test {
     // the provider is process-wide: a test that sets one clears it
     struct UnbakedLights {
         explicit UnbakedLights(std::set<Entity> lights) {
-            cook::setUnbakedLightsProvider([lights](const Scene&) { return lights; });
+            editor::cook::setUnbakedLightsProvider([lights](const Scene&) { return lights; });
         }
-        ~UnbakedLights() { cook::setUnbakedLightsProvider(nullptr); }
+        ~UnbakedLights() { editor::cook::setUnbakedLightsProvider(nullptr); }
     };
 
 }
@@ -81,7 +81,7 @@ TEST(ExportTest, UnreferencedLightBakeNotShipped) {
     Scene lit;
     addLight(lit, "Lamp", LightType::POINT, LightBakeMode::MIXED);
     Scene plain;
-    const std::map<std::string, cook::LightBakeShipment> plan = cook::planLightBakes({
+    const std::map<std::string, editor::cook::LightBakeShipment> plan = editor::cook::planLightBakes({
         {"Lit", &lit, "Lit/LightBake-Lit.lightbake"},
         {"Plain", &plain, ""},
     });
@@ -90,11 +90,11 @@ TEST(ExportTest, UnreferencedLightBakeNotShipped) {
     EXPECT_EQ(plan.begin()->second.scenes, (std::vector<std::string>{"Lit"}));
     EXPECT_EQ(plan.count("Old/LightBake-Old.lightbake"), 0u) << "a bake no shipped scene references is left out";
 
-    EXPECT_TRUE(cook::planLightBakes({{"Plain", &plain, ""}}).empty()) << "no bake: nothing to ship";
-    EXPECT_TRUE(cook::planLightBakes({}).empty());
+    EXPECT_TRUE(editor::cook::planLightBakes({{"Plain", &plain, ""}}).empty()) << "no bake: nothing to ship";
+    EXPECT_TRUE(editor::cook::planLightBakes({}).empty());
 
-    EXPECT_TRUE(cook::isLightBakeFile("Lit/LightBake-Lit.LightBake"));
-    EXPECT_FALSE(cook::isLightBakeFile("Lit/NavMesh-1.navmesh"));
+    EXPECT_TRUE(editor::cook::isLightBakeFile("Lit/LightBake-Lit.LightBake"));
+    EXPECT_FALSE(editor::cook::isLightBakeFile("Lit/NavMesh-1.navmesh"));
     EXPECT_EQ(BuildReport::leftOutReasonText("light_bake_unreferenced"), "no shipped scene's Baked Lighting references it");
 }
 
@@ -108,13 +108,13 @@ TEST(ExportTest, StaleLightShipsWithoutBakedData) {
     const Entity realtime = addLight(scene, "Now Realtime", LightType::POINT, LightBakeMode::REALTIME);
     const Entity sun = addLight(scene, "Sun", LightType::DIRECTIONAL, LightBakeMode::MIXED);
 
-    std::map<std::string, cook::LightBakeShipment> plan;
+    std::map<std::string, editor::cook::LightBakeShipment> plan;
     {
         UnbakedLights unbaked({stale});
-        plan = cook::planLightBakes({{"Main", &scene, "Main/LightBake-Main.lightbake"}});
+        plan = editor::cook::planLightBakes({{"Main", &scene, "Main/LightBake-Main.lightbake"}});
     }
     ASSERT_EQ(plan.size(), 1u);
-    const cook::LightBakeShipment& shipment = plan.begin()->second;
+    const editor::cook::LightBakeShipment& shipment = plan.begin()->second;
     EXPECT_EQ(shipment.baked, (std::set<Entity>{baked}));
     EXPECT_EQ(shipment.names.at(stale), "Moved Lamp");
 
@@ -122,9 +122,9 @@ TEST(ExportTest, StaleLightShipsWithoutBakedData) {
     const fs::path source = dir.path() / "Main" / "LightBake-Main.lightbake";
     const fs::path shipped = dir.path() / "export" / "Main" / "LightBake-Main.lightbake";
     std::string error;
-    ASSERT_TRUE(cook::writeLightBake(source, bakeOf({realtime, stale, baked, sun}), error)) << error;
+    ASSERT_TRUE(editor::cook::writeLightBake(source, bakeOf({realtime, stale, baked, sun}), error)) << error;
     std::vector<Entity> withoutData;
-    ASSERT_TRUE(cook::cookLightBakeFile(source, shipped, shipment, withoutData, error)) << error;
+    ASSERT_TRUE(editor::cook::cookLightBakeFile(source, shipped, shipment, withoutData, error)) << error;
     EXPECT_EQ(withoutData, (std::vector<Entity>{realtime, stale, sun})) << "in the file's order";
 
     std::ifstream in(shipped, std::ios::binary);

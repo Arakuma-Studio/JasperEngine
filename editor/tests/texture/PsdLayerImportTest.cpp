@@ -151,6 +151,15 @@ TEST(PsdLayerImportTest, LayersBecomeSprites) {
     const YAML::Node hatPosition = objects["Hat"].components[transformKey]["position"];
     EXPECT_NEAR(hatPosition[0].as<float>(), hat->x, 0.5f);
     EXPECT_NEAR(hatPosition[1].as<float>(), hat->y, 0.5f);
+    // new Sprites, unlit (#364); a prefab an older editor wrote, without the key, keeps its lit ones
+    ASSERT_TRUE(objects["Hat"].components[meshKey]["receiveLights"]) << YAML::Dump(objects["Hat"].components[meshKey]);
+    EXPECT_FALSE(objects["Hat"].components[meshKey]["receiveLights"].as<bool>());
+    EXPECT_FALSE(psdLayerPrefabSpritesLit(prefab));
+    const YAML::Node litPrefab = psdLayerPrefab(result, "art/hero.psd", Guid(), Guid::derive(Guid(), "hero"), false, true);
+    EXPECT_EQ(YAML::Dump(litPrefab).find("receiveLights"), std::string::npos) << "the lit one writes what older editors wrote";
+    EXPECT_TRUE(psdLayerPrefabSpritesLit(litPrefab));
+    EXPECT_TRUE(psdLayerPrefabSpritesLit(YAML::Load(YAML::Dump(litPrefab)))) << "read back from its file";
+    EXPECT_FALSE(psdLayerPrefabSpritesLit(YAML::Load(YAML::Dump(prefab))));
     const int bodyOrder = objects["Body"].components[meshKey]["sortingOrder"] ? objects["Body"].components[meshKey]["sortingOrder"].as<int>() : 0;
     ASSERT_TRUE(objects["Hat"].components[meshKey]["sortingOrder"]) << YAML::Dump(objects["Hat"].components[meshKey]);
     EXPECT_GT(objects["Hat"].components[meshKey]["sortingOrder"].as<int>(), bodyOrder);

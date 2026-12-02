@@ -218,6 +218,8 @@ namespace jasperengine::editor::spritenormals {
                                                        static_cast<float>(f0.width) / atlasW, static_cast<float>(f0.height) / atlasH));
                 result.undoName = "Assign Animated Sprite";
             }
+            // a normal map shows only under lights: an unlit Sprite (a new one is, #364) takes them
+            if (!mesh->receiveLights) multi->addPropertyCmd<bool>(project, sceneProject->id, entity, meshType, "receiveLights", true);
             for (int i : given) {
                 const std::string linked = project->getMaterialFilePath(sceneProject->id, entity, static_cast<unsigned int>(i));
                 if (linked.empty()) continue;

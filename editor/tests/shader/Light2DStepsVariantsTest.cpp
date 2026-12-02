@@ -123,6 +123,7 @@ TEST_F(Light2DStepsVariantKeys, StepsOffShipNoLst){
     Scene scene;
     Sprite sprite(&scene);
     sprite.setSize(16, 16);
+    sprite.setReceiveLights(true);   // a 2D-lit sprite (new ones are unlit, #364)
     Light2D light(&scene);
     const Light2DStepsKeyCounts keys = light2DStepsVariantsCollect(scene);
     EXPECT_GT(keys.light2D, 0u) << keys.names;
@@ -134,6 +135,7 @@ TEST_F(Light2DStepsVariantKeys, StepsOnShipLstWithL2dOnly){
     scene.setLight2DSteps(6);
     Sprite sprite(&scene);
     sprite.setSize(16, 16);
+    sprite.setReceiveLights(true);   // a 2D-lit sprite (new ones are unlit, #364)
     Light2D light(&scene);
     const Light2DStepsKeyCounts keys = light2DStepsVariantsCollect(scene);
     EXPECT_GT(keys.light2D, 0u) << keys.names;
@@ -151,6 +153,7 @@ TEST_F(Light2DStepsVariantKeys, AmbientWithoutLightsShipsL2dOnlyWhileItTints){
         Scene neutral;
         Sprite sprite(&neutral);
         sprite.setSize(16, 16);
+        sprite.setReceiveLights(true);
         const Light2DStepsKeyCounts keys = light2DStepsVariantsCollect(neutral);
         EXPECT_EQ(keys.light2D, 0u) << "a neutral ambient and no Light 2D:" << keys.names;
         const Light2DStepsKeyCounts scripted = light2DStepsVariantsCollect(neutral, true);
@@ -161,6 +164,7 @@ TEST_F(Light2DStepsVariantKeys, AmbientWithoutLightsShipsL2dOnlyWhileItTints){
         dark.setAmbientLight2D(1.0f, Vector3(0.3f, 0.3f, 0.4f));
         Sprite sprite(&dark);
         sprite.setSize(16, 16);
+        sprite.setReceiveLights(true);
         const Light2DStepsKeyCounts keys = light2DStepsVariantsCollect(dark);
         EXPECT_GT(keys.light2D, 0u) << "the dark ambient tints the sprite:" << keys.names;
         // a scene saved before S78 (Ambient Without Lights off) ships what it drew
