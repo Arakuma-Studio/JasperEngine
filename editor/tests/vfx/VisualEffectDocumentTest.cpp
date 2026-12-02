@@ -363,6 +363,12 @@ TEST_F(VisualEffectDocumentTest, ProjectLibrarySaveIsOneUndoStep) {
     EXPECT_FALSE(fs::exists(file)) << "the undo removes the saved item";
     ASSERT_TRUE(vfxHistory()->redo());
     EXPECT_EQ(vfxReadAll(file), saved.writes[0].content);
+    // a library item is not an asset: no GUID stamped, nothing indexed, even after a full scan
+    vfxProject()->refreshAssetDatabase(true);
+    EXPECT_EQ(vfxReadAll(file), saved.writes[0].content);
+    EXPECT_TRUE(vfxProject()->getAssetDatabase().getAssetGuid(file).isNull());
+    EXPECT_FALSE(AssetTypes::find("EditorSettings/VfxLibrary/starters/a.vfx", "assets"));
+    EXPECT_TRUE(AssetTypes::find("assets/EditorSettings/a.vfx", "assets")) << "only the project's top folder";
 }
 
 TEST_F(VisualEffectDocumentTest, IndexFindsEveryAssetFieldKind) {

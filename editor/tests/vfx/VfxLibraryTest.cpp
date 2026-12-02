@@ -24,6 +24,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -601,34 +603,59 @@ TEST(VfxLibrary, ThumbnailsCarryTheirRecipe){
     changed.setBuiltinFiles(files);
     EXPECT_NE(ev::vfxThumbnailRecipe(*changed.find(ev::VfxLibraryKind::LayerPreset, "shockwave"), changed), recipe);
 
-    // frames: a square that grows to frame 10 of 16 and shrinks; the still is the busiest one
+    // opaque preview frames on a grey background: a small square that grows to frame 10 of 16 and
+    // shrinks, off centre; the still is the busiest frame, framed on what the frames show
+    const PoseColor grey(40, 40, 44, 255);
     std::vector<PoseImage> frames;
     for (int f = 0; f < 16; f++){
-        PoseImage frame(64, 48);
-        const int half = 2 + (f <= 10 ? f : 20 - f);
-        frame.fillRect(32 - half, 24 - half / 2, half * 2, half, PoseColor(255, 200, 80, 255));
+        PoseImage frame(192, 192, grey);
+        const int half = 2 + (f <= 10 ? f : 20 - f) / 2;
+        frame.fillRect(140 - half, 50 - half, half * 2, half * 2, PoseColor(255, 200, 80, 255));
         frames.push_back(frame);
     }
+    std::vector<PoseImage> hover;
+    for (int f = 1; f < 16; f += 2) hover.push_back(frames[(size_t)f]);
     PoseImage still, strip;
     std::string error;
-    ASSERT_TRUE(ev::vfxThumbnailImages(frames, still, strip, error)) << error;
+    ASSERT_TRUE(ev::vfxThumbnailImages(frames[10], hover, false, still, strip, error)) << error;
     EXPECT_EQ(still.getWidth(), ev::VFX_THUMBNAIL_WIDTH);
     EXPECT_EQ(still.getHeight(), ev::VFX_THUMBNAIL_HEIGHT);
     EXPECT_EQ(strip.getWidth(), ev::VFX_THUMBNAIL_WIDTH * ev::VFX_THUMBNAIL_HOVER_FRAMES);
     EXPECT_EQ(strip.getHeight(), ev::VFX_THUMBNAIL_HEIGHT);
-    const auto covered = [](const PoseImage& image, int x0, int x1){
+    // what is not background, and its box
+    const auto shown = [&grey](const PoseImage& image, int x0, int x1, int& minX, int& maxX){
         int n = 0;
+        minX = x1;
+        maxX = x0 - 1;
         for (int y = 0; y < image.getHeight(); y++){
-            for (int x = x0; x < x1; x++) n += image.getPixel(x, y).a > 0 ? 1 : 0;
+            for (int x = x0; x < x1; x++){
+                const PoseColor c = image.getPixel(x, y);
+                EXPECT_EQ(c.a, 255) << "a thumbnail is opaque";
+                if (std::abs((int)c.r - (int)grey.r) <= 8 && std::abs((int)c.b - (int)grey.b) <= 8) continue;
+                n++;
+                minX = std::min(minX, x);
+                maxX = std::max(maxX, x);
+            }
         }
         return n;
     };
-    const int stillCover = covered(still, 0, ev::VFX_THUMBNAIL_WIDTH);
-    EXPECT_GT(stillCover, 0);
-    for (int cell = 0; cell < ev::VFX_THUMBNAIL_HOVER_FRAMES; cell++)
-        EXPECT_LE(covered(strip, cell * ev::VFX_THUMBNAIL_WIDTH, (cell + 1) * ev::VFX_THUMBNAIL_WIDTH), stillCover) << cell;
-    std::vector<PoseImage> empty(2, PoseImage(8, 8));
-    EXPECT_FALSE(ev::vfxThumbnailImages(empty, still, strip, error));
+    int minX = 0, maxX = 0;
+    const int stillShown = shown(still, 0, ev::VFX_THUMBNAIL_WIDTH, minX, maxX);
+    EXPECT_GT(stillShown, 0);
+    // centred, and enlarged: the 14 px square of the busiest frame is wider here
+    EXPECT_GT(maxX - minX + 1, 14);
+    EXPECT_NEAR((minX + maxX) * 0.5, ev::VFX_THUMBNAIL_WIDTH * 0.5, 12.0);
+    for (int cell = 0; cell < ev::VFX_THUMBNAIL_HOVER_FRAMES; cell++){
+        int a = 0, b = 0;
+        EXPECT_LE(shown(strip, cell * ev::VFX_THUMBNAIL_WIDTH, (cell + 1) * ev::VFX_THUMBNAIL_WIDTH, a, b), stillShown) << cell;
+    }
+    // a whole view (screen layers): the square stays where the frame has it, right of centre
+    ASSERT_TRUE(ev::vfxThumbnailImages(frames[10], hover, true, still, strip, error)) << error;
+    EXPECT_GT(shown(still, 0, ev::VFX_THUMBNAIL_WIDTH, minX, maxX), 0);
+    EXPECT_GT(minX, ev::VFX_THUMBNAIL_WIDTH / 2);
+    // nothing but the background: no thumbnail
+    std::vector<PoseImage> bare(8, PoseImage(32, 32, grey));
+    EXPECT_FALSE(ev::vfxThumbnailImages(bare.front(), bare, false, still, strip, error));
 
     // the PNG keeps its pixels and carries the recipe; verify reads it back
     std::string png;

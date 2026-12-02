@@ -18,6 +18,7 @@
 #include "render/ObjectRender.h"
 #include "render/PipelineState.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Texture.h"
 #include "util/Angle.h"
 #include "vfx/VfxEffectAsset.h"
 
@@ -642,6 +643,9 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
         return Status::Wait;
     }
     const uint32_t waitingBefore = ObjectRender::getWaitingDrawCount();
+    // a texture still loading (a particle sprite the effect draws for the first time) draws
+    // nothing of itself: that frame is not the effect's, and a second run would differ (AC29)
+    const uint32_t loadingBefore = Texture::getLoadingAnswerCount();
     if (screen.impactLive()){
         // an Impact Frame reads the frame: a second draw of it, only while one is live (R53)
         if (!frameCopy.isCreated() || (int)frameCopy.getWidth() != width || (int)frameCopy.getHeight() != height){
@@ -659,6 +663,10 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
     Engine::setPinnedShaderTime(previousPin);
     if (!settled){
         waitingFor = "pipelines being compiled";
+        return Status::Wait;
+    }
+    if (Texture::getLoadingAnswerCount() != loadingBefore){
+        waitingFor = "textures still loading";
         return Status::Wait;
     }
     if (!screenDrawn)

@@ -19,6 +19,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -88,18 +89,42 @@ namespace {
         return true;
     }
 
-    // the frames' union of covered pixels, with a margin; false when nothing is covered
-    bool vfxVerifyBounds(const std::vector<PoseImage>& frames, int& x0, int& y0, int& x1, int& y1) {
-        const int w = frames.front().getWidth(), h = frames.front().getHeight();
+    // the background the preview drew the frames on: the most common of their corner colours (a
+    // flash may fill a frame's corners, never every frame's)
+    PoseColor vfxVerifyBackground(const std::vector<const PoseImage*>& frames) {
+        std::vector<std::pair<uint32_t, int>> counts;
+        for (const PoseImage* frame : frames) {
+            const int w = frame->getWidth(), h = frame->getHeight();
+            const std::pair<int, int> corners[] = {{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}};
+            for (const auto& [x, y] : corners) {
+                const PoseColor c = frame->getPixel(x, y);
+                const uint32_t key = ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | (uint32_t)c.b;
+                auto it = std::find_if(counts.begin(), counts.end(), [key](const auto& e) { return e.first == key; });
+                if (it == counts.end()) counts.push_back({key, 1});
+                else it->second++;
+            }
+        }
+        const auto best = std::max_element(counts.begin(), counts.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+        return best == counts.end() ? PoseColor(0, 0, 0, 255) : PoseColor::hex(best->first);
+    }
+
+    bool vfxVerifyDiffers(const uint8_t* p, PoseColor bg) {
+        constexpr int kTolerance = 8;
+        return std::abs((int)p[0] - (int)bg.r) > kTolerance || std::abs((int)p[1] - (int)bg.g) > kTolerance || std::abs((int)p[2] - (int)bg.b) > kTolerance;
+    }
+
+    // the frames' union of what differs from the background, with a margin; false when nothing does
+    bool vfxVerifyBounds(const std::vector<const PoseImage*>& frames, PoseColor bg, int& x0, int& y0, int& x1, int& y1) {
+        const int w = frames.front()->getWidth(), h = frames.front()->getHeight();
         x0 = w;
         y0 = h;
         x1 = -1;
         y1 = -1;
-        for (const PoseImage& frame : frames) {
-            const uint8_t* p = frame.data();
+        for (const PoseImage* frame : frames) {
+            const uint8_t* p = frame->data();
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
-                    if (p[((size_t)y * (size_t)w + (size_t)x) * 4u + 3u] == 0) continue;
+                    if (!vfxVerifyDiffers(&p[((size_t)y * (size_t)w + (size_t)x) * 4u], bg)) continue;
                     x0 = std::min(x0, x);
                     y0 = std::min(y0, y);
                     x1 = std::max(x1, x);
@@ -108,49 +133,63 @@ namespace {
             }
         }
         if (x1 < 0) return false;
-        const int pad = std::max(2, (x1 - x0 + y1 - y0) / 40);
-        x0 = std::max(0, x0 - pad);
-        y0 = std::max(0, y0 - pad);
-        x1 = std::min(w - 1, x1 + pad);
-        y1 = std::min(h - 1, y1 + pad);
+        const int pad = std::max(2, (x1 - x0 + y1 - y0) / 20);
+        x0 -= pad;
+        y0 -= pad;
+        x1 += pad;
+        y1 += pad;
         return true;
     }
 
-    // the rectangle of `frame` fitted (never enlarged) and centred in a thumbnail cell at (ox, oy)
-    // of `out`, box-filtered over premultiplied colour, straight alpha out
-    void vfxVerifyFit(const PoseImage& frame, int x0, int y0, int x1, int y1, PoseImage& out, int ox) {
-        const int w = frame.getWidth();
-        const int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
-        const double s = std::min({(double)VFX_THUMBNAIL_WIDTH / cw, (double)VFX_THUMBNAIL_HEIGHT / ch, 1.0});
-        const int dw = std::max(1, (int)std::lround(cw * s)), dh = std::max(1, (int)std::lround(ch * s));
-        const int dx = ox + (VFX_THUMBNAIL_WIDTH - dw) / 2, dy = (VFX_THUMBNAIL_HEIGHT - dh) / 2;
+    // the source rectangle (rx, ry, rw wide) of the thumbnail's aspect around the box, at most
+    // kVfxThumbMaxZoom enlarged
+    struct VfxVerifyFrameRect {
+        double x = 0.0, y = 0.0, w = 1.0;
+    };
+    constexpr double kVfxThumbMaxZoom = 2.0;
+
+    VfxVerifyFrameRect vfxVerifyRect(int x0, int y0, int x1, int y1) {
+        const double aspect = (double)VFX_THUMBNAIL_WIDTH / (double)VFX_THUMBNAIL_HEIGHT;
+        const double cw = (double)(x1 - x0 + 1), ch = (double)(y1 - y0 + 1);
+        double w = std::max(cw, ch * aspect);
+        w = std::max(w, (double)VFX_THUMBNAIL_WIDTH / kVfxThumbMaxZoom);
+        VfxVerifyFrameRect r;
+        r.w = w;
+        r.x = (x0 + x1 + 1) * 0.5 - w * 0.5;
+        r.y = (y0 + y1 + 1) * 0.5 - (w / aspect) * 0.5;
+        return r;
+    }
+
+    // `rect` of `frame` into a thumbnail cell at (ox, 0) of `out`, box-filtered; what lies outside
+    // the frame is the background
+    void vfxVerifyFit(const PoseImage& frame, const VfxVerifyFrameRect& rect, PoseColor bg, PoseImage& out, int ox) {
+        const int w = frame.getWidth(), h = frame.getHeight();
+        const double step = rect.w / (double)VFX_THUMBNAIL_WIDTH;
         const uint8_t* src = frame.data();
-        for (int y = 0; y < dh; y++) {
-            for (int x = 0; x < dw; x++) {
-                const int sx0 = x0 + (int)(x / s), sy0 = y0 + (int)(y / s);
-                const int sx1 = std::max(sx0 + 1, std::min(x1 + 1, x0 + (int)((x + 1) / s)));
-                const int sy1 = std::max(sy0 + 1, std::min(y1 + 1, y0 + (int)((y + 1) / s)));
-                double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+        for (int y = 0; y < VFX_THUMBNAIL_HEIGHT; y++) {
+            const int sy0 = (int)std::floor(rect.y + y * step);
+            const int sy1 = std::max(sy0 + 1, (int)std::ceil(rect.y + (y + 1) * step));
+            for (int x = 0; x < VFX_THUMBNAIL_WIDTH; x++) {
+                const int sx0 = (int)std::floor(rect.x + x * step);
+                const int sx1 = std::max(sx0 + 1, (int)std::ceil(rect.x + (x + 1) * step));
+                double r = 0.0, g = 0.0, b = 0.0;
                 int n = 0;
                 for (int sy = sy0; sy < sy1; sy++) {
                     for (int sx = sx0; sx < sx1; sx++) {
-                        const uint8_t* p = &src[((size_t)sy * (size_t)w + (size_t)sx) * 4u];
-                        const double pa = p[3] / 255.0;
-                        r += p[0] * pa;
-                        g += p[1] * pa;
-                        b += p[2] * pa;
-                        a += pa;
+                        if (sx < 0 || sy < 0 || sx >= w || sy >= h) {
+                            r += bg.r;
+                            g += bg.g;
+                            b += bg.b;
+                        } else {
+                            const uint8_t* p = &src[((size_t)sy * (size_t)w + (size_t)sx) * 4u];
+                            r += p[0];
+                            g += p[1];
+                            b += p[2];
+                        }
                         n++;
                     }
                 }
-                PoseColor c(0, 0, 0, 0);
-                if (a > 0.0) {
-                    c.r = (uint8_t)std::lround(std::min(255.0, r / a));
-                    c.g = (uint8_t)std::lround(std::min(255.0, g / a));
-                    c.b = (uint8_t)std::lround(std::min(255.0, b / a));
-                }
-                c.a = (uint8_t)std::lround(std::min(255.0, 255.0 * a / std::max(1, n)));
-                out.setPixel(dx + x, dy + y, c);
+                out.setPixel(ox + x, y, PoseColor((uint8_t)std::lround(r / n), (uint8_t)std::lround(g / n), (uint8_t)std::lround(b / n), 255));
             }
         }
     }
@@ -291,42 +330,42 @@ bool vfxEncodePngWithText(const PoseImage& image, std::string_view key, std::str
     return true;
 }
 
-bool vfxThumbnailImages(const std::vector<PoseImage>& frames, PoseImage& still, PoseImage& strip, std::string& error) {
-    if (frames.empty() || frames.front().isEmpty()) {
+bool vfxThumbnailImages(const PoseImage& busiest, const std::vector<PoseImage>& hover, bool whole, PoseImage& still, PoseImage& strip,
+                        std::string& error) {
+    if (busiest.isEmpty() || hover.empty()) {
         error = "no frames";
         return false;
     }
-    for (const PoseImage& frame : frames) {
-        if (frame.getWidth() != frames.front().getWidth() || frame.getHeight() != frames.front().getHeight()) {
+    std::vector<const PoseImage*> frames{&busiest};
+    for (const PoseImage& frame : hover) {
+        if (frame.getWidth() != busiest.getWidth() || frame.getHeight() != busiest.getHeight()) {
             error = "the frames differ in size";
             return false;
         }
+        frames.push_back(&frame);
     }
-    still.create(VFX_THUMBNAIL_WIDTH, VFX_THUMBNAIL_HEIGHT);
-    strip.create(VFX_THUMBNAIL_WIDTH * VFX_THUMBNAIL_HOVER_FRAMES, VFX_THUMBNAIL_HEIGHT);
+    const PoseColor bg = vfxVerifyBackground(frames);
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    if (!vfxVerifyBounds(frames, x0, y0, x1, y1)) {
-        error = "every frame is empty: the effect draws nothing a capture holds";
+    if (!vfxVerifyBounds(frames, bg, x0, y0, x1, y1)) {
+        error = "every frame is the bare background: the effect draws nothing the preview shows";
         return false;
     }
-    // the busiest frame: the most light covered
-    size_t busiest = 0;
-    uint64_t best = 0;
-    for (size_t f = 0; f < frames.size(); f++) {
-        const std::vector<uint8_t>& p = frames[f].getPixels();
-        uint64_t score = 0;
-        for (size_t i = 0; i + 3 < p.size(); i += 4) score += (uint64_t)p[i + 3] * (uint64_t)std::max({p[i], p[i + 1], p[i + 2]});
-        if (score > best) {
-            best = score;
-            busiest = f;
-        }
+    if (whole) {
+        // screen layers: the flash, the lines and the shake are the whole view
+        x0 = 0;
+        y0 = 0;
+        x1 = busiest.getWidth() - 1;
+        y1 = busiest.getHeight() - 1;
     }
-    vfxVerifyFit(frames[busiest], x0, y0, x1, y1, still, 0);
-    // the strip: the middle of each of eight shares of the frames
-    const size_t n = frames.size();
+    const VfxVerifyFrameRect rect = vfxVerifyRect(x0, y0, x1, y1);
+    still.create(VFX_THUMBNAIL_WIDTH, VFX_THUMBNAIL_HEIGHT);
+    strip.create(VFX_THUMBNAIL_WIDTH * VFX_THUMBNAIL_HOVER_FRAMES, VFX_THUMBNAIL_HEIGHT);
+    vfxVerifyFit(busiest, rect, bg, still, 0);
+    // the strip: the middle of each of eight shares of the hover frames
+    const size_t n = hover.size();
     for (int cell = 0; cell < VFX_THUMBNAIL_HOVER_FRAMES; cell++) {
         const size_t index = std::min(n - 1, (size_t)(((double)cell + 0.5) * (double)n / (double)VFX_THUMBNAIL_HOVER_FRAMES));
-        vfxVerifyFit(frames[index], x0, y0, x1, y1, strip, cell * VFX_THUMBNAIL_WIDTH);
+        vfxVerifyFit(hover[index], rect, bg, strip, cell * VFX_THUMBNAIL_WIDTH);
     }
     return true;
 }

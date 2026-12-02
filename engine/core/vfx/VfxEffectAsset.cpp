@@ -451,6 +451,12 @@ void vfx::VfxEffectData::prepareDraw(){
             continue;
         if (!entry.texture)
             entry.texture = PatternCache::acquire(entry.path);
+        // a pattern another effect already drew has its GPU texture and no pixels (released after
+        // the upload): load() would read the file again, and a preview waited on that reload
+        if (entry.texture && entry.texture->isReady()){
+            entry.state = VfxLoadState::Ready;
+            continue;
+        }
         const ResourceLoadState state = entry.texture ? entry.texture->load().state : ResourceLoadState::Failed;
         if (state == ResourceLoadState::Finished){
             entry.state = VfxLoadState::Ready;
@@ -473,6 +479,10 @@ void vfx::VfxEffectData::prepareDraw(){
         if (s.skipped)
             continue;
         if (layer.type == LayerType::Media && s.image && s.imageState == VfxLoadState::Pending){
+            if (s.image->isReady()){
+                s.imageState = VfxLoadState::Ready;
+                continue;
+            }
             const ResourceLoadState state = s.image->load().state;
             if (state == ResourceLoadState::Finished){
                 s.imageState = VfxLoadState::Ready;

@@ -66,6 +66,11 @@ namespace jasperengine::editor::vfxedit {
     bool renderVfxVariants(Project* project, const VfxPreviewRequest& request, const std::vector<VfxVariant>& variants,
                            VfxFilmstrip& out, std::string& error);
 
+    // The world box every render frames a run by: what the evaluator places over the run (the
+    // emitter point of a Particles layer) and each Particles layer's analytic reach around it
+    // (estimateVfx), so particles that fly from their emitter stay in view
+    vfx::VfxBounds vfxRenderFraming(const VfxRunInputs& inputs);
+
     // One opaque still (thumbnails): `time` < 0 picks the effect's busiest time (most live layers,
     // then most particles).
     bool renderVfxStill(Project* project, const VfxPreviewRequest& request, double time, int width, int height,

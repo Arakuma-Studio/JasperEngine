@@ -352,8 +352,8 @@ async def test_color_scheme_hover_writes_nothing_and_a_click_is_one_step(ed: Edi
     ui = ui_input.for_editor(ed)
     await focus(ed, path=EFFECT)
     await ui.click_revealed("Color Schemes", WINDOW)
-    tile = await ui.find("Arcane", WINDOW)
-    ed.check(tile is not None, "the Color Schemes tab draws the Arcane tile")
+    # the scheme's swatch: an ImGui ColorButton labelled with its name (find_ui_item knows it by its id), scrolled into view
+    tile = await ui.reveal("Arcane", WINDOW)
     held, count = text(ed), await steps(ed)
     await ui.move(ui.centre(tile["rect"]))
     await ui.settle(0.6, frames=8)      # past the hover intent (0.15 s): the preview runs

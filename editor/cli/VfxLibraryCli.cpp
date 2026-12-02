@@ -12,7 +12,11 @@
 #include "vfx/VfxBuiltinResources.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxLibrary.h"
+#include "vfx/VfxLayerFields.h"
 #include "vfx/VfxLibraryVerify.h"
+#include "vfx/VfxPreviewMath.h"
+#include "vfx/VfxReport.h"
+#include "vfx/VfxTiming.h"
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <map>
@@ -39,11 +44,6 @@ namespace {
     constexpr int VFX_CLI_OK = 0;
     constexpr int VFX_CLI_FINDINGS = 1;
     constexpr int VFX_CLI_USAGE = 2;
-    // the frames a thumbnail's capture takes over the effect's duration (the still is the busiest,
-    // the hover strip the middle of each eighth)
-    constexpr int VFX_CLI_THUMB_FRAMES = 16;
-    // the capture's square cell; the frames are cropped to what they cover and fitted into 240 x 135
-    constexpr int VFX_CLI_THUMB_CELL = 256;
 
     struct VfxCliArgs {
         std::map<std::string, std::string> values;
@@ -120,12 +120,17 @@ namespace {
 #endif
     }
 
+    using VfxCliCall = std::pair<std::string, nlohmann::json>;
+
     struct VfxCliItem {
         const vfxedit::VfxLibraryEntry* entry = nullptr;
         std::string document;       // assets-relative .vfx in the scratch project
-        std::string name;           // the rendered sequence's name
+        std::string name;           // the rendered filmstrip's name
         std::string recipe;
-        double duration = 1.0;      // seconds
+        std::string background;     // the preview's background (the document's, sky and plates: dark)
+        double busiest = 0.0;       // the still's time (renderVfxStill's busiest)
+        std::vector<double> hover;  // the strip's times: the middle of each eighth of the run
+        std::vector<VfxCliCall> titles;     // edit_title calls that make its Lettering's titles first
     };
 
     // the built-in entries with pre-rendered thumbnails that `only` selects
@@ -157,9 +162,63 @@ namespace {
         return true;
     }
 
-    // writes each entry's document into the scratch project; the items that wrote
+    // R17: a Lettering layer a library entry holds as text and a template, without its title yet,
+    // gets a title made from them in the scratch project first (the Designer makes it when the entry
+    // is used); without it the layer draws nothing
+    void vfxCliTitles(vfx::VfxDocument& doc, const std::string& name, std::vector<VfxCliCall>& calls) {
+        for (auto& e : doc.layers) {
+            vfx::Layer& layer = e.value;
+            if (!layer.known() || layer.type != vfx::LayerType::Lettering || !vfx::tokenOf(layer, "title").empty()) continue;
+            const std::string text = vfx::tokenOf(layer, "text");
+            std::string templateRef = vfx::tokenOf(layer, "template");
+            if (text.empty() || templateRef.empty()) continue;
+            if (templateRef.find('/') == std::string::npos) templateRef = "sfx/" + templateRef;
+            const std::string title = "items/" + name + "." + e.id + ".titleart";
+            vfx::setValue(layer, "title", vfx::tokenValue(title));
+            if (vfx::tokenOf(layer, "animation").empty()) vfx::setValue(layer, "animation", vfx::tokenValue("SFX"));
+            const bool ascii = std::all_of(text.begin(), text.end(), [](char c) { return (unsigned char)c < 0x80; });
+            calls.push_back({"edit_title", nlohmann::json{{"path", "assets/" + title},
+                                                          {"create", nlohmann::json{{"template", templateRef}, {"text", text},
+                                                                                    {"language", ascii ? "en" : "ja"}, {"overwrite", true}}}}});
+        }
+    }
+
+    // the still's time and the strip's, as the editor's own thumbnails take them (VfxThumbnails)
+    bool vfxCliTimes(const vfx::VfxDocument& doc, VfxCliItem& item, std::string& error) {
+        vfxedit::VfxPreviewRequest request;
+        request.hasDocument = true;
+        request.document = doc;
+        request.frames = 0;
+        vfxedit::VfxRunInputs inputs;
+        if (!vfxedit::buildVfxRunInputs(nullptr, request, inputs, error)) return false;
+        const double run = vfxedit::vfxRunEnd(vfxedit::VfxTimingTable::compute(inputs.document, inputs.resolve));
+        inputs.sampleEnd = run;
+        const vfxedit::VfxEstimates estimates = vfxedit::estimateVfx(inputs);
+        std::vector<vfxedit::VfxBusySample> samples;
+        for (const vfxedit::VfxSample& sample : estimates.samples) samples.push_back({sample.t, sample.liveLayers, sample.particles});
+        item.busiest = vfxedit::vfxBusiestTime(samples);
+        item.hover.clear();
+        for (int k = 0; k < vfxedit::VFX_THUMBNAIL_HOVER_FRAMES; k++)
+            item.hover.push_back(std::max(0.0, run) * ((double)k + 0.5) / (double)vfxedit::VFX_THUMBNAIL_HOVER_FRAMES);
+        return true;
+    }
+
+    // an effect of screen layers alone (a flash, lines, a shake) has nothing in the world to look at:
+    // the preview's dummy stands in it, so a flash lights something and a shake visibly moves
+    bool vfxCliWorldless(const vfx::VfxDocument& doc) {
+        for (const auto& e : doc.layers) {
+            const vfx::Layer& layer = e.value;
+            if (!layer.known() || !layer.enabled) continue;
+            if (layer.type != vfx::LayerType::Screen && layer.type != vfx::LayerType::Overlay && layer.type != vfx::LayerType::Lettering) return false;
+        }
+        return true;
+    }
+
+    // Writes each entry's document into the scratch project; the items that wrote. `thumbnails`:
+    // the documents as a thumbnail shows them (their titles made first, the dummy in a worldless one,
+    // the times of the still and the strip)
     std::vector<VfxCliItem> vfxCliPlan(vfxedit::VfxLibrary& library, const std::vector<const vfxedit::VfxLibraryEntry*>& entries,
-                                       const fs::path& scratch, std::vector<std::string>& failures) {
+                                       const fs::path& scratch, bool thumbnails, std::vector<std::string>& failures) {
         std::vector<VfxCliItem> items;
         for (const vfxedit::VfxLibraryEntry* entry : entries) {
             vfx::VfxDocument doc;
@@ -173,7 +232,16 @@ namespace {
             item.name = "t" + std::to_string(items.size());
             item.document = "items/" + item.name + vfx::kVfxExtension;
             item.recipe = vfxedit::vfxThumbnailRecipe(*entry, library);
-            item.duration = doc.duration;
+            const std::string& background = doc.preview.background;
+            item.background = background == "light" || background == "checker" ? background : std::string("dark");
+            vfxCliTitles(doc, item.name, item.titles);
+            if (thumbnails) {
+                if (vfxCliWorldless(doc)) doc.preview.figure = true;
+                if (!vfxCliTimes(doc, item, error)) {
+                    failures.push_back(entry->id + ": " + error);
+                    continue;
+                }
+            }
             if (!vfxCliWrite(scratch / "assets" / item.document, vfx::VfxCodec::write(doc), error) ||
                     !vfxCliWriteBuiltins(scratch, doc, error)) {
                 failures.push_back(entry->id + ": " + error);
@@ -182,6 +250,34 @@ namespace {
             items.push_back(std::move(item));
         }
         return items;
+    }
+
+    // The cells of a one-row filmstrip preview_vfx saved, left to right: `count` cells side by side
+    // over their label strips (PoseSheetLayout); false when the image is not such a strip
+    bool vfxCliCells(const PoseImage& sheet, int count, std::vector<PoseImage>& cells) {
+        cells.clear();
+        const int height = sheet.getHeight() - PoseSheetLayout::LABEL_HEIGHT;
+        const int width = (sheet.getWidth() - (count - 1) * PoseSheetLayout::SEPARATOR) / std::max(1, count);
+        if (count <= 0 || width <= 0 || height <= 0 || width * count + (count - 1) * PoseSheetLayout::SEPARATOR != sheet.getWidth()) return false;
+        PoseSheetLayout layout;
+        layout.columns = count;
+        layout.cellWidth = width;
+        layout.cellHeight = height;
+        for (int c = 0; c < count; c++) cells.push_back(sheet.crop(layout.cellX(c), layout.cellY(0), width, height));
+        return true;
+    }
+
+    // the calls of each item (its titles, then `render`), and where each item's render call is
+    std::vector<VfxCliCall> vfxCliCalls(const std::vector<VfxCliItem>& items, const std::function<nlohmann::json(const VfxCliItem&)>& render,
+                                        std::vector<size_t>& at) {
+        std::vector<VfxCliCall> calls;
+        at.clear();
+        for (const VfxCliItem& item : items) {
+            calls.insert(calls.end(), item.titles.begin(), item.titles.end());
+            at.push_back(calls.size());
+            calls.push_back({"preview_vfx", render(item)});
+        }
+        return calls;
     }
 
     int vfxCliBakeThumbnails(int argc, char** argv, const char* executable) {
@@ -220,15 +316,16 @@ namespace {
             return VFX_CLI_USAGE;
         }
         std::vector<std::string> failures;
-        const std::vector<VfxCliItem> items = vfxCliPlan(library, entries, scratch, failures);
-        std::vector<std::pair<std::string, nlohmann::json>> calls;
-        for (const VfxCliItem& item : items) {
-            // bake_vfx caps fps at 60: a short effect takes fewer frames
-            const int frames = std::clamp((int)std::floor(item.duration * 60.0), 1, VFX_CLI_THUMB_FRAMES);
-            calls.push_back({"bake_vfx", nlohmann::json{{"path", "assets/" + item.document}, {"output", "sequence"}, {"frames", frames},
-                                                        {"cell", VFX_CLI_THUMB_CELL}, {"view", "three_quarter"}, {"name", item.name},
-                                                        {"folder", "assets/renders"}, {"overwrite", true}, {"timeout_seconds", 600}}});
-        }
+        const std::vector<VfxCliItem> items = vfxCliPlan(library, entries, scratch, true, failures);
+        // R59: a thumbnail is a preview (renderVfxStill's renderer, screen layers on), not a bake: the
+        // busiest time, then the strip's eight, in one filmstrip
+        std::vector<size_t> at;
+        const std::vector<VfxCliCall> calls = vfxCliCalls(items, [](const VfxCliItem& item) {
+            nlohmann::json times = nlohmann::json::array({item.busiest});
+            for (double t : item.hover) times.push_back(t);
+            return nlohmann::json{{"path", "assets/" + item.document}, {"times", times}, {"background", item.background}, {"platform", "desktop"},
+                                  {"save_path", "assets/renders/" + item.name + ".png"}, {"timeout_seconds", 600}};
+        }, at);
         vfxCliShaderCache();
         const auto start = std::chrono::steady_clock::now();
         std::vector<cli::CallResult> results;
@@ -237,22 +334,22 @@ namespace {
         size_t bytes = 0;
         for (size_t i = 0; i < items.size(); i++) {
             const VfxCliItem& item = items[i];
-            if (i < results.size() && !results[i].ok) {
-                failures.push_back(item.entry->id + ": " + results[i].text);
-                continue;
-            }
-            std::vector<PoseImage> frames;
-            for (int k = 0;; k++) {
-                char suffix[16];
-                std::snprintf(suffix, sizeof(suffix), "_%04d.png", k);
-                PoseImage frame;
-                if (!PoseImage::readPng((scratch / "assets" / "renders" / (item.name + suffix)).string(), frame)) break;
-                frames.push_back(std::move(frame));
-            }
-            PoseImage still, strip;
+            const std::string answer = at[i] < results.size() ? results[at[i]].text : std::string("nothing");
+            PoseImage sheet;
+            std::vector<PoseImage> cells;
             std::string why;
-            if (frames.empty()) why = "no render (the headless editor answered: " + (i < results.size() ? results[i].text : std::string("nothing")) + ")";
-            else vfxedit::vfxThumbnailImages(frames, still, strip, why);
+            // a FAIL verdict is the checks' business (vfx-library verify); the filmstrip is saved before it
+            if (!PoseImage::readPng((scratch / "assets" / "renders" / (item.name + ".png")).string(), sheet))
+                why = "no render (the headless editor answered: " + answer + ")";
+            else if (!vfxCliCells(sheet, (int)item.hover.size() + 1, cells))
+                why = "the filmstrip is not one row of " + std::to_string(item.hover.size() + 1) + " cells";
+            PoseImage still, strip;
+            if (why.empty()) {
+                const PoseImage busiest = cells.front();
+                cells.erase(cells.begin());
+                // a 16:9 cell: the effect has screen layers (vfxCellSize), whose whole view is the effect
+                vfxedit::vfxThumbnailImages(busiest, cells, busiest.getWidth() != busiest.getHeight(), still, strip, why);
+            }
             std::string stillPng, stripPng;
             if (why.empty() && (!vfxedit::vfxEncodePngWithText(still, vfxedit::VFX_THUMBNAIL_TEXT_KEY, item.recipe, stillPng) ||
                                 !vfxedit::vfxEncodePngWithText(strip, vfxedit::VFX_THUMBNAIL_TEXT_KEY, item.recipe, stripPng)))
@@ -304,24 +401,25 @@ namespace {
                 }
             }
             std::vector<std::string> failures;
-            const std::vector<VfxCliItem> items = vfxCliPlan(library, entries, scratch, failures);
+            const std::vector<VfxCliItem> items = vfxCliPlan(library, entries, scratch, false, failures);
             for (const std::string& f : failures) findings.push_back({f.substr(0, f.find(": ")), "invalid", f});
-            std::vector<std::pair<std::string, nlohmann::json>> calls;
-            for (const VfxCliItem& item : items)
-                calls.push_back({"preview_vfx", nlohmann::json{{"path", "assets/" + item.document}, {"frames", 6}, {"platform", options.platform},
-                                                               {"timeout_seconds", 600}}});
+            std::vector<size_t> at;
+            const std::string platform = options.platform;
+            const std::vector<VfxCliCall> calls = vfxCliCalls(items, [&platform](const VfxCliItem& item) {
+                return nlohmann::json{{"path", "assets/" + item.document}, {"frames", 6}, {"platform", platform}, {"timeout_seconds", 600}};
+            }, at);
             vfxCliShaderCache();
             std::vector<cli::CallResult> results;
             if (!calls.empty()) cli::CallCommand::runCalls(scratch.string(), calls, true, results, executable);
             for (size_t i = 0; i < items.size(); i++) {
                 const std::string item = std::string(vfxedit::vfxLibraryKindName(items[i].entry->kind)) + ":" + items[i].entry->id;
-                if (i >= results.size()) {
+                if (at[i] >= results.size()) {
                     findings.push_back({item, "render_failed", "the headless editor did not render it"});
                     continue;
                 }
-                const nlohmann::json& report = results[i].structured;
+                const nlohmann::json& report = results[at[i]].structured;
                 if (!report.is_object() || !report.contains("checks")) {
-                    findings.push_back({item, "render_failed", results[i].text});
+                    findings.push_back({item, "render_failed", results[at[i]].text});
                     continue;
                 }
                 rendered++;
