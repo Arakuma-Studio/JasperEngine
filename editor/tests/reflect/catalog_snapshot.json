@@ -23392,7 +23392,9 @@
    "icon": "ef808a",
    "key": "pixelperfectcamera",
    "known_keys": [
+    "assetsPixelsPerUnit",
     "enabled",
+    "keepProjectCanvas",
     "letterboxColor",
     "pixelSnapping",
     "referenceHeight",
@@ -23404,6 +23406,11 @@
    ],
    "name": "PixelPerfectCameraComponent",
    "properties_of_default": {
+    "assetsPixelsPerUnit": [
+     9,
+     0,
+     true
+    ],
     "baseHeight": [
      8,
      0,
@@ -23420,6 +23427,11 @@
      false
     ],
     "enabled": [
+     0,
+     0,
+     true
+    ],
+    "keepProjectCanvas": [
      0,
      0,
      true
@@ -23496,6 +23508,11 @@
     ]
    },
    "properties_without_component": {
+    "assetsPixelsPerUnit": [
+     9,
+     0,
+     true
+    ],
     "baseHeight": [
      8,
      0,
@@ -23512,6 +23529,11 @@
      false
     ],
     "enabled": [
+     0,
+     0,
+     true
+    ],
+    "keepProjectCanvas": [
      0,
      0,
      true
@@ -32759,6 +32781,11 @@
    ]
   },
   "PixelPerfectCameraComponent": {
+   "assetsPixelsPerUnit": [
+    9,
+    0,
+    true
+   ],
    "baseHeight": [
     8,
     0,
@@ -32775,6 +32802,11 @@
     false
    ],
    "enabled": [
+    0,
+    0,
+    true
+   ],
+   "keepProjectCanvas": [
     0,
     0,
     true
