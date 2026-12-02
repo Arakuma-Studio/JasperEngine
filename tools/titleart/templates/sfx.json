@@ -881,7 +881,8 @@
           "values": {
             "duration": 1.2,
             "role": "custom",
-            "wrap": "once"
+            "wrap": "once",
+            "flipbook.scale": 0.6
           }
         },
         {

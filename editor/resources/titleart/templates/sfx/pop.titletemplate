@@ -947,7 +947,7 @@
         "rerender_fps": 30,
         "flipbook": {
           "fps": 30,
-          "scale": 1,
+          "scale": 0.6,
           "max_page": 2048,
           "frame_blend": false
         },
