@@ -125,6 +125,9 @@ namespace jasperengine {
         // the next draw() may join a batch of variant's (linked to this object), whose instances
         // read the block in objectSlot, with this LOD fade (spec S54 C3: -1..1, 0 none)
         void setNextDrawBatch(ObjectRender* variant, int objectSlot, float lodFade = 0.0f);
+        // one more instance of the draw batch this object's last draw is held in, with this
+        // object block (docs/specs/instance-fast-path.md); false: nothing appended, draw it
+        bool appendBatchInstance(const void* objectBlock, unsigned int size);
         // the per-instance data of this draw from the frame's stream buffer instead of original
         // (the same layout; spec S55: a shadow slot's terrain nodes): false when it does not fit
         bool bindStreamVertexBuffer(BufferRender* original, const void* data, size_t bytes);

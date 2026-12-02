@@ -3745,6 +3745,16 @@ namespace jasperengine{
 		void flushHeldBatchDraws();
 		bool batchingActive() const { return batchPassActive; }
 		// colour pass: drawn alone (drawMesh) or held for a batch
+		// the instance fast path (docs/specs/instance-fast-path.md): a draw of the opaque queue that
+		// would equal the previous one but for its object block becomes one more instance of that
+		// draw's batch, with none of its per-draw work. instanceRepeatable: whether a mesh's draw can
+		// be such a repeat at all; isRepeatDraw: whether cur repeats prev; drawRepeatInstance appends
+		// it to the batch runRender's draw is held in (false: draw it the full way)
+		static bool isInstanceFastPathEnabled();
+		static void setInstanceFastPathEnabled(bool enabled);
+		bool instanceRepeatable(const OpaqueRenderData& entry) const;
+		bool isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const;
+		bool drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender);
 		bool submitMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType,
 		                InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView);
 		bool submitUI(Entity entity, UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride);

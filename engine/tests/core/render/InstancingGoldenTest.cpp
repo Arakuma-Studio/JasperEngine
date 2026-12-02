@@ -72,6 +72,7 @@ namespace {
             models.clear();
             Engine::removeScene(&scene);
             Engine::setGpuInstancingEnabled(true);
+            RenderSystem::setInstanceFastPathEnabled(true);
             LightingTiers::setLightMode(LightMode::AUTOMATIC);
             Engine::setFixedDeltatime(0.0);
         }
@@ -282,6 +283,55 @@ TEST_F(InstancingGoldenGpu, BatchedFrameMatchesUnbatched){
         writePng(getOutputDirectory() + "/instancing_on.png", batched, width, height);
     }
     expectSameFrame(unbatched, batched, "pixels that differ with GPU Instancing on");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// docs/specs/instance-fast-path.md (#104): with the fast path a repeat of the previous opaque draw
+// becomes one more instance of its batch without a draw of its own; the frame, the instanced draws and
+// the instances are the full path's. 64 spheres of one material (built-in Lit, the shadowing sun) and
+// the fixture's grid of glTF boxes and spheres in three colours
+TEST_F(InstancingGoldenGpu, FastPathFrameMatchesTheFullPath){
+    JASPER_REQUIRE_GPU();
+    buildScene();
+    for (int z = 0; z < 8; z++){
+        for (int x = 0; x < 8; x++){
+            Primitive& ball = add();
+            ball.createSphere(0.3f, 16, 12);
+            ball.setColor(0.3f, 0.8f, 0.4f);
+            ball.setPosition(-6.3f + 1.8f * (float)x, 2.5f + 0.1f * (float)(x % 3), -6.3f + 1.8f * (float)z);
+        }
+    }
+
+    RenderSystem::setInstanceFastPathEnabled(false);
+    ASSERT_TRUE(render()) << "the scene never finished loading";
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> full = readInstancingTarget();
+    const DrawBatchStats fullStats = SystemRender::getDrawBatchStats();
+    const RenderStats fullFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
+
+    RenderSystem::setInstanceFastPathEnabled(true);
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> fast = readInstancingTarget();
+    const DrawBatchStats fastStats = SystemRender::getDrawBatchStats();
+    const RenderStats fastFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
+    std::printf("[instancing] fast path: %u of %u batched instances appended; full path: %u instanced draws, fast %u\n",
+                fastStats.appendedInstances, fastStats.batchedInstances, fullStats.instancedDraws, fastStats.instancedDraws);
+
+    EXPECT_EQ(fullStats.appendedInstances, 0u) << "the full path appends nothing";
+    EXPECT_GE(fastStats.appendedInstances, 40u) << "the spheres' repeats took the fast path";
+    EXPECT_EQ(fastStats.instancedDraws, fullStats.instancedDraws);
+    EXPECT_EQ(fastStats.batchedInstances, fullStats.batchedInstances);
+    EXPECT_EQ(fastFrame.drawCalls, fullFrame.drawCalls);
+    EXPECT_EQ(fastFrame.triangles, fullFrame.triangles);
+    ASSERT_EQ(fast.size(), full.size());
+    if (differentPixels(fast, full) > 0){
+        const int width = (int)GpuEnvironment::target().getWidth();
+        const int height = (int)GpuEnvironment::target().getHeight();
+        writePng(getOutputDirectory() + "/fast_path_off.png", full, width, height);
+        writePng(getOutputDirectory() + "/fast_path_on.png", fast, width, height);
+    }
+    expectSameFrame(full, fast, "pixels that differ with the instance fast path");
     EXPECT_NO_ENGINE_ERRORS();
 }
 

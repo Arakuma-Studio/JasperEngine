@@ -222,6 +222,9 @@ namespace jasperengine{
         uint32_t splitUniforms = 0;
         uint32_t splitUniformSlots = 0;  // the uniform slots whose bytes differed (bit 31: other blocks)
         uint32_t splitBindingParts = 0;  // 1 vertex buffers, 2 their offsets, 4 index buffer, 8 views, 16 samplers
+        // of the batched instances, those the instance fast path appended without setting up a
+        // draw (docs/specs/instance-fast-path.md)
+        uint32_t appendedInstances = 0;
     };
 
 }

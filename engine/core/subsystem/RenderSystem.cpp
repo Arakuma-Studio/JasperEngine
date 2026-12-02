@@ -20864,6 +20864,122 @@ void RenderSystem::drawCameras(bool includeMain){
 #endif
 }
 
+namespace {
+    // JASPER_INSTANCE_FAST_PATH=0 turns it off (a benchmark's comparison), tests through the setter
+    bool& instanceFastPathFlag(){
+        static bool enabled = [](){
+            const char* value = std::getenv("JASPER_INSTANCE_FAST_PATH");
+            return !(value && value[0] == '0');
+        }();
+        return enabled;
+    }
+}
+
+bool RenderSystem::isInstanceFastPathEnabled(){
+    return instanceFastPathFlag();
+}
+
+void RenderSystem::setInstanceFastPathEnabled(bool enabled){
+    instanceFastPathFlag() = enabled;
+}
+
+// What a draw of the built-in shader reads of its own beyond the pass's blocks (drawMesh): the
+// submesh's buffers, variant, material and textures, the mesh's light pick, its matrices. Anything
+// that adds an input of the object's own (a library shader, an extra pass, skinning, morphs, a
+// lattice, Vertex Animation, a texture rect, custom uniforms, Property Overrides, palettes, a
+// mirror, vertex colours, a baked receiver, capsule shadows, pixel snapping, LODs, IBL with probes,
+// a voxel tier, OIT, a lent texture) takes the full path
+bool RenderSystem::instanceRepeatable(const OpaqueRenderData& entry) const{
+    if (!entry.mesh || entry.instmesh || entry.terrain || entry.tilemap || entry.fading || entry.batchKey == 0 ||
+            entry.lodPass == LodFadePass::FADE || std::popcount(entry.submeshMask) != 1)
+        return false;
+    const MeshComponent& mesh = *entry.mesh;
+    const unsigned int s = (unsigned int)std::countr_zero(entry.submeshMask);
+    if (s >= mesh.numSubmeshes || !mesh.loaded || mesh.needReload || mesh.needVariantReload || mesh.needUpdateBuffer ||
+            mesh.renderOnTop || mesh.spriteInstanced || (mesh.lodEnabled && mesh.numLods > 1) || mesh.vat.variantActive != VatVariant::NONE ||
+            !mesh.propertyOverrides->values.empty())
+        return false;
+#if JASPERENGINE_VOXEL
+    if (mesh.voxelTier != 0)
+        return false;
+#endif
+    const Submesh& submesh = mesh.submeshes[s];
+    const uint64_t properties = submesh.shaderProperties;
+    if (submesh.manifest || submesh.extraPass || submesh.hasSkinning || submesh.hasMorphTarget || submesh.hasTextureRect ||
+            submesh.vertexColors || submesh.oit || submesh.needUpdateTexture || submesh.needRebindTexture ||
+            submesh.vertexCount == 0 || submesh.slotVSLattice != -1 || submesh.slotFSMirror != -1 ||
+            submesh.slotFSLighting != -1 || submesh.pbrParamsSize != 0 || submesh.customVSParams.slot != -1 ||
+            submesh.customFSParams.slot != -1 || !submesh.libraryBindings.palettes.empty() ||
+            !submesh.propertyOverrides->values.empty() || !submesh.batch)
+        return false;
+    if (properties & (ShaderPool::getBakedLightingMask() | ShaderPool::getPixelSnapProperty(ShaderType::MESH) |
+                      ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CAPSULE_SHADOWS)))
+        return false;
+    if (submesh.hasIBL && hasReflectionProbes)
+        return false;
+    if (passOit && drawsOit(submesh))
+        return false;
+    if (hasLentTextures() && lentTexture(entry.entity))
+        return false;
+    return true;
+}
+
+bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const{
+    if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass ||
+            !instanceRepeatable(prev) || !instanceRepeatable(cur))
+        return false;
+    const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
+    const MeshComponent& a = *prev.mesh;
+    const MeshComponent& b = *cur.mesh;
+    const Submesh& sa = a.submeshes[s];
+    const Submesh& sb = b.submeshes[s];
+    // the variant and its buffers (the batch key holds the pipeline, the mesh's buffers and part of
+    // the material: the rest of what the draw applies is compared here)
+    if (sa.shader.get() != sb.shader.get() || sa.shaderProperties != sb.shaderProperties ||
+            a.receiveLights != b.receiveLights || a.receiveShadows != b.receiveShadows || sa.hasIBL != sb.hasIBL ||
+            sa.vertexCount != sb.vertexCount || sa.render.getIndexBufferId() != sb.render.getIndexBufferId())
+        return false;
+    // the material block (Lit's prefix with the emission strength) and the texture sets
+    const Material& ma = sa.material;
+    const Material& mb = sb.material;
+    if (std::memcmp(&ma.baseColorFactor, &mb.baseColorFactor, sizeof(float) * 16) != 0 || ma.emissiveStrength != mb.emissiveStrength ||
+            ma.baseColorTexCoord != mb.baseColorTexCoord || ma.metallicRoughnessTexCoord != mb.metallicRoughnessTexCoord ||
+            ma.occlusionTexCoord != mb.occlusionTexCoord || ma.emissiveTexCoord != mb.emissiveTexCoord ||
+            ma.normalTexCoord != mb.normalTexCoord)
+        return false;
+    for (int k = 0; k < MaterialPbr::MAX_EXTENSION_MAPS; k++){
+        if (sa.pbrMaps[k] != sb.pbrMaps[k])
+            return false;
+    }
+    if (ma.baseColorTexture.peekRender() != mb.baseColorTexture.peekRender() || ma.normalTexture.peekRender() != mb.normalTexture.peekRender() ||
+            ma.metallicRoughnessTexture.peekRender() != mb.metallicRoughnessTexture.peekRender() ||
+            ma.occlusionTexture.peekRender() != mb.occlusionTexture.peekRender() || ma.emissiveTexture.peekRender() != mb.emissiveTexture.peekRender())
+        return false;
+    // the lights it is lit by (its object lights block): the pick, as applied
+    const MeshLights& la = a.lights;
+    const MeshLights& lb = b.lights;
+    if (la.count != lb.count || la.foldedDirectional != lb.foldedDirectional || la.directionalOnly != lb.directionalOnly ||
+            std::memcmp(la.lights, lb.lights, sizeof(la.lights[0]) * la.count) != 0 || std::memcmp(la.sh, lb.sh, sizeof(la.sh)) != 0)
+        return false;
+    return true;
+}
+
+bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender){
+    MeshComponent& mesh = *cur.mesh;
+    Transform& transform = *cur.transform;
+    const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
+    const Submesh& submesh = mesh.submeshes[s];
+    // drawMesh's steps for such a draw: its MVP, its culling, its matrices; it never mirrors here
+    ensureBatchMVP(cur.entity, transform);
+    if (!cur.preCulled && !isBatchVisible(cur.entity, mesh, transform, nullptr, 0, camera.farClip, camera.frustumPlanes))
+        return true;
+    Matrix4 scratch[3];
+    const Matrix4* block = objectMatrices(transform, scratch);
+    if (isMirroredDraw(mesh, block[0]))
+        return false;
+    return runRender.appendBatchInstance(block, uniformUploadSize(sizeof(float) * 48, submesh.sizeVSParams));
+}
+
 // One camera's color pass, with the effects its destination asks for: SSR, SSAO, the
 // post-process chain and the fixed resolution run for the view camera only.
 void RenderSystem::renderCameraPass(const CameraPass& pass){
@@ -21853,13 +21969,28 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // (GPU Instancing: consecutive draws of one mesh, material and pipeline drawn as one)
         JE_PROFILE_SCOPE("Render Opaque Draws");
         SystemRender::beginDrawBatch();
+        // the instance fast path: the last entry drawn the full way and the render its draw is held
+        // in (a pass without editor per-object overrides, in the shaded Draw Mode)
+        const OpaqueRenderData* runEntry = nullptr;
+        ObjectRender* runRender = nullptr;
+        bool fastPath = isInstanceFastPathEnabled() && SystemRender::isDrawBatching() && !passNoFaceCulling() && !passHidesEditorHidden;
+#ifdef JE_VIEW_DRAW_MODES
+        fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED;
+#endif
         for (const OpaqueRenderData& opaque : opaqueRenders){
+            if (fastPath && runEntry && isRepeatDraw(*runEntry, opaque) && drawRepeatInstance(opaque, camera, *runRender))
+                continue;
             // (a transparent mesh here is split: its opaque submeshes)
             passSubmeshQueue = opaque.mesh->isTransparent() ? SubmeshQueue::OPAQUE : SubmeshQueue::ALL;
             passSubmeshMask = opaque.submeshMask;
             passPreCulled = opaque.preCulled;
             passLodFade = opaque.lodPass;
             submitMesh(opaque.entity, *opaque.mesh, *opaque.transform, camera, cameraTransform, colorPip, opaque.instmesh, opaque.terrain, opaque.tilemap, terrainView, instanceView, lodView);
+            runEntry = &opaque;
+            runRender = (std::popcount(opaque.submeshMask) == 1 && (unsigned int)std::countr_zero(opaque.submeshMask) < opaque.mesh->numSubmeshes)
+                ? &opaque.mesh->submeshes[std::countr_zero(opaque.submeshMask)].render : nullptr;
+            if (!runRender)
+                runEntry = nullptr;
         }
         SystemRender::endDrawBatch();
         passSubmeshQueue = SubmeshQueue::ALL;
