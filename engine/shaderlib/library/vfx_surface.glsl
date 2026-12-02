@@ -17,18 +17,23 @@
 // coordinate fades it; intensity scales it.
 //
 // 8-bit targets (R48, D6): colours are display (sRGB-encoded) values, as the ramp atlas stores
-// them and as the reference computed them. Intensity above 1 rolls the overflow into white
-// instead of feeding an HDR bloom (vfxRollOff). The result is one premultiplied output with one
-// blend state, ONE / ONE_MINUS_SRC_ALPHA: (rgb * a, a * (1 - additive)), so additive 0 (over),
-// 0.5 and 1 (pure add) share a pipeline (AC8). The display colour goes through encodeOutput, so
-// the post-processing colour (its grade) applies as it does to the meshes around the effect;
-// without it the display value is written unchanged.
+// them and as the reference computed them. What the layer adds to the pixel, colour x Intensity
+// x coverage, goes through the reference's tone mapper (library/vfx_rolloff.glsl) instead of
+// feeding an HDR bloom: the hue holds, the hottest values whiten, a soft rim keeps its colour
+// and Intensity 1 draws the gradient as it is. The result is one premultiplied output with one blend state, ONE /
+// ONE_MINUS_SRC_ALPHA: (rgb * a, a * (1 - additive)), so additive 0 (over), 0.5 and 1 (pure add)
+// share a pipeline (AC8). With the post-processing colour the over share goes through
+// encodeOutput, as the meshes around the effect do, and the added share through
+// encodeAdditiveOutput (a grade's lifted black adds nothing); without it the display value is
+// written unchanged.
 //
 // Scroll offsets are layer time x speed, multiplied on the CPU (the caller keeps them short by
 // wrapping whole tiles), so a scrub draws the same frame; highp keeps them exact on mobile.
 
 #ifndef VFX_SURFACE_GLSL
 #define VFX_SURFACE_GLSL
+
+#include "library/vfx_rolloff.glsl"
 
 uniform u_fs_customParams {
     vec2 tiling;
@@ -97,16 +102,8 @@ float vfxPatternValue(vec2 q){
     #endif
 }
 
-// Intensity above 1 on an 8-bit target: what passes display white whitens the colour instead
-// (at twice white it is white), the roll-off the reference got from its HDR tone mapper
-vec3 vfxRollOff(vec3 color){
-    float over = max(max(color.r, max(color.g, color.b)) - 1.0, 0.0);
-    vec3 clamped = clamp(color, 0.0, 1.0);
-    return clamped + (vec3(1.0) - clamped) * clamp(over, 0.0, 1.0);
-}
-
 // the surface at uv with the caller's shape mask, dissolve and life coordinate: a straight
-// display colour and its coverage
+// display colour times Intensity (above 1 where it is hot) and its coverage
 vec4 vfxStylize(vec2 uv, float mask, float dissolve, float lifeCoord){
     uv.x += uv.y * customParams.skew;
     vec2 q = uv * customParams.tiling - customParams.scroll;
@@ -131,13 +128,20 @@ vec4 vfxStylize(vec2 uv, float mask, float dissolve, float lifeCoord){
     float coreAmount = smoothstep(customParams.coreThreshold, customParams.coreThreshold + max(soft, 0.015), density);
     color = mix(color, vec3(1.0), coreAmount * customParams.core);
     a *= rampAlpha * customParams.opacity;
-    return vec4(vfxRollOff(color * customParams.intensity), clamp(a, 0.0, 1.0));
+    return vec4(color * customParams.intensity, clamp(a, 0.0, 1.0));
 }
 
-// the one-blend-state output of a straight display colour and coverage
+// the one-blend-state output of a straight display colour (Intensity in it) and coverage: the
+// roll-off sees what the layer adds to the pixel, as the reference's tone mapper saw its sum
 vec4 vfxOutput(vec4 surface){
-    vec3 display = encodeOutput(sRGBToLinear(surface.rgb));
-    return vec4(display * surface.a, surface.a * (1.0 - clamp(customParams.additive, 0.0, 1.0)));
+    float a = clamp(surface.a, 0.0, 1.0);
+    float added = clamp(customParams.additive, 0.0, 1.0);
+    vec3 display = vfxRollOff(surface.rgb * a);
+    #ifdef USE_POST_COLOR
+        vec3 over = encodeOutput(sRGBToLinear(display / max(a, 1e-4))) * a;
+        display = mix(over, encodeAdditiveOutput(sRGBToLinear(display)), added);
+    #endif
+    return vec4(display, a * (1.0 - added));
 }
 
 #endif

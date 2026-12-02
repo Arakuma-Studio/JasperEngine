@@ -28,8 +28,9 @@
 // the texture at uvRect.xy + uv x uvRect.zw, its alpha times the key, times opacity. LUMA_KEY
 // keeps what is brighter than keyThreshold (Rec. 601 luma of the stored colour), CHROMA_KEY what
 // is farther than keyThreshold from keyColor (RGB distance), each over keySoftness; keyInvert
-// keeps the other side. Colours stay display values as the image stores them (brightness above 1
-// clamps at white); the output is (rgb x a, a x (1 - additive)) through the post-processing
+// keeps the other side. Colours stay display values as the image stores them; Brightness above 1
+// rolls off as a Visual Effect surface does (library/vfx_rolloff.glsl: the hue holds and the
+// hottest whiten); the output is (rgb x a, a x (1 - additive)) through the post-processing
 // colour's encoding. CUTOUT drops what is under one half and writes depth, so effects behind the
 // card are hidden by it; without it only what is all but clear (under 0.02) is dropped.
 // FRAME_BLEND mixes a second rectangle (uvRect2, a sheet's next frame) in by frameBlend, the
@@ -66,6 +67,7 @@ SURFACE_UV_IN vec2 v_uv1;
 out vec4 g_finalColor;
 
 #include "includes/output.glsl"
+#include "library/vfx_rolloff.glsl"
 
 // the key's coverage of a stored colour: 1 kept, 0 cut
 float vfxCardKey(vec3 color){
@@ -102,6 +104,11 @@ void main() {
         if (a < 0.02)
             discard;
     #endif
-    vec3 display = encodeOutput(sRGBToLinear(clamp(texel.rgb * customParams.brightness, 0.0, 1.0)));
-    g_finalColor = vec4(display * a, a * (1.0 - clamp(customParams.additive, 0.0, 1.0)));
+    float added = clamp(customParams.additive, 0.0, 1.0);
+    vec3 display = vfxRollOff(texel.rgb * customParams.brightness * a);
+    #ifdef USE_POST_COLOR
+        vec3 over = encodeOutput(sRGBToLinear(display / a)) * a;
+        display = mix(over, encodeAdditiveOutput(sRGBToLinear(display)), added);
+    #endif
+    g_finalColor = vec4(display, a * (1.0 - added));
 }
