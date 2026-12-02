@@ -116,6 +116,25 @@ namespace {
         MaterialPbr::setShadingModel(self->pbr.edit(), model);
     }
 
+    // Material.uvScale / uvOffset: its out-of-line Tiling and Offset (a material at the defaults
+    // allocates nothing; writing the defaults back frees it)
+    Vector2 materialUvScale(const Material* self){
+        return self->uvTransform->scale;
+    }
+    void setMaterialUvScale(Material* self, Vector2 value){
+        MaterialUvTransform uv = self->uvTransform.get();
+        uv.scale = value;
+        if (uv == MaterialUvTransform()) self->uvTransform.reset(); else self->uvTransform = uv;
+    }
+    Vector2 materialUvOffset(const Material* self){
+        return self->uvTransform->offset;
+    }
+    void setMaterialUvOffset(Material* self, Vector2 value){
+        MaterialUvTransform uv = self->uvTransform.get();
+        uv.offset = value;
+        if (uv == MaterialUvTransform()) self->uvTransform.reset(); else self->uvTransform = uv;
+    }
+
     // What Log.category(name) returns: a category's trace/debug/info/warn/error
     struct LuaLogCategory {
         LogCategory* category;
@@ -4027,6 +4046,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("emissiveFactor", &Material::emissiveFactor, &Material::emissiveFactor)
         // Stochastic Tiling of the built-in Lit's maps (no repetition); the four values shape it
         .addProperty("stochasticTiling", &Material::stochasticTiling, &Material::stochasticTiling)
+        // Tiling and Offset of the maps (copy-then-set, as the others)
+        .addProperty("uvScale", &materialUvScale, &setMaterialUvScale)
+        .addProperty("uvOffset", &materialUvOffset, &setMaterialUvOffset)
         .addProperty("stochasticCellSize", &Material::stochasticCellSize, &Material::stochasticCellSize)
         .addProperty("stochasticBlendSharpness", &Material::stochasticBlendSharpness, &Material::stochasticBlendSharpness)
         .addProperty("stochasticContrast", &Material::stochasticContrast, &Material::stochasticContrast)

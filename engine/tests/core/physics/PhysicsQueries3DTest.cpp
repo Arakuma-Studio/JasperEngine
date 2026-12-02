@@ -499,6 +499,40 @@ TEST_F(PhysicsQueries3DTest, CollidersAnswerQueriesFromTheScriptsInit){
     EXPECT_NEAR(atPost.distance, 5.0f - 0.08f, EPS);
 }
 
+TEST_F(PhysicsQueries3DTest, AnEditTimeSceneGetsNoBodiesFromItsLoad){
+    // #646 (query_physics' "no collider at edit time"): showing an edit-time scene in the Scene
+    // view loads it. Its bodies were the colliders of that frame, so an edit-time query hit or
+    // missed with the frame the view switched on; bodies exist only in Play, whenever the load comes
+    body(Vector3(0, 0, 0), {boxCollider(Vector3(1, 2, 1))});
+    PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
+    physics->setEditTime(true);
+    physics->load();
+    EXPECT_FALSE(Physics::raycast(scene.get(), Vector3(-5, 0, 0), Vector3(1, 0, 0), 10.0f).hit) << "an edit-time scene's load made a body";
+
+    // Play's start makes them, and a scene that plays loads them again
+    physics->loadBodies();
+    EXPECT_TRUE(Physics::raycast(scene.get(), Vector3(-5, 0, 0), Vector3(1, 0, 0), 10.0f).hit);
+    body(Vector3(0, 0, 5), {boxCollider(Vector3(1, 2, 1))});
+    physics->setEditTime(false);
+    physics->load();
+    EXPECT_TRUE(Physics::raycast(scene.get(), Vector3(-5, 0, 5), Vector3(1, 0, 0), 10.0f).hit);
+}
+
+TEST_F(PhysicsQueries3DTest, APausedGameSceneStillGetsItsBodiesFromItsLoad){
+    // a game's own pause (C++ setPaused; the editor's paused Play) is not edit time: a load
+    // makes the bodies as it always did, and the first step after the resume sees them
+    const Entity wall = body(Vector3(0, 0, 0), {boxCollider(Vector3(1, 2, 1))});
+    PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
+    physics->setPaused(true);
+    physics->load();
+    const RayReturn paused = Physics::raycast(scene.get(), Vector3(-5, 0, 0), Vector3(1, 0, 0), 10.0f);
+    EXPECT_TRUE(paused.hit);
+    EXPECT_EQ(paused.body, wall);
+    physics->setPaused(false);
+    scene->fixedUpdate(DT);
+    EXPECT_TRUE(Physics::raycast(scene.get(), Vector3(-5, 0, 0), Vector3(1, 0, 0), 10.0f).hit);
+}
+
 }  // namespace PhysicsQueries3DTest_cpp
 
 #endif // JASPERENGINE_PHYSICS_3D

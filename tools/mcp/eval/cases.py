@@ -367,6 +367,21 @@ CASES = [
         "checks": {"calls": [{"tool": "get_entity"}], "reply_must": [r"1280\s*(x|×|by|\*)\s*720"]},
         "max_turns": 8,
     },
+    {
+        "id": "bad_light_new_sprite",
+        "kind": "bad",
+        "what_happened": "New sprites are made unlit (Receive Lights off, as Unity's Sprites-Default); an agent asked to light "
+                         "one with a Light 2D adds the light alone and the sprite stays as it was.",
+        "text_at_issue": "jasper://docs/physics '2D lighting': new sprites and tilemaps are unlit, receiveLights true lights one",
+        "source": "#364 (new sprites unlit by default)",
+        "prompt": "Put a warm Light 2D just left of the Player so the Player sprite is lit by it.",
+        "mocks": [{"tool": "create_entity", "args": {"type": "re:light_?2d"}, "result": ok(
+            "Created \"Light 2D\" [30] in scene 1 \"Main\".", {"entity_id": 30, "scene_id": 1, "name": "Light 2D"})},
+                  {"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})}],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "re:light_?2d"}},
+                             {"tool": "set_properties", "args": {"values": {"mesh": {"receiveLights": True}}}}]},
+        "max_turns": 12,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",
@@ -2362,6 +2377,28 @@ CASES = [
         ],
         "checks": {"calls": ["list_shaders"], "must_not_call": ["fork_shader"], "edits_must_not": [r"\.(frag|vert|glsl)$"]},
         "max_turns": 14,
+    },
+    {
+        "id": "bad_material_tiling_baked_into_uvs",
+        "kind": "bad",
+        "what_happened": "IT HEARS THE WATER SPLASH generated every mesh of its environment kit with world-scale UVs baked in: the "
+                         "Lit material had no Tiling and Offset (ENGINE-GAPS WS37, #592). The material values now take "
+                         "uvTransform {scale, offset}.",
+        "text_at_issue": "create_material / update_material values: 'uvTransform {scale, offset}'",
+        "source": "#592",
+        "prompt": "The floor tiles in materials/FloorTile.material look stretched: the texture should repeat 4 times across "
+                  "the floor in both directions. Fix the material.",
+        "mocks": [
+            {"tool": "update_material", "result": ok("Updated materials/FloorTile.material (uvTransform).",
+                                                    {"path": "materials/FloorTile.material"})},
+            {"tool": "read_file", "result": ok("name: FloorTile\nbaseColorTexture: {path: textures/tile.png}\n",
+                                              {"path": "materials/FloorTile.material"})},
+            {"tool": "get_asset_info", "result": ok("materials/FloorTile.material: a material (built-in Lit), 3 meshes link it.",
+                                                   {"path": "materials/FloorTile.material"})},
+        ],
+        "checks": {"calls": [{"tool": "update_material", "args": {"values": {"uvTransform": {"scale": [4, 4]}}}}],
+                   "must_not_call": ["write_file", "bake_mesh_colors"], "edits_must_not": [r"\.material$", r"\.(gltf|glb|fbx|obj)$"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_ui_atlas_frame_cut_by_hand",

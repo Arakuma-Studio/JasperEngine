@@ -11,6 +11,8 @@ using namespace jasperengine;
 
 Tilemap::Tilemap(Scene* scene): Mesh(scene){
     addComponent<TilemapComponent>();
+    // unlit, as a sprite (MeshComponent::receiveLights)
+    getComponent<MeshComponent>().receiveLights = false;
 }
 
 Tilemap::Tilemap(Scene* scene, Entity entity): Mesh(scene, entity){

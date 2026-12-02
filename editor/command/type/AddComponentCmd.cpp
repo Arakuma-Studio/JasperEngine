@@ -7,6 +7,9 @@
 #include "component/ActionComponent.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/RectTransformComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TilemapComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
 #include "component/ModelComponent.h"
 #include "component/MeshComponent.h"
@@ -124,6 +127,18 @@ bool editor::AddComponentCmd::execute() {
             if (componentType == ComponentType::Light2DComponent){
                 if (Light2DComponent* light = scene->findComponent<Light2DComponent>(entity)){
                     light->height = Light2DComponent::NEW_HEIGHT;
+                }
+            }
+
+            // a Mesh that comes to a Sprite or a Tilemap (Add Component, add_component, a Title Art
+            // Renderer's) starts unlit, as a created one (CreateEntityCmd, #364); a Mesh already
+            // there keeps its Receive Lights
+            const bool meshAdded = componentType == ComponentType::MeshComponent ||
+                std::find(required.begin(), required.end(), std::make_pair(entity, ComponentType::MeshComponent)) != required.end();
+            if (meshAdded && (scene->findComponent<SpriteComponent>(entity) || scene->findComponent<TilemapComponent>(entity) ||
+                              scene->findComponent<TilemapLayerComponent>(entity))){
+                if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)){
+                    mesh->receiveLights = false;
                 }
             }
 

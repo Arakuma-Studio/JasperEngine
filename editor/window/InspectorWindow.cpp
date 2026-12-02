@@ -8168,8 +8168,16 @@ void editor::InspectorWindow::drawSubmeshMaterialRows(ComponentType cpType, Scen
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.occlusionTexture", "Occlusion Texture", sceneProject, entities, settingsMaterial);
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.normalTexture", "Normal Texture", sceneProject, entities, settingsNormalTexture);
 
-    // Stochastic Tiling of these maps (includes/pbr.glsl), its values while it is on
+    // Tiling and Offset of these maps (Unity's), through the submesh's texture rect
     const std::string materialPrefix = "submeshes[" + std::to_string(s) + "].material.";
+    RowSettings settingsUv = settingsMaterial;
+    settingsUv.help = "How many times the maps repeat across the mesh's UVs (x, y). The textures must repeat. A GameObject "
+                      "whose material is tiled is not drawn in a GPU instancing batch.";
+    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvTransform.scale", "Tiling", sceneProject, entities, settingsUv);
+    settingsUv.help = "Moves the maps across the mesh's UVs (x, y), in texture repeats.";
+    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvTransform.offset", "Offset", sceneProject, entities, settingsUv);
+
+    // Stochastic Tiling of these maps (includes/pbr.glsl), its values while it is on
     RowSettings settingsStochastic = settingsMaterial;
     settingsStochastic.help = "Hides the repetition of the material's tiled maps: hexagonal cells each read them at a random offset "
                               "and blend at their borders, every map alike (shadows and reflections too). Up to three reads per "
@@ -8486,7 +8494,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     }
 
     RowSettings lightsSettings;
-    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only.";
+    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only. New sprites and tilemaps start with it off.";
     propertyRow(RowPropertyType::Bool, cpType, "receiveLights", "Receive Lights", sceneProject, entities, lightsSettings);
 
     RowSettings iblSettings;

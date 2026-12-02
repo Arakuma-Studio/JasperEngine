@@ -136,6 +136,7 @@ using namespace jasperengine::test;
 
         void addSprite(float x, bool normalMap){
             sprite = std::make_unique<Sprite>(&scene);
+            sprite->setReceiveLights(true);   // 2D-lit (new sprites are unlit, #364)
             sprite->setSize(kObjectSize, kObjectSize);
             sprite->setPivotPreset(PivotPreset::CENTER);
             sprite->setPosition(x, 0.0f, 0.0f);
@@ -145,6 +146,7 @@ using namespace jasperengine::test;
         // one tile, the tileset's normal map on its submesh
         void addTile(float x){
             tilemap = std::make_unique<Tilemap>(&scene);
+            tilemap->setReceiveLights(true);
             tilemap->addRect(0, "tile", Rect(0.0f, 0.0f, 1.0f, 1.0f));
             tilemap->addTile(0, Vector2(0.0f, 0.0f), kObjectSize, kObjectSize);
             tilemap->setPosition(x - kObjectSize * 0.5f, -kObjectSize * 0.5f, 0.0f);

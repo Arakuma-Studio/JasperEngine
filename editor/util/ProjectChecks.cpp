@@ -2308,7 +2308,9 @@ std::vector<editor::ProjectChecks::Finding> editor::ProjectChecks::stochasticTil
                          "turn it on per terrain layer (surfaceLayers[N].stochasticTiling) instead");
                     continue;
                 }
-                if (atlas || MeshSystem::usesTextureRect(submesh)) {
+                // (a rect holding only the material's Tiling and Offset keeps it: RenderSystem's textureRectFrame)
+                Rect frame = submesh.textureRect; // Rect compares non-const
+                if (atlas || (MeshSystem::usesTextureRect(submesh) && frame != Rect(0.0f, 0.0f, 1.0f, 1.0f))) {
                     warn(where + ": Stochastic Tiling is on, but the submesh draws through a texture rect (a sprite's atlas frame, "
                          "a tilemap's tiles), whose offset reads would show the neighbouring frames: it is left off", noEffectCode,
                          "turn it off, or draw the texture on a mesh without a texture rect");

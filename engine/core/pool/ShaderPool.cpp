@@ -797,6 +797,10 @@ uint64_t ShaderPool::getGBufferVoxelProperty(){
     return shaderPropertyBit(26);
 }
 
+uint64_t ShaderPool::getGBufferTextureRectProperty(){
+    return shaderPropertyBit(28);
+}
+
 uint64_t ShaderPool::getTerrainWorldProperty(ShaderType shaderType){
     switch (shaderType) {
         case ShaderType::MESH:    return shaderPropertyBit(53);
@@ -859,7 +863,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         // names of their own)
         case ShaderType::MESH:   return 63;
         case ShaderType::DEPTH:  return 27;
-        case ShaderType::GBUFFER: return 28;
+        case ShaderType::GBUFFER: return 29;
         case ShaderType::UI:     return 6;
         case ShaderType::POINTS: return 5;
         // Vc3 Vc4 Pcl, and the ribbon of thick lines and trails: Rib, Tex (its base texture), Pxw
@@ -1088,6 +1092,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // a Voxel Volume's chunk (T6 R49; the colour pass takes it through Lit defines)
             case 26: return shortName ? "Vox" : "Voxel Volume";
             case 27: return shortName ? "Twd" : "Terrain World"; // T4 R58
+            // its UVs through the submesh's texture rect (#592: the material's Tiling and Offset)
+            case 28: return shortName ? "Trt" : "Texture Rect";
         }
     } else if (shaderType == ShaderType::UI) {
         switch (bit) {

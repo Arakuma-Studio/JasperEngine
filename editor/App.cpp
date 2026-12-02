@@ -6536,7 +6536,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      box opacity (#273).
     // v79: shaderpass (#377, #382; after #685's v78): ui.frag's SDF text layers (textParams.shadowUV.z) and the MESH
     //      variants of @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v79";
+    // v80: material Tiling and Offset (#592; after #377's v79): the texture rect moves the first UV set only (mesh.vert,
+    //      surface_vs.glsl), and GBUFFER 'Trt' (gbuffer.vert).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v80";
 }
 
 void editor::App::pushTabNotificationStyle(){

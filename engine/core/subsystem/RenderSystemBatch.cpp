@@ -451,7 +451,6 @@ bool RenderSystem::bakeMeshRecord(BatchRecord& record, MeshComponent& mesh){
     record.normalOffset = batchFloatAttribute(buffer, AttributeType::NORMAL, 3);
     record.tangentOffset = batchFloatAttribute(buffer, AttributeType::TANGENT, 4);
     record.uv1Offset = batchFloatAttribute(buffer, AttributeType::TEXCOORD1, 2);
-    record.uv2Offset = batchFloatAttribute(buffer, AttributeType::TEXCOORD2, 2);
     record.colorOffset = batchFloatAttribute(buffer, AttributeType::COLOR, 4);
     record.extraAttributes.clear();
     for (const auto& attribute : buffer.getAttributes()){
@@ -466,7 +465,7 @@ bool RenderSystem::bakeMeshRecord(BatchRecord& record, MeshComponent& mesh){
     record.source = buffer.getData();
     record.sourceSize = buffer.getSize();
     record.hasRect = submesh.hasTextureRect;
-    record.rect = submesh.textureRect;
+    record.rect = getDrawnTextureRect(submesh);
     record.color = drawnBaseColorFactor(mesh, submesh);
     // a variant reading vertex colour multiplies them by the colour factor (pbr.glsl getBaseColor)
     record.bakesColor = (properties & shaderPropertyBit(10)) && record.colorOffset >= 0;
@@ -495,17 +494,13 @@ bool RenderSystem::bakeMeshRecord(BatchRecord& record, MeshComponent& mesh){
             std::memcpy(vertices + record.spriteFxOffset, &record.spriteFx, sizeof(float) * 4);
         if (record.frameRectOffset >= 0)
             std::memcpy(vertices + record.frameRectOffset, frameRect, sizeof(frameRect));
-        if (record.hasRect){
-            // (surface_vs.glsl surfaceUV1/2: uv * rect.zw + rect.xy, both sets)
-            for (int offset : {record.uv1Offset, record.uv2Offset}){
-                if (offset < 0)
-                    continue;
-                float uv[2];
-                std::memcpy(uv, vertices + offset, sizeof(uv));
-                uv[0] = uv[0] * record.rect.getWidth() + record.rect.getX();
-                uv[1] = uv[1] * record.rect.getHeight() + record.rect.getY();
-                std::memcpy(vertices + offset, uv, sizeof(uv));
-            }
+        if (record.hasRect && record.uv1Offset >= 0){
+            // (surface_vs.glsl surfaceUV1: uv * rect.zw + rect.xy, the first UV set only)
+            float uv[2];
+            std::memcpy(uv, vertices + record.uv1Offset, sizeof(uv));
+            uv[0] = uv[0] * record.rect.getWidth() + record.rect.getX();
+            uv[1] = uv[1] * record.rect.getHeight() + record.rect.getY();
+            std::memcpy(vertices + record.uv1Offset, uv, sizeof(uv));
         }
         if (record.bakesColor){
             float color[4];
@@ -545,7 +540,6 @@ bool RenderSystem::bakeUIRecord(BatchRecord& record, UIComponent& ui, const Vect
     record.normalOffset = -1;
     record.tangentOffset = -1;
     record.uv1Offset = -1;
-    record.uv2Offset = -1;
     record.colorOffset = batchFloatAttribute(buffer, AttributeType::COLOR, 4);
     record.extraAttributes.clear();
     if (record.positionOffset < 0 || (size_t)record.vertexCount * record.stride > buffer.getSize() || record.indexCount == 0)
@@ -948,7 +942,7 @@ bool RenderSystem::submitMesh(Entity entity, MeshComponent& mesh, Transform& tra
         updateMeshBuffers(entity, mesh);
     Submesh& submesh = mesh.submeshes[0];
     const bool bakesNormals = (submesh.shaderProperties & shaderPropertyBit(6)) != 0;
-    Rect currentRect = submesh.textureRect;
+    Rect currentRect = getDrawnTextureRect(submesh);
     // (a write another pass uploaded first: the buffers' write counts)
     if (!record->localValid || record->ui || record->source != mesh.buffer.getData() || record->sourceSize != mesh.buffer.getSize() ||
             record->sourceWrites != mesh.buffer.getWriteCount() || record->indexWrites != mesh.indices.getWriteCount() ||
@@ -1056,7 +1050,7 @@ bool RenderSystem::submitMeshDepth(Entity entity, MeshComponent& mesh, Transform
     if (mesh.needUpdateBuffer)
         updateMeshBuffers(entity, mesh);
     const bool bakesNormals = (submesh.shaderProperties & shaderPropertyBit(6)) != 0;
-    Rect currentRect = submesh.textureRect;
+    Rect currentRect = getDrawnTextureRect(submesh);
     // (a write another pass uploaded first: the buffers' write counts)
     if (!record->localValid || record->ui || record->source != mesh.buffer.getData() || record->sourceSize != mesh.buffer.getSize() ||
             record->sourceWrites != mesh.buffer.getWriteCount() || record->indexWrites != mesh.indices.getWriteCount() ||
