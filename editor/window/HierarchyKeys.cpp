@@ -49,3 +49,25 @@ HierarchyKeyStep hierarchyKeyStep(const std::vector<HierarchyKeyRow>& rows, int 
 }
 
 }
+
+void jasperengine::editor::HierarchyKeyParents::clear() {
+    open.clear();
+    rows = 0;
+    sceneStart = 0;
+    scene = 0;
+}
+
+int jasperengine::editor::HierarchyKeyParents::add(unsigned int sceneId, int depth) {
+    if (rows == 0 || sceneId != scene) {
+        sceneStart = rows;
+        scene = sceneId;
+    }
+    // the rows at its depth or deeper are closed by it
+    while (!open.empty() && open.back().depth >= depth)
+        open.pop_back();
+    // the nearest shallower row, unless a row of another scene lies between (or is it)
+    const int parent = (!open.empty() && open.back().row >= sceneStart) ? open.back().row : -1;
+    open.push_back({rows, depth});
+    rows++;
+    return parent;
+}
