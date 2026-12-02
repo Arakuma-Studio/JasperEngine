@@ -367,6 +367,10 @@ async def test_player_perf_summary(ed: Editor):
     scene = await red_scene(ed)
     # a build holds saved scenes only
     await ed.call("save_scene", scene=scene, path="ProfilerRed.scene")
+    # --quit-after counts frames and the summary whole seconds: uncapped (vsync, on by default, caps
+    # nothing on a virtual display and overrides the target rate) the player draws the 360 frames in
+    # under a second, and the summary has none
+    await ed.call("set_project_settings", values={"player.target_frame_rate": 60, "quality.vsync": False})
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-perf"
     r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
