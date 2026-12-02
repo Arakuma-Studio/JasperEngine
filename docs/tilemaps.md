@@ -78,7 +78,9 @@ terrains of a Dual Grid or LDtk IntGrid layer collide cell by cell; Source Value
 layer's cells by their value's collision (see Values). Geometry Outlines makes merged
 chains; a body resting on them slides across chunk borders without catching. Outlines have no area,
 so an overlap test at a point inside solid ground misses: use Geometry Polygons when your game
-queries points inside walls.
+queries points inside walls. Outlines are one-sided: a body that gets behind a segment (a fast one,
+or one meeting a sharp corner where two tiles' shapes meet) is not pushed back and can pass through
+the ground. Use Geometry Polygons, which are solid, for fast dynamic bodies.
 
 ## Animated tiles
 
@@ -115,7 +117,8 @@ local r = layer.usedRect
 print(layer.cellCount, grid.cellSize, grid.layout)
 ```
 
-Edits in one frame rebuild each touched chunk once. Edits in Play are not saved.
+Edits in one frame rebuild each touched chunk once. A Tilemap Collider 2D collides with the new cells
+from the next physics step, also when the cells change between frames. Edits in Play are not saved.
 
 ## Values
 

@@ -647,6 +647,16 @@ void ElementStyle::ExpandVarShorthands(PropertyDictionary& out_substituted_short
 	}
 }
 
+static unsigned int num_style_changes = 0;
+unsigned int ElementStyle::GetStyleChangeCount()
+{
+	return num_style_changes;
+}
+void ElementStyle::CountStyleChange()
+{
+	num_style_changes++;
+}
+
 #ifdef RMLUI_TESTS_ENABLED
 static int num_definition_updates = 0;
 int ElementStyle::GetNumDefinitionUpdates()
@@ -865,6 +875,7 @@ void ElementStyle::SetCustomProperty(const String& name, const Property& propert
 	inline_properties.SetCustomProperty(name, property);
 	inline_important |= property.important;
 	dirty_variables.insert(name);
+	num_style_changes++;
 }
 
 void ElementStyle::SetVarShorthand(ShorthandId id, const Property& property)
@@ -872,6 +883,7 @@ void ElementStyle::SetVarShorthand(ShorthandId id, const Property& property)
 	inline_properties.SetVarShorthand(id, property);
 	inline_important |= property.important;
 	dirty_var_shorthands.insert(id);
+	num_style_changes++;
 }
 
 void ElementStyle::RemoveProperty(PropertyId id)
@@ -886,13 +898,19 @@ void ElementStyle::RemoveProperty(PropertyId id)
 void ElementStyle::RemoveCustomProperty(const String& name)
 {
 	if (inline_properties.RemoveCustomProperty(name))
+	{
 		dirty_variables.insert(name);
+		num_style_changes++;
+	}
 }
 
 void ElementStyle::RemoveVarShorthand(ShorthandId id)
 {
 	if (inline_properties.RemoveVarShorthand(id))
+	{
 		dirty_var_shorthands.insert(id);
+		num_style_changes++;
+	}
 }
 
 void ElementStyle::SetStyleAttribute(const PropertyDictionary& properties)
@@ -1178,10 +1196,12 @@ float ElementStyle::ResolveRelativeLength(NumericValue value, RelativeTarget rel
 void ElementStyle::DirtyInheritedProperties()
 {
 	dirty_properties |= StyleSheetSpecification::GetRegisteredInheritedProperties();
+	num_style_changes++;
 }
 
 void ElementStyle::DirtyPropertiesWithUnits(Units units)
 {
+	num_style_changes++;
 	// Dirty all the properties of this element that use the unit(s).
 	for (auto it = Iterate(); !it.AtEnd(); ++it)
 	{
@@ -1249,6 +1269,7 @@ void ElementStyle::Shutdown()
 void ElementStyle::DirtyProperty(PropertyId id)
 {
 	dirty_properties.Insert(id);
+	num_style_changes++;
 }
 
 void ElementStyle::SetFontSizeOverride(float size)
@@ -1752,6 +1773,7 @@ ElementStyle::DirtyPropertiesRef ElementStyle::GetDirtyPropertiesRef()
 void ElementStyle::DirtyProperties(const PropertyIdSet& properties)
 {
 	dirty_properties |= properties;
+	num_style_changes++;
 }
 
 const Property* ElementStyle::ResolveVariables(PropertyId id, const Property* property, SmallUnorderedSet<String>& variable_dependencies,

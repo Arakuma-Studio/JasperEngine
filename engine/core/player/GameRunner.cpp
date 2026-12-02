@@ -378,4 +378,21 @@ void runGame(const PlayerConfig& game, const ProjectHooks& hooks, const std::str
     if (start) SceneManager::loadScene(start->id);
 }
 
+void endGame() {
+    RunningGame& state = running();
+    // nothing draws or updates a scene about to go
+    Engine::removeAllScenes();
+    for (auto& [id, scene] : state.slots) {
+        if (!scene) continue;
+        cleanupSceneScripts(scene);
+        SceneManager::removeScenePtr(id);
+        delete scene;
+        scene = nullptr;
+    }
+    SceneManager::clearAll();
+    PrefabManager::clearAll();
+    ObjectManager::clearAll();
+    state = RunningGame();
+}
+
 }  // namespace jasperengine::player

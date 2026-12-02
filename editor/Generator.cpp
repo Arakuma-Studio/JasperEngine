@@ -14,6 +14,7 @@
 #include "util/CMakeText.h"
 #include "util/CxxStandards.h"
 #include "util/FileUtils.h"
+#include "util/Fnv.h"
 #include "util/SafeWrite.h"
 #include "util/ShellEnv.h"
 #include "util/Util.h"
@@ -1712,13 +1713,17 @@ void editor::Generator::writeAgentsFile(const fs::path& projectPath, const fs::p
     const fs::path relativeInternalPath = fs::relative(projectInternalPath, projectPath);
     const fs::path engineApiRelativePath = relativeInternalPath / "engine-api";
 
-    // AGENTS.md and CLAUDE.md are written once, when missing. After that they belong to the
-    // project (agents and people edit them), so the editor never changes an existing file.
+    // AGENTS.md is written when missing, and rewritten only while it is still the editor's own
+    // unedited text (its closing marker's hash matches): a newer editor then refreshes the guide.
+    // Once edited it belongs to the project (agents and people edit it) and is never changed.
     const fs::path agentsFile = projectPath / "AGENTS.md";
     std::error_code ec;
-    // any entry there, a link (even a dangling one) included: never written (through)
+    // any entry there but a regular file, a link (even a dangling one) included: never written (through)
     const fs::file_status agentsStatus = fs::symlink_status(agentsFile, ec);
-    if (fs::exists(agentsStatus) || (ec && agentsStatus.type() != fs::file_type::not_found)) {
+    const bool present = fs::exists(agentsStatus) || (ec && agentsStatus.type() != fs::file_type::not_found);
+    std::string existing;
+    if (present && (!fs::is_regular_file(agentsStatus) || !ProjectChecks::readFile(agentsFile, existing) ||
+                    !isUneditedAgentsText(existing))) {
         writeClaudeFile(projectPath);
         return;
     }
@@ -1787,8 +1792,30 @@ void editor::Generator::writeAgentsFile(const fs::path& projectPath, const fs::p
     agentsContent += "Project Settings > Physics > 3D Physics and Physics 2D > 2D Physics only change the export, which drops a disabled "
                      "backend: code that must build either way guards on `JASPERENGINE_PHYSICS_2D` / `JASPERENGINE_PHYSICS_3D`.\n";
 
-    FileUtils::writeIfChanged(agentsFile, agentsContent);
+    FileUtils::writeIfChanged(agentsFile, withAgentsMarker(agentsContent));
     writeClaudeFile(projectPath);
+}
+
+namespace {
+    const char* const agentsMarkerStart = "<!-- JasperEngine Editor wrote this file (";
+    const char* const agentsMarkerEnd = "); it refreshes it until you edit it. -->\n";
+
+    std::string agentsTextHash(const std::string& body) {
+        char hex[17];
+        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(fnv1a64(std::string_view(body))));
+        return hex;
+    }
+}
+
+std::string editor::Generator::withAgentsMarker(const std::string& body) {
+    return body + "\n" + agentsMarkerStart + agentsTextHash(body) + agentsMarkerEnd;
+}
+
+bool editor::Generator::isUneditedAgentsText(const std::string& text) {
+    const size_t start = text.rfind(std::string("\n") + agentsMarkerStart);
+    if (start == std::string::npos) return false;
+    const std::string body = text.substr(0, start);
+    return text == withAgentsMarker(body);
 }
 
 // Claude Code reads CLAUDE.md, not AGENTS.md: a project without one gets a CLAUDE.md that imports

@@ -256,6 +256,7 @@ namespace jasperengine::editor {
         // then relative paths). All searches the whole project: currentPath is the project root
         // until the search ends, then searchReturnPath again.
         char searchBuffer[128];
+        bool focusSearchRequested = false;    // Ctrl+F: the search field takes the keyboard next frame
         std::string searchText;
         bool searchAll = false;
         fs::path searchReturnPath;
@@ -699,6 +700,8 @@ namespace jasperengine::editor {
         void requestDeleteSelection();
         // the single selected file, else the one under the pointer
         void renameSelectedOrHovered();
+        // Ctrl+F (Cmd+F): the search field takes the keyboard
+        void focusSearch() { focusSearchRequested = true; }
         // Unity's ping: the item flashes in the listing (after revealAsset), scrolled into view
         void pingAsset(const std::string& projectRelative);
     };

@@ -34,6 +34,9 @@ namespace jasperengine{
             int beat = 0;
             double bpm = 0.0;
             bool crossfading = false;
+            // Audio.setMusicVolume / setMusicPitch, now
+            float volume = 1.0f;
+            float pitch = 1.0f;
             // the group its voice plays through, by name ("Master")
             std::string group;
         };
@@ -44,6 +47,12 @@ namespace jasperengine{
         static void stop(float fadeSeconds, const std::string& sync);
         static bool advance();
         static SoundHandle stinger(const std::string& eventOrClip, const std::string& sync);
+        // a linear volume and a relative speed on every track, this one and those that follow,
+        // reached linearly over `seconds` of unscaled time; 1 and 1 after reset
+        static void setMusicVolume(float volume, float seconds);
+        static void setMusicPitch(float pitch, float seconds);
+        static float getMusicVolume();
+        static float getMusicPitch();
 
         // Once a frame (Engine::runFrame, after the scenes, before the deterministic mix) with the
         // frame's unscaled time: the sections the audio thread began, the beat and section

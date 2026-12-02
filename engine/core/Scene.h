@@ -22,6 +22,7 @@ namespace jasperengine{
 
     class Camera;
     class SceneBvh;
+    class BakedLightingRuntime;
 
     // LightState, ShadowQuality and SceneColorScale live in SceneSettings.h (they are scene-setting types).
 
@@ -48,6 +49,10 @@ namespace jasperengine{
         // the scene clock (getSceneTime), never saved
         double sceneTime = 0.0;
         bool sceneTimePaused = false;
+        // the light effects' clock in the editor's edit mode (getLightEffectsTime), never saved
+        bool lightEffectsEditMode = false;
+        bool lightEffectsPreview = false;
+        double lightEffectsPreviewTime = 0.0;
 
         UIEventState uiEventState;
 
@@ -72,6 +77,8 @@ namespace jasperengine{
         // the picking BVH, made by the first query (getPickBvh); until then the hooks below
         // cost one pointer test
         std::unique_ptr<SceneBvh> pickBvh;
+        // the scene's baked lighting (S105), made when data is first handed to it
+        std::unique_ptr<BakedLightingRuntime> bakedLightingRuntime;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
 
@@ -239,6 +246,13 @@ namespace jasperengine{
         // the entity's bounds changed (RenderSystem): its leaf is refitted at the next query
         void markPickDirty(Entity entity) { if (pickBvh) notifyPickDirty(entity); }
 
+        // The scene's baked lighting (docs/specs/S105-baked-dynamic-lighting.md): its loaded
+        // .lightbake and each light's and receiver's state at run time. Made on the first call
+        // (the loader or the editor handing it data), destroyed with the scene
+        BakedLightingRuntime& getBakedLightingRuntime();
+        // null until then: a scene that never had baked data does no baked work
+        BakedLightingRuntime* findBakedLightingRuntime() const { return bakedLightingRuntime.get(); }
+
         void setMeshLodEnabled(bool enabled);
         bool isMeshLodEnabled() const;
 
@@ -291,6 +305,24 @@ namespace jasperengine{
         void setWaterWakeFade(float fade);
         float getWaterWakeFade() const;
 
+        // Baked dynamic lighting (SceneSettings, S105 R83): the scene's .lightbake and the
+        // settings its next bake runs with. The setters store the nearest allowed value
+        // (bakedlighting::snap*); the bake reads them, nothing per frame does
+        void setBakedLighting(const AssetRef& lightBake);
+        const AssetRef& getBakedLighting() const;
+        void setBakeTexelsPerMeter(float texelsPerMeter);
+        float getBakeTexelsPerMeter() const;
+        void setBakeMaxAtlasSize(int size);
+        int getBakeMaxAtlasSize() const;
+        void setBakeMaskChannels(int channels);
+        int getBakeMaskChannels() const;
+        void setBakeBounceChannels(int channels);
+        int getBakeBounceChannels() const;
+        void setBakeBounceSamples(int samples);
+        int getBakeBounceSamples() const;
+        void setBakeDepthTileSize(int size);
+        int getBakeDepthTileSize() const;
+
         // The clock of this scene's game-time animation (library:water's waves, ripples and
         // caustics, any shader declaring a sceneTime member, Water.getTime): the seconds the scene
         // has run, scaled by Time.timeScale. Engine::runFrame advances it with the game's frame
@@ -305,6 +337,19 @@ namespace jasperengine{
         void advanceSceneTime(double delta, bool evenWhenPaused = false);
         void setSceneTimePaused(bool paused);
         bool isSceneTimePaused() const;
+
+        // The clock of light effects and patterns (docs/specs/S105-baked-dynamic-lighting.md R4):
+        // the scene time (getSceneTime: the time scale, pauses and a pinned shader time) in a game
+        // and in Play. The editor puts a scene it edits in edit mode, where the clock is 0 unless
+        // Preview Effects (the Lighting window) is on: then it is a preview clock the editor
+        // advances (a pinned shader time replaces it). Never saved.
+        void setLightEffectsEditMode(bool editMode);
+        bool isLightEffectsEditMode() const;
+        void setLightEffectsPreview(bool preview);
+        bool isLightEffectsPreview() const;
+        // adds delta (seconds) to the preview clock while Preview Effects is on
+        void advanceLightEffectsPreview(double delta);
+        double getLightEffectsTime() const;
 
         void setSSAOEnabled(bool ssaoEnabled);
         bool isSSAOEnabled() const;
@@ -462,6 +507,8 @@ namespace jasperengine{
         float getPhysics2DContactDampingRatio() const;
         void setPhysics2DContactPushSpeed(float contactPushSpeed);
         float getPhysics2DContactPushSpeed() const;
+        void setPhysics2DContactOffset(float contactOffset);
+        float getPhysics2DContactOffset() const;
         void setPhysics2DJointHertz(float jointHertz);
         float getPhysics2DJointHertz() const;
         void setPhysics2DJointDampingRatio(float jointDampingRatio);

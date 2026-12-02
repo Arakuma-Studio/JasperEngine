@@ -90,6 +90,22 @@ async def test_app_events_keep_the_documented_order(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_editor_pause_is_not_an_app_pause(ed: Editor):
+    # the editor's pause, step and resume are Play controls: the game hears no lifecycle event (#553)
+    s = await setup(ed)
+    await ed.call("play", action="start", scene=s["scene"])
+    try:
+        await lua(ed, "platformLog = {}")
+        await ed.call("play", action="pause")
+        await ed.call("play", action="step")
+        await ed.call("play", action="resume")
+        ed.check_eq(await log_since_start(ed), [])
+        state = (await ed.call("get_play_state"))["platform"]
+        ed.check(state["focused"] and not state["paused"], f"still focused and running: {state}")
+    finally:
+        await ed.call("play", action="stop")
+
+
 async def test_a_simulated_pause_ends_with_the_play(ed: Editor):
     s = await setup(ed)
     await ed.call("play", action="start", scene=s["scene"])
@@ -268,6 +284,10 @@ async def test_player_settings_round_trip_and_play_start(ed: Editor):
         msg = await ed.call("set_project_settings", values={key: True}, expect_error=True)
         ed.check_in("renamed", msg)
         ed.check_in(hint, msg)
+    # a project.yaml key names its setting (#94: only the categories were listed)
+    for key, setting in (("canvasWidth", "graphics.canvas_width"), ("canvasHeight", "graphics.canvas_height")):
+        msg = await ed.call("set_project_settings", values={key: 1920}, expect_error=True)
+        ed.check_in(setting, msg)
     bad = await ed.call("set_project_settings", values={"player.allowed_orientations": []}, expect_error=True)
     ed.check_in("non-empty", bad)
 

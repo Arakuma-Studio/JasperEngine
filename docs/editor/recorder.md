@@ -6,6 +6,9 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
 ## Settings
 
 - **Recorder**: Image Sequence or Movie. **Capture**: Game View.
+- **Shadow Debug View**: None, or what the Scene view's shadow debug views show (Cascades,
+  Shadow Factor, Texel Density, Cache) in place of the shading of lit surfaces, in the recording
+  only: Shadow Factor is a grey mask of where the main light reaches. Not saved.
 - **Output Resolution**: Match Game View, 480p, 720p, 1080p, 1440p, 2160p, or Custom (16-8192
   and at most the GPU's largest texture; movies round to even sizes).
 - **Frame Rate**: 24, 25, 30, 50, 60 or Custom (1-240).
@@ -16,7 +19,9 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
 - **Output Folder** (default `<project>/Recordings`, left out of version control and exports)
   and **File Name** with `<Scene>`, `<Take>`, `<Date>`, `<Time>`, `<Resolution>` and, for
   sequences, `<Frame>` (4 digits from the first recorded frame). Defaults: `<Scene>_<Take>` and
-  `<Scene>_<Take>/frame_<Frame>`.
+  `<Scene>_<Take>/frame_<Frame>`. A movie whose name is taken gets `<name> (2)` unless
+  **Overwrite Existing** is on: then the finished movie replaces the old file (in one rename, so
+  the name never holds half of either). A sequence writes its frames over the files of their names.
 - **Take** goes up after each recording.
 - Movies: **Format** MP4 (H.264) or MOV (ProRes 422 HQ, when your FFmpeg has `prores_ks`),
   **Quality** Low/Medium/High (CRF 28/23/18 for libx264; a bitrate for hardware encoders),
@@ -38,8 +43,9 @@ h264_amf and libopenh264. Without FFmpeg or an H.264 encoder Movie is disabled w
   needed. **Stop Recording**, F10, stopping Play or the end of the Recording Mode finishes it.
 - While recording the game runs at exactly 1 / Frame Rate per frame, VSync is off and every
   editor frame renders one game frame, so a recording is the same however fast the computer is.
-  Pause stops the capture; Step records one frame. The Game view shows "REC 00:12 · frame 734"
-  (not in the recording).
+  A paused Play records the frozen game with its UI still running (a pause menu), with a
+  warning; Step advances it one frame. The Game view shows "REC 00:12 · frame 734" (not in the
+  recording). A recording no game frame reaches for 30 s (the app paused) fails, saying why.
 - Frames are never dropped: when the encoder falls behind, the editor waits for it.
 - **Capture Audio** takes the game's sound from the deterministic audio driver, in step with the frames (you hear nothing
   while it records; the window says so) and muxes it in at the end (AAC 192 kb/s in MP4, PCM in
@@ -50,6 +56,9 @@ h264_amf and libopenh264. Without FFmpeg or an H.264 encoder Movie is disabled w
   recording, naming it. Objects that never report loaded are waited for 6 s once, with a warning.
 - At the end the Console says "Recorded N frames to <path>", and `<output>.recording.json` holds
   `{frames, fps, width, height, encoder, scene, take, startFrame, warnings}`.
+- Play ending before the Frame Interval or Time Interval does (a script error stops it, or you do)
+  keeps the frames recorded, with a warning: "Recorded only 209 of 900 frames ... Play ended
+  first" (`record_game` fails, naming the last error logged).
 
 ## When a recording fails
 
@@ -81,5 +90,5 @@ jasperengine-editor call --project MyGame --wait-job record_game --frames 90 --f
 ```
 
 `record_game` takes `frames` or `seconds`, `start_frame`, `fps`, `width`/`height`, `format`
-(png, mp4, mov), `quality`, `audio`, `output` and `exit_play`, and returns the sidecar with the
-files (`jasper://docs/editor-tools`).
+(png, mp4, mov), `quality`, `audio`, `output`, `overwrite`, `shadows_debug_view` (none, shadow_factor, cascades) and `exit_play`,
+and returns the sidecar with the files (`jasper://docs/editor-tools`).

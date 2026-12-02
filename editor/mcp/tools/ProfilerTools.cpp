@@ -39,11 +39,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
+#include <memory>
 #include <map>
+#include <memory>
 
 namespace jasperengine::editor::mcp {
 
@@ -418,7 +422,59 @@ void getRenderStatsTool(const CallPtr& call){
                 std::to_string(savedByBatching) + ")";
     if (!data["drawn"].get<bool>())
         text += " (this view has not drawn in a recorded frame)";
-    call->ok(text + ".", data);
+    const int samples = std::clamp(call->args().value("samples", 1), 1, 120);
+    if (samples <= 1){
+        call->ok(text + ".", data);
+        return;
+    }
+    // samples: the view's next frames read one by one (a single frame swings after a camera move, #593)
+    struct Series {
+        std::vector<double> draws, mainDraws, instanced, triangles, cpuMs;
+        uint64_t lastFrame = 0;
+    };
+    auto series = std::make_shared<Series>();
+    auto take = [series, tag](){
+        const RenderStats stats = SystemRender::getRenderStats(tag);
+        if (!stats.valid || (!series->draws.empty() && stats.frame == series->lastFrame))
+            return;
+        series->lastFrame = stats.frame;
+        series->draws.push_back(stats.drawCalls);
+        series->mainDraws.push_back(stats.mainDraws);
+        series->instanced.push_back(stats.instancedDraws);
+        series->triangles.push_back((double)stats.triangles);
+        series->cpuMs.push_back(FrameTimes::latest().cpuMs);
+    };
+    take();
+    App* app = &call->ctx().app();
+    call->waitUntil([series, take, samples, app](){
+        take();
+        if ((int)series->draws.size() >= samples)
+            return true;
+        app->requestRedraw();
+        return false;
+    }, 15000, [call, data, text, series](bool timedOut) mutable {
+        auto range = [](const std::vector<double>& values){
+            if (values.empty())
+                return Json(nullptr);
+            double sum = 0.0;
+            for (double value : values) sum += value;
+            return Json{{"min", round3(*std::min_element(values.begin(), values.end()))}, {"avg", round3(sum / (double)values.size())},
+                        {"max", round3(*std::max_element(values.begin(), values.end()))}};
+        };
+        Json sampled = {{"frames", series->draws.size()}, {"draw_calls", range(series->draws)}, {"main_draw_calls", range(series->mainDraws)},
+                        {"instanced_draws", range(series->instanced)}, {"triangles", range(series->triangles)}, {"cpu_ms", range(series->cpuMs)}};
+        if (timedOut)
+            sampled["timed_out"] = true;
+        data["samples"] = sampled;
+        if (!series->draws.empty()){
+            const Json& draws = sampled["draw_calls"];
+            text += "; over " + std::to_string(series->draws.size()) + " frames: " + draws["min"].dump() + "-" + draws["max"].dump() +
+                    " draws (avg " + draws["avg"].dump() + ")";
+        }
+        if (timedOut)
+            text += " (fewer frames drew in 15 s than asked)";
+        call->ok(text + ".", data);
+    });
 }
 
 // ------------------------------------------------------------------ get_frame_times
@@ -538,6 +594,9 @@ std::string resolveSavePath(const CallPtr& call, const std::string& path){
     return out.lexically_normal().string();
 }
 
+// No frame drawn for this long ends a capture
+constexpr double kCaptureStallSeconds = 60.0;
+
 void profilerCaptureTool(const CallPtr& call){
     const Json& args = call->args();
     const uint32_t frames = (uint32_t)std::clamp(args.value("frames", 120), 1, 600);
@@ -564,17 +623,32 @@ void profilerCaptureTool(const CallPtr& call){
     }
     App& app = call->ctx().app();
     app.requestContinuousFrames(1.0);
-    const int timeoutMs = (int)std::clamp(frames * 250.0, 30000.0, 300000.0);
-    call->waitUntil([id, &app](){
+    // Guarded against an editor that stopped drawing, not by a wall-clock budget: a frame takes
+    // any time under software rendering or a recording's 1080p PNG writes, and the frames asked
+    // for must all be drawn (as PlayTools' frame waits).
+    struct Progress {
+        uint64_t frame = FrameTimes::currentFrame();
+        std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now();
+    };
+    auto progress = std::make_shared<Progress>();
+    call->waitUntil([id, &app, progress](){
         app.requestContinuousFrames(1.0);
         profiler::CaptureInfo info;
-        return !profiler::captureInfo(id, info) || info.complete;
-    }, timeoutMs, [call, id, gpu, previousDeep, savePath, frames](bool timedOut){
+        if (!profiler::captureInfo(id, info) || info.complete)
+            return true;
+        const auto now = std::chrono::steady_clock::now();
+        const uint64_t frame = FrameTimes::currentFrame();
+        if (frame != progress->frame){
+            progress->frame = frame;
+            progress->at = now;
+        }
+        return std::chrono::duration<double>(now - progress->at).count() >= kCaptureStallSeconds;
+    }, 0, [call, id, gpu, previousDeep, savePath, frames](bool){
         profiler::setDeepLua(previousDeep);
         if (gpu)
             SystemRender::releaseGpuTiming();
         profiler::CaptureInfo info;
-        if (timedOut || !profiler::captureInfo(id, info) || !info.complete){
+        if (!profiler::captureInfo(id, info) || !info.complete){
             const uint32_t recorded = profiler::captureInfo(id, info) ? info.framesRecorded : 0;
             profiler::cancelCapture();
             call->fail("Only " + std::to_string(recorded) + " of " + std::to_string(frames) +
@@ -1249,9 +1323,10 @@ void registerProfilerTools(McpRegistry& registry){
         tool.description =
             "A view's last drawn frame: draws, instances, triangles, vertices, passes, pipelines/bindings, uniform and upload bytes, "
             "alive resources, pipeline cache, cpu_ms, fps, gpu{available,reason,frame_ms,semantics}, html_ui, shader_creation{mode,"
-            "pending_*,max_main_ms,warmup}, lod{lod_histogram,fading,culled_by_size,fade_draws}, batching. One frame is one sample. "
+            "pending_*,max_main_ms,warmup}, lod{lod_histogram,fading,culled_by_size,fade_draws}, batching. samples: min/avg/max over frames. "
             "gpu.frame_ms is null until GPU timing ran (get_gpu_passes arms it). culling: what is culled or frozen. Also jasper://stats.";
-        tool.inputSchema = object({{"view", viewSchema()}, {"batch_breaks", integer("Lists the first N draws that did not batch and why.", 0, 100)}});
+        tool.inputSchema = object({{"view", viewSchema()}, {"batch_breaks", integer("Lists the first N draws that did not batch and why.", 0, 100)},
+                                   {"samples", integer("", 1, 120)}});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
         tool.handler = getRenderStatsTool;

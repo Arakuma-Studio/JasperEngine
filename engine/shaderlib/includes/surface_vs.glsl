@@ -37,7 +37,9 @@
 // amount by it, or a faded instance keeps a dot of that size.
 //
 // A required input the mesh lacks gets a fallback: the normal is the model's +Y, a UV is
-// 0 and the colour white. SURFACE_NO_VERTEX_COLOR (defined before including) keeps the
+// 0 and the colour white. The hooks below see the mesh's normal and uv only when the manifest
+// requires them: @require vertexnormals / vertexuv1 feed the vertex stage alone (no v_normal,
+// no v_uv1); without either the hook gets the fallback (check_shader warns when it reads it). SURFACE_NO_VERTEX_COLOR (defined before including) keeps the
 // vertex colour attribute out of v_color (the instance colour still applies); the
 // attribute is then read only for v_rawColor (SURFACE_RAW_COLOR) and, when the shader also
 // defines SURFACE_DISPLACE_COLOR, for the displacement hook's colour (white otherwise).
@@ -159,7 +161,7 @@ in vec3 a_position;
     #define TERRAIN_NO_SURFACE_VARYINGS
     #include "includes/terrain_vs.glsl"
 #endif
-#ifdef HAS_UV_SET2
+#if defined(HAS_UV_SET2) || (defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL))
     in vec2 a_texcoord2;
 #endif
 // the vertex colour attribute is declared only where something reads it (a GL driver drops
@@ -247,6 +249,11 @@ in vec3 a_position;
 #endif
 #ifdef SURFACE_COLOR
     out vec4 v_color;
+#endif
+// S105 R34: a baked receiver's lightmap coordinate (includes/baked_lighting.glsl), the second UV
+// set before any rect
+#if defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL)
+    out vec2 v_lightmapUV;
 #endif
 #ifdef SURFACE_RAW_COLOR
     out vec4 v_rawColor;
@@ -549,6 +556,9 @@ void main() {
     #endif
     #ifdef SURFACE_UV2
         v_uv2 = surfaceUV2();
+    #endif
+    #if defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL)
+        v_lightmapUV = a_texcoord2;
     #endif
     #ifdef SURFACE_COLOR
         v_color = color;

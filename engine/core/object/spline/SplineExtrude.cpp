@@ -85,6 +85,9 @@ float SplineExtrude::getTilesPerMetreU() const{ return component().tilesPerMetre
 void SplineExtrude::setTilesPerMetreV(float value){ component().tilesPerMetreV = value; }
 float SplineExtrude::getTilesPerMetreV() const{ return component().tilesPerMetreV; }
 
+void SplineExtrude::setUVOffset(Vector2 value){ component().uvOffset = value; }
+Vector2 SplineExtrude::getUVOffset() const{ return component().uvOffset; }
+
 void SplineExtrude::setLevelCourseV(bool value){ component().levelCourseV = value; }
 bool SplineExtrude::isLevelCourseV() const{ return component().levelCourseV; }
 
@@ -114,6 +117,9 @@ float SplineExtrude::getStationSpacing() const{ return component().stationSpacin
 
 void SplineExtrude::setCollision(SplineCollision value){ component().collision = value; }
 SplineCollision SplineExtrude::getCollision() const{ return component().collision; }
+
+void SplineExtrude::setChainSide(SplineChainSide value){ component().chainSide = value; }
+SplineChainSide SplineExtrude::getChainSide() const{ return component().chainSide; }
 
 static SplineSystem* splineSystemOf(Scene* scene){
     return scene ? scene->findSystem<SplineSystem>().get() : nullptr;

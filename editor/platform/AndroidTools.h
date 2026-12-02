@@ -7,8 +7,8 @@
 // 17+ (java, keytool, jarsigner), the SDK's build-tools 35.0.0+ (aapt2, zipalign, apksigner) and
 // its platform android-<targetSdk>, and for a bundle bundletool 1.17.2 (downloaded once by the build,
 // its sha256 pinned, see PinnedDownload.h).
-// Found through Preferences > External Tools (androidSdk, jdk), then ANDROID_HOME /
-// ANDROID_SDK_ROOT / JAVA_HOME, then PATH. No NDK, CMake or Gradle.
+// Found through Preferences > External Tools (androidSdk, jdk), then the pinned ones the editor installed
+// (editor/toolchains/Toolchains.h, S103 R1), then ANDROID_HOME / ANDROID_SDK_ROOT / JAVA_HOME, then PATH.
 
 #include "platform/ExternalTools.h"
 
@@ -48,6 +48,9 @@ namespace jasperengine::editor::platform {
         static std::filesystem::path bundletoolJar(const std::function<bool()>& cancelled, std::string& error);
         // `apksigner verify --verbose`: true when it accepts; its output in `output`
         static bool verifyApk(const std::filesystem::path& apk, std::string& output, std::string& error);
+        // how apksigner runs: its jar with the toolchain's java (the build-tools' apksigner script looks for java on
+        // PATH, which the editor's pinned JDK is not on; on Windows it is a batch file); the script when the jar is missing
+        static std::vector<std::string> apksignerCommand(const AndroidToolchain& tools);
         // `aapt2 dump badging`: true with its output; false with error when aapt2 is missing or fails
         static bool dumpBadging(const std::filesystem::path& apk, std::string& output, std::string& error);
     };

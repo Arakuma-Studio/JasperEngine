@@ -253,3 +253,168 @@ TEST(CompatAnimationNative, PhaseTwoRewritesWithoutTheFeatures){
     EXPECT_TRUE(outline.has("box-shadow 0.15s steps(3, jump-start) 0.05s")) << outline.rcss;
     EXPECT_TRUE(outline.has("transition: background 0.2s")) << outline.rcss;
 }
+
+namespace {
+
+    // the engine's renderer culls, so RmlUi keeps the transform states it computed until something dirties them (FORK.md
+    // S16-F6): with the recording interface alone it computed them again every frame and hid stale ones
+    class CullingRecording : public test::RecordingRenderInterface {
+    public:
+        bool CullsOffscreenPaint() override{ return true; }
+    };
+
+    // a context of the fork alone, on HtmlUIClock's fixed time, drawn into a culling recording
+    class ForkAnimationScope {
+    public:
+        explicit ForkAnimationScope(const char* name): name(name){
+            HtmlUIClock::setFixedTime(0.0);
+            context = Rml::CreateContext(name, Rml::Vector2i(400, 300), &recording);
+        }
+        ~ForkAnimationScope(){
+            if (document)
+                document->Close();
+            if (context){
+                context->Update();
+                Rml::RemoveContext(name);
+            }
+            Rml::ReleaseTextures(&recording);
+            Rml::ReleaseRenderManagers();
+            HtmlUIClock::reset();
+        }
+        bool load(const std::string& rml){
+            document = context ? context->LoadDocumentFromMemory(rml) : nullptr;
+            if (document)
+                document->Show();
+            return document != nullptr;
+        }
+        // an update and a drawn frame at `seconds` (transform states are made when drawn)
+        void frame(double seconds){
+            HtmlUIClock::setFixedTime(seconds);
+            context->Update();
+            recording.beginFrame();
+            context->Render();
+        }
+        Rml::Element* byId(const char* id){ return document->GetElementById(id); }
+        Rml::Element* hit(float x, float y){ return context->GetElementAtPoint(Rml::Vector2f(x, y)); }
+
+        CullingRecording recording;
+        Rml::Context* context = nullptr;
+        Rml::ElementDocument* document = nullptr;
+        std::string name;
+    };
+
+}
+
+// #270 (#271, #279): a transform animation that ends in 'none' takes its element out of being a stacking context; the
+// children it had there combine their transforms with another stacking parent from then on. They kept the last sampled
+// pose (drawn there and hit there) until a layout, when the end came in one frame: a stepped drop-in left a panel's title
+// 90 px up, a pop-in left a card's content at 112%.
+TEST(CompatAnimationNative, ChildrenFollowWhenATransformAnimationEnds){
+    ASSERT_TRUE(HtmlUI::acquire());
+    {
+        ForkAnimationScope scope("animation-native-stale-children");
+        ASSERT_NE(scope.context, nullptr);
+        ASSERT_TRUE(scope.load(
+            "<rml><head><style>"
+            "body { display: block; width: 400px; height: 300px; margin: 0; }"
+            "div { display: block; }"
+            "#panel { position: absolute; left: 0; top: 100px; width: 100px; height: 100px; animation: drop 1s steps(8); }"
+            "#card { position: absolute; left: 200px; top: 100px; width: 100px; height: 100px; animation: pop 0.3s; }"
+            "#title, #face { width: 100px; height: 50px; }"
+            "@keyframes drop { from { transform: translateY(-90px); } to { transform: translateY(0px); } }"
+            "@keyframes pop { from { transform: scale(0.5); } 80% { transform: scale(1.5); } to { transform: scale(1); } }"
+            "</style></head><body><div id='panel'><div id='title'/></div><div id='card'><div id='face'/></div></body></rml>"));
+        Rml::Element* title = scope.byId("title");
+        Rml::Element* face = scope.byId("face");
+        ASSERT_TRUE(title && face);
+
+        scope.frame(0.0);
+        scope.frame(0.24);
+        // the card at its 80% keyframe: its face scaled 1.5 about the card's centre (250, 150), x 175..325, y 75..150
+        EXPECT_EQ(scope.hit(180.f, 90.f), face);
+        scope.frame(0.5);
+        // half way (steps(8)): the title rides its panel 45 px up, y 55..105
+        EXPECT_EQ(scope.hit(50.f, 60.f), title) << "the title is drawn and hit where its panel is";
+        EXPECT_NE(scope.hit(50.f, 125.f), title);
+
+        // one slow frame past both ends: no transform is left anywhere
+        scope.frame(1.5);
+        EXPECT_EQ(title->GetTransformState(), nullptr) << "the title kept its panel's last pose";
+        EXPECT_EQ(face->GetTransformState(), nullptr) << "the face kept its card's last scale";
+        EXPECT_EQ(scope.hit(50.f, 125.f), title) << "the title is hit at rest, y 100..150";
+        EXPECT_NE(scope.hit(50.f, 60.f), title);
+        EXPECT_NE(scope.hit(180.f, 90.f), face) << "the face is hit at rest, x 200..300";
+        EXPECT_EQ(scope.hit(250.f, 125.f), face);
+    }
+    HtmlUI::release();
+}
+
+// #274 (#278): a translation in % inside @keyframes is a percentage of the element's box at each sample. It was resolved
+// once, when the animation started: in the update that creates it the element is not laid out yet (0 px wide), so a
+// title's slide and a shine's sweep never moved (computed 'translateX(0px)'). With a skew after it (the shine) too.
+TEST(CompatAnimationNative, KeyframePercentTranslationsFollowTheBox){
+    ASSERT_TRUE(HtmlUI::acquire());
+    {
+        ForkAnimationScope scope("animation-native-percent-translate");
+        ASSERT_NE(scope.context, nullptr);
+        ASSERT_TRUE(scope.load(
+            "<rml><head><style>"
+            "body { display: block; width: 400px; height: 300px; margin: 0; }"
+            "div { display: block; position: absolute; left: 0; height: 50px; }"
+            "#slide { top: 0; width: 200px; animation: slide 1s linear; }"
+            "#shine { top: 100px; width: 50px; animation: sweep 1s linear; }"
+            "@keyframes slide { from { transform: translateX(0%); } to { transform: translateX(100%); } }"
+            "@keyframes sweep { from { transform: translateX(0%) skewX(-20deg); } to { transform: translateX(440%) skewX(-20deg); } }"
+            "</style></head><body><div id='slide'/><div id='shine'/></body></rml>"));
+        Rml::Element* slide = scope.byId("slide");
+        Rml::Element* shine = scope.byId("shine");
+        ASSERT_TRUE(slide && shine);
+
+        scope.frame(0.0);
+        scope.frame(0.5);
+        // half of 100% of 200 px; the box at rest is x 0..200
+        EXPECT_EQ(scope.hit(250.f, 25.f), slide) << "the slide moved 100 px";
+        EXPECT_NE(scope.hit(50.f, 25.f), slide);
+        // half of 440% of 50 px: the skew turns about the centre (25, 125), which moves 110 px
+        EXPECT_EQ(scope.hit(135.f, 125.f), shine) << "the shine swept 110 px";
+        EXPECT_NE(scope.hit(25.f, 125.f), shine);
+
+        // a box that changes size changes what the percentages are (from the frame after its layout: an update samples
+        // the animations before it lays the document out)
+        slide->SetProperty("width", "100px");
+        scope.frame(0.75);
+        scope.frame(0.75);
+        EXPECT_EQ(scope.hit(160.f, 25.f), slide) << "75% of the new 100 px: x 75..175";
+        EXPECT_NE(scope.hit(185.f, 25.f), slide);
+    }
+    HtmlUI::release();
+}
+
+// #276: keyframe selectors merge only when they name the same time. Within 0.01% they merged, so a hard switch written as
+// "hold to 39.99%, jump at 40%" became one keyframe at 39.99% and a fade over the whole first segment.
+TEST(CompatAnimationNative, NearbyKeyframesStayApart){
+    const Rewritten out = rewrite(".f { animation: frame 1s linear; }\n@keyframes frame { 0%, 39.99% { opacity: 1; } 40%, 100% { opacity: 0; } }",
+                                  ForkFeatures::present());
+    EXPECT_TRUE(out.has("39.99%")) << out.rcss;
+    EXPECT_TRUE(out.has("40%")) << out.rcss;
+
+    ASSERT_TRUE(HtmlUI::acquire());
+    {
+        ForkAnimationScope scope("animation-native-nearby-keyframes");
+        ASSERT_NE(scope.context, nullptr);
+        ASSERT_TRUE(scope.load(
+            "<rml><head><style>"
+            "body { display: block; width: 400px; height: 300px; margin: 0; }"
+            "#frame { display: block; width: 50px; height: 50px; animation: frame 1s linear; }"
+            "@keyframes frame { 0%, 39.99% { opacity: 1; } 40%, 100% { opacity: 0; } }"
+            "</style></head><body><div id='frame'/></body></rml>"));
+        Rml::Element* frame = scope.byId("frame");
+        ASSERT_NE(frame, nullptr);
+        scope.frame(0.0);
+        scope.frame(0.3);
+        EXPECT_FLOAT_EQ(frame->GetComputedValues().opacity(), 1.0f) << "held until 39.99%";
+        scope.frame(0.5);
+        EXPECT_FLOAT_EQ(frame->GetComputedValues().opacity(), 0.0f) << "switched at 40%";
+    }
+    HtmlUI::release();
+}

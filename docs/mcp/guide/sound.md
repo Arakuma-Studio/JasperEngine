@@ -106,6 +106,8 @@ and the differences in words. The distance says how alike the measurements are, 
 `edit_sound_event {path, create: true, slice: {source, ...}}` cuts a project audio file of several takes into
 `<event stem>_01.wav`, `_02.wav`... beside the new event, a shuffle event of them, in one undo step. A clip's `.meta`
 holds the source's type, labels and licence, `provenance.sliced_from` and a click-safe fade on an edge that would click.
+Slices of an `ambience` or `music` source are untyped, so `analyze_audio` judges them by their measured kind;
+`type` sets the slices' and the event's type (`""`: untyped).
 The source stays as it is, and a target that exists refuses the whole call.
 
 - `gate_db` (-40): an onset counts when the level reaches this re the file's peak within 50 ms.
@@ -165,6 +167,10 @@ Make one with `edit_sound_event`, then point an AudioSource at it with `set_prop
 | `spatial` | the source's | `{min_distance, max_distance, attenuation, rolloff, doppler}` |
 | `type` | none | a sound type (`footstep`, `impact`, `ui`...) |
 
+- **Nested containers:** a clip may be another `.soundevent` (a splash = a `layer` of a fixed body and a `random`
+  event of extras): each play takes that event's own pick, its volume, pitch and delay added to the entry's. The outer
+  event's limits, loop, group and spatial apply; the nested one's are not used. Up to 4 levels; one that loops back is
+  skipped and listed in `problems`. Not in a music playlist.
 - **Limits act in order:** cooldown, instance limit (a steal stops the old voices first), the source's
   `maxVoices`, the global `audio.max_voices`.
 - **Same picks every run:** without a device (the null driver, `--headless`) picks use the project's
@@ -213,6 +219,8 @@ Never write a music manager: use the music system. It plays one track that survi
 - **Switch:** `Audio.playMusic(x, {crossfade, sync, snapshot, group, volume})`: `sync` `now`, `beat`, `bar` or
   `section_end` starts it on that boundary of the playing track, sample-exact; `snapshot` reaches that mixer
   snapshot at the same moment. `Audio.stopMusic(fade, {sync})`.
+- **Live volume and pitch:** `Audio.setMusicVolume(v, seconds)`, `Audio.setMusicPitch(p, seconds)` (a duck, a slow
+  motion) apply to the playing track and the ones after it; `get_play_state` `audio.music` shows `volume` and `pitch`.
 - **Stingers:** `Audio.playStinger(x, "beat"|"bar"|"now")` lands on the music's next beat or bar.
 - **Callbacks:** `Audio.onMusicBeat:add(tag, function(bar, beat) end)`, `Audio.onMusicSection`; per frame, not
   sample-exact. `Audio.getMusic()`, `getMusicTime()`, `getMusicPosition()`.

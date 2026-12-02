@@ -60,6 +60,13 @@ namespace jasperengine {
         static bool isGuid(const std::string& text);
         // names an event: a .soundevent path, or the GUID of one
         static bool isEventName(const std::string& text);
+        // A clip entry that is another Sound Event (a nested container): the name find() takes, its
+        // GUID or else its path; "" for an audio clip. A play takes the nested event's own pick in
+        // place of the entry, the entry's and the nested pick's volume, pitch and delay added; the
+        // nested event's limits, loop, group and spatial are the outer event's.
+        static std::string nestedName(const SoundEventClip& clip);
+        // events nested deeper than this below the one played are not followed, nor one that loops back
+        static constexpr int MAX_NESTING = 4;
 
         // The event file changed (S05, the editor's own writes): the next play uses the new
         // definition; a change of its clip list or mode resets its bag and sequence. Voices that

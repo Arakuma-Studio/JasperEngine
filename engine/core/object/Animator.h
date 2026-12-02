@@ -54,14 +54,22 @@ namespace jasperengine{
         void setInteger(const std::string& name, int value);
         int getInteger(const std::string& name) const;
         void setBool(const std::string& name, bool value);
+        // a Bool, or a Trigger: true while it is set and no transition has taken it yet
         bool getBool(const std::string& name) const;
+        // a trigger stays set until a transition that tests it is taken (Unity's rule), however
+        // late; with maxAge, one no transition took within maxAge seconds of the Animator's time
+        // is reset then (maxAge <= 0: no limit)
         void setTrigger(const std::string& name);
+        void setTrigger(const std::string& name, float maxAge);
         void resetTrigger(const std::string& name);
         // -1 when unknown
         int getParameterIndex(const std::string& name) const;
         int getParameterCount() const;
         std::string getParameterName(int index) const;
 
+        // the controller has the state (a name or "Layer.Machine.State"; layer -1: any layer)
+        bool hasState(const std::string& state) const;
+        bool hasState(const std::string& state, int layer) const;
         // a state by name or "Layer.Machine.State"; layer -1: the state's own layer
         void play(const std::string& state);
         void play(const std::string& state, int layer);
@@ -81,9 +89,13 @@ namespace jasperengine{
         int getLayerCount() const;
         std::string getLayerName(int layer) const;
         int getLayerIndex(const std::string& name) const;
+        // before the controller loaded, the weight waits for it (by layer index); a layer the
+        // controller does not have is warned once
         void setLayerWeight(int layer, float weight);
         // reached linearly over `fade` seconds of the Animator's time
         void setLayerWeight(int layer, float weight, float fade);
+        // a layer by name (only once the controller loaded: before, by index)
+        void setLayerWeight(const std::string& layer, float weight, float fade);
         float getLayerWeight(int layer) const;
         // Mesh Space Rotation (docs/specs/mesh-space-rotation.md): a runtime override of this
         // Animator only (the controller is not written), cleared when the controller loads again;
@@ -135,8 +147,13 @@ namespace jasperengine{
         void setLookAt(const Vector3& position);
         void setLookAt(const Vector3& position, float weight);
 
-        // the evaluated pose of a bone (a path or a humanoid slot name such as "left_hand"), world
-        // space; zero / identity when the bone is unknown or nothing was evaluated yet
+        // the evaluated pose of a bone, world space; zero / identity when the bone is unknown
+        // (warned once) or nothing was evaluated yet. A bone is a humanoid slot name (snake_case:
+        // hips, spine, chest, upper_chest, neck, head, left_shoulder, left_upper_arm,
+        // left_lower_arm, left_hand, left_upper_leg, left_lower_leg, left_foot, left_toes and
+        // their right_ twins), a path relative to the Animator's GameObject
+        // ("Armature/Hips/Spine"), or the name of one bone when no other bone of the rig has it
+        // ("mixamorig:RightHand")
         Vector3 getBonePosition(const std::string& bone) const;
         Quaternion getBoneRotation(const std::string& bone) const;
         bool hasBone(const std::string& bone) const;
@@ -167,6 +184,8 @@ namespace jasperengine{
     private:
         anim::AnimatorInstance* runtime() const;
         void unknown(const std::string& what, const std::string& name) const;
+        // an unknown bone, warned once with the names a bone can have
+        void unknownBone(const std::string& bone) const;
         // a layer index of the bound controller; else the layer (`name`, or the index) is warned
         // as an unknown one
         bool knownLayer(int layer, const std::string* name) const;

@@ -10,12 +10,14 @@
 #include "LuaBinding.h"
 #include "ScriptScheduler.h"
 #include "Engine.h"
+#include "util/SubscriptionOwnerIndex.h"
 #include "Scene.h"
 #include "Log.h"
 #include "manager/ObjectManager.h"
 #include "manager/SceneManager.h"
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
+#include "subsystem/PhysicsSystem.h"
 
 #include "lua.hpp"
 
@@ -86,6 +88,22 @@ namespace {
             }
             fn(*entry, i);
         }
+    }
+
+    // What the script's event subscriptions belong to (LuaBinding::luaRegisterEventImpl: the
+    // Lua table; a C++ script's macros: the instance)
+    uint64_t eventOwnerOf(const ScriptEntry& entry) {
+        if (entry.type != ScriptType::LUA) {
+            return ownerKeyOf(entry.cppScript);
+        }
+        lua_State* L = LuaBinding::getLuaState();
+        if (!L || !entry.instance) {
+            return 0;
+        }
+        lua_rawgeti(L, LUA_REGISTRYINDEX, static_cast<int>(reinterpret_cast<intptr_t>(entry.instance)));
+        const uint64_t owner = ownerKeyOf(lua_topointer(L, -1));
+        lua_pop(L, 1);
+        return owner;
     }
 
     // Lua `start` runs as an engine coroutine (it may Coroutine.wait); false when the script
@@ -205,6 +223,7 @@ namespace {
             // first: a nested activation (the script activates something that activates this)
             // does not init it twice
             state->initialized = true;
+            state->viewChangesAtInit = Engine::getViewChangeCount();
             call(scene, entity, index, ScriptMessage::Init);
         });
     }
@@ -307,6 +326,9 @@ void ScriptRuntime::awakeScene(Scene* scene) {
         return;
     }
     startedScenes.push_back(scene);
+    // its colliders in the physics world before its scripts' init can query them (#437): a game
+    // shows the scene after this, and the editor plays a scene whose models may still be loading
+    scene->getSystem<PhysicsSystem>()->loadForScripts();
     // the fixed step the scene's init reads (and may change) is its own (S95 D-7)
     SceneManager::mainSceneStarting(scene);
     // what the scripts instantiate goes to their scene, not yet the Engine's
@@ -411,9 +433,16 @@ void ScriptRuntime::flushStarts(Scene* onlyScene) {
             continue;
         }
         state.started = true;
+        const uint64_t owner = eventOwnerOf(*entry);
+        const bool canvasChanged = state.viewChangesAtInit != Engine::getViewChangeCount();
         // a Lua start runs as a coroutine, so it can wait; C++ start is a plain call
         if (!startLuaCoroutine(scene, entity, index)) {
             call(scene, entity, index, ScriptMessage::Start);
+        }
+        // its engine events were held from its init to here (Unity: start before the first
+        // update): a canvas change in between reaches its onCanvasChanged now (#404)
+        if (canvasChanged) {
+            Engine::onViewChanged.callOwner(owner);
         }
     }
 }

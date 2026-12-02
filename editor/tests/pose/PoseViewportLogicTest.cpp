@@ -56,7 +56,7 @@ TEST(PoseViewportLogic, JointDotsAndSides){
     EXPECT_FALSE(poseview::boneFromName("tail", bone));
 }
 
-TEST(PoseViewportLogic, HandlePickingNearestToTheCameraWins){
+TEST(PoseViewportLogic, HandlePickingPrefersTheCentredHandle){
     const Vector3 origin(0, 0, 10);
     const Vector3 dir(0, 0, -1);
     EXPECT_NEAR(poseview::raySphere(origin, dir, Vector3(0, 0, 0), 1.0f), 9.0f, 1e-5);
@@ -75,6 +75,14 @@ TEST(PoseViewportLogic, HandlePickingNearestToTheCameraWins){
     handles[1].kind = poseview::HandleKind::None;   // hidden handles are not picked
     EXPECT_EQ(poseview::pickHandle(origin, dir, handles), 0);
     EXPECT_EQ(poseview::pickHandle(Vector3(10, 10, 10), dir, handles), -1);
+
+    // #118: two hand spheres overlapping on screen (a side view): a click on the far one's own
+    // centre picks it, a click where only the near one is centred picks the near one
+    std::vector<poseview::Handle> hands(2);
+    hands[0] = {poseview::HandleKind::Hand, H::RightHand, Vector3(0, 0, 0), 0.5f, false, Quaternion()};      // near
+    hands[1] = {poseview::HandleKind::Hand, H::LeftHand, Vector3(0.45f, 0, -1), 0.5f, false, Quaternion()};  // far, mostly hidden
+    EXPECT_EQ(poseview::pickHandle(Vector3(0.45f, 0, 10), dir, hands), 1) << "the far hand at its centre";
+    EXPECT_EQ(poseview::pickHandle(Vector3(0.05f, 0, 10), dir, hands), 0) << "the near hand at its centre";
 }
 
 TEST(PoseViewportLogic, OrientedHipsCube){
@@ -195,6 +203,16 @@ TEST(PoseViewportLogic, ScreenPlaneDragAndShiftHorizontal){
     const Vector3 grab = poseview::grabOffset(cameraPos, grabRay, start, view);
     ASSERT_TRUE(poseview::dragPoint(cameraPos, grabRay, start, grab, view, false, up, moved));
     EXPECT_LT((moved - start).length(), 1e-4f);
+}
+
+// #118: a foot slides on the horizontal plane unless Shift lifts it; hands and the hips are the
+// other way round
+TEST(PoseViewportLogic, FeetDragOnTheFloorPlaneByDefault){
+    EXPECT_TRUE(poseview::horizontalDrag(poseview::HandleKind::Foot, false));
+    EXPECT_FALSE(poseview::horizontalDrag(poseview::HandleKind::Foot, true));
+    EXPECT_FALSE(poseview::horizontalDrag(poseview::HandleKind::Hand, false));
+    EXPECT_TRUE(poseview::horizontalDrag(poseview::HandleKind::Hand, true));
+    EXPECT_FALSE(poseview::horizontalDrag(poseview::HandleKind::Hips, false));
 }
 
 TEST(PoseViewportLogic, RingAxesAreTheCanonicalAxesOfTheJointsFrame){

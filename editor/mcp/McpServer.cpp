@@ -217,7 +217,7 @@ void McpServer::start(App& app) {
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
-    if (options.stdio && options.stdioOutFd >= 0 && options.stdioInFd >= 0) {
+    if (options.stdio && options.serveStdio && options.stdioOutFd >= 0 && options.stdioInFd >= 0) {
         stdioTransport = std::make_unique<McpTransportStdio>(*this, options.stdioInFd, options.stdioOutFd);
         stdioTransport->start();
     }
@@ -1061,12 +1061,18 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
         Json report;
         std::chrono::system_clock::time_point start{};
         bool settle = true;
+        bool holding = false;   // McpAutoSync::callStarted without callEnded yet (main thread)
     };
     auto autoSync = std::make_shared<AutoSyncState>();
     autoSync->settle = mayChange(*def, args);
+    auto releaseWriteHold = [autoSync]() {
+        if (!autoSync->holding) return;
+        autoSync->holding = false;
+        McpAutoSync::get().callEnded();
+    };
 
     auto call = std::make_shared<McpCall>(*this, name, args,
-        [this, id, reply, seq, key, autoSync, received, group, client](McpCall& done, const ToolResult& result) {
+        [this, id, reply, seq, key, autoSync, releaseWriteHold, received, group, client](McpCall& done, const ToolResult& result) {
             {
                 std::lock_guard<std::mutex> lock(inflightMutex);
                 inflight.erase(key);
@@ -1095,7 +1101,7 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
             // What the tool wrote is its own, not an external change: settled on the main thread
             // once the handler has returned, and only then answered
             if (autoSync->settle && autoSync->start != std::chrono::system_clock::time_point{}) {
-                queueSettle({done.tool(), autoSync->start, std::move(respond)});
+                queueSettle({done.tool(), autoSync->start, std::move(respond), releaseWriteHold});
             } else {
                 respond();
             }
@@ -1148,7 +1154,7 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
     }
 
     trace("queued", name + " " + key);
-    runOnMainThread([this, call, name, key, autoSync]() {
+    runOnMainThread([this, call, name, key, autoSync, releaseWriteHold]() {
         // refused while it waited: a file picker opened (onFilePickerOpened)
         if (call->completed()) return;
         call->markStarted();
@@ -1158,7 +1164,7 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
             return;
         }
         // Pick up files the agent edited on disk first (may wait for shader checks)
-        McpAutoSync::get().beforeCall(*ctx, call, name, [this, call, name, autoSync](Json report) {
+        McpAutoSync::get().beforeCall(*ctx, call, name, [this, call, name, autoSync, releaseWriteHold](Json report) {
             autoSync->report = std::move(report);
             const ToolDef* def = reg.findTool(name);
             if (!def) {
@@ -1166,7 +1172,11 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
                 return;
             }
             autoSync->start = std::chrono::system_clock::now();
-            if (autoSync->settle) McpAutoSync::get().callStarted();
+            if (autoSync->settle) {
+                McpAutoSync::get().callStarted();
+                autoSync->holding = true;
+                call->setWriteHoldRelease(releaseWriteHold);
+            }
             {
                 HandlerOnStack onStack(handlersOnStack);
                 execute(call, *def);
@@ -1212,6 +1222,7 @@ void McpServer::runSettles() {
     }
     for (Settle& settle : pending) {
         // whatever happens to the settle, the client gets its answer
+        if (settle.releaseWriteHold) settle.releaseWriteHold();
         try {
             if (ctx) McpAutoSync::get().afterCall(*ctx, settle.tool, settle.start);
         } catch (const std::exception& e) {
@@ -1255,6 +1266,31 @@ void McpServer::answerDuringFilePicker(const CallPtr& call, const EditorDialogIn
     runOnMainThread([call, title, choice]() {
         call->afterFrames(2, [call, title, choice]() { reportDialogAnswer(call, title, choice); });
     });
+}
+
+void McpServer::reportProjectLoading(const std::string& status) {
+    const auto now = std::chrono::steady_clock::now();
+    // a report after a quiet spell starts another load
+    if (loadingLastReport == std::chrono::steady_clock::time_point{} || now - loadingLastReport > std::chrono::seconds(5)) {
+        loadingFirstReport = now;
+        loadingLastNotice = {};
+    }
+    loadingLastReport = now;
+    if (loadingLastNotice != std::chrono::steady_clock::time_point{} && now - loadingLastNotice < std::chrono::seconds(1)) return;
+    loadingLastNotice = now;
+    std::vector<CallPtr> waiting;
+    {
+        std::lock_guard<std::mutex> lock(inflightMutex);
+        for (const auto& [key, weak] : inflight) {
+            if (CallPtr call = weak.lock(); call && !call->started() && !call->completed()) waiting.push_back(call);
+        }
+    }
+    if (waiting.empty()) return;
+    const double seconds = std::chrono::duration<double>(now - loadingFirstReport).count();
+    const std::string message = "The editor is opening the project (" + status + ", " + std::to_string((int)seconds) +
+                                " s): this call runs once it is open.";
+    // the seconds of the load: progress only goes up
+    for (const CallPtr& call : waiting) call->progress(seconds, 0.0, message);
 }
 
 void McpServer::onFilePickerOpened() {

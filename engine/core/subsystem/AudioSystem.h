@@ -15,6 +15,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace SoLoud{
@@ -238,6 +239,8 @@ namespace jasperengine{
 			// place in the frame, S40 R5), and a timeline's speed scale
 			uint32_t delayFrames = 0;
 			float speedScale = 1.0f;
+			// replaces the event's spatial (a free voice's distance options)
+			const SoundEventSpatial* spatial = nullptr;
 		};
 		struct StartedPlay {
 			uint64_t instance = 0;
@@ -259,7 +262,7 @@ namespace jasperengine{
 		// cooldown, instance limit, pick, voices, in this order
 		StartedPlay startEvent(const SoundEventAsset& event, const EventPlay& play);
 		// the source's event plays as its main voice; false when nothing started
-		bool startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position);
+		bool startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position, uint32_t scheduledFrames = 0);
 		// the cap of a source (spec A10): false when no one-shot can give its place
 		bool makeSourceRoom(AudioSourceComponent& audio, uint64_t instance);
 		void stopMainVoices(AudioSourceComponent& audio);
@@ -279,8 +282,10 @@ namespace jasperengine{
 		void playTrigger(const TriggerEvent& event, Entity entity);
 		// ---- free voices (R13)
 		bool startFree(uint32_t slot);
+		// the 3D gain and pan a voice heard at a position would get from the listener, under a distance model
+		using FreeMix = std::function<std::pair<float, float>(const Vector3&, const SoundEventSpatial&)>;
 		void updateFreeVoices(double scaledDt, double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard,
-		                      bool doppler, bool& any3D);
+		                      bool doppler, bool& any3D, const FreeMix& mixAt);
 		void forgetFreeVoices();
 		void logReject(const char* reason, Entity entity, const std::string& clip, const SoundEventAsset* event, const std::string& eventName,
 		               const char* owner, const char* cause, const char* trigger, float impactSpeed, int priority, const std::string& group);
@@ -325,6 +330,38 @@ namespace jasperengine{
 		static void pumpDeterministic(double unscaledSeconds);
 		// The frames mixed since the audio opened, on any null driver
 		static uint64_t getMixedFrames();
+
+		// ---- the DSP clock (a rhythm game's, Unity's AudioSettings.dspTime)
+		// seconds of audio mixed since the output opened, on every driver: the time a voice's first
+		// sample is mixed at; 0 before it opens
+		static double getDspTime();
+		// seconds from the mix of a sample to the speaker: the mixer's path to Master (one sample a
+		// bus, a limiter's lookahead) and the device's buffering as its backend reports it (none
+		// without a device; the OS's own output latency beyond it is not known). 0 before it opens.
+		static double getOutputLatency();
+		// the output frames from the next mix's start to DSP time `dspTime` (0 for a time passed)
+		static uint32_t getFramesUntilDspTime(double dspTime);
+
+		// ---- who hears (docs/specs/S104-audio-listener-occlusion-reverb.md, get_play_state)
+		struct ListenerStatus {
+			bool valid = false;
+			// an Audio Listener, else the camera
+			bool component = false;
+			Scene* scene = nullptr;
+			Entity entity = NULL_ENTITY;
+			Vector3 position;
+		};
+		static ListenerStatus getListenerStatus();
+		// the Audio Reverb Zone the main scene's last update heard (none: entity NULL_ENTITY)
+		struct ReverbZoneStatus {
+			Scene* scene = nullptr;
+			Entity entity = NULL_ENTITY;
+			float weight = 0.0f;
+			std::string groupId;
+			// its group has a Reverb effect for it to drive
+			bool hasReverb = false;
+		};
+		static ReverbZoneStatus getReverbZoneStatus();
 		// the frames between a voice's stamp and its first sample in the mix: one for the voice, one
 		// for each bus on its way out and the limiters' lookahead there, so it depends on the group ("": Master)
 		static unsigned int getDeterministicLatency(const std::string& groupId = "");

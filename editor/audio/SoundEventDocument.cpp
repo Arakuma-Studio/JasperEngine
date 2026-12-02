@@ -8,6 +8,7 @@
 #include "audio/AudioFileCheck.h"
 #include "audio/AudioImportSettings.h"
 #include "audio/AudioMixer.h"
+#include "audio/SoundEventLibrary.h"
 #include "command/CommandHistory.h"
 #include "command/type/WriteFilesCmd.h"
 #include "util/FileUtils.h"
@@ -305,6 +306,10 @@ namespace {
         std::vector<AudioFileFormat> formats(def.clips.size());
         for (size_t i = 0; i < def.clips.size(); i++) {
             const AssetRef& clip = def.clips[i].clip;
+            if (!SoundEventLibrary::nestedName(def.clips[i]).empty()) {
+                out.push_back("clips[" + std::to_string(i) + "]: a music section is an audio clip, not a Sound Event: " + clip.path);
+                continue;
+            }
             fs::path file = clip.guid.isNull() ? fs::path() : project->getAssetDatabase().getPath(clip.guid);
             file = project->resolveAssetPath(file.empty() ? FileUtils::pathFromUtf8(clip.path) : file);
             std::ifstream in(file, std::ios::binary);
@@ -337,6 +342,57 @@ namespace {
 
 }
 
+namespace {
+
+    void followNested(const Project& project, const SoundEventDef& def, std::vector<std::string>& chain, const std::string& where,
+                      std::map<std::string, SoundEventDocument::Nested>& out, std::vector<std::string>* problems) {
+        for (size_t i = 0; i < def.clips.size(); i++) {
+            const AssetRef& clip = def.clips[i].clip;
+            const std::string name = SoundEventLibrary::nestedName(def.clips[i]);
+            if (name.empty()) continue;
+            const std::string at = where + "clips[" + std::to_string(i) + "]: Sound Event " + clip.path;
+            fs::path file = clip.guid.isNull() ? fs::path() : project.getAssetDatabase().getPath(clip.guid);
+            file = file.empty() ? project.resolveAssetPath(FileUtils::pathFromUtf8(clip.path)) : project.getProjectPath() / file;
+            const std::string key = clip.guid.isNull() ? project.normalizeToAssetsRelative(file.lexically_normal()).generic_string() : clip.guid.str();
+            if (std::find(chain.begin(), chain.end(), key) != chain.end()) {
+                if (problems) problems->push_back(at + " loops back to an event it is nested in: it never plays");
+                continue;
+            }
+            if ((int)chain.size() >= SoundEventLibrary::MAX_NESTING) {
+                if (problems) problems->push_back(at + " is nested deeper than " + std::to_string(SoundEventLibrary::MAX_NESTING) + " events: it never plays");
+                continue;
+            }
+            SoundEventDocument::Nested nested;
+            nested.key = key;
+            std::string error;
+            if (!SoundEventDocument::read(file, nested.def, &error)) {
+                // a missing file of the event's own clips is the clip check's problem
+                std::error_code ec;
+                const bool exists = fs::exists(file, ec);
+                if (problems && (exists || !where.empty())) problems->push_back(at + (exists ? " does not read: " + error : std::string(" is missing")));
+                continue;
+            }
+            for (SoundEventClip& inner : nested.def.clips) {
+                if (inner.clip.guid.isNull()) continue;
+                const fs::path found = project.getAssetDatabase().getPath(inner.clip.guid);
+                if (!found.empty()) inner.clip.path = project.normalizeToAssetsRelative(project.getProjectPath() / found).generic_string();
+            }
+            chain.push_back(key);
+            followNested(project, nested.def, chain, at + " > ", out, problems);
+            chain.pop_back();
+            out.emplace(name, std::move(nested));
+        }
+    }
+
+}
+
+std::map<std::string, SoundEventDocument::Nested> SoundEventDocument::nested(const Project& project, const SoundEventDef& def, std::vector<std::string>* problems) {
+    std::map<std::string, Nested> out;
+    std::vector<std::string> chain;
+    followNested(project, def, chain, "", out, problems);
+    return out;
+}
+
 std::vector<std::string> SoundEventDocument::problems(Project* project, const SoundEventDef& def) {
     std::vector<std::string> out = SoundEventIO::validate(def);
     for (size_t i = 0; i < def.clips.size(); i++) {
@@ -346,6 +402,7 @@ std::vector<std::string> SoundEventDocument::problems(Project* project, const So
         const bool exists = !byGuid.empty() || fs::is_regular_file(project->resolveAssetPath(FileUtils::pathFromUtf8(clip.path)), ec);
         if (!exists) out.push_back("clips[" + std::to_string(i) + "]: missing clip " + clip.path);
     }
+    nested(*project, def, &out);
     if (def.type == "music") musicProblems(project, def, out);
     const bool named = !def.outputGroupName.empty() || !def.outputGroupId.empty();
     if (named && AudioMixer::findGroupId(def.outputGroupId).empty() && AudioMixer::findGroupId(def.outputGroupName).empty()) {

@@ -40,7 +40,7 @@ namespace jasperengine{
         float in3D[2] = {0.0f, 1.0f};   // input range (min, max) of the 3D table
         std::vector<float> lut1D;       // size1D * 3
         std::vector<float> lut3D;       // size3D^3 * 3
-        bool fromStrip = false;         // converted from a PNG strip: always display colour (sRGB)
+        bool fromStrip = false;         // converted from a PNG strip: display colour (sRGB unless set otherwise)
 
         // no table at all
         bool empty() const;
@@ -61,15 +61,16 @@ namespace jasperengine{
     // the input encoding a LUT's file suggests (a .cube has no field for it), with the reason in
     // words: an encoding the title names (as whole words, case-insensitive, only before the first
     // "to" of a title "X to Y"; one the engine lacks, such as S-Log3, falls back to sRGB and the
-    // reason says so), else LINEAR when an input range reaches above 1, else SRGB. A strip is SRGB
+    // reason says so), else LINEAR when an input range reaches above 1, else SRGB. A strip proposes SRGB
     JASPERENGINE_API LutInputEncoding proposeEncoding(const CubeLut& lut, std::string& reason);
-    // the encoding a setting means for a LUT: AUTO is the proposal, a strip is always SRGB
+    // the encoding a setting means for a LUT: AUTO is the proposal, any other the setting (a strip too)
     JASPERENGINE_API LutInputEncoding resolveEncoding(LutInputEncoding setting, const CubeLut& lut, std::string* reason = nullptr);
     // the stage a LUT applies at in that encoding (AUTO is resolved first)
     JASPERENGINE_API LutStage stageOf(LutInputEncoding encoding, const CubeLut& lut);
 
     // the display stage: an engine display colour (pow 1/2.2 of linear, 0..1) through the LUT
-    // read in its encoding (SRGB: piecewise sRGB, LINEAR: linear display), engine display out
+    // read in its encoding (SRGB: piecewise sRGB, LINEAR: linear display, GAMMA22: the engine
+    // display colour itself), engine display out
     JASPERENGINE_API Vector3 applyDisplayStage(const CubeLut& lut, LutInputEncoding encoding, const Vector3& engineDisplay);
     // the scene stage: a linear Rec. 709 scene colour converted to the encoding's gamut and
     // curve, through the LUT, then decoded back to linear Rec. 709 (LINEAR: the LUT alone)

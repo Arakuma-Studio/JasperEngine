@@ -147,8 +147,8 @@ android {
         multiDexEnabled = true // avoid error 'Cannot fit requested classes in a single dex file'
         externalNativeBuild {
             cmake {
+                // no 32-bit x86: no player or export ships it
                 abiFilters "arm64-v8a"
-                abiFilters "x86"
                 abiFilters "armeabi-v7a"
                 abiFilters "x86_64"
                 // JASPERENGINE_ANDROID_ABIS (comma separated) builds only those: tools/build.sh
@@ -159,10 +159,14 @@ android {
                     abiFilters(*onlyAbis.split(","))
                 }
 
-                arguments "-DANDROID_STL=c++_shared"
+                // the arguments the editor's Android Compile build passes too (cmake-args.txt: the
+                // C++ runtime, 16 KB pages)
+                file(jasperengineRootAbs + "/workspaces/androidstudio/cmake-args.txt").eachLine { line ->
+                    def argument = line.trim()
+                    if (argument && !argument.startsWith("#")) arguments argument
+                }
                 if (jasperPlayer) {
-                    // 16 KB pages (Android 15): the editor's zipalign -P 16 keeps the alignment
-                    arguments "-DJASPERENGINE_PLAYER=ON", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                    arguments "-DJASPERENGINE_PLAYER=ON"
                     if (jasperBackend) {
                         arguments "-DGRAPHIC_BACKEND="+jasperBackend
                     }

@@ -94,11 +94,13 @@ namespace jasperengine::editor::mcp {
         // own, except changes stamped before `start` (when its handler started).
         void afterCall(McpContext& ctx, const std::string& tool, std::chrono::system_clock::time_point start);
 
-        // A call that may write files starts its handler (McpServer; afterCall ends it): while one
+        // A call that may write files starts its handler (McpServer; callEnded ends it, before its
+        // settle, or once only a job is left to wait for: McpCall::releaseWriteHold): while one
         // runs, the hot reload holds the watcher's batches, so the call's writes reload once,
         // with its sync (S05 R30)
         // (a call that never completes stops holding it after 10 minutes)
         void callStarted() { writingCalls++; lastCallStart = std::chrono::steady_clock::now(); }
+        void callEnded() { if (writingCalls > 0) writingCalls--; }
         bool writingCallInFlight() const {
             return writingCalls > 0 && std::chrono::steady_clock::now() - lastCallStart < std::chrono::minutes(10);
         }
@@ -159,7 +161,7 @@ namespace jasperengine::editor::mcp {
             uint64_t sequence = 0;
         };
 
-        int writingCalls = 0;                      // callStarted() without afterCall yet
+        int writingCalls = 0;                      // callStarted() without callEnded() yet
         uint64_t journalCursor = 1;                // the file watcher's journal, next to read
         std::string lastSource = "scan";           // what the last pick-up read: watcher or scan
         size_t heldAtCall = 0;

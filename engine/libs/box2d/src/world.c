@@ -180,6 +180,8 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 	world->maxLinearSpeed = def->maximumLinearSpeed;
 	// JASPER PATCH: max rotation
 	world->maxRotation = def->maximumRotation;
+	// JASPER PATCH: contact offset
+	world->contactOffset = b2ClampFloat( def->contactOffset, 0.0f, 2.0f * B2_SPECULATIVE_DISTANCE );
 	world->contactPushSpeed = def->contactPushSpeed;
 	world->contactHertz = def->contactHertz;
 	world->contactDampingRatio = def->contactDampingRatio;
@@ -1784,6 +1786,28 @@ float b2World_GetMaximumRotation( b2WorldId worldId )
 {
 	b2World* world = b2GetWorldFromId( worldId );
 	return world->maxRotation;
+}
+
+// JASPER PATCH: contact offset
+void b2World_SetContactOffset( b2WorldId worldId, float contactOffset )
+{
+	B2_ASSERT( b2IsValidFloat( contactOffset ) );
+
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	world->contactOffset = b2ClampFloat( contactOffset, 0.0f, 2.0f * B2_SPECULATIVE_DISTANCE );
+}
+
+// JASPER PATCH: contact offset
+float b2World_GetContactOffset( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	return world->contactOffset;
 }
 
 b2Profile b2World_GetProfile( b2WorldId worldId )

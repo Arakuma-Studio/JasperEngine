@@ -4,6 +4,7 @@
 #include "Catalog.h"
 #include "component/ButtonComponent.h"
 #include "component/Transform.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/TilemapCollider2DComponent.h"
@@ -339,6 +340,15 @@ std::string editor::Catalog::getComponentConflict(EntityRegistry* registry, Enti
     if (type == ComponentType::SpriteBatchComponent && registry && registry->isEntityCreated(entity) &&
             !registry->findComponent<SpriteComponent>(entity))
         return "A Sprite Batch goes on a GameObject with a Sprite (add a Sprite first).";
+    // a Decal Projector draws its own Mesh (docs/specs/decal-projector.md): not one that has
+    // geometry of its own (a primitive, a model's, a sprite's)
+    if (type == ComponentType::DecalProjectorComponent && registry && registry->isEntityCreated(entity)) {
+        const MeshComponent* mesh = registry->findComponent<MeshComponent>(entity);
+        if (mesh && (mesh->buffer.getCount() > 0 || registry->findComponent<ModelComponent>(entity)) &&
+                !registry->findComponent<DecalProjectorComponent>(entity))
+            return "A Decal Projector draws its own Mesh: add it to a GameObject without one (create_entity type "
+                   "decal_projector, or GameObject > Effects > Decal Projector).";
+    }
     if (type == ComponentType::VertexColorsComponent && registry && registry->isEntityCreated(entity)) {
         const std::string refusal = vertexColorsRefusal(registry, entity);
         if (!refusal.empty()) return refusal;

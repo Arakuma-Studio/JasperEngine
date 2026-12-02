@@ -22,6 +22,7 @@
 #include "window/TextureImporterView.h"
 #include "window/ModelImporterView.h"
 #include "window/dialog/ComponentAddDialog.h"
+#include "window/RotationHints.h"
 #include "window/dialog/TextureSlicerToolDialog.h"
 #include "vcs/scene/SceneDiff.h"
 #include "animation/ClipRecordHooks.h"
@@ -581,6 +582,8 @@ namespace jasperengine::editor{
         char addScriptSearch[128] = {};
         ShaderForkDialog shaderForkDialog;
         ComponentAddDialog componentAddDialog;
+        // the rotation fields' Euler angles as last edited (#108)
+        RotationHints rotationHints;
         TextureSlicerToolDialog textureSlicerToolDialog;
 
         static RowPropertyType scriptPropertyTypeToRowPropertyType(ScriptPropertyType scriptType);
@@ -1071,6 +1074,10 @@ namespace jasperengine::editor{
         void drawLightComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // the light's Shadows section (InspectorShadows.cpp), and its pieces
         void drawLightShadows(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // S105 (InspectorLighting.cpp): a Mixed light's bake status line and its Bake button (R65), and a
+        // contributor's lightmap UV help box with its Fix (R67)
+        void drawLightBakeStatus(SceneProject* sceneProject, Entity entity);
+        void drawMeshLightmapHelp(SceneProject* sceneProject, Entity entity);
         void drawShadowSplitBar(SceneProject* sceneProject, std::vector<Entity> entities, const LightComponent& light);
         // the scene's Shadows settings (Quality, distance, fade, blend, the effective tier)
         void drawSceneShadows(SceneProject* sceneProject);

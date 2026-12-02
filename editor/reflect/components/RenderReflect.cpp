@@ -233,6 +233,8 @@ namespace {
 
     constexpr uint64_t kMeshReload = UpdateFlags_Mesh_Reload;
 
+    bool meshContributes(const void* mesh) { return static_cast<const MeshComponent*>(mesh)->contributeBakedLighting; }
+
     constexpr FieldDesc kMeshFields[] = {
         JE_FIELD(MeshComponent, enabled),
         // S98 F1: the .mesh asset the geometry comes from (MeshSystem reads it when it changes);
@@ -246,6 +248,7 @@ namespace {
         JE_FIELD(MeshComponent, lodEnabled, .updateFlags = kMeshReload, .label = "LOD"),
         JE_FIELD(MeshComponent, lodBias, .min = 0.0f, .label = "LOD Bias"),
         JE_FIELD(MeshComponent, allowGpuInstancing, .updateFlags = kMeshReload, .label = "Allow GPU Instancing"),
+        JE_FIELD(MeshComponent, renderOnTop, .flags = OmitIfDefault, .label = "Render On Top"),
         // S52: the 2D draw order and the transparent queue's first keys (a layer id: SortingLayers)
         JE_FIELD(MeshComponent, sortingLayer, .flags = OmitIfDefault, .min = 0.0f, .label = "Sorting Layer", .drawer = "sortingLayer"),
         JE_FIELD(MeshComponent, sortingOrder, .flags = OmitIfDefault, .min = -32768.0f, .max = 32767.0f, .label = "Order in Layer"),
@@ -255,6 +258,15 @@ namespace {
         JE_FIELD(MeshComponent, lodFadeTransitionWidth, .min = 0.0f, .max = 1.0f, .label = "Fade Transition Width"),
         JE_FIELD(MeshComponent, lodCullBelow, .min = 0.0f, .max = 1.0f, .label = "Cull Below Screen Height"),
         JE_FIELD(MeshComponent, renderInReflectionProbes, .updateFlags = UpdateFlags_Reflection_Probe_Recapture_All),
+        // S105 R14 (docs/specs/S105-baked-dynamic-lighting.md): the Lighting group, written only away
+        // from its defaults. A primitive that contributes has a lightmap UV set (R16): it rebuilds
+        JE_FIELD(MeshComponent, contributeBakedLighting, .flags = OmitIfDefault, .updateFlags = kMeshReload,
+                 .tooltip = "Take part in the scene's baked lighting: it occludes Mixed lights in the bake with Cast Shadows on, and "
+                            "receives their baked shadows with Receive Shadows on and a lightmap UV set (needs a bake).",
+                 .group = "Lighting"),
+        JE_FIELD(MeshComponent, lightmapScale, .flags = OmitIfDefault, .min = 0.01f, .max = 16.0f, .label = "Scale In Lightmap",
+                 .tooltip = "A multiplier on the texels the bake gives this mesh, over the scene's Texels Per Meter (needs a bake).",
+                 .group = "Lighting", .visibleIf = &meshContributes),
         JE_FIELD(MeshComponent, transparent, .updateFlags = kMeshReload),
         JE_FIELD(MeshComponent, autoTransparency, .updateFlags = kMeshReload),
         JE_FIELD(MeshComponent, cullingMode, .enumDesc = &enums::kCullingMode, .updateFlags = kMeshReload),
@@ -506,14 +518,22 @@ namespace {
 
     constexpr uint64_t kSprite = UpdateFlags_Sprite;
 
+    // #549: a legacy sprite at 0 x 0 takes its frame's size; a document and a build keep the 0
+    bool spriteSizedByFrame(const void* sprite) { return static_cast<const SpriteComponent*>(sprite)->isAutoSized(); }
+
     constexpr FieldDesc kSpriteFields[] = {
         JE_FIELD(SpriteComponent, enabled),
-        JE_FIELD(SpriteComponent, width, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels),
-        JE_FIELD(SpriteComponent, height, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels),
+        JE_FIELD(SpriteComponent, width, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
+                 .tooltip = "0 (with Height 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
+        JE_FIELD(SpriteComponent, height, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
+                 .tooltip = "0 (with Width 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
         JE_FIELD(SpriteComponent, automaticFlipY, .updateFlags = kSprite),
-        JE_FIELD(SpriteComponent, flipY, .updateFlags = kSprite),
+        JE_FIELD(SpriteComponent, flipY, .updateFlags = kSprite, .label = "Texture Flip Y"),
         // S94 F29, F30: Unity's Flip X and Size (world units, an axis at 0 from width/height), written only when set
         JE_FIELD(SpriteComponent, flipX, .flags = OmitIfDefault, .updateFlags = kSprite, .label = "Flip X"),
+        // #371: Unity's Flip Y (the image upside down against the camera's orientation), written only when set
+        JE_FIELD(SpriteComponent, mirrorY, .flags = OmitIfDefault, .updateFlags = kSprite, .label = "Flip Y",
+                 .tooltip = "Draws the image upside down, against the camera's orientation (Texture Flip Y while Automatic)."),
         JE_FIELD(SpriteComponent, size, .flags = OmitIfDefault, .updateFlags = kSprite, .unit = Unit::Meters, .min = 0.0f,
                  .tooltip = "The quad's size in world units (Sliced corners keep theirs). 0 on an axis: Width / Height over Pixels Per Unit."),
         JE_FIELD(SpriteComponent, textureScaleFactor, .updateFlags = kSprite, .min = 0.0f),
@@ -674,10 +694,10 @@ namespace {
 
     // the keys its codec reads
     constexpr const char* kMeshKnownKeys[] = {"aabb", "allowGpuInstancing", "autoTransparency", "bonesMatrix", "buffer", "castShadows",
-                                              "cullingMode", "customDepthShader", "customShader", "eBuffers", "enabled", "indices",
-                                              "lodAnimateCrossFading", "lodBias", "lodCullBelow", "lodEnabled", "lodFadeMode",
+                                              "contributeBakedLighting", "cullingMode", "customDepthShader", "customShader", "eBuffers", "enabled", "indices",
+                                              "lightmapScale", "lodAnimateCrossFading", "lodBias", "lodCullBelow", "lodEnabled", "lodFadeMode",
                                               "lodFadeTransitionWidth", "meshAsset", "meshAssetGuid", "mirroredWinding", "morphTargetCount", "morphWeights", "normAdjustJoint",
-                                              "normAdjustWeight", "propertyOverrides", "receiveIBL", "receiveLights", "receiveShadows", "renderInReflectionProbes",
+                                              "normAdjustWeight", "propertyOverrides", "receiveIBL", "receiveLights", "receiveShadows", "renderInReflectionProbes", "renderOnTop",
                                               "shaderUniforms", "shadowsBillboard", "sortingLayer", "sortingOrder", "staticShadowCaster",
                                               "submeshes", "transparent", "verticesAABB", "windingOrder", "worldAABB"};
 
@@ -800,7 +820,7 @@ const ComponentDesc kTerrainDesc{
 namespace {
 
     // the keys its codec reads
-    constexpr const char* kSpriteKnownKeys[] = {"automaticFlipY", "drawMode", "enabled", "flipX", "flipY", "frame", "frameName", "framesRect", "height",
+    constexpr const char* kSpriteKnownKeys[] = {"automaticFlipY", "drawMode", "enabled", "flipX", "flipY", "frame", "frameName", "framesRect", "height", "mirrorY",
                                                 "pivotPreset", "pixelRotation", "pixelsPerUnit", "sheet", "sheetGuid", "size", "spriteSortPoint",
                                                 "textureScaleFactor", "width"};
 

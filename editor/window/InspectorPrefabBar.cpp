@@ -8,6 +8,7 @@
 // badge, removed ones as "(Removed)" entries, and the Apply / Revert context menus.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/PrefabComponent.h"
 #include "pose/PoseEditSession.h"
 
@@ -292,7 +293,9 @@ void editor::InspectorWindow::drawPrefabPropertyLabel(const std::string& label){
     if (overridden){
         ImGui::PushFont(App::getBoldFont(), 0.0f);
     }
-    ImGui::Text("%s", label.c_str());
+    // the label column can be narrower than the label (beginTable caps it): an ellipsis, the whole
+    // label in a tooltip, and room kept for the reset arrow beside it
+    editor::textfit::text(label.c_str(), std::max(ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x - 6.0f));
     if (overridden){
         ImGui::PopFont();
         drawPrefabOverrideBar(cellMin.y, cellMax.y);
@@ -901,7 +904,7 @@ void editor::InspectorWindow::drawPrefabOverridesPopup(SceneProject* sceneProjec
     if (selected) {
         drawPrefabComparison(sceneProject, *selected, locked);
     } else {
-        ImGui::TextDisabled("Select an override to compare it with the Prefab");
+        editor::textfit::wrappedDisabled("Select an override to compare it with the Prefab");
     }
     ImGui::EndChild();
 

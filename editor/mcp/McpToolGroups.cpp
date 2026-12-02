@@ -24,6 +24,7 @@ std::vector<ToolGroupInfo> buildGroups() {
         {"device", "Device tiers: detected GPU tier and why, thermal and memory state, overrides in effect, Play simulation. "
                    "A build on a phone or emulator: build_project run_device, run_build device (core)."},
         {"rendering_fx", "Shadow statistics and debug views, fog, clouds, post effects beyond the core set, material variants and light units."},
+        {"lighting", "Baked lighting, light presets and light effect checks."},
         {"meshes", "Model import and cook settings, detail levels (LOD) and their captures, render budgets."},
         {"splines", "Roads, walls, rivers, placement, terrain on splines (jasper://docs/splines)."},
         {"terrain", "Terrain edits (heights, paint, holes, import, foliage and trees), details (grass, rocks), stats, heightmap export, brush strokes; start with edit_terrain (jasper://docs/terrain)."},

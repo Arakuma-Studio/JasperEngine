@@ -165,6 +165,8 @@ namespace jasperengine::pixelart {
         static float getCoverage();
         static TransitionPhase getPhase();
         static TransitionKind getKind();
+        // the rim colours the last transition started with, inner to outer (resolveRamp)
+        static const std::vector<Rgba8>& getRampColors();
         static void stop();
 
         // Engine::runFrame, after the scenes' update (unscaled seconds: hit-stop and the time

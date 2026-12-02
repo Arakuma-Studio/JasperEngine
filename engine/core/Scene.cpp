@@ -10,6 +10,7 @@
 #include "component/ScrollbarComponent.h"
 #include "script/ScriptRuntime.h"
 #include "Scene.h"
+#include "lighting/BakedLightingData.h"
 #include "component/ComponentEvents.h"
 #include "shader/ShaderGlobals.h"
 #include "script/AsyncOwner.h"
@@ -43,6 +44,7 @@
 #include "subsystem/TilemapSystem.h"
 #include "subsystem/LevelWorldSystem.h"
 #include "picking/SceneBvh.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "subsystem/SplineSystem.h"
 #if JASPERENGINE_VOXEL
@@ -421,6 +423,62 @@ float Scene::getWaterWakeFade() const{
     return settings.waterWakeFade;
 }
 
+void Scene::setBakedLighting(const AssetRef& lightBake){
+    settings.bakedLighting = lightBake;
+}
+
+const AssetRef& Scene::getBakedLighting() const{
+    return settings.bakedLighting;
+}
+
+void Scene::setBakeTexelsPerMeter(float texelsPerMeter){
+    settings.bakeTexelsPerMeter = bakedlighting::snapTexelsPerMeter(texelsPerMeter);
+}
+
+float Scene::getBakeTexelsPerMeter() const{
+    return settings.bakeTexelsPerMeter;
+}
+
+void Scene::setBakeMaxAtlasSize(int size){
+    settings.bakeMaxAtlasSize = bakedlighting::snapMaxAtlasSize(size);
+}
+
+int Scene::getBakeMaxAtlasSize() const{
+    return settings.bakeMaxAtlasSize;
+}
+
+void Scene::setBakeMaskChannels(int channels){
+    settings.bakeMaskChannels = bakedlighting::snapMaskChannels(channels);
+}
+
+int Scene::getBakeMaskChannels() const{
+    return settings.bakeMaskChannels;
+}
+
+void Scene::setBakeBounceChannels(int channels){
+    settings.bakeBounceChannels = bakedlighting::snapBounceChannels(channels);
+}
+
+int Scene::getBakeBounceChannels() const{
+    return settings.bakeBounceChannels;
+}
+
+void Scene::setBakeBounceSamples(int samples){
+    settings.bakeBounceSamples = bakedlighting::snapBounceSamples(samples);
+}
+
+int Scene::getBakeBounceSamples() const{
+    return settings.bakeBounceSamples;
+}
+
+void Scene::setBakeDepthTileSize(int size){
+    settings.bakeDepthTileSize = bakedlighting::snapDepthTileSize(size);
+}
+
+int Scene::getBakeDepthTileSize() const{
+    return settings.bakeDepthTileSize;
+}
+
 double Scene::getSceneTime() const{
     return Engine::hasPinnedShaderTime() ? Engine::getPinnedShaderTime() : sceneTime;
 }
@@ -441,6 +499,35 @@ void Scene::setSceneTimePaused(bool paused){
 
 bool Scene::isSceneTimePaused() const{
     return sceneTimePaused;
+}
+
+void Scene::setLightEffectsEditMode(bool editMode){
+    lightEffectsEditMode = editMode;
+}
+
+bool Scene::isLightEffectsEditMode() const{
+    return lightEffectsEditMode;
+}
+
+void Scene::setLightEffectsPreview(bool preview){
+    lightEffectsPreview = preview;
+}
+
+bool Scene::isLightEffectsPreview() const{
+    return lightEffectsPreview;
+}
+
+void Scene::advanceLightEffectsPreview(double delta){
+    if (lightEffectsPreview && std::isfinite(delta) && delta > 0.0)
+        lightEffectsPreviewTime += delta;
+}
+
+double Scene::getLightEffectsTime() const{
+    if (!lightEffectsEditMode)
+        return getSceneTime();
+    if (!lightEffectsPreview)
+        return 0.0;
+    return Engine::hasPinnedShaderTime() ? Engine::getPinnedShaderTime() : lightEffectsPreviewTime;
 }
 
 void Scene::setSSAOEnabled(bool ssaoEnabled){
@@ -608,6 +695,7 @@ LightState Scene::getLightState() const{
 void Scene::setGlobalIllumination(float intensity, Vector3 color){
     settings.globalIllumIntensity = intensity;
     settings.globalIllumColor = Color::sRGBToLinear(color);
+    settings.globalIllumColorSRGB = color;
 }
 
 void Scene::setGlobalIllumination(float intensity){
@@ -616,6 +704,7 @@ void Scene::setGlobalIllumination(float intensity){
 
 void Scene::setGlobalIllumination(Vector3 color){
     settings.globalIllumColor = Color::sRGBToLinear(color);
+    settings.globalIllumColorSRGB = color;
 }
 
 float Scene::getGlobalIlluminationIntensity() const{
@@ -623,7 +712,8 @@ float Scene::getGlobalIlluminationIntensity() const{
 }
 
 Vector3 Scene::getGlobalIlluminationColor() const{
-    return Color::linearTosRGB(settings.globalIllumColor);
+    // not linearTosRGB(globalIllumColor): the float round trip drifts in the last digits
+    return settings.globalIllumColorSRGB;
 }
 
 Vector3 Scene::getGlobalIlluminationColorLinear() const{
@@ -900,6 +990,16 @@ void Scene::setPhysics2DContactPushSpeed(float value){
 
 float Scene::getPhysics2DContactPushSpeed() const{
     return getPhysics2DWorldSettings().contactPushSpeed;
+}
+
+void Scene::setPhysics2DContactOffset(float value){
+    ScenePhysics2DSettings settings = getPhysics2DWorldSettings();
+    settings.contactOffset = value;
+    setPhysics2DWorldSettings(settings);
+}
+
+float Scene::getPhysics2DContactOffset() const{
+    return getPhysics2DWorldSettings().contactOffset;
 }
 
 void Scene::setPhysics2DJointHertz(float value){
@@ -1377,6 +1477,13 @@ void Scene::load(){
             pair.second->load();
         }
     }
+}
+
+BakedLightingRuntime& Scene::getBakedLightingRuntime(){
+    if (!bakedLightingRuntime){
+        bakedLightingRuntime = std::make_unique<BakedLightingRuntime>(this);
+    }
+    return *bakedLightingRuntime;
 }
 
 SceneBvh& Scene::getPickBvh(){

@@ -31,6 +31,9 @@ namespace jasperengine {
         float contactHertz = 30.0f;
         float contactDampingRatio = 10.0f;
         float contactPushSpeed = 3.0f;
+        // metres kept between touching colliders (Unity's Default Contact Offset; 0, Box2D's own
+        // contacts, rests a body on the surface or slightly in it); rays and casts are not affected
+        float contactOffset = 0.0f;
         // joint stiffness (Hz) and damping ratio
         float jointHertz = 60.0f;
         float jointDampingRatio = 2.0f;

@@ -29,9 +29,7 @@ namespace jasperengine::editor {
     const ITextureEncoder& astcTextureEncoder();
     const ITextureEncoder& basisTextureEncoder();
 
-    // astcenc and basisu sides of the preview decoders
-    bool decodeAstcLevel(GpuTextureFormat format, int width, int height, const uint8_t* data, size_t size, std::vector<uint8_t>& out);
-    bool decodeEtcLevel(GpuTextureFormat format, int width, int height, const uint8_t* data, size_t size, std::vector<uint8_t>& out);
+    // basisu's .exr reader
     bool decodeExr(const unsigned char* bytes, size_t length, std::vector<float>& rgba, int& width, int& height, std::string& error);
     // a Basis KTX2 to a target, every level (basisu's transcoder in the editor)
     bool transcodeBasisLevels(const std::vector<uint8_t>& file, GpuTextureFormat target, std::vector<std::vector<uint8_t>>& levels,

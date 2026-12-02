@@ -1,4 +1,4 @@
-"""S13 post FX through MCP (docs/specs/S13-post-fx.md AC16; S100 Cavity AC9): every new post_processing field
+"""S13 post FX through MCP (docs/specs/S13-post-fx.md AC16; S100 Cavity AC9; depth of field AC5): every new post_processing field
 round-trips through set_scene_settings / get_scene_settings and the scene file (enums by their
 lower-case names), the film / vhs / mobile_adaptive presets apply as one named undo step,
 inspect_color_lut reports the OpenEngine .cube fixtures and their errors, and a .cube is a colour LUT
@@ -36,12 +36,15 @@ S13_VALUES = {
     "cavity_screen_width": 2.0, "cavity_world_radius": 0.5, "cavity_world_ridge": 2.0, "cavity_world_valley": 0.25,
     "cavity_world_samples": 16, "cavity_max_pixel_radius": 32.0, "cavity_debug": True,
     "lut_input_encoding": "acescct",
+    # depth of field (docs/specs/depth-of-field.md AC5)
+    "depth_of_field_enabled": True, "depth_of_field_focus_distance": 4.5, "depth_of_field_focus_range": 0.5,
+    "depth_of_field_falloff": 3.0, "depth_of_field_radius": 3.0, "depth_of_field_near_blur": False,
     "dynamic_resolution_enabled": True, "dynamic_resolution_min_scale": 0.75, "dynamic_resolution_target_fps": 30,
 }
 # the YAML keys the scene file gets for some of them
 SAVED_KEYS = ("vhsEnabled: true", "filmGrainType: lens", "filmGateMask: anamorphic_239", "lutInputEncoding: acescct",
               "halationTint: [1, 0.5, 0.25]", "dynamicResolutionTargetFps: 30", "cavityType: screen",
-              "cavityWorldSamples: 16")
+              "cavityWorldSamples: 16", "depthOfFieldFocusDistance: 4.5", "depthOfFieldNearBlur: false")
 
 
 def cube(title: str, size: int, look=lambda r, g, b: (r, g, b)) -> str:
@@ -68,7 +71,7 @@ async def test_fields_round_trip(ed: Editor):
     ed.check_eq(detail["schema"]["post_processing.film_gate_mask"]["options"],
                 ["none", "rounded", "academy_137", "widescreen_185", "anamorphic_239"])
     ed.check_eq(detail["schema"]["post_processing.lut_input_encoding"]["options"],
-                ["auto", "srgb", "linear", "logc3", "acescct", "cineon", "davinci_intermediate"])
+                ["auto", "srgb", "linear", "logc3", "acescct", "cineon", "davinci_intermediate", "gamma22"])
     ed.check_eq(detail["schema"]["post_processing.cavity_type"]["options"], ["screen", "world", "both"])
 
     # one field at a time (each its own undo step), read back exactly

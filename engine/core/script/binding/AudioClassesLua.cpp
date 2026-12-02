@@ -17,6 +17,8 @@
 #include "object/sound/Audio.h"
 #include "subsystem/AudioSystem.h"
 
+#include <cmath>
+#include <optional>
 #include <string>
 
 using namespace jasperengine;
@@ -32,6 +34,14 @@ namespace {
         if (has) out = (float)lua_tonumber(L, -1);
         lua_pop(L, 1);
         return has;
+    }
+
+    // a field that is there but not a number becomes NaN: Audio.play refuses it with a warning
+    void audioOptValue(lua_State* L, int index, const char* field, std::optional<float>& out) {
+        lua_getfield(L, index, field);
+        if (lua_isnumber(L, -1)) out = (float)lua_tonumber(L, -1);
+        else if (!lua_isnil(L, -1)) out = std::nanf("");
+        lua_pop(L, 1);
     }
 
     bool audioOptBool(lua_State* L, int index, const char* field) {
@@ -76,6 +86,20 @@ namespace {
             lua_pop(L, 1);
             options.unscaled = audioOptBool(L, 2, "unscaled");
             options.loop = audioOptBool(L, 2, "loop");
+            audioOptValue(L, 2, "minDistance", options.minDistance);
+            audioOptValue(L, 2, "maxDistance", options.maxDistance);
+            audioOptValue(L, 2, "rolloff", options.rolloff);
+            std::optional<float> attenuation;
+            audioOptValue(L, 2, "attenuation", attenuation);
+            // an AudioSourceAttenuation value; anything else (-1) is refused by Audio.play
+            if (attenuation) {
+                const float model = *attenuation;
+                const bool known = model >= 0.0f && model <= (float)AudioSourceAttenuation::EXPONENTIAL_DISTANCE && model == std::floor(model);
+                options.attenuation = (AudioSourceAttenuation)(known ? (int)model : -1);
+            }
+            std::optional<float> blend;
+            audioOptValue(L, 2, "spatialBlend", blend);
+            if (blend) options.spatialBlend = *blend;
         }
         if (!luabridge::push(L, AudioSystem::playFree(name, options, "lua"))) lua_pushnil(L);
         return 1;
@@ -228,6 +252,10 @@ void LuaBinding::registerAudioClasses(lua_State* L) {
         .addStaticFunction("stopMusic", &luaAudioStopMusic)
         .addStaticFunction("advanceMusic", &Audio::advanceMusic)
         .addStaticFunction("playStinger", &luaAudioPlayStinger)
+        .addStaticFunction("setMusicVolume", +[](float volume, std::optional<float> seconds) { Audio::setMusicVolume(volume, seconds.value_or(0.0f)); })
+        .addStaticFunction("setMusicPitch", +[](float pitch, std::optional<float> seconds) { Audio::setMusicPitch(pitch, seconds.value_or(0.0f)); })
+        .addStaticFunction("getMusicVolume", &Audio::getMusicVolume)
+        .addStaticFunction("getMusicPitch", &Audio::getMusicPitch)
         .addStaticFunction("getMusic", &Audio::getMusic)
         .addStaticFunction("getMusicTime", &Audio::getMusicTime)
         .addStaticFunction("getMusicPosition", &luaAudioGetMusicPosition)

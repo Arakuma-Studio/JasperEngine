@@ -105,10 +105,17 @@ namespace jasperengine::editor {
         std::optional<ModelTangents> tangents;
         std::optional<RestPose> restPose;                   // model only
         std::optional<std::string> restPoseTake;            // model only; the take's name (absent: the first)
+        // model only (Unity's Scale Factor): the cook scales the model's positions, node
+        // translations, inverse binds and translation keys by it (above 0, up to 10000)
+        std::optional<float> scaleFactor;
         std::optional<GenerateLods> generateLods;
         std::optional<int> lodCount;               // levels after LOD 0, 1-3
         std::optional<LodReduction> lodReduction;
         std::optional<bool> shipSource;
+        // Generate Lightmap UVs (S105 R15): the cook unwraps each mesh into TEXCOORD_1. One value
+        // for every platform (the bake reads one set): the model's or the project's, never a
+        // platform block's. Meta key generateLightmapUvs (its snake form is generate_lightmap_uvs)
+        std::optional<bool> generateLightmapUVs;
 
         bool empty() const;
         bool operator==(const ModelSettingValues&) const = default;
@@ -173,6 +180,8 @@ namespace jasperengine::editor {
         FbxSubmeshOrder fbxSubmeshOrder = FbxSubmeshOrder::MaterialSlots;
         // the Material Creation Mode of FBX models that do not set their own (S98 REQ-44)
         MaterialCreationMode materialCreationMode = MaterialCreationMode::Import;
+        // Generate Lightmap UVs of models that do not set their own (S105 R68)
+        bool generateLightmapUVs = false;
 
         bool operator==(const ModelProjectSettings&) const = default;
     };
@@ -194,6 +203,8 @@ namespace jasperengine::editor {
         int lodCount = 3;
         LodReduction lodReduction = LodReduction::Balanced;
         bool shipSource = false;
+        bool generateLightmapUVs = false;
+        float scaleFactor = 1.0f;
 
         // stable text of every field the cook reads, for the cache key
         std::string canonical() const;
@@ -232,10 +243,11 @@ namespace jasperengine::editor {
     bool validateModelSettingsField(const std::string& field, const YAML::Node& value, std::string& error);
     // the meta keys of R8's settings, in the Inspector's order
     const std::vector<std::string>& modelSettingKeys();
-    // a key the FBX conversion reads (Smoothness Source, Rest Pose and its Take): set on the model,
-    // never in a platform block or a project default
+    // a key of the model alone (Smoothness Source, Rest Pose and its Take, which the FBX conversion
+    // reads, and Scale Factor): set on the model, never in a platform block or a project default
     bool isModelOnlySettingKey(const std::string& key);
     // every key a model's section sets: R8's settings and the model-level materialCreationMode
+    // and generateLightmapUvs (one value for every platform)
     const std::vector<std::string>& modelImporterKeys();
 
     // project.yaml's `mesh:`: only what differs from the defaults is written (an empty map when

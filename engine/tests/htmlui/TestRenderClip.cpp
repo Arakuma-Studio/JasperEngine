@@ -424,3 +424,104 @@ TEST(RenderClip, RotatedClipKeepsStencil){
     CompareResult result = compareWithGolden("s92/u27_rotated_scroll", frame.screen, width, height);
     EXPECT_TRUE(result.passed) << result.message;
 }
+
+namespace {
+
+    // #263, #265, #266: overflow clips whose content draws under a transform of its own
+    struct TransformedContentCase {
+        const char* label;
+        const char* css;
+        const char* body;
+    };
+
+    const TransformedContentCase transformedContentCases[] = {
+        // U129: a scaled panel's rounded scroll viewport (a square one is a scissor), its rows (cut at both
+        // edges, reaching the curves) moved by an overshoot translate
+        {"overshoot translate",
+         "#panel { position: absolute; left: 30px; top: 20px; width: 160px; height: 120px; background-color: #283040;"
+         " transform-origin: 0 0; transform: translate(4px, 0px) scale(1.25); }"
+         "#view { position: absolute; left: 10px; top: 20px; width: 140px; height: 70px; overflow: hidden; border-radius: 10px; }"
+         "#rows { transform: translate(0px, -27px); }"
+         ".row { height: 16px; margin-bottom: 2px; background-color: #e04040; } .row.b { background-color: #40c060; }",
+         "<div id=\"panel\"><div id=\"view\"><div id=\"rows\"><div class=\"row\"/><div class=\"row b\"/><div class=\"row\"/>"
+         "<div class=\"row b\"/><div class=\"row\"/><div class=\"row b\"/><div class=\"row\"/></div></div></div>"},
+        // U163: a skewed shine moved across a rounded button, reaching its curves
+        {"shine in a rounded clip",
+         "#btn { position: absolute; left: 20px; top: 40px; width: 220px; height: 90px; border-radius: 36px; overflow: hidden;"
+         " background-color: #305080; }"
+         "#shine { position: absolute; left: 0px; top: 0px; bottom: 0px; width: 50px; background-color: #f0e0a0;"
+         " transform: translateX(-8px) skewX(-20deg); }",
+         "<div id=\"btn\"><div id=\"shine\"/></div>"},
+        // U163: a rectangular clip inside a swinging (turned) tag, its content moving
+        {"rectangle under a turned ancestor",
+         "#tag { position: absolute; left: 60px; top: 40px; width: 180px; height: 120px; background-color: #503050;"
+         " transform: rotate(8deg); }"
+         "#clip { position: absolute; left: 20px; top: 20px; width: 140px; height: 80px; overflow: hidden; }"
+         "#shine { width: 60px; height: 100px; margin-top: -10px; background-color: #f0e0a0; transform: translateX(110px); }",
+         "<div id=\"tag\"><div id=\"clip\"><div id=\"shine\"/></div></div>"},
+        // U164: a turning square inside a rounded frame, reaching its curves
+        {"turned content in a rounded clip",
+         "#frame { position: absolute; left: 60px; top: 30px; width: 160px; height: 160px; border-radius: 50px; overflow: hidden;"
+         " background-color: #284038; }"
+         "#spin { position: absolute; left: 10px; top: 10px; width: 140px; height: 140px; background-color: #e0a020;"
+         " transform: rotate(30deg); }",
+         "<div id=\"frame\"><div id=\"spin\"/></div>"},
+    };
+
+}
+
+// #263, #265, #266: an overflow clip whose content has a transform of its own that differs from the
+// clip's by a translation, a turn, a skew or a scale stays analytic (the shaders map the fragment
+// into the clip's space): no stencil, no layer, the stencil's image but at edges
+TEST(RenderClip, TransformedContentKeepsAnalyticClip){
+    JASPER_REQUIRE_GPU();
+    for (const TransformedContentCase& c : transformedContentCases){
+        for (int samples : {4, 1}){
+            const std::string label = std::string(c.label) + ", " + std::to_string(samples) + " samples";
+            const std::string rml = documentOf(c.css, c.body);
+            Frame frame;
+            {
+                S16On s16;
+                ASSERT_TRUE(drawDocument(rml, samples, frame)) << label;
+            }
+            EXPECT_EQ(frame.stats.stencilDraws, 0u) << label;
+            EXPECT_GT(frame.stats.analyticClips, 0u) << label;
+            EXPECT_EQ(frame.stats.layersPushed, 0u) << label;
+            EXPECT_EQ(frame.stats.passes, 1u) << label;
+            if (samples == 1)
+                continue;
+            Frame stencil;
+            {
+                ClassicReplay classic;
+                ASSERT_TRUE(drawDocument(rml, samples, stencil)) << label;
+            }
+            EXPECT_GT(stencil.stats.stencilDraws, 0u) << label;
+            EXPECT_TRUE(similar(frame.screen, stencil.screen, label));
+        }
+    }
+}
+
+// #266 (U164): a turned image (the port's spinning starburst) inside a rounded overflow clip, clear of
+// its curves, is clipped by the scissor: the mask is not drawn, the image is the unclipped one
+TEST(RenderClip, TurnedContentInsideAClipIsAScissor){
+    JASPER_REQUIRE_GPU();
+    S16On s16;
+    const char* const spin = "#spin { position: absolute; left: 70px; top: 50px; width: 80px; height: 80px; background-size: 100% 100%;"
+                             " background-image: url(../common/checker.png); transform: rotate(30deg); }";
+    auto document = [&](const char* clip){
+        return documentOf(std::string("#frame { position: absolute; left: 20px; top: 10px; width: 280px; height: 220px; border-radius: 24px; ") +
+                              clip + " } " + spin,
+                          "<div id=\"frame\"><div id=\"spin\"/></div>");
+    };
+    for (int samples : {4, 1}){
+        const std::string label = std::to_string(samples) + " samples";
+        Frame frame, reference;
+        ASSERT_TRUE(drawDocument(document("overflow: hidden;"), samples, frame)) << label;
+        ASSERT_TRUE(drawDocument(document(""), samples, reference)) << label;
+        EXPECT_EQ(frame.stats.stencilDraws, 0u) << label;
+        EXPECT_GE(frame.stats.stencilClipsElided, 1u) << label;
+        EXPECT_EQ(frame.stats.layersPushed, 0u) << label;
+        EXPECT_EQ(frame.stats.passes, 1u) << label;
+        EXPECT_LE(largestDifference(frame.screen, reference.screen), 1) << label;
+    }
+}

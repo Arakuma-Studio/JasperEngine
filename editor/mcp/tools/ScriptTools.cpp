@@ -23,6 +23,7 @@
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
 #include "mcp/McpValues.h"
+#include "util/ProjectFileWrites.h"
 #include "util/SafeWrite.h"
 
 #include "App.h"
@@ -208,8 +209,7 @@ bool writeFilesUndoable(McpContext& ctx, std::vector<WriteFilesCmd::Item> items,
     cmd->reportFailureTo(failure);
     // addCommand runs execute() and deletes the command when it fails (execute then changed nothing)
     if (!ctx.project()->getProjectCommandHistory()->addCommand(cmd)) {
-        error = "Writing the file(s) failed: " +
-                (failure->empty() ? std::string("permissions, a read-only disk, or a parent path that is a file") : *failure) + ".";
+        error = ProjectFileWrites::writeFailureText(*failure);
         return false;
     }
     return true;
@@ -808,6 +808,11 @@ void createScriptTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    // the asset database knows the new files now, not at its next Background walk: a save before
+    // that walk wrote the reference without the GUID every later save writes
+    for (const fs::path& file : {header, source}) {
+        if (!file.empty()) project->resolveAsset(projectRelative(project, file), std::string(), AssetType::Unknown);
+    }
 
     Json data = {
         {"kind", kind},
@@ -1297,7 +1302,11 @@ void checkScriptTool(const CallPtr& call) {
         Json props = Json::array();
         for (const ScriptProperty& prop : check.properties) props.push_back({{"name", prop.name}, {"type", scriptPropertyTypeName(prop)}});
         data["properties"] = props;
-        const Json warnings = luaLifecycleWarnings(code, check.properties);
+        Json warnings = luaLifecycleWarnings(code, check.properties);
+        for (const ProjectChecks::Finding& warning : check.warnings) {
+            const std::string fix = warning.suggestion.empty() ? std::string() : " (use " + warning.suggestion + ")";
+            warnings.push_back({{"line", warning.line}, {"message", warning.message + fix}});
+        }
         std::string warningText;
         if (!warnings.empty()) {
             data["warnings"] = warnings;

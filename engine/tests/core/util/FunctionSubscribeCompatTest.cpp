@@ -5,6 +5,8 @@
 #include "util/FunctionSubscribe.h"
 #include "util/CrashGuard.h"
 #include "util/CrashHook.h"
+#include "script/LuaBinding.h"
+#include "lua.hpp"
 #include "support/AllocationCounter.h"
 #include "Log.h"
 #include "log/Logger.h"
@@ -364,6 +366,48 @@ TEST(CrashGuardTest, NestedGuardsKeepTheOuterOne) {
     EXPECT_FALSE(detail::g_tls.active);
 }
 #endif
+
+// A fault in a C function a Lua function called jumps over every pcall between the guard and
+// it. The guard rolls the Lua state back to where the guarded call began; else each such crash
+// leaks a C call of depth and its frames, and after LUAI_MAXCCALLS (200) of them every call,
+// `return 1 + 1` too, fails with "C stack overflow" until the editor restarts (#562).
+TEST(FunctionSubscribeCompatTest, CrashInsideALuaCallLeavesTheLuaStateUsable) {
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    lua_pushcfunction(L, [](lua_State*) -> int {
+        crashHere();
+        return 0;
+    });
+    lua_setglobal(L, "crashGuardTestCrash");
+    ASSERT_EQ(luaL_dostring(L, "function crashGuardTestCall(n) local t = {n} crashGuardTestCrash() return t end"), LUA_OK);
+    const int top = lua_gettop(L);
+    int faults = 0;
+    for (int i = 0; i < 250; i++) {
+        std::string errorInfo;
+        const bool ok = CrashHook::runGuarded([](void* data) {
+            lua_State* state = static_cast<lua_State*>(data);
+            lua_getglobal(state, "crashGuardTestCall");
+            lua_pushinteger(state, 7);
+            lua_pcall(state, 1, 1, 0);
+        }, L, errorInfo);
+        if (!ok) faults++;
+    }
+    EXPECT_EQ(faults, 250);
+    EXPECT_EQ(lua_gettop(L), top) << "the stack is the one before the guarded calls";
+    ASSERT_EQ(luaL_dostring(L, "return 1 + 1"), LUA_OK) << lua_tostring(L, -1);
+    EXPECT_EQ(lua_tointeger(L, -1), 2);
+    lua_pop(L, 1);
+    // errors are caught by the pcall that is running, and deep calls still work
+    ASSERT_EQ(luaL_dostring(L, "local ok, e = pcall(error, 'inner') "
+                               "local function depth(n) if n == 0 then return 0 end return 1 + depth(n - 1) end "
+                               "return tostring(ok) .. ' ' .. e .. ' ' .. depth(150)"), LUA_OK) << lua_tostring(L, -1);
+    EXPECT_STREQ(lua_tostring(L, -1), "false inner 150");
+    lua_pop(L, 1);
+    lua_pushnil(L);
+    lua_setglobal(L, "crashGuardTestCrash");
+    lua_pushnil(L);
+    lua_setglobal(L, "crashGuardTestCall");
+}
 #endif
 
 // Engine::onCharInput passes one whole character (char32_t); a handler declared with wchar_t

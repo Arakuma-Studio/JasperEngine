@@ -8,6 +8,9 @@
 // tests' and the screenshots' (the canvas view draws only once the engine's view is loaded).
 
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <thread>
 #include <gtest/gtest-spi.h>
 
 #include "App.h"
@@ -594,6 +597,29 @@ TEST(TitleDesignerWindowDeathTest, IdleFramesMakeNoDocumentPasses) {
                 EXPECT_EQ(after - before, 0u) << count << " layers, " << panel << " shown: passes on idle frames";
             }
         }
+    });
+}
+
+// R29 as agents read it: right after the view moved (a zoom), the canvas renders again once the
+// view settles, so focus_window's state says busy until then, and not after (test_title_designer_window's
+// canvas checks screenshotted the 150 ms before the render on a loaded host). Red control: busy as the
+// running job only reads false right after the zoom, before any job started.
+TEST(TitleDesignerWindowDeathTest, BusyUntilTheViewSettles) {
+    IN_EDITOR("busysettle", {
+        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
+        const fs::path file = newTitle(w, "busysettle");
+        std::string error;
+        ASSERT_TRUE(window->open(file, &error)) << error;
+        for (int i = 0; i < 10; i++) DesignerAccess::drawFrame(*window);
+        window->setZoom(0.5f);
+        EXPECT_TRUE(window->state().value("busy", false)) << "zoomed, the canvas renders again once the view settles";
+        bool settled = false;
+        for (int i = 0; i < 400 && !settled; i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            DesignerAccess::drawFrame(*window);
+            settled = !window->state().value("busy", true);
+        }
+        EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done: " << window->state()["canvas"].dump();
     });
 }
 

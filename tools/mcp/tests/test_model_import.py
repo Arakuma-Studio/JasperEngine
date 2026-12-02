@@ -3,8 +3,10 @@ until the group is on; inspect_models reads every model from its header and cook
 writes nothing and predicts exactly what the applied settings cook; set_model_import_settings is one
 undo step and a cook job (wait false returns a job id); bad settings name the valid keys and write
 nothing; setting is refused while playing; check_render_budgets fails (isError, so `call` exits 1)
-with the offenders when a budget is exceeded, passes within it, and refuses without a budget; a
-model that requires an extension the engine cannot read reports the loader's error (S53 R5).
+with the offenders when a budget is exceeded, passes within it, and refuses a desktop one without a budget; a
+model that requires an extension the engine cannot read reports the loader's error (S53 R5);
+generate_lightmap_uvs (docs/specs/S105-baked-dynamic-lighting.md R77) is one value for every platform, and the
+fix get_lighting_info gives a model without lightmap UVs runs verbatim (MCP and the CLI) and gives it a second set.
 
 The project is a copy of tools/fixtures/textures with a generated grid model added (a pure
 function of this file).
@@ -14,11 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import struct
+import subprocess
 import time
 from pathlib import Path
 
 import yaml
 
+import harness
 from harness import Editor, tool_meta
 from model_fixture import grid_glb
 
@@ -150,10 +155,89 @@ async def test_job_and_refused_while_playing(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_generate_lightmap_uvs(ed: Editor):
+    """S105 R68, R77: generate_lightmap_uvs is a settings key of every platform at once, and cooks."""
+    ed.require_tools(*TOOLS)
+    await add_grid(ed)
+    message = await ed.call("set_model_import_settings", paths=[GRID], platform="mobile",
+                            settings={"generate_lightmap_uvs": True}, expect_error=True)
+    ed.check("every platform" in message, message)
+    ed.check(stored(ed, GRID) is None, "the refused call wrote nothing")
+    applied = await ed.call("set_model_import_settings", paths=[GRID], settings={"generate_lightmap_uvs": True}, timeout=600)
+    ed.check_eq(applied["updated"], [GRID])
+    ed.check_eq(stored(ed, GRID).get("generateLightmapUvs"), True, "the sidecar holds the setting")
+    model = applied["models"][0]
+    ed.check_eq(model["cook"]["status"], "cooked", f"the cook with lightmap UVs: {model['cook']}")
+    report = (await ed.call("inspect_models", paths=[GRID], platform="web"))["models"][0]
+    ed.check_eq(report["settings"]["resolved"]["generate_lightmap_uvs"], True, "every platform resolves it")
+    await ed.call("undo", scope="project")
+    ed.check(stored(ed, GRID) is None, "undo removes it")
+
+
+def cooked_attributes(ed: Editor, model: dict) -> list:
+    """each primitive's attribute names in a model's cooked desktop file (the cache artifact)"""
+    key = model["cook"]["key"]
+    glb = (ed.project / ".jasperengine" / "cache" / "models" / "v1" / key[:2] / (key + ".glb")).read_bytes()
+    length = struct.unpack("<I", glb[12:16])[0]
+    gltf = json.loads(glb[20:20 + length])
+    return [sorted(p["attributes"]) for m in gltf["meshes"] for p in m["primitives"]]
+
+
+async def test_lightmap_uv_finding_fix_works_verbatim(ed: Editor):
+    """S105 R67, R77: the fix get_lighting_info gives a model receiver without lightmap UVs runs as it is, from
+    MCP and through the CLI's schema check, and the recooked model has a second UV set"""
+    ed.require_tools(*TOOLS)
+    model = "assets/models/panel.gltf"
+    before = await cooked(ed, model)
+    ed.check(all("TEXCOORD_1" not in a for a in cooked_attributes(ed, before)), "the panel has no second UV set")
+    # a scene of its own: the panel placed, contributing, under a Mixed light
+    scene = (await ed.call("create_scene", name="Lightmapped", type="3D"))["scene"]["id"]
+    await ed.call("select_scene", scene=scene)
+    made = await ed.call("set_model", scene=scene, create={"name": "Panel"}, path=model)
+    node = (await ed.call("get_model_info", scene=scene, entity=made["model"]["id"]))["mesh_nodes"][0]
+    ed.check(node["drawn_by"] is not None, f"the panel's mesh has a GameObject: {node}")
+    await ed.call("set_properties", scene=scene, entity=node["drawn_by"]["id"], values={"mesh": {"contributeBakedLighting": True}})
+    lamp = (await ed.call("create_entity", scene=scene, type="point_light", name="Lamp", position=[0, 2, 0]))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=lamp, values={"light": {"bakeMode": "mixed", "range": 8}})
+    info = await ed.call("get_lighting_info", scene=scene)
+    missing = [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"]
+    expected = {"tool": "set_model_import_settings", "arguments": {"paths": [model], "settings": {"generate_lightmap_uvs": True}}}
+    if missing:
+        fix = missing[0]["fix"]
+        ed.check_eq({"tool": fix["tool"], "arguments": fix["arguments"]}, expected, "the finding's fix")
+    # the call as the finding writes it passes the CLI's schema check (it validates nested keys before any editor)
+    work = ed.project.parent / "cli-lightmap"
+    work.mkdir(exist_ok=True)
+    (work / "settings.yaml").write_text("")
+    dry = subprocess.run(harness.editor_command() + ["call", "--dry-run", "set_model_import_settings", "--paths", json.dumps([model]),
+                                                     "--settings", json.dumps({"generate_lightmap_uvs": True})],
+                         cwd=str(work), capture_output=True, text=True, timeout=60)
+    ed.check_eq(dry.returncode, 0, f"the CLI takes generate_lightmap_uvs: {dry.stdout} {dry.stderr}")
+    applied = await ed.call(expected["tool"], expected["arguments"], timeout=600)
+    ed.check_eq(applied["updated"], [model])
+    after = applied["models"][0]
+    ed.check_eq(after["cook"]["status"], "cooked", f"recooked: {after['cook']}")
+    ed.check(all("TEXCOORD_1" in a for a in cooked_attributes(ed, after)), f"a second UV set: {cooked_attributes(ed, after)}")
+    report = (await ed.call("inspect_models", paths=[model]))["models"][0]
+    ed.check_eq(report["settings"]["resolved"]["generate_lightmap_uvs"], True, "inspect_models shows it")
+    # the scene shows the recook once its model reloads
+    deadline = time.monotonic() + 120
+    while True:
+        info = await ed.call("get_lighting_info", scene=scene)
+        left = [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"]
+        if not left:
+            break
+        if time.monotonic() > deadline:
+            ed.fail(f"mesh_missing_lightmap_uv stays after the fix: {left}")
+        await asyncio.sleep(0.2)
+    await ed.call("undo", scope="project")
+
+
 async def test_render_budgets(ed: Editor):
     ed.require_tools(*TOOLS)
-    message = await ed.call("check_render_budgets", scene="Main", platform="mobile", expect_error=True)
-    ed.check("No render budget for mobile" in message and "set_project_settings" in message, message)
+    # desktop has no default budget; mobile and web have one (#593, test_render_stats.py)
+    message = await ed.call("check_render_budgets", scene="Main", platform="desktop", expect_error=True)
+    ed.check("No render budget for desktop" in message and "set_project_settings" in message, message)
     await ed.call("set_project_settings", values={"quality.render_budgets.mobile.triangles": 1, "quality.render_budgets.mobile.draw_calls": 1000})
     r = await ed.call_raw("check_render_budgets", {"scene": "Main", "platform": "mobile"})
     ed.check(r.is_error, f"over budget is an error: {r.text}")

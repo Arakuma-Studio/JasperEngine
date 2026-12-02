@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "ModelImporterView.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "EditorHost.h"
@@ -11,6 +13,7 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "command/type/ScenePropertyCmd.h"
 #include "external/IconsFontAwesome6.h"
+#include "model/ModelCooker.h"
 #include "model/ModelSettingsEdit.h"
 #include "pose/PoseRigProvider.h"
 #include "render/LodFade.h"
@@ -279,7 +282,7 @@ void ModelImporterView::drawPreview(){
     }
     static const char* const modes[] = {"Shaded", "Wireframe"};
     int mode = wireframe ? 1 : 0;
-    ImGui::SetNextItemWidth(110.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
     if (ImGui::Combo("##preview_mode", &mode, modes, 2))
         wireframe = mode == 1;
     ImGui::SameLine();
@@ -297,6 +300,15 @@ void ModelImporterView::drawPreview(){
 
 void ModelImporterView::drawMeshes(const ResolvedModelSettings& r){
     const std::string prefix = tab > 0 ? std::string("platforms.") + modelFamilyName(shownFamily()) + "." : std::string();
+    // one size for every platform: the Default tab sets it
+    if (tab == 0){
+        const bool cooked = std::all_of(assetPaths.begin(), assetPaths.end(), [](const std::string& path){ return ModelCooker::isCookableModel(path); });
+        ImGui::BeginDisabled(!cooked);
+        form.floatField("Scale Factor", "scaleFactor", r.scaleFactor, 0.0001f, 10000.0f, "%.4g",
+                        cooked ? "Scales the model when it is cooked: its meshes, node positions, skin and animated positions (0.01 turns "
+                        "centimetres into metres)." : "Applies to glTF and FBX models: an OBJ is not cooked.");
+        ImGui::EndDisabled();
+    }
     const std::vector<std::string>& optimize = modelEnumValues("optimizeMesh");
     form.comboField("Optimize Mesh", prefix + "optimizeMesh", optimize, {"Everything", "Polygon Order", "Vertex Order", "Nothing"},
                     optimizeMeshName(r.optimizeMesh), "Reorders triangles for the vertex cache and overdraw, and vertices for the "
@@ -317,7 +329,7 @@ void ModelImporterView::drawMeshes(const ResolvedModelSettings& r){
         if (decision.keep)
             ImGui::TextDisabled("Kept: %s", decision.reasons.empty() ? "" : decision.reasons.front().c_str());
         else
-            ImGui::TextDisabled("Released after upload: nothing at runtime reads it");
+            textfit::wrappedDisabled("Released after upload: nothing at runtime reads it");
         ImGui::PopTextWrapPos();
         if (decision.reasons.size() > 1 && ImGui::IsItemHovered()){
             ImGui::BeginTooltip();
@@ -349,6 +361,11 @@ void ModelImporterView::drawMeshes(const ResolvedModelSettings& r){
                         "normals and the first UV set, as normal maps are baked. None writes none.");
     form.boolField("Ship Source File", prefix + "shipSource", r.shipSource,
                    "Exports keep the source model next to its cook (code that reads the file itself).");
+    // one value for every platform (the bake reads one set): the Default tab only
+    if (tab == 0)
+        form.boolField("Generate Lightmap UVs", "generateLightmapUvs", r.generateLightmapUVs,
+                       "Unwraps each mesh into its second UV set, replacing one the file has, for baked lighting. Refused "
+                       "when a material samples the second UV set.");
 }
 
 void ModelImporterView::drawRestPose(const ModelImportSettings& settings){
@@ -375,7 +392,7 @@ void ModelImporterView::drawRestPose(const ModelImportSettings& settings){
     if (names.empty()){
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("The file has no take: the nodes keep their values");
+        textfit::wrappedDisabled("The file has no take: the nodes keep their values");
         return;
     }
     form.comboField("Take", "restPoseTake", names, names, shown, "The take whose first frame the nodes take.");

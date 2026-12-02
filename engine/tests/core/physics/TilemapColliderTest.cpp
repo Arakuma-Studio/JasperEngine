@@ -13,6 +13,7 @@
 #include "box2d/box2d.h"
 #include "tilemap/TileColliderBuilder.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -205,6 +206,49 @@ TEST(TilemapColliderSlide, ChunksClosingTheirOwnOutlineCatchTheBox) {
         worst = std::max(worst, loss);
     }
     EXPECT_GT(worst, 0.5);
+}
+
+// #445: a capsule landing fast on an outline stops at its surface (Box2D's chain test skipped the
+// time of impact whenever the capsule's centre ended above the floor's line, so its bottom sank up
+// to half its height in for a step: the "chain continuous" patch, README.jasper.md), with and
+// without being a bullet, and on a floor of polygons as before
+TEST(TilemapColliderLanding, FastCapsuleStopsAtTheSurface) {
+    const TilesetData tileset = tilemapColliderMakeTileset();
+    const TileCells cells = makeFloor();
+    for (TileColliderGeometry geometry : {TileColliderGeometry::Outlines, TileColliderGeometry::Polygons}) {
+        TileColliderSettings settings;
+        settings.cells = &cells;
+        settings.tileset = &tileset;
+        settings.geometry = geometry;
+        const TileColliderBuilder builder(settings);
+        for (bool bullet : {false, true}) {
+            TilemapColliderWorld world;
+            for (int x = 0; x < 3; x++) {
+                world.addChunk(builder.build(ChunkCoord{x, 0}));
+            }
+            // 0.3 m radius, 1.1 m tall, its bottom 1.05 m over the floor (y = 0.5 m) at 10 m/s: the
+            // step before it lands leaves 0.05 m, past the speculative reach
+            b2BodyDef def = b2DefaultBodyDef();
+            def.type = b2_dynamicBody;
+            def.gravityScale = 0.0f;
+            def.isBullet = bullet;
+            def.fixedRotation = true;
+            def.position = {3.0f, 0.5f + 1.05f + 0.55f};
+            const b2BodyId body = b2CreateBody(world.id, &def);
+            b2ShapeDef shape = b2DefaultShapeDef();
+            shape.friction = 0.0f;
+            const b2Capsule capsule = {{0.0f, -0.25f}, {0.0f, 0.25f}, 0.3f};
+            b2CreateCapsuleShape(body, &shape, &capsule);
+            b2Body_SetLinearVelocity(body, {0.0f, -10.0f});
+            float lowest = 1e9f;
+            for (int i = 0; i < 30; i++) {
+                world.step();
+                lowest = std::min(lowest, b2Body_GetPosition(body).y - 0.55f - 0.5f);
+            }
+            EXPECT_GT(lowest, -0.02f) << (geometry == TileColliderGeometry::Outlines ? "outlines" : "polygons") << (bullet ? ", bullet" : "")
+                                      << ": the capsule's bottom went this far (m) into the floor";
+        }
+    }
 }
 
 TEST(TilemapColliderOneWay, PassesFromBelowAndBlocksFromAbove) {

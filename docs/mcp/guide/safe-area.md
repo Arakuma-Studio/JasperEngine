@@ -168,6 +168,9 @@ MCP:
   out) and returns `safe_area_in_image`: the safe rectangle in image pixels (in Play
   `Screen.safeAreaPixels`, extras included; stopped, the device's).
 - `get_play_state` has `safe_area`: `rect` and `insets` (canvas, extras included), `extra`, `device`.
+- `record_game` records through the same simulated device as the Game view: its safe-area insets
+  (`env(safe-area-inset-*)`, the Safe Area component) and the Canvas Scaler apply in the recording
+  at its own `width` and `height`. Set the device with `configure_game_view` before recording.
 
 ## Recipes
 

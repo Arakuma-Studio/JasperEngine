@@ -230,6 +230,35 @@ async def test_lua_api_in_play(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_stop_mid_walk_keeps_the_edit_pose(ed: Editor):
+    """#102: a take that ends while an agent still walks; edit mode does not walk it on from the restored pose."""
+    s = await setup(ed)
+    await bake(ed, s)
+    if (await ed.call("get_play_state"))["state"] != "stopped":
+        await ed.call("play", action="stop")
+
+    async def walker_position() -> list:
+        got = await ed.call("get_entity", scene=s["scene"], entity=s["walker"], components=["transform"])
+        return got["components"]["transform"]["position"]
+
+    edit = await walker_position()
+    await ed.call("play", action="start", scene=s["scene"], fixed_fps=60)
+    try:
+        got = await ed.call("eval_lua", code=(
+            "local agent = NavMeshAgent(scene, entity('Walker')) agent.speed = 1 "
+            "return agent:setDestination(Vector3(15, 0, 15))"))
+        ed.check_eq(got["values"], [True], f"{got}")
+        await ed.call("wait", frames=30)
+    finally:
+        await ed.call("play", action="stop")
+    # edit-mode frames: the Scene view draws (and its systems tick) for each shot
+    for _ in range(5):
+        await ed.call_raw("screenshot", {"view": "scene", "max_width": 160})
+        await asyncio.sleep(0.2)
+    after = await walker_position()
+    ed.check(all(abs(a - b) < 1e-3 for a, b in zip(after, edit)), f"the edit position {edit} after Stop: {after}")
+
+
 async def test_overlay_golden(ed: Editor):
     """The overlay draws the navmesh in its area colours, its tile bounds and a query path: on and off
     differ, and the image matches tools/mcp/tests/golden/navigation_overlay.png."""

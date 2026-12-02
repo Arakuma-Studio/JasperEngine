@@ -30,6 +30,8 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/ForceFieldComponent.h"
 #include "component/ImageComponent.h"
 #include "component/InputFieldComponent.h"
@@ -74,6 +76,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/HitStopExemptComponent.h"
 #include "component/SimulationCullingComponent.h"
@@ -267,6 +270,11 @@ EntityRegistry::EntityRegistry() {
     registerComponent<VertexColorsComponent>(ComponentOrder::Insertion, "VertexColorsComponent");
     // docs/specs/S101-vapor.md R40: appended, so no ComponentType moves
     registerComponent<FogZoneComponent>(ComponentOrder::Insertion, "FogZoneComponent");
+    // docs/specs/decal-projector.md: appended, so no ComponentType moves
+    registerComponent<DecalProjectorComponent>(ComponentOrder::Insertion, "DecalProjectorComponent");
+    // docs/specs/S104-audio-listener-occlusion-reverb.md: appended, so no ComponentType moves
+    registerComponent<AudioListenerComponent>(ComponentOrder::Insertion, "AudioListenerComponent");
+    registerComponent<AudioReverbZoneComponent>(ComponentOrder::Insertion, "AudioReverbZoneComponent");
     // S106 R55, R56, R48, D12: appended, so no ComponentType moves
     registerComponent<LevelComponent>(ComponentOrder::Insertion, "LevelComponent");
     registerComponent<LevelWorldComponent>(ComponentOrder::Insertion, "LevelWorldComponent");

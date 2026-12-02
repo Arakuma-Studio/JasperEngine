@@ -295,6 +295,9 @@ RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particl
     // S49: pixel boxes, shapes and dither ('Pxl'); each particle from its slot ('Ana')
     flags.pixel = rp.pixel.active != 0;
     flags.analytic = effect.program.analytic;
+    // every particle blend is a blend: written to depth, the clear corners of a quad would hide
+    // what draws after it behind them
+    flags.alphaClip = r.depthWrite;
     set.quadProperties = ShaderPool::getParticlesProperties(flags);
     ParticlesShaderFlags meshFlags = flags;
     meshFlags.mesh = true;
@@ -334,6 +337,7 @@ uint64_t RenderSystem::particleRenderKey(const particles::CompiledEffect& effect
         h = mixString(h, t.path);
     }
     h = mixString(h, r.texture);
+    h = mix(h, (uint64_t)r.textureFilter);
     h = mixString(h, r.trailTexture);
     h = mixString(h, r.sixWayMapA);
     h = mixString(h, r.sixWayMapB);
@@ -466,20 +470,44 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
     const particles::ParticleProgram& prog = effect.program;
     const particles::RenderParams& rp = prog.render;
 
-    // the textures: none still loading (an empty path is no texture, not a file to load)
+    // the textures: none still loading (an empty path is no texture, not a file to load). A
+    // texture of the same file is kept as it is, its load and its failure with it: this runs
+    // again until everything is ready, and a file that cannot be read is read once, not at every
+    // attempt (a failed one draws as no texture)
     auto assign = [](Texture& texture, const std::string& path){
-        if (path.empty())
+        if (path.empty()){
             texture = Texture();
-        else
+            return;
+        }
+        Texture named;
+        named.setPath(path);
+        if (texture.isFramebuffer() || named.getId() != texture.getId())
             texture.setPath(path);
     };
-    assign(rd.texture, r.texture);
-    // a pixel-art particle samples its texels whole (S49 R13)
-    if (rp.pixel.active && !rd.texture.empty()){
-        rd.texture.setMinFilter(TextureFilter::NEAREST);
-        rd.texture.setMagFilter(TextureFilter::NEAREST);
+    // the Renderer's Filter Mode; a pixel-art particle samples its texels whole (S49 R13)
+    TextureFilter minFilter = Engine::getDefaultTextureFilter(), magFilter = Engine::getDefaultTextureFilter();
+    if (rp.pixel.active){
+        minFilter = magFilter = TextureFilter::NEAREST;
+    }else if (r.textureFilter == particles::ParticleTextureFilter::Point){
+        minFilter = magFilter = TextureFilter::NEAREST;
+    }else if (r.textureFilter == particles::ParticleTextureFilter::Bilinear){
+        minFilter = magFilter = TextureFilter::LINEAR;
+    }else if (r.textureFilter == particles::ParticleTextureFilter::Trilinear){
+        minFilter = TextureFilter::LINEAR_MIPMAP_LINEAR;
+        magFilter = TextureFilter::LINEAR;
     }
+    auto filter = [](Texture& texture, TextureFilter minFilter, TextureFilter magFilter){
+        if (texture.getMinFilter() != minFilter) texture.setMinFilter(minFilter);
+        if (texture.getMagFilter() != magFilter) texture.setMagFilter(magFilter);
+    };
+    assign(rd.texture, r.texture);
+    filter(rd.texture, minFilter, magFilter);
+    // a trail texture of its own samples as the project's default; the particles' one as they do
     assign(rd.trailTexture, r.trailTexture.empty() ? r.texture : r.trailTexture);
+    if (r.trailTexture.empty())
+        filter(rd.trailTexture, minFilter, magFilter);
+    else
+        filter(rd.trailTexture, Engine::getDefaultTextureFilter(), Engine::getDefaultTextureFilter());
     assign(rd.sixWayA, r.sixWayMapA);
     assign(rd.sixWayB, r.sixWayMapB);
     assign(rd.emission, r.emissionMap);
@@ -552,9 +580,10 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
         slots.customFS.resolve(shaderData, "u_fs_customParams");
         slots.customVS.writeValues(rd.shaderUniforms, nullptr, manifest.get());
         slots.customFS.writeValues(rd.shaderUniforms, nullptr, manifest.get());
+        // (a texture whose file could not be read is empty: white, so the textured variant still binds one)
         Texture& base = trail ? rd.trailTexture : rd.texture;
-        if (!base.empty())
-            render.addTexture(shaderData.getTextureIndex(TextureShaderType::PARTICLES), ShaderStageType::FRAGMENT, base.getRender(&emptyWhite));
+        render.addTexture(shaderData.getTextureIndex(TextureShaderType::PARTICLES), ShaderStageType::FRAGMENT,
+                          base.empty() ? &emptyWhite : base.getRender(&emptyWhite));
         render.addTexture(shaderData.getTextureIndex(TextureShaderType::PARTICLEEMISSION), ShaderStageType::FRAGMENT,
                           rd.emission.empty() ? &emptyWhite : rd.emission.getRender(&emptyWhite));
         if (sixWay && !trail){
@@ -581,9 +610,12 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
             render.addAttribute(shaderData.getAttrIndex(AttributeType::PARTICLESLOT), &particleSlotBuffer, 1, AttributeDataType::FLOAT, sizeof(float), 0, false, true);
             return;
         }
+        // the pixel record is per instance only where a stream replaces the placeholder (Render
+        // Mode Pixel); a billboard of the Pixel Art module reads the placeholder's zeros per corner,
+        // inside its 64 bytes however many particles it draws
         if (rp.pixel.active && perInstance)
             render.addAttribute(shaderData.getAttrIndex(AttributeType::PARTICLEPIXEL), &particlePixelPlaceholder, 4, AttributeDataType::UNSIGNED_BYTE,
-                                sizeof(particles::ParticlePixelInstance), 0, true, true);
+                                sizeof(particles::ParticlePixelInstance), 0, true, rp.pixel.needsStream());
         const unsigned int stride = sizeof(particles::ParticleInstance);
         BufferRender* source = &particleInstancePlaceholder;
         render.addAttribute(shaderData.getAttrIndex(AttributeType::PARTICLEPOSITION), source, 3, AttributeDataType::FLOAT, stride, 0, false, perInstance);
@@ -1000,7 +1032,7 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
             const float distance = (lt->worldPosition - center).length();
             if (distance > range + 0.5f * Vector3(state.boundsMax[0] - state.boundsMin[0], state.boundsMax[1] - state.boundsMin[1], state.boundsMax[2] - state.boundsMin[2]).length())
                 continue;
-            Near n{distance, Vector4(lt->worldPosition, range), Vector4(light.resolvedColor * light.resolvedIntensity, 1.0f)};
+            Near n{distance, Vector4(lt->worldPosition, range), Vector4(light.resolvedColor * (light.resolvedIntensity * light.effectValue), 1.0f)};  // S105 R5: the light effect
             int slot = found < MAX_PARTICLE_LIGHTS ? found++ : -1;
             if (slot < 0){
                 int far = 0;

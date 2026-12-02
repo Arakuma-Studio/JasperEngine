@@ -140,7 +140,10 @@ namespace {
         SpriteCase(bool flipY, int grid) {
             camera.activate();
             sprite.setSize(64, 64);
-            sprite.setFlipY(flipY);
+            // the orientation flag itself (Sprite::setFlipY is Unity's Flip Y against it, #371)
+            SpriteComponent& component = sprite.getComponent<SpriteComponent>();
+            component.automaticFlipY = false;
+            component.flipY = flipY;
             if (grid > 1) {
                 MeshComponent& mesh = sprite.getComponent<MeshComponent>();
                 mesh.lattice.wantsTessellation = true;

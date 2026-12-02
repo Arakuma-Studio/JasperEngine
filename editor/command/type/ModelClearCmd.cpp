@@ -42,6 +42,7 @@ namespace {
         empty.lodEnabled = mesh.lodEnabled;
         empty.lodBias = mesh.lodBias;
         empty.allowGpuInstancing = mesh.allowGpuInstancing;
+        empty.renderOnTop = mesh.renderOnTop;
         empty.cullingMode = mesh.cullingMode;
         empty.windingOrder = mesh.windingOrder;
         empty.mirroredWinding = mesh.mirroredWinding;

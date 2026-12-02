@@ -112,7 +112,10 @@ namespace jasperengine{
         // the mesh's normals as a vertex input (a_normal, HAS_NORMALS) without the v_normal
         // varying @require normals adds: a shader that lights or displaces in its vertex stage
         // only. No SURFACE_* define
-        ShaderRequire_VertexNormals = 1 << 15
+        ShaderRequire_VertexNormals = 1 << 15,
+        // the mesh's first UV set as a vertex input (a_texcoord1, HAS_UV_SET1: the hooks' uv)
+        // without the v_uv1 varying @require uv1 adds. No SURFACE_* define
+        ShaderRequire_VertexUV1 = 1 << 16
     };
 
     // What the engine treats a shader as (manifest @role), whatever its name: forks of
@@ -138,6 +141,9 @@ namespace jasperengine{
         // instance=fx.<x|y|z|w> (S52 R19): the FX slot that adds to it per sprite in a batch (the
         // vertex channel a_spriteFx, a Sprite Batch's i_spriteFx); -1: none
         int instanceSlot = -1;
+        // `main` (a color or hdrcolor): the colour Mesh.color writes (Unity's [MainColor]); without
+        // one, a colour property named baseColor is (ShaderManifest::getMainColor)
+        bool main = false;
         int line = 0;
     };
 
@@ -155,6 +161,12 @@ namespace jasperengine{
         // `main`: the texture Mesh:setTexture writes (Unity's [MainTexture]); without one, the
         // first @texture is the main one (ShaderManifest::getMainTexture)
         bool main = false;
+        // `linear`: the shader reads data, not colour (a mask, a flow or timing map): an image
+        // bound to it imports with sRGB off
+        bool linear = false;
+        // `lookup`: the shader reads texels exactly (a palette, a lookup table read with texelFetch
+        // or textureLod 0): an image bound to it imports lossless, without mipmaps
+        bool lookup = false;
         int line = 0;
 
         // the default an unset slot binds with these defines on (ShaderReference::getEnabledFeatures)
@@ -332,6 +344,10 @@ namespace jasperengine{
         void parse(const std::string& source, const std::string& file);
         // Errors a valid manifest of a library shader must not have (missing @shader/@name)
         void checkComplete(const std::string& file, bool library);
+        // Warnings for a vertex hook of `source` (surfaceDisplace, surfaceDisplaceNormal,
+        // surfaceVertex) that reads its uv or normal while no @require gives it the mesh's:
+        // the variant passes the fallback (0, the model's +Y) there
+        void checkVertexHooks(const std::string& source, const std::string& file);
 
         bool hasErrors() const;
         ShaderLightingMode getDefaultLighting() const;
@@ -345,6 +361,8 @@ namespace jasperengine{
         const ShaderManifestTexture* findTexture(const std::string& uniform) const;
         // the @texture marked main, else the first @texture; null without one
         const ShaderManifestTexture* getMainTexture() const;
+        // the colour @property marked main, else a colour one named baseColor; null without one
+        const ShaderManifestProperty* getMainColor() const;
         const ShaderManifestPalette* findPalette(const std::string& uniform) const;
         const ShaderManifestFeature* findFeature(const std::string& define) const;
         // the group a "<group>_<value>" define belongs to, or null
@@ -475,6 +493,9 @@ namespace jasperengine{
         // the texture of a uniform: set from a path (an empty path removes it, so the
         // manifest default binds); false when nothing changed
         static bool setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const std::string& path);
+        // the same with any texture (a framebuffer, generated data, a path): runtime only, a
+        // framebuffer or data is never saved; an empty texture removes it
+        static bool setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const Texture& texture);
         // a cube map for a @texture ... cube uniform: one image holding the six faces (a cross
         // or a strip, as a Skybox takes it; an empty path removes it), or six face images
         // (front, back, left, right, up, down)

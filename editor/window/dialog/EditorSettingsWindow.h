@@ -4,6 +4,8 @@
 #pragma once
 
 #include "players/PlayerRuntimes.h"
+#include "export/EngineLibrary.h"
+#include "toolchains/Toolchains.h"
 
 #include <map>
 #include <vector>
@@ -46,6 +48,9 @@ namespace jasperengine::editor {
         std::string m_adbFound;
         std::vector<PlayerInfo> m_playerRuntimes;
         std::string m_playerRuntimeStatus;
+        // S102 R11: the installed prebuilt engine libraries
+        std::vector<EngineLibraryInfo> m_engineLibraries;
+        std::string m_engineLibraryStatus;
         std::string m_ffmpegStatus;
         bool m_ffmpegUsable = false;
         bool m_editorVSyncEnabled = true;
@@ -54,6 +59,7 @@ namespace jasperengine::editor {
         bool m_autosaveEnabled = true;
         int m_autosaveInterval = 60;
         bool m_networkOffline = false;
+        bool m_uncompressedTexturePreviews = false;
         bool m_htmlUiAutoImport = true;
         // Asset Pipeline (S05 R26)
         bool m_autoRefresh = true;
@@ -108,6 +114,10 @@ namespace jasperengine::editor {
         void drawShippingSettings();
         void drawAsepriteSettings();
         void refreshPlayerRuntimes();
+        void drawToolchainSettings();
+        std::vector<toolchains::Probe> m_toolchainProbes;
+        bool m_toolchainsProbed = false;
+        bool m_toolchainsInstalling = false;
         void drawLoggingSettings();
         void drawDiagnosticsSettings();
         void drawPixelArtSettings();

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AtmosphereRenderer.h"
+#include "lighting/BakedLightingRuntime.h"
 
 #include "RenderSystem.h"
 #include "Scene.h"
@@ -56,10 +57,11 @@ namespace {
     const ShaderType PROGRAM_TYPES[] = {
         ShaderType::ATMOSPHERE_DEPTH, ShaderType::VOLUMETRIC_FOG, ShaderType::ATMOSPHERE_DENOISE,
         ShaderType::VOLUMETRIC_CLOUDS, ShaderType::SKY_COMPOSITE, ShaderType::VOLUMETRIC_COMPOSITE,
-        ShaderType::VOLUMETRIC_FOG
+        ShaderType::VOLUMETRIC_FOG, ShaderType::VOLUMETRIC_FOG, ShaderType::VOLUMETRIC_FOG
     };
-    // and its properties: the fog's 'Pnt' variant samples the point lights' shadows
-    const uint64_t PROGRAM_PROPERTIES[] = {0, 0, 0, 0, 0, 0, 1};
+    // and its properties: the fog's 'Pnt' variant samples the point lights' shadows, its 'Btl' one
+    // the BAKED lights' depth tiles (S105 R40)
+    const uint64_t PROGRAM_PROPERTIES[] = {0, 0, 0, 0, 0, 0, 1, 2, 3};
 
     std::unordered_map<std::string, IBLEnvironment::HorizonRing>& horizonRings(){
         static std::unordered_map<std::string, IBLEnvironment::HorizonRing> rings;
@@ -687,6 +689,7 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
     int lightCount = 0;
     bool spotShadows = false;
     bool pointShadows = false;
+    bool bakedTiles = false;
     std::vector<AtmosphereFogLight> considered;
     if (tier.fogLocalLights > 0){
         Scene* scene = rs->scene;
@@ -714,11 +717,18 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
         selectFogLights(candidates, camera.frustumPlanes, camera.farClip, cameraTransform.worldPosition, fog->volumetricDistance,
                         std::min(tier.fogLocalLights, ATMOSPHERE_MAX_FOG_LIGHTS), chosen, considered);
 
+        // S105 R40: a BAKED light with a depth tile takes its shadow in the fog from the tile whenever
+        // light shafts are on (Dynamic Shadows on or off); the atlas binds only while one is chosen
+        const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
+        const BakedLightingData* bakeData = baked ? baked->getData() : nullptr;
+        const bool tilesUsable = fog->lightShafts && bakeData && rs->bakedDepthTexture.isCreated();
         // a point light's shadows need the fog's 'Pnt' variant: until it is made, they scatter unshadowed
         const bool pointAtlas = shadows.pointAtlas != nullptr || rs->hasShadowPointAtlas;
         const bool projectiveAtlas = shadows.projectiveAtlas != nullptr || rs->hasShadowAtlas;
         bool pointProgram = false;
         bool pointProgramAsked = false;
+        bool bakedProgram = false;
+        bool bakedTilesAsked = false;
         for (int c : chosen){
             const LightComponent& light = lights->getComponentFromIndex(indices[c]);
             const bool point = light.type == LightType::POINT;
@@ -733,14 +743,32 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
             }else if (shadowed){
                 shadowed = projectiveAtlas && light.shadowMapIndex < MAX_SHADOW_ATLAS_SLOTS;
             }
+            // its tile instead of its map: (tile + 1) + 2048 * the tile's side, exact in a float
+            float tileCode = 0.0f;
+            float tileRange = 0.0f;
+            BakedLightingRuntime::LightSampling sampling;
+            const bool tiled = tilesUsable && baked->getLightSampling(candidates[c].entity, sampling) && sampling.depthTile >= 0 &&
+                               sampling.depthTile + 1 < 2048;
+            if (tiled && !bakedTilesAsked){
+                bakedTilesAsked = true;
+                bakedProgram = loadProgram(PROGRAM_FOG_BAKED);
+            }
+            if (tiled && bakedProgram){
+                tileCode = (float)((sampling.depthTile + 1) + 2048 * bakeData->depthTileSize);
+                tileRange = sampling.bakedRange;
+                shadowed = false;
+                bakedTiles = true;
+            }
             spotShadows = spotShadows || (shadowed && !point);
             pointShadows = pointShadows || (shadowed && point);
-            considered[c].shadowed = shadowed;
+            considered[c].shadowed = shadowed || tileCode > 0.0f;
 
             block.lightPosition[lightCount] = Vector4(candidates[c].position, point ? 1.0f : 2.0f);
-            block.lightColor[lightCount] = Vector4(light.color * (light.intensity * light.volumetricIntensity), light.range);
-            block.lightSpot[lightCount] = Vector4(light.worldDirection, 0.0f);
-            block.lightCone[lightCount] = Vector4(light.innerConeCos, light.outerConeCos, shadowed ? (float)light.shadowMapIndex : -1.0f, 0.0f);
+            // the light effect's multiplier (S105 R5) scales the fog's share too (the choice
+            // above keeps the authored intensity)
+            block.lightColor[lightCount] = Vector4(light.color * (light.intensity * light.effectValue * light.volumetricIntensity), light.range);
+            block.lightSpot[lightCount] = Vector4(light.worldDirection, tileCode);
+            block.lightCone[lightCount] = Vector4(light.innerConeCos, light.outerConeCos, shadowed ? (float)light.shadowMapIndex : -1.0f, tileRange);
             lightCount++;
         }
     }
@@ -774,8 +802,13 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
 
     passRender.setClearColor(Vector4(0.0f, 0.0f, 0.0f, 1.0f));
     passRender.setLabel(PASS_LABELS[1]);
-    // the point shadows' variant only when a selected point light casts them (R20)
-    Program& program = pointShadows ? programs[PROGRAM_FOG_POINT_SHADOWS] : programs[PROGRAM_FOG];
+    // the point shadows' variant only when a selected point light casts them (R20); the depth tiles'
+    // only when a selected BAKED light reads its tile (S105 R40: until both are made, the point
+    // light scatters unshadowed)
+    if (bakedTiles && pointShadows && !loadProgram(PROGRAM_FOG_POINT_BAKED))
+        pointShadows = false;
+    Program& program = bakedTiles ? (pointShadows ? programs[PROGRAM_FOG_POINT_BAKED] : programs[PROGRAM_FOG_BAKED])
+                                  : (pointShadows ? programs[PROGRAM_FOG_POINT_SHADOWS] : programs[PROGRAM_FOG]);
     passRender.startRenderPass(&target.getRender());
     if (program.render.beginDraw(offscreenState(floatFormat))){
         ShaderData& data = program.shader->shaderData;
@@ -797,6 +830,8 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
         bindTexture(program.render, data, "u_fogNoise", noiseReady ? &noiseDetail : &empty3D);
         bindTexture(program.render, data, "u_shadowAtlas", atlas);
         bindTexture(program.render, data, "u_blueNoise", &blueNoise);
+        if (bakedTiles)
+            bindTexture(program.render, data, "u_bakedDepth", &rs->bakedDepthTexture);
         applyBlock(program.render, data, "u_fs_volumetricFog", sizeof(block), &block);
         applyBlock(program.render, data, "u_fs_heightFog", sizeof(height_fog_t), marchFog);
         applyBlock(program.render, data, "u_fs_shadow_data", sizeof(shadowData), &shadowData);

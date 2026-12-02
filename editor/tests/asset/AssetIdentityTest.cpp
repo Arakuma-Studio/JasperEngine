@@ -277,6 +277,25 @@ TEST(TextReferences, HtmlCssLuaShader) {
     EXPECT_EQ(shader[1].line, 3u);
 }
 
+// #261: the HTML UI reads "/x" and "asset://x" from the assets directory; "//host" is a URL
+TEST(TextReferences, PathsFromTheAssetsRoot) {
+    const std::vector<TextReference> html = TextReferences::scanHtml(
+        "<link rel=\"stylesheet\" href=\"/ui/theme.css\">\n<img src=\"/Textures/logo.png?v=1\">\n<img src=\"//cdn.example/x.png\">\n"
+        "<img src=\"asset://Textures/coin.png\">\n");
+    ASSERT_EQ(html.size(), 3u);
+    EXPECT_EQ(html[0].target, "/ui/theme.css");
+    EXPECT_EQ(html[0].kind, DepEdgeKind::UIStylesheet);
+    EXPECT_EQ(html[1].target, "/Textures/logo.png");
+    EXPECT_EQ(html[1].kind, DepEdgeKind::UIImage);
+    EXPECT_EQ(html[2].target, "asset://Textures/coin.png");
+    const std::vector<TextReference> css = TextReferences::scanCss("@import \"/ui/base.css\";\n.a{background:url('/Textures/x.png')}\n.b{background:url(//h/y.png)}\n");
+    ASSERT_EQ(css.size(), 2u);
+    EXPECT_EQ(css[1].target, "/Textures/x.png");
+    EXPECT_TRUE(TextReferences::scanCss(".a{background:url(/)}").empty());
+    // a model's URI stays what it was: an absolute path is not the project's
+    EXPECT_FALSE(TextReferences::isLocalTarget("/Textures/x.png"));
+}
+
 TEST(AssetTypes, TableDecidesTracking) {
     EXPECT_EQ(AssetTypes::find("assets/a.PNG", "assets")->type, AssetType::Texture);
     EXPECT_EQ(AssetTypes::find("Main.scene", "assets")->identity, AssetIdentity::InFile);
@@ -671,6 +690,51 @@ TEST(AssetIndex, EdgesOfClosedFiles) {
         owners.insert(index.referrerPath(edge.referrer));
     }
     EXPECT_TRUE(owners.count("Main.scene"));
+    index.close();
+}
+
+// #261: a document's, a stylesheet's and a script's HTML UI images named from the assets root are
+// ui_image edges to the texture, so the export ships the source the HTML UI reads
+TEST(AssetIndex, HtmlUiPathsFromTheAssetsRoot) {
+    AssetTestDir dir;
+    const fs::path project = dir.path / "project";
+    assetIdentityWrite(project / "project.yaml", "name: rootpaths\nassetsDir: assets\n");
+    for (const char* texture : {"logo.png", "coin.png", "bg.png", "lua_src.png", "lua_css.png", "unnamed.png"}) {
+        assetIdentityWrite(project / "assets/Textures" / texture, "png");
+    }
+    assetIdentityWrite(project / "assets/ui/menus/shop.html",
+                       "<html><head><link rel=\"stylesheet\" href=\"/ui/theme.css\"></head>\n<body><img src=\"/Textures/logo.png\">\n"
+                       "<img src=\"asset://Textures/coin.png\"></body></html>\n");
+    assetIdentityWrite(project / "assets/ui/theme.css", ".a { background-image: url('/Textures/bg.png'); }\n");
+    assetIdentityWrite(project / "scripts/Hud.lua",
+                       "local img = doc:getElementById('i')\nimg:setAttribute(\"src\", \"/Textures/lua_src.png\")\n"
+                       "el.style = \"background-image: url('/Textures/lua_css.png')\"\nlocal dir = \"/Textures/\"\nlocal s = \"/not/a/file.png\"\n");
+    AssetDatabase database;
+    database.open(project, "assets");
+    AssetIndex index;
+    index.open(&database, project, {"assets", "scripts"});
+    index.waitUntilReady();
+
+    auto referrers = [&](const std::string& path) {
+        std::set<std::string> owners;
+        for (const DepEdge& edge : index.referencesTo(database.getAssetGuid(path), path, false, 1000)) {
+            owners.insert(index.referrerPath(edge.referrer) + "|" + edge.field + "|" + depEdgeKindName(edge.kind));
+        }
+        return owners;
+    };
+    EXPECT_EQ(referrers("assets/Textures/logo.png"), (std::set<std::string>{"assets/ui/menus/shop.html|text:2|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/coin.png"), (std::set<std::string>{"assets/ui/menus/shop.html|text:3|ui_image"}));
+    EXPECT_EQ(referrers("assets/ui/theme.css"), (std::set<std::string>{"assets/ui/menus/shop.html|text:1|ui_stylesheet"}));
+    EXPECT_EQ(referrers("assets/Textures/bg.png"), (std::set<std::string>{"assets/ui/theme.css|text:1|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/lua_src.png"), (std::set<std::string>{"scripts/Hud.lua|text:2|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/lua_css.png"), (std::set<std::string>{"scripts/Hud.lua|text:3|ui_image"}));
+    EXPECT_TRUE(referrers("assets/Textures/unnamed.png").empty());
+    // a script's string that names no texture is no reference (a folder prefix, a missing file)
+    for (const DepEdge& edge : index.dependenciesOf(database.getAssetGuid("scripts/Hud.lua"), 1)) {
+        EXPECT_EQ(edge.kind, DepEdgeKind::UIImage) << edge.targetPath;
+        EXPECT_NE(edge.targetPath, "assets/not/a/file.png");
+        EXPECT_NE(edge.targetPath, "assets/Textures");
+    }
     index.close();
 }
 

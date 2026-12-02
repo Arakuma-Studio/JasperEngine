@@ -186,6 +186,9 @@ namespace jasperengine::editor {
         ToggleTestRunner,             // Window > General > Test Runner (project-test-runner R38)
         ToggleVertexPaint,            // Window > Vertex Paint (V1 R101)
         AssetsCreateFogProfile,       // Assets > Create > Fog Profile (docs/specs/S101-vapor.md R26)
+        ToggleLighting,               // Window > Rendering > Lighting (docs/specs/S105-baked-dynamic-lighting.md R66)
+        GenerateLighting,             // the Lighting window's Generate Lighting, from the palette (S105 R66)
+        RunCatalogCommand,            // a catalog command with no menu command of its own (payload: its id)
         AssetsCreateTileRules,        // Assets > Create > 2D > Tile Rules (S106 R117)
         ToggleTileRules               // Window > 2D > Tile Rules (S106 R105; payload: a .tilerules to open)
     };

@@ -39,7 +39,7 @@ TYPES = {
 
 # the effect's own fields Unity puts in Main (ParticleClassesLua.cpp pathOf)
 MAIN_EFFECT_FIELDS = ["duration", "looping", "prewarm", "startDelay", "maxParticles", "simulationSpace", "simulationSpeed",
-                      "scalingMode", "useUnscaledTime", "stopAction", "emitterVelocityMode"]
+                      "scalingMode", "useUnscaledTime", "stopAction", "emitterVelocityMode", "cullingMode"]
 
 # fields kept only so old files load, which nothing reads: not offered to scripts' authors
 NOT_LISTED = {("trails", "generateLightingData")}

@@ -7,6 +7,8 @@
 // Instanced, its blend shapes alone needed 17 vertex inputs (16 is every backend's limit) and the
 // chunk never drew. The export's shader variant collector probes foliage the same way, so it ships
 // the variant the chunk asks for. The flags Lua can pass to loadGLTF keep a skin.
+// The collector's probe of a model takes no system entity per node or animation: a model with more
+// animation channels than the 1000 system ids logged "No free system entity slot" at every Play start.
 
 #include "shader/ShaderVariantCollector.h"
 
@@ -26,6 +28,7 @@
 
 #include "json.hpp"
 #include "support/EditorTestSupport.h"
+#include "TestSystem.h"
 
 #include <cmath>
 #include <cstdint>
@@ -108,6 +111,51 @@ namespace {
         };
         const fs::path path = dir / "blade.gltf";
         std::ofstream(path) << gltf.dump(2);
+        return path;
+    }
+
+    // one triangle on one node, and `animations` animations of one translation channel each: the
+    // loader makes an entity per animation and per channel
+    fs::path writeManyAnimations(int animations){
+        std::vector<unsigned char> data;
+        append<float>(data, {0, 0, 0, 1, 0, 0, 0, 1, 0});  // 0: positions
+        append<float>(data, {0, 0, 1, 0, 0, 1, 0, 0, 1});  // 36: normals
+        append<uint16_t>(data, {0, 1, 2, 0});               // 72: indices (padded)
+        append<float>(data, {0, 1});                        // 80: key times
+        append<float>(data, {0, 0, 0, 0, 1, 0});            // 88: translations
+        const fs::path dir = fs::temp_directory_path() / "jasperengine-editor-tests-many-animations";
+        fs::create_directories(dir);
+        {
+            std::ofstream bin(dir / "swim.bin", std::ios::binary);
+            bin.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        }
+        auto view = [](int offset, int length){
+            return nlohmann::json{{"buffer", 0}, {"byteOffset", offset}, {"byteLength", length}};
+        };
+        nlohmann::json clips = nlohmann::json::array();
+        for (int i = 0; i < animations; i++){
+            clips.push_back({{"name", "Swim" + std::to_string(i)},
+                             {"samplers", {{{"input", 3}, {"output", 4}}}},
+                             {"channels", {{{"sampler", 0}, {"target", {{"node", 0}, {"path", "translation"}}}}}}});
+        }
+        const nlohmann::json gltf = {
+            {"asset", {{"version", "2.0"}}},
+            {"scene", 0},
+            {"scenes", {{{"nodes", {0}}}}},
+            {"nodes", {{{"name", "Body"}, {"mesh", 0}}}},
+            {"meshes", {{{"primitives", {{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}}}, {"indices", 2}}}}}}},
+            {"animations", clips},
+            {"buffers", {{{"uri", "swim.bin"}, {"byteLength", data.size()}}}},
+            {"bufferViews", {view(0, 36), view(36, 36), view(72, 6), view(80, 8), view(88, 24)}},
+            {"accessors", {
+                {{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}, {"min", {0, 0, 0}}, {"max", {1, 1, 0}}},
+                {{"bufferView", 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+                {{"bufferView", 2}, {"componentType", 5123}, {"count", 3}, {"type", "SCALAR"}},
+                {{"bufferView", 3}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}, {"min", {0}}, {"max", {1}}},
+                {{"bufferView", 4}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}}}},
+        };
+        const fs::path path = dir / "swim.gltf";
+        std::ofstream(path) << gltf.dump();
         return path;
     }
 
@@ -237,6 +285,31 @@ TEST_F(PlacedModel, FoliageShipsTheVariantTheChunkAsksFor){
         names += " " + ShaderPool::getShaderStr(ShaderType::MESH, properties, 0);
     }
     EXPECT_EQ(shipped, std::set<uint64_t>{asked}) << "the instanced variants shipped:" << names;
+}
+
+TEST_F(PlacedModel, ProbingAModelOfManyAnimationsTakesNoSystemEntities){
+    // more animation entities than the 1000 system ids (the arcade port's jellyfish: 18 clips, 1026 channels)
+    const fs::path path = writeManyAnimations(600);
+    Scene scene;
+    const Entity entity = scene.createEntity();
+    scene.addComponent<Transform>(entity, {});
+    scene.addComponent<MeshComponent>(entity, {});
+    ModelComponent model;
+    model.filename = path.string();
+    scene.addComponent<ModelComponent>(entity, model);
+    ShaderVariantContent content;
+    content.registry = &scene;
+    content.entities = {entity};
+
+    jasperengine::test::TestSystem::get().clearLogs();
+    std::set<ShaderKey> keys;
+    ShaderVariantCollector::collectScene(&scene, content, {}, keys);
+    EXPECT_EQ(jasperengine::test::TestSystem::get().countLogs(D_LOG_ERROR, "No free system entity"), 0u);
+    size_t meshKeys = 0;
+    for (ShaderKey key : keys)
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH)
+            meshKeys++;
+    EXPECT_GT(meshKeys, 0u) << "the model's mesh ships its variants";
 }
 
 }  // namespace PlacedModelVariantsTest_cpp

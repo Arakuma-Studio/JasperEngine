@@ -57,7 +57,7 @@ namespace {
     // empty pages and dedicated buffers kept for reuse; beyond it a free one is destroyed
     const size_t maximumFreeBytes = 16 * 1024 * 1024;
 
-    static_assert(sizeof(float) * (28 + 32) == 240, "u_fs_htmluiClip is 240 bytes");
+    static_assert(sizeof(float) * (28 + 32 + 8 + 4) == 288, "u_fs_htmluiClip is 288 bytes");
 
     // u_fs_htmluiGradient
     struct GradientParams {
@@ -147,6 +147,7 @@ void RmlRenderTarget::destroy(){
     }
     layers.clear();
     layerChecked.clear();
+    layerFailed.clear();
     for (std::unique_ptr<Framebuffer>& target : postprocess){
         target.reset();
     }
@@ -213,6 +214,24 @@ uint64_t RmlRenderTarget::getCreateCount() const{
 
 namespace {
     std::atomic<uint64_t> targetGenerations{0};
+    int failingLayersForTesting = -1;
+
+    // why a framebuffer could not be made: a full GPU pool, or what the backend logged
+    std::string framebufferFailureReason(){
+        for (GpuResourceKind kind : {GpuResourceKind::IMAGE, GpuResourceKind::VIEW}){
+            const int limit = SystemRender::getResourceLimit(kind);
+            const int used = SystemRender::getResourcesInUse(kind);
+            if (limit > 0 && used >= limit){
+                return std::string("the GPU ") + SystemRender::getResourceKindName(kind) + " pool is full (" + std::to_string(used) + " of " +
+                       std::to_string(limit) + " in use: release GPU objects or raise Engine::GpuResourceLimits)";
+            }
+        }
+        return "the graphics backend did not make its images (its message, when it gave one, is logged before this)";
+    }
+}
+
+void RmlRenderTarget::setFailingLayersForTesting(int fromIndex){
+    failingLayersForTesting = fromIndex;
 }
 
 uint64_t RmlRenderTarget::getGeneration() const{
@@ -228,6 +247,9 @@ Framebuffer* RmlRenderTarget::ensureLayer(int index){
         layerChecked[index] = frame;
         return layers[index].get();
     }
+    // (#535: a failure is not retried at every draw of every frame)
+    if (index < (int)layerFailed.size() && layerFailed[index] != 0 && frame < layerFailed[index] + kLayerRetryFrames)
+        return nullptr;
     // layer 0 first: the others share its depth-stencil
     if (index > 0 && !ensureLayer(0))
         return nullptr;
@@ -246,9 +268,22 @@ Framebuffer* RmlRenderTarget::ensureLayer(int index){
     std::unique_ptr<Framebuffer> layer = std::make_unique<Framebuffer>();
     createCount++;
     generation = ++targetGenerations;
-    if (!layer->create(desc)){
-        Log::error("[HTML UI] could not create the %d x %d layer %d (%d samples)", width, height, index, sampleCount);
+    const bool failing = failingLayersForTesting >= 0 && index >= failingLayersForTesting;
+    if (failing || !layer->create(desc)){
+        if ((int)layerFailed.size() <= index)
+            layerFailed.resize(index + 1, 0);
+        // once until it is made: the reason, and what the user sees meanwhile
+        if (layerFailed[index] == 0){
+            Log::error("[HTML UI] could not create the %d x %d layer %d (%d samples): %s. Its content is drawn without its filters, "
+                       "blend mode and opacity until it can be made (tried again every %d frames)",
+                       width, height, index, sampleCount, framebufferFailureReason().c_str(), (int)kLayerRetryFrames);
+        }
+        layerFailed[index] = frame;
         return nullptr;
+    }
+    if (index < (int)layerFailed.size() && layerFailed[index] != 0){
+        Log::verbose("[HTML UI] the %d x %d layer %d is made again: its filters are drawn", width, height, index);
+        layerFailed[index] = 0;
     }
     layers[index] = std::move(layer);
     layerChecked.resize(layers.size(), 0);
@@ -1292,21 +1327,29 @@ Rml::Rectanglei RmlRenderer::standardFrame() const{
     return fullRect(targetSize.x, targetSize.y);
 }
 
+int RmlRenderer::drawnLayer(int index) const{
+    return (index >= 0 && index < (int)frames.size() && frames[(size_t)index].drawsInto >= 0) ? frames[(size_t)index].drawsInto : index;
+}
+
 bool RmlRenderer::isRegionLayer(int index) const{
+    index = drawnLayer(index);
     return index >= 0 && index < (int)frames.size() && frames[(size_t)index].framebuffer != nullptr;
 }
 
 Rml::Rectanglei RmlRenderer::frameRectOf(int index) const{
+    index = drawnLayer(index);
     return isRegionLayer(index) ? frames[(size_t)index].rect : standardFrame();
 }
 
 Framebuffer* RmlRenderer::currentLayerAt(int index) const{
+    index = drawnLayer(index);
     if (isRegionLayer(index))
         return frames[(size_t)index].framebuffer;
     return target ? target->getLayer(index) : nullptr;
 }
 
 Framebuffer* RmlRenderer::layerAt(int index){
+    index = drawnLayer(index);
     if (isRegionLayer(index))
         return frames[(size_t)index].framebuffer;
     return target ? target->ensureLayer(index) : nullptr;
@@ -1657,6 +1700,8 @@ bool RmlRenderer::bindLayer(int index){
     flushDeferredComposite();
     if (!target || index < 0 || index >= layersSize)
         return false;
+    // a layer drawn into the one under it binds that one (its clear, its pass)
+    index = drawnLayer(index);
     // drawing on into the open pass (every draw comes here): the layer exists
     if (activeKind == TargetKind::LAYER && activeIndex == index && activeFramebuffer && activeFramebuffer == currentLayerAt(index))
         return true;
@@ -2095,10 +2140,12 @@ void RmlRenderer::auditStencilDraw(const PipelineState& state){
 }
 
 const Framebuffer* RmlRenderer::attachmentOf(int index) const{
+    index = drawnLayer(index);
     return isRegionLayer(index) ? frames[(size_t)index].framebuffer : nullptr;
 }
 
 uint64_t& RmlRenderer::maskVersionOf(int index){
+    index = drawnLayer(index);
     if (isRegionLayer(index))
         return frames[(size_t)index].maskVersion;
     return sharedMaskVersion;
@@ -2353,8 +2400,13 @@ Rml::LayerHandle RmlRenderer::pushLayerNow(Rml::Rectanglei frame, Rml::Rectangle
             }
         }
     }
-    if (!region && target && !target->ensureLayer(index))
-        Log::error("[HTML UI] layer %d is not available: its content is not drawn", index);
+    if (!region && target && !target->ensureLayer(index)){
+        // #535: its content goes into the layer under it, unfiltered, rather than nowhere (ensureLayer logged why)
+        LayerFrame& f = frames[(size_t)index];
+        f.drawsInto = drawnLayer(index - 1);
+        f.rect = frameRectOf(f.drawsInto);
+        layerClearPending[index] = false;
+    }
     frames[(size_t)index].window = isEmpty(window) ? frames[(size_t)index].rect : window;
     stats.layersPushed++;
     return (Rml::LayerHandle)index;
@@ -2427,6 +2479,9 @@ void RmlRenderer::compositeLayersNow(Rml::LayerHandle sourceHandle, Rml::LayerHa
         Log::error("[HTML UI] CompositeLayers from layer %d to %d of %d", source, destination, layersSize);
         return;
     }
+    // a layer that could not be made drew into the one under it: its content is there already
+    if (drawnLayer(source) == drawnLayer(destination))
+        return;
 
     // P7-F2: the layers' parts of the target plane (the viewport's, or a region layer's)
     const Rml::Rectanglei sourceFrame = frameRectOf(source);
@@ -2818,6 +2873,9 @@ void RmlRenderer::blurInto(Framebuffer& source, Framebuffer& destination, Frameb
 
 Framebuffer* RmlRenderer::readableTopLayer(){
     const int top = layersSize - 1;
+    // a layer that could not be made has no content of its own to save (its draws went under it)
+    if (drawnLayer(top) != top)
+        return nullptr;
     ensureLayerCleared(top);
     Framebuffer* layer = currentLayerAt(top);
     if (!layer)
@@ -3219,8 +3277,9 @@ void RmlRenderer::renderShaderNow(Rml::CompiledShaderHandle shaderHandle, Rml::C
     gradient.pv[2] = shader.v.x;
     gradient.pv[3] = shader.v.y;
     for (int i = 0; i < stops; i++){
+        // (#268) the colour scale on the premultiplied stops scales what they blend into
         for (int c = 0; c < 4; c++)
-            gradient.stopColors[i][c] = shader.stopColors[i][c];
+            gradient.stopColors[i][c] = shader.stopColors[i][c] * (c < 3 ? colourScale : 1.0f);
         gradient.stopPositions[i / 4][i % 4] = shader.stopPositions[i];
     }
 
@@ -3628,6 +3687,8 @@ void RmlRenderer::replayCommands(){
     maskVersion = 0;
     sharedMaskVersion = 0;
     activeClipScope = -1;
+    replayTransform = -1;
+    colourScale = 1.0f;
 
     // glyphs the recorded frame added to atlas pages, before anything draws
     updateAtlasTextures();
@@ -3677,6 +3738,10 @@ void RmlRenderer::replayCommand(const Command& c){
         break;
     case CommandType::TRANSFORM:
         transform = c.flag ? (projection * commandMatrices[(size_t)c.i[0]]) : projection;
+        replayTransform = c.flag ? c.i[0] : -1;
+        break;
+    case CommandType::COLOUR_SCALE:
+        colourScale = c.x;
         break;
     case CommandType::PUSH_LAYER: {
         // flag: a region layer (P7-F2), its frame in the rectangle pool
@@ -3763,6 +3828,7 @@ bool RmlRenderer::beginFrame(RmlRenderTarget& renderTarget, Rml::Vector2i size){
     sharedDsDiscarded = false;
     discardedRegionDs.clear();
     transformSet = false;
+    colourScale = 1.0f;
     frameNumber = SystemRender::getFrameCount();
     // the effects' per-frame state (phase 5; once per sokol frame) and what their draws read once
     htmlui::EffectRuntime::get().beginFrame();

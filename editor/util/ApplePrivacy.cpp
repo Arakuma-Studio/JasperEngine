@@ -414,12 +414,12 @@ ApplePrivacy::Composed ApplePrivacy::compose(const fs::path& projectPath, const 
     // the plugin manifests: loose files, and those of static SDKs and resource bundles
     const NativePlugins::Scan scan = NativePlugins::scan(projectPath);
     std::vector<std::pair<std::string, fs::path>> manifests;   // project-relative name, file
+    // (the flat folders and each drop-in plugin folder's: a path below plugins/native)
     for (const std::string& folder : {std::string("apple"), platform}) {
-        auto files = scan.files.find(folder);
-        if (files == scan.files.end()) continue;
-        for (const std::string& file : files->second) {
-            const fs::path path = scan.root / folder / fs::path(file);
-            const std::string relative = "plugins/native/" + folder + "/" + file;
+        for (const std::string& nativePath : scan.allFiles(folder)) {
+            const std::string file = nativePath;
+            const fs::path path = scan.root / fs::path(file);
+            const std::string relative = "plugins/native/" + file;
             const std::string name = fs::path(file).filename().string();
             std::string ext = fs::path(file).extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -433,7 +433,7 @@ ApplePrivacy::Composed ApplePrivacy::compose(const fs::path& projectPath, const 
                     if (binary.empty() || !NativePlugins::isStaticArchive(binary)) continue;
                 }
                 const fs::path inside = privacyBundleManifest(path);
-                if (!inside.empty()) manifests.push_back({"plugins/native/" + folder + "/" + privacyToUtf8(fs::path(file) / inside.lexically_relative(path)), inside});
+                if (!inside.empty()) manifests.push_back({"plugins/native/" + privacyToUtf8(fs::path(file) / inside.lexically_relative(path)), inside});
             }
         }
     }

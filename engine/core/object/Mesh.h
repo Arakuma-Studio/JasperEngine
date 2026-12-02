@@ -34,6 +34,13 @@ namespace jasperengine{
 
         bool load();
 
+        // Unity's Mesh.vertices / normals / uv / colors / triangles (MeshSystem::createMesh): the
+        // mesh's geometry from per-vertex arrays, one triangle submesh; empty arrays take
+        // computed normals, uv (0, 0), white, the vertices in order. False with `error` when they
+        // do not fit together
+        bool setGeometry(const std::vector<Vector3>& positions, const std::vector<Vector3>& normals, const std::vector<Vector2>& uvs,
+                         const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices, bool dynamic, std::string& error);
+
         void setTexture(const std::string& path);
         void setTexture(const std::string& id, TextureData data);
         void setTexture(Framebuffer* framebuffer);
@@ -110,6 +117,10 @@ namespace jasperengine{
 
         void setReceiveShadows(bool receiveShadows);
         bool isReceiveShadows() const;
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R14), set in the
+        // editor: a contributor to the scene's bake, and its Scale In Lightmap
+        bool isContributeBakedLighting() const;
+        float getLightmapScale() const;
 
         void setLodEnabled(bool lodEnabled);
         bool isLodEnabled() const;
@@ -120,6 +131,9 @@ namespace jasperengine{
         // Allow GPU Instancing (spec S55): its draws may batch with those of its like
         void setAllowGpuInstancing(bool allow);
         bool isAllowGpuInstancing() const;
+        // Render On Top (MeshComponent::renderOnTop)
+        void setRenderOnTop(bool renderOnTop);
+        bool isRenderOnTop() const;
         // spec S54 R9: Fade Mode, Animate Cross-fading, Fade Transition Width (0..1) and Cull
         // Below Screen Height (share of the view, 0..1; 0 never culls)
         void setLodFadeMode(LodFadeMode mode);
@@ -170,6 +184,10 @@ namespace jasperengine{
         // shader's default again); submesh 0 when not given, as setTexture
         void setShaderTexture(const std::string& name, const std::string& path);
         void setShaderTexture(const std::string& name, const std::string& path, unsigned int submesh);
+        // a framebuffer (a render target, a UI Document drawn to a texture) in a @texture slot:
+        // runtime only, never saved; nil removes it
+        void setShaderTexture(const std::string& name, Framebuffer* framebuffer);
+        void setShaderTexture(const std::string& name, Framebuffer* framebuffer, unsigned int submesh);
         std::string getShaderTexture(const std::string& name) const;
         std::string getShaderTexture(const std::string& name, unsigned int submesh) const;
         // the texture setTexture writes on a submesh: its shader's main @texture (marked main,

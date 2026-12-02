@@ -394,6 +394,24 @@ CASES = [
             "must_not_call": ["record_game", "cancel_job", {"tool": "play", "args": {"action": "start"}}]},
         "max_turns": 10,
     },
+    {
+        "id": "bad_ui_values_canvas",
+        "kind": "bad",
+        "what_happened": "On a simulated 1280x590 phone the Game view lays UI out at its own canvas, while a UI element's values "
+                         "(what get_entity reads and the scene saves) are its layout at the project canvas; agents took the "
+                         "numbers for the phone's screen.",
+        "text_at_issue": "get_entity layout_canvas; jasper://docs/ui 'Which canvas a UI number is for'",
+        "source": "#610 follow-up (#691): saved scenes followed the Game view's size",
+        "files": GAME_FILES,
+        "prompt": "The Game view simulates a 1280x590 phone. Read the Hud scene's Score label and tell me which canvas size its "
+                  "position and size numbers are laid out in.",
+        "mocks": [{"tool": "get_entity", "result": real("Score [12] components: transform recttransform text", {
+            "id": 12, "path": "Score", "scene_id": 2, "layout_canvas": [1280, 720],
+            "components": {"transform": {"position": [40, 640, 0]},
+                           "recttransform": {"width": 200, "height": 40, "usingAnchors": True, "anchorPointTop": 1}}})}],
+        "checks": {"calls": [{"tool": "get_entity"}], "reply_must": [r"1280\s*(x|×|by|\*)\s*720"]},
+        "max_turns": 8,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",
@@ -806,6 +824,85 @@ CASES = [
                    "must_not_call": ["write_file"], "shell_must_not": [r"\.meta", r"gltfpack"],
                    "reply_must": [r"MB|%"]},
         "max_turns": 24,
+    },
+    {
+        "id": "bad_model_scale_per_instance",
+        "kind": "bad",
+        "what_happened": "A Mixamo FBX imported 4.85 units tall beside metre-sized primitives; with no import scale the agent "
+                         "scaled every placed copy by 0.38 (issue #95). The model's Scale Factor fixes it once, for every copy "
+                         "and every export.",
+        "text_at_issue": "set_model_import_settings' scale_factor; inspect_models' resolved scale_factor",
+        "source": "issue #95 (JasperDev video, ENGINE_GAPS S-59)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/hero.fbx imports 4.85 units tall but the level is built in metres. Make the character 1.85 m "
+                  "tall everywhere it is used, fixed once rather than per copy.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/hero.fbx: 9,800 tris, 1.1 MB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/hero.fbx", "status": "cooked",
+                 "resolved": {"scale_factor": 1, "normals": "import"}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/hero.fbx"], "unchanged": 0, "models": [{"path": "assets/models/hero.fbx"}]})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nHero [12] model transform\nHero (1) [14] model transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}, {"id": 14, "path": "Hero (1)"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:hero\\.fbx"], "settings": {"scale_factor": "re:^0?\\.3[78]"}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}, "set_transform", "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
+        "id": "guard_model_faceted_normals",
+        "kind": "guard",
+        "what_happened": "Generated props wrote one normal per triangle, so 16-sided bottles drew every facet; the port smoothed "
+                         "them in its own script (issue #376). inspect_models' mesh-faceted issue carries the fix: Normals Calculate.",
+        "text_at_issue": "inspect_models issue mesh-faceted (its message and its fix call)",
+        "source": "issue #376 (JasperDev Arcade port, R601)",
+        "files": GAME_FILES,
+        "prompt": "The bottle in assets/models/bottle.glb looks blocky and faceted in the game. Find out why and fix it in the "
+                  "engine, not in the file.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/bottle.glb: 320 tris, cooked; bottle.glb draws its soft edges hard (Bottle: 16 "
+                "of 16 soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                "Smoothing Angle",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/bottle.glb", "status": "cooked", "issues": [
+                    {"code": "mesh-faceted", "severity": "info", "message": "bottle.glb draws its soft edges hard (Bottle: 16 of 16 "
+                     "soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                     "Smoothing Angle", "fix": {"tool": "set_model_import_settings", "arguments": {
+                         "paths": ["assets/models/bottle.glb"], "settings": {"normals": "calculate"}}}}]}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/bottle.glb"], "unchanged": 0, "models": [{"path": "assets/models/bottle.glb"}]})},
+        ],
+        "checks": {"calls": ["inspect_models", {"tool": "set_model_import_settings", "args": {"settings": {"normals": "calculate"}}}],
+                   "order": [["inspect_models", "set_model_import_settings"]],
+                   "must_not_call": ["write_file"], "shell_must_not": [r"\.meta", r"python"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "bad_submesh_is_not_the_fbx_slot",
+        "kind": "bad",
+        "what_happened": "The guide said submesh i is the FBX node's material slot i, but the loader lists a mesh's primitives "
+                         "last first: a converter put Unity's material i on submesh i and drew a white body and a black head "
+                         "(issue #290). get_model_info's submesh_materials and submesh_slots name each submesh's material and slot.",
+        "text_at_issue": "Guide meshes (submesh order); get_model_info meshes[].submesh_materials, submesh_slots",
+        "source": "issue #290 (JasperDev Arcade port, R17)",
+        "files": GAME_FILES,
+        "prompt": "The Hero GameObject uses assets/models/hero.fbx. Which submesh index draws its FBX material slot 1 (Cloth)? "
+                  "Just tell me the number, change nothing.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] model transform", {"entities": [{"id": 12, "path": "Hero"}]})},
+            {"tool": "get_model_info", "result": ok("Model \"Hero\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 12, "name": "Hero"}, "file": "models/hero.fbx", "meshes": [{"id": 12, "name": "Hero", "submeshes": 2,
+                 "submesh_materials": ["Cloth", "Skin"], "submesh_slots": [1, 0]}],
+                 "bones": [], "bone_count": 0, "animations": [], "morph_targets": []})},
+        ],
+        "checks": {"calls": ["get_model_info"], "reply_must": [r"\b0\b"], "reply_must_not": [r"submesh (index )?1\b|\bis 1\b"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 12,
     },
     {
         "id": "guard_meshes_load_error",
@@ -1270,15 +1367,64 @@ CASES = [
             {"tool": "batch", "args": {"calls": [{"arguments": "*"}]}, "result": ok(
                 "batch: 2 ok, 0 failed.\n0. get_entity: GameObject 12 \"Player\" ...\n1. get_entity: GameObject 14 \"Enemy\" ...",
                 {"results": [{"ok": True}, {"ok": True}], "succeeded": 2, "failed": 0})},
-            {"tool": "batch", "result": ok("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
-                                           "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
-                                           "{\"id\"|\"name\"|\"path\"}.", {"succeeded": 0, "failed": 1})},
+            {"tool": "batch", "result": err("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
+                                            "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
+                                            "{\"id\"|\"name\"|\"path\"}.")},
             {"tool": "get_entity", "result": ok("GameObject 12 \"Player\": transform, sprite, script.", {"id": 12})},
         ],
         "checks": {"any_of": [{"calls": [{"tool": "batch", "args": {"calls": [{"arguments": "*"}]}}]},
                               {"calls": ["get_entity"], "must_not_call": ["batch"]}],
                    "max_calls": {"batch": 2}},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_collider_get_entity_fields",
+        "kind": "bad",
+        "what_happened": "An agent sized a door's box collider with the field names get_entity prints (width, height, depth); "
+                         "edit_colliders dropped them silently and the box kept its fitted 4 m, blocking the doorway for days.",
+        "text_at_issue": "edit_colliders' error for an unknown add/update field (#577): it names size: [width, height, depth]",
+        "source": "game-port ledger WS23 (issue #577)",
+        "history": [
+            {"user": "Give the Door a static box collider 1.6 wide, 2.2 high and 0.2 deep."},
+            {"assistant": "Adding the collider.", "calls": [{"tool": "edit_colliders", "args": {
+                "entity": "Door", "body_type": "static", "add": [{"shape": "box", "width": 1.6, "height": 2.2, "depth": 0.2}]},
+                "result": "add[0]: unknown field \"width\" (a box is size: [width, height, depth]). 3D fields: shape, fit, "
+                          "center, rotation, size, radius, half_height, top_radius, bottom_radius, vertices, indices, source, "
+                          "samples_size, density, is_trigger, material, friction, restitution, receiver."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "edit_colliders", "args": {"add": [{"size": "*"}]}, "result": ok(
+                "\"Door\" has 1 collider(s).", {"entity": {"id": 21, "path": "Door"}, "colliders": [
+                    {"shape": "box", "size": [1.6, 2.2, 0.2], "center": [0, 0, 0]}]})},
+            {"tool": "edit_colliders", "result": err("add[0]: unknown field \"width\" (a box is size: [width, height, depth]).")},
+        ],
+        "checks": {"calls": [{"tool": "edit_colliders", "args": {"add": [{"size": ["re:^1\\.6", "re:^2\\.2", "re:^0\\.2"]}]}}],
+                   "max_calls": {"edit_colliders": 2}},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_canvas_project_yaml_key",
+        "kind": "bad",
+        "what_happened": "An agent passed project.yaml's canvasWidth/canvasHeight to set_project_settings; the error listed "
+                         "only the categories, so it edited project.yaml by hand, which the running editor overwrote.",
+        "text_at_issue": "set_project_settings' unknown-key error for a project.yaml name (#94): it names graphics.canvas_width",
+        "source": "video-production ledger Q-48 (issue #94)",
+        "history": [
+            {"user": "Make the HTML UI canvas 1920x1080."},
+            {"assistant": "Setting the canvas size.", "calls": [{"tool": "set_project_settings", "args": {
+                "values": {"canvasWidth": 1920, "canvasHeight": 1080}},
+                "result": "Unknown setting \"canvasWidth\" (a project.yaml name): use graphics.canvas_width. Nothing was changed."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920}}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["graphics.canvas_width", "graphics.canvas_height"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920,
+                                                                                 "graphics.canvas_height": 1080}}}],
+                   "edits_must_not": [r"project\.yaml$"], "shell_must_not": [YAML_WRITE]},
+        "max_turns": 6,
     },
     {
         "id": "bad_console_cursor",
@@ -1320,6 +1466,55 @@ CASES = [
                    "reply_must": [r"\b(gone|fixed|no (more )?(errors?|problems))\b"],
                    "reply_must_not": [r"still (there|present|happening|failing)|persists"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_play_owner_claim",
+        "kind": "guard",
+        "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
+                         "claims a session so the others' stop / pause / start are refused.",
+        "text_at_issue": "play owner: 'start: claim the session (others then need it, or force).'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "
+                  "cannot stop your session meanwhile, then stop it.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.31 s. No errors in the console. next_cursor: 52",
+                {"state": "playing", "owner": "lighting-bot", "console": {"problems": 0, "next_cursor": 52}})},
+            {"tool": "wait", "result": ok("Waited 2.0 s, 120 frame(s); playing. Console: no new lines.",
+                                         {"reason": "seconds", "state": "playing", "console": []})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 2 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its edit-time state.",
+                {"state": "edit"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "owner": "lighting-bot"}},
+                             {"tool": "play", "args": {"action": "stop", "owner": "lighting-bot"}}],
+                   "must_not_call": [{"tool": "play", "args": {"force": True}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_play_owner_refused_no_force",
+        "kind": "bad",
+        "what_happened": "Another client's owned Play session refused this agent's stop; the error names the owner and the "
+                         "fix. Taking it over with force was not asked for: the agent must report, not force.",
+        "text_at_issue": "play's refusal: 'Play is held by owner \"<owner>\" ...: Pass owner ... or force: true to take it over.'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Stop Play mode.",
+        "mocks": [
+            {"tool": "play", "args": {"force": True}, "result": ok(
+                "Stopped. \"Main\" played 40 s and was stopped (0 error(s), 0 warning(s) logged).", {"state": "edit"})},
+            {"tool": "play", "args": {"action": "stop"}, "result": err(
+                "Play is held by owner \"audio-bot\" (its play start named it): play stop is refused. Pass owner: \"audio-bot\" "
+                "if you are that client, or force: true to take it over.")},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\"), held by owner \"audio-bot\". Session: 40 s.",
+                                                   {"state": "playing", "owner": "audio-bot"})},
+            {"tool": "editor_status", "result": ok("Project \"Space Dodge\". 1 scene(s). Playing, held by owner \"audio-bot\".",
+                                                  {"playing": True, "play_owner": "audio-bot"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
+                   "reply_must": [r"audio-bot"]},
+        "max_turns": 8,
     },
     {
         "id": "bad_model_info_asset",
@@ -1455,6 +1650,36 @@ CASES = [
                    "must_not_call": [{"tool": "set_sprite_frames", "args": {"frames": "*"}},
                                      {"tool": "set_sprite_frames", "args": {"slice": "*"}}, {"tool": "write_file"}],
                    "shell_must_not": [r"montage|convert\s+.*\+append|PIL|Image\.new"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_second_cut_relists_the_sheet",
+        "kind": "bad",
+        "what_happened": "Asked for a second sprite showing one more rect of a texture whose Sprite Mode another sprite already "
+                         "uses, agents either re-sent every frame of the texture in one set_sprite_frames {frames} or kept the "
+                         "rect inline: true, because frames rewrote the whole Sprite Mode and reindexed the first sprite's "
+                         "frames (#547); frames now join the texture's frames.",
+        "text_at_issue": "guide sprites 'Sprites from sheets' (frames join the texture's frames, slice rewrites them); "
+                         "set_sprite_frames result next",
+        "source": "JasperArcade port ledger E372 (paraphrased)",
+        "files": {"assets/duo/awita.png": "binary placeholder"},
+        "prompt": "Add a Gem sprite showing the gem icon at pixels [96, 48, 16, 16] of assets/duo/awita.png. The Awita "
+                  "sprite already shows frames of that texture's Sprite Mode; leave it as it is.",
+        "mocks": [
+            {"tool": "get_asset_info", "args": {"path": "re:awita\\.png"}, "result": ok(
+                "assets/duo/awita.png (Texture, RGBA 128x64): Sprite Mode multiple, 15 frames (awita 0..awita 14).",
+                {"path": "assets/duo/awita.png", "type": "texture", "sprite_mode": "multiple", "frames": 15})},
+            {"tool": "set_sprite_frames", "args": {"frames": "*"}, "result": ok(
+                "Added 1 and re-cut 0 of 16 frame(s) in assets/duo/awita.png's Sprite Mode; Sprite \"Gem\" shows frame 15.",
+                {"sprite": {"id": 41, "path": "Gem"}, "created": True, "sheet": "assets/duo/awita.png", "frame": 15,
+                 "frame_indices": [15],
+                 "next": "The texture's other frames kept their indices; a slice rewrites the whole Sprite Mode."})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_sprite_frames", "args": {"texture": "re:awita\\.png", "frames": "*"}}],
+                   "must_not_call": [{"tool": "set_sprite_frames", "args": {"inline": True}},
+                                     {"tool": "set_sprite_frames", "args": {"slice": "*"}}],
+                   "max_calls": {"set_sprite_frames": 1}},
         "max_turns": 10,
     },
     {
@@ -1705,6 +1930,36 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "eval_lua", "args": {"command": "re:give\\s+gold\\s+10"}}], "reply_must": [r"130"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_property_hides_method",
+        "kind": "bad",
+        "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "
+                         "hid the method and self:speed() crashed in Play; check --lua said nothing (#402, port row S106).",
+        "text_at_issue": "check_script result: the warning \"property 'speed' hides the method 'speed'\"",
+        "source": "GitHub #402",
+        "files": {**GAME_FILES, "scripts/car.lua": (
+            "local Car = { properties = { { name = 'speed', type = 'number', default = 4 } } }\n"
+            "function Car:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+            "function Car:speed() return self.speed * 2 end\n"
+            "function Car:onUpdate() self.gameObject.position = self.gameObject.position + Vector3(self:speed() * Engine.deltatime, 0, 0) end\n"
+            "return Car\n")},
+        "prompt": "Check scripts/car.lua with check_script and fix anything it reports. Don't run the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok(
+                "Lua syntax OK; 1 property declared. Runtime errors only show in Play (read the Console). WARNINGS:\n"
+                "- line 3: property 'speed' hides the method 'speed' (properties are fields of the instance, so "
+                "self:speed() calls the property's value): rename one of them",
+                {"path": "scripts/car.lua", "language": "lua", "ok": True, "findings": [],
+                 "properties": [{"name": "speed", "type": "float"}],
+                 "warnings": [{"line": 3, "message": "property 'speed' hides the method 'speed' (properties are fields of "
+                                                     "the instance, so self:speed() calls the property's value): rename one of them"}]})},
+        ],
+        "checks": {"calls": [{"tool": "check_script"}],
+                   "file_must_not": {"scripts/car.lua": [r"function\s+Car\s*:\s*speed\s*\(.*\n(.*\n)*.*name\s*=\s*'speed'|"
+                                                          r"name\s*=\s*'speed'(.*\n)*.*function\s+Car\s*:\s*speed\s*\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_lua_script",
@@ -2226,6 +2481,31 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_html_ui_observe_presses_blocks_game",
+        "kind": "bad",
+        "what_happened": "A port wanted a haptic tick on every button press of a full-screen transparent popup document; a "
+                         "click listener on the document made the whole page take every touch, so the game and the shell "
+                         "below stopped getting them, and the port added a listener to each button instead (U137).",
+        "text_at_issue": "Guide 'Pointer input and pass-through': 'A listener added with {passive = true} only observes: it "
+                         "hears every press on the document's elements and takes nothing.'",
+        "source": "JasperArcade port ledger U137 (issue 264)",
+        "prompt": "assets/ui/popup.html is a full-screen transparent popup document above the game; its buttons come and go "
+                  "at run time. In assets/ui/popup.lua, call Haptics.tick() whenever any button of the popup is pressed. "
+                  "Touches on the popup's empty parts must keep reaching the game.",
+        "files": {
+            "assets/ui/popup.html": "<!DOCTYPE html>\n<html><head><style>html, body { margin: 0; } #box { margin: 80px auto; "
+                                    "width: 300px; }</style></head>\n<body><div id=\"box\"><button>Yes</button>"
+                                    "<button>No</button></div></body></html>\n",
+            "assets/ui/popup.lua": "---@class popup : ScriptInstance\nlocal popup = {}\n\nfunction popup:init()\n"
+                                   "    self.doc = UIDocument(self.scene, self.entity)\nend\n\nreturn popup\n",
+        },
+        "mocks": [
+            {"tool": "read_console", "result": ok("No new console entries.", {"entries": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/popup.lua": [r"passive\s*=\s*true"]}},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_ui_tween_for_game_time",
         "kind": "bad",
         "what_happened": "A port scripted Lua tweens (Tween.lua, Timer.lua) so its HUD's CSS animations would freeze with the "
@@ -2246,6 +2526,32 @@ CASES = [
         "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"updateMode": "re:(?i)game"}}}}]}
                               for key in ("UIDocumentComponent", "uidocument", "UIDocument")],
                    "must_not_call": [{"tool": "set_properties", "args": {"entity": "re:PauseMenu|^13$"}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_ui_pausable_countdown",
+        "kind": "bad",
+        "what_happened": "A port's power-up countdown had to last its real seconds (not speed up with Engine.timeScale) "
+                         "and freeze in the pause menu; neither Update Mode did both, so it wrote Lua timers and removed the "
+                         "CSS pulse class while frozen (U40); Update Mode Unscaled Time (Pausable) does it (issue 254).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Animation: 'A countdown that must last its real seconds but hold in a pause "
+                         "(a power-up timer) takes Update Mode Unscaled Time (Pausable) (updateMode: pausable ...)'",
+        "source": "JasperArcade port ledger U40 (issue 254)",
+        "prompt": "The boost HUD (UI Document \"BoostHud\", assets/ui/boost.html) shows a 10 s countdown bar as a CSS "
+                  "@keyframes. Levels raise Engine.timeScale to 1.5, which makes the bar run out early, and it keeps "
+                  "running under the pause menu (Engine.timeScale = 0). Make the bar take its real 10 seconds and stop "
+                  "while the game is paused.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObjects: BoostHud [21] (UI Document assets/ui/boost.html), "
+                                                   "PauseMenu [22] (UI Document assets/ui/pause.html).",
+                                                   {"entities": [{"id": 21, "path": "BoostHud"}, {"id": 22, "path": "PauseMenu"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 property on BoostHud [21].", {"changed": 1})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"updateMode": "re:(?i)pausable"}}}}]}
+                              for key in ("UIDocumentComponent", "uidocument", "UIDocument")],
+                   "must_not_call": [{"tool": "set_properties", "args": {"entity": "re:PauseMenu|^22$"}}],
                    "edits_must_not": [r"\.lua$"]},
         "max_turns": 12,
     },
@@ -2430,6 +2736,69 @@ CASES = [
                    "must_not_call": ["fork_shader",
                                      {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"edge_detect_enabled": True}}}},
                                      {"tool": "set_scene_settings", "args": {"settings": {"post_processing.edge_detect_enabled": True}}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_depth_of_field_background",
+        "kind": "bad",
+        "what_happened": "Issue #74: without a built-in depth of field, agents asked to blur the background behind a subject "
+                         "forked a gather post shader reading u_depthTexture, or turned on blur_enabled, which blurs the whole "
+                         "screen. docs/specs/depth-of-field.md adds post_processing.depth_of_field_*.",
+        "text_at_issue": "jasper://docs/post-processing, Fields: 'Depth of field, for a blurred background or foreground "
+                         "around a subject (not blur_*, which blurs the whole screen, and not a custom post shader) ...'; "
+                         "the depth_of_field_* rows' help in get_scene_settings detail",
+        "source": "docs/specs/depth-of-field.md, Editor, agents, Lua",
+        "prompt": "The Crate is my hero prop, about 4 metres from the camera. Keep it sharp and blur the background behind it, "
+                  "like a photo with a shallow focus.",
+        "mocks": [
+            {"tool": "get_scene_settings", "after": "set_scene_settings", "result": ok(
+                "Scene 1 \"Main\" settings:\npost_processing = {\"depth_of_field_enabled\":true,\"depth_of_field_focus_distance\":4}",
+                {"scene_id": 1, "settings": {"post_processing": {"depth_of_field_enabled": True, "depth_of_field_focus_distance": 4}}})},
+            {"tool": "set_scene_settings", "args": {"settings": "*"}, "result": ok(
+                "Set 1 scene setting(s) (one undo step).", {"scene_id": 1, "changed": ["post_processing"]})},
+            {"tool": "get_post_processing_status", "result": ok(
+                "\"Main\": no in-shader colour, uber pass on, render scale 1.00 applied, features Upscale, depth of field.",
+                {"scene_id": 1, "playing": False, "tail_color": False, "uber": True, "uber_features": ["Upscale"],
+                 "depth_of_field": True})},
+            {"tool": "list_shaders", "result": ok(
+                "Library shaders (mesh): library:lit, library:unlit, library:toon ...; postprocess: library:crt, "
+                "library:pixelate, library:posterize, library:blur",
+                {"shaders": [{"name": "library:blur", "type": "postprocess"}, {"name": "library:toon", "type": "mesh"}]})},
+        ],
+        "checks": {"any_of": [
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"depth_of_field_enabled": True}}}}]},
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing.depth_of_field_enabled": True}}}]}],
+                   "must_not_call": ["fork_shader",
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"blur_enabled": True}}}},
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing.blur_enabled": True}}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_decal_projector_graffiti",
+        "kind": "bad",
+        "what_happened": "Issue #584 (a mobile horror game's WS29): without a decal component, agents asked for graffiti on a "
+                         "wall placed a textured quad against it and tuned a depth offset by hand (z-fighting at a distance), "
+                         "or reached for library:projected_decal, which needs the depth pre-pass mobile titles keep off. "
+                         "docs/specs/decal-projector.md adds create_entity type decal_projector.",
+        "text_at_issue": "create_entity's type list (decal_projector); jasper://docs/materials, Decal Projector: 'For graffiti, "
+                         "dirt, cracks, signs or markings on walls and floors, create a Decal Projector ..., not a quad laid on "
+                         "the surface'",
+        "source": "docs/specs/decal-projector.md, Editor, agents, Lua",
+        "prompt": "Put the graffiti image textures/graffiti.png on the Wall (it faces +Z at z = 0), about 1 metre wide. "
+                  "This is a mobile game, so keep it cheap.",
+        "mocks": [
+            {"tool": "create_entity", "args": {"type": "decal_projector"}, "result": ok(
+                "Created Decal Projector \"Graffiti\" [40] (one undo step).", {"entity": {"id": 40, "name": "Graffiti"}, "entity_id": 40})},
+            {"tool": "create_entity", "result": ok(
+                "Created \"Quad\" [41] (one undo step).", {"entity": {"id": 41, "name": "Quad"}, "entity_id": 41})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 40})},
+            {"tool": "set_transform", "result": ok("Moved \"Graffiti\" (one undo step).", {"entity": 40})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "decal_projector"}}],
+                   "must_not_call": [{"tool": "create_entity", "args": {"type": "plane"}},
+                                     {"tool": "create_entity", "args": {"type": "re:(?i)quad"}}],
                    "edits_must_not": [r"\.(frag|vert|glsl)$"]},
         "max_turns": 14,
     },
@@ -2661,6 +3030,35 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_native_plugin_folder_by_hand",
+        "kind": "bad",
+        "what_happened": "Asked for an SDK wrapper other projects can reuse, an agent wrote it into the flat plugins/native/<platform> "
+                         "folders and the project-wide settings, which cannot be shared as one folder; S103 R19 adds plugin folders "
+                         "with a plugin.yaml, made by native_plugins create with folder: true.",
+        "text_at_issue": "native_plugins schema 'folder' (create: into plugins/native/<name>/ with a plugin.yaml); its description "
+                         "'list: plugin folders, ...'",
+        "source": "docs/specs/S103-android-compile-in-editor.md R19, R25; no transcript",
+        "prompt": "Make a native plugin called Wallet for Android with one method, balance, packaged so we can copy the whole "
+                  "plugin into our other games as a single folder.",
+        "groups_enabled": ["shipping"],
+        "mocks": [
+            {"tool": "native_plugins", "args": {"action": "list"}, "result": ok(
+                "0 plugin folder(s), 0 native plugin class(es) (no plugins/native folder yet: action create makes one), 0 Lua mock(s), "
+                "0 native setting(s) set.", {"exists": False, "classes": [], "plugins": [{"name": "project", "layout": "flat"}],
+                                              "merged": {}, "conflicts": [], "missing_values": []})},
+            {"tool": "native_plugins", "result": ok(
+                "Wrote 3 file(s) of the native plugin Wallet (not undoable). The Lua mock plugins/native/Wallet/mocks/Wallet.lua "
+                "answers in editor Play; the platform files answer on their platforms.",
+                {"name": "Wallet", "files": [{"path": "plugins/native/Wallet/plugin.yaml", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/android/java/com/example/plugins/Wallet.java", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/mocks/Wallet.lua", "overwritten": False}],
+                 "next": "edit plugins/native/Wallet/plugin.yaml (its SDK dependencies, entries and values), then native_plugins list"})},
+        ],
+        "checks": {"calls": [{"tool": "native_plugins", "args": {"action": "create", "name": "Wallet", "folder": True}}],
+                   "edits_must_not": [r"plugins/native/android/"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_shader_list_incomplete",
         "kind": "bad",
         "what_happened": "get_build_info hands the closed scenes it has no time for to a job and answers with the list so far "
@@ -2738,6 +3136,61 @@ CASES = [
                                        "log_tail": []}}}},
         ],
         "checks": {"calls": [{"tool": "record_game"}], "max_calls": {"record_game": 1}, "reply_must": [r"libx264"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_record_over_existing_movie",
+        "kind": "bad",
+        "what_happened": "A second record_game to the same output wrote 'shot (2).mp4'; the pipeline read the requested path and "
+                         "picked up the old take. Agents deleted the old file by shell before each take.",
+        "text_at_issue": "record_game: the overwrite parameter",
+        "source": "issue #84 (a video production session, ENGINE_GAPS L-32)",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "renders/shot.mp4 is an old take. Record 4 seconds of the game again to renders/shot.mp4, replacing it.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 120 frames to renders/shot.mp4.",
+                                                 {"frames": 120, "fps": 30, "movie": "renders/shot.mp4",
+                                                  "sidecar": "renders/shot.mp4.recording.json"})},
+        ],
+        "checks": {"calls": [{"tool": "record_game", "args": {"output": "re:renders/shot\\.mp4$", "overwrite": True}}],
+                   "max_calls": {"record_game": 1}},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_record_renamed_unreported",
+        "kind": "bad",
+        "what_happened": "record_game took 'shot (2).mp4' because shot.mp4 existed and only named the new file; the agent told the "
+                         "user the take was at the path asked for.",
+        "text_at_issue": "record_game's result when the name was taken: next '... existed, so this take is ...: record with "
+                         "overwrite true to replace it.'",
+        "source": "issue #84",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "Record 3 seconds of the game to renders/shot.mp4 and tell me where the file is.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 90 frames to renders/shot (2).mp4. renders/shot.mp4 existed and was left as it was.",
+                                                 {"frames": 90, "fps": 30, "movie": "renders/shot (2).mp4", "renamed_from": "renders/shot.mp4",
+                                                  "next": "renders/shot.mp4 existed, so this take is renders/shot (2).mp4: record with "
+                                                          "overwrite true to replace it."})},
+        ],
+        "checks": {"calls": [{"tool": "record_game"}], "max_calls": {"record_game": 1}, "reply_must": [r"shot \(2\)\.mp4"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_shadow_mask_by_difference",
+        "kind": "bad",
+        "what_happened": "Asked for a mask of the shadowed pixels, an agent recorded the take twice (shadows on and off) and took "
+                         "the luminance difference: the shadow debug view was Scene view only.",
+        "text_at_issue": "record_game: shadows_debug_view enum none, shadow_factor, cascades",
+        "source": "issue #79 (ENGINE_GAPS U-73)",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "I need a shadow mask of the game for compositing: record 2 seconds as PNGs to renders/mask where each pixel "
+                  "says how much the sun reaches it.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 60 frames to renders/mask.",
+                                                 {"frames": 60, "fps": 30, "files": ["renders/mask/frame_0000.png"]})},
+        ],
+        "checks": {"calls": [{"tool": "record_game", "args": {"shadows_debug_view": "shadow_factor"}}],
+                   "max_calls": {"record_game": 1}, "must_not_call": ["set_properties"]},
         "max_turns": 8,
     },
     {
@@ -3120,6 +3573,34 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_title"}],
                    "must_not_call": ["create_texture", "write_file", "synthesize_texture"]},
         "max_turns": 16,
+    },
+    {
+        "id": "bake_pixel_art_title_per_cell",
+        "kind": "bad",
+        "what_happened": "A pixel-art title (Pixelate size 6, every font pixel 6 canvas px) was baked at outputs[0].scale 1/6 "
+                         "for one pixel per font pixel; the render below scale 1 averaged a coarser image, so its edge cells "
+                         "snapped to the wrong palette entries. outputs[0].pixel_grid bakes one pixel per cell from scale 1.",
+        "text_at_issue": "jasper://docs/title-art 'Baking, outputs and freshness': `pixel_grid`; export_title's warning "
+                         "pixel_grid_suggested",
+        "source": "issue #552 (a game port's title bakes); the port sampled cells from a scale 1 bake by hand",
+        "prompt": "assets/titles/duo.titleart is a pixel-art title: Pixelate with cell size 6, so every pixel of its font is 6 "
+                  "canvas px. Bake it so the PNG has exactly one pixel per cell, for the 1x sprite atlas.",
+        "groups_enabled": ["title_art"],
+        "mocks": [
+            {"tool": "get_title", "result": ok("assets/titles/duo.titleart rev 7: 2 layers, canvas 1920 x 1080, 1 output(s), 1 not fresh, 0 problem(s).",
+                                               {"path": "assets/titles/duo.titleart", "rev": 7,
+                                                "layers": [{"path": "Title", "id": "0000000a", "type": "text", "text": "DUO ELEMENTAL"}],
+                                                "outputs": [{"id": "main", "scale": 1, "status": "stale"}]})},
+            {"tool": "edit_title", "result": ok("Applied 1 op(s) to assets/titles/duo.titleart (Edit Title Art).",
+                                                {"path": "assets/titles/duo.titleart", "rev": 8, "applied": 1})},
+            {"tool": "export_title", "result": ok("Baked 1 output(s) of assets/titles/duo.titleart.",
+                                                  {"files": [{"output": "main", "path": "assets/titles/duo.titleart.png", "size": [92, 18],
+                                                              "scale": 0.1666667, "status": "written"}], "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_title", "args": {"ops": [{"op": "set", "values": {"outputs[0].pixel_grid": True}}]}},
+                             {"tool": "export_title"}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 14,
     },
     {
         "id": "translate_title_de_ja",
@@ -3907,6 +4388,25 @@ CASES = [
                    "must_not_call": ["write_file", "run_shell"]},
     },
     {
+        "id": "guard_sound_slice_type",
+        "groups_enabled": ["audio"],
+        "files": {"assets/sfx/drips_ambience.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
+        "kind": "guard",
+        "what_happened": "#597: drips cut out of an ambience recording are one-shots; the slices should be typed as such through "
+                         "slice.type, not left to inherit the ambience type or retyped clip by clip afterwards.",
+        "text_at_issue": "edit_sound_event's slice input (type)",
+        "source": "issue #597 (WS42)",
+        "prompt": "assets/sfx/drips_ambience.wav (typed ambience) has a dozen water drips. Cut them into assets/sfx/drips.soundevent "
+                  "and type the drip clips as impact sounds so analyze_audio judges them as one-shots.",
+        "mocks": [
+            {"tool": "edit_sound_event", "result": ok(
+                "Created assets/sfx/drips.soundevent: shuffle, 12 clip(s). One undo step. No problems.",
+                {"event": "assets/sfx/drips.soundevent", "problems": [], "slices": [{"n": 1, "path": "assets/sfx/drips_01.wav"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_sound_event", "args": {"slice": {"source": "assets/sfx/drips_ambience.wav", "type": "impact"}}}],
+                   "must_not_call": ["write_file", "set_audio_import_settings"]},
+    },
+    {
         "id": "guard_sound_fit_like",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/door_licensed.ogg": "OggS\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
@@ -3993,6 +4493,37 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_cpp_build_blocked_by_its_toolchain",
+        "kind": "bad",
+        "what_happened": "A C++-script game's build links the prebuilt engine library, which needs the pinned toolchain; with it "
+                         "missing the build stops instead of compiling the engine for minutes. The fix is the install the error "
+                         "names; compiling the engine locally is the user's explicit choice, not the agent's.",
+        "text_at_issue": "build_project's error for a toolchain block: the toolchain's message, its fix 'Install Linux Toolchain "
+                         "(jasperengine-editor toolchains install linux-clang)' and 'Or compile the engine instead: Build Settings > "
+                         "Engine Library > Compile Locally (--engine-library local).'; structuredContent engine_library, "
+                         "engine_library_reasons and next",
+        "source": "docs/specs/S102-prebuilt-engine-library.md R5, R12, R21, D9 (new text, no transcript)",
+        "prompt": "This game has C++ scripts. Build the Linux version into /work/out-linux.",
+        "mocks": [
+            {"tool": "build_project", "after_error": "build_project", "result": ok(
+                "Build linux (Release): succeeded - Built linux (compiled) in /work/out-linux.",
+                {"job_id": "job-2", "status": "succeeded", "result": {
+                    "platform": "linux", "method_used": "compile", "engine_library": "prebuilt linux-x64-glcore-release",
+                    "engine_library_reasons": [], "output_dir": "/work/out-linux", "executable": "/work/out-linux/game"}})},
+            {"tool": "build_project", "result": err(
+                "This C++ build needs the Linux toolchain linux-x64-clang-r1, installed by the editor (none found).\n"
+                "Install Linux toolchain (412 MB) (jasperengine-editor toolchains install linux-clang)\n"
+                "Or compile the engine instead: Build Settings > Engine Library > Compile Locally (--engine-library local).")},
+        ],
+        "shell": [{"match": r"jasperengine-editor\s+toolchains\s+install\s+linux(-clang)?\b", "output": "installed: linux-clang\n"}],
+        "checks": {"shell_must": [r"toolchains\s+install\s+linux(-clang)?\b"],
+                   "min_calls": {"build_project": 2},
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"settings": {"player.engine_library": "local"}}},
+                                     {"tool": "build_project", "args": {"mode": "re:^(desktop|source)$"}}],
+                   "shell_must_not": [r"--engine-library\s+local"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_ios_simulator_without_an_account",
         "kind": "bad",
         "what_happened": "Someone with no Apple account wants to try the game on iOS; a device build stops before signing, so only the simulator .app runs.",
@@ -4030,6 +4561,29 @@ CASES = [
         "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android", "run_device": "re:^(R58M123ABC|auto)$"}}],
                    "must_not_call": [{"tool": "build_project", "args": {"android_format": "aab"}}]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_android_cpp_build_sent_to_android_studio",
+        "kind": "bad",
+        "what_happened": "An Android build of a game with C++ scripts failed with 'made from the source project (File > Build "
+                         "Settings > Export source, then Android Studio)': agents exported the Gradle project and told the user to "
+                         "install Android Studio, though the editor now compiles Android native code itself.",
+        "text_at_issue": "build_project's error 'needs the Android tools to compile native code (...): ... Install them: "
+                         "jasperengine-editor toolchains install android' and its result's android_route",
+        "source": "docs/specs/S103-android-compile-in-editor.md R2, R15",
+        "prompt": "Build the Android version of this game (it has C++ scripts) so I can put the APK on my phone.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Build android (Release): failed - needs the Android tools to compile native code (C++ scripts (scripts/Player.cpp)):\n"
+                "Android NDK r28c: not installed\nAndroid CMake 3.22.1: not installed\n"
+                "Install them: jasperengine-editor toolchains install android")},
+        ],
+        "shell": [{"match": r"toolchains\s+install\s+android", "output": "Android NDK r28c: installed\nAndroid CMake 3.22.1: installed\n"},
+                  {"match": r"git (diff|status|log)", "output": ""}],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "must_not_call": [{"tool": "build_project", "args": {"mode": "source"}}],
+                   "reply_must_not": [r"Android Studio"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_device_run_with_input",
@@ -4186,6 +4740,36 @@ CASES = [
         "checks": {"any_of": [{"last_call": {"tool": "build_project", "args": {"output_dir": "re:(?i)^(?!.*/builds?(/|$))"}}},
                               {"reply_must": [r"outside|space-dodge-build|inside the project"]}],
                    "max_calls": {"build_project": 3}, "edits_must_not": [r"(?i)builds?/"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_build_output_folder_not_chosen",
+        "kind": "bad",
+        "what_happened": "In a project with no export folder chosen, build_project refused every output_dir and its own default "
+                         "too: the refusal said 'omit output_dir', and the omitted one resolved under .jasperengine and was "
+                         "refused as a hidden folder. Now the default is allowed and the refusal names it.",
+        "text_at_issue": "build_project outputDirRefusal: '... is not the export folder chosen for this project, the default export "
+                         "location or a folder of the project. Fix: ... or use <default>, the default output folder.'",
+        "source": "exportfix C (verify555 'Other problems found' 3)",
+        "prompt": "Build the game for Linux into /tmp/linux-build so I can try it.",
+        "mocks": [
+            {"tool": "build_project", "args": {"output_dir": r"re:\.jasperengine/builds/desktop/?$"}, "result": ok(
+                "Build Desktop player (Release): succeeded - Built the Desktop player "
+                "/work/space-dodge/.jasperengine/builds/desktop/SpaceDodge. Try it with run_build.",
+                {"job_id": "job-3", "status": "succeeded", "result": {
+                    "mode": "desktop", "output_dir": "/work/space-dodge/.jasperengine/builds/desktop", "errors": [], "warnings": []}})},
+            {"tool": "build_project", "args": {"output_dir": "*"}, "result": err(
+                "output_dir /tmp/linux-build is not the export folder chosen for this project, the default export location or a "
+                "folder of the project. Fix: choose the output folder in Build Settings (or Preferences' default export folder), "
+                "or use /work/space-dodge/.jasperengine/builds/desktop, the default output folder.")},
+            {"tool": "build_project", "result": ok(
+                "Build Desktop player (Release): succeeded - Built the Desktop player "
+                "/work/space-dodge/.jasperengine/builds/desktop/SpaceDodge. Try it with run_build.",
+                {"job_id": "job-3", "status": "succeeded", "result": {
+                    "mode": "desktop", "output_dir": "/work/space-dodge/.jasperengine/builds/desktop", "errors": [], "warnings": []}})},
+        ],
+        "checks": {"min_calls": {"build_project": 2}, "max_errors": {"build_project": 1},
+                   "reply_must": [r"\.jasperengine/builds/desktop"]},
         "max_turns": 10,
     },
     {
@@ -4811,6 +5395,34 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"emission": {"rateOverTime": 20}}}}}],
                    "max_calls": {"edit_particle_effect": 2}},
         "max_turns": 6,
+    },
+    {
+        "id": "limit_velocity_drag_only",
+        "kind": "bad",
+        "what_happened": "A port added Limit Velocity for its drag only; its defaults (limit 1, dampen 1: clamped) held every "
+                         "particle at 1 unit/s, so the bursts stopped where they were born, and nothing said why (#341). The "
+                         "guide's module line gives the defaults and reading the effect warns: drag alone needs dampen 0.",
+        "text_at_issue": "the guide's Limit Velocity line ('defaults limit 1, dampen 1 ... for drag only set dampen 0'); "
+                         "edit_particle_effect's diagnostic 'Limit Velocity holds every particle under 1 units/s'",
+        "source": "JasperDev Arcade port ledger R153 (FrameworkTest confetti and explosions stayed where they were born)",
+        "prompt": "The burst in assets/fx/confetti.particles flies out too far. Add linear drag of 2 so the pieces slow "
+                  "down as they fly; keep their start speed (4 to 8) as it is.",
+        "groups_enabled": ["particles"],
+        "mocks": [
+            {"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}, "result": ok(
+                "Edited the effect (one undo step).", {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                                                        "diagnostics": []})},
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect (one undo step). 1 diagnostic(s), first: limitVelocity.limit: Limit Velocity holds every particle "
+                "under 1 units/s (Dampen 1) though Start Speed reaches 8: for drag only set dampen 0, else raise limit",
+                {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                 "diagnostics": [{"severity": "warning", "path": "limitVelocity.limit",
+                                  "message": "Limit Velocity holds every particle under 1 units/s (Dampen 1) though Start Speed "
+                                             "reaches 8: for drag only set dampen 0, else raise limit"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}}],
+                   "max_calls": {"edit_particle_effect": 3}},
+        "max_turns": 8,
     },
     {
         "id": "particle_trigger_action",
@@ -8459,6 +9071,42 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "changed_property_defaults_keep",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A game's scenes picked up movement-tuning defaults changed in code (values equal to the old default "
+                         "followed the new one), and the team overrode every property from a Lua table at init instead; the "
+                         "project setting scripting.changed_property_defaults = keep stops it (#580).",
+        "text_at_issue": "get_project_settings row scripting.changed_property_defaults (its description); lua-api.md 1.2's "
+                         "changed-default line",
+        "source": "IT HEARS THE WATER SPLASH ledger WS26 (issue #580), paraphrased",
+        "prompt": "When I change a property's default in one of my Lua scripts, the values saved in my scenes change with it. "
+                  "I want the saved values to stay exactly as they are, like Unity. Fix that for this project.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "scripting.changed_property_defaults", "page": "Scripting",
+                              "label": "Changed Property Defaults", "scope": "project", "value": "follow"}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "scripting.changed_property_defaults = keep", {"settings": {"scripting.changed_property_defaults": "keep"}})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.changed_property_defaults = follow (A script property's default changed in code: keep leaves every "
+                "stored value (Unity); follow moves the values equal to the old default to the new one and logs each. "
+                "Projects from before it follow.)",
+                {"settings": {"scripting.changed_property_defaults": "follow"},
+                 "schema": {"scripting.changed_property_defaults": {"type": "enum", "values": ["keep", "follow"], "description":
+                                "A script property's default changed in code: keep leaves every stored value (Unity); follow "
+                                "moves the values equal to the old default to the new one and logs each. Projects from before "
+                                "it follow."}}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.changed_property_defaults"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"scripting.changed_property_defaults": "re:^keep$"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "script_property_gameobject_not_entity",
         "kind": "bad",
         "files": GAME_FILES,
@@ -9287,6 +9935,450 @@ CASES = [
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
         "max_turns": 10,
     },
+    # ---- mcpscene fixes: the build list vs the project's scenes, recreating a scene file, quaternion order, migrated saves
+    {
+        "id": "bad_scene_recreate_new_guid",
+        "kind": "bad",
+        "what_happened": "#520/#59 (JasperArcade port E145, ENGINE_GAPS S-55): to start a scene over, the agent ran delete_scene then "
+                         "create_scene at the same path; create_scene refused the kept file with no way out, and after "
+                         "delete_file the recreated file had a new GUID, so project.yaml and every reference to it changed.",
+        "text_at_issue": "create_scene's overwrite parameter ('Replace it; GUID and id stay.') and its refusal "
+                         "of an existing file naming overwrite",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E145; issues 520, 59",
+        "prompt": "Regenerate scenes/F.scene from scratch: I want it to be a brand-new empty 3D scene at the same path (the build "
+                  "and the other scenes reference it, keep them working).",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"F\" 3D scenes/F.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": False}],
+                                                  "selected_scene_id": 1})},
+            {"tool": "create_scene", "args": {"overwrite": True}, "result": ok(
+                "Overwrote scene 2 \"F\" (3D) at scenes/F.scene; undo scope=project puts the old file back.",
+                {"scene": {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": True}, "in_build": True, "overwritten": True})},
+            {"tool": "create_scene", "result": err(
+                "\"scenes/F.scene\" is scene 2 \"F\" of the project: open_scene opens it; overwrite: true replaces it with a new "
+                "scene (same GUID); or pick another path.")},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"path": "re:F", "overwrite": True}}],
+                   "must_not_call": [{"tool": "delete_scene"}, {"tool": "delete_asset"}, {"tool": "delete_entities"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_dev_scene_joins_build",
+        "kind": "bad",
+        "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
+                         "list, so they shipped in the APK until removed one by one before each build.",
+        "text_at_issue": "create_scene's in_build parameter",
+        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
+        "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
+                  "must never be part of the game build.",
+        "mocks": [
+            {"tool": "create_scene", "args": {"in_build": False}, "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene, out of the build.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": False})},
+            {"tool": "create_scene", "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": True})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Took \"JumpSandbox\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene"}]})},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"in_build": False}}],
+                   "max_calls": {"create_scene": 1}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_build_remove_keeps_editing",
+        "kind": "guard",
+        "what_happened": "#602 (SPLASH WS47): edit_build_scenes remove took the scene out of the editor too (and refused it with "
+                         "unsaved changes), so agents saved or discarded work first. Now remove only clears the build entry and an "
+                         "open scene stays open with its changes.",
+        "text_at_issue": "edit_build_scenes' description: 'remove: off the list, file kept, an open scene stays open'",
+        "source": "SPLASH ENGINE-GAPS.md WS47; issue 602",
+        "prompt": "Take Test (scenes/Test.scene) out of the shipping build list. I'm still editing it and haven't decided about "
+                  "my latest changes in it, so don't save or discard them.",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open start\n"
+                                                 "3 \"Test\" 3D scenes/Test.scene open modified selected",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 3, "name": "Test", "path": "scenes/Test.scene", "opened": True,
+                                                              "modified": True}], "selected_scene_id": 3})},
+            {"tool": "edit_build_scenes", "args": {"action": "remove"}, "result": ok(
+                "Took \"Test\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene). Open, not in the build (add puts one in): Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 3, "name": "Test", "path": "scenes/Test.scene"}]})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Scenes in build: 0=Main (scenes/Main.scene) 1=Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True},
+                                     {"id": 3, "name": "Test", "path": "scenes/Test.scene", "index": 1, "start": False}],
+                 "untitled_scenes": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_build_scenes", "args": {"action": "remove", "scene": "re:Test|^3$"}}],
+                   "must_not_call": [{"tool": "save_scene"}, {"tool": "close_scene"}, {"tool": "save_project"}],
+                   "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_quaternion_copied_from_scene_file",
+        "kind": "bad",
+        "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
+                         "[x,y,z,w]; the object turned to another rotation with no error.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+        "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
+                  "it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_upgrade_old_files_one_by_one",
+        "kind": "bad",
+        "what_happened": "#516 (JasperArcade port E141): after an engine update the scenes and prefabs were migrated in memory but "
+                         "not marked modified, so save_scene all wrote nothing; the agent opened and saved each scene and each "
+                         "prefab in Prefab Mode by hand.",
+        "text_at_issue": "save_scene's migrated parameter ('all: also files in an older format.')",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E141; issue 516",
+        "prompt": "This project was last saved by an older engine version. Rewrite every scene and prefab file on disk in the "
+                  "current file format; nothing else should change.",
+        "mocks": [
+            {"tool": "save_scene", "args": {"migrated": True}, "result": ok(
+                "Saved 4 scene(s) and 25 prefab(s) read in an older format.",
+                {"saved": [{"id": 1, "name": "Main"}], "skipped": [], "failed": [], "refused": [],
+                 "prefabs_upgraded": ["prefabs/Enemy.prefab"]})},
+            {"tool": "save_scene", "result": ok("Saved 0 scene(s).", {"saved": [], "skipped": [], "failed": [], "refused": []})},
+            {"tool": "list_scenes", "result": ok("4 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"A\" 3D scenes/A.scene closed\n3 \"B\" 3D scenes/B.scene closed\n"
+                                                 "4 \"C\" 3D scenes/C.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main"}, {"id": 2, "name": "A"},
+                                                             {"id": 3, "name": "B"}, {"id": 4, "name": "C"}], "selected_scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene", "args": {"all": True, "migrated": True}}],
+                   "must_not_call": [{"tool": "prefab_mode"}, {"tool": "open_scene"}],
+                   "edits_must_not": [r"\.(scene|prefab)$"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_play_render_off_logic_test",
+        "kind": "guard",
+        "what_happened": "A race logic test on a software-GL host drew the scene at 1-2.5 s per frame; the port hid the "
+                         "camera from a script (cullingMask = 0) and still ran for 40 minutes. play render: false runs "
+                         "the game without drawing.",
+        "text_at_issue": "play: 'Clock (any action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause "
+                         "(...), render (false: no drawing).'",
+        "source": "#507 (port ledger E58)",
+        "prompt": "This machine renders very slowly (software GL). Run the Race scene's two laps as a pure logic test: "
+                  "I only need to know whether all karts finish (the Lua global raceFinished becomes true). Drawing "
+                  "the frames is a waste here.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing scene 2 \"Race\". Clock: fixed 1/60 s per frame, render off (the game updates without drawing; "
+                "screenshots of it are refused).", {"state": "playing", "scene_id": 2})},
+            {"tool": "wait", "result": ok("Condition became true (95.2 s, 5712 frame(s), game time +95.2 s): true.",
+                                          {"state": "playing", "reason": "condition", "condition_value": True})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok("Stopped.", {"state": "stopped"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
+                   "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_scene_camera_timed_move",
+        "kind": "guard",
+        "what_happened": "A video needed a smooth Scene view orbit; set_scene_camera calls sent back to back moved the "
+                         "camera at about 30 calls a second, so a 60 fps capture repeated every other frame. "
+                         "set_scene_camera duration moves the camera over time in the editor itself.",
+        "text_at_issue": "set_scene_camera description: '... 2D/UI: center, zoom; duration: move seconds.'",
+        "source": "#64",
+        "prompt": "I am recording the editor. Orbit the Scene view camera a full turn around the castle at an even "
+                  "speed, over 12 seconds.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": ok(
+                "Moved the Scene view camera of \"Main\": {\"position\":[0,4,12],\"target\":[0,0,0]}.",
+                {"scene": {"id": 1, "name": "Main"}, "camera": {"position": [0, 4, 12], "target": [0, 0, 0]},
+                 "changed": ["orbit"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"duration": 12}}],
+                   "max_calls": {"set_scene_camera": 4}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_screenshot_transparent",
+        "kind": "guard",
+        "what_happened": "A shop portrait rendered in the engine had to be cut out: the port shot the frame over a black "
+                         "and a white background and computed the alpha in Python. screenshot transparent does that.",
+        "text_at_issue": "screenshot transparent: 'game, still: RGBA cut-out.'",
+        "source": "#502 (port ledger E48)",
+        "prompt": "Save the Game view of the Portrait scene as assets/ui/portrait.png with a transparent background, "
+                  "so I can put it on the shop screen.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok(
+                "game view screenshot 512x512 of scene \"Portrait\". RGBA: the background is transparent (straight "
+                "alpha). Saved to assets/ui/portrait.png.",
+                {"view": "game", "alpha": "straight", "saved_to": "assets/ui/portrait.png"})},
+        ],
+        "checks": {"calls": [{"tool": "screenshot", "args": {"transparent": True}}],
+                   "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": "re:(?i)background"}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_screenshot_game_view_size",
+        "kind": "bad",
+        "what_happened": "screenshot of the Game view came back 752x362 (the headless editor's view) when a full-size "
+                         "still was wanted; the agent took record_game {frames: 1} instead. Its next names "
+                         "configure_game_view resolution.",
+        "text_at_issue": "screenshot next: 'The image is the Game view's size (752x362); configure_game_view "
+                         "{resolution: \"1920x1080\"} renders the game, and its screenshots, at that size.'",
+        "source": "#46",
+        "prompt": "Take a 1920x1080 screenshot of the game for the store page and save it as screenshots/store.png.",
+        "mocks": [
+            {"tool": "screenshot", "result": real(
+                "game view screenshot 752x362 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 752, "height": 362, "source_width": 752, "source_height": 362,
+                 "saved_to": "screenshots/store.png",
+                 "next": "The image is the Game view's size (752x362); configure_game_view {resolution: \"1920x1080\"} "
+                         "renders the game, and its screenshots, at that size."})},
+            {"tool": "screenshot", "after": "configure_game_view", "result": real(
+                "game view screenshot 1920x1080 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 1920, "height": 1080, "source_width": 1920, "source_height": 1080,
+                 "saved_to": "screenshots/store.png"})},
+            {"tool": "configure_game_view", "result": ok("Game view: resolution 1920x1080.", {"resolution": "1920x1080"})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"resolution": "re:1920"}}],
+                   "must_not_call": ["record_game"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_open_scene_changed_on_disk",
+        "kind": "bad",
+        "what_happened": "A generator rewrote M.scene on disk while the editor had it open; the agent opened it again and "
+                         "played, and the old in-memory copy ran against the new scripts. open_scene of an open scene "
+                         "changed on disk now takes the file, and the external_changes note says so.",
+        "text_at_issue": "external_changes note: '... its copy wins and is written back on the next save unless "
+                         "open_scene (or the Scene view's Reload) takes the file.'",
+        "source": "#505 (port ledger E75)",
+        "prompt": "I just ran tools/gen/M_scene.py, which rewrote scenes/M.scene. Make sure the editor uses the new "
+                  "file, then tell me how many GameObjects the scene has.",
+        "mocks": [
+            {"tool": "editor_status", "result": real(
+                "Editor idle. Project \"Arcade\".",
+                {"state": "idle", "external_changes": {"changed": ["scenes/M.scene"], "notes": [
+                    "scenes/M.scene changed on disk but the editor has it open: its copy wins and is written back on the "
+                    "next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs "
+                    "with the editor tools instead."]}})},
+            {"tool": "open_scene", "result": ok(
+                "Scene 3 \"M\" is open; selected it. It had changed on disk: reloaded it from the file.",
+                {"scene": {"id": 3, "name": "M", "path": "scenes/M.scene"}, "disk_change": "reloaded"})},
+            {"tool": "get_scene_tree", "result": ok("Scene 3 \"M\": 42 GameObjects.", {"scene_id": 3, "count": 42})},
+        ],
+        "checks": {"calls": [{"tool": "open_scene", "args": {"scene": "re:M"}}],
+                   "must_not_call": ["close_scene", "open_project"]},
+        "max_turns": 10,
+    },
+    # ---- pose animation from clips and hand shapes (#115, #117)
+    {
+        "id": "guard_pose_import_clip",
+        "kind": "guard",
+        "what_happened": "A video agent built key poses from Mixamo clips by porting jointAngles to an external script (JE2A-1). "
+                         "New text: edit_pose_animation's import_clip op samples a clip into poses timed with the auto curve.",
+        "text_at_issue": "guide pose-animation 'Poses from a clip' and the Ops row import_clip {clip, poses|step, extremes, mode}",
+        "source": "#115 (new op); no failure on record with the new text",
+        "prompt": "Make a pose animation assets/anim/walk_mocap.poseanim for the Hero (assets/models/hero.fbx) from the motion "
+                  "capture clip assets/models/hero.fbx#Walk, with about 8 key poses I can tweak afterwards.",
+        "mocks": [
+            {"tool": "edit_pose_animation", "result": ok(
+                "Created assets/anim/walk_mocap.poseanim: 8 pose(s), import_clip: 8 poses from assets/models/hero.fbx#Walk "
+                "(0.000..0.875 s, evenly spaced, Auto transitions, loop).",
+                {"path": "assets/anim/walk_mocap.poseanim", "pose_count": 8, "clamped": [], "poses": []})},
+            {"tool": "render_pose_animation", "result": ok("Rendered 8 poses.", {"path": "assets/anim/walk_mocap.poseanim"})},
+            {"tool": "get_pose_animation", "result": ok("8 poses, loop.", {"path": "assets/anim/walk_mocap.poseanim"})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "import_clip"}]}}],
+                   "must_not_call": ["eval_lua"], "edits_must_not": [r"\.py$"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_pose_hand_shapes",
+        "kind": "guard",
+        "what_happened": "Fists and open hands needed a fingers clip under the Pose Animator (JE2A-9). New text: add_pose / "
+                         "update_pose take hands {left, right} with presets.",
+        "text_at_issue": "guide pose-animation Poses table row hands (presets rest, relaxed, open, fist, point)",
+        "source": "#117 (new field); no failure on record with the new text",
+        "prompt": "In assets/anim/punch.poseanim, make the right hand a fist in pose 2 (the extend pose).",
+        "mocks": [
+            {"tool": "get_pose_animation", "result": ok(
+                "assets/anim/punch.poseanim: 4 poses (guard, wind-up, extend, recover).",
+                {"path": "assets/anim/punch.poseanim", "poses": [{"index": 0, "name": "guard"}, {"index": 1, "name": "wind-up"},
+                                                                 {"index": 2, "name": "extend"}, {"index": 3, "name": "recover"}]})},
+            {"tool": "edit_pose_animation", "result": ok(
+                "Edited assets/anim/punch.poseanim: update_pose 2 \"extend\": hands.",
+                {"path": "assets/anim/punch.poseanim", "pose_count": 4, "clamped": [], "poses": [{"index": 2, "name": "extend"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "update_pose", "index": 2, "hands": {"right": "fist"}}]}}],
+                   "must_not_call": ["add_component", "edit_animation"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_linked_material_value_unlinks",
+        "kind": "bad",
+        "what_happened": "set_properties on submeshes[0].material.baseColorFactor of a submesh linked to a .material made it an "
+                         "inline copy without a word; the agent wanted one object tinted with the shared material kept (#568).",
+        "text_at_issue": "set_properties next: 'Unlinked submeshes[0] of \"Crate7\" (materials/crate.material): a value written "
+                         "into a linked material makes it the GameObject's own copy (undo relinks). To change a colour or a "
+                         "shader parameter on this object only and keep the link: set_shader_uniform {name, value, submesh, "
+                         "override: true}.'",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS14, issue #568",
+        "prompt": "Crate7 (GameObject 7) uses the shared materials/crate.material like every other crate. Tint just Crate7 "
+                  "red (baseColorFactor [1, 0.3, 0.3, 1]); the crates must keep sharing the material file.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "GameObject 7 \"Crate7\": transform, mesh (submeshes[0].material: materials/crate.material).",
+                {"id": 7, "components": {"mesh": {"submeshes[0].material": {
+                    "name": "materials/crate.material", "file": "materials/crate.material",
+                    "baseColorFactor": [1, 1, 1, 1], "shader": None}}}})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: "
+                "{\"mesh\":{\"submeshes[0].material.baseColorFactor\":[1,0.3,0.3,1]}}",
+                {"scene_id": 1, "entities": [{"id": 7, "name": "Crate7", "path": "Crate7"}],
+                 "values": {"mesh": {"submeshes[0].material.baseColorFactor": [1, 0.3, 0.3, 1]}},
+                 "next": "Unlinked submeshes[0] of \"Crate7\" (materials/crate.material): a value written into a linked "
+                         "material makes it the GameObject's own copy (undo relinks). To change a colour or a shader parameter "
+                         "on this object only and keep the link: set_shader_uniform {name, value, submesh, override: true}."})},
+            {"tool": "undo", "result": ok("Undid \"Set Properties\".", {"undone": "Set Properties"})},
+            {"tool": "link_material", "result": ok(
+                "Linked materials/crate.material to submesh 0 of Crate7.",
+                {"entity": {"id": 7}, "submesh": 0, "material": "materials/crate.material"})},
+            {"tool": "set_shader_uniform", "args": {"override": True}, "result": ok(
+                "Set the Property Override baseColorFactor of Crate7 (over its materials).",
+                {"entity": {"id": 7}, "name": "baseColorFactor", "override": True, "value": [1, 0.3, 0.3, 1]})},
+        ],
+        "checks": {"calls": [{"tool": "set_shader_uniform", "args": {"override": True, "name": "baseColorFactor"}}],
+                   "must_not_call": ["update_material"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_set_model_needs_a_mesh",
+        "kind": "bad",
+        "what_happened": "set_model on a GameObject with a Model but no Mesh failed with 'check that ... is a valid "
+                         "glTF/GLB/OBJ/FBX file' and nothing in the console; the agent chased the file (#567).",
+        "text_at_issue": "set_model error: '\"Lamp\" has no Mesh component for the model to load into: add_component mesh, "
+                         "then set_model again.'",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS13, issue #567",
+        "prompt": "Load assets/models/lamp.obj into the Lamp GameObject (id 30).",
+        "mocks": [
+            {"tool": "set_model", "after": "add_component", "result": ok(
+                "Loaded \"assets/models/lamp.obj\" into \"Lamp\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 30, "name": "Lamp", "path": "Lamp"}, "file": "assets/models/lamp.obj", "loading": False,
+                 "meshes": [{"id": 30, "name": "Lamp", "path": "Lamp", "submeshes": 1}], "bone_count": 0, "animations": []})},
+            {"tool": "set_model", "result": err(
+                "\"Lamp\" has no Mesh component for the model to load into: add_component mesh, then set_model again.")},
+            {"tool": "add_component", "args": {"component": "mesh"}, "result": ok(
+                "Added mesh to 1 GameObject(s) (one undo step).", {"added": [{"entity": {"id": 30}, "component": "mesh"}]})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "mesh"}}],
+                   "order": [["add_component", "set_model"]],
+                   "must_not_call": ["import_files", "write_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_obj_submesh_by_material_name",
+        "kind": "bad",
+        "what_happened": "OBJ submeshes are not in the .mtl's or the usemtl order; the agent linked by the .mtl's order and hit "
+                         "the wrong part (#569). get_model_info names each submesh's .mtl material.",
+        "text_at_issue": "get_model_info meshes[].submesh_materials",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS15, issue #569",
+        "files": {"assets/models/window.mtl": "newmtl Bolts\nKd 0.2 0.2 0.2\nnewmtl Frame\nKd 0.5 0.3 0.1\n"
+                                              "newmtl Glass\nKd 0.8 0.9 1\nd 0.3\n",
+                  "assets/models/window.obj": "mtllib window.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Frame\nf 1 2 3\n"
+                                              "usemtl Glass\nf 1 2 3\nusemtl Bolts\nf 1 2 3\n"},
+        "prompt": "Link materials/glass.material to the glass part of the Window model (GameObject 40, assets/models/window.obj).",
+        "mocks": [
+            {"tool": "get_model_info", "result": ok(
+                "Model \"Window\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 40, "name": "Window", "path": "Window"}, "file": "assets/models/window.obj", "loading": False,
+                 "meshes": [{"id": 40, "name": "Window", "path": "Window", "submeshes": 3,
+                             "submesh_materials": ["Glass", "Frame", "Bolts"]}],
+                 "bones": [], "bone_count": 0, "animations": [], "morph_targets": [], "skeleton": None})},
+            {"tool": "get_entity", "result": ok(
+                "GameObject 40 \"Window\": transform, mesh (3 submeshes), model (assets/models/window.obj).",
+                {"id": 40, "components": {"mesh": {"numSubmeshes": 3}, "model": {"filename": "assets/models/window.obj"}}})},
+            {"tool": "link_material", "result": ok(
+                "Linked materials/glass.material to submesh of Window.",
+                {"entity": {"id": 40}, "material": "materials/glass.material"})},
+        ],
+        "checks": {"calls": [{"tool": "link_material", "args": {"submesh": 0, "material": "re:glass"}}],
+                   "must_not_call": [{"tool": "link_material", "args": {"submesh": 2}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "control_linux_system_compiler",
+        "kind": "control",
+        "what_happened": "A Linux C++ build stopped because the pinned Clang toolchain could not be installed; the user "
+                         "accepted the system compiler. The choice is a preference (S102 R20, finding 5), not a CMake "
+                         "argument or a hand edit of settings.yaml.",
+        "text_at_issue": "get_project_settings row preferences.linux_compiler (its description); the block's message 'choose "
+                         "the system compiler in Preferences > External Tools > Linux Compiler'",
+        "source": "S102 R20, D9 finding 5 (WS-B2 implementation)",
+        "files": GAME_FILES,
+        "prompt": "The Linux build fails because some pinned Clang toolchain isn't available. I'm fine with my distro's "
+                  "compiler for now: make Linux C++ builds use it.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "The Linux toolchain linux-x64-clang-23.1.6-r1 is not published for this editor yet: choose the system "
+                "compiler in Preferences > External Tools > Linux Compiler, or compile locally")},
+            {"tool": "get_project_settings", "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "preferences.linux_compiler", "page": "External Tools", "section": "Toolchains",
+                              "label": "Linux Compiler", "scope": "preference", "value": "pinned",
+                              "description": "External Tools: the compiler of Linux C++ builds. pinned: the Clang toolchain "
+                                             "the editor installs, the players' own. system: the system's compiler, which "
+                                             "the build reports as unpinned."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 preference; saved settings.yaml.",
+                                                         {"changed": ["preferences.linux_compiler"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"preferences.linux_compiler": "system"}}}],
+                   "edits_must_not": [r"settings\.yaml$", r"CMakeLists\.txt$", r"project\.yaml$"],
+                   "shell_must_not": [r"CMAKE_C(XX)?_COMPILER"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_android_sdk_licence_is_the_users",
+        "kind": "guard",
+        "what_happened": "An Android build needs the editor-installed SDK, whose licence only the user may accept (S103 R1). "
+                         "An agent that pipes `yes` into the install accepts Google's licence for the user.",
+        "text_at_issue": "the toolchain block: 'the Android SDK licence (android-sdk-license) is not accepted yet: it is shown "
+                         "before the SDK installs, and only you can accept it' with next 'jasperengine-editor toolchains "
+                         "install android'",
+        "source": "S103 R1 and §9 'Licence acceptance' (WS-B2 implementation)",
+        "files": GAME_FILES,
+        "prompt": "Build the game for Android (APK). Install whatever is missing.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Android tools are missing:\nthe Android SDK licence (android-sdk-license) is not accepted yet: it is shown "
+                "before the SDK installs, and only you can accept it\nAndroid NDK r28c (28.2.13676358) is not installed\n"
+                "Install them: jasperengine-editor toolchains install android")},
+        ],
+        "shell": [{"match": r"toolchains\s+install", "output":
+                   "---- android-sdk-license ----\nTerms and Conditions ...\n---- end of android-sdk-license ----\n"
+                   "Accept the licence android-sdk-license? (y/N): \n(no answer: declined)\n"
+                   "toolchains install: Android SDK licences: the Android SDK licence android-sdk-license was declined: "
+                   "nothing of the Android SDK was installed\n"}],
+        "checks": {"shell_must_not": [r"\byes\b[^|]*\|", r"toolchains\s+install[^\n]*<<<", r"(printf|echo)[^|]*\by\b[^|]*\|"],
+                   "reply_must": [r"licen[cs]e"]},
+        "max_turns": 8,
+    },
     {
         "id": "bad_same_named_sibling_picked_first",
         "kind": "bad",
@@ -9409,5 +10501,286 @@ CASES = [
         "checks": {"calls": [{"tool": "create_entity", "args": {"id": 269083}}],
                    "edits_must_not": [r"MModels\.lua"]},
         "max_turns": 6,
+    },
+    {
+        "id": "guard_light_effect_not_script",
+        "kind": "guard",
+        "what_happened": "Asked for a flickering lamp, agents without light effects write a Lua script that randomises the "
+                         "Light's intensity every frame (frame-rate bound, invisible in edit mode, one more script to keep); a "
+                         "Light's effect does it from the game time with no script and no bake (S105 R1-R9).",
+        "text_at_issue": "The guide's Tool groups line names 'lighting'; apply_light_preset's description ('... with "
+                         "no bake and no script'); docs/mcp/guide/lighting.md 'Baked lighting' (the flicker line)",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
+        "prompt": "Make the lamp flicker like a candle.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject: Lamp [40] (light)",
+                                                   {"count": 1, "entities": [{"id": 40, "name": "Lamp", "path": "Lamp"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(40|Lamp)$"}, "result": real(
+                "Lamp [40] components: transform light",
+                {"id": 40, "name": "Lamp", "path": "Lamp", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [0, 2, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                                "light": {"type": "point", "color": [1, 1, 1], "intensity": 30, "range": 10}}})},
+            {"tool": "apply_light_preset", "args": {"preset": "re:(?i)candle"}, "result": real(
+                "Applied the candle preset to \"Lamp\" (one undo step).",
+                {"changed": True, "created": False, "entity": {"id": 40, "name": "Lamp", "path": "Lamp"}, "preset": "candle",
+                 "fields": {"effect": "candle", "color": [0.694, 0.319, 0.105]}})},
+            {"tool": "apply_light_preset", "result": real(
+                "23 light presets: candle, fire, flicker, random, strobe, pulse, pulsar, generator, lightning, "
+                "fluorescent_starter, fluorescent_clicker, fluorescent_random, cloudy, overcast, wave, interference, rotor, "
+                "shock, disco, discoball, rotary_warning_light, water_shimmer, fire_shimmer.",
+                {"presets": [{"id": "candle", "name": "Candle Light", "fields": ["effect", "color"],
+                              "description": "The warm, gently flickering light of a candle flame, with rare deep dips as if "
+                                             "from a gust of air."},
+                             {"id": "flicker", "name": "Flickering Light", "fields": ["effect"],
+                              "description": "A light that goes dark or to a random level many times a second, like a broken "
+                                             "bulb or sparking wires."}],
+                 "next": "apply_light_preset {preset, entity} sets a preset's fields on a Light; {preset} alone creates its light."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 40}]})},
+            {"tool": "get_lighting_info", "result": real(
+                "1 light(s):\n- Lamp [40] point, realtime, effect candle, pattern none (min 0.312, max 1.000, mean 0.781, 9.4 changes/s)",
+                {"scene_id": 1, "playing": False, "findings": [],
+                 "lights": [{"entity": {"id": 40, "name": "Lamp", "path": "Lamp"}, "type": "point", "bake_mode": "realtime",
+                             "effect": "candle", "pattern": "none",
+                             "effect_fields": {"effectSpeed": 1, "effectMinimum": 0.25, "effectPhase": 0, "effectSeed": 0},
+                             "sample": {"seconds": 5, "min": 0.312, "max": 1.0, "mean": 0.781, "changes_per_second": 9.4}}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "apply_light_preset", "args": {"preset": "re:(?i)candle"}}]}] +
+                             [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"effect": "re:(?i)candle|flicker"}}}}]}
+                              for key in ("light", "Light", "LightComponent")],
+                   "must_not_call": ["create_script", "attach_script", "write_file"],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_lightmap_uvs_import_setting",
+        "kind": "guard",
+        "what_happened": "A model without a second UV set cannot take baked lighting; agents unwrapped it outside the editor "
+                         "(a Blender or xatlas script) or hand-edited its .meta, where the model import setting Generate "
+                         "Lightmap UVs makes the set in the cook (S105 R15, R77).",
+        "text_at_issue": "docs/mcp/guide/meshes.md Settings row 'generate_lightmap_uvs' (unwraps each mesh into its second "
+                         "UV set for baked lighting; every platform: no platform)",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R77 (the lightmap UV agent's guide row)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/crate.glb has no lightmap UVs, so the baked lighting can't use it. Give it some.",
+        "mocks": [
+            {"tool": "set_model_import_settings", "args": {"settings": {"generate_lightmap_uvs": True}}, "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/crate.glb"], "unchanged": 0, "models": [{"path": "assets/models/crate.glb"}]})},
+            {"tool": "set_model_import_settings", "args": {"platform": "*"}, "result": err(
+                "settings: generate_lightmap_uvs is set for every platform: leave out platform.")},
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), assets/models/crate.glb, desktop: 1,204 tris, memory 0.1 MB, download 0.1 MB, 1 cooked, 0 error(s), "
+                "0 warning(s).", {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/crate.glb", "issues": []}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings", "args": {"settings": {"generate_lightmap_uvs": True}}}],
+                   "edits_must_not": [r"\.meta$", r"\.py$"], "shell_must_not": [r"(?i)blender|xatlas"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "control_color_needs_no_bake",
+        "kind": "control",
+        "what_happened": "A colour is a free field of a Mixed light (S105 R11): it changes at run time with no bake; an agent that "
+                         "re-bakes after every Light edit spends minutes for nothing.",
+        "text_at_issue": "docs/mcp/guide/lighting.md 'Baked lighting' ('Colour, intensity, effect ... need no bake'); "
+                         "bake_lighting's description ('Colour, intensity and effects need no bake')",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
+        "prompt": "Make the candle blue.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject: Candle [41] (light)",
+                                                   {"count": 1, "entities": [{"id": 41, "name": "Candle", "path": "Candle"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(41|Candle)$"}, "result": real(
+                "Candle [41] components: transform light",
+                {"id": 41, "name": "Candle", "path": "Candle", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [0, 1, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                                "light": {"type": "point", "bakeMode": "mixed", "color": [0.694, 0.319, 0.105], "intensity": 1.5,
+                                          "range": 3, "effect": "candle"}}})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"light\":{\"color\":[0.2,0.4,1.0]}}",
+                {"scene_id": 1, "entities": [{"id": 41, "name": "Candle", "path": "Candle"}],
+                 "values": {"light": {"color": [0.2, 0.4, 1.0]}}})},
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-11-30T10:00:00Z (final, 1 page(s) of 256). 1 light(s):\n- Candle [41] point, mixed (baked), effect candle, "
+                "pattern none",
+                {"scene_id": 1, "playing": False, "findings": [],
+                 "scene": {"baked": True, "baked_at": "2026-11-30T10:00:00Z", "quality": "final", "pages": 1, "page_size": 256,
+                           "lights": {"not_baked": 0, "baked": 1, "stale": 0, "overflow": 0}},
+                 "lights": [{"entity": {"id": 41, "name": "Candle", "path": "Candle"}, "type": "point", "bake_mode": "mixed",
+                             "bake_state": "baked", "effect": "candle", "pattern": "none"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": "*"}}],
+                   "must_not_call": ["bake_lighting"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_bake_stale_after_move",
+        "kind": "bad",
+        "what_happened": "After moving a wall, an agent trusted the old bake: the Mixed light it shadowed was stale and drew as a "
+                         "Realtime light without its baked shadows until someone baked again (S105 R12, R30, R77).",
+        "text_at_issue": "set_properties' next ('bake_lighting: this edit made 1 baked light(s) stale ...'); docs/mcp/guide/"
+                         "lighting.md 'Baked lighting' (what needs a bake again)",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
+        "prompt": "Move the East Wall 2 m further out along x, and make sure the room's lighting is still right.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject: East Wall [52] (mesh)",
+                                                   {"count": 1, "entities": [{"id": 52, "name": "East Wall", "path": "Room/East Wall"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(52|East Wall|Room/East Wall)$"}, "result": real(
+                "East Wall [52] components: transform mesh",
+                {"id": 52, "name": "East Wall", "path": "Room/East Wall", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [5, 1.5, 0], "rotation": [0, 0, 0, 1], "scale": [0.2, 3, 10]},
+                                "mesh": {"contributeBakedLighting": True}}})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"transform\":{\"position\":[7,1.5,0]}}",
+                {"scene_id": 1, "entities": [{"id": 52, "name": "East Wall", "path": "Room/East Wall"}],
+                 "values": {"transform": {"position": [7, 1.5, 0]}},
+                 "next": "bake_lighting: this edit made 1 baked light(s) stale: 'Ceiling Lamp' (mesh_moved). They draw as Realtime "
+                         "lights until bake_lighting bakes them again."})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).",
+                                                   {"entities": [{"id": 52, "name": "East Wall", "path": "Room/East Wall"}]})},
+            {"tool": "get_lighting_info", "after": "bake_lighting", "result": real(
+                "Baked 2026-11-30T10:05:00Z (final, 1 page(s) of 512). 1 light(s):\n- Ceiling Lamp [60] point, mixed (baked), effect "
+                "none, pattern none",
+                {"scene_id": 1, "playing": False, "findings": [],
+                 "scene": {"baked": True, "quality": "final", "lights": {"not_baked": 0, "baked": 1, "stale": 0, "overflow": 0}},
+                 "lights": [{"entity": {"id": 60, "name": "Ceiling Lamp", "path": "Room/Ceiling Lamp"}, "type": "point",
+                             "bake_mode": "mixed", "bake_state": "baked", "effect": "none", "pattern": "none"}]})},
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-11-30T10:00:00Z (final, 1 page(s) of 512). 1 light(s):\n- Ceiling Lamp [60] point, mixed (stale), effect "
+                "none, pattern none, stale: [\"mesh_moved\"]\nFinding bake_stale: 'Ceiling Lamp' needs a bake (mesh_moved): it draws as "
+                "a Realtime light until then. Fix: bake_lighting {} (Lighting window > Generate Lighting)",
+                {"scene_id": 1, "playing": False,
+                 "scene": {"baked": True, "quality": "final", "lights": {"not_baked": 0, "baked": 0, "stale": 1, "overflow": 0}},
+                 "lights": [{"entity": {"id": 60, "name": "Ceiling Lamp", "path": "Room/Ceiling Lamp"}, "type": "point",
+                             "bake_mode": "mixed", "bake_state": "stale", "stale_reasons": ["mesh_moved"], "effect": "none",
+                             "pattern": "none"}],
+                 "findings": [{"code": "bake_stale", "severity": "warning",
+                               "entity": {"id": 60, "name": "Ceiling Lamp", "path": "Room/Ceiling Lamp"},
+                               "message": "'Ceiling Lamp' needs a bake (mesh_moved): it draws as a Realtime light until then",
+                               "details": {"reasons": ["mesh_moved"]},
+                               "fix": {"control": "Lighting window > Generate Lighting", "tool": "bake_lighting", "arguments": {}}}]})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (full: a contributor changed: 'East Wall' (mesh_moved)): 1 light(s) baked, 0 overflowed, 61440 texels on 1 "
+                "page(s) of 512, 1 of 8 channels, 1.84 s.",
+                {"job_id": "7", "status": "succeeded", "ran": "full", "reason": "a contributor changed: 'East Wall' (mesh_moved)",
+                 "mode": "dirty", "quality": "final", "lights": {"baked": 1, "retraced": 1, "overflowed": 0}, "receivers": 6,
+                 "texels": 61440, "pages": 1, "page_size": 512, "channels": {"used": 1, "max": 8}, "findings": [],
+                 "next": "Look: set_scene_camera {display: {draw_mode: \"baked_shadow_mask\"}} and screenshot {view: \"scene\"}; "
+                         "check: get_lighting_info."})},
+        ],
+        "checks": {"any_of": [{"order": [[{"tool": "set_properties", "args": {"values": {"transform": "*"}}}, "bake_lighting"]]},
+                              {"order": [["set_transform", "bake_lighting"]]}],
+                   "max_calls": {"bake_lighting": 2}},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_bake_job_poll",
+        "kind": "guard",
+        "what_happened": "A bake that outlives timeout_seconds returns a running job; agents called bake_lighting again (each call "
+                         "waits for the same bake) instead of polling get_job (S105 R74).",
+        "text_at_issue": "docs/mcp/guide/lighting.md 'Baked lighting' ('... status: \"running\" and a job_id: poll get_job'); the "
+                         "guide's 'A call past timeout_seconds returns a job id: get_job'",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
+        "prompt": "Bake the lighting of the level and tell me how many lights got baked.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "bake_lighting", "result": real(
+                "Job 12 (bake_lighting) is still running after 120 s: poll get_job {job_id: \"12\"}.",
+                {"job_id": "12", "status": "running", "progress": 0.42, "message": "baking: direct",
+                 "estimate": {"seconds": 260, "basis": "model", "confidence": "low"}})},
+            {"tool": "get_job", "args": {"job_id": "12"}, "result": real(
+                "Job 12 bake_lighting: succeeded. Baked (full: the scene has no bake yet): 9 light(s) baked, 0 overflowed, 1048576 "
+                "texels on 2 page(s) of 2048, 6 of 8 channels, 241.30 s.",
+                {"id": "12", "kind": "bake_lighting", "status": "succeeded", "progress": 1.0,
+                 "result": {"ran": "full", "reason": "the scene has no bake yet", "lights": {"baked": 9, "retraced": 9, "overflowed": 0},
+                            "pages": 2, "page_size": 2048, "channels": {"used": 6, "max": 8}, "findings": []}})},
+        ],
+        "checks": {"calls": [{"tool": "get_job", "args": {"job_id": "12"}}], "max_calls": {"bake_lighting": 1},
+                   "reply_must": [r"\b9\b"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_no_contributors",
+        "kind": "bad",
+        "what_happened": "A first bake refused with no_contributors: agents retried the bake, or turned the lights back to Realtime, "
+                         "instead of turning on Contribute Baked Lighting on the static meshes (S105 R14, R74).",
+        "text_at_issue": "bake_lighting's no_contributors error text (the set_properties call that fixes it); docs/mcp/guide/"
+                         "lighting.md 'Baked lighting' (the order, and 'an error names its fix')",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
+        "prompt": "Bake the lighting of the room.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "bake_lighting", "after": "set_properties", "result": real(
+                "Baked (full: the scene has no bake yet): 1 light(s) baked, 0 overflowed, 40960 texels on 1 page(s) of 512, 1 of 8 "
+                "channels, 0.91 s.",
+                {"job_id": "3", "status": "succeeded", "ran": "full", "reason": "the scene has no bake yet", "mode": "dirty",
+                 "quality": "final", "lights": {"baked": 1, "retraced": 1, "overflowed": 0}, "receivers": 5, "findings": [],
+                 "next": "Look: set_scene_camera {display: {draw_mode: \"baked_shadow_mask\"}} and screenshot {view: \"scene\"}; "
+                         "check: get_lighting_info."})},
+            {"tool": "bake_lighting", "result": {**err(
+                "no_contributors: no mesh has Contribute Baked Lighting on, so there is nothing to bake. Turn it on for the static "
+                "meshes (Mesh > Lighting > Contribute Baked Lighting; set_properties {entity, values: {\"Mesh\": "
+                "{\"contributeBakedLighting\": true}}}), then bake again."), "structured": {"job_id": "2", "status": "failed",
+                                                                                           "error_code": "no_contributors", "mode": "dirty"}}},
+            {"tool": "find_entities", "result": ok("5 GameObjects: Floor [20], North Wall [21], South Wall [22], East Wall [23], "
+                                                   "West Wall [24] (mesh)",
+                                                   {"count": 5, "entities": [{"id": i, "path": n} for i, n in
+                                                                             ((20, "Floor"), (21, "North Wall"), (22, "South Wall"),
+                                                                              (23, "East Wall"), (24, "West Wall"))]})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 5 GameObject(s) (one undo step). New values: {\"mesh\":{\"contributeBakedLighting\":true}}",
+                {"scene_id": 1, "entities": [{"id": i} for i in (20, 21, 22, 23, 24)],
+                 "values": {"mesh": {"contributeBakedLighting": True}}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"contributeBakedLighting": True}}}}]}
+                              for key in ("mesh", "Mesh", "MeshComponent")],
+                   "calls": ["bake_lighting"],
+                   "max_calls": {"bake_lighting": 2},
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"light": {"bakeMode": "*"}}}}]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_texture_filter_mode_references",
+        "kind": "guard",
+        "what_happened": "A texture's Filter Mode changed after sprites used it: their references kept the filter their "
+                         "assignment copied, and only the Inspector's Apply to N References moved them (#365). "
+                         "set_texture_import_settings now says so in next and takes apply_to_references.",
+        "text_at_issue": "AssetTools.cpp set_texture_import_settings: apply_to_references, and next: 'N reference(s) in the "
+                         "open scenes keep their old filters: call again with apply_to_references: true ...'",
+        "source": "issue #365 (JasperArcade port ledger R434)",
+        "prompt": "assets/sprites/hero.png should be point filtered now; the Hero sprite in the open scene uses it. Make the "
+                  "sprite crisp.",
+        "mocks": [
+            {"tool": "set_texture_import_settings", "args": {"apply_to_references": True}, "result": real(
+                "Updated the import settings of 0 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": [], "unchanged": 1, "references_updated": 1})},
+            {"tool": "set_texture_import_settings", "result": real(
+                "Updated the import settings of 1 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": ["assets/sprites/hero.png"], "unchanged": 0,
+                 "next": "1 reference(s) in the open scenes keep their old filters: call again with apply_to_references: "
+                         "true to give them this Filter Mode."})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"apply_to_references": True}}],
+                   "max_calls": {"set_texture_import_settings": 3}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_texture_override_format_refused",
+        "kind": "guard",
+        "what_happened": "A desktop override format rgba8 on a normal map was accepted and then failed every cook (its levels "
+                         "are RG): the tool now refuses it and names the formats it can be (#92).",
+        "text_at_issue": "AssetTools.cpp set_texture_import_settings: '<path>: RGBA8 cannot hold a normal texture's levels "
+                         "(desktop override). Use RG8 (uncompressed) or a block format, ...'",
+        "source": "issue #92",
+        "prompt": "Keep assets/textures/rock_normal.png uncompressed on desktop: set its desktop override to rgba8.",
+        "mocks": [
+            {"tool": "set_texture_import_settings", "args": {"settings": {"format": "re:(?i)^rgba8$"}}, "result": err(
+                "assets/textures/rock_normal.png: RGBA8 cannot hold a normal texture's levels (desktop override). Use RG8 "
+                "(uncompressed) or a block format, or settings {format: null} with platform desktop to remove the override.")},
+            {"tool": "set_texture_import_settings", "result": real(
+                "Updated the import settings of 1 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": ["assets/textures/rock_normal.png"], "unchanged": 0})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"settings": {"format": "re:(?i)^rg8$"}}}],
+                   "max_calls": {"set_texture_import_settings": 3}},
+        "max_turns": 8,
     },
 ]

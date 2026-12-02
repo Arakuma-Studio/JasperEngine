@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include "HierarchyWindow.h"
+#include "lighting/LightingWindow.h"
+#include "util/TextFit.h"
 #include "titleart/runtime/TitleArtCreate.h"
+#include "command/type/LightPresetCmd.h"
 #include "pixelart/PaletteUse.h"
 #include "pixelart/PixelSnap.h"
 #include "pixelart/particles/PixelParticlePresets.h"
@@ -579,10 +582,24 @@ bool editor::HierarchyWindow::isOpen() const{
     return windowOpen;
 }
 
+// GameObject > Light > Presets (docs/specs/S105-baked-dynamic-lighting.md R71): one row per light
+// preset LightPresetCmd lists, after the Light rows, labelled and named as the light it creates
+static std::vector<editor::CreateMenuEntry> withLightPresetEntries(std::vector<editor::CreateMenuEntry> entries){
+    auto after = std::find_if(entries.begin(), entries.end(),
+                              [](const editor::CreateMenuEntry& entry) { return entry.type == editor::EntityCreationType::REFLECTION_PROBE; });
+    std::vector<editor::CreateMenuEntry> presets;
+    for (const LightPreset* preset : editor::LightPresetCmd::listed()) {
+        presets.push_back({"Light/Presets", preset->name, ICON_FA_LIGHTBULB, editor::EntityCreationType::LIGHT_PRESET, preset->name,
+                           editor::CREATE_IN_3D});
+    }
+    entries.insert(after == entries.end() ? after : after + 1, presets.begin(), presets.end());
+    return entries;
+}
+
 const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMenuEntries(){
     using T = EntityCreationType;
     // submenu, label, icon, type, new GameObject name, scenes, separatorBefore, rootOnly, command id
-    static const std::vector<CreateMenuEntry> entries = {
+    static const std::vector<CreateMenuEntry> entries = withLightPresetEntries({
         {nullptr, "Create Empty", ICON_FA_CUBE, T::GAMEOBJECT, "GameObject", CREATE_IN_ALL, false, false, "gameobject.createEmpty"},
         {nullptr, "Create Empty (No Transform)", ICON_FA_CIRCLE_DOT, T::EMPTY, "GameObject", CREATE_IN_ALL, false, true},
 
@@ -639,6 +656,8 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         // a place with its own fog look, blended by the camera's position (docs/specs/S101-vapor.md R27)
         {"Effects", "Fog Zone", ICON_FA_SMOG, T::FOG_ZONE, "Fog Zone", CREATE_IN_3D},
         {"Effects", "Volumetric Clouds", ICON_FA_CLOUD, T::VOLUMETRIC_CLOUDS, "Volumetric Clouds", CREATE_IN_3D},
+        // a mesh decal from the surfaces in its box (docs/specs/decal-projector.md)
+        {"Effects", "Decal Projector", ICON_FA_STAMP, T::DECAL_PROJECTOR, "Decal Projector", CREATE_IN_3D},
         // S49's pixel presets (editor/pixelart/particles): a nested submenu, the entity name the preset's label
         {"Effects/Pixel", "Spark", ICON_FA_FIRE, T::PIXEL_PARTICLE_SYSTEM, "Pixel Spark", CREATE_IN_WORLD},
         {"Effects/Pixel", "Smoke", ICON_FA_FIRE, T::PIXEL_PARTICLE_SYSTEM, "Pixel Smoke", CREATE_IN_WORLD},
@@ -721,7 +740,7 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"Spline", "Circle", ICON_FA_CIRCLE_NOTCH, T::SPLINE_CIRCLE_2D, "Circle", CREATE_IN_2D},
 
         {nullptr, "Camera", ICON_FA_VIDEO, T::CAMERA, "Camera", CREATE_IN_ALL},
-    };
+    });
     return entries;
 }
 
@@ -809,6 +828,10 @@ void editor::HierarchyWindow::createGameObject(const CreateMenuEntry& entry, Ent
         createPixelParticles(entry, parent, addToPrefab);
         return;
     }
+    if (entry.type == EntityCreationType::LIGHT_PRESET) {
+        createLightPreset(entry, parent, addToPrefab);
+        return;
+    }
     if (entry.type == EntityCreationType::TILEMAP_GRID) {
         createTilemapGrid(entry, parent, addToPrefab);
         return;
@@ -881,6 +904,30 @@ void editor::HierarchyWindow::createPixelParticles(const CreateMenuEntry& entry,
     createCmd->addProperty<Vector3>(ComponentType::Transform, "position", pivot);
     CommandHandle::get(sceneProject->id)->addCommandNoMerge(createCmd);
     if (wrote) pixelart::linkPaletteCopy(*project, sceneProject->id);
+    openParent = parent;
+    std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
+    if (selected.size() == 1) {
+        revealEntity(sceneProject->id, selected[0]);
+    }
+}
+
+// GameObject > Light > Presets > <preset> (S105 R71): the preset's light, placed on the surface under
+// the Scene view's centre (else 10 m ahead), as one Create step: the command MCP apply_light_preset runs
+void editor::HierarchyWindow::createLightPreset(const CreateMenuEntry& entry, Entity parent, bool addToPrefab){
+    SceneProject* sceneProject = project->getSelectedScene();
+    if (!sceneProject || !sceneProject->scene) {
+        return;
+    }
+    const LightPreset* preset = nullptr;
+    for (const LightPreset* listed : LightPresetCmd::listed()) {
+        if (std::string(listed->name) == entry.label) preset = listed;
+    }
+    if (!preset) {
+        return;
+    }
+    const LightPresetPlacement placement = LightPresetCmd::placeAtSceneView(sceneProject);
+    CommandHandle::get(sceneProject->id)->addCommandNoMerge(
+        LightPresetCmd::create(project, sceneProject->id, *preset, parent, placement, addToPrefab));
     openParent = parent;
     std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
     if (selected.size() == 1) {
@@ -1043,7 +1090,8 @@ void editor::HierarchyWindow::showToolbar(){
     ImGui::SameLine();
     showVcsToolbarToggle();
 
-    UIUtils::searchInput("##structure_search", "Search  (t:Camera)", searchBuffer, sizeof(searchBuffer), false, &matchCase);
+    UIUtils::searchInput("##structure_search", "Search  (t:Camera)", searchBuffer, sizeof(searchBuffer), focusSearchRequested, &matchCase);
+    focusSearchRequested = false;
 
     if (ImGui::BeginPopup("HierarchyCreateMenu")) {
         showCreateMenuItems(true, NULL_ENTITY, false);
@@ -1885,6 +1933,8 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     // the scene a child scene row selects into the Inspector: its running copy while listed
     const uint32_t childPropertiesSceneId = node.runtimeSceneId != 0 ? node.runtimeSceneId : node.childSceneId;
 
+    if (!node.isScene && !node.isChildScene) recordKeyRow(node);
+
     pushNodeImGuiId(node);
     if (showClippedRow(node, hasSearch)) {
         popNodeImGuiId(node);
@@ -1991,9 +2041,21 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (dimInactive) {
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
     }
+    // the scene header's name ends before its ⋮ button (right-aligned below), with an ellipsis in a
+    // narrow panel and the whole name in a tooltip, instead of running under the button
+    bool headerCut = false;
+    const std::string headerName = nodeLabel;
+    if (node.isScene && !renamingNode) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float menuWidth = ImGui::CalcTextSize(ICON_FA_ELLIPSIS_VERTICAL).x + style.FramePadding.x * 2.0f;
+        const float arrowWidth = ImGui::GetFontSize() + style.FramePadding.x * 3.0f;
+        const float room = ImGui::GetContentRegionAvail().x - arrowWidth - ImGui::CalcTextSize((node.icon + "  ").c_str()).x - menuWidth - style.ItemSpacing.x;
+        nodeLabel = textfit::line(nodeLabel, std::max(room, ImGui::GetFontSize()), &headerCut);
+    }
     bool nodeOpen = renamingNode
         ? ImGui::TreeNodeEx("##node", flags, "%s", node.icon.c_str())
         : ImGui::TreeNodeEx("##node", flags, "%s  %s", node.icon.c_str(), nodeLabel.c_str());
+    if (headerCut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", headerName.c_str());
     if (!node.isScene && !node.isChildScene) {
         entityRowStep = ImGui::GetItemRectSize().y + ImGui::GetStyle().ItemSpacing.y;
     }
@@ -2023,6 +2085,10 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (!renamingNode) {
         drawPrefabRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         drawVcsRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        // S105 R70: a Mixed light's bake state on its icon
+        if (nodeSceneProject && !node.isScene && !node.isChildScene)
+            LightingWindow::drawHierarchyBadge(project, *nodeSceneProject, node.id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                               ImGui::GetItemRectMin().x + ImGui::GetTreeNodeToLabelSpacing(), node.icon);
     }
 
     // Pop color if we pushed it
@@ -2956,6 +3022,52 @@ void editor::HierarchyWindow::setNextOpenState(const TreeNode& node, bool hasSea
     if (revealOpenNodes.find(&node) != revealOpenNodes.end()) {
         ImGui::SetNextItemOpen(true);
     }
+
+    if (!node.isScene && !node.isChildScene && pendingToggle.entity == node.id && pendingToggle.sceneId == getNodeSceneId(node)) {
+        ImGui::SetNextItemOpen(pendingToggleOpen);
+        pendingToggle = {};
+    }
+}
+
+void editor::HierarchyWindow::recordKeyRow(const TreeNode& node) {
+    KeyRows& k = drawingKeyRows;
+    const uint32_t sceneId = getNodeSceneId(node);
+    const int depth = ImGui::GetCurrentWindow()->DC.TreeDepth;
+    HierarchyKeyRow row;
+    // the nearest row above that is shallower, in the same scene, is the parent
+    for (int i = static_cast<int>(k.rows.size()) - 1; i >= 0; i--) {
+        if (k.entities[static_cast<size_t>(i)].sceneId != sceneId) break;
+        if (k.depths[static_cast<size_t>(i)] < depth) {
+            row.parent = i;
+            break;
+        }
+    }
+    row.hasChildren = !node.children.empty();
+    if (row.hasChildren) {
+        auto collapsed = collapsedEntities.find(sceneId);
+        row.open = collapsed == collapsedEntities.end() || collapsed->second.find(node.id) == collapsed->second.end();
+    }
+    k.rows.push_back(row);
+    k.entities.push_back({sceneId, static_cast<Entity>(node.id)});
+    k.depths.push_back(depth);
+}
+
+bool editor::HierarchyWindow::navigateByKey(HierarchyKey key) {
+    int current = -1;
+    for (size_t i = 0; i < keyRows.entities.size(); i++) {
+        if (project->isSelectedEntity(keyRows.entities[i].sceneId, keyRows.entities[i].entity)) current = static_cast<int>(i);
+    }
+    const HierarchyKeyStep step = hierarchyKeyStep(keyRows.rows, current, key);
+    if (step.toggle >= 0) {
+        pendingToggle = keyRows.entities[static_cast<size_t>(step.toggle)];
+        pendingToggleOpen = step.open;
+    }
+    if (step.select >= 0) {
+        const EntitySelectionEntry target = keyRows.entities[static_cast<size_t>(step.select)];
+        applyEntitySelection(target.sceneId, target.entity, false, false);
+        revealEntity(target.sceneId, target.entity);
+    }
+    return step.select >= 0 || step.toggle >= 0;
 }
 
 bool editor::HierarchyWindow::showClippedRow(TreeNode& node, bool hasSearch) {
@@ -3786,7 +3898,8 @@ void editor::HierarchyWindow::show(bool covered){
     }
 
     showToolbar();
-    ImGui::BeginChild("StructureScrollRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+    // the arrow keys move the selection (hierarchy.select*), not ImGui's keyboard focus
+    ImGui::BeginChild("StructureScrollRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoNavInputs);
 
     {
         JE_PROFILE_SCOPE("Hierarchy Search Order");
@@ -3805,7 +3918,9 @@ void editor::HierarchyWindow::show(bool covered){
     ImGui::Indent(gutterWidth);
     {
         JE_PROFILE_SCOPE("Hierarchy Rows");
+        drawingKeyRows = {};
         showTreeNode(root);
+        keyRows = std::move(drawingKeyRows);
     }
     ImGui::Unindent(gutterWidth);
     {

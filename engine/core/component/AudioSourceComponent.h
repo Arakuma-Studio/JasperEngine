@@ -208,6 +208,13 @@ namespace jasperengine{
         // a further Audio Source of its parent GameObject: 1, 2, ...; 0 = not a slot (REQ-24)
         int slot = 0;
 
+        // ---- occlusion (docs/specs/S104-audio-listener-occlusion-reverb.md R4, R5): a ray from the
+        // listener blocked by a collider lowers the volume to occlusionVolume (linear) and its first
+        // Low Pass effect's cutoff to occlusionCutoff (Hz)
+        bool occlusion = false;
+        float occlusionVolume = 0.5f;
+        float occlusionCutoff = 800.0f;
+
         // setted by system
         double length = 0;
         double playingTime = 0;
@@ -245,6 +252,11 @@ namespace jasperengine{
         float timelineSpeedScale = 1.0f;
         // the next stop fades its voices out over 10 ms (reason cue_exit)
         bool timelineStopFade = false;
+        // AudioSource.playScheduled: the DSP time (AudioSystem::getDspTime) the next start's first
+        // sample is mixed at; < 0: none. The main voice's start delay in stream seconds (its position
+        // runs through the delay too), which AudioSource.getPlaybackTime takes off.
+        double scheduledDspTime = -1.0;
+        double mainDelayStream = 0.0;
         // an audio action without a Transform plays at its animation's target (3D settings only)
         Entity timelineTarget = NULL_ENTITY;
         // Spatial Blend between 0 and 1 (S97 REQ-18): its 2D voices' gain and pan this frame
@@ -261,6 +273,13 @@ namespace jasperengine{
         // the effects' filters, wrappers and timed changes while voices play through them (S97,
         // audio/SourceEffects.h); null for a source without effects
         std::shared_ptr<SourceEffectRuntime> effectRuntime;
+        // occlusion now: 0 open .. 1 blocked (smoothed toward the last ray's answer), the seconds to
+        // the next ray, and what it makes of the voices: a volume factor and its Low Pass's cutoff cap
+        float occlusionAmount = 0.0f;
+        float occlusionTarget = 0.0f;
+        double occlusionWait = -1.0;
+        float occlusionGain = 1.0f;
+        float occlusionLowpass = 22000.0f;
     };
 
 }

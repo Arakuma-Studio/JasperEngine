@@ -78,6 +78,8 @@ public:
 	bool SupportsPrimitives() const;
 	/// Fork (S16-F1): draws box primitives at the translation with the current state.
 	void RenderPrimitives(Span<const BoxPrimitive> primitives, Vector2f translation);
+	/// Fork (#268): the colour scale of what is drawn next (RenderInterface::SetColourScale), false when not supported.
+	bool SetColourScale(float scale);
 	/// Fork (S16-F4): whether the rectangle (absolute, before any transform) is drawn wholly outside the scissor region, so that
 	/// painting it may be skipped: the render interface culls (RenderInterface::CullsOffscreenPaint), a scissor region is set
 	/// and no transform applies but a scale and translation (fork, S92-F3). False when unsure.

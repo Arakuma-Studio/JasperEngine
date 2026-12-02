@@ -6,7 +6,8 @@
 //   code being edited keeps them until saved, errors keep the last ones; the code editor's live
 //   refresh finds Lua entries under that Lua directory; a scene opened after its scripts changed
 //   shows their current fields; one refresh pass runs each file once; a value that follows its
-//   property's changed default says so in the Console (#580);
+//   property's changed default says so in the Console, and none follows under Changed Property
+//   Defaults: Keep (#580);
 // - ScriptAttach, the one attach path of the Inspector, the Hierarchy and MCP attach_script;
 // - ModelLoadCmd carrying the mesh settings of a model's parts across a rebuild;
 // - S106 R43 to R46 (AC11): every attribute key, the enum type (inline options and ---@enum modules),
@@ -321,6 +322,8 @@ TEST_F(ScriptingEditor, FollowedDefaultsAreLogged) {
         component.scripts = {luaEntry("tuned.lua")};
         scene->scene->addComponent<ScriptComponent>(entity, component);
     }
+    // this project's project.yaml has no changedPropertyDefaults: an older project, which follows
+    ASSERT_TRUE(scriptingProject()->followsPropertyDefaults());
     scriptingProject()->updateAllScriptsProperties(scene->id);
     auto accel = [&](size_t i) -> ScriptProperty& { return scene->scene->getComponent<ScriptComponent>(entities[i]).scripts[0].properties[0]; };
     accel(2).value = 7.0f;
@@ -342,6 +345,39 @@ TEST_F(ScriptingEditor, FollowedDefaultsAreLogged) {
     scriptingProject()->updateScriptProperties(scene, entities[0], scene->scene->getComponent<ScriptComponent>(entities[0]).scripts);
     Logger::flush();
     EXPECT_TRUE(single.contains("from 8.0 to 9.0; 1 GameObject holding the old default now holds the new one"));
+}
+
+TEST_F(ScriptingEditor, KeptStoredValuesIgnoreChangedDefaults) {
+    struct Restore {
+        ~Restore() { scriptingProject()->setChangedPropertyDefaults(ChangedPropertyDefaults::Follow); }
+    } restore;
+    scriptingProject()->setChangedPropertyDefaults(ChangedPropertyDefaults::Keep);
+    const auto kept = [](const char* accel) {
+        return std::string("return { properties = { { name = 'accel', type = 'float', default = ") + accel + " } } }\n";
+    };
+    scriptingWriteFile(lua("kept.lua"), kept("5"));
+    std::vector<Entity> entities;
+    SceneProject* scene = scriptingNewScene("Kept", entities, 2);
+    for (Entity entity : entities) {
+        ScriptComponent component;
+        component.scripts = {luaEntry("kept.lua")};
+        scene->scene->addComponent<ScriptComponent>(entity, component);
+    }
+    scriptingProject()->updateAllScriptsProperties(scene->id);
+    auto accel = [&](size_t i) -> ScriptProperty& { return scene->scene->getComponent<ScriptComponent>(entities[i]).scripts[0].properties[0]; };
+    ASSERT_EQ(std::get<float>(accel(0).value), 5.0f);
+
+    // Unity: a stored value never follows a default changed in code; nothing to log
+    scriptingWriteFile(lua("kept.lua"), kept("8"));
+    jasperengine::test::LogCapture log;
+    scriptingProject()->updateAllScriptsProperties(scene->id);
+    scriptingProject()->updateScriptProperties(scene, entities[1], scene->scene->getComponent<ScriptComponent>(entities[1]).scripts);
+    Logger::flush();
+    for (size_t i = 0; i < entities.size(); i++) {
+        EXPECT_EQ(std::get<float>(accel(i).value), 5.0f) << "the stored value stays";
+        EXPECT_EQ(std::get<float>(accel(i).defaultValue), 8.0f) << "the declared default is known";
+    }
+    EXPECT_FALSE(log.contains("changed its default"));
 }
 
 TEST_F(ScriptingEditor, ScriptAttachMakesEntries) {

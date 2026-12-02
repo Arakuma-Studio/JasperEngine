@@ -5,6 +5,7 @@
 
 #include "App.h"
 #include "AppSettings.h"
+#include "toolchains/Toolchains.h"
 #include "util/CommandRunner.h"
 
 #include <algorithm>
@@ -56,6 +57,9 @@ fs::path AndroidTools::sdkRoot() {
     const std::string configured = AppSettings::getExternalToolPath("androidSdk");
     std::error_code ec;
     if (!configured.empty() && fs::is_directory(configured, ec)) return configured;
+    // the SDK the editor installed (S103 R1) before one the environment names
+    if (const toolchains::Probe tools = toolchains::probe(toolchains::ANDROID_BUILD_TOOLS); tools.ok() && tools.pinned)
+        return tools.path.parent_path().parent_path();
     for (const char* var : {"ANDROID_HOME", "ANDROID_SDK_ROOT"}) {
         const char* value = std::getenv(var);
         if (value && *value && fs::is_directory(value, ec)) return value;
@@ -76,6 +80,7 @@ fs::path AndroidTools::jdkHome() {
     const std::string configured = AppSettings::getExternalToolPath("jdk");
     std::error_code ec;
     if (!configured.empty() && fs::is_directory(configured, ec)) return configured;
+    if (const toolchains::Probe jdk = toolchains::probe(toolchains::JDK); jdk.ok() && jdk.pinned) return jdk.path;
     const char* javaHome = std::getenv("JAVA_HOME");
     if (javaHome && *javaHome && fs::is_directory(javaHome, ec)) return javaHome;
     // java on PATH: its directory's parent (resolving the alternatives links)
@@ -150,9 +155,18 @@ bool AndroidTools::verifyApk(const fs::path& apk, std::string& output, std::stri
     CommandRunner runner;
     int code = -1;
     output.clear();
-    runner.runArgs({tools.apksigner.path.string(), "verify", "--verbose", apk.string()}, apk.parent_path(),
+    std::vector<std::string> verify = apksignerCommand(tools);
+    verify.insert(verify.end(), {"verify", "--verbose", apk.string()});
+    runner.runArgs(verify, apk.parent_path(),
                    [&output](const std::string& line) { output += line + "\n"; }, &code);
     return code == 0;
+}
+
+std::vector<std::string> AndroidTools::apksignerCommand(const AndroidToolchain& tools) {
+    std::error_code ec;
+    const fs::path jar = tools.buildTools / "lib" / "apksigner.jar";
+    if (tools.java.found() && fs::is_regular_file(jar, ec)) return {tools.java.path.string(), "-jar", jar.string()};
+    return {tools.apksigner.path.string()};
 }
 
 bool AndroidTools::dumpBadging(const fs::path& apk, std::string& output, std::string& error) {

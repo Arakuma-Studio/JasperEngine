@@ -7,6 +7,7 @@
 // Component > Audio Low Pass Filter and its siblings (REQ-5).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -83,7 +84,7 @@ bool editor::InspectorWindow::addAudioEffectToSelection(const std::string& effec
 void editor::InspectorWindow::drawAudioEffectRows(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities) {
     separatorText("Effects");
     if (entities.size() != 1) {
-        ImGui::TextDisabled("Select one GameObject to edit its Audio Source's effects");
+        textfit::wrappedDisabled("Select one GameObject to edit its Audio Source's effects");
         return;
     }
     const Entity entity = entities[0];
@@ -94,7 +95,7 @@ void editor::InspectorWindow::drawAudioEffectRows(ComponentType cpType, ScenePro
     const float labelWidth = getLabelSize("Sample Rate");
 
     if (effects.empty()) {
-        ImGui::TextDisabled("None: the voices play the clip directly (no cost)");
+        textfit::wrappedDisabled("None: the voices play the clip directly (no cost)");
     }
     for (size_t index = 0; index < effects.size(); index++) {
         const AudioSourceEffectDef& effect = effects[index];

@@ -29,6 +29,12 @@ namespace jasperengine::editor {
         static void beginShutdown();
         static void end();
 
+        // SIGTERM, SIGINT and SIGHUP (POSIX) ask for the clean exit instead of ending the process
+        // with its session marker left behind; a second one while that exit runs ends it at once.
+        // Installed by install(). takeStopSignal: the signal once (0: none), on the main thread
+        static int takeStopSignal();
+        static const char* stopSignalName(int number);
+
         // Play started or stopped: the Lua limit applies while it runs
         static void setPlaying(bool playing, const std::string& sceneName);
 

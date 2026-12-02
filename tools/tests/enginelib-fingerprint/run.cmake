@@ -1,0 +1,71 @@
+# The R7 fingerprint's pure helpers (engine/cmake/JasperEngineLibrary.cmake;
+# docs/specs/S102-prebuilt-engine-library.md): the generator expressions reduced to the values the
+# compiler sees, the options left out (debug information, LTO, warnings), and the first differing
+# input a mismatch names. The configure-level cases (a tampered header or definition failing a game's
+# configure) need an engine tree: the prebuilt-enginelib checks run them.
+#
+#   cmake -P tools/tests/enginelib-fingerprint/run.cmake
+cmake_minimum_required(VERSION 3.20)
+include(${CMAKE_CURRENT_LIST_DIR}/../../../engine/cmake/JasperEnginePaths.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../../../engine/cmake/JasperEngineLibrary.cmake)
+
+set(failures 0)
+function(expect name actual expected)
+    if(NOT "${actual}" STREQUAL "${expected}")
+        message(SEND_ERROR "FAIL ${name}: got '${actual}', expected '${expected}'")
+        math(EXPR failures "${failures} + 1")
+        set(failures ${failures} PARENT_SCOPE)
+    else()
+        message(STATUS "ok   ${name}")
+    endif()
+endfunction()
+
+set(CMAKE_BUILD_TYPE Release)
+_jasperengine_reduce_genex(value "$<$<BOOL:ON>:JASPERENGINE_PHYSICS_2D>")
+expect("a switched-on definition" "${value}" "JASPERENGINE_PHYSICS_2D")
+_jasperengine_reduce_genex(value "$<$<BOOL:OFF>:JASPERENGINE_PHYSICS_2D>")
+expect("a switched-off definition" "${value}" "")
+_jasperengine_reduce_genex(value "JASPERENGINE_DEVELOPMENT_BUILD=$<OR:$<BOOL:OFF>,$<CONFIG:Debug>>")
+expect("a Release build's development switch" "${value}" "JASPERENGINE_DEVELOPMENT_BUILD=0")
+set(CMAKE_BUILD_TYPE Debug)
+_jasperengine_reduce_genex(value "JASPERENGINE_DEVELOPMENT_BUILD=$<OR:$<BOOL:OFF>,$<CONFIG:Debug>>")
+expect("a Debug build's development switch" "${value}" "JASPERENGINE_DEVELOPMENT_BUILD=1")
+set(CMAKE_BUILD_TYPE Release)
+_jasperengine_reduce_genex(value "$<0:JPH_A;JPH_B>;KEEP")
+expect("a list inside an expression" "${value}" "KEEP")
+_jasperengine_reduce_genex(value "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+expect("an expression on the compiler stays as written" "${value}" "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+
+foreach(option -g -g1 -gline-tables-only /Z7 -flto=thin -ffat-lto-objects -Wall -Wno-sign-compare -Werror -w /W3 /wd4244 /WX
+        "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-g>" "$<$<COMPILE_LANGUAGE:C,CXX>:/Z7>" "$<$<COMPILE_LANGUAGE:C,CXX>:-flto=auto>")
+    _jasperengine_fingerprint_option_kept(kept "${option}")
+    expect("left out: ${option}" "${kept}" "OFF")
+endforeach()
+foreach(option -O3 -fvisibility=hidden -Wa,-mbig-obj -msse2 /EHs /GL /utf-8 -ffp-contract=off "$<$<COMPILE_LANGUAGE:C,CXX>:-ffunction-sections>")
+    _jasperengine_fingerprint_option_kept(kept "${option}")
+    expect("kept: ${option}" "${kept}" "ON")
+endforeach()
+
+set(archive "toolchain GNU 11.4.0\ncxx-define A=1\ncxx-define B\ncxx-include engine:core\nfile core/Engine.h 11\nfile core/Scene.h 22\n")
+jasperengine_enginelib_first_difference(difference "${archive}" "${archive}")
+expect("equal inputs" "${difference}" "")
+string(REPLACE "core/Scene.h 22" "core/Scene.h 33" build "${archive}")
+jasperengine_enginelib_first_difference(difference "${archive}" "${build}")
+expect("a changed header" "${difference}" "the engine file core/Scene.h differs from the archive's")
+string(REPLACE "cxx-define A=1" "cxx-define A=0" build "${archive}")
+jasperengine_enginelib_first_difference(difference "${archive}" "${build}")
+expect("a changed definition" "${difference}" "this build defines A=0 where the archive has A=1 (cxx-define)")
+string(REPLACE "cxx-define B\n" "cxx-define B\ncxx-define C=0\n" build "${archive}")
+jasperengine_enginelib_first_difference(difference "${archive}" "${build}")
+expect("an added definition" "${difference}" "this build defines C=0 (cxx-define), the archive does not")
+string(REPLACE "cxx-define B\n" "" build "${archive}")
+jasperengine_enginelib_first_difference(difference "${archive}" "${build}")
+expect("a missing definition" "${difference}" "the archive defines B (cxx-define), this build does not")
+string(REPLACE "GNU 11.4.0" "GNU 13.3.0" build "${archive}")
+jasperengine_enginelib_first_difference(difference "${archive}" "${build}")
+expect("another toolchain" "${difference}" "this build has 'toolchain GNU 13.3.0' where the archive has 'toolchain GNU 11.4.0'")
+
+if(failures GREATER 0)
+    message(FATAL_ERROR "${failures} enginelib fingerprint check(s) failed")
+endif()
+message(STATUS "every enginelib fingerprint check passed")

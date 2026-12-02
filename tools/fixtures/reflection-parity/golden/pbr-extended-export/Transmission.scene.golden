@@ -65,6 +65,14 @@ shaderKeys:
   - type: mesh
     properties: 77309412442
   - type: mesh
+    properties: 2199023256664
+  - type: mesh
+    properties: 2207613191256
+  - type: mesh
+    properties: 2267742733400
+  - type: mesh
+    properties: 2276332667992
+  - type: mesh
     properties: 17592186045528
   - type: mesh
     properties: 17592186045530
@@ -72,6 +80,10 @@ shaderKeys:
     properties: 17600775980120
   - type: mesh
     properties: 17600775980122
+  - type: mesh
+    properties: 19791209301080
+  - type: mesh
+    properties: 19799799235672
   - type: sky
   - type: depth
   - type: blit
@@ -91,10 +103,28 @@ shaderKeys:
     properties: 77309412440
     customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
   - type: mesh
+    properties: 2199023256664
+    customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
+  - type: mesh
+    properties: 2207613191256
+    customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
+  - type: mesh
+    properties: 2267742733400
+    customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
+  - type: mesh
+    properties: 2276332667992
+    customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
+  - type: mesh
     properties: 17592186045528
     customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
   - type: mesh
     properties: 17600775980120
+    customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
+  - type: mesh
+    properties: 19791209301080
+    customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
+  - type: mesh
+    properties: 19799799235672
     customShader: builtin:lit#PBR_SPECULAR,PBR_TRANSMISSION,PBR_VOLUME,USE_LIT_QUALITY
   - type: mesh
     properties: 1114

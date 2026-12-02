@@ -135,11 +135,11 @@ double secondsSince(Clock::time_point start) {
 constexpr double kStallSeconds = 60.0;
 
 struct FrameProgress {
-    uint64_t frames = Engine::getGameFrames();
+    uint64_t frames = Engine::getTotalGameFrames();
     Clock::time_point at = Clock::now();
 
     bool stalled() {
-        const uint64_t now = Engine::getGameFrames();
+        const uint64_t now = Engine::getTotalGameFrames();
         if (now != frames) {
             frames = now;
             at = Clock::now();
@@ -166,7 +166,7 @@ struct SessionRecord {
     Clock::time_point startTime;
     bool reachedPlaying = false;
     bool stopRequested = false;     // stopped through the play tool
-    uint64_t framesPlaying = 0;     // game frames (Engine::getGameFrames since the session began)
+    uint64_t framesPlaying = 0;     // game frames (Engine::getTotalGameFrames since the session began)
     bool ranFirstFrame = false;     // a game frame updated the running scene (afterGameFrame)
     uint64_t engineFramesBase = 0;
     double engineTimeBase = 0.0;
@@ -174,6 +174,8 @@ struct SessionRecord {
     size_t errors = 0;
     size_t warnings = 0;
     std::string crash;              // "Script crash in scene ..." message
+    // play start's owner: while it is set, other callers' Play changes are refused (refuseForeignPlay)
+    std::string owner;
     // when ended
     std::string endReason;          // stopped | crashed | failed_to_start | cancelled | stopped_outside_mcp
     double durationSeconds = 0.0;
@@ -193,6 +195,7 @@ struct TimeControl {
     double timeScale = 1.0;
     int fixedFps = 0;               // 0: real time
     bool autoPause = false;
+    bool render = true;             // false: the game updates without drawing (logic tests, #507)
     int advancers = 0;              // calls letting an auto-paused game run (wait, send_input, step)
     int shotHolds = 0;              // input `shot` steps being read: the game waits for them
 };
@@ -379,7 +382,8 @@ Json timeJson(bool withSession) {
     Json out = {
         {"time_scale", withSession ? round3(Engine::getTimeScale()) : s.time.timeScale},
         {"fixed_fps", s.time.fixedFps > 0 ? Json(s.time.fixedFps) : Json(nullptr)},
-        {"auto_pause", s.time.autoPause}
+        {"auto_pause", s.time.autoPause},
+        {"render", s.time.render}
     };
     if (withSession) {
         out["held"] = Engine::isSimulationHeld();
@@ -412,8 +416,8 @@ void observeSession(McpContext& ctx) {
         record.startLogId = s.pendingStartLogId ? s.pendingStartLogId : Out::lastLogId();
         record.scanCursor = record.startLogId;
         record.startTime = Clock::now();
-        record.engineFramesBase = Engine::getGameFrames();
-        record.engineTimeBase = Engine::getGameTime();
+        record.engineFramesBase = Engine::getTotalGameFrames();
+        record.engineTimeBase = Engine::getTotalGameTime();
         s.pendingStartLogId = 0;
         s.current = record;
         applyTimeSettings();
@@ -426,8 +430,8 @@ void observeSession(McpContext& ctx) {
             s.current.reachedPlaying = true;
         }
         if (playId != NULL_PROJECT_SCENE) {
-            s.current.framesPlaying = Engine::getGameFrames() - std::min(Engine::getGameFrames(), s.current.engineFramesBase);
-            s.current.gameTime = std::max(0.0, Engine::getGameTime() - s.current.engineTimeBase);
+            s.current.framesPlaying = Engine::getTotalGameFrames() - std::min(Engine::getTotalGameFrames(), s.current.engineFramesBase);
+            s.current.gameTime = std::max(0.0, Engine::getTotalGameTime() - s.current.engineTimeBase);
         }
         if (playId == NULL_PROJECT_SCENE) {
             SessionRecord& r = s.current;
@@ -597,7 +601,7 @@ Json playInputJson(Project* project) {
 
 // What the game's audio does now (get_play_state while playing): the voices, and the mixer
 // groups that are audible (above -60 dB)
-Json playAudioJson() {
+Json playAudioJson(Project* project) {
     Json meters = Json::object();
     for (const std::string& group : AudioMixer::getGroupNames()) {
         const float db = AudioMixer::getMeterDb(group);
@@ -610,8 +614,39 @@ Json playAudioJson() {
     const MusicPlayer::Status music = MusicPlayer::status();
     if (music.playing) {
         out["music"] = {{"track", music.track}, {"section", music.section}, {"time_s", std::round(music.timeSeconds * 1000.0) / 1000.0},
-                        {"bar", music.bar}, {"beat", music.beat}, {"bpm", music.bpm}};
+                        {"bar", music.bar}, {"beat", music.beat}, {"bpm", music.bpm},
+                        {"volume", std::round(music.volume * 1000.0f) / 1000.0f}, {"pitch", std::round(music.pitch * 1000.0f) / 1000.0f}};
     }
+    // who hears, the reverb zone, the occluded sources (S104 R9)
+    auto entityJson = [](Scene* scene, Entity entity) -> Json {
+        if (!scene || entity == NULL_ENTITY) return nullptr;
+        return {{"id", entity}, {"path", EntityPath::of(scene, entity)}};
+    };
+    const AudioSystem::ListenerStatus listener = AudioSystem::getListenerStatus();
+    if (listener.valid) {
+        out["listener"] = {{"by", listener.component ? "audio_listener" : "camera"}, {"entity", entityJson(listener.scene, listener.entity)},
+                           {"position", {std::round(listener.position.x * 1000.0f) / 1000.0f, std::round(listener.position.y * 1000.0f) / 1000.0f,
+                                         std::round(listener.position.z * 1000.0f) / 1000.0f}}};
+    }
+    const AudioSystem::ReverbZoneStatus zone = AudioSystem::getReverbZoneStatus();
+    if (zone.entity != NULL_ENTITY) {
+        out["reverb_zone"] = {{"entity", entityJson(zone.scene, zone.entity)}, {"weight", std::round(zone.weight * 1000.0f) / 1000.0f},
+                              {"group", zone.groupId.empty() ? std::string("Master") : AudioMixer::getGroupName(zone.groupId)},
+                              {"has_reverb", zone.hasReverb}};
+    }
+    Json occluded = Json::array();
+    for (SceneProject* sp : runningScenes(project)) {
+        if (!sp->scene) continue;
+        auto sources = sp->scene->getComponentArray<AudioSourceComponent>();
+        for (size_t i = 0; i < sources->size() && occluded.size() < 16; i++) {
+            const AudioSourceComponent& source = sources->getComponentFromIndex(i);
+            if (!source.occlusion || !(source.occlusionAmount > 0.0f)) continue;
+            Json item = entityJson(sp->scene, sources->getEntity(i));
+            item["amount"] = std::round(source.occlusionAmount * 1000.0f) / 1000.0f;
+            occluded.push_back(std::move(item));
+        }
+    }
+    if (!occluded.empty()) out["occluded"] = occluded;
     // the clips in memory (S97 REQ-15): what the cache holds, and the biggest five
     {
         std::vector<SoundPoolEntry> entries = SoundPool::getEntries();
@@ -645,6 +680,21 @@ SceneProject* gameViewScene(Project* project) {
     const uint32_t playId = project->getPlaySessionSceneId();
     if (playId != NULL_PROJECT_SCENE) return project->getScene(playId);
     return project->getScene(project->getSceneBehindPrefabStage(project->getSelectedSceneId()));
+}
+
+std::string playOwner(McpContext& ctx) {
+    observeSession(ctx);
+    return state().current.active ? state().current.owner : std::string();
+}
+
+bool refuseForeignPlay(const CallPtr& call, const std::string& what, bool hasForce) {
+    const std::string owner = playOwner(call->ctx());
+    const Json& args = call->args();
+    if (owner.empty() || args.value("owner", std::string()) == owner || (hasForce && args.value("force", false))) return false;
+    call->fail("Play is held by owner \"" + owner + "\" (its play start named it): " + what + " is refused. Pass owner: \"" + owner +
+               "\" if you are that client, or " + (hasForce ? "force: true to take it over." : "end it with play {action: \"stop\", force: true}."),
+               playStateJson(call->ctx()));
+    return true;
 }
 
 void setPlayClockOwnedByTests(bool owned) {
@@ -735,6 +785,7 @@ Json playStateJson(McpContext& ctx) {
         SceneProject* replacing = project->getReplacingMainScene(playId);
         out["scene_view_scene_id"] = replacing ? replacing->id : playId;
         if (s.current.active) out["session"] = sessionJson(s.current);
+        if (s.current.active && !s.current.owner.empty()) out["owner"] = s.current.owner;
     } else if (SceneProject* sp = defaultPlayScene(project)) {
         out["play_would_start"] = {{"id", sp->id}, {"name", sp->name}};
     }
@@ -791,7 +842,7 @@ Json playStateJson(McpContext& ctx) {
                                 {"stats", statsMode >= 0 && statsMode < 3 ? statsModes[statsMode] : "off"},
                                 {"commands_enabled", console::commandsEnabled()}, {"cheats_used", console::cheatsUsed()}};
     }
-    if (playId != NULL_PROJECT_SCENE && s.current.active) out["audio"] = playAudioJson();
+    if (playId != NULL_PROJECT_SCENE && s.current.active) out["audio"] = playAudioJson(project);
     // script coroutines and pending timers of the game (get_runtime_entity lists them per script)
     out["coroutines"] = ScriptScheduler::coroutineCount();
     out["timers"] = ScriptScheduler::timerCount();
@@ -1346,8 +1397,19 @@ int luaEvalGetScene(lua_State* L) {
 
 thread_local Clock::time_point evalDeadline;
 thread_local double evalTimeoutSeconds = 5.0;
+// while an eval runs, and the hook it replaced on the state
+thread_local bool evalRunning = false;
+thread_local lua_Hook evalReplacedHook = nullptr;
+thread_local int evalReplacedMask = 0;
+thread_local int evalReplacedCount = 0;
 
 void evalTimeoutHook(lua_State* L, lua_Debug*) {
+    if (!evalRunning) {
+        // a coroutine the eval made copied this hook (lua_newthread does) and runs on after the
+        // eval returned: it gets the hook it would have had without the eval (#513)
+        lua_sethook(L, evalReplacedHook, evalReplacedMask, evalReplacedCount);
+        return;
+    }
     if (Clock::now() > evalDeadline) {
         char message[192];
         snprintf(message, sizeof(message),
@@ -1428,9 +1490,14 @@ LuaEvalResult runLua(Project* project, SceneProject* scene, const std::string& c
     const int oldCount = lua_gethookcount(L);
     evalTimeoutSeconds = timeoutSeconds;
     evalDeadline = Clock::now() + std::chrono::milliseconds(static_cast<long long>(timeoutSeconds * 1000.0));
+    evalReplacedHook = oldHook;
+    evalReplacedMask = oldMask;
+    evalReplacedCount = oldCount;
     lua_sethook(L, evalTimeoutHook, LUA_MASKCOUNT, 10000);
 
+    evalRunning = true;
     status = LuaBinding::pcallWithTraceback(L, 0, LUA_MULTRET);
+    evalRunning = false;
 
     lua_sethook(L, oldHook, oldMask, oldCount);
     *contextBox = nullptr;
@@ -1846,6 +1913,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
         return;
     }
     observeSession(ctx);
+    state().current.owner = args.value("owner", std::string());
 
     JobPtr job = ctx.jobs().create("play", "Play \"" + sp->name + "\"");
     job->setProgress(-1.0, "Starting");
@@ -1917,10 +1985,18 @@ bool applyTimeArgs(McpContext& ctx, const Json& args, std::string& error) {
         }
         next.autoPause = args["auto_pause"].get<bool>();
     }
+    if (args.contains("render") && !args["render"].is_null()) {
+        if (!args["render"].is_boolean()) {
+            error = "render must be true or false (false: the game updates without drawing).";
+            return false;
+        }
+        next.render = args["render"].get<bool>();
+    }
     const bool clockChanged = next.timeScale != state().time.timeScale || next.fixedFps != state().time.fixedFps ||
                               args.contains("time_scale") || args.contains("fixed_fps");
     next.advancers = state().time.advancers;
     state().time = next;
+    ctx.app().setGameRenderOff(!next.render);
     if (clockChanged && ctx.project() && ctx.project()->getPlaySessionSceneId() != NULL_PROJECT_SCENE) applyTimeSettings();
     applyHold(ctx);
     return true;
@@ -1932,6 +2008,7 @@ std::string timeSummary() {
     text += t.fixedFps > 0 ? "fixed 1/" + std::to_string(t.fixedFps) + " s per frame" : std::string("real time");
     if (t.timeScale != 1.0) text += ", time_scale " + std::to_string(t.timeScale).substr(0, 5);
     if (t.autoPause) text += ", auto_pause (the game only runs inside wait / send_input / step)";
+    if (!t.render) text += ", render off (the game updates without drawing; screenshots of it are refused)";
     return text + ".";
 }
 
@@ -1946,6 +2023,7 @@ void playTool(const CallPtr& call) {
     observeSession(ctx);
     const std::string action = lowerCopy(args.value("action", ""));
     const Json sceneRef = args.contains("scene") ? args["scene"] : Json();
+    if (w3::refuseForeignPlay(call, "play " + action, true)) return;
     {
         std::string error;
         if (!applyTimeArgs(ctx, args, error)) {
@@ -2037,14 +2115,14 @@ void playTool(const CallPtr& call) {
     // auto_pause: the game stays "playing" and runs exactly `frames` frames
     if (state().time.autoPause && sp->playState == ScenePlayState::PLAYING) {
         auto advance = std::make_shared<Advance>();
-        const uint64_t base = Engine::getGameFrames();
+        const uint64_t base = Engine::getTotalGameFrames();
         advance->acquire(ctx);
         auto progress = std::make_shared<FrameProgress>();
         auto stalled = std::make_shared<bool>(false);
         call->waitUntil([call, playId, base, frames, done, progress, stalled]() {
             McpContext& cx = call->ctx();
             observeSession(cx);
-            *done = static_cast<int>(Engine::getGameFrames() - base);
+            *done = static_cast<int>(Engine::getTotalGameFrames() - base);
             if (cx.project()->getPlaySessionSceneId() != playId || *done >= frames) return true;
             *stalled = progress->stalled();
             return *stalled;
@@ -2958,7 +3036,7 @@ struct InputRun {
     uint64_t cursor = 0;
     Clock::time_point start;
     std::string error;
-    uint64_t gameFrame = 0;         // Engine::getGameFrames() when the run last advanced
+    uint64_t gameFrame = 0;         // Engine::getTotalGameFrames() when the run last advanced
     uint64_t frameIndex = 0;        // the frames the run has seen (its player's count)
     bool finished = false;
     bool fromFile = false;          // send_input {file}: errors name the event
@@ -2978,7 +3056,7 @@ bool advanceInput(InputRun& run, bool newFrame) {
     if (run.finished) return true;
     // the game frames that ran since the run last advanced (a call is polled once per editor
     // frame, which need not run exactly one game frame)
-    const uint64_t gameFrame = Engine::getGameFrames();
+    const uint64_t gameFrame = Engine::getTotalGameFrames();
     uint64_t elapsed = newFrame ? gameFrame - run.gameFrame : 0;
     run.gameFrame = gameFrame;
     // an app paused by an `app` event does not update (as on a device): the editor's frames
@@ -3136,7 +3214,7 @@ std::shared_ptr<InputRun> newInputRun(const CallPtr& call, std::shared_ptr<const
     run->playId = ctx.project()->getPlaySessionSceneId();
     run->cursor = Out::lastLogId();
     run->start = Clock::now();
-    run->gameFrame = Engine::getGameFrames();
+    run->gameFrame = Engine::getTotalGameFrames();
     run->fromFile = fromFile;
     input::PlayOptions options;
     options.simulateTouch = ctx.project()->isSimulateTouch();
@@ -3319,7 +3397,7 @@ void sendInputTool(const CallPtr& call) {
             return *afterLeft == 0 && *run->shotsPending == 0;
         }
         // frames_after: game frames after the last step
-        const uint64_t gameFrame = Engine::getGameFrames();
+        const uint64_t gameFrame = Engine::getTotalGameFrames();
         int elapsed = static_cast<int>(gameFrame - run->gameFrame);
         run->gameFrame = gameFrame;
         if (elapsed == 0 && Engine::isPaused()) elapsed = 1;
@@ -3428,18 +3506,20 @@ void waitTool(const CallPtr& call) {
         double progressGameTime = 0.0;      // a game_seconds cap: the game time must advance too
         Clock::time_point progressGameAt;
         Clock::time_point timeScaleZeroAt;  // since when the time scale is 0 (epoch: it is not)
+        Clock::time_point progressSentAt;   // the last notifications/progress
         Advance advance;
     };
     auto ws = std::make_shared<WaitState>();
     ws->cursor = Out::lastLogId();
     ws->serial = state().current.serial;
     ws->start = Clock::now();
-    ws->engineFrames = Engine::getGameFrames();
-    ws->engineTime = Engine::getGameTime();
+    ws->engineFrames = Engine::getTotalGameFrames();
+    ws->engineTime = Engine::getTotalGameTime();
     ws->stepping = pausedSteps;
     ws->stallGuard = stallGuard;
-    ws->progressGameTime = Engine::getGameTime();
+    ws->progressGameTime = Engine::getTotalGameTime();
     ws->progressGameAt = ws->start;
+    ws->progressSentAt = ws->start;
     if (playing) ws->advance.acquire(ctx);
     if (pausedSteps) project->step(playId);
     if (input) advanceInput(*input, false);
@@ -3449,6 +3529,16 @@ void waitTool(const CallPtr& call) {
         observeSession(c);
         Project* p = c.project();
         ws->ticks++;
+        // a long wait streams how far it got, once a second (notifications/progress, to a client that
+        // sent a progressToken): a client may reset its own timeout on it (#507)
+        if (secondsSince(ws->progressSentAt) >= 1.0) {
+            ws->progressSentAt = Clock::now();
+            const double done = playing ? static_cast<double>(Engine::getGameFrames() - ws->engineFrames) : ws->ticks;
+            call->progress(done, frames > 0 ? frames : 0.0,
+                           std::to_string(static_cast<long long>(done)) + " frame(s), game time +" +
+                               std::to_string(std::max(0.0, Engine::getGameTime() - ws->engineTime)).substr(0, 6) + " s, " +
+                               std::to_string(static_cast<int>(secondsSince(ws->start))) + " s waited");
+        }
         if (playing && (p->getPlaySessionSceneId() != playId || state().current.serial != ws->serial)) {
             ws->reason = "play_ended";
             return true;
@@ -3469,8 +3559,8 @@ void waitTool(const CallPtr& call) {
             bool stalled = ws->progress.stalled();
             // a game_seconds cap alone also needs the game time to run (time scale 0 stops it)
             if (gameSeconds > 0.0 && frames <= 0) {
-                if (Engine::getGameTime() != ws->progressGameTime) {
-                    ws->progressGameTime = Engine::getGameTime();
+                if (Engine::getTotalGameTime() != ws->progressGameTime) {
+                    ws->progressGameTime = Engine::getTotalGameTime();
                     ws->progressGameAt = Clock::now();
                 } else if (secondsSince(ws->progressGameAt) >= kStallSeconds) {
                     stalled = true;
@@ -3493,10 +3583,10 @@ void waitTool(const CallPtr& call) {
             return false;
         }
         // game frames while it plays; editor frames otherwise
-        ws->frames = playing ? static_cast<int>(Engine::getGameFrames() - ws->engineFrames) : ws->ticks;
+        ws->frames = playing ? static_cast<int>(Engine::getTotalGameFrames() - ws->engineFrames) : ws->ticks;
         // the condition first: with it, seconds / game_seconds / frames are caps
         const bool capReached = (frames > 0 && ws->frames >= frames) || (seconds > 0.0 && secondsSince(ws->start) >= seconds) ||
-                                (gameSeconds > 0.0 && Engine::getGameTime() - ws->engineTime >= gameSeconds - 1e-9);
+                                (gameSeconds > 0.0 && Engine::getTotalGameTime() - ws->engineTime >= gameSeconds - 1e-9);
         if (!until.empty() && ((++ws->polls % pollEvery) == 0 || capReached)) {
             SceneProject* scene = p->getScene(playId);
             if (scene && scene->playState == ScenePlayState::PLAYING) {
@@ -3521,7 +3611,7 @@ void waitTool(const CallPtr& call) {
             ws->reason = "seconds";
             return true;
         }
-        if (gameSeconds > 0.0 && Engine::getGameTime() - ws->engineTime >= gameSeconds - 1e-9) {
+        if (gameSeconds > 0.0 && Engine::getTotalGameTime() - ws->engineTime >= gameSeconds - 1e-9) {
             ws->reason = "game_seconds";
             return true;
         }
@@ -3559,7 +3649,7 @@ void waitTool(const CallPtr& call) {
         if (query.limit == 0) console.nextCursor = Out::lastLogId();
 
         Json data = w3::playStateJson(c);
-        const double gameAdvanced = Engine::getGameTime() - ws->engineTime;
+        const double gameAdvanced = Engine::getTotalGameTime() - ws->engineTime;
         data["reason"] = ws->reason;
         data["elapsed_seconds"] = round3(secondsSince(ws->start));
         data["frames"] = ws->frames;
@@ -3765,27 +3855,28 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "Control Play mode. start: saves modified scenes, builds C++ scripts (minutes), waits until "
-            "running; returns the state + console problems, or isError with compile/script errors. stop: "
-            "restores edit-time state, sums up the session. step: `frames` frames of a paused game. Script "
-            "errors stop play.\nClock (any "
-            "action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause (frozen between "
-            "calls but in wait / send_input / step).";
+            "start: saves scenes, builds C++ scripts, waits; returns state + problems (isError: "
+            "build/script errors). stop: restores edit state. step: `frames` frames while paused. Script errors "
+            "stop play.\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs only "
+            "in wait / send_input / step), render.";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
-            {"scene", sceneRef("start: default the start scene (else selected).")},
-            {"wait", withDefault(boolean("start only; false: a job."), true)},
-            {"timeout_seconds", withDefault(number("start/stop: then return a job.", 1, 3600), 120)},
+            {"scene", sceneRef("start: default the start scene.")},
+            {"wait", withDefault(boolean("start; false: a job."), true)},
+            {"timeout_seconds", withDefault(number("start/stop: then a job.", 1, 3600), 120)},
             {"frames", withDefault(integer("", 1, 600), 1)},
             {"time_scale", withDefault(number("", 0, 100), 1)},
             {"fixed_fps", withDefault(integer("0 = real time.", 0, 1000), 0)},
             {"auto_pause", withDefault(boolean(""), false)},
+            {"render", boolean("")},
             {"screenshot", screenshotOption},
             {"max_width", maxWidth},
-            {"keep_changes", stringEnum("stop: keep all or none of the play-time edits (absent: get_play_changes).",
+            {"keep_changes", stringEnum("stop: keep all or none of the play edits (else get_play_changes).",
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
-            {"data", string("start: project, clean or a Tests/Data snapshot.")}
+            {"data", string("start: project, clean or a Tests/Data snapshot.")},
+            {"owner", string("start: claim the session (others then need it, or force).")},
+            {"force", boolean("")}
         }, {"action"});
         tool.handler = playTool;
         registry.addTool(std::move(tool));

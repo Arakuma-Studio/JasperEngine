@@ -16,6 +16,7 @@
 // Every component edit is a PropertyCmd / MultiPropertyCmd (scene undo).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "InspectorWindowCamera.h"
 
 #include "camera/CameraShake.h"
@@ -176,7 +177,7 @@ namespace {
             const std::vector<std::string>& files = projectShakeFiles(project);
             ImGui::SeparatorText("Project");
             if (files.empty()){
-                ImGui::TextDisabled("No .shake files (Assets > Create > Shake Preset)");
+                textfit::wrappedDisabled("No .shake files (Assets > Create > Shake Preset)");
             }
             for (const std::string& file : files){
                 if (ImGui::Selectable(file.c_str(), value == file)){

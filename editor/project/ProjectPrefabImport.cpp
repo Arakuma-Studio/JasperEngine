@@ -777,7 +777,7 @@ bool editor::Project::readPrefabFile(const std::filesystem::path& filepath, Pref
         // its linked .material files as they are now, not the copies the file embeds (S98 REQ-29),
         // unless the file is older than that and keeps its copies
         if (prefab.followMaterialFiles) {
-            applyLinkedMaterialFiles(prefab.registry.get());
+            applyLinkedMaterialFiles(prefab.registry.get(), false, "Prefab " + FileUtils::pathToGenericUtf8(filepath));
         }
         if (prefab.root == NULL_ENTITY) {
             Out::error("Prefab %s has no GameObject", filepath.string().c_str());
@@ -790,13 +790,32 @@ bool editor::Project::readPrefabFile(const std::filesystem::path& filepath, Pref
     }
 }
 
-bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender) const {
+void editor::Project::resolveMaterialRefGuids(Material& material) const {
+    if (!assetDatabase.isOpen()) {
+        return;
+    }
+    const AssetIndex::Roots roots = getAssetRoots();
+    AssetRefSchema::forEachMaterialRef(material, std::string(), [&](AssetRef& ref, const AssetRefSite& site) {
+        if (!ref.guid.isNull() || ref.path.empty()) {
+            return;
+        }
+        // as a load resolves them (resolveRegistryAssetRefs): a path the database knows gets its GUID
+        const AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, AssetIndex::toProjectRelative(roots, site.base, ref.path),
+                                                                      site.expected, true, false);
+        if (found.found() && found.by != AssetDatabase::ResolvedBy::PathFallback) {
+            ref.guid = found.guid;
+        }
+    });
+}
+
+bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender, const std::string& document) const {
     if (!registry) {
         return false;
     }
     // each file read once per registry: many submeshes share a material
     std::map<std::string, std::optional<Material>> files;
     bool changed = false;
+    std::vector<std::string> replaced;
     auto meshes = registry->getComponentArray<MeshComponent>();
     for (size_t i = 0; i < meshes->size(); i++) {
         MeshComponent& mesh = meshes->getComponentFromIndex(i);
@@ -823,16 +842,34 @@ bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool up
             if (!found->second) continue;
             Material fileMaterial = *found->second;
             fileMaterial.name = AssetRef(normalizedPath, material.name.guid);
-            if (material != fileMaterial) {
+            // a reference by path alone (a file or a copy an older editor wrote) and one with the
+            // GUID its load resolved name the same asset: compared once both have their GUIDs
+            Material resolvedCopy = material;
+            resolveMaterialRefGuids(resolvedCopy);
+            resolveMaterialRefGuids(fileMaterial);
+            if (resolvedCopy != fileMaterial) {
                 updateFlags |= Catalog::getMaterialUpdateFlags(material, fileMaterial);
                 material = fileMaterial;
                 mesh.submeshes[submeshIndex].needUpdateTexture = true;
                 changed = true;
+                replaced.push_back("\"" + registry->getEntityName(entity) + "\" submeshes[" + std::to_string(submeshIndex) + "] (" +
+                                   normalizedPath + ")");
             }
         }
         if (updateFlags && updateRender) {
             Catalog::updateEntity(registry, entity, updateFlags);
         }
+    }
+    // A value saved beside a link (an older editor's edit, a .material changed since) is replaced
+    // without an edit of the document: said once, so the rewrite its next save makes is no surprise (#568)
+    if (!replaced.empty() && !document.empty()) {
+        std::string list;
+        for (size_t i = 0; i < replaced.size() && i < 5; i++) list += (i ? ", " : "") + replaced[i];
+        if (replaced.size() > 5) list += ", ...";
+        Out::warning("%s: %zu submesh material(s) linked to a .material file held other values; the files' values are used and "
+                     "the next save writes them: %s. A per-object colour over a linked material is a Property Override "
+                     "(Inspector > Mesh > Property Overrides).",
+                     document.c_str(), replaced.size(), list.c_str());
     }
     return changed;
 }

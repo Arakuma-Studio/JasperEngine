@@ -826,6 +826,7 @@ Live (kernel): `size`. Presets: `editor/resources/titleart/fx-presets/pixelate.y
 | `alpha_mode` Alpha | enum | hard | `hard`, `soft` |  | step |  | Cells are fully in or out, or keep their coverage |
 | `alpha_threshold` Alpha Threshold | number | 0.5 | 0 .. 1 |  | rerender | `alpha_mode` is `hard` | The coverage a cell needs to be drawn |
 | `align` Align | enum | canvas | `canvas`, `layer` |  | step |  | The grid sits on the canvas, or moves with the layer |
+| `sample` Sample | enum | average | `average`, `center` |  | step |  | Each cell is the mean of its pixels, or the one pixel at its centre (crisp cells: Outline and Extrude edges stay whole cells) |
 
 ## Generators
 

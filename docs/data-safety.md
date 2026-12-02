@@ -59,7 +59,9 @@ the generated code and `SceneManager.loadScene("Level1")`).
   the copy give it the same id again. References inside copied scenes are not redirected to the
   other copies: a copied parent scene keeps its original child scenes, as every other reference
   in a copied folder keeps its original asset. Copying over an existing scene file keeps that
-  file's id and name: it stays the scene it was.
+  file's id and name: it stays the scene it was. MCP `create_scene overwrite` replaces a scene
+  file's content with a new scene the same way: the file keeps its GUID and scene id, a project
+  scene on it keeps its place in the build list, and `undo scope=project` puts the old file back.
 - **Two files claiming one id.** A copy made outside the editor, or a merge, can still bring two
   files with one id. As Unity regenerates a duplicate GUID, the scene listed first in
   `project.yaml` (or open first) keeps it, and the other gets a fresh id written into its file at
@@ -69,7 +71,12 @@ the generated code and `SceneManager.loadScene("Level1")`).
   to save each scene that was never saved (Ctrl+S on an untitled scene asks too, changed or not).
   Cancel stops there. The save before quitting or switching projects leaves out an untitled scene
   with no changes (there is nothing in it to keep). The first scene saved becomes the project's
-  start scene when it has none.
+  start scene when it has none. A file read in an older format is migrated in memory and not
+  marked modified, so Save All leaves it as it is; MCP `save_scene all migrated` writes every
+  scene and prefab file read in an older format in the current one.
+- **Rotations are stored w first.** A `.scene` or `.prefab` file stores a rotation as
+  `[w, x, y, z]`; the MCP tools take and return `[x, y, z, w]` (a value copied from a file needs
+  its first number moved to the end).
 - **Every failed save says why**, in an alert and in the Console, whatever the route.
 
 ## Auto Save and crash recovery

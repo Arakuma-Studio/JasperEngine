@@ -10,7 +10,7 @@ tool is callable by name without it.
 
 | Tool | What it answers |
 |---|---|
-| `get_render_stats` | the last frame of a view: draws, instances, triangles, passes, pipelines and bindings applied, uniform and upload bytes, alive resources, pipeline cache, `cpu_ms`, `fps`, `gpu {available, reason, frame_ms, semantics}`, `batching` (Dynamic Batching, below) (also `jasper://stats`) |
+| `get_render_stats` | the last frame of a view: draws, instances, triangles, passes, pipelines and bindings applied, uniform and upload bytes, alive resources, pipeline cache, `cpu_ms`, `fps`, `gpu {available, reason, frame_ms, semantics}`, `batching` (Dynamic Batching, below) (also `jasper://stats`); `samples: N` reads the next N frames too and adds `samples` (min, avg, max of the draws, main draws, instanced draws, triangles and `cpu_ms`): one frame swings after a camera move |
 | `get_frame_times` | the always-on history of 600 frames: median/p95/p99/max of `frame_ms`, `cpu_ms`, `gpu_ms`, `fps`; spikes over `min_frame_ms` with `spike_interval_frames`; the newest frames; monitor series |
 | `capture_profile` | records N frames (views redraw meanwhile), then: `capture_id`, summaries, per-category ms, `worst_frame`, `overhead_note`, `path` when `save_path` is given |
 | `get_cpu_profile` | one frame of a capture (or of the live recording): the scope tree of a thread, flat rows over every thread, or each thread's busy % |
@@ -68,14 +68,14 @@ draw the same image (compare two `screenshot`s).
 | `color_factor`, `material_params`, `alpha_cutoff`, `uv_sets`, `depth_material` | per-object material values the variant does not read from vertices (a shader without vertex colour keys its colour) |
 | `object_lights` | lit objects reached by different lights (or over the light cap) |
 | `ui_color`, `text_params` | Texts of another colour or outline |
-| `scissor`, `origin_cell`, `mirrored`, `run_vertex_limit` | a clip rect, a 4,096-unit cell boundary, a mirroring scale, 65,536 vertices |
+| `scissor`, `origin_cell`, `mirrored`, `run_vertex_limit` | a clip rect, a 4,096-unit cell boundary (cells laid around the main camera), a mirroring scale, 65,536 vertices |
 | `foreign_draw` | something that never batches drew in between (Points, Lines, particles, video, HTML UI) |
 | `sort_bucket` | another Sorting Layer, Order in Layer or Sorting Group: put sprites that may batch in one (`jasper://docs/rendering-2d`) |
 | `pixel_snap` | a Pixel Perfect Camera snaps one sprite by its corners, the other by its pivot (rotated): keep them apart in the hierarchy |
 | `custom_params` | `library:sprite` values that are not per sprite (outline colour, hue): give the sprites one material's values |
 | `ineligible_frame_rect` | OUTLINE or OVERLAY on a mesh that is not a Sprite (MeshPolygon): use a Sprite |
 | `ineligible_pixel_snap_pivot` | a rotated UI element under a Pixel Perfect Camera |
-| `ineligible_*` | drawn alone: custom shader or a library one other than `library:sprite`, extra pass, IBL, skinning, lattice, Vertex Animation, LODs, more than one submesh, too many vertices, a render-target texture, a fake billboard, a Sprite Batch (it draws instanced) |
+| `ineligible_*` | drawn alone: custom shader or a library one other than `library:sprite`, extra pass, Render On Top, IBL, skinning, lattice, Vertex Animation, LODs, more than one submesh, too many vertices, a render-target texture, a fake billboard, a Sprite Batch (it draws instanced) |
 
 ## Culling
 

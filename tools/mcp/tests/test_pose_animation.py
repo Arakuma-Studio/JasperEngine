@@ -256,7 +256,7 @@ async def test_errors_name_the_op(ed: Editor):
         ({"op": "update_pose", "index": 0, "colour": 1}, "unknown key 'colour'"),
         ({"op": "add_pos"}, "did you mean 'add_pose'"),
         ({"op": "add_pose", "blend": 0.5}, "needs blend_to"),
-        ({"op": "set_settings", "transition": {"curve": "bouncy"}}, "spring, linear or smooth"),
+        ({"op": "set_settings", "transition": {"curve": "bouncy"}}, "spring, linear, smooth or auto"),
         ({"op": "set_settings", "humanize": {"seed": -1}}, "seed"),
         ({"op": "set_preview_model", "model": "assets/models/nope.gltf"}, "does not exist"),
         ({"op": "set_humanoid", "model": HERO, "bones": {"left_elbow": "x"}}, "did you mean 'left_lower_arm'"),
@@ -462,6 +462,68 @@ async def test_joint_limits_clamp_touched_poses(ed: Editor):
         {"op": "set_settings", "humanize": {"joint_limits": True}},
         {"op": "update_pose", "index": 0, "angles": {"left_lower_arm.bend": 0, "head.twist": 0}},
     ])
+
+
+# -- poses from a clip (#115) ----------------------------------------------------
+
+async def test_poses_from_a_clip(ed: Editor):
+    """add_pose {from_clip, time} takes the pose of a model's clip (read through the model's humanoid
+    mapping); import_clip samples poses timed with Auto transitions; bad arguments name the fix"""
+    path = "assets/anim/from_clip.poseanim"
+    clip = "assets/models/hero_animated.gltf#Walk"   # 1 s: the legs swing +-25 degrees
+    r = await ed.call("edit_pose_animation", path=path, create={"preview_model": HERO}, ops=[
+        {"op": "add_pose", "from_clip": clip, "time": 0},
+        {"op": "add_pose", "from_clip": clip, "time": 0.5, "name": "Contact L"},
+    ])
+    poses = file_json(ed, path)["poses"]
+    ed.check_eq([p["name"] for p in poses], ["Walk 0.00s", "Contact L"], f"names: {r['changes']}")
+    # the legs swing +-25 from the hero's rest legs (a degree or two off the neutral's vertical): 50 apart
+    def stride(pose):
+        return pose["angles"].get("left_upper_leg.forward", 0) - pose["angles"].get("right_upper_leg.forward", 0)
+    ed.check(approx(stride(poses[0]), 50, 0.5), f"the clip's swing at 0 s: {poses[0]['angles']}")
+    ed.check(approx(stride(poses[1]), -50, 0.5), f"at 0.5 s: {poses[1]['angles']}")
+    ed.check(all(p["grounded"] for p in poses), "a walk stays on the floor")
+
+    r = await ed.call("edit_pose_animation", path=path, ops=[{"op": "import_clip", "clip": clip, "poses": 5}])
+    data = file_json(ed, path)
+    ed.check_eq(len(data["poses"]), 5, f"replaced by 5 poses: {r['changes']}")
+    ed.check_eq(data["feel"]["transition"]["curve"], "auto", "timed with the Auto curve")
+    ed.check(approx(data["feel"]["transition"]["duration"], 0.25), f"every 0.25 s: {data['feel']['transition']}")
+    ed.check(all(p["transition"] is None for p in data["poses"]), "even spacing: the animation's transition")
+    got = await ed.call("get_pose_animation", path=path, detail="summary")
+    ed.check(approx(got["length"], 1.0), f"the clip's length: {got['length']}")
+
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "add_pose", "from_clip": clip, "time": 3}])
+    ed.check("seconds of the clip" in msg, msg)
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "add_pose", "from_clip": clip, "from": 0}])
+    ed.check("from_clip" in msg, msg)
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "import_clip", "clip": "assets/anim/none.anim"}])
+    ed.check("does not load" in msg, msg)
+    await undo_project(ed, 2)
+    ed.check(not (ed.project / path).exists(), "two undo steps: the import, then the creation")
+
+
+async def test_hand_shapes(ed: Editor):
+    """#117 (docs/specs/pose-hand-shapes.md AC4): hands by preset or partial object, clamped and
+    echoed, read back only for a shaped hand, mirrored with the pose"""
+    path = "assets/anim/hands.poseanim"
+    r = await ed.call("edit_pose_animation", path=path, create={"preview_model": HERO}, ops=[
+        {"op": "add_pose", "name": "Punch R", "hands": {"right": "fist", "left": {"index": 0.5, "spread": 2}}},
+    ])
+    clamped = {c["field"]: (c["requested"], c["applied"]) for c in r["clamped"]}
+    ed.check_eq(clamped.get("poses[0].hands.left.spread"), (2, 1), f"clamped: {r['clamped']}")
+    got = await ed.call("get_pose_animation", path=path)
+    hands = got["poses"][0]["hands"]
+    ed.check_eq(hands["right"], {"thumb": 0.8, "index": 1, "middle": 1, "ring": 1, "little": 1, "spread": 0}, f"the fist: {hands}")
+    ed.check(approx(hands["left"]["index"], 0.5) and approx(hands["left"]["spread"], 1), f"partial: {hands['left']}")
+    r = await ed.call("edit_pose_animation", path=path, ops=[{"op": "mirror_pose", "index": 0},
+                                                            {"op": "update_pose", "index": 0, "hands": {"right": "rest"}}])
+    got = await ed.call("get_pose_animation", path=path)
+    ed.check_eq(got["poses"][0]["name"], "Punch L", "the mirror swaps the name")
+    ed.check_eq(sorted(got["poses"][0]["hands"]), ["left"], f"the fist moved to the left hand, the right is at rest: {got['poses'][0]}")
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "update_pose", "index": 0, "hands": {"left": "claw"}}])
+    ed.check("presets: rest, relaxed, open, fist, point" in msg, msg)
+    await undo_project(ed, 2)
 
 
 # -- mirror, presets, auto timing ----------------------------------------------

@@ -350,7 +350,9 @@ namespace {
         JE_FIELD(TilemapCollider2DComponent, enabled, .updateFlags = kTile),
         JE_FIELD(TilemapCollider2DComponent, source, .enumDesc = &enums::kTileColliderSource, .updateFlags = kTile),
         JE_FIELD(TilemapCollider2DComponent, solidTerrains, .flags = OmitIfDefault | ListWhole, .updateFlags = kTile, .label = "Solid Terrains"),
-        JE_FIELD(TilemapCollider2DComponent, geometry, .enumDesc = &enums::kTileColliderGeometry, .updateFlags = kTile),
+        JE_FIELD(TilemapCollider2DComponent, geometry, .enumDesc = &enums::kTileColliderGeometry, .updateFlags = kTile,
+                 .tooltip = "Outlines: one-sided chains, smooth to slide along; a fast body, or one meeting a sharp corner, can get inside "
+                            "them and through. Polygons: solid convex pieces, for fast bodies and point queries inside walls."),
         JE_FIELD(TilemapCollider2DComponent, merge, .updateFlags = kTile),
         JE_FIELD(TilemapCollider2DComponent, offset, .flags = OmitIfDefault, .updateFlags = kTile),
         JE_FIELD(TilemapCollider2DComponent, friction, .updateFlags = kTile, .min = 0.0f),

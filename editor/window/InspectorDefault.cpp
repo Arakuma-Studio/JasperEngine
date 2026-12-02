@@ -13,6 +13,7 @@
 #include "InspectorWindow.h"
 #include "component/MeshComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/Transform.h"
 #include "component/TerrainComponent.h"
 
@@ -403,6 +404,19 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
                                entities.size() == 1 && scene->findComponent<OutlineComponent>(entities[0]) &&
                                !scene->findComponent<OutlineComponent>(entities[0])->includeChildren
                                    ? " (turn Include Children on to outline the Meshes below it)" : ", nor has any GameObject below it");
+        }
+    }
+    if (cpType == ComponentType::DecalProjectorComponent && entities.size() == 1) {
+        // what the last build covered: none means the box holds no surface facing its +Z
+        const DecalProjectorComponent* projector = sceneProject->scene->findComponent<DecalProjectorComponent>(entities[0]);
+        if (projector && projector->enabled && projector->builtTriangles == 0 && !projector->needRebuild) {
+            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+            ImGui::SameLine();
+            ImGui::TextWrapped("No surface in the box faces the projector: move it against a wall or floor, its +Z facing out, "
+                               "or make Size larger.");
+        } else if (projector && projector->enabled) {
+            ImGui::TextDisabled("%u triangles of the surfaces in its box. The material is its Mesh's (texture: the Mesh's Base Color).",
+                                projector->builtTriangles);
         }
     }
     if (cpType == ComponentType::LocalVolumetricFogComponent && !entities.empty()) {

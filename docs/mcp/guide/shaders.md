@@ -166,9 +166,14 @@ linked to a `.material` file becomes its own material. Tune the result with the 
   draws (Before passes ahead of all the mesh's submeshes, After passes after all of them), with
   its own mesh shader: `{shader, shaderParams, shaderTextures, shaderFeatures, blendMode,
   cullMode, depthWrite, depthTest, depthOffsetFactor, depthOffsetUnits, stencil, colorWrite,
-  order}` (`order`: `after` or `before`), or one field `submeshes[0].material.extraPass.<key>`
+  order}` (`order`: `after`, `before` or `transparent`: drawn in the transparent queue at the
+  object's distance and the material's `sortPriority`, after every opaque draw, so a blended
+  veil on an opaque mesh is not painted over by later opaque draws; a camera that does not
+  sort draws it as `after`), or one field `submeshes[0].material.extraPass.<key>`
   (`.shaderParams.<member>`, `.shaderTextures.<uniform>`). Its values follow its own shader's
-  manifest (not the material's), with the same rules as the material's; its `auto` state is
+  manifest (not the material's), with the same rules as the material's: Property Overrides
+  win, the Mesh's own shader uniforms fill a member the pass does not set, and a member the
+  material binds to a shader global follows it; its `auto` state is
   its shader's `@state`. `shader: ""` draws no pass; a whole object merges, `null` removes
   the pass. An inverted hull (`library:outline`) is for opaque objects (`after`: their depth
   hides the inner hull); its back faces fill a blended object's shape on either side, so the
@@ -496,6 +501,11 @@ out vec4 g_finalColor;
 void main() { g_finalColor = finalizeColor(vec4(v_light, 1.0)); }
 ```
 
+Its own varyings may be `flat` (`flat out` / `flat in`: a per-face value, not interpolated, e.g. a
+palette class from the vertex colour). Which vertex of a triangle gives it differs by backend
+(OpenGL and WebGL the last, D3D11, Metal and Vulkan the first): give the three vertices of a face
+the same value.
+
 ```lua
 -- VertexLightsUpdater.lua: four light GameObjects in `lights`
 function Updater:onUpdate()
@@ -532,6 +542,13 @@ Manifest lines (library shaders and forks that declare them) beyond the basic on
   `blendDstAlpha`, `blendOp`, `blendOpAlpha`.
 - `// @texture <uniform> <default> main`: the texture `Mesh:setTexture` writes (else the first
   `@texture`).
+- `// @property <member> color <default> main`: the colour `Mesh.color` / `Mesh:setColor` writes
+  (else a colour property named `baseColor`). A shader with neither and no read of the
+  material's base colour (`includes/base_color_fs.glsl`) shows no Mesh colour: a warning says so.
+- `// @texture <uniform> <default> linear`: the shader reads the image as data (a mask, a flow or
+  timing map), so an image bound to it imports with sRGB off. `lookup`: it reads texels exactly
+  (a palette or lookup table, `texelFetch` / `textureLod(..., 0)`), so the image imports lossless,
+  without mipmaps.
 - `// @depth` with `<name>_depth.vert` / `<name>_depth.frag` beside a fork: its own depth
   program, which shadows, the depth pre-pass and SSAO draw with (a missing one is the library's
   generic `surface_depth`); a mesh's `customDepthShader` wins. Forking a library shader with
@@ -548,9 +565,11 @@ Manifest lines (library shaders and forks that declare them) beyond the basic on
   files (`library:water`'s `BUILTIN_TEXTURES`, `library:unlit`'s `PARTICLE_TEXTURE`: what Particle
   Systems draw with when no base map is set, jasper://docs/particles).
 - `// @require <inputs> feature=<DEFINE>`: inputs required only while that define is on
-  (`feature=!<DEFINE>`: while off). Inputs: `normals vertexnormals tangents uv1 uv2 color rawcolor
-  position smoothnormals normalmap`; `vertexnormals` feeds the vertex stage the mesh's normals
-  without the `v_normal` varying `normals` adds (lighting or displacing in the vertex stage); `rawcolor` gives `v_rawColor`, the vertex colour without the
+  (`feature=!<DEFINE>`: while off). Inputs: `normals vertexnormals tangents uv1 vertexuv1 uv2
+  color rawcolor position smoothnormals normalmap`; `vertexnormals` / `vertexuv1` feed the vertex
+  stage the mesh's normals / first UV set without the `v_normal` / `v_uv1` varying `normals` /
+  `uv1` add (lighting or displacing in the vertex stage). A vertex hook's `objectNormal` and `uv`
+  are the mesh's only when one of those is required (else +Y and 0; `check_shader` warns); `rawcolor` gives `v_rawColor`, the vertex colour without the
   instance colour (`v_color` is their product); `smoothnormals` gives a `SURFACE_DISPLACE`
   hook `surfaceSmoothNormal`, the object-space normal averaged over the vertices sharing a
   position (the engine makes it), so an inverted hull pushed along it has no gaps at hard

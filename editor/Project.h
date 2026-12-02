@@ -132,6 +132,15 @@ namespace jasperengine::editor{
 
     // What closing a scene with unsaved changes does, the Unsaved Changes dialog's answer
     // given up front (Project's non-interactive APIs): Cancel fails and closes nothing
+    // What a refresh does to a stored script property value that equals the property's old
+    // default when the script declares a new one (Project Settings > Scripting > Changed Property
+    // Defaults): Keep leaves every stored value as it is (Unity: a serialized value never follows
+    // a code default); Follow moves it to the new default and logs it
+    enum class ChangedPropertyDefaults {
+        Follow,
+        Keep
+    };
+
     enum class UnsavedChoice {
         Cancel,
         Save,
@@ -885,7 +894,6 @@ namespace jasperengine::editor{
         // the orientation comes from PresentationSettings (Player > Resolution and Presentation)
         bool abiArmeabiV7a = true;
         bool abiArm64V8a = true;
-        bool abiX86 = true;
         bool abiX86_64 = true;
         std::set<std::string> permissions;
         AndroidInternetAccess internetAccess = AndroidInternetAccess::Auto;
@@ -906,6 +914,8 @@ namespace jasperengine::editor{
         std::vector<std::string> gradleDependencies;   // "group:name:version" -> implementation; other text verbatim
         std::vector<std::string> gradleRepositories;   // Maven repository URLs
         std::vector<std::string> gradleProperties;     // "key=value" lines of gradle.properties
+        // Gradle plugins (android.gradle_plugins, S103 R7): "plugin.id:version", applied to the app module
+        std::vector<std::string> gradlePlugins;
         std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
         std::string manifestXml;               // raw XML inside <manifest>, before <application>
         std::string manifestApplicationXml;    // raw XML inside <application>
@@ -1108,6 +1118,7 @@ namespace jasperengine::editor{
         std::filesystem::path luaDir;
         std::vector<std::filesystem::path> scriptDirs;  // extra C++ include and source roots
         int cxxStandard;  // C++ standard for Play and exported builds
+        ChangedPropertyDefaults changedPropertyDefaults = ChangedPropertyDefaults::Follow;
         bool physics2DEnabled;  // Box2D in exported builds; Play always has it
         bool physics3DEnabled;  // Jolt in exported builds; Play always has it
         bool runtimeShadersEnabled;  // exported builds compile the shader variants they lack
@@ -1144,6 +1155,9 @@ namespace jasperengine::editor{
         // test root as tests/ (export: includeTests, default off; release builds leave it out)
         bool includeTests = false;
         std::string buildMethod = "auto";
+        // Build Settings > Engine Library (docs/specs/S102-prebuilt-engine-library.md R11, R15): auto, prebuilt or local
+        // (build.engineLibrary, default auto)
+        std::string engineLibrary = "auto";
         bool packContent = false;
         // Project Settings > Player > Strip Engine Code (docs/specs/S34-player-size.md R7): builds leave
         // out the engine modules the project cannot reach (export: stripEngineCode, default on)
@@ -1172,6 +1186,8 @@ namespace jasperengine::editor{
         // the project's additions to the Apple privacy manifest (iOS and macOS): apple.privacy
         ApplePrivacy::Manifest applePrivacy;
         AndroidProjectSettings androidProjectSettings;
+        // the per-project values of the drop-in native plugins (S103 R21): plugin -> value -> text
+        std::map<std::string, std::map<std::string, std::string>> nativePluginValues;
         CommandHistory projectHistory;
         uint64_t selectionGesture = 1;
         bool selectionGestureHeld = false;
@@ -1341,6 +1357,9 @@ namespace jasperengine::editor{
 
         mutable std::mutex playSessionMutex;
         std::shared_ptr<PlaySession> activePlaySession;
+        int busyFrames = 0;
+        std::string busyFramesLabel;
+        static constexpr int kBusyFramesAfterLoad = 5;
         double lastStopCpuMs = 0.0;
         size_t closedSceneScriptReads = 0;
 
@@ -1382,6 +1401,8 @@ namespace jasperengine::editor{
         // The GameObjects a click and the box select from in a scene the Scene view draws:
         // the authored ones, and while it runs what the game made in it
         std::vector<Entity> getPickableEntities(const SceneProject* sceneProject) const;
+        // The game's main camera, before the scene's scripts init (they read scene.camera)
+        void setRuntimeCamera(const PlayRuntimeScene& entry);
         void prepareRuntimeScene(PlayRuntimeScene& entry);
         // the Scene view's picking (editor/picking) reads the pickable GameObjects and their bounds
         friend class ScenePicker;
@@ -1467,6 +1488,8 @@ namespace jasperengine::editor{
         // Who references what (S04): closed files from disk, documents with unsaved edits from memory
         AssetIndex assetIndex;
         MissingAssetTracker missingAssets;
+        // references whose path names another asset than their GUID, already logged (#348)
+        std::set<std::string> assetRefConflictsLogged;
         // S25: asset labels (in metas and in-file keys), this user's bookmarks, saved searches
         // and palette recents, and the index the asset search evaluates
         AssetLabels assetLabels;
@@ -1705,7 +1728,11 @@ namespace jasperengine::editor{
         void collectInvolvedScenes(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds);
         void collectStartActiveScenes(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds);
 
-        uint32_t createNewSceneInternal(std::string sceneName, SceneType type, uint32_t previousSceneId);
+        // forcedId: the id of the scene a file kept (create_scene overwrite), free in the project
+        uint32_t createNewSceneInternal(std::string sceneName, SceneType type, uint32_t previousSceneId,
+                                        uint32_t forcedId = NULL_PROJECT_SCENE);
+        // removeScene; allowLast lets the project's only scene go while another takes its place
+        void removeSceneInternal(uint32_t sceneId, bool allowLast);
         bool createProjectInDirectory(const std::filesystem::path& path, const std::string& projectName, bool deleteIfExists);
 
         // Above zero while a non-interactive API runs: alertUser() only logs
@@ -1837,6 +1864,9 @@ namespace jasperengine::editor{
         static constexpr PbrTier defaultMobilePbrTier = PbrTier::REDUCED;
         static constexpr LightMode defaultLightMode = LightMode::AUTOMATIC;
         static constexpr int defaultCxxStandard = cxxStandards[0];
+        // a project file without the key is older and keeps following defaults; a project made now keeps stored values
+        static constexpr ChangedPropertyDefaults defaultChangedPropertyDefaults = ChangedPropertyDefaults::Follow;
+        static constexpr ChangedPropertyDefaults newProjectChangedPropertyDefaults = ChangedPropertyDefaults::Keep;
 
         Project();
         ~Project();
@@ -2125,6 +2155,10 @@ namespace jasperengine::editor{
         void setCxxStandard(int standard);
         int getCxxStandard() const;
 
+        void setChangedPropertyDefaults(ChangedPropertyDefaults mode) { changedPropertyDefaults = mode; }
+        ChangedPropertyDefaults getChangedPropertyDefaults() const { return changedPropertyDefaults; }
+        bool followsPropertyDefaults() const { return changedPropertyDefaults == ChangedPropertyDefaults::Follow; }
+
         void setPhysics2DEnabled(bool enabled);
         bool isPhysics2DEnabled() const;
 
@@ -2314,6 +2348,8 @@ namespace jasperengine::editor{
         // Build Settings > Build Method (S30 R29): auto, prebuilt or compile; Pack Content
         const std::string& getBuildMethod() const { return buildMethod; }
         void setBuildMethod(const std::string& method) { buildMethod = method; }
+        const std::string& getEngineLibrary() const { return engineLibrary; }
+        void setEngineLibrary(const std::string& mode) { engineLibrary = mode; }
         bool isPackContent() const { return packContent; }
         void setPackContent(bool enabled) { packContent = enabled; }
         bool isStripEngineCode() const { return stripEngineCode; }
@@ -2390,6 +2426,10 @@ namespace jasperengine::editor{
         void setApplePrivacy(const ApplePrivacy::Manifest& privacy);
         AndroidProjectSettings& getAndroidProjectSettings();
         const AndroidProjectSettings& getAndroidProjectSettings() const;
+        // Project Settings > Native Plugins > <plugin>: the values its plugin.yaml declares
+        // (project.yaml nativePlugins); edit with NativePluginValuesCmd
+        const std::map<std::string, std::map<std::string, std::string>>& getNativePluginValues() const;
+        void setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values);
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);
@@ -2612,6 +2652,12 @@ namespace jasperengine::editor{
         // The autosave interval in effect for a scene (it doubles when encoding it is slow)
         float getAutosaveInterval(uint32_t sceneId) const;
 
+        // The editor frames after a scene opened or the game started: their first draws load its
+        // documents and make its pipelines, known long work the editor loop tells the hang
+        // watchdog of (a busy scope per frame). takeBusyFrame: this frame's label, or empty
+        void holdBusyFrames(int frames, const std::string& label);
+        std::string takeBusyFrame();
+
         // What the next scene load does with a usable crash backup, instead of asking the host
         // (MCP open_scene recovery=...); cleared by that load
         void setNextRecoveryChoice(RecoveryChoice choice);
@@ -2632,8 +2678,9 @@ namespace jasperengine::editor{
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
         // A clean end of the session (project switch, quit): this process's backups are
-        // deleted (R16), the lock released
-        void endProjectSession();
+        // deleted (R16) unless keepBackups (a stop by signal with unsaved changes: the next open
+        // offers them), the lock released
+        void endProjectSession(bool keepBackups = false);
 
         // Once a frame: starts the queued FBX imports, reimports the scenes' changed FBX files and
         // reloads their models
@@ -2687,8 +2734,11 @@ namespace jasperengine::editor{
         // takes the file's current values, as a scene's do when it opens: a prefab follows its
         // linked materials wherever it is read (Prefab Mode, instances, Play's templates, the cook
         // and the export; S98 REQ-29). The prefab file is written only when the prefab is saved.
-        // updateRender: the registry draws (its meshes reload what changed). True when one changed.
-        bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false) const;
+        // updateRender: the registry draws (its meshes reload what changed). document: names the
+        // scene or prefab in one warning when values saved in it were replaced. True when one changed.
+        bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
+        // the GUIDs of a material's references by path alone, as a load resolves them
+        void resolveMaterialRefGuids(Material& material) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode
@@ -2781,9 +2831,20 @@ namespace jasperengine::editor{
         // closePrevious closes the scene selected before, `unsaved` deciding its changes.
         // Returns its id, NULL_PROJECT_SCENE when nothing was created; a saveAs that fails
         // after creating it returns the id of the (untitled) scene with `error` set.
+        // inBuild false keeps it out of the build (project.yaml does not list it, as a file opened
+        // without being listed, S98 REQ-28).
         uint32_t createSceneNow(const std::string& name, SceneType type, const std::filesystem::path& saveAs = {},
                                 bool closePrevious = false, UnsavedChoice unsaved = UnsavedChoice::Cancel,
-                                std::string* error = nullptr);
+                                std::string* error = nullptr, bool inBuild = true);
+        // createSceneNow over an existing .scene file (Unity's new scene saved over a scene asset):
+        // the new scene of `type` is written there at once and keeps the file's GUID and scene id
+        // (child-scene references stay valid). A project scene on that file is replaced where it
+        // stands: its place in the build list, start scene and inBuild (unless `inBuild` is given);
+        // a file the project does not list joins it as createSceneNow's (inBuild default true).
+        // `name` empty: the replaced scene's name. Refused while a scene plays and for a scene with
+        // unsaved changes. Returns the scene's id, NULL_PROJECT_SCENE (and `error`) on failure.
+        uint32_t overwriteSceneNow(const std::string& name, SceneType type, const std::filesystem::path& path,
+                                   std::optional<bool> inBuild = std::nullopt, std::string* error = nullptr);
         // Opens a .scene file and selects it; one project.yaml does not list opens out of the
         // build (inBuild false, S98 REQ-28) and writes only the workspace. An open one is only
         // selected. closePrevious closes the scene selected before
@@ -2818,6 +2879,13 @@ namespace jasperengine::editor{
         // Scenes, edit_build_scenes add), its child scenes with it; project.yaml is written. False
         // when nothing changed (unknown, untitled, or listed already)
         bool addSceneToBuild(uint32_t sceneId);
+        // Takes a scene out of the build (Build Settings unchecked, edit_build_scenes remove):
+        // project.yaml stops listing it, its file stays. An open one stays open with its unsaved
+        // changes, as a file opened without being listed (S98 REQ-28); a closed one holds nothing
+        // in memory and leaves the editor (opening its file brings it back). project.yaml is
+        // written. Refused, with the reason in `error`, during Play, for an untitled scene, one
+        // not in the build, the build's last scene and a child scene of a scene in the build.
+        bool removeSceneFromBuild(uint32_t sceneId, std::string* error = nullptr);
         // The open scenes of a file project.yaml does not list, in tab order
         std::vector<uint32_t> getOpenScenesNotInBuild() const;
         // One file per scene (docs/data-safety.md, "Scene files and identity"). The key two spellings of
@@ -3019,13 +3087,14 @@ namespace jasperengine::editor{
 
         // the declared properties of every script in the scene, from the saved files (one cache
         // for the pass when none is given)
-        void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr);
+        void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr, bool markModified = true);
         // Returns true when a script property definition changed. inMemoryContent: the code being
-        // edited of the file at inMemoryPath. cache: shared by the calls of one pass
+        // edited of the file at inMemoryPath. cache: shared by the calls of one pass. markModified
+        // false: the lists only follow the script files (written with the next save, as a load does)
         // A value that held its property's old default takes the new one (logged: by the cache's
         // pass when one is given, else at once)
         bool updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent = "",
-                                    const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr);
+                                    const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr, bool markModified = true);
         // Every script of a registry (a prefab asset's) refreshed the same way; owner names it in the log
         bool updateRegistryScriptProperties(EntityRegistry* registry, const std::string& owner, ScriptPropertyCache* cache);
         // updateScriptProperties of the prefab assets loaded (their instances are made from them),

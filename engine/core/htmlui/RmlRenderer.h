@@ -66,6 +66,9 @@ namespace jasperengine {
         static constexpr int BLEND_MASK = 3;
         static constexpr uint64_t kRegionKeepFrames = 120;
         static constexpr size_t kRegionKeepFree = 4;
+        // a layer that could not be made is tried again after this many frames, not at every draw
+        // (a failure is logged once until the layer is made)
+        static constexpr uint64_t kLayerRetryFrames = 60;
 
         RmlRenderTarget();
         ~RmlRenderTarget();
@@ -98,6 +101,10 @@ namespace jasperengine {
         size_t getRegionLayerCount() const;
         size_t getRegionPostSetCount() const;
         size_t getRegionBytes() const;
+
+        // tests: layers from this index on fail to be made, as when the device has no room
+        // (-1: none fail)
+        static void setFailingLayersForTesting(int fromIndex);
 
     private:
         friend class RmlRenderer;
@@ -141,6 +148,7 @@ namespace jasperengine {
         std::vector<std::unique_ptr<RegionLayer>> regionLayers;
         std::vector<std::unique_ptr<RegionPost>> regionPosts;
         std::vector<uint64_t> layerChecked;              // the frame each layer was last found created
+        std::vector<uint64_t> layerFailed;               // the frame each layer last failed to be made (0: it did not)
         uint64_t postprocessChecked[POSTPROCESS_COUNT] = {};
         uint64_t frame = 1;
         int width = 0;
@@ -259,6 +267,7 @@ namespace jasperengine {
         bool CullsOffscreenPaint() override;
         // fork S16-F5: linear and radial gradients of at most four stops are HTMLUI_PRIM instances
         bool SupportsGradientPrimitive(Rml::CompiledShaderHandle shader) override;
+        bool SetColourScale(float scale) override;
         void RenderPrimitives(Rml::Span<const Rml::BoxPrimitive> primitives, Rml::Vector2f translation) override;
 
         // engine side, called by HtmlUIContext (HtmlUIContextRender.cpp)
@@ -636,11 +645,15 @@ namespace jasperengine {
             int pool = -1;
             uint64_t maskVersion = 0;
             Rml::Rectanglei window;           // S92 R30: what RmlUi asked it to cover (target px)
+            // a layer whose image could not be made draws into this one under it, unfiltered (-1: its own)
+            int drawsInto = -1;
         };
         std::vector<LayerFrame> frames;               // the replay's, per layer stack index
         std::vector<Rml::Rectanglei> recordFrames;    // the recording's rects, per layer stack index
         Rml::Rectanglei filterFrame = Rml::Rectanglei::MakeInvalid();   // the frame of the layer being filtered (prepareFilter)
         Rml::Rectanglei standardFrame() const;
+        // the stack index whose image a layer draws into: its own, or the one under it (LayerFrame::drawsInto)
+        int drawnLayer(int index) const;
         bool isRegionLayer(int index) const;
         Rml::Rectanglei frameRectOf(int index) const;
         // the layer's image (made when needed), or the one already made (nullptr when none)
@@ -789,7 +802,8 @@ namespace jasperengine {
         enum class CommandType : uint8_t {
             GEOMETRY, CLIP_MASK, SCISSOR_ENABLE, SCISSOR_REGION, CLIP_ENABLE, TRANSFORM,
             PUSH_LAYER, POP_LAYER, COMPOSITE, SAVE_TEXTURE, SAVE_MASK, SHADER,
-            PRIMITIVES      // S16: i[0], i[1]: first and count in commandPrimitives; i[2], i[3]: their content hash
+            PRIMITIVES,     // S16: i[0], i[1]: first and count in commandPrimitives; i[2], i[3]: their content hash
+            COLOUR_SCALE    // #268: x: the scale of the colour channels of what is drawn next (SetColourScale)
         };
         struct Command {
             CommandType type;
@@ -836,6 +850,10 @@ namespace jasperengine {
                                              // z: the shape that is a polygon + 1 (0: none), w: its points
             float text[4] = {};              // MTSDF: effect, dilation, blur sigma (document px), distance range (texels)
             float polygon[Rml::ClipShape::MaxPolygonPoints / 2][4] = {};   // S92: the polygon's points, two a row
+            // U129: the rows of the 2D affine map from the drawn geometry's document px into the shapes'
+            // (identity: drawn under the masks' own transform)
+            float map[2][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}};
+            float scale[4] = {1.0f, 0.0f, 0.0f, 0.0f};   // x: the colour channels' scale (#268, SetColourScale)
         };
         enum class ScopeMode : uint8_t { STENCIL, ELIDED, ANALYTIC };
         // the commands under one clip mask list: from its CLIP_ENABLE to the next one
@@ -843,7 +861,8 @@ namespace jasperengine {
             ScopeMode mode = ScopeMode::STENCIL;
             uint32_t masks = 0;              // the mask draws of its list
             Rml::Rectanglei scissor;         // ELIDED: target px
-            ClipParams clip;                 // ANALYTIC
+            ClipParams clip;                 // ANALYTIC: in the space of its masks' transform
+            int maskTransform = -1;          // ANALYTIC: that transform (in commandMatrices, -1: none)
             // ANALYTIC with masks that are all rectangles on the target's axes: their intersection
             // (target px), which clips a layer composite in its shader (S92, U27: no stencil)
             bool compositeClip = false;
@@ -869,6 +888,8 @@ namespace jasperengine {
             uint8_t stencilRef = 0;
             int scope = -1;                  // its ANALYTIC clip scope, -1: none
             uint32_t transformId = 0;
+            int elementTransform = -1;       // ANALYTIC: its element transform (in commandMatrices, -1: none)
+            float colourScale = 1.0f;        // its colour scale (SetColourScale)
             Rml::Matrix4f transform;         // projection x the element transform
             HtmlUITexture* texture = nullptr;   // VERTICES
             bool allUntextured = true;
@@ -940,7 +961,8 @@ namespace jasperengine {
         // what count PRIMITIVES instances from first in commandPrimitives can touch (document px, no translation)
         Rml::Rectanglef primitiveBounds(uint32_t first, uint32_t count) const;
         Rml::Rectanglei effectiveScissorTarget() const;
-        // the clip of the current scope and the texture's kind (nullptr: untextured)
+        // the clip of the current scope, in the space of the current element transform (replayTransform),
+        // and the texture's kind (nullptr: untextured)
         const ClipParams& currentClipParams(const HtmlUITexture* texture);
         // HTMLUI_PRIM instances (translation baked) drawn at once from a transient buffer: the
         // primitives of the unbatched replay and of immediate drawing
@@ -967,6 +989,8 @@ namespace jasperengine {
         std::array<uint32_t, (size_t)RunBreak::COUNT> runBreaks{};   // the last plan's new runs, by why
         EffectCounts effectCounts;
         int activeClipScope = -1;            // the replay's current non-stencil scope (-1: none)
+        int replayTransform = -1;            // the replay's current element transform (in commandMatrices, -1: none)
+        float colourScale = 1.0f;            // the colour scale drawn with (SetColourScale; the replay's, immediate drawing's)
         ClipParams noClip;
         ClipParams clipScratch;
         bool batching = false;               // this frame replays batched

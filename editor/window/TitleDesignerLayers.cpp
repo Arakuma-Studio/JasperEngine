@@ -7,6 +7,7 @@
 // folded companion rows and "generators shown as effects" are not ported (D6).
 
 #include "TitleDesignerWindow.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -244,7 +245,7 @@ void TitleDesignerWindow::layerContextMenu(const std::string& layerId) {
 void TitleDesignerWindow::drawLayers() {
     JE_PROFILE_SCOPE("TD drawLayers");
     if (newerVersion()) {
-        ImGui::TextDisabled("Written by a newer JasperEngine: nothing to show here");
+        textfit::wrappedDisabled("Written by a newer JasperEngine: nothing to show here");
         return;
     }
     if (!doc.isOpen()) {

@@ -556,6 +556,42 @@ namespace {
         {v(AreaLightShape::DISC), "disc", "Disc", "AreaLightShape::DISC"},
     };
 
+    // S105 (docs/specs/S105-baked-dynamic-lighting.md R10, R2, R42): stored as ints, append only
+    constexpr EnumItem kLightBakeModeItems[] = {
+        {v(LightBakeMode::REALTIME), "realtime", "Realtime", "LightBakeMode::REALTIME"},
+        {v(LightBakeMode::MIXED), "mixed", "Mixed", "LightBakeMode::MIXED"},
+    };
+
+    constexpr EnumItem kLightEffectItems[] = {
+        {v(LightEffect::NONE), "none", "None", "LightEffect::NONE"},
+        {v(LightEffect::PULSE), "pulse", "Pulse", "LightEffect::PULSE"},
+        {v(LightEffect::FLICKER), "flicker", "Flicker", "LightEffect::FLICKER"},
+        {v(LightEffect::RANDOM), "random", "Random", "LightEffect::RANDOM"},
+        {v(LightEffect::STROBE), "strobe", "Strobe", "LightEffect::STROBE"},
+        {v(LightEffect::CANDLE), "candle", "Candle", "LightEffect::CANDLE"},
+        {v(LightEffect::FIRE), "fire", "Fire", "LightEffect::FIRE"},
+        {v(LightEffect::GENERATOR), "generator", "Generator", "LightEffect::GENERATOR"},
+        {v(LightEffect::LIGHTNING), "lightning", "Lightning", "LightEffect::LIGHTNING"},
+        {v(LightEffect::PULSAR), "pulsar", "Pulsar", "LightEffect::PULSAR"},
+        {v(LightEffect::FLUORESCENT_STARTER), "fluorescent_starter", "Fluorescent Starter", "LightEffect::FLUORESCENT_STARTER"},
+        {v(LightEffect::FLUORESCENT_CLICKER), "fluorescent_clicker", "Fluorescent Clicker", "LightEffect::FLUORESCENT_CLICKER"},
+        {v(LightEffect::FLUORESCENT_RANDOM), "fluorescent_random", "Fluorescent Random", "LightEffect::FLUORESCENT_RANDOM"},
+        {v(LightEffect::CLOUDY), "cloudy", "Cloudy", "LightEffect::CLOUDY"},
+        {v(LightEffect::OVERCAST), "overcast", "Overcast", "LightEffect::OVERCAST"},
+    };
+
+    constexpr EnumItem kLightPatternItems[] = {
+        {v(LightPattern::NONE), "none", "None", "LightPattern::NONE"},
+        {v(LightPattern::WAVE), "wave", "Wave", "LightPattern::WAVE"},
+        {v(LightPattern::INTERFERENCE), "interference", "Interference", "LightPattern::INTERFERENCE"},
+        {v(LightPattern::ROTOR), "rotor", "Rotor", "LightPattern::ROTOR"},
+        {v(LightPattern::SHOCK), "shock", "Shock", "LightPattern::SHOCK"},
+        {v(LightPattern::DISCO), "disco", "Disco", "LightPattern::DISCO"},
+        {v(LightPattern::DISCOBALL), "discoball", "Discoball", "LightPattern::DISCOBALL"},
+        {v(LightPattern::WATER_SHIMMER), "water_shimmer", "Water Shimmer", "LightPattern::WATER_SHIMMER"},
+        {v(LightPattern::FIRE_SHIMMER), "fire_shimmer", "Fire Shimmer", "LightPattern::FIRE_SHIMMER"},
+    };
+
     constexpr EnumItem kMaterialAlphaModeItems[] = {
         {v(MaterialAlphaMode::AUTO), "AUTO", "Auto", "MaterialAlphaMode::AUTO", "auto"},
         {v(MaterialAlphaMode::ALPHA_OPAQUE), "ALPHA_OPAQUE", "Opaque", "MaterialAlphaMode::ALPHA_OPAQUE", "opaque"},
@@ -673,8 +709,9 @@ namespace {
     constexpr EnumItem kMaterialPassOrderItems[] = {
         {v(MaterialPassOrder::BEFORE), "BEFORE", "Before", "MaterialPassOrder::BEFORE", "before"},
         {v(MaterialPassOrder::AFTER), "AFTER", "After", "MaterialPassOrder::AFTER", "after"},
+        {v(MaterialPassOrder::TRANSPARENT_QUEUE), "TRANSPARENT", "Transparent Queue", "MaterialPassOrder::TRANSPARENT_QUEUE", "transparent"},
     };
-    constexpr int kMaterialPassOrderOrder[] = {v(MaterialPassOrder::AFTER), v(MaterialPassOrder::BEFORE)};
+    constexpr int kMaterialPassOrderOrder[] = {v(MaterialPassOrder::AFTER), v(MaterialPassOrder::BEFORE), v(MaterialPassOrder::TRANSPARENT_QUEUE)};
 
     constexpr EnumItem kMaterialStencilCompareItems[] = {
         {v(MaterialStencilCompare::AUTO), "AUTO", "Auto", "MaterialStencilCompare::AUTO", "auto"},
@@ -865,6 +902,7 @@ namespace {
     constexpr EnumItem kUIDocumentUpdateModeItems[] = {
         {v(UIDocumentUpdateMode::UNSCALED_TIME), "unscaled", "Unscaled Time", "UIDocumentUpdateMode::UNSCALED_TIME"},
         {v(UIDocumentUpdateMode::GAME_TIME), "game", "Game Time", "UIDocumentUpdateMode::GAME_TIME"},
+        {v(UIDocumentUpdateMode::UNSCALED_PAUSABLE), "pausable", "Unscaled Time (Pausable)", "UIDocumentUpdateMode::UNSCALED_PAUSABLE"},
     };
 
     constexpr EnumItem kTextHorizontalAlignmentItems[] = {
@@ -961,6 +999,9 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kLightShading{"LightShading", kLightShadingItems, v(LightShading::BOTH)};
     const EnumDesc kLightType{"LightType", kLightTypeItems, v(LightType::DIRECTIONAL)};
     const EnumDesc kAreaLightShape{"AreaLightShape", kAreaLightShapeItems, v(AreaLightShape::RECTANGLE)};
+    const EnumDesc kLightBakeMode{"LightBakeMode", kLightBakeModeItems, v(LightBakeMode::REALTIME)};
+    const EnumDesc kLightEffect{"LightEffect", kLightEffectItems, v(LightEffect::NONE)};
+    const EnumDesc kLightPattern{"LightPattern", kLightPatternItems, v(LightPattern::NONE)};
     const EnumDesc kLodFadeMode{"LodFadeMode", kLodFadeModeItems, v(LodFadeMode::CROSS_FADE)};
     const EnumDesc kMaterialAlphaMode{"MaterialAlphaMode", kMaterialAlphaModeItems, v(MaterialAlphaMode::AUTO)};
     const EnumDesc kMaterialBlendMode{"MaterialBlendMode", kMaterialBlendModeItems, v(MaterialBlendMode::AUTO)};

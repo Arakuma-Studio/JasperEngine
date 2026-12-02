@@ -179,12 +179,14 @@
     "bonesMatrix",
     "buffer",
     "castShadows",
+    "contributeBakedLighting",
     "cullingMode",
     "customDepthShader",
     "customShader",
     "eBuffers",
     "enabled",
     "indices",
+    "lightmapScale",
     "lodAnimateCrossFading",
     "lodBias",
     "lodCullBelow",
@@ -203,6 +205,7 @@
     "receiveLights",
     "receiveShadows",
     "renderInReflectionProbes",
+    "renderOnTop",
     "shaderUniforms",
     "shadowsBillboard",
     "sortingLayer",
@@ -231,6 +234,11 @@
      8,
      true
     ],
+    "contributeBakedLighting": [
+     0,
+     8,
+     true
+    ],
     "cullingMode": [
      13,
      8,
@@ -248,6 +256,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightmapScale": [
+     2,
      0,
      true
     ],
@@ -361,6 +374,11 @@
      17179869184,
      true
     ],
+    "renderOnTop": [
+     0,
+     0,
+     true
+    ],
     "shaderUniforms": [
      15,
      68719476736,
@@ -403,6 +421,11 @@
      8,
      true
     ],
+    "contributeBakedLighting": [
+     0,
+     8,
+     true
+    ],
     "cullingMode": [
      13,
      8,
@@ -420,6 +443,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightmapScale": [
+     2,
      0,
      true
     ],
@@ -496,6 +524,11 @@
     "renderInReflectionProbes": [
      0,
      17179869184,
+     true
+    ],
+    "renderOnTop": [
+     0,
+     0,
      true
     ],
     "shaderUniforms": [
@@ -1921,6 +1954,18 @@
       "Disc"
      ]
     ],
+    "bakeMode": [
+     [
+      0,
+      "realtime",
+      "Realtime"
+     ],
+     [
+      1,
+      "mixed",
+      "Mixed"
+     ]
+    ],
     "cascadeSplitMode": [
      [
       0,
@@ -1931,6 +1976,83 @@
       1,
       "manual",
       "Manual"
+     ]
+    ],
+    "effect": [
+     [
+      0,
+      "none",
+      "None"
+     ],
+     [
+      1,
+      "pulse",
+      "Pulse"
+     ],
+     [
+      2,
+      "flicker",
+      "Flicker"
+     ],
+     [
+      3,
+      "random",
+      "Random"
+     ],
+     [
+      4,
+      "strobe",
+      "Strobe"
+     ],
+     [
+      5,
+      "candle",
+      "Candle"
+     ],
+     [
+      6,
+      "fire",
+      "Fire"
+     ],
+     [
+      7,
+      "generator",
+      "Generator"
+     ],
+     [
+      8,
+      "lightning",
+      "Lightning"
+     ],
+     [
+      9,
+      "pulsar",
+      "Pulsar"
+     ],
+     [
+      10,
+      "fluorescent_starter",
+      "Fluorescent Starter"
+     ],
+     [
+      11,
+      "fluorescent_clicker",
+      "Fluorescent Clicker"
+     ],
+     [
+      12,
+      "fluorescent_random",
+      "Fluorescent Random"
+     ],
+     [
+      13,
+      "cloudy",
+      "Cloudy"
+     ],
+     [
+      14,
+      "overcast",
+      "Overcast"
      ]
     ],
     "intensityUnit": [
@@ -1958,6 +2080,53 @@
       4,
       "nits",
       "Nits"
+     ]
+    ],
+    "pattern": [
+     [
+      0,
+      "none",
+      "None"
+     ],
+     [
+      1,
+      "wave",
+      "Wave"
+     ],
+     [
+      2,
+      "interference",
+      "Interference"
+     ],
+     [
+      3,
+      "rotor",
+      "Rotor"
+     ],
+     [
+      4,
+      "shock",
+      "Shock"
+     ],
+     [
+      5,
+      "disco",
+      "Disco"
+     ],
+     [
+      6,
+      "discoball",
+      "Discoball"
+     ],
+     [
+      7,
+      "water_shimmer",
+      "Water Shimmer"
+     ],
+     [
+      8,
+      "fire_shimmer",
+      "Fire Shimmer"
      ]
     ],
     "shading": [
@@ -2026,6 +2195,9 @@
     "areaShape",
     "areaWidth",
     "automaticShadowCamera",
+    "bakeBounce",
+    "bakeMode",
+    "bounceTint",
     "cascadeSplitMode",
     "cascadeSplits",
     "color",
@@ -2036,15 +2208,28 @@
     "contactShadows",
     "cullingMask",
     "direction",
+    "discoVerticalSpeed",
+    "effect",
+    "effectMinimum",
+    "effectPhase",
+    "effectRate",
+    "effectSeed",
+    "effectSpeed",
     "enabled",
     "iesProfile",
+    "indirectMultiplier",
     "innerConeCos",
     "intensity",
     "intensityUnit",
     "mapResolution",
     "numShadowCascades",
     "outerConeCos",
+    "pattern",
+    "patternFrequency",
+    "patternPhase",
+    "patternSpeed",
     "range",
+    "rotorCenter",
     "shading",
     "shadowAngularDiameter",
     "shadowBias",
@@ -2055,6 +2240,8 @@
     "shadowStrength",
     "shadowUpdateMode",
     "shadows",
+    "shimmerMinimum",
+    "shimmerScale",
     "softShadows",
     "spotMask",
     "type",
@@ -2087,6 +2274,21 @@
     "automaticShadowCamera": [
      0,
      4096,
+     true
+    ],
+    "bakeBounce": [
+     0,
+     0,
+     true
+    ],
+    "bakeMode": [
+     13,
+     4096,
+     true
+    ],
+    "bounceTint": [
+     5,
+     0,
      true
     ],
     "cascadeSplitMode": [
@@ -2139,6 +2341,41 @@
      1,
      true
     ],
+    "discoVerticalSpeed": [
+     2,
+     0,
+     true
+    ],
+    "effect": [
+     13,
+     0,
+     true
+    ],
+    "effectMinimum": [
+     2,
+     0,
+     true
+    ],
+    "effectPhase": [
+     2,
+     0,
+     true
+    ],
+    "effectRate": [
+     2,
+     0,
+     true
+    ],
+    "effectSeed": [
+     9,
+     0,
+     true
+    ],
+    "effectSpeed": [
+     2,
+     0,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -2146,6 +2383,11 @@
     ],
     "iesProfile": [
      18,
+     0,
+     true
+    ],
+    "indirectMultiplier": [
+     2,
      0,
      true
     ],
@@ -2179,9 +2421,34 @@
      4096,
      true
     ],
+    "pattern": [
+     13,
+     137438953472,
+     true
+    ],
+    "patternFrequency": [
+     2,
+     0,
+     true
+    ],
+    "patternPhase": [
+     2,
+     0,
+     true
+    ],
+    "patternSpeed": [
+     2,
+     0,
+     true
+    ],
     "range": [
      2,
      4096,
+     true
+    ],
+    "rotorCenter": [
+     2,
+     0,
      true
     ],
     "shading": [
@@ -2237,6 +2504,16 @@
     "shadows": [
      0,
      137438957568,
+     true
+    ],
+    "shimmerMinimum": [
+     2,
+     0,
+     true
+    ],
+    "shimmerScale": [
+     2,
+     0,
      true
     ],
     "softShadows": [
@@ -2291,6 +2568,21 @@
      4096,
      true
     ],
+    "bakeBounce": [
+     0,
+     0,
+     true
+    ],
+    "bakeMode": [
+     13,
+     4096,
+     true
+    ],
+    "bounceTint": [
+     5,
+     0,
+     true
+    ],
     "cascadeSplitMode": [
      13,
      4096,
@@ -2341,6 +2633,41 @@
      1,
      true
     ],
+    "discoVerticalSpeed": [
+     2,
+     0,
+     true
+    ],
+    "effect": [
+     13,
+     0,
+     true
+    ],
+    "effectMinimum": [
+     2,
+     0,
+     true
+    ],
+    "effectPhase": [
+     2,
+     0,
+     true
+    ],
+    "effectRate": [
+     2,
+     0,
+     true
+    ],
+    "effectSeed": [
+     9,
+     0,
+     true
+    ],
+    "effectSpeed": [
+     2,
+     0,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -2348,6 +2675,11 @@
     ],
     "iesProfile": [
      18,
+     0,
+     true
+    ],
+    "indirectMultiplier": [
+     2,
      0,
      true
     ],
@@ -2381,9 +2713,34 @@
      4096,
      true
     ],
+    "pattern": [
+     13,
+     137438953472,
+     true
+    ],
+    "patternFrequency": [
+     2,
+     0,
+     true
+    ],
+    "patternPhase": [
+     2,
+     0,
+     true
+    ],
+    "patternSpeed": [
+     2,
+     0,
+     true
+    ],
     "range": [
      2,
      4096,
+     true
+    ],
+    "rotorCenter": [
+     2,
+     0,
      true
     ],
     "shading": [
@@ -2439,6 +2796,16 @@
     "shadows": [
      0,
      137438957568,
+     true
+    ],
+    "shimmerMinimum": [
+     2,
+     0,
+     true
+    ],
+    "shimmerScale": [
+     2,
+     0,
      true
     ],
     "softShadows": [
@@ -5252,6 +5619,9 @@
     "maxVoices",
     "minDistance",
     "minImpactSpeed",
+    "occlusion",
+    "occlusionCutoff",
+    "occlusionVolume",
     "outputGroup",
     "outputGroupName",
     "pan",
@@ -5364,6 +5734,21 @@
      true
     ],
     "minImpactSpeed": [
+     2,
+     134217728,
+     true
+    ],
+    "occlusion": [
+     0,
+     134217728,
+     true
+    ],
+    "occlusionCutoff": [
+     2,
+     134217728,
+     true
+    ],
+    "occlusionVolume": [
      2,
      134217728,
      true
@@ -5551,6 +5936,21 @@
      true
     ],
     "minImpactSpeed": [
+     2,
+     134217728,
+     true
+    ],
+    "occlusion": [
+     0,
+     134217728,
+     true
+    ],
+    "occlusionCutoff": [
+     2,
+     134217728,
+     true
+    ],
+    "occlusionVolume": [
      2,
      134217728,
      true
@@ -10880,6 +11280,7 @@
     "frameName",
     "framesRect",
     "height",
+    "mirrorY",
     "pivotPreset",
     "pixelRotation",
     "pixelsPerUnit",
@@ -10931,6 +11332,11 @@
      9,
      1024,
      false
+    ],
+    "mirrorY": [
+     0,
+     1024,
+     true
     ],
     "numFramesRect": [
      9,
@@ -11018,6 +11424,11 @@
      9,
      1024,
      false
+    ],
+    "mirrorY": [
+     0,
+     1024,
+     true
     ],
     "numFramesRect": [
      9,
@@ -13371,6 +13782,11 @@
       1,
       "game",
       "Game Time"
+     ],
+     [
+      2,
+      "pausable",
+      "Unscaled Time (Pausable)"
      ]
     ]
    },
@@ -15401,6 +15817,7 @@
     "movingPlatforms",
     "pushBodies",
     "pushStrength",
+    "pushedByKinematics",
     "radius",
     "skinWidth",
     "slopeLimit",
@@ -15465,6 +15882,11 @@
     ],
     "pushStrength": [
      2,
+     0,
+     true
+    ],
+    "pushedByKinematics": [
+     0,
      0,
      true
     ],
@@ -15547,6 +15969,11 @@
     ],
     "pushStrength": [
      2,
+     0,
+     true
+    ],
+    "pushedByKinematics": [
+     0,
      0,
      true
     ],
@@ -17660,6 +18087,23 @@
   {
    "display_name": "Spline Extrude",
    "enum_options": {
+    "chainSide": [
+     [
+      0,
+      "both",
+      "Both"
+     ],
+     [
+      1,
+      "left",
+      "Left"
+     ],
+     [
+      2,
+      "right",
+      "Right"
+     ]
+    ],
     "collision": [
      [
       0,
@@ -17782,6 +18226,7 @@
    "icon": "ef8098",
    "key": "splineextrude",
    "known_keys": [
+    "chainSide",
     "collision",
     "conform",
     "corners",
@@ -17812,6 +18257,7 @@
     "tilesPerMetreU",
     "tilesPerMetreV",
     "tubeSides",
+    "uvOffset",
     "verticalOffset",
     "waterEdgeDrop",
     "width",
@@ -17819,6 +18265,11 @@
    ],
    "name": "SplineExtrudeComponent",
    "properties_of_default": {
+    "chainSide": [
+     13,
+     0,
+     true
+    ],
     "collision": [
      13,
      0,
@@ -17969,6 +18420,11 @@
      0,
      true
     ],
+    "uvOffset": [
+     4,
+     0,
+     true
+    ],
     "verticalOffset": [
      2,
      0,
@@ -17991,6 +18447,11 @@
     ]
    },
    "properties_without_component": {
+    "chainSide": [
+     13,
+     0,
+     true
+    ],
     "collision": [
      13,
      0,
@@ -18036,8 +18497,18 @@
      0,
      true
     ],
+    "customProfile[].materialIndex": [
+     8,
+     0,
+     true
+    ],
     "customProfile[].position": [
      4,
+     0,
+     true
+    ],
+    "customProfile[].v": [
+     2,
      0,
      true
     ],
@@ -18158,6 +18629,11 @@
     ],
     "tubeSides": [
      9,
+     0,
+     true
+    ],
+    "uvOffset": [
+     4,
      0,
      true
     ],
@@ -26520,6 +26996,214 @@
    "type_of_name": 111
   },
   {
+   "display_name": "Decal Projector",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef96bf",
+   "key": "decalprojector",
+   "known_keys": [
+    "depthBias",
+    "enabled",
+    "maxAngle",
+    "size",
+    "surfaceOffset"
+   ],
+   "name": "DecalProjectorComponent",
+   "properties_of_default": {
+    "depthBias": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "maxAngle": [
+     2,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "surfaceOffset": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "depthBias": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "maxAngle": [
+     2,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "surfaceOffset": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 112,
+   "type_of_key": 112,
+   "type_of_name": 112
+  },
+  {
+   "display_name": "Audio Listener",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef80a5",
+   "key": "audiolistener",
+   "known_keys": [
+    "enabled"
+   ],
+   "name": "AudioListenerComponent",
+   "properties_of_default": {
+    "enabled": [
+     0,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "enabled": [
+     0,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 113,
+   "type_of_key": 113,
+   "type_of_name": 113
+  },
+  {
+   "display_name": "Audio Reverb Zone",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef9499",
+   "key": "audioreverbzone",
+   "known_keys": [
+    "damp",
+    "enabled",
+    "maxDistance",
+    "minDistance",
+    "outputGroup",
+    "roomSize",
+    "wet",
+    "width"
+   ],
+   "name": "AudioReverbZoneComponent",
+   "properties_of_default": {
+    "damp": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "maxDistance": [
+     2,
+     0,
+     true
+    ],
+    "minDistance": [
+     2,
+     0,
+     true
+    ],
+    "outputGroup": [
+     1,
+     0,
+     true
+    ],
+    "roomSize": [
+     2,
+     0,
+     true
+    ],
+    "wet": [
+     2,
+     0,
+     true
+    ],
+    "width": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "damp": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "maxDistance": [
+     2,
+     0,
+     true
+    ],
+    "minDistance": [
+     2,
+     0,
+     true
+    ],
+    "outputGroup": [
+     1,
+     0,
+     true
+    ],
+    "roomSize": [
+     2,
+     0,
+     true
+    ],
+    "wet": [
+     2,
+     0,
+     true
+    ],
+    "width": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 114,
+   "type_of_key": 114,
+   "type_of_name": 114
+  },
+  {
    "display_name": "Level",
    "enum_options": {},
    "has_enabled": false,
@@ -26566,9 +27250,9 @@
     ]
    },
    "structural_update_flags": 0,
-   "type": 112,
-   "type_of_key": 112,
-   "type_of_name": 112
+   "type": 115,
+   "type_of_key": 115,
+   "type_of_name": 115
   },
   {
    "display_name": "Level World",
@@ -26696,9 +27380,9 @@
     ]
    },
    "structural_update_flags": 0,
-   "type": 113,
-   "type_of_key": 113,
-   "type_of_name": 113
+   "type": 116,
+   "type_of_key": 116,
+   "type_of_name": 116
   },
   {
    "display_name": "Object Layer",
@@ -26748,9 +27432,9 @@
     ]
    },
    "structural_update_flags": 0,
-   "type": 114,
-   "type_of_key": 114,
-   "type_of_name": 114
+   "type": 117,
+   "type_of_key": 117,
+   "type_of_name": 117
   },
   {
    "display_name": "Map Import",
@@ -26823,9 +27507,9 @@
     ]
    },
    "structural_update_flags": 0,
-   "type": 115,
-   "type_of_key": 115,
-   "type_of_name": 115
+   "type": 118,
+   "type_of_key": 118,
+   "type_of_name": 118
   }
  ],
  "ease_options": [
@@ -27411,6 +28095,55 @@
     true
    ]
   },
+  "AudioListenerComponent": {
+   "enabled": [
+    0,
+    0,
+    true
+   ]
+  },
+  "AudioReverbZoneComponent": {
+   "damp": [
+    2,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "maxDistance": [
+    2,
+    0,
+    true
+   ],
+   "minDistance": [
+    2,
+    0,
+    true
+   ],
+   "outputGroup": [
+    1,
+    0,
+    true
+   ],
+   "roomSize": [
+    2,
+    0,
+    true
+   ],
+   "wet": [
+    2,
+    0,
+    true
+   ],
+   "width": [
+    2,
+    0,
+    true
+   ]
+  },
   "AudioSnapshotComponent": {
    "revert": [
     0,
@@ -27535,6 +28268,21 @@
     true
    ],
    "minImpactSpeed": [
+    2,
+    134217728,
+    true
+   ],
+   "occlusion": [
+    0,
+    134217728,
+    true
+   ],
+   "occlusionCutoff": [
+    2,
+    134217728,
+    true
+   ],
+   "occlusionVolume": [
     2,
     134217728,
     true
@@ -28239,6 +28987,11 @@
     0,
     true
    ],
+   "pushedByKinematics": [
+    0,
+    0,
+    true
+   ],
    "radius": [
     2,
     0,
@@ -28273,6 +29026,33 @@
    ],
    "useSRGB": [
     0,
+    0,
+    true
+   ]
+  },
+  "DecalProjectorComponent": {
+   "depthBias": [
+    2,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "maxAngle": [
+    2,
+    0,
+    true
+   ],
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "surfaceOffset": [
+    2,
     0,
     true
    ]
@@ -29935,6 +30715,21 @@
     4096,
     true
    ],
+   "bakeBounce": [
+    0,
+    0,
+    true
+   ],
+   "bakeMode": [
+    13,
+    4096,
+    true
+   ],
+   "bounceTint": [
+    5,
+    0,
+    true
+   ],
    "cascadeSplitMode": [
     13,
     4096,
@@ -29985,6 +30780,41 @@
     1,
     true
    ],
+   "discoVerticalSpeed": [
+    2,
+    0,
+    true
+   ],
+   "effect": [
+    13,
+    0,
+    true
+   ],
+   "effectMinimum": [
+    2,
+    0,
+    true
+   ],
+   "effectPhase": [
+    2,
+    0,
+    true
+   ],
+   "effectRate": [
+    2,
+    0,
+    true
+   ],
+   "effectSeed": [
+    9,
+    0,
+    true
+   ],
+   "effectSpeed": [
+    2,
+    0,
+    true
+   ],
    "enabled": [
     0,
     0,
@@ -29992,6 +30822,11 @@
    ],
    "iesProfile": [
     18,
+    0,
+    true
+   ],
+   "indirectMultiplier": [
+    2,
     0,
     true
    ],
@@ -30025,9 +30860,34 @@
     4096,
     true
    ],
+   "pattern": [
+    13,
+    137438953472,
+    true
+   ],
+   "patternFrequency": [
+    2,
+    0,
+    true
+   ],
+   "patternPhase": [
+    2,
+    0,
+    true
+   ],
+   "patternSpeed": [
+    2,
+    0,
+    true
+   ],
    "range": [
     2,
     4096,
+    true
+   ],
+   "rotorCenter": [
+    2,
+    0,
     true
    ],
    "shading": [
@@ -30083,6 +30943,16 @@
    "shadows": [
     0,
     137438957568,
+    true
+   ],
+   "shimmerMinimum": [
+    2,
+    0,
+    true
+   ],
+   "shimmerScale": [
+    2,
+    0,
     true
    ],
    "softShadows": [
@@ -30383,6 +31253,11 @@
     8,
     true
    ],
+   "contributeBakedLighting": [
+    0,
+    8,
+    true
+   ],
    "cullingMode": [
     13,
     8,
@@ -30400,6 +31275,11 @@
    ],
    "enabled": [
     0,
+    0,
+    true
+   ],
+   "lightmapScale": [
+    2,
     0,
     true
    ],
@@ -30476,6 +31356,11 @@
    "renderInReflectionProbes": [
     0,
     17179869184,
+    true
+   ],
+   "renderOnTop": [
+    0,
+    0,
     true
    ],
    "shaderUniforms": [
@@ -31239,6 +32124,16 @@
     0,
     true
    ],
+   "bonesNameMapping[Root]": [
+    16,
+    0,
+    true
+   ],
+   "bonesNameMapping[Tip]": [
+    16,
+    0,
+    true
+   ],
    "bonesNameMapping[foot.L]": [
     16,
     0,
@@ -31585,6 +32480,11 @@
     true
    ],
    "meshNodesMapping[N]": [
+    16,
+    0,
+    true
+   ],
+   "nodesIdMapping[N]": [
     16,
     0,
     true
@@ -33717,6 +34617,11 @@
    ]
   },
   "SplineExtrudeComponent": {
+   "chainSide": [
+    13,
+    0,
+    true
+   ],
    "collision": [
     13,
     0,
@@ -33762,8 +34667,18 @@
     0,
     true
    ],
+   "customProfile[N].materialIndex": [
+    8,
+    0,
+    true
+   ],
    "customProfile[N].position": [
     4,
+    0,
+    true
+   ],
+   "customProfile[N].v": [
+    2,
     0,
     true
    ],
@@ -33884,6 +34799,11 @@
    ],
    "tubeSides": [
     9,
+    0,
+    true
+   ],
+   "uvOffset": [
+    4,
     0,
     true
    ],
@@ -34184,6 +35104,11 @@
     9,
     1024,
     false
+   ],
+   "mirrorY": [
+    0,
+    1024,
+    true
    ],
    "numFramesRect": [
     9,
@@ -36951,7 +37876,8 @@
    "fallback": "AFTER",
    "names": [
     "BEFORE",
-    "AFTER"
+    "AFTER",
+    "TRANSPARENT"
    ]
   },
   "MaterialStencilCompare": {

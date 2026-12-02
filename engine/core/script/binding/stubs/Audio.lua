@@ -20,6 +20,11 @@
 ---@field delay? number # seconds before it starts (default 0)
 ---@field unscaled? boolean # the delay runs on unscaled time (default false)
 ---@field loop? boolean # a clip's voice loops until SoundHandle:stop() or its owner scene stops it (default false); a Sound Event keeps its own loop
+---@field minDistance? number # with target or position: full volume up to this distance (default the event's spatial, else 1)
+---@field maxDistance? number # the attenuation stops here (default the event's spatial, else 1000)
+---@field rolloff? number # how fast it attenuates (default the event's spatial, else 1)
+---@field attenuation? AudioSourceAttenuation # the distance model (default the event's spatial, else INVERSE_DISTANCE)
+---@field spatialBlend? number # 0 plays 2D, 1 3D (default); between them that share of its 3D gain and pan
 
 ---@class MusicOptions
 ---@field crossfade? number # seconds of an equal-power crossfade from the switch point (default 0: a cut)

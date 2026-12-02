@@ -20,6 +20,7 @@
 #include "Export.h"
 #include "pose/PoseTypes.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -51,6 +52,7 @@ namespace jasperengine::pose {
         constexpr float FOLLOW_MIN = 0.0f,           FOLLOW_MAX = 1.5f;   // head / torso follow
         constexpr float SPRINGINESS_MIN = 0.0f,      SPRINGINESS_MAX = 1.0f;
         constexpr int FRAME_RATE_MIN = 12,           FRAME_RATE_MAX = 120;
+        constexpr float HAND_MIN = 0.0f,             HAND_MAX = 1.0f;     // hand shape curls and spread
     }
 
     // Wraps an angle in degrees to (-180, 180]; a non-finite angle becomes 0
@@ -62,12 +64,20 @@ namespace jasperengine::pose {
     // Clamps the settings, including their default transition and the humanize block
     JASPERENGINE_API void clampSettings(PoseAnimationSettings& settings,
                                         std::vector<ClampReport>& reports);
-    // Clamps one key (hold, lift, offset, angles, custom transition); `index` only names the fields
+    // Clamps one key (hold, lift, offset, angles, hand values, custom transition); `index` only names the fields
     JASPERENGINE_API void clampKey(PoseKey& key, int index, std::vector<ClampReport>& reports);
     // Settings, then every key
     JASPERENGINE_API void clampData(PoseAnimationData& data, std::vector<ClampReport>& reports);
 
-    // "spring" | "linear" | "smooth"
+    // Hand shapes (#117): "thumb" .. "little", "spread"; "left" / "right"
+    JASPERENGINE_API const char* handValueName(HandValue value);
+    JASPERENGINE_API bool handValueFromName(const std::string& name, HandValue& value);
+    // the hand presets (spec pose-hand-shapes 6): "rest", "relaxed", "open", "fist", "point"
+    // (case-insensitive); the six values of one hand
+    JASPERENGINE_API bool handPreset(const std::string& name, std::array<float, HAND_VALUES>& values);
+    JASPERENGINE_API const std::vector<std::string>& handPresetNames();
+
+    // "spring" | "linear" | "smooth" | "auto"
     JASPERENGINE_API const char* curveName(TransitionCurve curve);
     JASPERENGINE_API bool curveFromName(const std::string& name, TransitionCurve& curve);
 

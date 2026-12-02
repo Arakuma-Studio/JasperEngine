@@ -127,6 +127,28 @@ TEST(ShaderManifest, Textures){
     EXPECT_TRUE(env->cube);
 }
 
+// `linear` marks a texture the shader reads as data (#91), `lookup` one it reads texel by texel
+// (#340): the import infers sRGB off, and a lossless unmipmapped cook, from them
+TEST(ShaderManifest, LinearAndLookupTextures){
+    const ShaderManifest manifest = shaderManifestParse("// @shader mesh\n"
+                                                       "// @texture u_timeTexture white \"Timing map\" linear\n"
+                                                       "// @texture u_paletteTexture white \"Palette\" lookup\n"
+                                                       "// @texture u_baseTexture white \"Base\"\n");
+    EXPECT_FALSE(manifest.hasErrors());
+    const ShaderManifestTexture* timing = manifest.findTexture("u_timeTexture");
+    ASSERT_NE(timing, nullptr);
+    EXPECT_TRUE(timing->linear);
+    EXPECT_FALSE(timing->lookup);
+    EXPECT_EQ(timing->label, "Timing map");
+    const ShaderManifestTexture* palette = manifest.findTexture("u_paletteTexture");
+    ASSERT_NE(palette, nullptr);
+    EXPECT_TRUE(palette->lookup);
+    EXPECT_FALSE(palette->linear);
+    ASSERT_NE(manifest.findTexture("u_baseTexture"), nullptr);
+    EXPECT_FALSE(manifest.findTexture("u_baseTexture")->linear);
+    EXPECT_FALSE(manifest.findTexture("u_baseTexture")->lookup);
+}
+
 TEST(ShaderManifest, FeaturesAndKeywords){
     const ShaderManifest manifest = shaderManifestParse(decalSource);
     ASSERT_NE(manifest.findFeature("VERTEX_COLOR"), nullptr);
@@ -497,6 +519,77 @@ TEST(ShaderManifest, RequireVertexNormals){
     EXPECT_NE(std::find(names.begin(), names.end(), "vertexnormals"), names.end());
 }
 
+// #382: @require vertexuv1 asks for the first UV set without the v_uv1 varying
+TEST(ShaderManifest, RequireVertexUV1){
+    const ShaderManifest manifest = shaderManifestParse("// @shader mesh\n// @require vertexuv1 color\n");
+    EXPECT_FALSE(manifest.hasErrors());
+    EXPECT_EQ(manifest.require & ShaderRequire_UV1, 0u);
+    const std::vector<std::string> defines = manifest.getRequireDefines(std::vector<std::string>());
+    EXPECT_EQ(std::find(defines.begin(), defines.end(), "SURFACE_UV1"), defines.end());
+    const std::vector<std::string> names = ShaderManifest::getRequireNames(manifest.require);
+    EXPECT_NE(std::find(names.begin(), names.end(), "vertexuv1"), names.end());
+}
+
+namespace {
+
+    // shaders/Halo*: a halo built from the cube's uv and normal in surfaceDisplace (the port's
+    // item box halo), its manifest requiring `require` (Commented: the reads are comments)
+    std::string haloRequire;
+    bool readHalo(const std::string& path, std::string& content){
+        if (path.size() > 5 && path.compare(path.size() - 5, 5, ".frag") == 0){
+            content = "#version 450\n// @shader mesh\n// @require " + haloRequire + "\nout vec4 g_finalColor;\nvoid main(){ g_finalColor = vec4(1.0); }\n";
+            return true;
+        }
+        if (path == "shaders/Halo.vert"){
+            content = "#version 450\n#define SURFACE_DISPLACE\n#include \"includes/surface_vs.glsl\"\n"
+                      "vec3 surfaceDisplace(vec3 p, vec3 n, vec4 color, vec2 corner){\n"
+                      "    return p + n * 0.1 + vec3(corner - 0.5, 0.0); // uses corner\n}\n";
+            return true;
+        }
+        if (path == "shaders/HaloCommented.vert"){
+            content = "#version 450\n#define SURFACE_DISPLACE\n#include \"includes/surface_vs.glsl\"\n"
+                      "vec3 surfaceDisplace(vec3 p, vec3 n, vec4 color, vec2 uv){\n"
+                      "    return p; // + n * uv.x\n    /* uv n */\n}\n";
+            return true;
+        }
+        return false;
+    }
+
+    bool hookWarning(const std::string& reference, const std::string& text){
+        std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(reference);
+        if (!manifest)
+            return false;
+        return std::any_of(manifest->diagnostics.begin(), manifest->diagnostics.end(), [&](const ShaderManifestDiagnostic& d){
+            return !d.error && d.message.find(text) != std::string::npos;
+        });
+    }
+
+}
+
+// #382: check_shader (the manifest's warnings) says when a vertex hook reads the uv or normal the
+// variant fills with its fallback, and not once the manifest requires them (vertex stage only)
+TEST(ShaderManifest, VertexHookReadsFallbackInput){
+    ShaderManifests::setForkReader(readHalo);
+    haloRequire = "color";
+    ShaderManifests::clearForks();
+    EXPECT_TRUE(hookWarning("shaders/Halo", "surfaceDisplace reads its uv"));
+    EXPECT_TRUE(hookWarning("shaders/Halo", "surfaceDisplace reads its normal"));
+    EXPECT_FALSE(hookWarning("shaders/HaloCommented", "surfaceDisplace reads")) << "a read in a comment is no read";
+
+    haloRequire = "color vertexuv1 vertexnormals";
+    ShaderManifests::clearForks();
+    std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("shaders/Halo");
+    ASSERT_TRUE(manifest);
+    EXPECT_FALSE(manifest->hasErrors());
+    EXPECT_FALSE(hookWarning("shaders/Halo", "surfaceDisplace reads"));
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
+
+    // no library shader's hook reads a fallback
+    for (const std::string& name : ShaderManifests::getLibraryShaderNames())
+        EXPECT_FALSE(hookWarning("library:" + name, " reads its ")) << name;
+}
+
 // S94 F9 (AC9): ShaderLab's custom factors, the 2- and 4-factor forms and blendop=; an unknown
 // factor names the valid ones
 TEST(ShaderManifest, BlendCustomFactorsParse){
@@ -548,6 +641,26 @@ TEST(ShaderManifest, TextureMain){
     EXPECT_EQ(shaderManifestParse("// @shader mesh\n").getMainTexture(), nullptr);
     const ShaderManifest twice = shaderManifestParse("// @shader mesh\n// @texture u_a white main\n// @texture u_b white main\n");
     EXPECT_TRUE(shaderManifestHasDiagnostic(twice, true, "is the main texture already"));
+}
+
+// #358: the colour Mesh.color writes, marked main or else a colour named baseColor; one main
+// only, and only a colour
+TEST(ShaderManifest, PropertyMainColor){
+    const ShaderManifest marked = shaderManifestParse(
+        "// @shader mesh\n// @property baseColor color (1, 1, 1, 1)\n// @property tint color (1, 1, 1, 1) \"Tint\" main\n");
+    EXPECT_FALSE(marked.hasErrors());
+    ASSERT_NE(marked.getMainColor(), nullptr);
+    EXPECT_EQ(marked.getMainColor()->member, "tint");
+    EXPECT_EQ(marked.findProperty("tint")->label, "Tint");
+    const ShaderManifest named = shaderManifestParse("// @shader mesh\n// @property glow hdrcolor (1, 1, 1, 1)\n// @property baseColor color (1, 1, 1, 1)\n");
+    ASSERT_NE(named.getMainColor(), nullptr);
+    EXPECT_EQ(named.getMainColor()->member, "baseColor");
+    EXPECT_EQ(shaderManifestParse("// @shader mesh\n// @property baseColor vector4 (1, 1, 1, 1)\n").getMainColor(), nullptr);
+    EXPECT_EQ(shaderManifestParse("// @shader mesh\n// @property glow color (1, 1, 1, 1)\n").getMainColor(), nullptr);
+    const ShaderManifest twice = shaderManifestParse("// @shader mesh\n// @property a color (1, 1, 1, 1) main\n// @property b color (1, 1, 1, 1) main\n");
+    EXPECT_TRUE(shaderManifestHasDiagnostic(twice, true, "is the main colour already"));
+    const ShaderManifest notColour = shaderManifestParse("// @shader mesh\n// @property a float 1 main\n");
+    EXPECT_TRUE(shaderManifestHasDiagnostic(notColour, true, "only a color or hdrcolor property"));
 }
 
 }  // namespace ShaderManifestTest_cpp

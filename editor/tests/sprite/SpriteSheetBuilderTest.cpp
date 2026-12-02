@@ -9,6 +9,7 @@
 // json-hash and json-array data fill the frames (Slice... > From JSON).
 
 #include "SpriteAtlasTestSupport.h"
+#include "sprite/SpriteMigration.h"
 #include "support/EditorTestSupport.h"
 
 #include <gtest/gtest.h>
@@ -266,6 +267,40 @@ TEST(SpriteSheetBuilder, AsepriteTrimmedExportsAndSliceKeys) {
         EXPECT_EQ(trimmed->frames[i].rect.w, offsets[i][2]) << i;
         EXPECT_EQ(trimmed->frames[i].rect.h, offsets[i][3]) << i;
     }
+}
+
+// #547: frames cut from a texture that has frames join them (set_sprite_frames {frames}): the
+// frames another sprite shows keep their indices; a rect the sheet has is that frame, a name it has
+// takes the new rect in place, unnamed new frames get the first free "frame_<n>"
+TEST(SpriteSheetBuilder, CutFramesJoinTheTexturesFrames) {
+    TextureSheetSettings existing;
+    existing.mode = TextureSpriteMode::MULTIPLE;
+    for (int i = 0; i < 3; i++) {
+        TextureSheetFrame f;
+        f.name = i == 2 ? "frame_0" : "awita " + std::to_string(i);
+        f.rect = Rect(i * 16.0f, 0, 16, 16);
+        f.border = Vector4(1, 1, 1, 1);
+        existing.frames.push_back(f);
+    }
+    const std::vector<SpriteFrameData> cut = {
+        {"gem", Rect(96, 48, 16, 16)},          // new, named
+        {"", Rect(16, 0, 16, 16)},              // a rect the sheet has
+        {"awita 0", Rect(0, 16, 16, 16)},       // a name the sheet has: cut again
+        {"", Rect(112, 48, 16, 16)},            // new, unnamed ("frame_0" is taken)
+    };
+    const SheetMerge merged = mergeSheetFrames(existing, cut, "frame_");
+    auto sameRect = [](Rect a, const Rect& b) { return a == b; };
+    ASSERT_EQ(merged.sheet.frames.size(), 5u);
+    EXPECT_EQ(merged.indices, (std::vector<int>{3, 1, 0, 4}));
+    EXPECT_EQ(merged.added, 2);
+    EXPECT_EQ(merged.changed, 1);
+    EXPECT_EQ(merged.kept, 1);
+    // the frames nobody cut again are as they were, where they were
+    EXPECT_TRUE(merged.sheet.frames[1].name == "awita 1" && merged.sheet.frames[1].border == Vector4(1, 1, 1, 1));
+    EXPECT_TRUE(merged.sheet.frames[2].name == "frame_0" && sameRect(merged.sheet.frames[2].rect, Rect(32, 0, 16, 16)));
+    EXPECT_TRUE(sameRect(merged.sheet.frames[0].rect, Rect(0, 16, 16, 16)) && merged.sheet.frames[0].border == Vector4());
+    EXPECT_EQ(merged.sheet.frames[3].name, "gem");
+    EXPECT_EQ(merged.sheet.frames[4].name, "frame_1");
 }
 
 }  // namespace SpriteSheetBuilderTest_cpp

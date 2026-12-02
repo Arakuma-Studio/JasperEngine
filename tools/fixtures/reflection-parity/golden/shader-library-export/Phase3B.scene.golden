@@ -72,13 +72,27 @@ shaderKeys:
   - type: mesh
     properties: 8623490138
   - type: mesh
+    properties: 2199023255617
+  - type: mesh
+    properties: 2199023255619
+  - type: mesh
+    properties: 2199023255640
+  - type: mesh
     properties: 2199023256579
   - type: mesh
     properties: 2199023256666
   - type: mesh
+    properties: 2199056810072
+  - type: mesh
+    properties: 2199056811075
+  - type: mesh
     properties: 2199056811098
   - type: mesh
+    properties: 2207613190232
+  - type: mesh
     properties: 2207613191258
+  - type: mesh
+    properties: 2207646744664
   - type: mesh
     properties: 2207646745690
   - type: sky
@@ -99,7 +113,13 @@ shaderKeys:
     properties: 65
     customShader: library:glass#BLEND_ALPHA,BLUR
   - type: mesh
+    properties: 2199023255617
+    customShader: library:glass#BLEND_ALPHA,BLUR
+  - type: mesh
     properties: 67
+    customShader: library:glass#BLEND_ALPHA,NORMAL_MAP
+  - type: mesh
+    properties: 2199023255619
     customShader: library:glass#BLEND_ALPHA,NORMAL_MAP
   - type: mesh
     properties: 33554520
@@ -108,10 +128,22 @@ shaderKeys:
     properties: 8623489112
     customShader: library:glass#BLEND_ALPHA,REFLECTION_MAP
   - type: mesh
+    properties: 2199056810072
+    customShader: library:glass#BLEND_ALPHA,REFLECTION_MAP
+  - type: mesh
+    properties: 2207646744664
+    customShader: library:glass#BLEND_ALPHA,REFLECTION_MAP
+  - type: mesh
     properties: 33555523
     customShader: library:heat_haze#BLEND_ALPHA,EDGE_FADE_FRESNEL
   - type: mesh
+    properties: 2199056811075
+    customShader: library:heat_haze#BLEND_ALPHA,EDGE_FADE_FRESNEL
+  - type: mesh
     properties: 1027
+    customShader: library:heat_haze#BLEND_ALPHA,EDGE_FADE_UV,SOFT
+  - type: mesh
+    properties: 2199023256579
     customShader: library:heat_haze#BLEND_ALPHA,EDGE_FADE_UV,SOFT
   - type: mesh
     properties: 1114
@@ -156,6 +188,12 @@ shaderKeys:
     customShader: library:water#ABSORPTION,BLEND_ALPHA,DEPTH_FOAM,REFRACTION
   - type: mesh
     properties: 8589934680
+    customShader: library:water#ABSORPTION,BLEND_ALPHA,DEPTH_FOAM,REFRACTION
+  - type: mesh
+    properties: 2199023255640
+    customShader: library:water#ABSORPTION,BLEND_ALPHA,DEPTH_FOAM,REFRACTION
+  - type: mesh
+    properties: 2207613190232
     customShader: library:water#ABSORPTION,BLEND_ALPHA,DEPTH_FOAM,REFRACTION
   - type: depth
     customShader: library:water#ABSORPTION,DEPTH_FOAM,REFRACTION

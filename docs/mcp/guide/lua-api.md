@@ -93,8 +93,8 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. |
-| Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value. |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). |
+| Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
 | Events | Methods registered with `RegisterEngineEvent` / `RegisterEvent` are called by the engine. |
@@ -184,6 +184,9 @@ label, defaults to `name`), `type` (string, case-insensitive; default `float` if
 | `"entity"`, `"entitypointer"`, `"pointer"` | the first Lua script instance (enabled or not) on the referenced GameObject if it has one, otherwise an `EntityHandle`; `nil` if unassigned. For the GameObject itself (`getChildren()`, `setActive()`...) use `"GameObject"` (a project script class named `GameObject` would win) | none |
 | any other string = a wrapper class name (see list below) | an instance of that wrapper class for the referenced entity; `nil` if unassigned | none |
 | any other string = a Lua script class name (e.g. `"Enemy"`) | that GameObject's `Enemy` script instance table (its `self`) | none |
+
+A changed `default` reaches values the scenes store only under `scripting.changed_property_defaults` = `follow`
+(older projects); `keep` (new projects) leaves them. A property the stored scene lacks starts at its default at runtime.
 
 A data class name wins over a script of the same name. The Inspector shows a list as rows with Add (+),
 reorder and Remove, and a Data Asset field as a picker of the class's assets.
@@ -292,10 +295,10 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 |---|---|---|
 | `onUpdate` | none | every frame (variable step; use `Engine.deltatime`) |
 | `onFixedUpdate` | none | every fixed step (`Engine.updateTime`, default 1/60 s), 0..n times per frame, before physics steps |
-| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame |
+| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame. It comes after the animation: a bone a clip keys can be set here (a procedural tail, a look-at) and its skin is drawn with it; on an Animator's skin when the Animator writes that bone (`writeBones` all, or the bone exposed) |
 | `onDraw` | none | every frame before drawing |
 | `onViewLoaded` | none | view ready |
-| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`) |
+| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`). A change between a script's `init` and its `start`, while its events wait, reaches it once right after its `start` |
 | `onViewDestroyed` | none | view destroyed: the GPU context went (Android in the background, a lost WebGL context). Scenes, scripts and HTML UI documents stay; their GPU objects are made again after `onViewLoaded` |
 | `onPause`, `onResume`, `onShutdown` | none | application lifecycle (pause = to the background; idempotent). The first frame after a resume or a view restore gets a delta of at most `Engine.updateTime`: no clock jumps by the time away |
 | `onFocus` | `hasFocus` | the app gained or lost focus (a dialog, the notification shade, another window); `onFocus(false)` comes before `onPause`, `onFocus(true)` after `onResume` |
@@ -547,14 +550,14 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltatime` | ro | seconds since last frame (clamped, times `timeScale`). Same value inside `onFixedUpdate` (`Time.deltaTime` gives the fixed step there, 2.16). |
+| `deltatime` | ro | seconds since last frame (capped at `maxDeltatime`, times `timeScale`). Same value inside `onFixedUpdate` (`Time.deltaTime` gives the fixed step there, 2.16). |
 | `unscaledDeltatime`, `unscaledTime` | ro | the frame delta before `timeScale` (0 while paused or held) and its sum: `Time.unscaledDeltaTime` / `Time.unscaledTime` |
 | `maxDeltatime` | rw | cap of a frame's delta (default 0.25 s; values <= 0 are ignored with a warning): `Time.maximumDeltaTime` |
 | `updateTime` | rw | fixed step in seconds (default 1/60), Unity's `Time.fixedDeltaTime`. Also `Engine.setUpdateTimeMS(ms)` |
 | `timeScale` | rw | game speed (Unity's `Time.timeScale`): scales the frame delta, physics steps, actions, animations, tweens, particles. 1 = real time, 0 = frozen (frames still draw, `onUpdate` runs with delta 0). Clamped to [0, 100] |
 | `fixedDeltatime` | rw | when > 0, every frame advances exactly this many seconds (before `timeScale`) whatever the wall clock measured: reproducible runs. 0 (default) = measured frame time. NOT the fixed step (that is `updateTime`): Unity's `Time.captureDeltaTime` |
-| `gameTime` | ro | scaled seconds the update loop has run since start (not while paused or held) |
-| `frameCount` | ro | frames the update loop has run since start (not while paused or held) |
+| `gameTime` | ro | scaled seconds the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts, before the scripts' `init` |
+| `frameCount` | ro | frames the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts |
 | `interpolationAlpha` | ro | fixed-step interpolation factor: how far the frame is between the last fixed step and the next (bodies are drawn this far from their pose before the last step) |
 | `framerate` | ro | fps (measured) |
 | `targetFrameRate` | rw | Unity's `Application.targetFrameRate`: -1 (default) = the platform's rate (60 on mobile, every animation frame on the web, vsync-paced on desktops); desktops and the editor ignore it while `vSyncCount > 0`. Kept across scene loads |
@@ -852,7 +855,7 @@ Log.print(Json.encode(state, {pretty = true}))
 | table with keys exactly `1..n` (n >= 1) | array |
 | empty table | `[]` (`{}` with `Json.object(t)` or `{emptyTable = "object"}`) |
 | any other table | object (integer keys as `"1"`; other key types are an error) |
-| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error) |
+| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error; its keys other than `1..n` are not written) |
 | integer / float | integer / number with a decimal point (`1` / `1.0`); NaN and infinities are an error |
 | string | string (must be UTF-8; `invalidUtf8 = "replace"` or `"ignore"`) |
 | `Json.null` (`Json.isNull(v)`) | `null` |
@@ -861,7 +864,8 @@ Log.print(Json.encode(state, {pretty = true}))
 | function, thread, other userdata, a cycle, nesting deeper than 512 | error with the path |
 
 Decoding: objects and arrays are tables (empty ones marked, so `Json.encode(Json.decode(s))`
-keeps `[]` and `{}`), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
+keeps `[]` and `{}`; a decoded `[]` stays an array only while it is empty: once it has keys,
+they decide, as for an unmarked table), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
 floats), `null` is `Json.null` (`{null = "nil"}`: omitted from objects, holes in arrays).
 Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0..64),
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
@@ -1079,6 +1083,7 @@ subfolder). Use it for shared helper modules.
 | `Device.tier` | ro | `DeviceTier.Low`, `Medium`, `High`, `Ultra`: the tier in effect (set, simulated or detected) |
 | `Device.gpuName`, `Device.tierReason` | ro | the renderer name, and why it got its tier |
 | `Device.tierApplied` | ro | false in the editor until the Game view simulates a tier or a script sets one |
+| `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
 | `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (desktops and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
 | `Device.onThermalStateChanged` | event | `function(state)` |
@@ -1146,7 +1151,7 @@ count. A tag the project does not define logs "Tag: X is not defined." and finds
 
 | Name | Kind |
 |---|---|
-| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional) |
+| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional; the path from the project or from `assets/`, or the file name of a prefab no other shares) |
 | `PrefabAsset()` | empty constructor |
 | `id`, `valid`, `guid`, `path`, `name` | ro properties |
 | `isValid()` | method |
@@ -1265,7 +1270,9 @@ An engine overlay that covers the screen in an ink colour and reveals it again: 
 loads and covers the HUD's layer scenes and the loading scene (`jasper://docs/pixel-fx` has every
 kind and option). Kinds are names or `TransitionKind` values (`IRIS`, `BLINDS`, `SLASH`,
 `PIXEL_DISSOLVE`, `CRT_OFF`, `BURN_AWAY`, `FADE`); a left-out kind, duration or option comes from
-Project Settings > Graphics > Screen Transitions. Unscaled time.
+Project Settings > Graphics > Screen Transitions (the rim then takes the project's ramp, or the
+built-in orange ember ramp: give `opts.rampColors = {"#1a1a2e", "#ffffff"}`, 1-16 colours inner to
+outer, or `palette` and `ramp` for a matching rim). Unscaled time.
 
 | Member | |
 |---|---|
@@ -1319,6 +1326,7 @@ Entities are plain integers (`0` = none).
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
 | `getEntityName(e)`, `setEntityName(e, name)` | |
 | `isEntityCreated(e)` | |
+| `hasComponent(e, className)` | whether entity `e` has the component of that wrapper (`"Mesh"`, `"Camera"`...) |
 | `setEntityActive(e, b)`, `isEntityActive(e)`, `isEntityActiveInHierarchy(e)` | |
 | `setEntityTag(e, tag)` (tag must be defined in project), `getEntityTag(e)` | |
 | `setEntityLayer(e, n)`, `getEntityLayer(e)` | |
@@ -1330,12 +1338,13 @@ Entities are plain integers (`0` = none).
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |
+| `sceneTime` (number, rw), `sceneTimePaused` (bool, rw) | the scene clock game-time shaders animate on (`Water.getTime(scene)`): seconds the scene has run, scaled by `Time.timeScale`; set it to jump the animation, pause it to hold it while the game runs (it already holds while the game is paused) |
 | `fixedTimestep` (number, rw) | the fixed step (seconds) while this is the main scene, 0 = the project's (default); the scene setting `fixed_timestep`. A load into this scene applies it before its scripts' `init`; a load into a scene without one after it brings the project's back. Setting it at runtime takes effect at the next load: change the running step with `Time.fixedDeltaTime` |
 | `physics2DSubSteps` (integer, rw) | Box2D sub-steps of each fixed step, 1-16 (default 4); the scene setting `physics_2d_sub_steps` |
 | `physics2DPointsPerMeter`, `physics2DMaxRotation` (number, rw) | canvas points in a 2D metre (64; a change rebuilds the bodies where they are) and a 2D body's rotation per fixed step at most (45 degrees); `jasper://docs/physics` "World settings" |
-| `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
+| `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DContactOffset`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
 | `physics3DVelocityIterations`, `physics3DPositionIterations`, `physics3DCollisionSteps` (integer, rw); `physics3DBounceThreshold`, `physics3DSleepThreshold`, `physics3DSpeculativeDistance` (number, rw) | the 3D solver's settings (Jolt's defaults); out of range values are clamped |
-| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
 | `defaultMeshShader`, `defaultUIShader`, `defaultSkyShader`, `defaultPointsShader`, `defaultLinesShader` (string, rw) | the scene's default shader of each type ("" built-in) |
 | `setDefaultShaderUniform(ShaderType.MESH, name, float/Vector2/3/4)`, `getDefaultShaderUniform(type, name)` (-> Vector4), `hasDefaultShaderUniform(type, name)`, `removeDefaultShaderUniform(type, name)` (-> bool) | a property value of that default shader, inherited by every object without a shader of its own (an object's own value wins; `ShaderType.MESH`/`UI`/`SKYBOX`/`POINTS`/`LINES`; other types log an error). A value changed every frame belongs in `Shader.setGlobal*` |
 | `getPhysicsSystem()`, `getAudioSystem()`, `getActionSystem()`, `getMeshSystem()`, `getRenderSystem()`, `getUISystem()` | subsystem objects (below) |
@@ -1343,6 +1352,8 @@ Entities are plain integers (`0` = none).
 | `getChangeTick()` | -> integer: the scene's change tick; a change made after the call is stamped with a newer one |
 | `findChangedEntities("Transform", sinceTick)` | -> table of Entity whose component changed after `sinceTick` (added, set through a wrapper setter, a component field, the editor or `markChanged`) |
 | `markChanged(e, "MeshComponent")` | -> bool: stamps the component changed after a write the engine cannot see; false when `e` has none |
+| `setPositions(entities, values)`, `setRotations(entities, values)`, `setScales(entities, values)` | -> count: the local positions / rotations (Euler degrees, as `GameObject:setRotation`) / scales of many entities in one call, `values` holding x, y, z per entity in the order of `entities` (a list of ids). One script moving thousands of objects this way costs one call, where a script per object costs a dispatch and bound calls each. Raises at the first entity without a Transform or value that is no number (the ones before it are set); no garbage |
+| `getPositions(entities, out)` | -> count: their local positions, x, y, z per entity into `out` (keep it: no garbage once it has grown) |
 | `getSignature(e)` | -> 256-character string of `0`/`1`, MSB first (bit 0 is the last character); `EntityManager:setSignature` also takes the 64-character strings of older scripts |
 | `getCanvasScaler()` | the scene's `CanvasScaler` (UI scale, `jasper://docs/ui`): rw `uiScaleMode` (`UIScaleMode.FollowGameCanvas`/`ConstantPixelSize`/`ScaleWithScreenSize`/`ConstantPhysicalSize`), `scaleFactor`, `referenceResolution` (Vector2), `screenMatchMode` (`ScreenMatchMode.MatchWidthOrHeight`/`Expand`/`Shrink`), `matchWidthOrHeight` (0 width..1 height), `physicalUnit` (`PhysicalUnit.Centimeters`/`Millimeters`/`Inches`/`Points`/`Picas`), `fallbackScreenDPI`, `useProjectDefault`; ro `canvasSize` (Vector2, UI units now), `appliedScaleFactor`. Reads give what applies; setting a field of a scene on the project default overrides from it. Applies from the next frame |
 
@@ -1369,14 +1380,24 @@ bus holds, as in the app pause but apart from it; a source a script paused stays
 `unload`), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
 loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
-`getVoiceCount()`.
+`getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
+driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
+its backend reports it; 0 without a device but that path).
+
+```lua run
+assert(AudioSystem.getDspTime() >= 0)
+assert(AudioSystem.getOutputLatency() >= 0)
+```
 
 `Audio` (static, free voices with no AudioSource): `Audio.play(eventOrClip [, opts])` -> `SoundHandle`
 (a Sound Event by GUID or `.soundevent` path, or a clip path; `opts = {target = GameObject (3D, follows
 it, stops when it is destroyed), position = Vector3 (3D, fixed), scene = Scene (the owner: it holds
 and stops with it; default the target's, else the main scene), volume = 1, pitch = 1, group = "SFX"
 (default the event's, else Master), delay = 0 (s), unscaled = false (the delay's time), loop = false
-(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop)}`; an unknown
+(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop), and for a voice with
+`target` or `position` its distance model as an AudioSource's: minDistance = 1, maxDistance = 1000, rolloff = 1,
+attenuation = `AudioSourceAttenuation.INVERSE_DISTANCE` (each replaces that value of the event's `spatial`),
+spatialBlend = 1 (0 plays 2D; between them a 2D voice with that share of its 3D gain and pan)}`; an unknown
 name gives an invalid handle and one warning per name per Play), `Audio.stopAll([group])` -> integer
 (the voices of `Audio.play`, triggers and one-shots, all or those on `group` or below it;
 `AudioSystem.stopAll()` also stops the sources' main voices). Inside a physics callback they run at
@@ -1398,7 +1419,10 @@ ignoreListenerPause = false}`; the playing track again does nothing; false for a
 `Audio.stopMusic([fade [, {sync}]])`, `Audio.advanceMusic()` -> bool (the section ends at its next loop end),
 `Audio.playStinger(eventOrClip [, sync = "beat"])` -> `SoundHandle` (on the next beat or bar, owned by the music),
 `Audio.getMusic()` -> string, `Audio.getMusicTime()` -> seconds, `Audio.getMusicPosition()` -> `{section, bar, beat,
-beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.onMusicBeat` (bar, beat) and
+beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.setMusicVolume(volume [, seconds])` and
+`Audio.setMusicPitch(pitch [, seconds])` change the music live (a duck, a slow motion): on the playing track and every
+later one, reached linearly over unscaled `seconds` (default 0); the pitch moves the beats, the callbacks and
+`getMusicTime` with it. `Audio.getMusicVolume()`, `Audio.getMusicPitch()` (1 and 1 at each Play's start). `Audio.onMusicBeat` (bar, beat) and
 `Audio.onMusicSection` (section, clip) are called in the frame whose mix holds them: frame-accurate; a stinger or a
 synced switch is the sample-exact way. A time that is negative or not a number, or an unknown `sync`, is refused
 with one warning.
@@ -1407,6 +1431,9 @@ with one warning.
 assert(Audio.getMusic() == "")
 assert(Audio.getMusicPosition() == nil)
 assert(Audio.advanceMusic() == false)
+Audio.setMusicPitch(0.82)
+assert(math.abs(Audio.getMusicPitch() - 0.82) < 1e-6)
+Audio.setMusicPitch(1)
 Audio.onMusicBeat:add("doc", function(bar, beat) end)
 Audio.onMusicBeat:remove("doc")
 ```
@@ -1433,7 +1460,12 @@ Audio.stopAll("SFX")
 ```
 
 `AudioListener` (static, Unity's): `pause` (rw: every source but the `ignoreListenerPause` ones
-holds; a pause menu), `volume` (rw, 0..1, everything).
+holds; a pause menu), `volume` (rw, 0..1, everything). Where sounds are heard from is a component:
+`go:addAudioListener()` / `getAudioListener()` / `removeAudioListener()` (an `AudioListenerComponent`, `enabled`);
+without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZone()` / `removeAudioReverbZone()`
+(an `AudioReverbZoneComponent`: `enabled`, `minDistance`, `maxDistance`, `outputGroup`, `wet`, `roomSize`, `damp`,
+`width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
+0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
 
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
@@ -1459,6 +1491,7 @@ time (default: the mixer's update mode, scaled). `AudioMixerGroup`: `name`, `id`
 | `Physics2D.raycast(scene, ray [, mask [, options]])` | `Ray` (Vector3) form |
 | `Physics2D.raycastAll(...)` | same args -> table of `RayReturn` |
 | `Physics.raycast(scene, origin, direction, maxDistance [, mask [, options]])`, `Physics.raycastAll(...)` | 3D, Vector3 origin/dir; a collider around the origin is no hit unless `options.hitFromInside` |
+| `Physics2D.raycastXY(scene, ox, oy, dx, dy, distance, result [, mask [, options]])`, `Physics.raycastXYZ(scene, ox, oy, oz, dx, dy, dz, maxDistance, result [, mask [, options]])` | numbers in, -> bool hit; the hit is written into the table `result` (`hit`, `distance`, `pointX`, `pointY` [, `pointZ`], `normalX`, `normalY` [, `normalZ`], `body`, `colliderIndex`; zeros on a miss). Keep `result` and pass it again: no garbage, where `raycast` makes a `RayReturn` per call, even on a miss |
 | shape casts, overlaps, checks, `closestPoint`, `rigidbody:sweepTest`, `rigidbody2d:cast` | 2.10.3 |
 | `ignoreLayerCollision(l1, l2 [, ignore=true])`, `getIgnoreLayerCollision(l1, l2)`, `getLayerCollisionMask(l)`, `setLayerCollisionMask(l, mask)`, `resetLayerCollisionMatrix()` | on both `Physics` and `Physics2D` |
 | `ignoreCollision(a, b [, ignore=true])`, `getIgnoreCollision(a, b)` | on both: two GameObjects / bodies (3D: Rigidbody, 2D: Rigidbody 2D) of one scene never collide; runtime only. Error if one has no body of that dimension |
@@ -1833,16 +1866,16 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop |
+| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop. A frame is capped at `maximumDeltaTime` (default 0.25 s) before `timeScale`: a frame that stalls (a scene load, shaders being made) still moves motion driven by `deltaTime` by up to that much at once. Motion that must be seen frame by frame needs a lower cap (Project Settings > Time > Maximum Allowed Timestep) |
 | `unscaledDeltaTime` | ro | the frame delta before `timeScale` (runs at time scale 0: pause menus); inside a fixed step `fixedUnscaledDeltaTime`; 0 while the app or the editor's Play is paused |
 | `fixedDeltaTime` | rw | game seconds per fixed step (physics, `onFixedUpdate`): starts at Project Settings > Time > Fixed Timestep (`time.fixed_timestep`, default 1/60); a scene's Fixed Timestep (`scene.fixedTimestep`) applies when a load makes it the main scene; a value set here survives loads into scenes without one |
 | `fixedUnscaledDeltaTime` | ro | `fixedDeltaTime / timeScale` (0 at time scale 0) |
-| `time` | ro | game seconds since start (inside a fixed step, `fixedTime`) |
-| `fixedTime` | ro | sum of the fixed steps run (inside a step: the time at its start) |
-| `unscaledTime` | ro | sum of `unscaledDeltaTime` |
+| `time` | ro | game seconds since the game started (inside a fixed step, `fixedTime`); in the editor every Play starts it at 0, before the scripts' `init` (Unity) |
+| `fixedTime` | ro | sum of the fixed steps run since the game started (inside a step: the time at its start) |
+| `unscaledTime` | ro | sum of `unscaledDeltaTime` since the game started |
 | `realtimeSinceStartup` | ro | wall clock seconds since the engine started (pauses included) |
 | `timeSinceLevelLoad` | ro | game seconds since the last `SceneManager.loadScene` (or Play start) |
-| `frameCount` | ro | frames the update loop has run |
+| `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
 | `maximumDeltaTime` | rw | cap of a frame's delta: starts at Project Settings > Time > Maximum Allowed Timestep (`time.maximum_delta_time`, default 0.25); values <= 0 are ignored with a warning |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
@@ -2111,7 +2144,7 @@ assert(Vector2(0, 0):moveTowards(Vector2(3, 4), 2.5) == Vector2(1.5, 2))
 | `Quaternion()` | identity (w=1); same as `Quaternion.IDENTITY` |
 | `Quaternion(w, x, y, z)` | raw components (w first) |
 | `Quaternion(xDeg, yDeg, zDeg)` | Euler angles in default units (degrees), ZYX order |
-| `Quaternion.euler(x, y, z [, order])` | Euler angles with an order (`RotationOrder.*`, default ZYX, as `Quaternion(x, y, z)`); four numbers to the constructor are always `(w, x, y, z)` |
+| `Quaternion.euler(x, y, z [, order])` | Euler angles with an order (`RotationOrder.*`, default ZYX, as `Quaternion(x, y, z)`); four numbers to the constructor are always `(w, x, y, z)`: `Quaternion(x, y, z, RotationOrder.YXZ)` is not Euler angles (`check --lua` and `check_script` warn on it) |
 | `Quaternion(angle, axisVector3)` | angle-axis (a unit axis); `Quaternion.angleAxis(angle, axis)` normalizes the axis (Unity's `AngleAxis`) |
 | `Quaternion(Matrix3)`, `Quaternion(Matrix4)`, `Quaternion(xAxis, yAxis, zAxis)` | |
 | `Quaternion.IDENTITY` | static |
@@ -2208,12 +2241,19 @@ collector takes it, the entity is destroyed. Keep it (e.g. in `self`) as long as
 should exist, or set `entityOwned = false` to leave the entity to the scene. A wrapper collected
 after its scene ended (play stop, scene change) does nothing: the scene destroyed the entity.
 
+A wrapper kept after its GameObject was destroyed, or after its scene was unloaded (a module
+table across a scene load), raises a Lua error on any call ("GameObject 12 no longer exists: it
+was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
+`exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
+answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+
 ### 4.1 EntityHandle (base of everything)
 
 | Member | Kind |
 |---|---|
 | `scene` | ro, Scene |
 | `entity` | ro, integer |
+| `exists` | ro: false once the GameObject was destroyed or its scene unloaded |
 | `name` | rw |
 | `tag` | rw (tag must exist in Project Settings) |
 | `layer` | rw integer |
@@ -2225,8 +2265,9 @@ after its scene ended (play stop, scene change) does nothing: the scene destroye
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
 | `getScriptsInChildren(className [, includeInactive])` | method: list |
 | `getScriptInParent(className [, includeInactive])` | method: this GameObject, then its parents upward |
+| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Rigidbody2D"`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
 
-Script instances (`self`) have the same five methods for their own GameObject:
+Script instances (`self`) have the same seven methods for their own GameObject:
 `self:getScript("Weapon")`. Lua scripts only (C++ scripts are not reachable from Lua); a
 non-string `className` errors. Annotate the result for LuaLS: `local enemy = go:getScript("Enemy") ---@type Enemy`.
 
@@ -2234,8 +2275,9 @@ non-string `className` errors. Annotate the result for LuaLS: `local enemy = go:
 
 | Member | Kind | Notes |
 |---|---|---|
-| `position` | rw `Vector3` | local position |
+| `position` | rw `Vector3` | local position; every read makes a new Vector3 (garbage): per-frame reads use `getPositionXYZ()` |
 | `setPosition(x, y [, z])` | method | z 0 when left out |
+| `getPositionXYZ()`, `getScaleXYZ()`, `getWorldPositionXYZ()` | method | -> x, y, z as numbers, no garbage; nothing (nil) without a Transform |
 | `getWorldPosition()` | method | Vector3, current: a move of it or a parent earlier in the frame is included (Unity's `transform.position`) |
 | `rotation` | rw `Quaternion` | |
 | `setRotation(xDeg, yDeg, zDeg)` | method | Euler, default units (degrees); 2D: `setRotation(0, 0, angle)` |
@@ -2280,8 +2322,10 @@ GameObject.destroy(holder)
 GameObject.destroy(arm)
 ```
 
-There is no `getComponent`: wrap the same entity with the class you need
-(`Sprite(self.scene, self.entity)`).
+`go:getComponent("Sprite")` gives the wrapper of a component the GameObject has, nil without it
+(`go:hasComponent("Sprite")` asks); wrapping the entity yourself (`Sprite(self.scene, self.entity)`)
+works too, but a member of a wrapper over a missing component raises
+`Retrieving non-existent component SpriteComponent: entity <id>`.
 
 **2D draw order.** A 2D or UI scene's camera draws without a depth test, in Hierarchy order: a
 parent before its children, and among siblings the later one on top (a GameObject created at
@@ -2296,26 +2340,35 @@ sprites) sorted by their distance to the camera position, not by Z.
 
 | Member | Kind |
 |---|---|
-| `color` | rw `Vector4` (sRGB) |
+| `color` | rw `Vector4` (sRGB): submesh 0's base colour; a custom or library shader's main colour `@property` (`main`, else `baseColor`) |
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
-| `enabled` | rw |
-| `setTexture(path)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
-| `setShaderTexture(uniform, path [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given) |
+| `enabled` | rw (a model made of parts: every part) |
+| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
+| `setShaderTexture(uniform, path or framebuffer [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given; a `Framebuffer` is runtime only, never saved) |
 | `setPropertyBlock(block [, submesh])`, `getPropertyBlock([submesh])` | methods: the Mesh's `MaterialPropertyBlock` (or one submesh's, which wins); `getPropertyBlock` gives a copy; an empty block removes them |
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
 | `setNormalTexture([submesh,] path)`, `setNormalTexture(id, TextureData)`, `getNormalTexture([submesh])` | methods: the normal map of submesh 0 or of a submesh (tangent-space, OpenGL convention, green up; on sprites, tilemaps and polygons it answers Light 2Ds whose `height` is above 0; same size and frame layout as the colour texture; a Tilemap's submesh `i` is the tileset of its colour texture `i`) |
 | `material` | rw `Material`; `getMaterial([submesh])`, `setMaterial([submesh,] mat)` |
 | `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights`, `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
+| `contributeBakedLighting` (it occludes in and receives the scene's light bake), `lightmapScale` (its Scale In Lightmap) | ro (set in the editor) |
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
+| `renderOnTop` (drawn over the world, its own faces still hiding each other, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
 | `vertexCount` | ro (Unity's `Mesh.vertexCount`) |
+| `setGeometry{positions, normals, uvs, colors, indices, dynamic}` | method: the mesh's geometry from arrays at runtime (Unity's `Mesh.vertices`, `normals`, `uv`, `colors`, `triangles`): one triangle submesh, each array a list of vectors or a flat list of numbers (3, 3, 2, 4 a vertex). Left out: smooth normals from the triangles, uv (0, 0), white (`colors` are linear and tint as a model's vertex colours do), the vertices in order. `indices` are 0-based, three a triangle, counter-clockwise from the front; 32-bit past 65,536 vertices. `dynamic = true` for geometry rebuilt often: while the vertex and index counts stay, the GPU buffers are rewritten in place. An array that does not fit is an error naming it. On a `Mesh(scene)` or a Primitive; it replaces what a Primitive made |
 | `setShaderUniform(name, float/Vector2/3/4)`, `getShaderUniform(name)`, `removeShaderUniform(name)` | methods: a value under its materials' parameters (a material setting the same name wins, and a warning says so): to win over the material use a `MaterialPropertyBlock` |
 | instancing: `createInstancedMesh()`, `addInstance(...)`, `updateInstance(i, ...)`, `removeInstance(i)`, `getNumInstances()`, `clearInstances()` | methods |
 
+`Material.load(path)` returns a copy of a `.material` asset's material ("assets/" optional), as a mesh
+of the running scenes uses it: `mesh:setMaterial(Material.load("Models/Coin/Coin.material"))` gives a
+runtime mesh the asset's look, edits of the asset included. Only materials of the build: one no mesh of a
+running scene uses gives nil and an error naming the fix (put it on a mesh of the scene; a hidden
+template works). A walk of the scene's meshes: load once, not every frame.
 `Material` (rw): `baseColorFactor`, `metallicFactor`, `roughnessFactor`, `alphaMode`,
 `alphaCutoff`, `emissiveFactor`, `baseColorTexture`, `emissiveTexture`,
-`metallicRoughnessTexture`, `occlusionTexture`, `normalTexture`, `lighting`
+`metallicRoughnessTexture`, `occlusionTexture`, `normalTexture` (a `Texture` assigned is copied:
+`m.emissiveTexture = m.baseColorTexture`), `lighting`
 (`MaterialLighting.*`: the stages evaluating the object's lights; set it on the copy
 `getMaterial(i)` returns, then `setMaterial(i, m)`), `stochasticTiling` (Stochastic Tiling of
 the built-in Lit's maps) with `stochasticCellSize`, `stochasticBlendSharpness`, `stochasticContrast`
@@ -2326,7 +2379,8 @@ and `stochasticRotation` (see the shaders guide). Shader library (same copy-then
 first, before distance); methods `setShaderParam(name, value)` (colours linear; a
 `Vector3` colour is opaque), `getShaderParam(name)` (unset: the manifest default),
 `removeShaderParam(name)`, `setShaderTexture(uniform, path)` (`""` back to the default; on a
-`@texture ... cube` uniform it sets a 2D texture: use the cube form),
+`@texture ... cube` uniform it sets a 2D texture: use the cube form), `setShaderTexture(uniform,
+framebuffer)` or `setShaderTexture(uniform, texture)` (a copy; a framebuffer is runtime only),
 `setShaderCubeTexture(uniform, path)` (a `@texture ... cube` uniform: one image holding the six
 faces, the layouts a Skybox takes) or `setShaderCubeTexture(uniform, front, back, left, right,
 up, down)` (six images), `getShaderTexture(uniform)` (a cube map's single image or front
@@ -2382,7 +2436,9 @@ factors) with `blendOpAlpha` for the alpha channel: Unity's `Blend DstColor SrcC
 `extraPass` (`MaterialPass`, edited in place on the copy, then `setMaterial`): one more draw
 of the submesh after its mesh's main draws (`order = MaterialPassOrder.BEFORE`: ahead of
 them; on a mesh of several submeshes every After pass draws after all of its submeshes and
-every Before pass ahead of all of them, in submesh order) with its own
+every Before pass ahead of all of them, in submesh order; `TRANSPARENT`: in the transparent
+queue, sorted at the object's distance by the material's `sortPriority`, after every opaque
+draw) with its own
 `shader` (`""`: none), the same state fields as the material plus `stencil` and `colorWrite`,
 and the same parameter/texture/feature methods (`setShaderCubeTexture` included), resolved
 against its own shader; e.g.
@@ -2443,14 +2499,19 @@ segments quads, 1..255, for `library:water` WAVES), `createWall(w, h [, tiles])`
 `(baseR, topR, h)` / `(r, h, slices, stacks)` / `(baseR, topR, h, slices, stacks)`,
 `createCapsule(...)` (same overload shapes as cylinder), `createTorus(r, ringR [, sides, rings])`.
 Color/texture via Mesh: `Primitive(self.scene, self.entity):setColor(1, 0, 0, 1)`.
+Axes (local space, every shape centred on the origin): `createPlane` and `createGrid` lie in XZ facing +Y
+(width along X, depth along Z, uv (0, 0) at -X -Z); `createWall` stands in XY facing +Z, the way a camera
+looks at it from +Z (width along X, height along Y, uv (0, 0) at the top left); `createBox` spans width
+on X, height on Y, depth on Z; `createSphere`, `createCylinder` and `createCapsule` stand along Y (a
+capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ around Y.
 
 ### 4.5 Sprite (Mesh)
 
 | Member | Kind |
 |---|---|
-| `width`, `height` | rw (points) |
+| `width`, `height` | rw (points); both 0: the size of the frame shown, following each frame |
 | `setSize(w, h)` | method |
-| `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot |
+| `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot; Flip Y draws the image upside down (Unity's, whatever the camera) |
 | `size` | rw `Vector2`: the quad in world units (Unity's `SpriteRenderer.size`, Sliced corners keep theirs); an axis at 0 is `width`/`height` over `pixelsPerUnit` |
 | `textureRect` | rw `Rect`; `setTextureRect(x, y, w, h)` |
 | `textureScaleFactor` | rw |
@@ -2466,6 +2527,7 @@ Color/texture via Mesh: `Primitive(self.scene, self.entity):setColor(1, 0, 0, 1)
 | `pauseAnimation()`, `stopAnimation()` | methods |
 | `getShadowCaster2D()`, `removeShadowCaster2D()` | methods |
 | sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
+| inline frames: `frame`, `frameName` read the frame drawn (-1 and "" when its rect is none of them) | properties |
 | `drawMode` | rw `SpriteDrawMode.SIMPLE` / `SLICED` (a bordered frame as 9 parts at the sprite's size) |
 | `getSheet()` -> `SpriteSheet` or nil | method |
 | `playTag(name, speed)`, `stopTag()`; `tag` (name or nil), `isTagPlaying` | tags at the sheet's durations, direction and repeat (no clip events) |
@@ -2555,7 +2617,7 @@ player, its states are `"Wave"` and `"Wave 2"`.
 
 ### 4.8.1 PoseAnimator (EntityHandle)
 
-Plays a pose animation (`.poseanim`, path relative to the assets folder) live on a humanoid
+Plays a pose animation (`.poseanim`, project-relative path: `"assets/anim/walk.poseanim"`) live on a humanoid
 Model; it lives on the Model's GameObject. `PoseAnimator(scene, entity)` adds the component when
 missing, `model:getPoseAnimator()` does the same. It runs in play mode and in games, not in the
 editor's edit mode. Models load asynchronously: until `isLoaded()` the animator waits (calls made
@@ -2610,13 +2672,14 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `sample()` | applies the current times once (e.g. paused) |
 | `isPlaying()`, `isPlaying(name)` | bool; false for a `once` state that ended (held) |
 | `getState(name)` | an `AnimationState` (below) |
-| `addClip(path [, name [, options]])` | appends an entry (`name` empty or nil = the file stem / model clip name); false when the name is taken. `options`: `{retarget = bool (play a generic clip as a humanoid clip, from its source model), mirror = bool, footIK = bool, layer = int}` (other keys or types are an error) |
+| `addClip(path [, name [, options]])` | appends an entry (`path` relative to the assets folder, `"anim/walk.anim"`; the editor's `"assets/anim/walk.anim"` is read the same way; `name` empty or nil = the file stem / model clip name); false when the name is taken. `options`: `{retarget = bool (play a generic clip as a humanoid clip, from its source model), mirror = bool, footIK = bool, layer = int}` (other keys or types are an error) |
 | `removeClip(name)`, `getClipCount()`, `getClipName(i)` | `getClipName` is 0-based, `""` out of range |
 | `speed`, `defaultClip`, `defaultFadeTime`, `playAutomatically`, `enabled` | rw; `speed` multiplies every state (negative plays backwards); `enabled = false`: time stops, nothing is written |
 | `poseFrameRate` | rw, fps (0 = smooth): every track holds on whole steps from its previous key (each key shows at its time), fades step too; events fire at their true times |
 | `applyRootMotion` | rw bool (Unity's Apply Root Motion): the base layer's clip root motion moves the GameObject; off, a clip with a `root_motion` block plays in place |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on players saved before that rule) |
 | `isLoaded()` | every clip loaded and bound |
+| `getState(name).trackCount`, `getState(name).boundTracks` | the clip's tracks and how many found their GameObject: 0 bound of several plays and moves nothing (the clip names another hierarchy, the Console warns once) |
 | `getAnimatedProperties(name)` | the state's bound property tracks, `{"path:component.property", ...}` (debugging; empty while its clip loads). A clip animating a script field sets `self.<field>` (read it in `onUpdate`; a write of yours there is overwritten by the clip in the same frame, as in Unity) |
 | `onEvent` | rw, a function called with ONE `AnimationEvent` (below) per clip event |
 | `onFinish` | rw, a function called with the state name when a `once` state ends, and once when a `clamp_forever` state first reaches its end (never for loop / ping_pong); fires on a zero-weight layer too |
@@ -2625,7 +2688,7 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `addLayer(name [, weight [, blend [, mask]]])` | appends an authored layer (`blend` `"override"` or `"additive"`, `mask` an asset-relative `.mask`); its index, or -1 when the name is taken |
 | `removeLayer(layer)` | not the base layer; its clip entries move to layer 0 (warning); bool |
 | `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | runtime weight 0..1, fading linearly over `fade` s (scaled time); the getter returns the current, possibly fading, value; layer 0 is always 1 |
-| `setLayerMask(layer, path)`, `getLayerMask(layer)` | runtime Avatar Mask (`""` clears it); a layer whose mask is missing contributes nothing |
+| `setLayerMask(layer, path)`, `getLayerMask(layer)` | runtime Avatar Mask (`""` clears it; a path as `addClip`'s); a layer whose mask is missing contributes nothing |
 | `setLayerBlendMode(layer, mode)`, `getLayerBlendMode(layer)` | runtime `"override"` / `"additive"` (layer 0: always override) |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | authored Mesh Space Rotation (the Inspector's checkbox): bones where the layer's mask starts or stops keep its direction relative to the character; ignored on layer 0 and additive layers |
 | `stopLayer(layer [, fade])` | fades every state of the layer out (instant without a fade) and clears its queue |
@@ -2633,7 +2696,7 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `hasController()` | bool: the player hands over to an Animator with a controller |
 | `setFloat(name, v [, dampTime])`, `getFloat(name)` | a controller parameter; `dampTime` > 0 eases toward `v` with SmoothDamp, a set without it snaps |
 | `setInteger(name, v)`, `getInteger(name)`, `setBool(name, b)`, `getBool(name)` | the other parameter types; a wrong type warns once and converts (`setBool` on a trigger sets it, `setFloat` on an int rounds) |
-| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires |
+| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires (`getBool` reads it meanwhile) |
 | `hasParameter(name)`, `getParameterType(name)` | bool; `"float"`, `"int"`, `"bool"`, `"trigger"` (`""` when unknown) |
 | `getCurrentStateName([layer])` | the layer's current state, without the layer prefix (`""` when none) |
 | `getCurrentStateInfo([layer])`, `getNextStateInfo([layer])` | a `ControllerStateInfo` (below); the next state is valid only during a transition |
@@ -2674,8 +2737,8 @@ changes): rw `time`, `normalizedTime`, `speed` (the state's own), `weight`, `wra
 `"loop"`, `"ping_pong"`, `"clamp_forever"`; `"default"` = the entry's), `enabled` (false pauses),
 `layer` (a runtime move: time and weight are kept, the tracks re-mask), `mirror` and `footIK` (humanoid
 clips: runtime overrides of the entry's Mirror / Foot IK; `resetMirror()` / `resetFootIK()` go back to
-the entry's); ro `name`, `clip`, `length`, `isHumanoid` (a humanoid clip, or a generic one retargeted);
-`isValid()`; `addMixingTransform(path [, recursive=true])`, `removeMixingTransform(path)`,
+the entry's); ro `name`, `clip`, `length`, `isHumanoid` (a humanoid clip, or a generic one retargeted),
+`trackCount` and `boundTracks` (humanoid tracks aside; 0 / 0 while the clip loads); `isValid()`; `addMixingTransform(path [, recursive=true])`, `removeMixingTransform(path)`,
 `clearMixingTransforms()` (Unity's legacy AddMixingTransform: with any, the state animates only
 those paths, below them too unless `recursive` is false; multiplied with the layer's mask). An
 unknown name reads defaults and writes nothing.
@@ -2817,14 +2880,15 @@ controller does not have warn once and do nothing.
 | `controller` | rw, the `.controller` path (assets-relative); a change reloads it, parameters and states of the same names carry over |
 | `poseFrameRate` | rw, fps (0 = smooth): held poses, every track on whole steps from its previous key, transitions step too; root motion, the root bone's translation and events stay at the true time |
 | `setFloat(name, v [, dampTime, deltaTime])`, `getFloat` | with damping: Unity's SmoothDamp towards `v` over `dampTime` s |
-| `setInteger`, `getInteger`, `setBool`, `getBool` | |
-| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition uses it |
+| `setInteger`, `getInteger`, `setBool`, `getBool` | `getBool` on a trigger: true while it is set and no transition took it yet |
+| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing |
 | `getParameterIndex(name)`, `getParameterCount()`, `getParameterName(i)` | 0-based; -1 / `""` when unknown |
+| `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
 | `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
 | `isInTransition([layer])` | layer 0 by default |
-| `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1 |
+| `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
 | `getCurrentStateName([layer])`, `getCurrentStateInfo([layer])`, `getNextStateInfo([layer])` | the names of the Animation Player's controller calls (scripts written for them run as they are): the state's name, a `ControllerStateInfo` |
 | `playInLayer(state, layer [, normalizedTime])`, `crossFadeInLayer(state, seconds, layer)` | `play` and `crossFadeInFixedTime` by those names |
@@ -2835,7 +2899,7 @@ controller does not have warn once and do nothing.
 | `setLookAt(position [, weight])` | the first look_at constraint |
 | `isIKReached(constraint)` | the last solve left the end within 1 mm of its target (look_at: the aim within 0.1 degree; foot_ik: on ground it found), measured on the final pose: false for a partial weight, a soft limit, a clamp, a target out of reach, weight 0, a disabled or culled Animator, an unknown name |
 | `setIKSoften(constraint, soften)`, `setIKHingeAxis(constraint, axis)`, `setIKTwist(constraint, degrees)`, `setIKAimOffset(constraint, offset)` | the constraint's fields: `soften` 0..1 (0: a hard limit), `axis` the middle bone's local hinge (`Vector3(0, 0, 0)`: auto), `offset` the eyes from the last bone |
-| `hasBone(slotOrPath)`, `getBonePosition(slotOrPath)`, `getBoneRotation(slotOrPath)` | world space, from the last evaluated pose; humanoid slots (`"left_hand"`) or paths |
+| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); an unknown bone warns once and gives zero / identity, `hasBone` false |
 | `speed`, `applyRootMotion` | rw |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on Animators saved before that rule) |
 | `getDeltaPosition()`, `getDeltaRotation()` | the last update's root motion (world space) |
@@ -2863,19 +2927,27 @@ end
 ### 4.9 Camera (GameObject) - partial
 
 rw: `type` (`CameraType.*`), `enabled`, `nearClip`, `farClip`, `leftClip`, `rightClip`,
-`bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`,
+`bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`
+(the vertical field of view in degrees, the default angle unit; MCP's and the scene's `camera.yfov` is radians:
+0.75 there is 43 here),
 `target` (Vector3), `useTarget`, `up` (Vector3), `autoResize`, `orthographicSize` (Unity's Size: half the view's
 height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
 (`TransparencyMode.SORTED` / `ORDER_INDEPENDENT`: weighted blended OIT for alpha-blended materials),
 `oitWeightScale` (`jasper://docs/lighting`).
-Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfov, aspect, near,
+Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
 `getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
 `getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`.
+`worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
+top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
+units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
+is its inverse. Both, and `screenToRay`, use the camera's pose now: a move of the camera or its rig
+earlier in the frame is included. The three matrix getters are the last update's (what the last frame
+drew): a projection with them in `onUpdate` / `onPostUpdate` after a move lags one frame.
 `Camera(scene)` starts in target mode (`useTarget` true): the view is a look-at of `target` (the
 origin until set) and the rotation is ignored. Set `cam.useTarget = false` (`disableTarget()`) to aim
 it with the GameObject's rotation, as Unity and the editor's GameObject > Camera do: forward is
@@ -2976,6 +3048,26 @@ outline.color = Vector4(1, 0.8, 0, 1)
 outline.width = 3
 assert(outline.widthUnits == OutlineWidthUnits.PIXELS)
 outline.enabled = false
+```
+
+### 4.9.5 DecalProjector
+
+A mesh decal from the surfaces in its box (`jasper://docs/materials`, Decal Projector).
+
+- `DecalProjector(scene, entity)`: the GameObject's Decal Projector, added when it has none, with
+  the Mesh it draws (the built-in Lit, alpha blended) when it has no Mesh. rw `enabled`, `size`
+  (`Vector3`: width, height, projection depth; each above 0), `maxAngle` (0-90 degrees),
+  `surfaceOffset`, `depthBias` (0 or more; a bad value logs an error and changes nothing);
+  read-only `triangles` (as last built); `setTexture(path)` (the Mesh's main texture);
+  `rebuild()` (after moving a surface in the box).
+
+```lua run
+local holder = GameObject(scene)
+local decal = DecalProjector(scene, holder.entity)
+decal.size = Vector3(1, 0.5, 0.2)
+decal.maxAngle = 60
+decal:rebuild()
+assert(decal.enabled)
 ```
 
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
@@ -3088,6 +3180,28 @@ distance), `shadowDistance` (metres, 0: the scene's or the tier's), `shadowAngul
 `requestShadowUpdate()` redraws an On Demand light's maps. Contact shadows (directional and spot
 lights with shadows): `contactShadows`, `contactShadowLength` (metres), `contactShadowThickness`
 (metres), `contactShadowSampleCount` (8..16; `jasper://docs/lighting`).
+Light effects (an animated multiplier on the intensity, on game time; no bake, never written to
+`intensity`) rw: `effect` (`LightEffect.*`), `effectSpeed` (a multiplier on its rate, >= 0),
+`effectMinimum` (0-1, the lowest multiplier), `effectPhase` (0-1), `effectRate` (1-120 Hz, the
+steps a second of `FLICKER`, `RANDOM`, `STROBE`), `effectSeed` (0: from the entity); ro
+`effectValue` (this frame's multiplier, 1 without an effect). `applyPreset(id)` sets the fields a
+built-in preset lists (`"candle"`, `"fire"`, `"strobe"`, `"lightning"`, `"rotary_warning_light"`
+...; false and an error listing the ids for an unknown one). Baked lighting rw: `bakeMode`
+(`LightBakeMode.REALTIME/MIXED`; MIXED only on point and spot lights), `pattern`
+(`LightPattern.*`; `DISCOBALL` only on a point light), `patternSpeed` (negative reverses),
+`patternFrequency`, `patternPhase` (0-1), `rotorCenter` (-1..1), `discoVerticalSpeed`,
+`shimmerScale`, `shimmerMinimum` (0-1), `indirectMultiplier` (>= 0), `bounceTint` (Vector3,
+linear); ro `bakeBounce` (set in the editor), `bakeState` (`LightBakeState.NONE` Realtime,
+`NOT_BAKED`, `BAKED`, `STALE`, `OVERFLOW`: only `BAKED` takes its static shadows from the bake).
+
+```lua
+local lamp = Light(self.scene, self.scene:findEntity("Lamp"))
+lamp.effect = LightEffect.CANDLE
+lamp.effectMinimum = 0.4
+lamp:applyPreset("fluorescent_starter")
+if lamp.bakeMode == LightBakeMode.MIXED then print("its static shadows come from the bake") end
+print(lamp.effectValue)
+```
 
 Light2D rw: `enabled`, `color` (Vector3), `intensity`, `range`, `falloff`, `height`,
 `shadows`, `shadowBias`, `shadowSoftness`, `mapResolution`; methods `setColor(r,g,b)`,
@@ -3175,8 +3289,11 @@ Clips that vary (footsteps, hits: no repeats, random pitch and volume) need no s
 
 Methods: `play()`, `pause()`, `stop()`, `seek(t)`, `loadSound(path)` (the old clip stays cached, so
 switching back decodes nothing), `destroySound()` (stops it and frees its clip when nothing else holds
-it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`,
-`getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
+it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`
+(the mixed position, read once a frame), `getPlaybackTime()` (where the speaker is now: read live, less the start
+delay and `AudioSystem.getOutputLatency()` at its pitch; a rhythm game's clock), `playScheduled(dspTime)` (Unity's
+PlayScheduled: its first sample at that `AudioSystem.getDspTime()`; sample-accurate on the deterministic driver, within
+a mix block on a device; two stems scheduled at one time start together), `getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
 `getAudioSourceComponent()`. `AudioSource(scene)` makes a 2D source on a new GameObject,
 `AudioSource(scene, true)` a 3D one; `getGameObject()` always works (an entity without a Transform
 gets one and stays 2D).
@@ -3227,18 +3344,21 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | Member | Kind | Notes |
 |---|---|---|
 | `position` | rw `Vector2` | points (pixels); setting teleports and wakes the body |
+| `getPositionXY()`, `getLinearVelocityXY()`, `setLinearVelocityXY(x, y)` | methods | numbers: no Vector2 per read (a `position` or `linearVelocity` read makes one, garbage) |
 | `angle` | rw number | default units (degrees) |
 | `setPosition(v2 [, interpolate])`, `setAngle(a [, interpolate])` | methods | teleports; `interpolate` true draws it sliding from the pose before the last step (default false: a jump, as the properties) |
 | `movePosition(v2)`, `moveRotation(angle)`, `movePositionAndRotation(v2, angle)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes, stops there), dynamic / static: placed before the step, velocity kept |
 | `attachToParentBody` | rw bool | its colliders join the nearest parent's Rigidbody 2D (compound body); no body of its own |
 | `attachedRigidbody` | ro `Rigidbody2D` or nil | the body its colliders joined |
-| `linearVelocity` | rw `Vector2` | points per second |
-| `angularVelocity` | rw | |
+| `linearVelocity` | rw `Vector2` | points per second: the centre of mass' velocity |
+| `angularVelocity` | rw number | radians per second (Box2D's unit), counter-clockwise; not the degrees of `angle` |
+| `worldCenterOfMass` | ro `Vector2` | the centre of mass in world points (Unity's `worldCenterOfMass`) |
+| `getPointVelocity(worldPointV2)` | method | points per second of the body's point now at that world point: `linearVelocity` plus the spin about `worldCenterOfMass` (Unity's `GetPointVelocity`) |
 | `linearDamping`, `angularDamping`, `gravityScale` | rw | saved fields too (Unity drag, gravity scale) |
 | `type` | rw | `BodyType.STATIC`, `BodyType.KINEMATIC`, `BodyType.DYNAMIC` |
 | `fixedRotation`, `bullet`, `awake`, `enableSleep`, `enabled` | rw bool | `bullet` = `collisionDetection` CONTINUOUS, `enableSleep` false = NEVER_SLEEP |
 | `allowFastRotation` | rw bool | not capped by `scene.physics2DMaxRotation` (wheels) |
-| `collisionDetection` | rw | `CollisionDetectionMode2D.DISCRETE` / `CONTINUOUS` (never tunnels) |
+| `collisionDetection` | rw | `CollisionDetectionMode2D.DISCRETE` / `CONTINUOUS` (swept against every body; DISCRETE only against static ones) |
 | `sleepingMode` | rw | `RigidbodySleepMode2D.NEVER_SLEEP` / `START_AWAKE` / `START_ASLEEP` |
 | `mass` | rw number | kg; setting it turns `useAutoMass` off (also `getMass()`) |
 | `useAutoMass` | rw bool | true: mass from the colliders (area x density) |
@@ -3249,6 +3369,7 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `getRotationalInertia()`, `applyMassFromColliders()` | methods | |
 | `applyForce(forceV2, pointV2 [, wake])` | method | point in world points; `wake` (all six) defaults to true: a sleeping body wakes, as Unity's `AddForce` (false: Box2D skips a sleeping body) |
 | `applyForceToCenter(forceV2 [, wake])` | method | |
+| `applyForceXY(fx, fy, px, py [, wake])`, `applyForceToCenterXY(fx, fy [, wake])` | methods | the same with numbers |
 | `applyTorque(t [, wake])` | method | |
 | `applyLinearImpulse(impulseV2, pointV2 [, wake])` | method | |
 | `applyLinearImpulseToCenter(impulseV2 [, wake])` | method | |
@@ -3266,7 +3387,8 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `load()` | method | rebuilds the whole body (collider edits do not need it) |
 | `shapeDensity`, `shapeFriction`, `shapeRestitution`, `shapeSensor`, `shapeContactEvents`, `shapeSensorEvents`, `shapeEnableHitEvents`, `shapePreSolveEvents` | rw | first collider; per collider: `setColliderX(index, v)` / `getColliderX(index)` (`Density`, `Friction`, `Restitution`), `setColliderSensor(i, b)`, `isColliderSensor(i)` ... Friction / restitution of a collider with a material read the material's; setting them gives the collider its own copy of it (Unity `collider.material`) |
 | `categoryBitsFilter`, `maskBitsFilter`, `groupIndexFilter` | rw | also `setBitsFilter(category, mask)` |
-| `getBodyContacts()`, `getColliderContacts(i)` | methods | tables of `Contact2D` |
+| `getBodyContacts()`, `getColliderContacts(i)` | methods | tables of `Contact2D` (a new table each call) |
+| `getContactCount([i])`, `isTouching([i])` | methods | the count of those touching contacts, of the body or of collider `i` (from 0), and count > 0, without making them: a per-step ground check (a wheel on the ground); sensors have none |
 | `getAttachedObject()` | method | GameObject |
 
 `Contact2D`: `getBodyA()`, `getBodyB()` (Rigidbody2D), `getBodyEntityA()`,
@@ -3359,6 +3481,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | Member | Kind | Notes |
 |---|---|---|
 | `position` | rw `Vector3` | teleport |
+| `getPositionXYZ()`, `getLinearVelocityXYZ()`, `setLinearVelocityXYZ(x, y, z)` | methods | numbers: no Vector3 per read (a `position` or `linearVelocity` read makes one, garbage) |
 | `rotation` | rw `Quaternion` | |
 | `setPosition(p [, interpolate])`, `setRotation(q [, interpolate])` | methods | teleports; `interpolate` true draws it sliding from the pose before the last step (default false: a jump, as the properties) |
 | `movePosition(p)`, `moveRotation(q)`, `movePositionAndRotation(p, q)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes and carries, stops there; from `onUpdate` over the frame's steps), dynamic / static: placed before the step, velocity kept; the last call before a step wins |
@@ -3377,6 +3500,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `friction`, `restitution`, `gravityFactor`, `sensor`, `allowSleeping`, `enabled`, `shapeDensity`, `collisionGroupID`, `categoryBitsFilter`, `maskBitsFilter`, `collideKinematicVsNonDynamic` | rw | `friction` / `restitution`: the surface of colliders without a material |
 | `buoyancy`, `waterDrag`, `waterAngularDrag` | rw numbers | floating in a `library:water` (2.10.1): Jolt's buoyancy at the centre of mass each fixed step of a dynamic body, 1 neutral, more floats, less sinks, 0 (default) ignores water; drags default 0.5 and 0.01 |
 | `applyForce(f)`, `applyForce(f, point)` | method | f in Vector3; single-arg = at center (no `applyForceToCenter` in 3D) |
+| `applyForceXYZ(fx, fy, fz [, px, py, pz])` | method | the same with numbers |
 | `applyImpulse(i)`, `applyImpulse(i, point)`, `applyTorque(t)`, `applyAngularImpulse(a)` | methods | |
 | `activate()`, `deactivate()` | methods | |
 | `createBoxCollider(w, h, d)`, `createSphereCollider(r)`, `createCapsuleCollider(halfH, r)`, `createCylinderCollider(halfH, r)`, `createTaperedCapsuleCollider(...)`, `createConvexHullCollider(...)`, `createMeshCollider(...)`, `createHeightFieldCollider(...)` | methods | each also with `(Vector3 pos, Quaternion rot, ...)` prefix overload; any number of colliders, vertices and indices |
@@ -3474,7 +3598,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `trySetSize(height, radius, centerV3)` | method | false (old size kept) when it does not fit there |
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
-| `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3744,7 +3868,9 @@ makes a GameObject with one.
 ### 4.18 Other wrappers (partial)
 
 - `Points`: `addPoint(...)`, `updatePoint(i, ...)`, `removePoint(i)`, `clearPoints()`,
-  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`.
+  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`. `getPoint(i)` (0-based) gives a
+  copy (`PointData`: rw `position`, `color`, `size`, `rotation`, `textureRect`, `visible`): a change
+  goes back with `updatePoint(i, point)`; `PointData()` makes one for `addPoint`.
   `addSpriteFrame([id,] [name,] rect)` takes the rect in UV units (0..1), not pixels as
   `Sprite:addFrame` does; a rect outside them logs one warning per Points.
 - `LineRenderer` (Unity's LineRenderer, jasper://docs/lines-trails): the polyline:
@@ -3858,7 +3984,7 @@ fog.profile = mine                 -- runtime only
 Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
 
 - `UIDocument` (GameObject; `UIDocument(scene)` adds the component, `UIDocument(scene, entity)`):
-  rw `filename`, `title`, `visible`, `sortOrder`, `updateMode` (`UIDocumentUpdateMode.UNSCALED_TIME`/`GAME_TIME`:
+  rw `filename`, `title`, `visible`, `sortOrder`, `updateMode` (`UIDocumentUpdateMode.UNSCALED_TIME`/`GAME_TIME`/`UNSCALED_PAUSABLE`:
   the clock of its animations, applied at once); ro `loaded`, `body`, `documentElement` (the
   `<html>`); `getDiagnostics()` (what the engine does not draw like a browser: a list of
   `{severity, code, name, message, suggestion, file, line, column, text}`),
@@ -3866,10 +3992,13 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
+  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
+  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,
-  `addEventListener(type, fn[, capture|{capture=, once=}])`, `removeEventListener(...)`,
+  `addEventListener(type, fn[, capture|{capture=, once=, passive=}])`, `removeEventListener(...)`,
   `createDataModel(name, table)` (returns the model proxy), `getDataModel(name)`,
   `removeDataModel(name)`, `getTargetTexture()` (TEXTURE mode: a `Framebuffer`, else nil),
   `getUIDocumentComponent()` (rw `filename`, `sortOrder`, `enabled`, `interactive`,
@@ -3892,6 +4021,9 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   once on the main thread when done; the next frame when already done). Prewarmed images stay
   cached while the `UIPrewarm` lives, then within the image cache's budget. rw
   `HtmlUI.prewarmBudgetMs` (main-thread ms a frame for placing glyphs, default 2).
+  `HtmlUI.releaseImage(path)` frees an image file's decoded texture now (every region of it; a
+  scene's documents otherwise keep each image they drew until the scene ends) and returns how
+  many textures went; an element still showing it decodes it again.
 - `<particle-system>` elements (`jasper://docs/html-ui`): `el:play()`, `el:pause()`, `el:stop()`,
   `el:isPlaying()`, `el:clear()` (its live particles go), `el:getParticleSystem()` (the
   `ParticleSystem` of its hidden entity: every particle API works; `nil` before the element's first
@@ -3940,7 +4072,11 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
 - `classList:add(...)`, `remove(...)`, `toggle(name[, force])`, `contains(name)`;
   `style.fontSize` / `style["font-size"]` (computed value; assign the inline style, `""`/nil
   removes; standard CSS values in an `.html` document), `style.cssText`;
-  `dataset.userName` (`data-user-name`).
+  `dataset.userName` (`data-user-name`). `el.style`, `el.classList` and `el.dataset` give the
+  same object at every read of an element, so `el.style.opacity = v` each frame makes no
+  garbage. `el:setStyleProperty(name, value)` (-> false when refused) and
+  `el:removeStyleProperty(name)` take RCSS property names and values as they are: no camelCase
+  and none of the CSS rewrites `style` applies.
 - A document's own `<script type="text/lua">` (inline or `src`) runs while playing after every
   load and reload of the document, with `document` (its `UIDocument`) and `anime` bound and its
   own environment (set globals through `_G`).
@@ -4031,7 +4167,7 @@ a:setOnComplete(function() Log.print("arrived") end)   -- Once only
 | `getLength()`, `evaluate(t)` (t 0-1), `evaluateAtDistance(d)`, `getPosition(t)`, `tToDistance(t)`, `distanceToT(d)` | |
 | `getClosestPoint(v)`, `getClosestPointXZ(x, z)`, `getSignedDistance(v)` (to the tube: < 0 inside), `getSignedDistanceXZ(x, z)` (a closed spline's inside is < 0), `getSignedDistanceBandXZ(x, z)` (a ring, never a disc) | |
 | `sampleUniform(n)` (frames), `resample(spacing)`, `simplify(tolerance)` (knots removed) | |
-| SplineExtrude `shape` (`SplineExtrudeShape`), `widthSource`, `width`, `edgeDrop`, `edgeInset`, `crownRise`, `shoulderWidth`, `shoulderDrop`, `thickness`, `height`, `grade` (`SplineGrade`), `stepHeight`, `tubeSides`, `maxHalfWidth`, `waterEdgeDrop`, `flow`, `flowSpeed`, `tilesPerMetreU/V`, `levelCourseV`, `corners` (`SplineCornerStyle`), `endCaps`, `endTaper`, `lateralOffset`, `verticalOffset`, `conform` (`SplineConform`), `slopeBlend`, `stationSpacing`, `collision` (`SplineCollision`) | rw; `vertexCount`, `chunkCount`, `pending` ro; `rebuild()` |
+| SplineExtrude `shape` (`SplineExtrudeShape`), `widthSource`, `width`, `edgeDrop`, `edgeInset`, `crownRise`, `shoulderWidth`, `shoulderDrop`, `thickness`, `height`, `grade` (`SplineGrade`), `stepHeight`, `tubeSides`, `maxHalfWidth`, `waterEdgeDrop`, `flow`, `flowSpeed`, `tilesPerMetreU/V`, `uvOffset` (Vector2, added after the tiling), `levelCourseV`, `corners` (`SplineCornerStyle`), `endCaps`, `endTaper`, `lateralOffset`, `verticalOffset`, `conform` (`SplineConform`), `slopeBlend`, `stationSpacing`, `collision` (`SplineCollision`) | rw; `vertexCount`, `chunkCount`, `pending` ro; `rebuild()` |
 | SplineInstantiate `mode` (`SplineInstantiateMode`), `spacing`, `fit` (`SplineSpacingFit`), `postPitch`, `spanMaxStretch`, `fenceGrade`, `crestPitch`, `lateralOffset`, `verticalOffset`, `spacingJitter`, `yawJitter`, `lateralJitter`, `scaleRange` (Vector2), `dropout`, `seed`, `endTrim`, `plantMode` (`SplinePlantMode`), `maxTilt`, `conform`, `slopeBlend`, `stationSpacing` | rw; `addItem(path, weight)`, `clearItems()`, `itemCount`, `instanceCount`, `pending`, `rebuild()` |
 | SplineAnimate `spline` (the GameObject with the Spline), `method` (`SplineAnimateMethod`), `duration`, `speed`, `loop` (`SplineLoop`), `easing` (`SplineEasing`), `alignment` (`SplineAlignment`), `startOffset` (0-1), `lateralOffset`, `verticalOffset`, `playOnAwake` | rw |
 | `play()`, `pause()`, `restart()`, `playing`, `completed`, `normalizedTime`, `distance` (rw: moves the follower) | constant world speed along the curve; a 2D spline turns the follower about Z |
@@ -4104,6 +4240,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 `frame`, `gameTime`. The workflow: `jasper://docs/testing`.
 
 ## 5. Enums (exact Lua spelling; values are integers)
+
+A misspelled member is nil: given for an enum, nil reads as the enum's first value (0) and logs a
+warning naming the script line (once per line); a string, a boolean or a table raises an error.
 
 | Namespace | Values |
 |---|---|
@@ -4184,6 +4323,10 @@ file's own environment: a game script never sees it, and a game global named `Te
 | `MaterialAlphaMode` | `AUTO`, `ALPHA_OPAQUE`, `MASK`, `BLEND` |
 | `MaterialLighting` | `AUTO`, `PIXEL`, `VERTEX`, `MIXED`, `NONE` |
 | `LightShading` | `BOTH`, `PIXEL`, `VERTEX` |
+| `LightBakeMode` | `REALTIME`, `MIXED` (`light.bakeMode`) |
+| `LightBakeState` | `NONE`, `NOT_BAKED`, `BAKED`, `STALE`, `OVERFLOW` (a Mixed light against the scene's bake) |
+| `LightEffect` | `NONE`, `PULSE`, `FLICKER`, `RANDOM`, `STROBE`, `CANDLE`, `FIRE`, `GENERATOR`, `LIGHTNING`, `PULSAR`, `FLUORESCENT_STARTER`, `FLUORESCENT_CLICKER`, `FLUORESCENT_RANDOM`, `CLOUDY`, `OVERCAST` (`light.effect`) |
+| `LightPattern` | `NONE`, `WAVE`, `INTERFERENCE`, `ROTOR`, `SHOCK`, `DISCO`, `DISCOBALL`, `WATER_SHIMMER`, `FIRE_SHIMMER` (`light.pattern`) |
 | `AreaLightShape` | `RECTANGLE`, `DISC` (`light.areaShape`) |
 | `LightState` | `OFF`, `ON`, `AUTO` |
 | `ShadowQuality` | `NONE`, `LOW`, `MEDIUM`, `HIGH` |
@@ -4191,7 +4334,7 @@ file's own environment: a game script never sees it, and a game global named `Te
 | `AmbientMode` | `COLOR`, `GRADIENT` (`scene.ambientMode`) |
 | `LightUnit` | `ENGINE`, `LUX`, `CANDELA`, `LUMEN`, `NITS` (`light.intensityUnit`) |
 | `SceneColorScale` | `FULL`, `HALF` |
-| `UIRenderMode` | `OVERLAY`, `CAMERA` (`scene.htmlUiRenderMode`) |
+| `UIRenderMode` | `OVERLAY`, `CAMERA`, `OVERLAY_ABOVE_LAYERS` (`scene.htmlUiRenderMode`) |
 | `TonemapMode` | `NONE`, `ACES`, `NEUTRAL`, `REINHARD`, `AGX` (`PostProcessingSettings.tonemap`) |
 | `MonochromeMode` | `GRAYSCALE`, `SEPIA` (`PostProcessingSettings.monochromeMode`) |
 | `CavityType` | `SCREEN`, `WORLD`, `BOTH` (`PostProcessingSettings.cavityType`) |
@@ -4199,7 +4342,7 @@ file's own environment: a game script never sees it, and a game global named `Te
 | `MaterialCullMode` | `AUTO`, `BACK`, `FRONT`, `OFF` |
 | `MaterialDepthWrite` | `AUTO`, `ENABLED`, `DISABLED` |
 | `MaterialDepthTest` | `AUTO`, `LESS`, `LESS_EQUAL`, `EQUAL`, `GREATER_EQUAL`, `GREATER`, `NOT_EQUAL`, `ALWAYS` |
-| `MaterialPassOrder` | `AFTER`, `BEFORE` |
+| `MaterialPassOrder` | `AFTER`, `BEFORE`, `TRANSPARENT` |
 | `MaterialStencilCompare` | `AUTO`, `DISABLED`, `NEVER`, `LESS`, `EQUAL`, `LESS_EQUAL`, `GREATER`, `NOT_EQUAL`, `GREATER_EQUAL`, `ALWAYS` |
 | `MaterialStencilOp` | `KEEP`, `ZERO`, `REPLACE`, `INCR_CLAMP`, `DECR_CLAMP`, `INVERT`, `INCR_WRAP`, `DECR_WRAP` |
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |
@@ -4353,7 +4496,9 @@ Rigidbody wrappers by index.
     (`FixedUpdate` -> `onFixedUpdate`, `LateUpdate` -> `onPostUpdate`). `check_script` warns.
 29. **Singletons: module tables are per instance.** A Unity `static Instance` has no direct
     equivalent (each attached script runs its file again): use `GameObject.persistSingleton(self)`
-    for a persistent manager, or keep shared state in a `require`d module table.
+    for a persistent manager, or keep shared state in a `require`d module table that no
+    GameObject has attached: `require` of an attached script's file returns a copy of its own,
+    not the attached instance.
 30. **After `DontDestroyOnLoad`**, wrappers of the object kept outside the script's own fields
     name the old scene once it moved: use `self.gameObject` or wrap again (2.8.1).
 31. **Event handlers cannot wait.** `onUpdate`, input events, `init`, `onEnable`, `onDisable`

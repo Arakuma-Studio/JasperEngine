@@ -78,11 +78,17 @@ namespace jasperengine{ namespace spline{
         // (0.5 + 0.5 d), b = flowSpeedScale, a = 1. Off, the colour stays white.
         bool writeFlow = false;
         float flowSpeedScale = 1.0f;
+        // added to every vertex's U and V after the tiling (Unity's texture offset)
+        float uvOffsetU = 0.0f;
+        float uvOffsetV = 0.0f;
     };
 
     struct SplineStripMesh{
         std::vector<SplineVertex> vertices;
         std::vector<uint32_t> indices;
+        // the material of each triangle (indices / 3), from its profile edge's first point (risers
+        // and caps take 0); empty when every point's material is 0
+        std::vector<uint8_t> materials;
         AABB bounds;
         // Vertices per station ring, including the extra slots creases and a closed profile's V
         // seam add. The first ringCount * ringVertexCount vertices are the rings in station order;

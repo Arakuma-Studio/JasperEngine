@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <system_error>
 
 using namespace jasperengine;
 namespace fs = std::filesystem;
@@ -85,6 +86,8 @@ namespace {
             {{AssetType::VertexColors, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".vcolors"}},
             // Fog Profiles (docs/specs/S101-vapor.md R1): the file holds no GUID, its .meta does
             {{AssetType::FogProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".fogprofile"}},
+            // a scene's baked lighting (S105 R84): a binary file, its GUID in its .meta
+            {{AssetType::LightBake, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".lightbake"}},
             // Tile Rules (docs/specs/S106-level-design.md R10): the file holds no GUID, its .meta does
             {{AssetType::TileRules, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".tilerules"}},
             // the maps the tile import reads (S106 R143): a .meta holds the GUID a linked import
@@ -168,6 +171,15 @@ fs::path editor::AssetTypes::identityFileOf(const fs::path& assetPath) {
 
 bool editor::AssetTypes::isSkippedDirectory(const std::string& name) {
     return name.rfind('.', 0) == 0 || name == "build";
+}
+
+bool editor::AssetTypes::isNestedProject(const fs::path& directory) {
+    std::error_code ec;
+    return fs::is_regular_file(directory / "project.yaml", ec);
+}
+
+bool editor::AssetTypes::isSkippedDirectoryAt(const fs::path& directory) {
+    return isSkippedDirectory(directory.filename().string()) || isNestedProject(directory);
 }
 
 bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {

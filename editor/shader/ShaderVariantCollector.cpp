@@ -63,6 +63,9 @@
 #include "component/VertexColorsComponent.h"
 #include "pool/VertexAnimationPool.h"
 #include "util/ProjectChecks.h"
+#include "lighting/BakedLightingData.h"
+#include "lighting/BakedLightingRuntime.h"
+#include "model/MeshAsset.h"
 #include "util/Util.h"
 
 #include <algorithm>
@@ -107,7 +110,28 @@ namespace {
         // S99: an Area Light, a spot or point light with an IES Profile (RenderSystem::checkLightsAndShadow)
         FACT_AREA_LIGHTS     = 1u << 18,
         FACT_IES_PROFILES    = 1u << 19,
+        // S105: a point or spot Light with a pattern ('Lpt'), the scene's bake holding depth tiles
+        // (MESH field 1 on the lit meshes that are not baked receivers, the fog's baked variants)
+        FACT_LIGHT_PATTERNS  = 1u << 20,
+        FACT_BAKED_DEPTH_TILES = 1u << 21,
     };
+
+    // S105 R87: the scene's bake, as the editor holds it or from its file (a scene the editor has
+    // not drawn), so a build lists the variants of its receivers and depth tiles
+    std::shared_ptr<const BakedLightingData> sceneBakeData(Scene* scene){
+        if (const BakedLightingRuntime* runtime = scene->findBakedLightingRuntime()){
+            if (runtime->hasData())
+                return runtime->getSharedData();
+        }
+        const std::string& path = scene->getBakedLighting().path;
+        if (path.empty())
+            return nullptr;
+        auto data = std::make_shared<BakedLightingData>();
+        std::string error;
+        if (!bakedlighting::loadFile(path, *data, error))
+            return nullptr;
+        return data;
+    }
 
     // whether a shader reference reads the scene depth with these features (manifest @require
     // scenedepth, shader library phase 3)
@@ -176,6 +200,9 @@ namespace {
                 }
                 if ((light->type == LightType::SPOT || light->type == LightType::POINT) && !light->iesProfile.empty()){
                     facts |= FACT_IES_PROFILES;
+                }
+                if ((light->type == LightType::SPOT || light->type == LightType::POINT) && light->pattern != LightPattern::NONE){
+                    facts |= FACT_LIGHT_PATTERNS;
                 }
             }
             if (registry->findComponent<CapsuleShadowCasterComponent>(entity)){
@@ -252,6 +279,7 @@ namespace {
         // RenderSystem::checkLightsAndShadow
         const LightState lightState = scene->getLightState();
         environment.lights = lightState == LightState::ON || (lightState == LightState::AUTO && (facts & FACT_LIGHTS));
+        environment.lightsWithoutLight = lightState == LightState::ON && !(facts & FACT_LIGHTS);
         // the device tier in effect while collecting (QualityResolver, as RenderSystem reads them)
         environment.lightCapacity = RenderSystem::getLightCapacity(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()));
         environment.shadows = (facts & FACT_SHADOW_LIGHTS) != 0;
@@ -279,7 +307,9 @@ namespace {
         environment.sceneDepth = (facts & FACT_SCENE_DEPTH) ||
             readsSceneDepth(scene->getDefaultCustomShader(ShaderType::MESH), {}) ||
             readsSceneDepth(scene->getDefaultCustomShader(ShaderType::POINTS), {}) ||
-            postProcessReadsDepth(scene);
+            postProcessReadsDepth(scene) ||
+            // depth of field's pre-pass (docs/specs/depth-of-field.md)
+            scene->getPostProcessing().depthOfFieldEnabled;
         environment.litQualityHigh = QualityResolver::litQuality(scene->getLitQuality()) == LitQuality::HIGH;
         // S57: capsule shadows of a scene enabling them; Tiled and contact shadows follow the
         // device's tier as well (lightingStates adds their other state); OIT a camera asking
@@ -295,6 +325,8 @@ namespace {
         environment.waterWake = (facts & FACT_WATER_WAKES) != 0;
         environment.areaLights = (facts & FACT_AREA_LIGHTS) != 0;
         environment.iesProfiles = (facts & FACT_IES_PROFILES) != 0;
+        environment.lightPatterns = (facts & FACT_LIGHT_PATTERNS) != 0;
+        environment.bakedDepthTiles = (facts & FACT_BAKED_DEPTH_TILES) != 0;
         // S100: Cavity's depth programs with normals ('Cvn'; collectSceneUnderTier adds a script's switch)
         environment.cavityNormals = scene->getPostProcessing().cavityEnabled;
         return environment;
@@ -311,6 +343,7 @@ namespace {
             (e.directionalLightsOnly ? (1ull << 32) : 0ull) |
             (e.areaLights ? (1ull << 36) : 0ull) | (e.iesProfiles ? (1ull << 37) : 0ull) |
             (e.ambient2D ? (1ull << 40) : 0ull) | (e.light2DSteps ? (1ull << 41) : 0ull) | (e.cavityNormals ? (1ull << 38) : 0ull) |
+            (e.lightsWithoutLight ? (1ull << 39) : 0ull) |
             // T3 R34: the tier a build may force
             (e.terrainForced ? (1ull << (static_cast<int>(e.terrainForcedTier) + 33)) : 0ull);
     }
@@ -385,6 +418,14 @@ namespace {
                     environment.shadowsHQ = highFilters && environment.shadows;
                     if (distinct.insert(environmentBits(environment)).second){
                         environments.push_back(environment);
+                    }
+                    // Light State On without a Light: a script adding one reaches the lit variants
+                    if (environment.lightsWithoutLight){
+                        MeshShaderEnvironment lit = environment;
+                        lit.lightsWithoutLight = false;
+                        if (distinct.insert(environmentBits(lit)).second){
+                            environments.push_back(lit);
+                        }
                     }
                     // a script setting maxLightsPerObject reaches the other capacity tiers
                     if (allLightCapacities && environment.lights){
@@ -557,14 +598,18 @@ namespace {
         probe.size = size;
 
         // Loaded as a scene loads it, into a scene of its own (the node meshes the file makes
-        // are its children), then released as closing that scene would
-        Scene scene(EntityPool::System);
+        // are its children), then released as closing that scene would. The model's entities are
+        // content: user ids, as in the scene it comes from (the 1000 system ids are the editor's
+        // own; a model with many nodes and animations took them all and logged an error at every
+        // Play start). Its animations make no entities: the probe reads meshes only.
+        Scene scene;
         Entity entity = scene.createEntity();
         scene.addComponent<Transform>(entity, {});
         scene.addComponent<MeshComponent>(entity, {});
         ModelComponent modelComponent;
         modelComponent.mergeStaticMeshes = mergeStaticMeshes;
         modelComponent.needUpdateModel = false;
+        modelComponent.animationEntities = false;
         scene.addComponent<ModelComponent>(entity, modelComponent);
 
         std::shared_ptr<MeshSystem> meshSystem = scene.getSystem<MeshSystem>();
@@ -645,8 +690,20 @@ namespace {
     class Collector {
     public:
         Collector(Scene* scene, const std::vector<MeshShaderEnvironment>& environments, const std::vector<bool>& postColor, std::set<ShaderKey>& keys,
-                  const fs::path& projectRoot):
-            scene(scene), environments(environments), postColor(postColor), keys(keys), projectRoot(projectRoot) {}
+                  const fs::path& projectRoot, std::shared_ptr<const BakedLightingData> bake = nullptr):
+            scene(scene), environments(environments), postColor(postColor), keys(keys), projectRoot(projectRoot), bake(std::move(bake)) {}
+
+        // S105: the variant field a submesh of the scene asks for as a baked receiver
+        // (RenderSystem::bakedLightingInput: 2 masks, 3 with bounce light)
+        uint8_t receiverField(EntityRegistry* registry, Entity entity, unsigned int submesh) const{
+            if (!bake || registry != scene || bake->maskLayersPerPage <= 0)
+                return 0;
+            for (const BakedReceiver& receiver : bake->receivers){
+                if (receiver.entity == entity && receiver.submesh == submesh)
+                    return bake->bounceLayersPerPage > 0 ? 3 : 2;
+            }
+            return 0;
+        }
 
         void collect(const editor::ShaderVariantContent& content){
             EntityRegistry* registry = content.registry;
@@ -826,6 +883,9 @@ namespace {
         std::set<ShaderKey>& keys;
         // where a Title Art Renderer's document is read (its animations' variants)
         const fs::path& projectRoot;
+        // S105: the scene's bake, and the receiver field of the submesh being collected (receiverField)
+        std::shared_ptr<const BakedLightingData> bake;
+        uint8_t bakedInput = 0;
 
         // The effective custom shader: the component's, the scene default, or built-in, with
         // the features the component enables and the define of its blend mode
@@ -884,6 +944,7 @@ namespace {
             // mesh's or the scene's, with its features; the depth pass's library program
             const std::string& sceneMeshShader = scene->getDefaultCustomShader(ShaderType::MESH);
             SubmeshShaderInputs inputs = RenderSystem::getSubmeshShaderInputs(mesh, submesh, terrain, instmesh, mirror, sceneMeshShader);
+            inputs.bakedLighting = bakedInput;
             // T3 R34, T6 R40: a terrain with an attached Automatic volume ships its holed variant, so a
             // first in-game dig finds it in the build
             if (terrain && !inputs.terrainHoles){
@@ -1061,16 +1122,27 @@ namespace {
                 return;
             }
 
+            // a .mesh asset the scene has not read yet (MeshSystem reads it as the scene loads, S98
+            // F1; a build's list is made without that): the geometry its file gives
+            std::unique_ptr<MeshComponent> fromAsset;
+            if (!mesh.meshAsset.empty() && meshBuffers(mesh).empty()){
+                fromAsset = std::make_unique<MeshComponent>(mesh);
+                if (!MeshAsset::load(mesh.meshAsset.path, *fromAsset))
+                    fromAsset.reset();
+            }
+            const MeshComponent& drawn = fromAsset ? *fromAsset : mesh;
             // A mesh with no geometry is not drawn (RenderSystem::loadMesh)
-            const std::vector<const Buffer*> buffers = meshBuffers(mesh);
+            const std::vector<const Buffer*> buffers = meshBuffers(drawn);
             if (buffers.empty()){
                 return;
             }
-            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
-                collectSubmesh(mesh, mesh.submeshes[s], &buffers, nullptr, instmesh, mirror, lattice, vat);
+            for (unsigned int s = 0; s < drawn.numSubmeshes; s++){
+                bakedInput = receiverField(registry, entity, s);
+                collectSubmesh(drawn, drawn.submeshes[s], &buffers, nullptr, instmesh, mirror, lattice, vat);
                 if (s == 0 && lentBaseColor)
-                    collectSubmesh(mesh, lent(mesh.submeshes[s]), &buffers, nullptr, instmesh, mirror, lattice, vat);
+                    collectSubmesh(drawn, lent(drawn.submeshes[s]), &buffers, nullptr, instmesh, mirror, lattice, vat);
             }
+            bakedInput = 0;
         }
 
         // RenderSystem's rules (updateMeshLods, loadMesh's lodFadeCapable): levels and a fade
@@ -1107,8 +1179,10 @@ namespace {
                 if (s < mesh.numSubmeshes && mesh.submeshes[s].overrideFields != 0){
                     MeshSystem::applySubmeshOverride(mesh.submeshes[s], submesh);
                 }
+                bakedInput = receiverField(registry, entity, (unsigned int)s);
                 collectSubmesh(mesh, submesh, nullptr, nullptr, instmesh, mirror, lattice, vat);
             }
+            bakedInput = 0;
             outlineKeys = outlinedBefore;
         }
 
@@ -1454,7 +1528,7 @@ const std::vector<std::string>& editor::ShaderVariantCollector::getScriptableEff
         "filmGrainEnabled", "sharpenEnabled", "bloomEnabled", "blurEnabled",
         "colorGradingEnabled", "monochromeEnabled", "vignetteEnabled", "ditherEnabled", "renderScale",
         "vhsEnabled", "halationEnabled", "filmDamageEnabled", "filmGrainType", "dynamicResolutionEnabled",
-        "glitchEnabled"
+        "glitchEnabled", "depthOfFieldEnabled"
     };
     return fields;
 }
@@ -1635,7 +1709,10 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                                                            bool scriptsSetLight2D, bool scriptsAddOutlines){
     const std::vector<bool> postColor = postColorStates(scene, scriptsSetPostProcessing);
 
-    const uint32_t sceneFacts = collectFacts(sceneContent, scene);
+    // S105: the scene's bake (its receivers and depth tiles decide variants of their own)
+    const std::shared_ptr<const BakedLightingData> bake = sceneBakeData(scene);
+    const bool bakedDepthTiles = bake && bake->depthAtlasSize > 0 && bake->depthTileSize > 0 && !bake->depth.empty();
+    const uint32_t sceneFacts = collectFacts(sceneContent, scene) | (bakedDepthTiles ? (uint32_t)FACT_BAKED_DEPTH_TILES : 0u);
     std::vector<uint32_t> prefabFacts;
     uint32_t allFacts = sceneFacts;
     for (const ShaderVariantContent& prefab : prefabContents){
@@ -1662,6 +1739,17 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     const bool cavity = scene->getPostProcessing().cavityEnabled;
     const bool scriptsSwitchCavity = scriptsName(getScriptableCavityFields()[0]);
     const bool scriptsPickCavityType = scriptsName(getScriptableCavityFields()[1]);
+    // depth of field's pre-pass: a script naming its switch may turn it on (depth programs for all)
+    if (scriptsName("depthOfFieldEnabled")){
+        const size_t own = environments.size();
+        for (size_t e = 0; e < own; e++){
+            if (environments[e].sceneDepth)
+                continue;
+            MeshShaderEnvironment other = environments[e];
+            other.sceneDepth = true;
+            environments.push_back(other);
+        }
+    }
     if (scriptsSwitchCavity){
         const size_t own = environments.size();
         for (size_t e = 0; e < own; e++){
@@ -1671,7 +1759,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
         }
     }
 
-    Collector collector(scene, environments, postColor, keys, projectRoot);
+    Collector collector(scene, environments, postColor, keys, projectRoot, bake);
     collector.allOutlineKeys = scriptsAddOutlines;
     collector.collect(sceneContent);
     for (const ShaderVariantContent& prefab : prefabContents){
@@ -1700,6 +1788,23 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                 keys.insert(ShaderPool::getShaderKey(ShaderType::CAVITY, ShaderPool::getCavityProperties(candidate != CavityType::WORLD, candidate != CavityType::SCREEN)));
         }
     }
+    // #78: the background's vignette and dither under the in-shader colour: the scene's at this
+    // tier, or any tier when a script may switch effects (the uber pass's would take them over or
+    // leave them); a script naming the switches (none: all, as plausibleUberFeatures) may turn
+    // them on
+    {
+        const PostProcessingSettings& post = scene->getPostProcessing();
+        const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(post);
+        const bool vignetteOrDither = (post.vignetteEnabled && post.vignetteIntensity > 0.0f) || post.ditherEnabled;
+        bool namesEffect = false;
+        for (const std::string& name : scriptPostProcessingFields)
+            namesEffect = namesEffect || std::find(getScriptableEffectFields().begin(), getScriptableEffectFields().end(), name) !=
+                                         getScriptableEffectFields().end();
+        const bool scriptsSwitchBackground = scriptsSetPostProcessing && (!namesEffect || scriptsName("vignetteEnabled") ||
+                                                                          scriptsName("ditherEnabled"));
+        if ((vignetteOrDither && ((tiers.tailColor && tiers.tailGrade) || scriptsSetPostProcessing)) || scriptsSwitchBackground)
+            keys.insert(ShaderPool::getShaderKey(ShaderType::BACKGROUND, 0));
+    }
     if (scene->isSSREnabled()){
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR, 0));
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR_BLUR, 0));
@@ -1724,6 +1829,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     // and the ones its scripts plausibly switch to; the bloom and blur chain's programs with them
     bool bloom = false;
     bool blur = false;
+    bool depthOfField = false;
     bool halation = false;
     // a Pixel Perfect Camera's Stretch Fill: the sharp bilinear upscale alone and with each set of
     // the post-processing's features (S41 R11)
@@ -1747,8 +1853,17 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
         // halation without bloom runs its own prefilter and down pass (S13)
         halation = halation || ((features & UBER_HALATION) && !(features & UBER_BLOOM));
     }
-    // ShaderType::BLOOM bits: 'Pre' 1, 'Thr' 2, 'Ups' 4, 'Mix' 8 (RenderSystem::loadBloomProgram)
-    if (bloom || blur || halation){
+    // ShaderType::BLOOM bits: 'Pre' 1, 'Thr' 2, 'Ups' 4, 'Mix' 8, 'Coc' 16 (RenderSystem::loadBloomProgram)
+    // depth of field's chain and composite: the scene's, or a script naming its switch (no names: any switch)
+    {
+        bool namesEffect = false;
+        for (const std::string& name : scriptPostProcessingFields)
+            namesEffect = namesEffect || std::find(getScriptableEffectFields().begin(), getScriptableEffectFields().end(), name) !=
+                                         getScriptableEffectFields().end();
+        depthOfField = scene->getPostProcessing().depthOfFieldEnabled ||
+                       (scriptsSetPostProcessing && (!namesEffect || scriptsName("depthOfFieldEnabled")));
+    }
+    if (bloom || blur || halation || depthOfField){
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 0));
     }
     if (halation){
@@ -1761,6 +1876,13 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     if (blur){
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 1u));
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 4u));
+    }
+    // depth of field's chain: its weighted prefilter ('Pre,Coc'), the blur's down and up, and its
+    // composite ('Coc')
+    if (depthOfField){
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 1u | 16u));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 4u));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 16u));
     }
     // a light casting 3D shadows copies the static shadow cache back and clears slots with the
     // shadow cache's program (RenderSystem::renderShadowMaps)
@@ -1776,6 +1898,12 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     // can switch a light's type or shadows, so any shadowed light asks for it)
     if ((allFacts & FACT_VOLUMETRIC_FOG) && (allFacts & FACT_SHADOW_LIGHTS)){
         keys.insert(ShaderPool::getShaderKey(ShaderType::VOLUMETRIC_FOG, 1));
+    }
+    // S105 R40: a BAKED fog light with a depth tile scatters through the fog's 'Btl' variants (with
+    // 'Pnt' too while a point light's shadow map is also selected)
+    if ((allFacts & FACT_VOLUMETRIC_FOG) && (allFacts & FACT_BAKED_DEPTH_TILES)){
+        keys.insert(ShaderPool::getShaderKey(ShaderType::VOLUMETRIC_FOG, 2));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::VOLUMETRIC_FOG, 3));
     }
     // 2D lights with shadows render occluder segments through the shadow2d pass, once an
     // occluder exists (a script can spawn one, so the light alone asks for it)

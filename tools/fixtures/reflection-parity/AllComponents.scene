@@ -3367,10 +3367,66 @@ entities:
         weight: 0.6
   - type: Entity
     entity: 1113
-    name: LevelComponent
+    name: DecalProjectorComponent
     components:
       transform:
         position: [112, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      decalprojector:
+        enabled: false
+        size: [2.5, 0.8, 0.4]
+        maxAngle: 45
+        surfaceOffset: 0.01
+        depthBias: 3.5
+  - type: Entity
+    entity: 1114
+    name: AudioListenerComponent
+    components:
+      transform:
+        position: [113, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      audiolistener:
+        enabled: false
+  - type: Entity
+    entity: 1115
+    name: AudioReverbZoneComponent
+    components:
+      transform:
+        position: [114, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      audioreverbzone:
+        enabled: false
+        minDistance: 7.1
+        maxDistance: 5.6
+        outputGroup: "text: [1, 2]"
+        wet: 2.7
+        roomSize: 3.1
+        damp: 3.9
+        width: 1
+  - type: Entity
+    entity: 1116
+    name: LevelComponent
+    components:
+      transform:
+        position: [115, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3383,11 +3439,11 @@ entities:
         depth: 2
         color: [0.85, 0.42, 0.31, 1]
   - type: Entity
-    entity: 1114
+    entity: 1117
     name: LevelWorldComponent
     components:
       transform:
-        position: [113, 0, 0]
+        position: [116, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3401,14 +3457,14 @@ entities:
         spacing: 8
         streaming: neighbours
         neighbourSteps: 2
-        focus: [1113]
+        focus: [1116]
         confineCamera: true
   - type: Entity
-    entity: 1115
+    entity: 1118
     name: ObjectLayerComponent
     components:
       transform:
-        position: [114, 0, 0]
+        position: [117, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3419,11 +3475,11 @@ entities:
       objectlayer:
         snap: cellbottom
   - type: Entity
-    entity: 1116
+    entity: 1119
     name: MapImportComponent
     components:
       transform:
-        position: [115, 0, 0]
+        position: [118, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3436,4 +3492,4 @@ entities:
         autoLayers: rules
         ids:
           - id: a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3
-            entity: 1113
+            entity: 1116

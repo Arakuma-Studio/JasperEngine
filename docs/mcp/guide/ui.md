@@ -261,6 +261,14 @@ arguments change it. They are editor preferences, not undoable, and not saved wi
   but localhost fail with `offline`, also while playing (jasper://docs/networking);
   `maximize_on_play`, `show_stats`.
 
+## Which canvas a UI number is for
+
+Outside Play the Game view lays UI out at its own canvas (a simulated 1280x590 phone under Fit
+Width), but a UI element's values are its layout at the project canvas: what the scene saves.
+Tools that read or write values (`get_entity`, `set_properties`, `set_transform`, `create_ui`,
+`set_rect_layout`) use that layout and return `layout_canvas`; tools about what is on screen
+(`screenshot`, `inspect_ui`, `assert_ui`) use the view's and return its `canvas` or `viewport`.
+
 ## Input Field text in any language
 
 An Input Field takes any character, emoji and other characters beyond U+FFFF included, on every
@@ -288,8 +296,9 @@ In Lua, `text.width` and `text.height` are final right after `text.text = ...`.
 `Text` (TMP's outline and underlay): `outlineWidth` (UI units outside the glyph edge), `outlineColor`,
 `shadowEnabled`, `shadowColor`, `shadowOffset` (UI units, right and down: (2, 2)), `shadowSoftness`
 (blur radius), `shadowDilate` (the shadow grows). Either one draws the text from a signed-distance
-atlas (one draw call, the face, outline and shadow in one shader pass); plain texts keep their bitmap
-atlas. Inspector: Text > Outline and Shadow foldouts. Lua `text.outlineWidth = 3`, colours sRGB as
+atlas in two draws over the whole string, its shadows and outlines, then its faces (TMP's order: no
+glyph's outline or shadow covers its neighbour's face); outline and shadow reach at most 128 atlas
+pixels past the glyph (about 128 UI units at 32 px and more); plain texts keep their bitmap atlas. Inspector: Text > Outline and Shadow foldouts. Lua `text.outlineWidth = 3`, colours sRGB as
 `text.color`; MCP `create_ui` text props `outline: {width, color}` and `shadow: {offset, color,
 softness, dilate}` (colours linear like every MCP colour), or `set_properties` on TextComponent.
 `visibleCharacters` (TMP `maxVisibleCharacters`, -1 all) draws only the first N characters, the

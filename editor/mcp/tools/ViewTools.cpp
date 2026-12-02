@@ -33,6 +33,7 @@
 #include "mcp/McpContext.h"
 #include "mcp/McpRefs.h"
 #include "mcp/McpRegistry.h"
+#include "mcp/McpServer.h"
 #include "mcp/McpSchema.h"
 #include "mcp/McpValues.h"
 
@@ -46,6 +47,8 @@
 #include "net/Http.h"
 #include "mcp/McpActivityWindow.h"
 #include "component/CameraComponent.h"
+#include "component/SkyboxComponent.h"
+#include "manager/SceneManager.h"
 #include "render/SceneRender.h"
 #include "render/SceneRender2D.h"
 #include "pool/ShaderPool.h"
@@ -76,6 +79,7 @@
 #include "window/SceneWindow.h"
 #include "window/SystemsWindow.h"
 #include "window/UndoHistoryWindow.h"
+#include "lighting/LightingWindow.h"
 #include "util/UiItemLocator.h"
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseViewport.h"
@@ -137,6 +141,43 @@ bool w3::isFlatPng(const std::vector<uint8_t>& png, std::string& colour) {
     }
     stbi_image_free(pixels);
     return flat;
+}
+
+void w3::differenceMatte(const uint8_t* black, const uint8_t* white, size_t pixels, std::vector<uint8_t>& rgba) {
+    // under this many levels of difference the background is not told from the objects: all opaque
+    constexpr int MIN_BACKGROUND_SPREAD = 16;
+    auto spread = [&](size_t i) {
+        int sum = 0;
+        for (int c = 0; c < 3; c++) sum += std::max(0, (int)white[i * 4 + c] - (int)black[i * 4 + c]);
+        return sum / 3.0f;
+    };
+    size_t backgroundPixel = 0;
+    float backgroundSpread = 0.0f;
+    for (size_t i = 0; i < pixels; i++) {
+        const float d = spread(i);
+        if (d > backgroundSpread) {
+            backgroundSpread = d;
+            backgroundPixel = i;
+        }
+    }
+    rgba.assign(pixels * 4, 0);
+    const bool separable = backgroundSpread >= MIN_BACKGROUND_SPREAD;
+    // the few levels a frame's dithering moves a pixel between the two draws: still background, still opaque
+    constexpr float DITHER = 4.0f / 255.0f;
+    for (size_t i = 0; i < pixels; i++) {
+        float alpha = separable ? std::clamp(1.0f - spread(i) / backgroundSpread, 0.0f, 1.0f) : 1.0f;
+        if (alpha <= DITHER) alpha = 0.0f;
+        else if (alpha >= 1.0f - DITHER) alpha = 1.0f;
+        const uint8_t a = (uint8_t)std::lround(alpha * 255.0f);
+        rgba[i * 4 + 3] = a;
+        if (a == 0) continue;
+        for (int c = 0; c < 3; c++) {
+            // over black: alpha * colour + (1 - alpha) * what the black background drew there
+            const float backgroundLevel = separable ? black[backgroundPixel * 4 + c] : 0.0f;
+            const float colour = (black[i * 4 + c] - (1.0f - alpha) * backgroundLevel) / alpha;
+            rgba[i * 4 + c] = (uint8_t)std::clamp((int)std::lround(colour), 0, 255);
+        }
+    }
 }
 
 namespace {
@@ -330,22 +371,23 @@ using CaptureJobPtr = std::shared_ptr<CaptureJob>;
 void captureGame(const CaptureJobPtr& job);
 void captureScene(const CaptureJobPtr& job);
 
-// RGB(A) rows → PNG, scaled down to maxWidth; analyses flatness on the way
-[[maybe_unused]] bool encodePixels(const uint8_t* pixels, int width, int height, int channels, int maxWidth,
-                  std::vector<uint8_t>& png, int& outWidth, int& outHeight) {
-    std::vector<uint8_t> rgb(static_cast<size_t>(width) * height * 3);
+// RGB(A) rows → PNG (RGB, or RGBA with keepAlpha), scaled down to maxWidth
+bool encodePixels(const uint8_t* pixels, int width, int height, int channels, int maxWidth,
+                  std::vector<uint8_t>& png, int& outWidth, int& outHeight, bool keepAlpha = false) {
+    const int outChannels = keepAlpha && channels == 4 ? 4 : 3;
+    std::vector<uint8_t> rgb(static_cast<size_t>(width) * height * outChannels);
     for (int i = 0; i < width * height; i++) {
-        rgb[i * 3 + 0] = pixels[i * channels + 0];
-        rgb[i * 3 + 1] = pixels[i * channels + 1];
-        rgb[i * 3 + 2] = pixels[i * channels + 2];
+        for (int c = 0; c < outChannels; c++) rgb[i * outChannels + c] = pixels[i * channels + c];
     }
     outWidth = width;
     outHeight = height;
     if (maxWidth > 0 && width > maxWidth) {
         outWidth = maxWidth;
         outHeight = std::max(1, static_cast<int>(static_cast<long long>(height) * maxWidth / width));
-        std::vector<uint8_t> scaled(static_cast<size_t>(outWidth) * outHeight * 3);
-        if (!stbir_resize_uint8_srgb(rgb.data(), width, height, 0, scaled.data(), outWidth, outHeight, 0, STBIR_RGB)) {
+        std::vector<uint8_t> scaled(static_cast<size_t>(outWidth) * outHeight * outChannels);
+        // (STBIR_RGBA: straight alpha, weighted by it while it scales)
+        if (!stbir_resize_uint8_srgb(rgb.data(), width, height, 0, scaled.data(), outWidth, outHeight, 0,
+                                     outChannels == 4 ? STBIR_RGBA : STBIR_RGB)) {
             return false;
         }
         rgb.swap(scaled);
@@ -356,7 +398,7 @@ void captureScene(const CaptureJobPtr& job);
         const uint8_t* begin = static_cast<const uint8_t*>(data);
         bytes->insert(bytes->end(), begin, begin + size);
     };
-    return stbi_write_png_to_func(append, &png, outWidth, outHeight, 3, rgb.data(), outWidth * 3) != 0;
+    return stbi_write_png_to_func(append, &png, outWidth, outHeight, outChannels, rgb.data(), outWidth * outChannels) != 0;
 }
 
 // S99 R6: the frame checks of the scene the job shot, as findings, the first one's fix in next
@@ -566,6 +608,112 @@ void readGameView(const CaptureJobPtr& job, uint32_t sceneId, bool running) {
     readFramebuffer(job, fb, std::move(info), hasCanvasRect ? &canvasRect : nullptr);
 }
 
+// #502: the Game view drawn twice, over a black and over a white background with the sky hidden,
+// and the difference matte of the two as an RGBA image (straight alpha). A still frame only (a
+// stopped scene's preview or a paused game), so the two draws show the same thing; every backend
+// and render path the same way, post-processing included
+void captureMatte(const CaptureJobPtr& job, uint32_t sceneId, bool paused) {
+    McpContext& ctx = job->call->ctx();
+    Project* project = ctx.project();
+    SceneProject* sp = project->getScene(sceneId);
+    // the scene whose background clears the frame (a scene load may have replaced the played one)
+    Scene* scene = sp ? sp->scene : nullptr;
+    if (paused && project->isPlayedSceneReplaced(sceneId)) {
+        if (Scene* loaded = SceneManager::getScenePtr(SceneManager::getCurrentSceneId())) scene = loaded;
+    }
+    if (!scene) {
+        job->fail("The scene is gone.");
+        return;
+    }
+    // what the capture changed, put back however it ends (done, failed, cancelled, the editor
+    // closing): the last holder of it restores the scene, if it still exists
+    struct Matte {
+        uint32_t sceneId = NULL_PROJECT_SCENE;
+        Scene* scene = nullptr;
+        Vector4 background;
+        bool skyWasVisible = false;
+        bool hasSky = false;
+        std::vector<uint8_t> black;
+        int frames = 0;
+        bool white = false;
+        bool alive() const {
+            if (!McpServer::get().isStarted()) return false;
+            Project* p = McpServer::get().context().project();
+            SceneProject* s = p ? p->getScene(sceneId) : nullptr;
+            if (!s) return false;
+            if (s->scene == scene) return true;
+            const std::vector<Scene*> running = SceneManager::getScenePtrs();
+            return std::find(running.begin(), running.end(), scene) != running.end();
+        }
+        ~Matte() {
+            if (!alive()) return;
+            scene->setBackgroundColor(background);
+            auto skyArray = scene->getComponentArray<SkyboxComponent>();
+            if (hasSky && skyArray && skyArray->size() > 0) skyArray->getComponentFromIndex(0).visible = skyWasVisible;
+            McpServer::get().context().project()->getScene(sceneId)->needUpdateRender = true;
+        }
+    };
+    auto matte = std::make_shared<Matte>();
+    matte->sceneId = sceneId;
+    matte->scene = scene;
+    matte->background = scene->getBackgroundColor();
+    auto skies = scene->getComponentArray<SkyboxComponent>();
+    if (skies && skies->size() > 0) {
+        matte->hasSky = true;
+        matte->skyWasVisible = skies->getComponentFromIndex(0).visible;
+        skies->getComponentFromIndex(0).visible = false;
+    }
+    scene->setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+    sp->needUpdateRender = true;
+    // drawn again over each background, then read: three frames, as the preview's own settle
+    job->call->waitUntil([job, matte, sceneId]() {
+        McpContext& c = job->call->ctx();
+        if (!matte->alive()) return true;
+        c.project()->getScene(sceneId)->needUpdateRender = true;
+        if (++matte->frames < 3) return false;
+        Framebuffer* fb = c.gameWindow()->getFramebuffer();
+        if (!matte->white) {
+            if (!fb || !fb->isCreated() || !GraphicUtils::readFramebufferRGBA(fb, matte->black)) return true;
+            matte->white = true;
+            matte->frames = 0;
+            matte->scene->setBackgroundColor(1.0f, 1.0f, 1.0f, 1.0f);
+            return false;
+        }
+        return true;
+    }, job->remainingMs(), [job, matte, sceneId](bool timedOut) mutable {
+        McpContext& c = job->call->ctx();
+        if (!matte->alive()) {
+            job->fail("The scene closed (or Play stopped) during the transparent screenshot.");
+            return;
+        }
+        Framebuffer* fb = c.gameWindow()->getFramebuffer();
+        std::vector<uint8_t> white;
+        const bool read = !timedOut && matte->white && fb && fb->isCreated() && GraphicUtils::readFramebufferRGBA(fb, white) &&
+                          white.size() == matte->black.size();
+        std::vector<uint8_t> black = std::move(matte->black);
+        // the scene as it was, now (the rest of this reply reads nothing of it)
+        matte.reset();
+        if (!read) {
+            job->fail("The Game view did not draw the two frames of a transparent screenshot in time.");
+            return;
+        }
+        const int width = static_cast<int>(fb->getWidth());
+        const int height = static_cast<int>(fb->getHeight());
+        std::vector<uint8_t> rgba;
+        w3::differenceMatte(black.data(), white.data(), static_cast<size_t>(width) * height, rgba);
+        std::vector<uint8_t> png;
+        int outWidth = 0, outHeight = 0;
+        if (!encodePixels(rgba.data(), width, height, 4, job->req.maxWidth, png, outWidth, outHeight, true)) {
+            job->fail("Encoding the screenshot failed.");
+            return;
+        }
+        SceneProject* s = c.project()->getScene(sceneId);
+        Json info = {{"scene", McpRefs::sceneJson(c.project(), *s)}, {"playing", s->playState != ScenePlayState::STOPPED},
+                     {"alpha", "straight"}};
+        finishWithPng(job, std::move(png), outWidth, outHeight, width, height, std::move(info));
+    });
+}
+
 void captureGame(const CaptureJobPtr& job) {
     const CallPtr& call = job->call;
     McpContext& ctx = call->ctx();
@@ -595,6 +743,11 @@ void captureGame(const CaptureJobPtr& job) {
             });
             return;
         }
+        // two draws of one frame: the game must stand still between them
+        if (job->req.transparent && sp->playState != ScenePlayState::PAUSED) {
+            job->fail("transparent needs a still frame: pause the game (play pause) or stop it first.");
+            return;
+        }
         // PLAYING redraws every frame; PAUSED only on demand
         if (sp->playState == ScenePlayState::PAUSED) sp->needUpdateRender = true;
         auto frames = std::make_shared<int>(0);
@@ -622,7 +775,8 @@ void captureGame(const CaptureJobPtr& job) {
                     job->fail("The running game did not render a frame in time.");
                 return;
             }
-            readGameView(job, playId, true);
+            if (job->req.transparent) captureMatte(job, playId, true);
+            else readGameView(job, playId, true);
         });
         return;
     }
@@ -704,7 +858,8 @@ void captureGame(const CaptureJobPtr& job) {
             }
             return;
         }
-        readGameView(job, sceneId, false);
+        if (job->req.transparent) captureMatte(job, sceneId, false);
+        else readGameView(job, sceneId, false);
     });
 }
 
@@ -949,6 +1104,20 @@ void captureView(const CallPtr& call, const CaptureRequest& request, std::functi
                   "\"show\"} first.");
         return;
     }
+    // the played scene's views (a stopped scene's Scene view still draws beside it)
+    bool playedView = request.view == "game";
+    if (request.view == "scene") {
+        std::string unused;
+        SceneProject* shown = resolveViewScene(call->ctx().project(), request.scene, unused);
+        playedView = shown && shown->id == call->ctx().project()->getPlaySessionSceneId();
+    }
+    // (a paused game draws on demand as always)
+    SceneProject* played = call->ctx().project()->getScene(call->ctx().project()->getPlaySessionSceneId());
+    if (playedView && call->ctx().app().isGameRenderOff() && played && played->playState == ScenePlayState::PLAYING) {
+        job->fail("The game runs without rendering (play render: false): nothing draws. Pause it (play pause) or send play "
+                  "{action: \"set\", render: true} first.");
+        return;
+    }
     auto capture = [job]() {
         if (job->req.view == "game") captureGame(job);
         else if (job->req.view == "scene") captureScene(job);
@@ -1007,6 +1176,11 @@ void screenshotTool(const CallPtr& call) {
     request.timeoutMs = static_cast<int>(std::clamp(args.value("timeout_seconds", 30.0), 1.0, 600.0) * 1000.0);
     request.deviceOverlay = args.value("device_overlay", true);
     request.findings = true;
+    request.transparent = args.value("transparent", false);
+    if (request.transparent && request.view != "game") {
+        call->fail("transparent is for view \"game\" (the scene through its camera, its background made transparent).");
+        return;
+    }
     if (request.view != "game" && request.view != "scene" && request.view != "editor" && request.view != "title_designer") {
         call->fail("view must be \"game\" (the Game view: the running game, or the scene through its game camera), "
                    "\"scene\" (a Scene view with gizmos), \"editor\" (the whole editor window) or \"title_designer\" (that window).");
@@ -1028,6 +1202,7 @@ void screenshotTool(const CallPtr& call) {
         }
         if (result.info.value("playing", false)) text += ", playing";
         text += ".";
+        if (result.info.contains("alpha")) text += " RGBA: the background is transparent (straight alpha).";
         if (result.info.contains("canvas_rect_in_image")) {
             const Json& r = result.info["canvas_rect_in_image"];
             text += " Game canvas " + std::to_string(result.info["canvas"].value("width", 0)) + "x" +
@@ -1041,6 +1216,18 @@ void screenshotTool(const CallPtr& call) {
         }
         if (result.info.contains("saved_to")) text += " Saved to " + result.info["saved_to"].get<std::string>() + ".";
         if (!result.note.empty()) text += " Note: " + result.note;
+        // #46: a Game view image is the view's own size, smaller than asked: a fixed game resolution
+        // renders (and shoots) the game at that size whatever the editor window is
+        int fixedWidth = 0, fixedHeight = 0;
+        float fixedDpi = 0.0f;
+        const int asked = call->args().value("max_width", 1024);
+        GameWindow* gw = call->ctx().gameWindow();
+        if (result.info.value("view", std::string()) == "game" && !result.info.contains("next") && gw &&
+            !gw->getFixedResolution(fixedWidth, fixedHeight, fixedDpi) && (asked == 0 || result.info.value("source_width", 0) < asked)) {
+            result.info["next"] = "The image is the Game view's size (" + std::to_string(result.info.value("source_width", 0)) + "x" +
+                                  std::to_string(result.info.value("source_height", 0)) +
+                                  "); configure_game_view {resolution: \"1920x1080\"} renders the game, and its screenshots, at that size.";
+        }
         ToolResult reply = ToolResult::success(text, result.info);
         reply.images.push_back(std::move(result.image));
         call->reply(std::move(reply));
@@ -1144,6 +1331,166 @@ const std::map<std::string, bool SceneDisplaySettings::*>& displayFlags() {
     return flags;
 }
 
+// The end of a set_scene_camera call: saved, the display flags applied, the camera reported
+void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::string> changed) {
+    const Json& a = call->args();
+    Project* p = call->ctx().project();
+    SceneProject* s = p->getScene(sceneId);
+    if (!s || !s->sceneRender || !s->sceneRender->getCamera()) {
+        call->fail("The scene closed.");
+        return;
+    }
+    if (!changed.empty()) p->saveWorkspaceFile();
+    if (a.contains("display")) {
+        for (auto it = a["display"].begin(); it != a["display"].end(); ++it) {
+            if (it.key() == "grid_spacing_2d" && it.value().is_number()) s->displaySettings.gridSpacing2D = it.value().get<float>();
+            else if (it.key() == "grid_spacing_3d" && it.value().is_number()) s->displaySettings.gridSpacing3D = it.value().get<float>();
+            else if (it.key() == "draw_mode") drawModeFromKey(it.value().get<std::string>(), s->displaySettings.drawMode);
+            else if (it.key() == "vertex_color_channel") vertexColorChannelFromKey(it.value().get<std::string>(), s->displaySettings.vertexColorChannel);
+            else if (displayFlags().count(it.key())) s->displaySettings.*(displayFlags().at(it.key())) = it.value().get<bool>();
+        }
+        changed.push_back("display");
+        // a view preference, kept per scene in the workspace file (as the Gizmos menu does)
+        p->saveWorkspaceFile();
+    }
+    s->needUpdateRender = true;
+    Json data = {{"scene", McpRefs::sceneJson(p, *s)}, {"camera", sceneCameraJson(s)}, {"changed", changed}};
+    Json displayJson = Json::object();
+    for (const auto& [name, member] : displayFlags()) displayJson[name] = s->displaySettings.*member;
+    displayJson["draw_mode"] = drawModeKey(s->displaySettings.drawMode);
+    if (s->displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR)
+        displayJson["vertex_color_channel"] = vertexColorChannelKey(s->displaySettings.vertexColorChannel);
+    data["display"] = displayJson;
+    std::string text = (changed.empty() ? "Scene view camera of \"" : "Moved the Scene view camera of \"") + s->name +
+                       "\": " + data["camera"].dump() + ".";
+    if (std::find(changed.begin(), changed.end(), "left_preview") != changed.end()) {
+        text += " Left the camera preview, which showed another camera.";
+    }
+    replyMaybeWithScreenshot(call, sceneId, text, data);
+}
+
+// A Scene view camera pose, as a timed move (set_scene_camera duration, #64) goes from one to
+// another: 3D eye and look point, 2D view centre and zoom
+struct SceneCameraPoseNow {
+    Vector3 position;
+    Vector3 target;
+    Vector2 center;
+    float zoom = 1.0f;
+};
+
+SceneCameraPoseNow currentSceneCameraPose(McpContext& ctx, SceneProject* s) {
+    SceneCameraPoseNow pose;
+    Camera* camera = s->sceneRender->getCamera();
+    pose.position = camera->getPosition();
+    pose.target = camera->getTarget();
+    if (s->sceneType != SceneType::SCENE_3D) {
+        pose.zoom = static_cast<SceneRender2D*>(s->sceneRender)->getZoom();
+        SceneWindow* sw = ctx.sceneWindow();
+        const float width = sw ? (float)sw->getWidth(s->id) : 0.0f;
+        const float height = sw ? (float)sw->getHeight(s->id) : 0.0f;
+        pose.center = Vector2(pose.position.x + width * pose.zoom * 0.5f, pose.position.y + height * pose.zoom * 0.5f);
+    }
+    return pose;
+}
+
+// Each set_scene_camera call of a scene: a timed move ends when a later call moves the camera
+uint64_t& sceneCameraCalls(uint32_t sceneId) {
+    static std::map<uint32_t, uint64_t> calls;
+    return calls[sceneId];
+}
+
+// The pose a fraction e (0..1) of the way: the call's own operations scaled by e, in the order an
+// instant call applies them (position, target, orbit, distance), so an orbit turns around its target
+// however far (yaw 360: one full turn) and e = 1 is where the instant call lands
+void applySceneCameraFraction(McpContext& ctx, SceneProject* s, const Json& a, const SceneCameraPoseNow& from,
+                              const SceneCameraPoseNow& to, float e) {
+    Camera* camera = s->sceneRender->getCamera();
+    if (s->sceneType != SceneType::SCENE_3D) {
+        auto* render2D = static_cast<SceneRender2D*>(s->sceneRender);
+        SceneWindow* sw = ctx.sceneWindow();
+        const float width = sw ? (float)sw->getWidth(s->id) : 0.0f;
+        const float height = sw ? (float)sw->getHeight(s->id) : 0.0f;
+        const float zoom = from.zoom + (to.zoom - from.zoom) * e;
+        const Vector2 centre = from.center + (to.center - from.center) * e;
+        render2D->setZoom(zoom);
+        const float x = centre.x - width * zoom * 0.5f;
+        const float y = centre.y - height * zoom * 0.5f;
+        camera->setPosition(x, y, from.position.z);
+        camera->setTarget(x, y, from.target.z);
+        return;
+    }
+    Vector3 position, target;
+    const bool hasPosition = a.contains("position") && McpValues::parseVector3(a["position"], position);
+    const bool hasTarget = a.contains("target") && McpValues::parseVector3(a["target"], target);
+    const Vector3 look = hasTarget ? from.target + (target - from.target) * e : from.target;
+    camera->setPosition(hasPosition ? from.position + (position - from.position) * e : from.position);
+    camera->setTarget(look);
+    if (a.contains("orbit") && a["orbit"].is_object()) {
+        const float yaw = a["orbit"].value("yaw", 0.0f);
+        const float pitch = a["orbit"].value("pitch", 0.0f);
+        if (yaw != 0.0f) camera->rotatePosition(yaw * e);
+        if (pitch != 0.0f) camera->elevatePosition(pitch * e);
+    }
+    if (a.contains("distance")) {
+        const float distance = std::clamp(a.value("distance", 10.0f), MIN_EDITOR_CAMERA_DISTANCE, MAX_EDITOR_CAMERA_DISTANCE);
+        Vector3 offset = camera->getPosition() - look;
+        const float now = offset.length();
+        if (now < 1e-5f) offset = Vector3(0, 0, 1);
+        camera->setPosition(look + offset.normalize() * (now + (distance - now) * e));
+        camera->setTarget(look);
+    }
+    camera->setUp(cameraUpFor(camera->getTarget() - camera->getPosition(), Vector3(0, 1, 0)));
+}
+
+// The camera already holds the call's end pose: it goes back to `from` and travels there over
+// `duration` seconds of wall clock, one step per editor frame, then the call replies
+void animateSceneCamera(const CallPtr& call, uint32_t sceneId, const SceneCameraPoseNow& from, double duration,
+                        std::vector<std::string> changed) {
+    McpContext& ctx = call->ctx();
+    SceneProject* s = ctx.project()->getScene(sceneId);
+    const SceneCameraPoseNow to = currentSceneCameraPose(ctx, s);
+    const uint64_t serial = sceneCameraCalls(sceneId);
+    const auto started = Clock::now();
+    auto superseded = std::make_shared<bool>(false);
+    auto step = [call, sceneId, from, to, serial, started, duration, superseded]() {
+        McpContext& c = call->ctx();
+        SceneProject* sp = c.project()->getScene(sceneId);
+        if (!sp || !sp->sceneRender || !sp->sceneRender->getCamera()) return true;
+        if (sceneCameraCalls(sceneId) != serial) {
+            *superseded = true;
+            return true;
+        }
+        const double t = std::min(1.0, std::chrono::duration<double>(Clock::now() - started).count() / duration);
+        // an even speed: a recorded orbit turns at one rate, start to end
+        const float e = (float)t;
+        applySceneCameraFraction(c, sp, call->args(), from, to, e);
+        sp->needUpdateRender = true;
+        return t >= 1.0;
+    };
+    step();
+    call->waitUntil(step, static_cast<int>((duration + 30.0) * 1000.0), [call, sceneId, to, changed, superseded](bool timedOut) {
+        McpContext& c = call->ctx();
+        SceneProject* sp = c.project()->getScene(sceneId);
+        if (!sp || !sp->sceneRender || !sp->sceneRender->getCamera()) {
+            call->fail("The scene closed during the camera move.");
+            return;
+        }
+        if (*superseded) {
+            call->ok("The camera move of \"" + sp->name + "\" was cut short by a later set_scene_camera.",
+                     Json{{"scene", McpRefs::sceneJson(c.project(), *sp)}, {"camera", sceneCameraJson(sp)}, {"interrupted", true}});
+            return;
+        }
+        // where an instant call lands, exactly (a timed-out wait included)
+        (void)timedOut;
+        Camera* camera = sp->sceneRender->getCamera();
+        if (sp->sceneType != SceneType::SCENE_3D) static_cast<SceneRender2D*>(sp->sceneRender)->setZoom(to.zoom);
+        camera->setPosition(to.position);
+        camera->setTarget(to.target);
+        if (sp->sceneType == SceneType::SCENE_3D) camera->setUp(cameraUpFor(to.target - to.position, Vector3(0, 1, 0)));
+        finishSceneCamera(call, sceneId, changed);
+    });
+}
+
 void setSceneCameraTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -1191,7 +1538,8 @@ void setSceneCameraTool(const CallPtr& call) {
             if (it.key() == "draw_mode") {
                 ViewDrawMode mode;
                 if (!it.value().is_string() || !drawModeFromKey(it.value().get<std::string>(), mode)) {
-                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw or vertex_color.");
+                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw, vertex_color, baked_shadow_mask, "
+                               "lightmap_texel_density or baked_bounce.");
                     return;
                 }
                 if (!is3D && mode != ViewDrawMode::SHADED) {
@@ -1274,6 +1622,16 @@ void setSceneCameraTool(const CallPtr& call) {
         }
     }
 
+    // a timed move (#64) travels what an instant call would set: the camera's position and aim
+    if (args.value("duration", 0.0) > 0.0) {
+        for (const char* key : {"view", "projection", "ortho_size", "frame_all", "camera_settings"}) {
+            if (args.contains(key)) {
+                call->fail(std::string("duration moves position, target, orbit, distance (3D) or center, zoom (2D); set ") + key +
+                           " in a call without duration.");
+                return;
+            }
+        }
+    }
     const uint32_t sceneId = sp->id;
     whenSceneViewReady(call, sceneId, true, 10000, [call, sceneId, is3D, position, target, center, viewAxis](bool ready, const std::string& err) {
         const Json& a = call->args();
@@ -1286,6 +1644,11 @@ void setSceneCameraTool(const CallPtr& call) {
         }
         Camera* camera = s->sceneRender->getCamera();
         std::vector<std::string> changed;
+        // a timed move in progress ends when this call moves the camera too (a read leaves it going)
+        static const char* const aims[] = {"position", "target", "orbit", "distance", "view", "frame_all", "center", "zoom",
+                                           "projection", "ortho_size"};
+        if (std::any_of(std::begin(aims), std::end(aims), [&a](const char* key) { return a.contains(key); })) sceneCameraCalls(sceneId)++;
+        const SceneCameraPoseNow start = currentSceneCameraPose(c, s);
         if (is3D && (a.contains("position") || a.contains("target"))) {
             const Vector3 eye = a.contains("position") ? position : camera->getPosition();
             const Vector3 look = a.contains("target") ? target : camera->getTarget();
@@ -1407,33 +1770,12 @@ void setSceneCameraTool(const CallPtr& call) {
             view.finishTween(*s);
             changed.push_back("frame_all");
         }
-        if (!changed.empty()) p->saveWorkspaceFile();
-        if (a.contains("display")) {
-            for (auto it = a["display"].begin(); it != a["display"].end(); ++it) {
-                if (it.key() == "grid_spacing_2d" && it.value().is_number()) s->displaySettings.gridSpacing2D = it.value().get<float>();
-                else if (it.key() == "grid_spacing_3d" && it.value().is_number()) s->displaySettings.gridSpacing3D = it.value().get<float>();
-                else if (it.key() == "draw_mode") drawModeFromKey(it.value().get<std::string>(), s->displaySettings.drawMode);
-                else if (it.key() == "vertex_color_channel") vertexColorChannelFromKey(it.value().get<std::string>(), s->displaySettings.vertexColorChannel);
-                else if (displayFlags().count(it.key())) s->displaySettings.*(displayFlags().at(it.key())) = it.value().get<bool>();
-            }
-            changed.push_back("display");
-            // a view preference, kept per scene in the workspace file (as the Gizmos menu does)
-            p->saveWorkspaceFile();
+        const double duration = a.value("duration", 0.0);
+        if (duration > 0.0 && !changed.empty()) {
+            animateSceneCamera(call, sceneId, start, duration, std::move(changed));
+            return;
         }
-        s->needUpdateRender = true;
-        Json data = {{"scene", McpRefs::sceneJson(p, *s)}, {"camera", sceneCameraJson(s)}, {"changed", changed}};
-        Json displayJson = Json::object();
-        for (const auto& [name, member] : displayFlags()) displayJson[name] = s->displaySettings.*member;
-        displayJson["draw_mode"] = drawModeKey(s->displaySettings.drawMode);
-        if (s->displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR)
-            displayJson["vertex_color_channel"] = vertexColorChannelKey(s->displaySettings.vertexColorChannel);
-        data["display"] = displayJson;
-        std::string text = (changed.empty() ? "Scene view camera of \"" : "Moved the Scene view camera of \"") + s->name +
-                           "\": " + data["camera"].dump() + ".";
-        if (std::find(changed.begin(), changed.end(), "left_preview") != changed.end()) {
-            text += " Left the camera preview, which showed another camera.";
-        }
-        replyMaybeWithScreenshot(call, sceneId, text, data);
+        finishSceneCamera(call, sceneId, std::move(changed));
     });
 }
 
@@ -1779,6 +2121,11 @@ void focusWindowTool(const CallPtr& call) {
         call->fail("title_designer: only for window \"title_designer\".");
         return;
     }
+    // a docked panel has no close here: the call used to answer "Focused" and leave it open
+    if (args.value("close", false) && window != "preferences") {
+        call->fail("close: only for window \"preferences\" (the docked panels stay open).");
+        return;
+    }
 
     if (window == "game") {
         ctx.gameWindow()->requestFocus();
@@ -1899,6 +2246,9 @@ void focusWindowTool(const CallPtr& call) {
     } else if (window == "frame_debugger") {
         app.getFrameDebuggerWindow()->setOpen(true);
         imguiName = FrameDebuggerWindow::WINDOW_NAME;
+    } else if (window == "lighting") {
+        app.getLightingWindow()->setOpen(true);
+        imguiName = LightingWindow::WINDOW_NAME;
     } else if (window == "undo_history") {
         app.getUndoHistoryWindow()->setOpen(true);
         imguiName = UndoHistoryWindow::WINDOW_NAME;
@@ -1932,7 +2282,7 @@ void focusWindowTool(const CallPtr& call) {
     } else {
         call->fail("window must be one of: scene, game, console, hierarchy, inspector, project, animation, animator, particle_effect, pose_animation, terrain, mcp, "
                    "systems, jobs_memory, crash_reports, profiler, frame_debugger, preferences, undo_history, play_mode_changes, texture_synthesis, "
-                   "vertex_animation_baker, sprite_normals, pixel_art_cleanup, skinning_editor, title_designer, graph_editor.");
+                   "vertex_animation_baker, sprite_normals, pixel_art_cleanup, skinning_editor, title_designer, graph_editor, lighting.");
         return;
     }
     // A window opened just now exists after its next draw.
@@ -2365,16 +2715,17 @@ void registerViewTools(McpRegistry& registry) {
         tool.description =
             "Capture a view as PNG. game: the running game, or (stopped) the selected scene through its "
             "camera. scene: the Scene view with gizmos (aim: set_scene_camera / frame_entity). editor: the "
-            "whole window. canvas_rect_in_image maps image -> send_input coords; a simulated device: its "
-            "overlay, safe_area_in_image. Warns on a flat image.";
+            "whole window. canvas_rect_in_image maps image -> send_input coords; a device: overlay, "
+            "safe_area_in_image.";
         tool.inputSchema = object({
             {"view", withDefault(stringEnum("", {"game", "scene", "editor", "title_designer"}), "game")},
-            {"scene", sceneRef("scene view: whose tab; stopped game view: preview it (selects it).")},
+            {"scene", sceneRef("scene view: its tab; stopped game: preview it (selects it).")},
             {"max_width", w3::maxWidthArgSchema(8192, 1024)},
-            {"save_path", string("Also write the PNG to this project-relative path.")},
-            {"focus", withDefault(boolean("Front the view's tab if needed."), true)},
+            {"save_path", string("Also write the PNG here (project-relative).")},
+            {"focus", withDefault(boolean("Front its tab."), true)},
             {"timeout_seconds", withDefault(number("", 1, 600), 30)},
-            {"device_overlay", withDefault(boolean(""), true)}
+            {"device_overlay", withDefault(boolean(""), true)},
+            {"transparent", boolean("game, still: RGBA cut-out.")}
         });
         tool.annotations.readOnly = true;
         tool.writesFiles = [](const Json& args) {
@@ -2389,22 +2740,23 @@ void registerViewTools(McpRegistry& registry) {
         tool.name = "set_scene_camera";
         tool.title = "Set Scene View Camera";
         tool.description =
-            "Aim the editor's Scene view camera (not a game camera; no undo). 3D: position, target, orbit (yaw/pitch "
-            "degrees around the target), distance; 2D/UI: center, zoom. No arguments: reads.";
+            "The Scene view camera (not a game's; no undo). 3D: position, target, orbit (yaw/pitch degrees added "
+            "to the view, +pitch up), distance; 2D/UI: center, zoom; duration: move seconds. No args: reads.";
         tool.inputSchema = object({
             {"scene", viewScene},
             {"position", vec3("")},
             {"target", vec3("")},
             {"orbit", object({{"yaw", number("")}, {"pitch", number("")}})},
             {"distance", number("", 0.2, 2000)},
-            {"center", vec2("World point at the view centre.")},
+            {"center", vec2("View centre (world).")},
             {"zoom", number("World units per pixel.", 0.01, 1000)},
-            {"display", anyObject("Overlay flags, e.g. {show_grid_3d: false, draw_mode: \"lod_level\"}; saved with the workspace.")},
+            {"display", anyObject("Overlay flags (show_grid_3d, draw_mode...); saved in the workspace.")},
             {"projection", stringEnum("", {"perspective", "orthographic"})},
             {"ortho_size", number("Half height.", 0.001, 100000)},
             {"view", stringEnum("", {"top", "bottom", "front", "back", "left", "right"})},
             {"frame_all", boolean("As Alt+F.")},
-            {"camera_settings", anyObject("fov, near, far, speed, acceleration, easing, dynamic_clipping.")},
+            {"camera_settings", anyObject("")},
+            {"duration", number("", 0, 60)},
             {"screenshot", sceneShot},
             {"max_width", maxWidth}
         });
@@ -2451,7 +2803,7 @@ void registerViewTools(McpRegistry& registry) {
             {"window", stringEnum("", {"scene", "game", "console", "hierarchy", "inspector", "project", "animation", "animator", "particle_effect", "pose_animation",
                                        "terrain", "mcp", "systems", "jobs_memory", "crash_reports", "profiler", "frame_debugger", "preferences",
                                        "undo_history", "play_mode_changes", "texture_synthesis", "vertex_animation_baker", "sprite_normals",
-                                       "pixel_art_cleanup", "skinning_editor", "title_designer", "graph_editor"})},
+                                       "pixel_art_cleanup", "skinning_editor", "title_designer", "graph_editor", "lighting"})},
             {"scene", sceneRef("window scene's tab.")},
             {"console", object({
                 {"hidden_categories", array(string(""), "Categories the filter hides.")},

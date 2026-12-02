@@ -22,6 +22,8 @@ b2WorldDef b2DefaultWorldDef( void )
 	def.maximumLinearSpeed = 400.0f * b2_lengthUnitsPerMeter;
 	// JASPER PATCH: max rotation
 	def.maximumRotation = B2_MAX_ROTATION;
+	// JASPER PATCH: contact offset
+	def.contactOffset = 0.0f;
 	def.frictionMixingRule = b2_mixGeometricMean;
 	def.restitutionMixingRule = b2_mixMaximum;
 	def.enableSleep = true;

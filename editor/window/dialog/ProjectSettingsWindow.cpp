@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "window/TerrainQualityPanel.h"
+#include "util/TextFit.h"
 #include "export/SizeBudget.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
@@ -49,6 +50,7 @@
 #include "util/UIProbe.h"
 #include "window/TargetPlatformsUi.h"
 #include "command/type/ApplePrivacySettingsCmd.h"
+#include "command/type/NativePluginValuesCmd.h"
 #include "util/NativeNeeds.h"
 #include "input/InputActions.h"
 #include "input/InputControlNames.h"
@@ -452,8 +454,8 @@ static void applyAppleVersion(std::string& value, const char (&buffer)[N], const
     if (!value.empty() && !isValid(value)) value = Project::toAppleVersion(value);
 }
 
-static bool hasAndroidAbiSelection(bool armeabiV7a, bool arm64V8a, bool x86, bool x86_64) {
-    return armeabiV7a || arm64V8a || x86 || x86_64;
+static bool hasAndroidAbiSelection(bool armeabiV7a, bool arm64V8a, bool x86_64) {
+    return armeabiV7a || arm64V8a || x86_64;
 }
 
 // One scrolling child per tab; sections inside it are a collapsing header
@@ -1230,7 +1232,6 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_androidTargetSdk = static_cast<int>(android.targetSdk);
     m_androidAbiArmeabiV7a = android.abiArmeabiV7a;
     m_androidAbiArm64V8a = android.abiArm64V8a;
-    m_androidAbiX86 = android.abiX86;
     m_androidAbiX86_64 = android.abiX86_64;
     m_androidPermissions = android.permissions;
     m_androidInternetAccessIndex = android.internetAccess == AndroidInternetAccess::Require ? 1 : 0;
@@ -1296,6 +1297,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_gradleDependencies = nativeAndroid.gradleDependencies;
     m_gradleRepositories = nativeAndroid.gradleRepositories;
     m_gradleProperties = nativeAndroid.gradleProperties;
+    m_gradlePlugins = nativeAndroid.gradlePlugins;
     m_extraPermissions = nativeAndroid.extraPermissions;
     m_manifestXml = nativeAndroid.manifestXml;
     m_manifestApplicationXml = nativeAndroid.manifestApplicationXml;
@@ -1422,7 +1424,7 @@ void ProjectSettingsWindow::drawSettings() {
     const float buttonsWidth = buttonWidth * 2.0f + style.ItemSpacing.x;
     ImGui::SetCursorPos(ImVec2(std::max(style.WindowPadding.x, ImGui::GetWindowContentRegionMax().x - buttonsWidth), footerY));
 
-    const bool hasAbi = hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86, m_androidAbiX86_64);
+    const bool hasAbi = hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86_64);
     const std::string tagsAndLayersProblem = tagsAndLayersError();
     const std::string inputProblem = inputError();
     const std::string shaderGlobalsProblem = m_globalsEdit.error();
@@ -1528,7 +1530,7 @@ void ProjectSettingsWindow::drawRootsConfirmation() {
         if (!plan.textReferencesBroken.empty()) {
             ImGui::Text("%zu text reference(s) (require, HTML, CSS, #include) will still name the old paths.", plan.textReferencesBroken.size());
         }
-        ImGui::TextDisabled("This cannot be undone; changing the directories back moves the files back.");
+        textfit::wrappedDisabled("This cannot be undone; changing the directories back moves the files back.");
         EditorModal::message(std::to_string(files) + " referenced file(s) or folder(s) move into the new directories; " +
                              std::to_string(plan.rewritten.size()) + " file(s) are rewritten. This cannot be undone.");
     }
@@ -2061,6 +2063,23 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("How Build makes the game. Auto: a prebuilt player (no compiler needed) unless the project needs native code "
                                "(C++ scripts, ProjectBuild.cmake, capacities above the player's, native plugins it cannot carry), then compiled from source.");
             }
+            if (settingsui::beginRow("player.engine_library")) {
+                // applied at once, one project undo step (the Build Settings row edits the same value)
+                static const char* const engineLibraryLabels[] = {"Auto", "Prebuilt", "Compile Locally"};
+                static const char* const engineLibraryNames[] = {"auto", "prebuilt", "local"};
+                int engineLibraryIndex = 0;
+                for (int i = 0; i < 3; i++)
+                    if (m_project->getEngineLibrary() == engineLibraryNames[i]) engineLibraryIndex = i;
+                if (projectBeginSettingsRow("Engine Library", engineLibraryIndex != 0)) engineLibraryIndex = -1;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                int picked = std::max(engineLibraryIndex, 0);
+                const bool changed = ImGui::Combo("##EngineLibrary", &picked, engineLibraryLabels, IM_ARRAYSIZE(engineLibraryLabels));
+                if (engineLibraryIndex < 0 || changed)
+                    applySizeBudgetValue(m_project, "player.engine_library", engineLibraryNames[engineLibraryIndex < 0 ? 0 : picked], "Set Engine Library");
+                endSettingsRow("What a compiled build links. Auto: the prebuilt engine library of this editor's release when it fits (it is "
+                               "downloaded once), else the engine compiles, and Build Settings says why. Prebuilt: fail when it cannot be "
+                               "used. Compile Locally: always compile the engine.");
+            }
             if (settingsui::beginRow("player.pack_content")) {
                 if (projectBeginSettingsRow("Content Pack", m_packContent)) m_packContent = false;
                 ImGui::Checkbox("##PackContent", &m_packContent);
@@ -2143,7 +2162,7 @@ void ProjectSettingsWindow::drawAssetStrippingSettings() {
             ImGui::PopID();
         }
         if (remove >= 0) globs.erase(globs.begin() + remove);
-        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
         ImGui::InputTextWithHint((std::string("##") + id).c_str(), "assets/levels/**", input, inputSize);
         ImGui::SameLine();
         std::string error;
@@ -2291,7 +2310,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             }
             ImGui::TableSetColumnIndex(1);
             ImGui::Spacing();
-            ImGui::TextDisabled("Canvas Scaler of the UI scenes and HTML UI documents (a scene can override it)");
+            textfit::wrappedDisabled("Canvas Scaler of the UI scenes and HTML UI documents (a scene can override it)");
             drawCanvasScalerFields("##UIScale", m_uiScale);
             if (m_uiScale.mode != UIScaleMode::FollowGameCanvas && m_canvasWidth > 0 && m_canvasHeight > 0) {
                 float viewWidth = 0.0f, viewHeight = 0.0f, dpi = 0.0f;
@@ -2862,6 +2881,15 @@ void ProjectSettingsWindow::drawMeshSettings() {
                            "and a lone mesh is never merged into the Model's own. New projects start with it on; models already "
                            "placed keep theirs.");
         }
+        if (settingsui::beginRow("mesh.generate_lightmap_uvs")) {
+            const ModelProjectSettings defaults;
+            if (projectBeginSettingsRow("Generate Lightmap UVs", m.generateLightmapUVs != defaults.generateLightmapUVs))
+                m.generateLightmapUVs = defaults.generateLightmapUVs;
+            ImGui::Checkbox("##MeshGenerateLightmapUvs", &m.generateLightmapUVs);
+            endSettingsRow("Models that do not set their own (Model Importer > Meshes): the cook unwraps each mesh into its "
+                           "second UV set, which baked lighting reads. A model whose material samples the second UV set "
+                           "refuses it.");
+        }
         if (settingsui::beginRow("mesh.fbx_submesh_order")) {
             static const char* const orderLabels[] = {"Material Slots", "Used Materials"};
             int value = (int)m.fbxSubmeshOrder;
@@ -3089,6 +3117,20 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         endSettingsRow("Each tier caps the project's (and the scene's) values on the devices that get it: a tier never raises "
                        "quality. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
                        "choose one, and the Game view's Device menu simulates one in Play. An empty cell (-) inherits.");
+    }
+
+    // a game that ships one tier: its players skip what detection picks (#603)
+    if (settingsui::beginRow((std::string("quality.forced_tier.") + DeviceNames::group(group)).c_str())) {
+        if (projectBeginSettingsRow("Forced Tier", d.forcedTier[g] != defaults.forcedTier[g])) d.forcedTier[g] = defaults.forcedTier[g];
+        static const char* const forcedLabels[] = {"Detect", "Low", "Medium", "High", "Ultra"};
+        int forcedIndex = d.forcedTier[g] ? (int)*d.forcedTier[g] + 1 : 0;
+        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+        if (ImGui::Combo("##ForcedTier", &forcedIndex, forcedLabels, DEVICE_TIER_COUNT + 1)) {
+            if (forcedIndex == 0) d.forcedTier[g].reset();
+            else d.forcedTier[g] = (DeviceTier)(forcedIndex - 1);
+        }
+        endSettingsRow("Every player of this platform uses this tier whatever its GPU (detection still runs and is logged). "
+                       "Device.setTier and --device-tier still choose another; the Game view's Device menu simulates a tier in Play.");
     }
 
     // a header of the tiers, then one row per setting
@@ -4009,7 +4051,7 @@ void ProjectSettingsWindow::drawLocalizationSettings() {
                 }
                 if (remove >= 0) m_localization.languages.erase(m_localization.languages.begin() + remove);
                 if (up > 0) std::swap(m_localization.languages[(size_t)up], m_localization.languages[(size_t)up - 1]);
-                ImGui::SetNextItemWidth(160.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(160.0f));
                 ImGui::InputTextWithHint("##LocalizationAdd", "de, pt-BR, zh-Hant", m_localizationInput, sizeof(m_localizationInput));
                 ImGui::SameLine();
                 std::string error;
@@ -4083,10 +4125,10 @@ void ProjectSettingsWindow::drawLocalizationSettings() {
                     ImGui::PopID();
                 }
                 if (!removeLanguage.empty()) m_localization.fonts.erase(removeLanguage);
-                ImGui::SetNextItemWidth(80.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(80.0f));
                 ImGui::InputTextWithHint("##LocalizationFontLanguage", "ja", m_localizationFontLanguage, sizeof(m_localizationFontLanguage));
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth(200.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(200.0f));
                 ImGui::InputTextWithHint("##LocalizationFontPath", "fonts/NotoSansJP.ttf", m_localizationFontPath, sizeof(m_localizationFontPath));
                 ImGui::SameLine();
                 const bool fontValid = TitleArtLanguage::isValid(m_localizationFontLanguage) && m_localizationFontPath[0];
@@ -4164,7 +4206,7 @@ void ProjectSettingsWindow::drawDialogueSettings() {
                     ImGui::PushID(static_cast<int>(i));
                     dialogueTextField("##name", variable.name, 90.0f, "gold");
                     ImGui::SameLine();
-                    ImGui::SetNextItemWidth(80.0f);
+                    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
                     if (ImGui::BeginCombo("##type", variable.type.c_str())) {
                         for (const char* type : types) {
                             if (ImGui::Selectable(type, variable.type == type)) variable.type = type;
@@ -4496,6 +4538,24 @@ void ProjectSettingsWindow::drawScriptingSettings() {
                 ", Clang " JASPERENGINE_CXX_FLOOR_CLANG ", Apple Clang " JASPERENGINE_CXX_FLOOR_APPLECLANG
                 " or MSVC " JASPERENGINE_CXX_FLOOR_MSVC
                 " (Visual Studio 2022) or newer. C++23 exports to Xcode need Xcode 16 or newer.");
+        }
+
+        // applied at once, one undo step of the project (it decides what the next refresh writes)
+        if (settingsui::beginRow("scripting.changed_property_defaults")) {
+            static const char* const modes[] = {"Keep Stored Values", "Follow New Default"};
+            const int current = m_project->followsPropertyDefaults() ? 1 : 0;
+            int selected = current;
+            drawComboSetting("Changed Property Defaults", "##ChangedPropertyDefaults", modes, 2, selected,
+                Project::newProjectChangedPropertyDefaults == ChangedPropertyDefaults::Keep ? 0 : 1,
+                "When a script's code changes a property's default: Keep Stored Values leaves every value the scenes "
+                "and prefabs store (as Unity does); Follow New Default moves the values equal to the old default to the "
+                "new one (written with the next save) and lists them in the Console. Projects made before this setting follow.");
+            if (selected != current) {
+                auto* command = new ProjectSettingsValuesCmd(m_project, {{"scripting.changed_property_defaults", selected == 0 ? "keep" : "follow"}},
+                                                             "Change Changed Property Defaults");
+                command->setNoMerge();
+                m_project->getProjectCommandHistory()->addCommand(command);
+            }
         }
     });
 }
@@ -5362,10 +5422,9 @@ void ProjectSettingsWindow::drawAndroidSettings() {
         projectBeginSettingsRow("Architectures");
         ImGui::Checkbox("armeabi-v7a", &m_androidAbiArmeabiV7a);
         ImGui::Checkbox("arm64-v8a", &m_androidAbiArm64V8a);
-        ImGui::Checkbox("x86", &m_androidAbiX86);
         ImGui::Checkbox("x86_64", &m_androidAbiX86_64);
         endSettingsRow("Native CPU architectures included in the APK.");
-        if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86, m_androidAbiX86_64)) {
+        if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86_64)) {
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Select at least one architecture.");
         }
     }
@@ -5664,17 +5723,20 @@ namespace {
 void ProjectSettingsWindow::refreshNativeSummary() {
     // what plugins/native holds
     const NativePlugins::Scan scan = NativePlugins::scan(m_project->getProjectPath());
+    m_nativeMerge = std::make_shared<NativePluginMerge::Effective>(NativePluginMerge::compute(*m_project));
+    m_nativeValueEdits.clear();
     std::string summary;
     static const char* const labels[] = {"Android", "Apple", "iOS", "macOS", "Web", "C++"};
     const auto& platforms = NativePlugins::platformNames();
     for (size_t i = 0; i < platforms.size(); i++) {
-        const size_t count = scan.count(platforms[i]);
+        const size_t count = scan.allFiles(platforms[i]).size();
         if (count) summary += (summary.empty() ? "" : ", ") + std::string(labels[i]) + " " + std::to_string(count);
     }
     const size_t plugins = NativePlugins::listPlugins(scan).size();
     const size_t mocks = NativePlugins::listMocks(m_project->getLuaPath()).size();
     m_nativeSummary = scan.exists
-        ? "plugins/native: " + std::to_string(plugins) + " plugin(s) (" + (summary.empty() ? std::string("no files") : summary + " files") +
+        ? "plugins/native: " + std::to_string(plugins) + " plugin(s) in " + std::to_string(scan.folders.size()) + " plugin folder(s) and the flat folders (" +
+          (summary.empty() ? std::string("no files") : summary + " files") +
           "), " + std::to_string(mocks) + " Lua mock(s). Lua calls them with Native.call / callAsync."
         : "No plugins/native folder yet. Create Plugin writes one plugin for the chosen platforms and its Lua mock; "
           "Lua calls it with Native.call / callAsync (jasper://docs/native-bridge).";
@@ -5885,6 +5947,185 @@ void ProjectSettingsWindow::drawApplePrivacySection(const char* platform) {
     ImGui::PopID();
 }
 
+void ProjectSettingsWindow::setNativePluginValue(const std::string& plugin, const std::string& value, const std::string& text) {
+    NativePluginValuesCmd::Values values = m_project->getNativePluginValues();
+    if (text.empty()) {
+        auto it = values.find(plugin);
+        if (it != values.end()) {
+            it->second.erase(value);
+            if (it->second.empty()) values.erase(it);
+        }
+    } else {
+        values[plugin][value] = text;
+    }
+    if (values == m_project->getNativePluginValues()) return;
+    auto* command = new NativePluginValuesCmd(m_project, values);
+    command->setNoMerge();
+    m_project->getProjectCommandHistory()->addCommand(command);
+    refreshNativeSummary();
+}
+
+void ProjectSettingsWindow::drawNativePluginFolders() {
+    // S103 R24: the "project" plugin and each plugin folder, what it contributes and its values;
+    // the merged result each build reads, with its sources; conflicts and missing values
+    if (!m_nativeMerge) refreshNativeSummary();
+    const NativePluginMerge::Effective& merged = *m_nativeMerge;
+    const ImVec4 red(0.95f, 0.35f, 0.35f, 1.0f);
+    if (!settingsFoldout("Plugin Folders", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    if (ImGui::Button(ICON_FA_FOLDER_PLUS " New Plugin Folder...")) {
+        m_newPluginFolderOpen = true;
+        m_newPluginFolderName.clear();
+        m_newPluginFolderPlatforms = {"android", "ios"};
+        m_newPluginFolderError.clear();
+        ImGui::OpenPopup("New Plugin Folder");
+    }
+    // through EditorModal, so agents see and answer it (S69)
+    if (EditorModal::begin("New Plugin Folder", &m_newPluginFolderOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
+        static const char* const about = "Creates plugins/native/<Name>/ with a commented plugin.yaml and the platform folders. Share the "
+                                         "folder to share the plugin; delete it to remove everything it adds.";
+        EditorModal::message(about);
+        ImGui::TextWrapped("%s", about);
+        ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+        EditorModal::field("name", m_newPluginFolderName);
+        inputString("Name", m_newPluginFolderName, "AdsKit");
+        for (const std::string& platform : NativePlugins::platformNames()) {
+            bool on = std::find(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform) != m_newPluginFolderPlatforms.end();
+            const bool was = on;
+            EditorModal::field(platform.c_str(), on);
+            if (ImGui::Checkbox(platform.c_str(), &on) || on != was) {
+                if (on) m_newPluginFolderPlatforms.push_back(platform);
+                else m_newPluginFolderPlatforms.erase(std::remove(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform),
+                                                      m_newPluginFolderPlatforms.end());
+            }
+            ImGui::SameLine();
+        }
+        ImGui::NewLine();
+        EditorModal::error(m_newPluginFolderError);
+        if (!m_newPluginFolderError.empty()) ImGui::TextColored(red, "%s", m_newPluginFolderError.c_str());
+        if (EditorModal::button("Create", "ok")) {
+            std::vector<NativePlugins::CreatedFile> written;
+            std::vector<std::string> platforms;
+            for (const std::string& platform : NativePlugins::platformNames()) {
+                if (std::find(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform) != m_newPluginFolderPlatforms.end())
+                    platforms.push_back(platform);
+            }
+            if (NativePlugins::createFolder(m_project->getProjectPath(), trimmed(m_newPluginFolderName), platforms, written, m_newPluginFolderError)) {
+                m_newPluginFolderOpen = false;
+                refreshNativeSummary();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::SameLine();
+        if (EditorModal::button("Cancel", "cancel")) {
+            m_newPluginFolderOpen = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    for (const std::string& warning : merged.warnings) drawSectionNote(warning.c_str());
+    for (const NativePluginMerge::Conflict& conflict : merged.conflicts) ImGui::TextColored(red, ICON_FA_TRIANGLE_EXCLAMATION " %s", conflict.message.c_str());
+    for (const std::string& note : merged.notes) drawSectionNote(note.c_str());
+
+    auto contributions = [&merged](const std::string& from) {
+        std::vector<const NativePluginMerge::Item*> out;
+        for (const NativePluginMerge::Item& item : merged.items) {
+            if (std::find(item.from.begin(), item.from.end(), from) != item.from.end()) out.push_back(&item);
+        }
+        return out;
+    };
+    auto drawContributions = [&](const std::string& from) {
+        for (const NativePluginMerge::Item* item : contributions(from)) {
+            ImGui::BulletText("%s: %s", item->key.c_str(), item->value.c_str());
+        }
+    };
+
+    ImGui::PushID("##NativePluginFolders");
+    if (ImGui::TreeNodeEx("project", ImGuiTreeNodeFlags_SpanAvailWidth, "project (the settings below and the flat folders)")) {
+        const auto items = contributions(NativePluginMerge::PROJECT);
+        if (items.empty()) drawSectionNote("No project-wide native settings.");
+        drawContributions(NativePluginMerge::PROJECT);
+        ImGui::TreePop();
+    }
+    const auto& stored = m_project->getNativePluginValues();
+    for (const NativePluginMerge::Plugin& plugin : merged.plugins) {
+        ImGui::PushID(plugin.name.c_str());
+        std::string platforms;
+        for (const std::string& platform : plugin.platforms) platforms += (platforms.empty() ? "" : ", ") + platform;
+        const bool missing = std::any_of(merged.missing.begin(), merged.missing.end(), [&](const NativePluginMerge::MissingValue& m) { return m.plugin == plugin.name; });
+        const std::string title = plugin.name + (plugin.manifest.version.empty() ? "" : " " + plugin.manifest.version) +
+                                  (platforms.empty() ? "" : "  (" + platforms + ")");
+        if (!plugin.error.empty() || missing) ImGui::PushStyleColor(ImGuiCol_Text, red);
+        const bool open = ImGui::TreeNodeEx("##plugin", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen, "%s", title.c_str());
+        if (!plugin.error.empty() || missing) ImGui::PopStyleColor();
+        if (open) {
+            if (!plugin.manifest.description.empty()) drawSectionNote(plugin.manifest.description.c_str());
+            if (!plugin.error.empty()) ImGui::TextColored(red, "%s", plugin.error.c_str());
+            for (const NativePluginMerge::ValueSpec& spec : plugin.manifest.values) {
+                ImGui::PushID(spec.name.c_str());
+                auto edits = m_nativeValueEdits[plugin.name].find(spec.name);
+                if (edits == m_nativeValueEdits[plugin.name].end()) {
+                    auto p = stored.find(plugin.name);
+                    const std::string current = p != stored.end() && p->second.count(spec.name) ? p->second.at(spec.name) : std::string();
+                    edits = m_nativeValueEdits[plugin.name].emplace(spec.name, current).first;
+                }
+                const bool isMissing = spec.required && edits->second.empty() && !spec.hasDefault;
+                const std::string label = spec.name + (spec.required ? " *" : "");
+                if (isMissing) ImGui::PushStyleColor(ImGuiCol_Text, red);
+                ImGui::TextUnformatted(label.c_str());
+                if (isMissing) ImGui::PopStyleColor();
+                if (!spec.description.empty() && ImGui::BeginItemTooltip()) {
+                    ImGui::TextUnformatted(spec.description.c_str());
+                    ImGui::EndTooltip();
+                }
+                ImGui::SameLine(Theme::dpi(220.0f));
+                ImGui::SetNextItemWidth(-1.0f);
+                inputString("##value", edits->second, spec.hasDefault ? spec.defaultValue.c_str() : (spec.required ? "required" : ""));
+                // one undoable step per field edit, when the field is left
+                if (ImGui::IsItemDeactivatedAfterEdit()) setNativePluginValue(plugin.name, spec.name, trimmed(edits->second));
+                ImGui::PopID();
+            }
+            drawContributions(plugin.name);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    // the values of plugins that are gone: kept, never applied
+    for (const auto& [plugin, values] : merged.orphanValues) {
+        for (const auto& [name, value] : values) {
+            ImGui::PushID((plugin + "." + name).c_str());
+            ImGui::TextDisabled("%s.%s = %s (no plugins/native/%s: not applied)", plugin.c_str(), name.c_str(), value.c_str(), plugin.c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) setNativePluginValue(plugin, name, std::string());
+            ImGui::PopID();
+        }
+    }
+    if (ImGui::TreeNodeEx("##merged", ImGuiTreeNodeFlags_SpanAvailWidth, "Merged Result (what each build reads)")) {
+        if (ImGui::BeginTable("##MergedTable", 3, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Setting");
+            ImGui::TableSetupColumn("Entry");
+            ImGui::TableSetupColumn("From");
+            ImGui::TableHeadersRow();
+            for (const NativePluginMerge::Item& item : merged.items) {
+                std::string from;
+                for (const std::string& source : item.from) from += (from.empty() ? "" : ", ") + source;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(item.key.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextWrapped("%s", item.value.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(from.c_str());
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TreePop();
+    }
+    ImGui::PopID();
+    ImGui::Spacing();
+}
+
 void ProjectSettingsWindow::drawNativePluginsSettings() {
     if (beginSettingsPanel("##NativePluginsPanel")) {
         if (m_nativeSummary.empty()) refreshNativeSummary();
@@ -5907,6 +6148,7 @@ void ProjectSettingsWindow::drawNativePluginsSettings() {
         m_nativePluginDialog.show();
         if (wasOpen && !m_nativePluginDialog.isOpen()) refreshNativeSummary();
         ImGui::Spacing();
+        drawNativePluginFolders();
 
         if (settingsFoldout("Android", ImGuiTreeNodeFlags_DefaultOpen) && beginSettingsTable("##NativeAndroidTable")) {
             if (settingsui::beginRow("android.gradle_dependencies")) {
@@ -5921,6 +6163,11 @@ void ProjectSettingsWindow::drawNativePluginsSettings() {
             if (settingsui::beginRow("android.gradle_properties")) {
                 drawStringList("Gradle Properties", "##GradleProperties", m_gradleProperties, "android.enableJetifier=true",
                     "key=value lines of gradle.properties (replacing a key already there).");
+            }
+            if (settingsui::beginRow("android.gradle_plugins")) {
+                drawStringList("Gradle Plugins", "##GradlePlugins", m_gradlePlugins, "com.google.gms.google-services:4.4.2",
+                    "plugin.id:version: declared at the root, applied to the app module. Its config file (google-services.json) goes at "
+                    "the top of plugins/native/android or of a plugin folder's android/.");
             }
             if (settingsui::beginRow("android.extra_permissions")) {
                 drawStringList("Extra Permissions", "##ExtraPermissions", m_extraPermissions, "com.google.android.gms.permission.AD_ID",
@@ -6636,7 +6883,7 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
 }
 
 bool ProjectSettingsWindow::applySettings() {
-    if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86, m_androidAbiX86_64)) {
+    if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86_64)) {
         return false;
     }
     if (!tagsAndLayersError().empty()) {
@@ -6858,13 +7105,13 @@ bool ProjectSettingsWindow::applySettings() {
     android.targetSdk = static_cast<unsigned int>(std::max(m_androidMinSdk, m_androidTargetSdk));
     android.abiArmeabiV7a = m_androidAbiArmeabiV7a;
     android.abiArm64V8a = m_androidAbiArm64V8a;
-    android.abiX86 = m_androidAbiX86;
     android.abiX86_64 = m_androidAbiX86_64;
     android.permissions = m_androidPermissions;
     android.internetAccess = m_androidInternetAccessIndex == 1 ? AndroidInternetAccess::Require : AndroidInternetAccess::Auto;
     android.gradleDependencies = nonEmpty(m_gradleDependencies);
     android.gradleRepositories = nonEmpty(m_gradleRepositories);
     android.gradleProperties = nonEmpty(m_gradleProperties);
+    android.gradlePlugins = nonEmpty(m_gradlePlugins);
     android.extraPermissions = nonEmpty(m_extraPermissions);
     android.manifestXml = m_manifestXml;
     android.manifestApplicationXml = m_manifestApplicationXml;
@@ -7365,7 +7612,7 @@ void ProjectSettingsWindow::drawShaderGlobals() {
                     if (use.binding && (use.global == row.decl.name || use.global == row.originalName))
                         ImGui::BulletText("%s", ShaderGlobalsUsage::describe(use).c_str());
                 }
-                ImGui::TextDisabled("They stay, reading 0 until a script sets the global (check_shader reports them).");
+                textfit::wrappedDisabled("They stay, reading 0 until a script sets the global (check_shader reports them).");
                 if (ImGui::Button("Remove")) {
                     removeRow = m_shaderGlobalRemove;
                     ImGui::CloseCurrentPopup();
@@ -7419,7 +7666,7 @@ void ProjectSettingsWindow::drawTerrainQualitySettings() {
             "The terrain material's tier on this platform for terrains whose Quality is Auto: how many layers a pixel keeps, and what each reads.");
     }
     if (m_project && !m_project->isTerrainQualityWritten()) {
-        ImGui::TextDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
+        textfit::wrappedDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
     }
     if (settingsui::beginRow("graphics.ship_all_terrain_tiers")) {
         if (projectBeginSettingsRow("Ship All Terrain Tiers", m_shipAllTerrainTiers)) {

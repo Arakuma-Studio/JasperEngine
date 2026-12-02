@@ -110,6 +110,7 @@ SokolObject::SokolObject(){
     lastDynamicGeneration = 0;
     loadState = RenderState();
     bindSlotIndex = 0;
+    perInstanceInputs = 0;
     shaderInputs = 0;
     shaderInputSignature = 0;
     blendOverride = false;
@@ -547,6 +548,7 @@ void SokolObject::beginLoad(PrimitiveType primitiveType){
     loadingDesc().primitive_type = getPrimitiveType(primitiveType);
 
     bindSlotIndex = 0;
+    perInstanceInputs = 0;
     bufferToBindSlot.clear();
     shaderInputs = 0;
     shaderInputSignature = 0;
@@ -651,6 +653,8 @@ void SokolObject::addAttribute(int slot, BufferRender* buffer, unsigned int elem
         }
 
         size_t indexBuf = bufferToBindSlot[info];
+        if (perInstance && slot >= 0 && slot < 64)
+            perInstanceInputs |= (uint64_t)1 << slot;
 
         sg_pipeline_desc& desc = loadingDesc();
         desc.layout.attrs[slot].buffer_index = indexBuf;
@@ -1584,6 +1588,7 @@ void SokolObject::destroy(){
     lastDynamicPipeline.id = SG_INVALID_ID;
     lastDynamicGeneration = 0;
     bindSlotIndex = 0;
+    perInstanceInputs = 0;
     blendOverride = false;
     blendState = BlendState();
 }

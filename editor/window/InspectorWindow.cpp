@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include "util/CppIdentifier.h"
+#include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
 #include "lighting/ExtractSun.h"
+#include "lighting/LightModeRules.h"
 #include "Engine.h"
 #include "mcp/TerrainMaterialInfo.h"
 #include "animation/BoneOverlay.h"
@@ -13,10 +15,12 @@
 #include "pixelart/PixelPerfectEditor.h"
 #include "animation/AnimatorEditorHooks.h"
 #include "graph/GraphEditorHooks.h"
+#include "component/RectTransformComponent.h"
 #include "component/CameraComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/Transform.h"
 #include "pool/ShaderPool.h"
+#include "subsystem/UISystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/CanvasGroupComponent.h"
 #include "component/SpriteComponent.h"
@@ -65,7 +69,6 @@
 #include "window/CodeEditor.h"
 #include "window/ScriptValueEditor.h"
 #include "subsystem/UIDocumentSystem.h"
-#include "subsystem/UISystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
 #include "htmlui/HtmlUiImportPanel.h"
@@ -189,6 +192,7 @@
 #include "soloud.h"
 #include "soloud_wav.h"
 
+#include <optional>
 #include <map>
 #include <type_traits>
 #include <cstdio>
@@ -275,6 +279,17 @@ static std::vector<editor::EnumEntry>& entriesLightType = *editor::InspectorWind
 static std::vector<editor::EnumEntry>& entriesShadowCaster2DShape = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kShadowCaster2DShape);
 static std::vector<editor::EnumEntry>& entriesLightShading = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightShading);
 static std::vector<editor::EnumEntry>& entriesAreaLightShape = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kAreaLightShape);
+static std::vector<editor::EnumEntry>& entriesLightBakeMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightBakeMode);
+static std::vector<editor::EnumEntry>& entriesLightEffect = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightEffect);
+static std::vector<editor::EnumEntry>& entriesLightPattern = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightPattern);
+// a Spot light's patterns: all but Discoball, whose beams need a Point light (S105 R44)
+static std::vector<editor::EnumEntry> entriesSpotLightPattern = [](){
+    std::vector<editor::EnumEntry> entries;
+    for (const editor::EnumEntry& entry : entriesLightPattern){
+        if (entry.value != (int)LightPattern::DISCOBALL) entries.push_back(entry);
+    }
+    return entries;
+}();
 static std::vector<editor::EnumEntry>& entriesCullingMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCullingMode);
 static std::vector<editor::EnumEntry>& entriesLodFadeMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLodFadeMode);
 static std::vector<editor::EnumEntry>& entriesFogType = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kFogType);
@@ -586,9 +601,10 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
                 }
             }
             if constexpr (std::is_same_v<T, UIRenderMode>) {
-                const char* modeNames[] = { "Screen Space - Overlay", "Screen Space - Camera" };
-                int currentItem = std::clamp(static_cast<int>(value), 0, 1);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, modeNames, IM_ARRAYSIZE(modeNames));
+                const char* modeNames[] = { "Screen Space - Overlay", "Screen Space - Camera", "Screen Space - Overlay (Above Layers)" };
+                int currentItem = std::clamp(static_cast<int>(value), 0, 2);
+                // a narrow Inspector shows the longest mode cut with an ellipsis, whole in the tooltip and the list
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, modeNames, IM_ARRAYSIZE(modeNames));
                 if (changed) {
                     value = static_cast<UIRenderMode>(currentItem);
                 }
@@ -2137,11 +2153,12 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject, ImGuiT
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Anti-aliasing (MSAA)"));
     ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 
-    const float comboWidth = ImGui::CalcTextSize("Screen Space - Overlay").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
-    drawScenePropertyRow<UIRenderMode>(sceneProject, "html_ui_render_mode", "Render Mode", ScenePropertyInputType::Combo, comboWidth, 0.0f, 1.0f,
+    const float comboWidth = ImGui::CalcTextSize("Screen Space - Overlay (Above Layers)").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+    drawScenePropertyRow<UIRenderMode>(sceneProject, "html_ui_render_mode", "Render Mode", ScenePropertyInputType::Combo, comboWidth, 0.0f, 2.0f,
         "Where the scene's screen UI Documents draw. Screen Space - Overlay: after post-processing, at the output resolution, "
         "so Render Scale, FXAA, CRT and the other effects leave them sharp. Screen Space - Camera: in the camera's pass, "
-        "so Render Scale and post-processing apply to them too.");
+        "so Render Scale and post-processing apply to them too. Screen Space - Overlay (Above Layers): as Overlay, after every "
+        "scene has drawn, so over the scene layers added after this one (a UI scene's on-screen controls under a pause menu).");
     drawScenePropertyRow<int>(sceneProject, "html_ui_msaa_samples", "Anti-aliasing (MSAA)", ScenePropertyInputType::SampleCount, comboWidth, 0.0f, 8.0f,
         "Multisampling of the scene's screen UI Documents (and of Texture-mode documents set to Scene Default). Project Default: "
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
@@ -3041,6 +3058,17 @@ void editor::InspectorWindow::syncSubSelection(SceneProject* sceneProject, Entit
 }
 
 
+namespace {
+
+    // a value that fills its column leaves room for the row's trailing "(?)" marker, which ran past
+    // the Inspector's edge otherwise
+    float valueWidthBesideHelp(const editor::RowSettings& settings) {
+        if (settings.help.empty() || settings.secondColSize > 0.0f) return settings.secondColSize;
+        return -(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x);
+    }
+
+}
+
 void editor::InspectorWindow::beginTable(ComponentType cpType, float firstColSize, std::string nameAddon, uint64_t widthKey){
     ImGui::PushItemWidth(-1);
     if (!nameAddon.empty()){
@@ -3052,9 +3080,11 @@ void editor::InspectorWindow::beginTable(ComponentType cpType, float firstColSiz
         nameAddon += key;
     }
     // Unity keeps one label width (about 40% of the Inspector) so values line up across
-    // components; a longer label still widens its own table
-    const float unityLabelWidth = ImGui::GetContentRegionAvail().x * 0.4f;
-    firstColSize = std::max(firstColSize, std::min(unityLabelWidth, Theme::dpi(180.0f)));
+    // components; a longer label widens its own table up to half the Inspector, and past that
+    // ends with an ellipsis (drawPrefabPropertyLabel), so a narrow Inspector keeps room for values
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float unityLabelWidth = available * 0.4f;
+    firstColSize = std::min(std::max(firstColSize, std::min(unityLabelWidth, Theme::dpi(180.0f))), std::max(unityLabelWidth, available * 0.5f));
     // compact rows, no column divider (the column stays resizable at its edge)
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, Theme::dpi(1.0f)));
     ImGui::BeginTable(("table_"+Catalog::getComponentName(cpType)+nameAddon).c_str(), 2, ImGuiTableFlags_Resizable);
@@ -3076,7 +3106,9 @@ bool editor::InspectorWindow::drawSummaryAddButton(const std::string& label, flo
         ImGui::BeginDisabled();
     }
 
-    bool clicked = ImGui::Button(label.c_str(), ImVec2(buttonWidth, 0));
+    // a narrow Inspector cuts the label to the button (whole in a tooltip) instead of the button
+    // growing past the panel
+    bool clicked = textfit::button(label.c_str(), ImVec2(std::max(buttonWidth, ImGui::GetFrameHeight()), 0));
 
     if (!enabled && disabledTooltip && ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", disabledTooltip);
@@ -3103,7 +3135,7 @@ editor::InspectorWindow::EntityPickerResult editor::InspectorWindow::drawEntityP
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputText("##ep_search", entityPickerSearchBuffer, sizeof(entityPickerSearchBuffer));
 
-    if (ImGui::BeginChild("##ep_list", ImVec2(300.0f, 220.0f), true)) {
+    if (ImGui::BeginChild("##ep_list", Theme::dpi(ImVec2(300.0f, 220.0f)), true)) {
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y);
 
         std::string searchStr = entityPickerSearchBuffer;
@@ -3360,7 +3392,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
         }
 
-        propertyHeader(label, settings.secondColSize, false, settings.child, settings.indent);
+        propertyHeader(label, valueWidthBesideHelp(settings), false, settings.child, settings.indent);
         if (different) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
             ImGui::TextUnformatted("---");
@@ -3398,7 +3430,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)&newValue, defArr, 2, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector2>(project, sceneProject->id, entity, cpType, id, static_cast<Vector2>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -3528,7 +3560,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)&newValue, defArr, 3, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
             if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ (void)entity; return vector3Value(static_cast<Vector3>(defArr)); })){
                 for (Entity& entity : entities){
@@ -3762,7 +3794,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)&newValue, defArr, 4, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector4>(project, sceneProject->id, entity, cpType, id, static_cast<Vector4>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -3928,6 +3960,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
     }else if (type == RowPropertyType::Quat){
         RotationOrder order = RotationOrder::ZYX;
+        auto rotationHintKey = [&](Entity entity) {
+            return std::to_string(sceneProject->id) + ":" + std::to_string(entity) + ":" + std::to_string(static_cast<int>(cpType)) + ":" + id;
+        };
         Vector3* value = nullptr;
         bool difX = false;
         bool difY = false;
@@ -3939,7 +3974,8 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             PropertyData prop = Catalog::findProperty(sceneProject->scene, entity, cpType, id);
             defArr = static_cast<float*>(prop.def);
             qValue = *static_cast<Quaternion*>(prop.ref);
-            eValue[entity] = getDisplayedEulerAngles(qValue, order, zeroThreshold);
+            // the angles last set here while they still make this rotation (#108)
+            eValue[entity] = rotationHints.display(rotationHintKey(entity), qValue, getDisplayedEulerAngles(qValue, order, zeroThreshold));
             if (value){
                 if (std::fabs(value->x - eValue[entity].x) > compThreshold)
                     difX = true;
@@ -3953,12 +3989,19 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         Vector3 newValue = *value;
 
+        // an axis edit keeps the other two as shown: the angles are remembered with the rotation they make
+        auto hintedRotation = [&](Entity entity, const Vector3& euler) {
+            const Quaternion rotation(euler.x, euler.y, euler.z, order);
+            rotationHints.remember(rotationHintKey(entity), rotation, euler);
+            return rotation;
+        };
+
         // using 'qValue' to compare quaternions
         bool defChanged = false;
         if (defArr){
             defChanged = compareVectorFloat((float*)&qValue, defArr, 4, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
             if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ (void)entity; return rotationValue(static_cast<Quaternion>(defArr)); })){
                 for (Entity& entity : entities){
@@ -3999,9 +4042,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 value_x[entities[objectIndex]] = perObject_x.empty() ? newValue.x : static_cast<float>(perObject_x[objectIndex]);
             }
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
-            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(Quaternion(value_x[entity], eValue[entity].y, eValue[entity].z, order)); })){
+            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(hintedRotation(entity, Vector3(value_x[entity], eValue[entity].y, eValue[entity].z))); })){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, Quaternion(value_x[entity], eValue[entity].y, eValue[entity].z, order), settings.onValueChanged);
+                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, hintedRotation(entity, Vector3(value_x[entity], eValue[entity].y, eValue[entity].z)), settings.onValueChanged);
                     submitRowCommand(sceneProject, cpType, id);
                 }
             }
@@ -4040,9 +4083,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 value_y[entities[objectIndex]] = perObject_y.empty() ? newValue.y : static_cast<float>(perObject_y[objectIndex]);
             }
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
-            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(Quaternion(eValue[entity].x, value_y[entity], eValue[entity].z, order)); })){
+            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(hintedRotation(entity, Vector3(eValue[entity].x, value_y[entity], eValue[entity].z))); })){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, Quaternion(eValue[entity].x, value_y[entity], eValue[entity].z, order), settings.onValueChanged);
+                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, hintedRotation(entity, Vector3(eValue[entity].x, value_y[entity], eValue[entity].z)), settings.onValueChanged);
                     submitRowCommand(sceneProject, cpType, id);
                 }
             }
@@ -4081,9 +4124,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 value_z[entities[objectIndex]] = perObject_z.empty() ? newValue.z : static_cast<float>(perObject_z[objectIndex]);
             }
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
-            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(Quaternion(eValue[entity].x, eValue[entity].y, value_z[entity], order)); })){
+            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(hintedRotation(entity, Vector3(eValue[entity].x, eValue[entity].y, value_z[entity]))); })){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, Quaternion(eValue[entity].x, eValue[entity].y, value_z[entity], order), settings.onValueChanged);
+                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, hintedRotation(entity, Vector3(eValue[entity].x, eValue[entity].y, value_z[entity])), settings.onValueChanged);
                     submitRowCommand(sceneProject, cpType, id);
                 }
             }
@@ -4126,7 +4169,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         }
         if (value){
             const AssetRef current = *value;
-            if (propertyHeader(label, settings.secondColSize, defArr && current != *defArr, settings.child)){
+            if (propertyHeader(label, valueWidthBesideHelp(settings), defArr && current != *defArr, settings.child)){
                 for (Entity& entity : entities){
                     cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -4223,7 +4266,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4306,7 +4349,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             any = true;
         }
         const bool defChanged = defaults && first != *defaults;
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<std::vector<std::string>>(project, sceneProject->id, entity, cpType, id, *defaults, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4356,7 +4399,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<bool>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4409,7 +4452,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 defChanged = (newValue != *defArr);
             }
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4486,7 +4529,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<double>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4532,7 +4575,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         const unsigned int value = eValue[entities[0]];
 
         bool defChanged = defArr && (dif || value != *defArr);
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4618,7 +4661,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4659,7 +4702,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4714,7 +4757,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)value, defArr, 3, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector3>(project, sceneProject->id, entity, cpType, id, static_cast<Vector3>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4754,7 +4797,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             value = &eValue[entity];
         }
         const bool defChanged = defValue && value && *value != *defValue;
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent) && defValue){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent) && defValue){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Curve>(project, sceneProject->id, entity, cpType, id, *defValue, settings.onValueChanged);
                 CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -4800,7 +4843,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)value, defArr, 4, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector4>(project, sceneProject->id, entity, cpType, id, static_cast<Vector4>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4857,7 +4900,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 defChanged = (newValue != *static_cast<unsigned int*>(defArr));
             }
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 if (type == RowPropertyType::IntSlider) {
                     cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, *static_cast<int*>(defArr), settings.onValueChanged);
@@ -4943,7 +4986,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
             defChanged = (item_current != item_default);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 int defValue = (*enumEntries)[item_default].value;
                 cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, defValue, settings.onValueChanged);
@@ -4980,7 +5023,8 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 ImGui::EndCombo();
             }
         } else {
-            chosen = ImGui::Combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()));
+            // a value wider than its box ends with an ellipsis, whole in the tooltip and the list
+            chosen = textfit::combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()));
         }
         if (chosen) {
             int newValue = (*enumEntries)[item_current].value;
@@ -5032,7 +5076,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             defChanged = (currentType != defaultType);
         }
 
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 Ease defaultEase(static_cast<EaseType>((*enumEntries)[item_default].value));
                 cmd = new PropertyCmd<Ease>(project, sceneProject->id, entity, cpType, id, defaultEase, settings.onValueChanged);
@@ -5048,7 +5092,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         if (dif)
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        if (ImGui::Combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()))) {
+        if (textfit::combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()))) {
             EaseType newType = static_cast<EaseType>((*enumEntries)[item_current].value);
             for (Entity& entity : entities){
                 Ease newValue = eValue[entity];
@@ -5076,7 +5120,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             value = &eValue[entity];
         }
         const bool defChanged = defValue && value && *value != *defValue;
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent) && defValue){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent) && defValue){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Gradient>(project, sceneProject->id, entity, cpType, id, *defValue, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5124,7 +5168,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<FontArray>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5184,7 +5228,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5459,7 +5503,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5752,7 +5796,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Material>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -6115,7 +6159,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         Entity newValue = value ? *value : NULL_ENTITY;
         bool defChanged = (defVal && newValue != *defVal);
 
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defVal, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -6274,7 +6318,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         uint32_t currentSceneId = !entities.empty() ? eSceneId[entities[0]] : 0;
         bool defChanged = (defVal && newValue != *defVal);
 
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 // Write entity and sceneId as one command so prefab propagation sees the
                 // complete reference (a split write would propagate a stale sceneId).
@@ -6544,6 +6588,26 @@ void editor::InspectorWindow::submitRowCommand(SceneProject* sceneProject, Compo
                 multi->addPropertyCmd<float>(project, sceneProject->id, entity, cpType, "orthographicSize", 0.0f);
         }
         cmd = multi;
+    }
+    // S105 R10, R44: a light's type that cannot keep its Mixed mode or Discoball pattern resets them in
+    // the same undo step (as set_properties does)
+    if (cpType == ComponentType::LightComponent && cmd && id == "type"){
+        std::vector<std::pair<Entity, std::vector<float>>> types;
+        const RecordablePropertyCommand* recordable = dynamic_cast<const RecordablePropertyCommand*>(cmd);
+        if (recordable && recordable->newValueFloats(types)){
+            auto* multi = new MultiPropertyCmd();
+            multi->addCommand(std::unique_ptr<Command>(cmd));
+            for (const auto& [entity, value] : types){
+                const LightComponent* light = sceneProject->scene->findComponent<LightComponent>(entity);
+                if (!light || value.empty()) continue;
+                const lightmode::TypeResets resets = lightmode::typeResets(light->bakeMode, light->pattern, (LightType)(int)value[0]);
+                if (resets.bakeMode)
+                    multi->addPropertyCmd<int>(project, sceneProject->id, entity, cpType, "bakeMode", (int)LightBakeMode::REALTIME);
+                if (resets.pattern)
+                    multi->addPropertyCmd<int>(project, sceneProject->id, entity, cpType, "pattern", (int)LightPattern::NONE);
+            }
+            cmd = multi;
+        }
     }
     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
 }
@@ -8532,6 +8596,10 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     instancingSettings.help = "Let this mesh draw in one instanced draw with the opaque meshes of the same mesh, material and shader "
                               "while Project Settings > Graphics > GPU Instancing is on (the image stays the same). Turn off to draw it alone.";
     propertyRow(RowPropertyType::Bool, cpType, "allowGpuInstancing", "Allow GPU Instancing", sceneProject, entities, instancingSettings);
+    RowSettings onTopSettings;
+    onTopSettings.help = "Draw this mesh over the world (a held item, a jump scare close to the lens) while its own faces still hide "
+                         "each other. Its shadows and the depth effects see it where it is. For opaque meshes.";
+    propertyRow(RowPropertyType::Bool, cpType, "renderOnTop", "Render On Top", sceneProject, entities, onTopSettings);
     drawSortingRows(cpType, sceneProject, entities);
 
     RowSettings reflectionProbeSettings;
@@ -8542,6 +8610,26 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     transparencySettings.help = "Just for render ordering";
     propertyRowWithAutoButton(RowPropertyType::Bool, cpType, "transparent", "Transparent", "autoTransparency", "Auto Transparency", sceneProject, entities, transparencySettings);
 
+    endTable();
+
+    // S105 R14, R67: the mesh's part in the scene's baked lighting
+    separatorText("Lighting");
+    beginTable(cpType, getLabelSize("Contribute Baked Lighting"), "mesh_lighting");
+    RowSettings contributeSettings;
+    contributeSettings.help = "Take part in the scene's baked lighting: with Cast Shadows on it occludes Mixed lights in the bake, with "
+                              "Receive Shadows on and a lightmap UV set it receives their baked shadows (needs a bake).";
+    propertyRow(RowPropertyType::Bool, cpType, "contributeBakedLighting", "Contribute Baked Lighting", sceneProject, entities, contributeSettings);
+    if (sceneProject->scene->getComponent<MeshComponent>(entities[0]).contributeBakedLighting){
+        RowSettings scaleSettings;
+        scaleSettings.floatMin = 0.01f;
+        scaleSettings.floatMax = 16.0f;
+        scaleSettings.logarithmic = true;
+        scaleSettings.help = "A multiplier on the texels the bake gives this mesh, over the scene's Texels Per Meter (needs a bake).";
+        propertyRow(RowPropertyType::Float, cpType, "lightmapScale", "Scale In Lightmap", sceneProject, entities, scaleSettings);
+        // R67: a lightmap UV set the bake cannot use, and its fix
+        if (entities.size() == 1)
+            drawMeshLightmapHelp(sceneProject, entities[0]);
+    }
     endTable();
 
     // the morph target weights (Record keys them, animation clips 9.R5)
@@ -8580,6 +8668,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         }
     }
 
+
     for (int s = 0; s < numSubmeshes; s++){
         ImGui::PushID(s);
         bool submeshGenerated = false;
@@ -8591,6 +8680,19 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
             }
         }
         std::string submeshLabel = submeshGenerated ? ("Submesh " + std::to_string(s) + " (Internal)") : ("Submesh " + std::to_string(s));
+        // a model's submesh names the material and slot it was built from: the order is not the file's
+        // (an OBJ's usemtl order #569, a glTF's or FBX's primitives #290)
+        MeshSystem::SubmeshSource source;
+        if (!submeshGenerated && entities.size() == 1 &&
+                sceneProject->scene->getSystem<MeshSystem>()->getSubmeshSource(entities[0], (unsigned int)s, source)) {
+            std::string detail = source.material;
+            const bool obj = sceneProject->scene->findComponent<ModelComponent>(entities[0]) &&
+                             sceneProject->scene->findComponent<ModelComponent>(entities[0])->objModel;
+            if (!obj)
+                detail += (detail.empty() ? "" : ", ") + (source.fbxSlot >= 0 ? "FBX slot " + std::to_string(source.fbxSlot)
+                                                                                 : "primitive " + std::to_string(source.primitive));
+            if (!detail.empty()) submeshLabel += " (" + detail + ")";
+        }
         separatorText(submeshLabel.c_str());
 
         ImVec2 separatorMin = ImGui::GetItemRectMin();
@@ -8860,7 +8962,7 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
 
     if (entities.size() != 1) {
         separatorText("Animations");
-        ImGui::TextDisabled("Select a single GameObject to edit animations");
+        textfit::wrappedDisabled("Select a single GameObject to edit animations");
         return;
     }
 
@@ -9692,7 +9794,11 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     propertyRow(RowPropertyType::Float, cpType, "textureScaleFactor", "Texture Scale", sceneProject, entities, settingsTexScale);
     // S94 F29: mirrored about the pivot
     propertyRow(RowPropertyType::Bool, cpType, "flipX", "Flip X", sceneProject, entities, RowSettings());
-    propertyRowWithAutoButton(RowPropertyType::Bool, cpType, "flipY", "Flip Y", "automaticFlipY", "Automatic Flip Y", sceneProject, entities);
+    // #371: Unity's Flip Y, against the camera's orientation (the row below, set from the camera)
+    RowSettings settingsFlipY;
+    settingsFlipY.help = "Draws the image upside down. Follows Texture Flip Y's camera orientation while it is Automatic.";
+    propertyRow(RowPropertyType::Bool, cpType, "mirrorY", "Flip Y", sceneProject, entities, settingsFlipY);
+    propertyRowWithAutoButton(RowPropertyType::Bool, cpType, "flipY", "Texture Flip Y", "automaticFlipY", "Automatic Flip Y", sceneProject, entities);
     propertyRow(RowPropertyType::FloatPositive, cpType, "pixelsPerUnit", "Pixels Per Unit", sceneProject, entities, settingsPpu);
     propertyRow(RowPropertyType::Enum, cpType, "pixelRotation", "Pixel Rotation", sceneProject, entities, settingsPixelRotation);
     // S52: the point Custom Axis sorting measures (Sorting Layer and Order in Layer are the Mesh
@@ -9954,7 +10060,7 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
         }
     } else {
         separatorText("Sprite Frames");
-        ImGui::TextDisabled("Select a single GameObject to edit sprite frames");
+        textfit::wrappedDisabled("Select a single GameObject to edit sprite frames");
     }
 }
 
@@ -10547,7 +10653,40 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
         propertyRow(RowPropertyType::FloatPositive, cpType, "attenuationRolloffFactor", "Rolloff", sceneProject, entities, floatSettings);
         propertyRow(RowPropertyType::FloatPositive, cpType, "dopplerFactor", "Doppler", sceneProject, entities, floatSettings);
 
+        // occlusion (S104 R4, R5, R8)
+        RowSettings occlusionSettings = compactSettings;
+        occlusionSettings.help = "A collider between the listener and this source muffles it: a ray a few times a second through the physics world.";
+        propertyRow(RowPropertyType::Bool, cpType, "occlusion", "Occlusion", sceneProject, entities, occlusionSettings);
+        bool occluding = false;
+        bool withoutLowPass = false;
+        for (Entity entity : entities) {
+            const AudioSourceComponent& audio = sceneProject->scene->getComponent<AudioSourceComponent>(entity);
+            if (!audio.occlusion) continue;
+            occluding = true;
+            const bool lowPass = std::any_of(audio.effects.begin(), audio.effects.end(),
+                                             [](const AudioSourceEffectDef& effect) { return effect.type == "lowpass" && !effect.bypass; });
+            withoutLowPass = withoutLowPass || !lowPass;
+        }
+        if (occluding) {
+            RowSettings volumeSettings = floatSettings;
+            volumeSettings.floatMin = 0.0f;
+            volumeSettings.floatMax = 1.0f;
+            volumeSettings.help = "Its volume factor when fully occluded.";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "occlusionVolume", "Occluded Volume", sceneProject, entities, volumeSettings);
+            RowSettings cutoffSettings = compactSettings;
+            cutoffSettings.format = "%.0f Hz";
+            cutoffSettings.stepSize = 10.0f;
+            cutoffSettings.help = "The cutoff its Low Pass effect falls to when fully occluded.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "occlusionCutoff", "Occluded Cutoff", sceneProject, entities, cutoffSettings);
+        }
+
         endTable();
+
+        if (occluding && withoutLowPass) {
+            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+            ImGui::SameLine();
+            ImGui::TextWrapped("Occlusion lowers only the volume: add an Audio Low Pass Filter (Add Component) for it to muffle.");
+        }
     }
 
     // S97 WP-B: the source's own effects (Unity's filter components, below the source)
@@ -11429,16 +11568,17 @@ void editor::InspectorWindow::drawPhysicalLightExposureRow(SceneProject* scenePr
     static const ExposurePreset presets[] = {{"Sunny", 15.0f}, {"Overcast", 12.0f}, {"Interior", 7.0f}, {"Night", 2.0f}};
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(1);
+    // the presets flow onto a second line in a narrow Inspector instead of running past it
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     for (const ExposurePreset& preset : presets){
+        if (&preset != presets) textfit::flowNext(ImGui::CalcTextSize(preset.name).x + 2.0f * ImGui::GetStyle().FramePadding.x, right);
         if (ImGui::SmallButton((std::string(preset.name) + "##ev100").c_str())){
             Command* command = new ScenePropertyCmd<float>(project, sceneProject->id, "physical_light_ev100", preset.ev100);
             CommandHandle::get(sceneProject->id)->addCommandNoMerge(command);
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("EV100 %.0f", preset.ev100);
-        ImGui::SameLine();
     }
-    ImGui::NewLine();
 }
 
 void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
@@ -11454,10 +11594,34 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
     RowSettings settingsLightType;
     settingsLightType.enumEntries = &entriesLightType;
 
+    // S105: a Mixed light's bake inputs say so (R11, R65)
+    const bool mixed = lightmode::isMixed(light);
+    const char* const needsBake = " A bake input of this Mixed light (needs a bake).";
+
     beginTable(cpType, std::max(getLabelSize("Volumetric Intensity"), getLabelSize("Culling Mask")));
     propertyRow(RowPropertyType::Enum, cpType, "type", "Type", sceneProject, entities, settingsLightType);
+    // S105 R10: Point and Spot lights only; drawn disabled on the others
+    {
+        const bool takesMixed = lightmode::takesMixed(light.type);
+        RowSettings settingsMode;
+        settingsMode.enumEntries = &entriesLightBakeMode;
+        settingsMode.help = takesMixed
+            ? "Realtime: lit and shadowed at run time. Mixed: lit at run time, its shadows from static geometry come from the scene's "
+              "bake (Window > Rendering > Lighting). Colour, intensity, effects and patterns stay free; moving it, its Range, Soft "
+              "Shadows, Source Radius and Bake Bounce need a bake."
+            : "Only Point and Spot lights can be Mixed: this light is lit and shadowed at run time.";
+        ImGui::BeginDisabled(!takesMixed);
+        propertyRow(RowPropertyType::Enum, cpType, "bakeMode", "Mode", sceneProject, entities, settingsMode);
+        ImGui::EndDisabled();
+        // R65: under Mode, the light's bake status and Bake
+        if (mixed && entities.size() == 1)
+            drawLightBakeStatus(sceneProject, entities[0]);
+    }
     drawLightIntensityRows(cpType, sceneProject, entities, settingsFloat);
-    propertyRow(RowPropertyType::Float, cpType, "range", "Range", sceneProject, entities, settingsFloat);
+    RowSettings settingsRange = settingsFloat;
+    if (mixed)
+        settingsRange.help = std::string("How far the light reaches.") + needsBake;
+    propertyRow(RowPropertyType::Float, cpType, "range", "Range", sceneProject, entities, settingsRange);
     // with a colour temperature, the colour filters the black body's (Unity's Filter)
     propertyRow(RowPropertyType::Color3L, cpType, "color", light.useColorTemperature ? "Filter" : "Color", sceneProject, entities);
     drawLightTemperatureRows(cpType, sceneProject, entities);
@@ -11517,6 +11681,118 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
                            "Materials lit Per Pixel or Per Vertex evaluate every light their own way.";
     propertyRow(RowPropertyType::Enum, cpType, "shading", "Shading", sceneProject, entities, settingsShading);
     endTable();
+
+    // S105 R65: the Effect group, then only the rows the effect reads (R2)
+    separatorText("Effect");
+    beginTable(cpType, getLabelSize("Minimum"), "light_effect");
+    RowSettings settingsEffect;
+    settingsEffect.enumEntries = &entriesLightEffect;
+    settingsEffect.help = "An animated multiplier on the intensity (Candle, Fire, Strobe...) from the game time: it stops while the game "
+                          "is paused, and holds in edit mode unless the Lighting window's Preview Effects is on. No bake.";
+    propertyRow(RowPropertyType::Enum, cpType, "effect", "Effect", sceneProject, entities, settingsEffect);
+    const uint32_t effectRows = lightmode::effectInputs(light.effect);
+    if (effectRows & lightmode::EFFECT_SPEED){
+        RowSettings settingsSpeed = settingsFloat;
+        settingsSpeed.help = "A multiplier on the effect's own rate.";
+        propertyRow(RowPropertyType::FloatPositive, cpType, "effectSpeed", "Speed", sceneProject, entities, settingsSpeed);
+    }
+    if (effectRows & lightmode::EFFECT_MINIMUM){
+        RowSettings settingsMinimum;
+        settingsMinimum.help = "The lowest multiplier the effect reaches (0 to 1).";
+        propertyRow(RowPropertyType::Float_0_1, cpType, "effectMinimum", "Minimum", sceneProject, entities, settingsMinimum);
+    }
+    if (effectRows & lightmode::EFFECT_PHASE){
+        RowSettings settingsPhase;
+        settingsPhase.help = "An offset into the effect's cycle (0 to 1), so copies of a light do not move together.";
+        propertyRow(RowPropertyType::Float_0_1, cpType, "effectPhase", "Phase", sceneProject, entities, settingsPhase);
+    }
+    if (effectRows & lightmode::EFFECT_RATE){
+        RowSettings settingsRate;
+        settingsRate.floatMin = 1.0f;
+        settingsRate.floatMax = 120.0f;
+        settingsRate.format = "%.0f Hz";
+        settingsRate.help = "The steps a second (1 to 120 Hz): each holds its level for one step. Strobe and Flicker over 3 flashes a "
+                            "second can trouble photosensitive players.";
+        propertyRow(RowPropertyType::Float, cpType, "effectRate", "Rate", sceneProject, entities, settingsRate);
+    }
+    if (effectRows & lightmode::EFFECT_SEED){
+        RowSettings settingsSeed;
+        settingsSeed.help = "The effect's random sequence. 0: derived from the GameObject, so two copies of a light do not move in step.";
+        propertyRow(RowPropertyType::UInt, cpType, "effectSeed", "Seed", sceneProject, entities, settingsSeed);
+    }
+    endTable();
+
+    // S105 R65: the Pattern group of a Point or Spot light, then only the rows the pattern reads (R42)
+    if (lightmode::takesPatterns(light.type)){
+        separatorText("Pattern");
+        beginTable(cpType, getLabelSize("Disco Vertical Speed"), "light_pattern");
+        RowSettings settingsPattern;
+        settingsPattern.enumEntries = light.type == LightType::SPOT ? &entriesSpotLightPattern : &entriesLightPattern;
+        settingsPattern.help = "An animated shape on the light, per pixel (Rotor, Wave, Disco...). Vertex lights, fog and bounce light "
+                               "ignore it. No bake. Discoball needs a Point light.";
+        propertyRow(RowPropertyType::Enum, cpType, "pattern", "Pattern", sceneProject, entities, settingsPattern);
+        const uint32_t patternRows = lightmode::patternInputs(light.pattern);
+        if (patternRows & lightmode::PATTERN_SPEED){
+            RowSettings settingsSpeed = settingsFloat;
+            settingsSpeed.help = "How fast the pattern moves; negative reverses it.";
+            propertyRow(RowPropertyType::Float, cpType, "patternSpeed", "Speed", sceneProject, entities, settingsSpeed);
+        }
+        if (patternRows & lightmode::PATTERN_FREQUENCY){
+            RowSettings settingsFrequency = settingsFloat;
+            settingsFrequency.help = "How many rings, bands, blades or spots the pattern has.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "patternFrequency", "Frequency", sceneProject, entities, settingsFrequency);
+        }
+        if (patternRows & lightmode::PATTERN_PHASE){
+            RowSettings settingsPhase;
+            settingsPhase.help = "An offset into the pattern's cycle (0 to 1).";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "patternPhase", "Phase", sceneProject, entities, settingsPhase);
+        }
+        if (patternRows & lightmode::PATTERN_ROTOR_CENTER){
+            RowSettings settingsRotor = settingsFloat;
+            settingsRotor.floatMin = -1.0f;
+            settingsRotor.floatMax = 1.0f;
+            settingsRotor.help = "The width of the light at the centre of the blades (-1 dark, 1 lit).";
+            propertyRow(RowPropertyType::Float, cpType, "rotorCenter", "Rotor Center", sceneProject, entities, settingsRotor);
+        }
+        if (patternRows & lightmode::PATTERN_DISCO_VERTICAL_SPEED){
+            RowSettings settingsDisco = settingsFloat;
+            settingsDisco.help = "How fast the spots rise along the light's up axis.";
+            propertyRow(RowPropertyType::Float, cpType, "discoVerticalSpeed", "Disco Vertical Speed", sceneProject, entities, settingsDisco);
+        }
+        // a Spot light draws its cone above; a Discoball gives each beam a Point light's cone
+        if ((patternRows & lightmode::PATTERN_CONE) && light.type == LightType::POINT){
+            propertyRow(RowPropertyType::HalfCone, cpType, "innerConeCos", "Inner Cone", sceneProject, entities, settingsCone);
+            propertyRow(RowPropertyType::HalfCone, cpType, "outerConeCos", "Outer Cone", sceneProject, entities, settingsCone);
+        }
+        if (patternRows & lightmode::PATTERN_SHIMMER_SCALE){
+            RowSettings settingsScale = settingsFloat;
+            settingsScale.help = "How many blocks a metre the shimmer has.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "shimmerScale", "Shimmer Scale", sceneProject, entities, settingsScale);
+        }
+        if (patternRows & lightmode::PATTERN_SHIMMER_MINIMUM){
+            RowSettings settingsMinimum;
+            settingsMinimum.help = "The darkest a block gets (0 to 1).";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "shimmerMinimum", "Shimmer Minimum", sceneProject, entities, settingsMinimum);
+        }
+        endTable();
+    }
+
+    // S105 R65: the Bounce group of a Mixed light (R45)
+    if (mixed){
+        separatorText("Bounce");
+        beginTable(cpType, getLabelSize("Indirect Multiplier"), "light_bounce");
+        RowSettings settingsBounce;
+        settingsBounce.help = "Bake one diffuse bounce of this light off the contributors; its colour, intensity and effect drive it at run "
+                              "time (needs a bake).";
+        propertyRow(RowPropertyType::Bool, cpType, "bakeBounce", "Bake Bounce", sceneProject, entities, settingsBounce);
+        RowSettings settingsMultiplier = settingsFloat;
+        settingsMultiplier.help = "A multiplier on the baked bounce light. No bake.";
+        propertyRow(RowPropertyType::FloatPositive, cpType, "indirectMultiplier", "Indirect Multiplier", sceneProject, entities, settingsMultiplier);
+        RowSettings settingsTint;
+        settingsTint.help = "A colour the baked bounce light is multiplied by. No bake.";
+        propertyRow(RowPropertyType::Color3L, cpType, "bounceTint", "Bounce Tint", sceneProject, entities, settingsTint);
+        endTable();
+    }
 
     drawLightShadows(cpType, sceneProject, entities);
 }
@@ -13089,7 +13365,7 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
 
     if (commonIndices.empty()) {
         if (entities.size() > 1) {
-            ImGui::TextDisabled("Select a single GameObject to view script details");
+            textfit::wrappedDisabled("Select a single GameObject to view script details");
         }
         return;
     }
@@ -14040,6 +14316,139 @@ void editor::InspectorWindow::runDeferredCommands(){
     }
 }
 
+namespace {
+
+    // #610 follow-up: the Inspector shows a selected UI element's stored layout (the project
+    // canvas) while the views lay it out at the Game view's canvas. The scene is laid out at the
+    // stored reference only when something changed since the last time (an edit, the selection,
+    // either canvas): its selected values are kept and put in place for the Inspector's draw,
+    // then the view's are put back. An edit made in the draw is settled in the stored layout.
+    struct InspectorStoredValues {
+        Entity entity = NULL_ENTITY;
+        RectTransformComponent rect;
+        Transform transform;
+    };
+
+    struct InspectorStoredCache {
+        Scene* scene = nullptr;
+        uint64_t signature = 0;
+        std::vector<InspectorStoredValues> values;
+    };
+
+    InspectorStoredCache& inspectorStoredCache() {
+        static InspectorStoredCache cache;
+        return cache;
+    }
+
+    bool inspectorSameLayout(const RectTransformComponent& a, const RectTransformComponent& b) {
+        return a.width == b.width && a.height == b.height && a.anchorPointLeft == b.anchorPointLeft && a.anchorPointTop == b.anchorPointTop &&
+               a.anchorPointRight == b.anchorPointRight && a.anchorPointBottom == b.anchorPointBottom &&
+               a.anchorOffsetLeft == b.anchorOffsetLeft && a.anchorOffsetTop == b.anchorOffsetTop &&
+               a.anchorOffsetRight == b.anchorOffsetRight && a.anchorOffsetBottom == b.anchorOffsetBottom &&
+               a.positionOffset == b.positionOffset && a.pivot == b.pivot && a.anchorPreset == b.anchorPreset && a.usingAnchors == b.usingAnchors;
+    }
+
+    bool inspectorSameTransform(const Transform& a, const Transform& b) {
+        return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.parent == b.parent;
+    }
+
+    // what the layout depends on and gives, for the scene's UI elements, the selection and both canvases
+    uint64_t inspectorLayoutSignature(Scene* scene, UISystem* ui, const std::vector<Entity>& selection) {
+        uint64_t hash = 1469598103934665603ull;
+        auto mix = [&hash](const void* data, size_t size) {
+            const unsigned char* bytes = static_cast<const unsigned char*>(data);
+            for (size_t i = 0; i < size; i++) {
+                hash ^= bytes[i];
+                hash *= 1099511628211ull;
+            }
+        };
+        auto rects = scene->getComponentArray<RectTransformComponent>();
+        for (size_t i = 0; i < rects->size(); i++) {
+            const Entity entity = rects->getEntity(i);
+            const RectTransformComponent& r = rects->getComponentFromIndex(i);
+            const int ints[] = {(int)r.width, (int)r.height, r.anchorOffsetLeft, r.anchorOffsetTop, r.anchorOffsetRight, r.anchorOffsetBottom,
+                                (int)r.anchorPreset, r.usingAnchors ? 1 : 0};
+            const float floats[] = {r.anchorPointLeft, r.anchorPointTop, r.anchorPointRight, r.anchorPointBottom,
+                                    r.positionOffset.x, r.positionOffset.y, r.pivot.x, r.pivot.y};
+            mix(&entity, sizeof(entity));
+            mix(ints, sizeof(ints));
+            mix(floats, sizeof(floats));
+            if (const Transform* transform = scene->findComponent<Transform>(entity)) {
+                const float t[] = {transform->position.x, transform->position.y, transform->position.z, transform->rotation.w,
+                                   transform->rotation.x, transform->rotation.y, transform->rotation.z, transform->scale.x,
+                                   transform->scale.y, transform->scale.z};
+                mix(t, sizeof(t));
+                mix(&transform->parent, sizeof(transform->parent));
+            }
+        }
+        for (Entity entity : selection) mix(&entity, sizeof(entity));
+        const Vector2 sizes[] = {ui->getViewReferenceSize(), ui->getStoredReferenceSize()};
+        mix(sizes, sizeof(sizes));
+        return hash;
+    }
+
+    class InspectorStoredLayout {
+    public:
+        InspectorStoredLayout(Scene* scene, UISystem* ui, const std::vector<Entity>& selection): scene(scene), ui(ui) {
+            InspectorStoredCache& cache = inspectorStoredCache();
+            const uint64_t signature = inspectorLayoutSignature(scene, ui, selection);
+            if (cache.scene != scene || cache.signature != signature) {
+                // something changed: the stored layout of the selection, laid out once
+                cache.values.clear();
+                ui->pushStoredLayout();
+                for (Entity entity : selection) {
+                    const RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(entity);
+                    const Transform* transform = scene->findComponent<Transform>(entity);
+                    if (rect && transform) cache.values.push_back({entity, *rect, *transform});
+                }
+                ui->popStoredLayout();
+                cache.scene = scene;
+                cache.signature = inspectorLayoutSignature(scene, ui, selection);
+            }
+            // the stored values in place for the draw; the view's kept to put back
+            for (const InspectorStoredValues& stored : cache.values) {
+                RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(stored.entity);
+                Transform* transform = scene->findComponent<Transform>(stored.entity);
+                if (!rect || !transform) continue;
+                view.push_back({stored.entity, *rect, *transform});
+                shown.push_back(stored);
+                *rect = stored.rect;
+                *transform = stored.transform;
+            }
+        }
+
+        ~InspectorStoredLayout() {
+            bool edited = false;
+            for (const InspectorStoredValues& stored : shown) {
+                const RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(stored.entity);
+                const Transform* transform = scene->findComponent<Transform>(stored.entity);
+                edited = edited || !rect || !transform || !inspectorSameLayout(*rect, stored.rect) || !inspectorSameTransform(*transform, stored.transform);
+            }
+            if (edited) {
+                // an edit in the stored layout: settled there, then the view's laid out again
+                ui->pushStoredLayout();
+                ui->popStoredLayout();
+                inspectorStoredCache().scene = nullptr;
+                return;
+            }
+            for (const InspectorStoredValues& kept : view) {
+                *scene->findComponent<RectTransformComponent>(kept.entity) = kept.rect;
+                *scene->findComponent<Transform>(kept.entity) = kept.transform;
+            }
+        }
+
+        InspectorStoredLayout(const InspectorStoredLayout&) = delete;
+        InspectorStoredLayout& operator=(const InspectorStoredLayout&) = delete;
+
+    private:
+        Scene* scene;
+        UISystem* ui;
+        std::vector<InspectorStoredValues> view;     // the view's values, put back after the draw
+        std::vector<InspectorStoredValues> shown;    // the stored values the draw showed
+    };
+
+}
+
 void editor::InspectorWindow::show(){
     runDeferredCommands();
     if (materialAsset && !materialAsset->path.empty() && ImGui::GetFrameCount() > materialAssetFrame + 1) {
@@ -14200,6 +14609,16 @@ void editor::InspectorWindow::show(){
     }
 
     std::vector<Entity> entities = project->getSelectedEntities(sceneProject->id);
+    // #610: a UI element's rows show what the scene holds (its layout at the project canvas, as a
+    // save writes it), not the Game view's layout, and an edit here is made in that layout
+    std::optional<InspectorStoredLayout> storedLayout;
+    if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene) {
+        UISystem* ui = sceneProject->scene->findSystem<UISystem>().get();
+        const bool layoutSelected = std::any_of(entities.begin(), entities.end(), [&](Entity entity) {
+            return sceneProject->scene->findComponent<RectTransformComponent>(entity) != nullptr;
+        });
+        if (ui && ui->hasViewOnlyLayout() && layoutSelected) storedLayout.emplace(sceneProject->scene, ui, entities);
+    }
     layoutDrawing.sceneId = sceneProject->id;
     layoutDrawing.entities = entities;
 
