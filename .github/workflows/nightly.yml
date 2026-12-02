@@ -175,6 +175,7 @@ jobs:
         if: ${{ !cancelled() && (matrix.suite.read-only || env.JASPER_CCACHE_VOLUME == '1') }}
         with:
           lane: ${{ matrix.suite.ccache }}
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -212,6 +213,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-web-threads
+          status: ${{ job.status }}
       - name: Browser gate (cross-origin isolated)
         run: tools/ci/logged.sh web-threads-gate 'GATE=sample-project-threads tools/build.sh web-gate'
       # the red control: served without COOP/COEP a threaded build cannot start, and the gate must say so
@@ -265,6 +267,7 @@ jobs:
         if: always()
         with:
           lane: linux
+          status: ${{ job.status }}
       - name: Compile and prebuilt frames of every Lua-only fixture
         run: tools/ci/logged.sh parity tools/ci/parity.sh
       # (the no-compiler image from here on)
@@ -347,6 +350,7 @@ jobs:
         if: always()
         with:
           lane: windows-engine-${{ matrix.backend }}
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -442,6 +446,7 @@ jobs:
         if: always()
         with:
           lane: linux
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-editor-install
@@ -599,6 +604,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-export-checks
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -785,6 +791,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-coverage-editor
+          status: ${{ job.status }}
       # the install, and the build tree's .gcno (where each function is written), not its objects
       - name: Keep the install and the notes files
         run: |
@@ -1126,6 +1133,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-linux
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1236,6 +1244,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-windows
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1289,6 +1298,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-macos
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1428,6 +1438,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-web
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1489,6 +1500,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-android
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
