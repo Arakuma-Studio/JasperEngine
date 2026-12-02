@@ -350,8 +350,8 @@
             },
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.3,
-              "constantMax": 0.6
+              "constant": 0.6,
+              "constantMax": 1.2
             },
             "startRotation": {
               "mode": "twoConstants",
@@ -450,8 +450,8 @@
             },
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.035,
-              "constantMax": 0.1
+              "constant": 0.07,
+              "constantMax": 0.2
             },
             "startColor": [1, 1, 1, 1]
           },
@@ -507,7 +507,7 @@
           {
             "type": "renderer",
             "renderMode": "stretchedBillboard",
-            "speedScale": 0.025,
+            "speedScale": 0.05,
             "lengthScale": 1,
             "blend": "additive"
           }
@@ -548,8 +548,8 @@
             },
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.05,
-              "constantMax": 0.14
+              "constant": 0.1,
+              "constantMax": 0.28
             },
             "startColor": [1, 1, 1, 1]
           },

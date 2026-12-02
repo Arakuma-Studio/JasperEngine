@@ -195,8 +195,8 @@
             },
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.03,
-              "constantMax": 0.085
+              "constant": 0.06,
+              "constantMax": 0.17
             },
             "startRotation": {
               "mode": "twoConstants",
@@ -297,8 +297,8 @@
             },
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.18,
-              "constantMax": 0.36
+              "constant": 0.36,
+              "constantMax": 0.72
             },
             "startColor": [1, 1, 1, 1]
           },
@@ -390,8 +390,8 @@
             },
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.4,
-              "constantMax": 0.75
+              "constant": 0.8,
+              "constantMax": 1.5
             },
             "startRotation": {
               "mode": "twoConstants",

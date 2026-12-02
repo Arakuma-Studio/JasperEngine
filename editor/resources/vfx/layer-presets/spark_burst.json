@@ -49,8 +49,8 @@
           },
           "startSize": {
             "mode": "twoConstants",
-            "constant": 0.03,
-            "constantMax": 0.1
+            "constant": 0.06,
+            "constantMax": 0.2
           },
           "startColor": [1, 1, 1, 1]
         },
@@ -110,7 +110,7 @@
         {
           "type": "renderer",
           "renderMode": "stretchedBillboard",
-          "speedScale": 0.05,
+          "speedScale": 0.1,
           "lengthScale": 1,
           "texture": "vfx/sprites/streak.png",
           "blend": "additive"

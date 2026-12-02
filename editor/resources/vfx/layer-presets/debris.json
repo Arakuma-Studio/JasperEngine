@@ -49,8 +49,8 @@
           },
           "startSize": {
             "mode": "twoConstants",
-            "constant": 0.065,
-            "constantMax": 0.185
+            "constant": 0.13,
+            "constantMax": 0.37
           },
           "startRotation": {
             "mode": "twoConstants",

@@ -50,8 +50,8 @@
           },
           "startSize": {
             "mode": "twoConstants",
-            "constant": 0.08,
-            "constantMax": 0.2
+            "constant": 0.16,
+            "constantMax": 0.4
           },
           "startRotation": {
             "mode": "twoConstants",

@@ -190,8 +190,8 @@
             },
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.06,
-              "constantMax": 0.17
+              "constant": 0.12,
+              "constantMax": 0.34
             },
             "startRotation": {
               "mode": "twoConstants",
@@ -266,8 +266,8 @@
             "startSpeed": 0,
             "startSize": {
               "mode": "twoConstants",
-              "constant": 0.02,
-              "constantMax": 0.05
+              "constant": 0.04,
+              "constantMax": 0.1
             },
             "startColor": [1, 1, 1, 1]
           },
@@ -325,7 +325,7 @@
           {
             "type": "renderer",
             "renderMode": "stretchedBillboard",
-            "speedScale": 0.04,
+            "speedScale": 0.08,
             "lengthScale": 1,
             "texture": "vfx/sprites/streak.png",
             "blend": "additive"

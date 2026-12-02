@@ -41,8 +41,8 @@
           "startSpeed": 0,
           "startSize": {
             "mode": "twoConstants",
-            "constant": 0.04,
-            "constantMax": 0.11
+            "constant": 0.08,
+            "constantMax": 0.22
           },
           "startColor": [1, 1, 1, 1]
         },
