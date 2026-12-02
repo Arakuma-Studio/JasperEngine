@@ -57,6 +57,10 @@ done
 export_one() {  # editor, project, platform, output
     local editor="$1" project="$2" platform="$3" out="$4" copy="$4.project"
     rm -rf "$copy" "$out" && cp -R "$project" "$copy"
+    # the copy's export folder, as Build Settings chooses it: build_project writes only into a folder the user chose
+    # (or the project's own .jasperengine/builds), and both editors read this file
+    mkdir -p "$copy/.jasperengine/user"
+    printf 'exports:\n  sourceCode:\n    targetDir: "%s"\n' "$out" > "$copy/.jasperengine/user/build.yaml"
     HOME="$OUT/home" dbus-run-session -- "$editor" call --project "$copy" --timeout 600 build_project --mode source --platform "$platform" \
         --output-dir "$out" > "$out.log" 2>&1 || { tail -n 30 "$out.log"; return 1; }
     rm -rf "$copy"

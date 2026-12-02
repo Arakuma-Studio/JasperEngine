@@ -47,7 +47,10 @@ in_image() { tools/build.sh exec runtime bash -euo pipefail -c "
     $1"; }
 in_image 'for c in java gradle sdkmanager; do if command -v "$c"; then echo "FAIL: $c is preinstalled"; exit 1; fi; done' \
     || fail "the image has a JDK, Gradle or the SDK: AC4 proves nothing there"
-python3 tools/ci/enginelib_fetch.py extract "$ARCHIVES"/jasperengine-enginelib-android-*.zip --out "$OUT/engine-libs" > /dev/null
+# (not their -symbols.zip, which hold no enginelib-info.json: the editor skips them too)
+archives=()
+for zip in "$ARCHIVES"/jasperengine-enginelib-android-*.zip; do [[ "$zip" == *-symbols.zip ]] || archives+=("$zip"); done
+python3 tools/ci/enginelib_fetch.py extract "${archives[@]}" --out "$OUT/engine-libs" > /dev/null || fail "the Android archives would not unpack"
 # R1's tools with Gradle (the "android-template" group); CI answers the SDK licences' prompt, as its Android image does
 in_image "printf 'y\\n%.0s' {1..20} | $EDITOR toolchains install android-template" > "$OUT/install.log" 2>&1 || { tail -n 40 "$OUT/install.log"; fail "toolchains install android-template"; }
 TOOLS="$OUT/toolchains/android"
