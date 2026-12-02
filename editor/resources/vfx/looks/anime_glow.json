@@ -27,9 +27,9 @@
     "vignette_smoothness": 1.0,
     "vignette_roundness": 0.0,
     "bloom_enabled": true,
-    "bloom_intensity": 0.8,
-    "bloom_threshold": 0.85,
-    "bloom_scatter": 0.68
+    "bloom_intensity": 2.4,
+    "bloom_threshold": 0.5,
+    "bloom_scatter": 0.85
   },
   "passes": []
 }
