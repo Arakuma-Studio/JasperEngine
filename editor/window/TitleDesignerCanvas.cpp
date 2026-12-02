@@ -200,6 +200,8 @@ static void devicePlacement(const titledesigner::DocumentView& v, const titledes
 
 bool TitleDesignerWindow::canvasRendersAgain() const {
     if (!canvas || !doc.isOpen()) return false;
+    // the shown image is not on screen yet: the view draws again (settle frames, its scene loading)
+    if (canvas->info().settling) return true;
     const titledesigner::DocumentView* v = viewOrNull();
     const titledesigner::PreviewModeDef* mode = activePreviewMode();
     if ((v && v->previewAs == "baked") || (mode && mode->draw)) return false;

@@ -353,10 +353,8 @@ vec2 surfaceUV1(vec3 objectPosition){
 vec2 surfaceUV2(){
     vec2 uv = vec2(0.0);
     #ifdef HAS_UV_SET2
+        // (not through the texture rect: it is the first UV set's, as mesh.vert)
         uv = a_texcoord2;
-        #ifdef HAS_TEXTURERECT
-            uv = uv * spriteParams.textureRect.zw + spriteParams.textureRect.xy;
-        #endif
         #ifdef HAS_INSTANCING
             uv = uv * i_textureRect.zw + i_textureRect.xy;
         #endif

@@ -768,6 +768,9 @@ void MeshSystem::applySubmeshOverride(const Submesh& saved, Submesh& submesh) {
         material.stochasticRotation = savedMaterial.stochasticRotation;
     }
     if (fields & SubmeshOverride_EmissiveStrength) material.emissiveStrength = savedMaterial.emissiveStrength;
+    if (fields & SubmeshOverride_UvTransform) {
+        material.uvTransform = savedMaterial.uvTransform;
+    }
     if (fields & SubmeshOverride_PbrExtensions)  restorePbrExtensions(savedMaterial.pbr, material.pbr);
 
     if (fields & SubmeshOverride_FaceCulling)   submesh.faceCulling   = saved.faceCulling;
@@ -819,6 +822,7 @@ uint64_t MeshSystem::changedMaterialFields(const Material& from, const Material&
          from.stochasticRotation != to.stochasticRotation, SubmeshOverride_StochasticTiling);
     flag(from.emissiveStrength != to.emissiveStrength, SubmeshOverride_EmissiveStrength);
     flag(!(from.pbr == to.pbr), SubmeshOverride_PbrExtensions);
+    flag(from.uvTransform != to.uvTransform, SubmeshOverride_UvTransform);
     return fields;
 }
 
@@ -972,7 +976,9 @@ void MeshSystem::prepareTerrainMesh(MeshComponent& mesh){
 
 bool MeshSystem::usesTextureRect(const Submesh& submesh){
     Rect textureRect = submesh.textureRect; // Rect compares non-const
-    return submesh.hasTextureRect || textureRect != Rect(0.0f, 0.0f, 1.0f, 1.0f);
+    // the material's Tiling and Offset ride in the texture rect (RenderSystem::getDrawnTextureRect)
+    return submesh.hasTextureRect || textureRect != Rect(0.0f, 0.0f, 1.0f, 1.0f) ||
+           submesh.material.uvTransform != MaterialUvTransform();
 }
 
 namespace{
@@ -6651,6 +6657,25 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
             // submesh overrides once every mesh is filled)
             mesh.submeshes[i].material.pbr = MaterialPbrExtensions();
             mesh.submeshes[i].material.emissiveStrength = 1.0f;
+            // so are Tiling and Offset: a KHR_texture_transform shared by the first UV set's
+            // textures (GltfNormalize hands it over in the material's extras)
+            mesh.submeshes[i].material.uvTransform.reset();
+            if (mat && mat->extras.IsObject() && mat->extras.Has(GltfNormalize::MATERIAL_UV_TRANSFORM)) {
+                const tinygltf::Value& values = mat->extras.Get(GltfNormalize::MATERIAL_UV_TRANSFORM);
+                if (values.IsArray() && values.ArrayLen() == 4) {
+                    float v[4];
+                    bool valid = true;
+                    for (int k = 0; k < 4; k++) {
+                        valid = valid && values.Get(k).IsNumber() && std::isfinite(values.Get(k).GetNumberAsDouble());
+                        v[k] = valid ? (float)values.Get(k).GetNumberAsDouble() : 0.0f;
+                    }
+                    MaterialUvTransform uv;
+                    uv.scale = Vector2(v[0], v[1]);
+                    uv.offset = Vector2(v[2], v[3]);
+                    if (valid && uv != MaterialUvTransform())
+                        mesh.submeshes[i].material.uvTransform = uv;
+                }
+            }
 
             if (mat) {
                 // glTF texCoord selects the UV set per texture. Only two sets are

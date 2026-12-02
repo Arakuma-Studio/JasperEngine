@@ -483,6 +483,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 -s EXPORTED_FUNCTIONS=\"['_getScreenWidth','_getScreenHeight','_changeCanvasSize','_main','_malloc','_free']\" \
                 -s EXPORTED_RUNTIME_METHODS=\"['ccall', 'cwrap']\" \
                 --pre-js \"${PLATFORM_ROOT}/crash_pre.js\" \
+                --shell-file \"${PLATFORM_ROOT}/web/shell.html\" \
                 ${EM_PRELOAD_FILES} \
                 ${EM_ADDITIONAL_LINK_FLAGS} \
                 ${USE_PTHREADS} \
@@ -857,8 +858,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             # executable left the players-apple job and the packaging without one.
             if(JASPERENGINE_PLAYER)
                 set(PLATFORM_EXEC_FLAGS MACOSX_BUNDLE)
-                # the engine's privacy manifest; an export writes the game's over it
-                list(APPEND PLATFORM_RESOURCES ${JASPERENGINE_ROOT}/workspaces/xcode/macos/PrivacyInfo.xcprivacy)
+                # the engine's privacy manifest and default icon (the Info.plist an export writes names
+                # AppIcon); an export writes the game's over them
+                list(APPEND PLATFORM_RESOURCES ${JASPERENGINE_ROOT}/workspaces/xcode/macos/PrivacyInfo.xcprivacy
+                                               ${JASPERENGINE_ROOT}/workspaces/xcode/macos/AppIcon.icns)
                 list(APPEND PLATFORM_PROPERTIES
                     MACOSX_BUNDLE_BUNDLE_NAME "JasperEnginePlayer"
                     MACOSX_BUNDLE_GUI_IDENTIFIER "com.jaspergameengine.player"
@@ -3158,7 +3161,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # edited script or asset relinks instead of shipping the previous bundle (appended after
     # PLATFORM_PROPERTIES, whose LINK_DEPENDS of the crash pre-js would replace them)
     if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-        set(EM_PRELOAD_DEPENDS)
+        # the page (--shell-file) is read at link time too
+        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html)
         foreach(preloadDir assets lua content)
             if(EXISTS "${PROJECT_ROOT}/${preloadDir}")
                 jasperengine_glob_escape(preloadGlob "${PROJECT_ROOT}/${preloadDir}")

@@ -73,6 +73,8 @@ ImTextureID TitleLayerThumbnails::thumbnail(const std::string& slot, const std::
     entry.doc = doc;
     entry.bounds = bounds;
     entry.side = pixels;
+    entry.visible = visible;
+    entry.frame = ImGui::GetFrameCount();
     if (entry.request) TitlePreviewQueue::editor().setVisible(entry.request, visible);
     // a settled new key asks for a render (the shown picture stays until it is done)
     if (visible && entry.wantedKey != entry.key && entry.wantedKey != entry.requestKey && t - entry.wantedSince >= SETTLE_SECONDS && !bounds.empty()) {
@@ -90,6 +92,7 @@ ImTextureID TitleLayerThumbnails::thumbnail(const std::string& slot, const std::
         entry.request = TitlePreviewQueue::editor().request(
             priority, "layerthumb:" + key, [p, request]() { return std::make_unique<TitleArtPreviewJob>(p, request); }, owner, visible);
         entry.requestKey = entry.wantedKey;
+        entry.failed = false;
         requests++;
     }
     if (entry.key.empty() || !entry.texture.getRender()) return 0;
@@ -103,6 +106,7 @@ void TitleLayerThumbnails::process() {
         if (state == TitlePreviewState::Failed) {
             TitlePreviewQueue::editor().cancel(entry.request);
             entry.request = 0;
+            entry.failed = true;
             continue;
         }
         if (state != TitlePreviewState::Done) continue;
@@ -133,6 +137,22 @@ void TitleLayerThumbnails::cancelAll() {
     }
     entries.clear();
     recency.clear();
+}
+
+TitleLayerThumbnails::PreviewCounts TitleLayerThumbnails::counts() const {
+    const int frame = ImGui::GetFrameCount();
+    PreviewCounts out;
+    for (const auto& [slot, entry] : entries) {
+        const bool shown = entry.visible && entry.frame >= frame - 1;
+        const bool coming = entry.request || (!entry.bounds.empty() && entry.wantedKey != entry.key && entry.wantedKey != entry.requestKey);
+        if (coming) {
+            if (shown) out.pending++;
+            else out.parked++;
+        } else if (shown && entry.failed && entry.wantedKey == entry.requestKey) {
+            out.failed++;
+        }
+    }
+    return out;
 }
 
 size_t TitleLayerThumbnails::pendingCount() const {

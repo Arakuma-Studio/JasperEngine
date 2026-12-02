@@ -201,6 +201,11 @@ namespace {
         return &static_cast<Material*>(material)->extraPass.edit();
     }
 
+    // so are Tiling and Offset
+    void* uvTransformRef(void* material) {
+        return &static_cast<Material*>(material)->uvTransform.edit();
+    }
+
     // so are the extended lobes (OutOfLineValue::edit)
     void* pbrRef(void* material) {
         return &static_cast<Material*>(material)->pbr.edit();
@@ -223,6 +228,18 @@ namespace {
     const void* shaderPalettesPeek(const void* material) {
         return &static_cast<const Material*>(material)->shaderPalettes.get();
     }
+
+    const void* uvTransformPeek(const void* material) {
+        return &static_cast<const Material*>(material)->uvTransform.get();
+    }
+
+    // Tiling and Offset: away from the defaults the submesh draws through its texture rect
+    // (MeshSystem::usesTextureRect turns it on)
+    constexpr FieldDesc kUvTransformFields[] = {
+        JE_FIELD(MaterialUvTransform, scale, .label = "Tiling"),
+        JE_FIELD(MaterialUvTransform, offset, .label = "Offset"),
+    };
+    const StructDesc kUvTransformStruct = JE_STRUCT_DESC(MaterialUvTransform, "MaterialUvTransform", kUvTransformFields);
 
     constexpr FieldDesc kMaterialFields[] = {
         JE_FIELD(Material, name, .asset = AssetKind::Material),
@@ -278,6 +295,9 @@ namespace {
         detail::makeField<MaterialPass>("extraPass", &extraPassRef,
                                         FieldMeta{.flags = ListWhole, .updateFlags = kMeshReload | kTexture | UpdateFlags_Shader_Uniforms, .peek = &extraPassPeek}),
         JE_FIELD(Material, emissiveStrength),
+        detail::makeField<MaterialUvTransform>("uvTransform", &uvTransformRef,
+                                               FieldMeta{.ops = &ops::Value<MaterialUvTransform>, .structDesc = &kUvTransformStruct, .label = "Tiling and Offset",
+                                                         .peek = &uvTransformPeek}),
         detail::makeField<MaterialPbrExtensions>("pbr", &pbrRef,
                                                  FieldMeta{.ops = &ops::Value<MaterialPbrExtensions>, .structDesc = &kMaterialPbrStruct, .peek = &pbrPeek}),
     };

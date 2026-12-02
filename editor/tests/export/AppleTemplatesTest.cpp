@@ -3,10 +3,17 @@
 
 // The Apple build templates as the repository holds them (mobile-shipping spec 6.1, 6.6, 4.4):
 // deployment targets, the engine frameworks of the CMake iOS app, the privacy manifest in every
-// app bundle, no Google Mobile Ads left. Read as text: nothing here needs a Mac.
+// app bundle, no Google Mobile Ads left, the default app icon in every AppIcon slot. Read as text
+// and images: nothing here needs a Mac.
+
+#include "support/ExporterTestAccess.h"
+#include "support/TestTempDir.h"
 
 #include "Exporter.h"
 #include "Project.h"
+#include "util/PngWriter.h"
+
+#include "stb_image.h"
 
 #include <gtest/gtest.h>
 
@@ -48,6 +55,23 @@ namespace apple_templates_test {
             if (depth == 0) return text.substr(start, pos - start);
         }
         return text.substr(start);
+    }
+
+    struct AppleIconImage {
+        int width = 0, height = 0;
+        std::vector<unsigned char> rgba;
+        const unsigned char* at(int x, int y) const { return &rgba[(static_cast<size_t>(y) * width + x) * 4]; }
+    };
+
+    AppleIconImage readAppleIcon(const fs::path& file) {
+        AppleIconImage image;
+        int channels = 0;
+        unsigned char* pixels = stbi_load(file.string().c_str(), &image.width, &image.height, &channels, 4);
+        if (pixels) {
+            image.rgba.assign(pixels, pixels + static_cast<size_t>(image.width) * image.height * 4);
+            stbi_image_free(pixels);
+        }
+        return image;
     }
 
     // the files of every PBXResourcesBuildPhase of a target, by the build files' comments
@@ -162,6 +186,75 @@ TEST(AppleTemplates, NoAdMobLeft) {
     }
     EXPECT_FALSE(fs::exists(repo / "engine/platform/apple/GoogleMobileAdsSdkiOS-10.14.0"));
     EXPECT_FALSE(fs::exists(repo / "engine/platform/android/java-admob"));
+}
+
+// red before the default app icon: the template's AppIcon set had no image, so an iOS or macOS game
+// without ios.icon / macos.icon had none. Every slot holds the logo at its size, the iOS App Store
+// one opaque (Apple rejects alpha there); the prebuilt macOS player's bundle has it as AppIcon.icns
+TEST(AppleTemplates, AppIconSetHasTheDefaultInEverySlot) {
+    const fs::path set = repo / "engine/workspaces/xcode/Assets.xcassets/AppIcon.appiconset";
+    const std::string contents = readTemplateFile(set / "Contents.json");
+    const std::regex slot(R"re("filename" : "([^"]+)",\s*"idiom" : "[a-z]+",\s*(?:"platform" : "([a-z]+)",\s*)?(?:"scale" : "([0-9])x",\s*)?"size" : "([0-9]+)x[0-9]+")re");
+    size_t slots = 0;
+    for (std::sregex_iterator it(contents.begin(), contents.end(), slot), end; it != end; ++it) {
+        const std::smatch& m = *it;
+        slots++;
+        const int pixels = std::stoi(m[4].str()) * (m[3].matched ? std::stoi(m[3].str()) : 1);
+        const AppleIconImage image = readAppleIcon(set / m[1].str());
+        EXPECT_EQ(image.width, pixels) << m[1];
+        EXPECT_EQ(image.height, pixels) << m[1];
+        if (m[2] == "ios") {
+            size_t transparent = 0;
+            for (size_t i = 3; i < image.rgba.size(); i += 4) transparent += image.rgba[i] != 255;
+            EXPECT_EQ(transparent, 0u) << m[1];
+        }
+    }
+    EXPECT_EQ(slots, 11u) << contents;
+    EXPECT_EQ(readTemplateFile(repo / "engine/workspaces/xcode/macos/AppIcon.icns").substr(0, 4), "icns");
+    const std::string mac = cmakeBlock(readTemplateFile(repo / "engine/CMakeLists.txt"), "CMAKE_SYSTEM_NAME STREQUAL \"Darwin\"");
+    EXPECT_NE(mac.find("workspaces/xcode/macos/AppIcon.icns"), std::string::npos);
+}
+
+// A project's icon replaces its own platform's slots and the other keeps the default (red before:
+// setting one left the other platform without an icon); the iOS one is flattened onto the default's
+// background, as the App Store takes no alpha (red before: a transparent pixel stayed transparent)
+TEST(AppleTemplates, ProjectIconReplacesItsOwnSlots) {
+    jasperengine::test::TestTempDir dir("apple-app-icon");
+    const fs::path set = dir / "AppIcon.appiconset";
+    fs::copy(repo / "engine/workspaces/xcode/Assets.xcassets/AppIcon.appiconset", set, fs::copy_options::recursive);
+    fs::create_directories(dir / "game" / "assets");
+    std::ofstream(dir / "game" / "project.yaml") << "name: IconGame\nassetsDir: assets\nluaDir: assets\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    // red on the right, transparent white on the left
+    std::vector<unsigned char> pixels(64 * 64 * 4);
+    for (size_t i = 0; i < pixels.size(); i += 4) {
+        const bool left = (i / 4) % 64 < 32;
+        pixels[i] = left ? 255 : 200;
+        pixels[i + 1] = pixels[i + 2] = left ? 255 : 40;
+        pixels[i + 3] = left ? 0 : 255;
+    }
+    ASSERT_TRUE(writePng(dir / "game" / "icon.png", 64, 64, 4, pixels.data(), 64 * 4, jasperengine::io::Durability::Cache));
+    const std::string iosDefault = readTemplateFile(set / "AppIcon-iOS-1024.png");
+
+    project.getMacOSProjectSettings().icon = "icon.png";
+    Exporter exporter;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::writeAppleAppIcon(exporter, &project, set, error)) << error;
+    EXPECT_EQ(readTemplateFile(set / "AppIcon-iOS-1024.png"), iosDefault) << "iOS keeps the default";
+    const AppleIconImage mac = readAppleIcon(set / "AppIcon-mac-512@2x.png");
+    ASSERT_EQ(mac.width, 1024);
+    EXPECT_EQ(mac.at(900, 512)[0], 200);
+    EXPECT_EQ(mac.at(100, 512)[3], 0) << "a macOS icon keeps its transparency";
+
+    project.getIOSProjectSettings().icon = "icon.png";
+    ASSERT_TRUE(ExporterTestAccess::writeAppleAppIcon(exporter, &project, set, error)) << error;
+    const AppleIconImage ios = readAppleIcon(set / "AppIcon-iOS-1024.png");
+    ASSERT_EQ(ios.width, 1024);
+    EXPECT_EQ(ios.at(900, 512)[0], 200);
+    for (int c = 0; c < 3; c++) EXPECT_EQ(ios.at(100, 512)[c], 0x1a) << c;
+    EXPECT_EQ(ios.at(100, 512)[3], 255);
 }
 
 // Doriax 323fc511e: the engine API sync walks no SDK bundle (none is vendored now; a guard)

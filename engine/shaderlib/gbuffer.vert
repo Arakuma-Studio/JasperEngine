@@ -46,6 +46,14 @@ out vec3 v_normal;          // view space
     #define GBUFFER_UV
 #endif
 
+#if defined(GBUFFER_UV) && defined(HAS_TEXTURERECT)
+    // the texture rect of the colour pass (a sprite frame, the material's Tiling and Offset), on
+    // the first UV set only (mesh.vert)
+    uniform u_vs_spriteParams {
+        vec4 textureRect;
+    } spriteParams;
+#endif
+
 #ifdef GBUFFER_UV
     // Terrain carries no texcoord vertex attribute (its UVs are generated from the
     // world position in-shader, like mesh.vert). Declaring a_texcoord1 for terrain
@@ -200,6 +208,9 @@ void main() {
             v_uv1 = (objPos.xz + (terrain.size / 2.0)) / terrain.size * float(terrain.textureBaseTiles);
         #else
             v_uv1 = a_texcoord1;
+            #ifdef HAS_TEXTURERECT
+                v_uv1 = v_uv1 * spriteParams.textureRect.zw + spriteParams.textureRect.xy;
+            #endif
         #endif
     #endif
 

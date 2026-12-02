@@ -806,6 +806,7 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     }
     // (a pause menu is a fine take: said, not refused)
     if (playing && host.isPlayPaused && host.isPlayPaused()) {
+        working.startedPaused = true;
         working.warnings.push_back("Play is paused: the game does not advance in this take (its UI does); resume Play to record the game");
     }
     if (audio && !AudioSystem::beginDeterministic()) {

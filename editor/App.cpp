@@ -4975,6 +4975,19 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
 
     // to avoid delay when move objects with gizmo
     sceneRender->updateRenderSystem();
+    // A held game (a recording waiting for a frame's loads, auto_pause) runs no scene update, and
+    // the line above serves the played scene only: the other scenes the game runs (its layers, a
+    // scene a load put in its place) would keep a pending load or variant swap until the hold ends,
+    // which never comes while the recorder waits for them
+    if (Engine::isSimulationHeld()) {
+        for (Scene* running : Engine::getSceneLayers()) {
+            if (!running || running == sceneProject.scene) continue;
+            running->getSystem<MeshSystem>()->update(0);
+            running->getSystem<UISystem>()->update(0);
+            running->getSystem<UIDocumentSystem>()->update(0);
+            running->getSystem<RenderSystem>()->update(0);
+        }
+    }
 
     // A paused game advances one frame here when Step was pressed
     const bool steppingFrame = project.beginStepFrame(sceneProject.id);
@@ -6536,7 +6549,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      box opacity (#273).
     // v79: shaderpass (#377, #382; after #685's v78): ui.frag's SDF text layers (textParams.shadowUV.z) and the MESH
     //      variants of @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v79";
+    // v80: material Tiling and Offset (#592; after #377's v79): the texture rect moves the first UV set only (mesh.vert,
+    //      surface_vs.glsl), and GBUFFER 'Trt' (gbuffer.vert).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v80";
 }
 
 void editor::App::pushTabNotificationStyle(){
