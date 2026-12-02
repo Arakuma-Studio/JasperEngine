@@ -472,6 +472,7 @@ DrawBatchStats SystemRender::getDrawBatchStats(){
     stats.splitUniforms = frame.splitUniforms;
     stats.splitUniformSlots = frame.splitUniformSlots;
     stats.splitBindingParts = frame.splitBindingParts;
+    stats.appendedInstances = frame.appendedInstances;
     return stats;
 }
 

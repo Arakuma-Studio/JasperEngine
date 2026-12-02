@@ -274,6 +274,11 @@ namespace jasperengine{
 		std::vector<std::pair<Entity, bool>> pendingFreezes3D;
 #endif
 
+		// inside fixedUpdate (the step and its callbacks), and a rebuildWorlds asked for there
+		bool inPhysicsUpdate = false;
+		bool rebuildPending = false;
+		bool rebuildPendingKeepVelocities = false;
+
 		// the last fixed step (extrapolated bodies are drawn ahead by a part of it)
 		float lastFixedStep = 1.0f / 60.0f;
 		// the write-back's bodies in hierarchy order, and the Transforms written in this pass
@@ -964,8 +969,9 @@ namespace jasperengine{
 		// loads one when it shows it) gets none from its load, whenever that comes; any other
 		// scene, a game's paused one included, gets them as before. loadBodies() makes them
 		void load() override;
-		// the bodies and joints of the scene now (Play start, the scripts' start)
-		void loadBodies();
+		// the bodies and joints of the scene now (Play start, the scripts' start), in the components'
+		// order or the scene's hierarchy order (a Play's start and rebuildWorlds)
+		void loadBodies(bool hierarchyOrder = false);
 		// The editor's edit-time scene: load() makes no bodies (the editor clears it when the
 		// scene plays, and sets it again at Stop after releasing what the Play left)
 		void setEditTime(bool value);
@@ -980,8 +986,14 @@ namespace jasperengine{
 		// and Jolt repeat a run only from the same history (ids, free lists, broad phase), so
 		// without it a Play would run on what earlier Plays left. A 3D world that still holds
 		// bodies of other owners (voxel blocks, terrain worlds) is kept, its own bodies made again
-		// in it. Not inside a step.
-		void restartWorlds();
+		// in it. Not inside a step. keepContactPairs: the pairs touching stay known to the contact
+		// callbacks (rebuildWorlds), otherwise they start empty (a Play's start).
+		void restartWorlds(bool keepContactPairs = false);
+		// Lua scene:rebuildPhysics (docs/specs/physics-rebuild-worlds.md): restartWorlds, then every
+		// body and joint made again at once in the scene's hierarchy order, where its Transform is,
+		// still unless keepVelocities. Inside fixedUpdate (the step, the contact callbacks after it)
+		// it runs when fixedUpdate ends and returns false; true when done now.
+		bool rebuildWorlds(bool keepVelocities = false);
 		void draw() override;
 		void destroy() override;
 		void update(double dt) override;
