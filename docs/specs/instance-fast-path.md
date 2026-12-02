@@ -47,7 +47,10 @@ Out of scope:
   the batch the previous entry opened. Everything else is skipped.
 - R3 What qualifies: one-submesh meshes and the submeshes of a split mesh, with:
   - no extra pass, lattice, Vertex Animation, skinning, morph targets, terrain, tilemap, sprite
-    instances, Render On Top, LOD fade or texture rect;
+    instances, Render On Top or texture rect;
+  - detail levels allowed when the repeat draws the run's level and does not fade. Its level is
+    `selectMeshDraw`'s (a fading view's plan is made once a frame, so the full path reads the same
+    plan), and its fade variant is asked for as `drawMesh` asks for it;
   - no editor per-pass override (Draw Mode, Scene view visibility, mirror view);
   - no IBL, unless its probe selection is in the key.
   Anything else, and the first entry of a run, takes today's path.
@@ -74,3 +77,25 @@ Out of scope:
   (the verification mode reports no difference).
 - AC3 `test_many_moving_objects.py` on the RTX: Render Opaque Draws and Render Shadow Maps before and after.
 - AC4 (R5) GPU Instancing off: draw counts and images as before.
+
+## Deviations
+
+- The depth pre-pass and the shadow passes keep the full path in this change. They walk
+  `drawMeshDepth` through their own batched depth queue. Render Shadow Maps is still 19 to 21 ms a
+  frame when the 10,000 coins move: the next stage, with the same repeat key over
+  `drawMeshDepth`'s inputs.
+- There is no verification mode (R4). `InstancingGoldenGpu.FastPathFrameMatchesTheFullPath` compares
+  the frames, instanced draws, instances, draw calls and triangles with the fast path on and off.
+
+## Results
+
+`tools/mcp/tests/test_many_moving_objects.py`, RTX 3080 Ti, the median frame, fast path off and on in
+the same run (ms):
+
+| | off | on |
+|---|---:|---:|
+| Render Opaque Draws, per-object scripts + shadows | 17.4 | 6.3 |
+| Render Opaque Draws, static, no shadows | 15.2 | 5.6 |
+| main-thread CPU, per-object scripts + shadows | 125.9 | 112.9 |
+| main-thread CPU, bulk + shadows | 80.3 | 70.2 |
+| main-thread CPU, static, no shadows | 40.1 | 31.9 |
