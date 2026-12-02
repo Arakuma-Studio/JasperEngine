@@ -363,8 +363,15 @@ namespace {
     void normalTextureChanged(MeshComponent& mesh, unsigned int submesh, bool hadNormalMap){
         submeshAt(mesh, submesh).overrideFields |= SubmeshOverride_NormalTexture;
         submeshAt(mesh, submesh).needUpdateTexture = true;
-        if (hadNormalMap != !submeshAt(mesh, submesh).material.normalTexture.empty())
+        const bool hasNormalMap = !submeshAt(mesh, submesh).material.normalTexture.empty();
+        if (hadNormalMap != hasNormalMap)
             mesh.needReload = true;
+        // a normal map shows only under lights: an unlit mesh (a new sprite or tilemap is, #364)
+        // takes them, as the editor's Apply of a generated normal map does
+        if (hasNormalMap && !mesh.receiveLights){
+            mesh.receiveLights = true;
+            mesh.needReload = true;
+        }
     }
 
     void setNormalTexturePath(MeshComponent& mesh, unsigned int submesh, const std::string& path){

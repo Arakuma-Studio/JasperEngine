@@ -48,6 +48,7 @@
 #include "object/MeshPolygon.h"
 #include "object/Sprite.h"
 #include "object/Tilemap.h"
+#include "texture/TextureData.h"
 #include "object/tilemap/TilemapLayer.h"
 #include "subsystem/MeshSystem.h"
 
@@ -554,6 +555,32 @@ TEST(Sprite2DMirroredDraw, TruthTable) {
     clockwise.windingOrder = WindingOrder::CW;
     EXPECT_FALSE(RenderSystem::isMirroredDraw(clockwise, identity));
     EXPECT_TRUE(RenderSystem::isMirroredDraw(clockwise, mirrorX));
+}
+
+// #364: a normal map shows only under lights: setNormalTexture lights an unlit mesh (a new Sprite or
+// Tilemap), as the editor's Apply of a generated normal map does; removing the map leaves the value
+TEST(Sprite2DNormalTexture, SettingANormalMapLightsAnUnlitSprite) {
+    Scene scene;
+    for (int kind = 0; kind < 3; kind++) {
+        Sprite sprite(&scene);
+        MeshComponent& component = sprite.getComponent<MeshComponent>();
+        ASSERT_FALSE(component.receiveLights) << "a new sprite is unlit";
+        component.needReload = false;
+        if (kind == 0) sprite.setNormalTexture("hero_normal.png");
+        if (kind == 1) sprite.setNormalTexture(0, "hero_normal.png");
+        if (kind == 2) {
+            std::vector<uint8_t> pixels(4 * 4 * 4, 128);
+            sprite.setNormalTexture("hero-normal-data", TextureData(4, 4, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
+        }
+        EXPECT_TRUE(component.receiveLights) << "overload " << kind;
+        EXPECT_TRUE(component.needReload) << "overload " << kind;
+        sprite.setNormalTexture("");
+        EXPECT_TRUE(component.receiveLights) << "removing the map keeps it, overload " << kind;
+    }
+    // a lit mesh's value is untouched, and so is an unlit one's without a map
+    Sprite plain(&scene);
+    plain.setNormalTexture("");
+    EXPECT_FALSE(plain.isReceiveLights());
 }
 
 // ---- #364: new sprites and tilemaps are unlit (Unity's Sprites-Default), loaded ones keep theirs
