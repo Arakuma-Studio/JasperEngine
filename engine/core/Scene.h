@@ -482,6 +482,11 @@ namespace jasperengine{
         void setPhysicsInterpolation(bool interpolation);
         bool isPhysicsInterpolation() const;
 
+        // forwarder to PhysicsSystem::rebuildWorlds: the scene's 2D and 3D worlds made again from
+        // its components, as at a Play's start (a level rebuilt in place then runs as a fresh one);
+        // false when deferred to the end of the current physics step
+        bool rebuildPhysics(bool keepVelocities = false);
+
         // forwarder to PhysicsSystem::setSubSteps2D: Box2D sub-steps of each fixed step (1..16)
         void setPhysics2DSubSteps(int subSteps);
         int getPhysics2DSubSteps() const;

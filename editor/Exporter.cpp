@@ -71,6 +71,7 @@
 #include "util/FileUtils.h"
 #include "util/Util.h"
 #include "util/ShellEnv.h"
+#include "toolchains/Toolchains.h"
 #include "util/MsBuildProgress.h"
 #include "util/ShaderHeaderBuilder.h"
 #include "pool/ShaderPool.h"
@@ -6819,6 +6820,16 @@ bool editor::Exporter::writeAppleProjectSettings() {
         setError("Apple export template has no CLANG_CXX_LANGUAGE_STANDARD setting");
         return false;
     }
+    // Both apps' Resources copy project/lua, which only a game with Lua scripts gets (copyLua):
+    // without it xcodebuild fails the copy ("lstat .../project/lua"), so it is there, empty
+    if (!xcodeProject.empty()) {
+        std::error_code luaEc;
+        fs::create_directories(getExportProjectRoot() / "lua", luaEc);
+        if (luaEc) {
+            setError("Failed to create " + FileUtils::pathToGenericUtf8(getExportProjectRoot() / "lua") + ": " + luaEc.message());
+            return false;
+        }
+    }
     XcodeNativeLayout layout;
     layout.nativeRoot = getExportProjectRoot() / NativePlugins::relativeRoot();
     layout.pluginsPath = "$(SRCROOT)/../../project/plugins/native";
@@ -8640,6 +8651,13 @@ editor::EmsdkInfo editor::Exporter::detectEmsdk(const std::string& overridePath)
                 break;
             }
         }
+    }
+
+    // none of the user's: the pinned one the editor installed (S102 R8), with which a prebuilt web
+    // build links anyway
+    if (!info.found) {
+        const toolchains::EmsdkToolset pinned = toolchains::emsdk({});
+        if (!pinned.problem) tryRoot(pinned.root, "the pinned emsdk");
     }
 
     return info;

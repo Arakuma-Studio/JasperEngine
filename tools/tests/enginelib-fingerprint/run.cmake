@@ -1,8 +1,9 @@
 # The R7 fingerprint's pure helpers (engine/cmake/JasperEngineLibrary.cmake;
 # docs/specs/S102-prebuilt-engine-library.md): the generator expressions reduced to the values the
-# compiler sees, the options left out (debug information, LTO, warnings), and the first differing
-# input a mismatch names. The configure-level cases (a tampered header or definition failing a game's
-# configure) need an engine tree: the prebuilt-enginelib checks run them.
+# compiler sees, the options left out (debug information, LTO, warnings), the first differing input
+# a mismatch names, and the Apple slices a game of a universal archive fits. The configure-level cases
+# (a tampered header or definition failing a game's configure) need an engine tree: the
+# prebuilt-enginelib checks run them.
 #
 #   cmake -P tools/tests/enginelib-fingerprint/run.cmake
 cmake_minimum_required(VERSION 3.20)
@@ -64,6 +65,43 @@ expect("a missing definition" "${difference}" "the archive defines B (cxx-define
 string(REPLACE "GNU 11.4.0" "GNU 13.3.0" build "${archive}")
 jasperengine_enginelib_first_difference(difference "${archive}" "${build}")
 expect("another toolchain" "${difference}" "this build has 'toolchain GNU 13.3.0' where the archive has 'toolchain GNU 11.4.0'")
+
+# Apple: the slices a configure compiles; a game's names none, so its compiler's default (the host's)
+set(CMAKE_CXX_COMPILER_ID AppleClang)
+set(CMAKE_SYSTEM_NAME Darwin)
+set(CMAKE_SYSTEM_PROCESSOR arm64)
+set(CMAKE_OSX_DEPLOYMENT_TARGET 12.0)
+set(CMAKE_OSX_SYSROOT "")
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
+jasperengine_enginelib_toolchain(lines)
+expect("a universal archive's slices" "${lines}" "toolchain AppleClang;toolchain-target Darwin 12.0;toolchain-arch arm64,x86_64 ")
+set(CMAKE_OSX_ARCHITECTURES "")
+jasperengine_enginelib_toolchain(lines)
+expect("a game's configure, which names no slice" "${lines}" "toolchain AppleClang;toolchain-target Darwin 12.0;toolchain-arch arm64 ")
+
+# a game of one slice (or several) of a universal archive fits it; another slice or SDK does not
+set(archive "toolchain AppleClang\ntoolchain-target Darwin 12.0\ntoolchain-arch arm64,x86_64 \nformat 1\ncxx-define A=1\n")
+foreach(archs arm64 x86_64 "x86_64,arm64")
+    string(REPLACE "toolchain-arch arm64,x86_64 " "toolchain-arch ${archs} " build "${archive}")
+    jasperengine_enginelib_fit_architectures(fitted "${archive}" "${build}")
+    expect("a ${archs} game of a universal archive" "${fitted}" "${archive}")
+endforeach()
+foreach(line "toolchain-arch i386 " "toolchain-arch  " "toolchain-arch arm64 iPhoneSimulator")
+    string(REPLACE "toolchain-arch arm64,x86_64 " "${line}" build "${archive}")
+    jasperengine_enginelib_fit_architectures(fitted "${archive}" "${build}")
+    expect("'${line}' does not fit a universal archive" "${fitted}" "${build}")
+endforeach()
+string(REPLACE "toolchain-arch arm64,x86_64 " "toolchain-arch x86_64 " single "${archive}")
+jasperengine_enginelib_fit_architectures(fitted "${single}" "${archive}")
+expect("a universal game does not fit a one-slice archive" "${fitted}" "${archive}")
+string(REPLACE "toolchain-arch arm64,x86_64 \n" "toolchain-arch arm64 \n" build "${archive}")
+string(REPLACE "cxx-define A=1" "cxx-define A=0" build "${build}")
+jasperengine_enginelib_fit_architectures(fitted "${archive}" "${build}")
+jasperengine_enginelib_first_difference(difference "${archive}" "${fitted}")
+expect("a fitting game's other difference" "${difference}" "this build defines A=0 where the archive has A=1 (cxx-define)")
+set(gnu "toolchain GNU 11.4.0\ncxx-define A=1\n")
+jasperengine_enginelib_fit_architectures(fitted "${gnu}" "${gnu}")
+expect("no Apple slices: unchanged" "${fitted}" "${gnu}")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} enginelib fingerprint check(s) failed")

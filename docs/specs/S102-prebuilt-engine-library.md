@@ -755,7 +755,22 @@ with measurements.
   shared-tree game with the modules of the archive variant the prebuilt build linked (Strip Engine Code off in its copy:
   only the full variant can be compared so) and, for a machine-code archive, without LTO (`JASPERENGINE_RELEASE_LTO=OFF`).
   A machine-code release link through lld folds identical code (`--icf=safe`) as the ThinLTO one does, and packaging
-  keeps each object's `.llvm_addrsig` table valid through the strip. The Android leg is not like with like yet:
-  `JASPERENGINE_ANDROID_THINLTO` takes no default from the environment, so Android's shared-tree build still links with
-  ThinLTO against the machine-code archive. It needs that switch, as `JASPERENGINE_RELEASE_LTO` has, before its
-  sections can compare within 1 %.
+  keeps each object's `.llvm_addrsig` table valid through the strip. Android's shared-tree build is made like with like
+  the same way: `JASPERENGINE_ANDROID_THINLTO` takes its first configure's default from the environment, as
+  `JASPERENGINE_RELEASE_LTO` does, and the check sets it OFF. Without that switch the first archive nightly's Android
+  leg linked the shared tree with ThinLTO, and its `.text` was 8.5 % smaller than the prebuilt game's.
+- **(o) R7's Apple slices: a game of any slice of a universal archive fits it.** R7 hashes the toolchain identity, whose
+  `toolchain-arch` line names the configure's `CMAKE_OSX_ARCHITECTURES`. The macOS archives are universal (R2), and the
+  editor's game configure names no architecture: the compiler builds the host's slice, as a shared-tree build does. The
+  first nightly with the archives (run 46746928762) fell back to the shared tree on every macOS leg with `this build has
+  'toolchain-arch ' where the archive has 'toolchain-arch arm64,x86_64 '`. So a game's line names the slice it compiles
+  (`CMAKE_SYSTEM_PROCESSOR` when it names none), and a game whose slices are all in the archive's, with the same SDK,
+  matches: `ld` links that slice of the universal libraries. The game stays the host's slice, the same as its
+  shared-tree build (R10). Another slice, or another SDK, is still a mismatch. The archives and their fingerprints are
+  unchanged (`jasperengine_enginelib_fit_architectures`, `tools/tests/enginelib-fingerprint/run.cmake`).
+- **(p) The pinned emsdk is also the one a web build finds when the user has none.** R8 has the user's own emsdk build
+  the shared tree, and the pinned one link a prebuilt web build. But the editor only looked for the user's (Preferences,
+  `EMSDK`, `emcc` on `PATH`), and its build check runs before the engine library is chosen. So with only the emsdk the
+  editor installs, a web C++ game was refused: `the web build of native code needs emsdk (EMSDK or emcc on PATH)`. The
+  nightly's web image set `EMSDK` and hid this. Now, when the user has none, `Exporter::detectEmsdk` takes the installed
+  pinned one. The shared tree then compiles with the archive's emsdk, and a user's own emsdk still comes first.
