@@ -5099,10 +5099,7 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
                 }
                 loadedPrefab = nullptr;
                 if (serial != 0) {
-                    auto file = std::make_shared<ShaderKeyPrefabFile>();
-                    file->serial = serial;
-                    file->materials = materials;
-                    file->prefab = std::move(fromFile);
+                    auto file = std::make_shared<ShaderKeyPrefabFile>(ShaderKeyPrefabFile{serial, materials, std::move(fromFile)});
                     shaderKeyPrefabFiles[key] = file;
                     gathered->files.push_back(file);
                     loadedPrefab = &file->prefab;
