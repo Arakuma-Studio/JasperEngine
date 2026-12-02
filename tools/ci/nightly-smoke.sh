@@ -38,6 +38,12 @@ opengl)
     for project in "$FIXTURES"/*/; do
         project="$(basename "$project")"
         [[ -f "$FIXTURES/$project/project.yaml" ]] || continue
+        # the reflection tables' every value, not a game: it names assets it does not hold
+        # (tools/ci/test_player_cli.py runs it through a release player with --allow-missing-assets)
+        if [[ "$project" == reflection-parity ]]; then
+            echo "== nightly smoke: $BACKEND $project left out: not a game (it names assets it does not hold)"
+            continue
+        fi
         # a prebuilt player runs no C++ of the project's (Exporter::chooseBuildMethod), and the smoke
         # jobs have no compiler
         if [[ -e "$FIXTURES/$project/ProjectBuild.cmake" ]] \

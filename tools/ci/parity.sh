@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The prebuilt player against the Compile path (docs/specs/S30-shipping.md AC5): every Lua-only
-# fixture project (tools/fixtures/*, no C++ scripts and no ProjectBuild.cmake) runs through
+# fixture project (tools/fixtures/*, no C++ scripts and no ProjectBuild.cmake; reflection-parity is
+# no game) runs through
 # tools/smoke-test.sh with SMOKE_METHOD=compile and SMOKE_METHOD=prebuilt, and the two frames
 # must match (tools/mcp/pngdiff.py --tolerance 24 --max-fraction 0.01). Needs the editor
 # (tools/build.sh linux) and the player runtimes (tools/build.sh players).
@@ -17,6 +18,9 @@ if [[ ${#fixtures[@]} -eq 0 ]]; then
         dir="${dir%/}"
         [[ -f "$dir/project.yaml" ]] || continue
         [[ -e "$dir/ProjectBuild.cmake" ]] && continue
+        # the reflection tables' every value, not a game: it names assets it does not hold
+        # (tools/ci/test_player_cli.py runs it through a release player with --allow-missing-assets)
+        [[ "$(basename "$dir")" == reflection-parity ]] && continue
         if find "$dir" -name '*.cpp' -not -path '*/assets/*' | grep -q .; then continue; fi
         fixtures+=("$dir")
     done
