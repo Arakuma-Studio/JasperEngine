@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -65,6 +66,11 @@ namespace jasperengine::editor {
 
         // reads the documents and scripts changed since the last call (cheap when none did)
         void refresh(Project& project);
+        // The same, the files read on a worker: true once the index is current (nothing changed, or
+        // what changed has been read); false while a read runs (call again a later frame). What
+        // decides from the index (a model's cook) waits for true: the same answers, later (#515: the
+        // first refresh read every scene and prefab in one frame)
+        bool refreshInBackground(Project& project);
         void clear();
 
         // `assetPath` is asset-relative ("models/rock.glb")
@@ -106,10 +112,30 @@ namespace jasperengine::editor {
         std::vector<std::string> scripts;
         std::filesystem::path root;
 
-        std::map<std::string, std::string> modelPaths;   // filename -> asset path, this refresh
+        // what a refresh reads: the files that changed since the last, and every file seen
+        struct Read {
+            std::string relative;
+            std::filesystem::path path;
+            uint64_t serial = 0;
+            bool document = true;
+            Document doc;
+            Script script;
+        };
+        struct Plan {
+            std::vector<Read> reads;
+            std::set<std::string> seenDocs, seenScripts;
+        };
+        struct Pending;
+        std::shared_ptr<Pending> pending;
 
-        void readDocument(Project& project, const std::filesystem::path& absolute, const std::string& relative, Document& out);
-        std::string modelAssetPath(Project& project, const std::string& filename);
+        Plan plan(Project& project);
+        // (any thread: the project's paths only)
+        static void read(Project& project, Plan& plan);
+        void apply(Project& project, Plan& plan);
+        void finishPending(Project* project, bool wait);
+        static void readDocument(Project& project, const std::filesystem::path& absolute, const std::string& relative, Document& out,
+                                 std::map<std::string, std::string>& modelPaths);
+        static std::string modelAssetPath(Project& project, const std::string& filename, std::map<std::string, std::string>& modelPaths);
     };
 
 }

@@ -1795,6 +1795,8 @@ namespace jasperengine::editor{
             uint64_t size = 0;
             int64_t mtime = 0;
             std::vector<std::pair<std::string, std::string>> refs;
+            // its C++ scripts {path, header, class} (appendPrefabCppScripts)
+            std::vector<std::array<std::string, 3>> cppScripts;
         };
         mutable std::map<std::string, PrefabRefs> prefabRefsCache;
         // A prefab file as the shader keys read it (its linked .material files applied), kept while

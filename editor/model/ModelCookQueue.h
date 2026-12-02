@@ -148,6 +148,7 @@ namespace jasperengine::editor {
         int progressTotal = 0;
         bool scanned = false;
         std::chrono::steady_clock::time_point lastUsageRefresh;
+        bool usageReading = false;   // ModelUsageIndex::refreshInBackground has not landed yet
 
         bool cookedEntry(const std::string& assetPath, CookedModelEntry& out);
         void startJobs();
