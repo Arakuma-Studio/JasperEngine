@@ -12,6 +12,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <typeinfo>
 #include <unordered_map>
 
@@ -58,6 +59,23 @@ bool CrashHook::report(const std::string& tag, const std::string& errorInfo) {
     if (!handler) return false;
     (*handler)(tag, errorInfo);
     return true;
+}
+
+namespace je_crash_hook {
+
+    // the thread's outermost batch (nested ones share its handlers)
+    thread_local std::optional<CrashGuardBatch> threadBatch;
+
+}
+
+CrashHook::GuardBatch::GuardBatch(bool active) {
+    if (!active || je_crash_hook::threadBatch) return;
+    je_crash_hook::threadBatch.emplace();
+    begun = true;
+}
+
+CrashHook::GuardBatch::~GuardBatch() {
+    if (begun) je_crash_hook::threadBatch.reset();
 }
 
 void CrashHook::setGuardListener(const CrashGuardListener* listener) {

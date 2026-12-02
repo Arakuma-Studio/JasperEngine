@@ -9,6 +9,7 @@ gh whose `cache list` prints the age (s) of the lane's newest entry: FAKE_GH_AGE
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -166,20 +167,74 @@ class CcacheTrim(unittest.TestCase):
         self.trim(800 * 1024, JASPER_CCACHE_ENTRY_CAP="0.9G", **common)
         self.assertIn("could not be listed", self.stdout)
         self.assertEqual(self.output.read_text(), "save=false\n")
-        # a pull request or the merge queue keeps nothing: no list, no record
+        # a pull request keeps nothing: no list, no record
         self.output.unlink()
         self.gh_log.unlink()
         (volume / "saved-by.txt").unlink()
-        self.trim(800 * 1024, event="merge_group", FAKE_GH_AGE="", JASPER_CCACHE_ENTRY_CAP="0.9G", **common)
+        self.trim(800 * 1024, event="pull_request", FAKE_GH_AGE="", JASPER_CCACHE_ENTRY_CAP="0.9G", **common)
         self.assertEqual(self.output.read_text(), "save=false\n")
         self.assertFalse(self.gh_log.exists())
         self.assertFalse((volume / "saved-by.txt").exists())
+        # the merge queue's volume is kept and named, but its seed stays a push's (an entry of its branch
+        # would reach no other run)
+        self.output.unlink()
+        self.trim(800 * 1024, event="merge_group", REF="refs/heads/gh-readonly-queue/main/pr-7-c0ffee",
+                  FAKE_GH_AGE="", JASPER_CCACHE_ENTRY_CAP="0.9G", **common)
+        self.assertEqual(self.output.read_text(), "save=false\n")
+        self.assertFalse(self.gh_log.exists())
+        self.assertTrue((volume / "saved-by.txt").read_text().startswith("run 4242 attempt 1 (CI merge_group)"))
         # the nightly's own volume, on a schedule: kept and named, but no Actions-cache entry
         self.output.unlink()
         self.trim(800 * 1024, event="schedule", FAKE_GH_AGE="", JASPER_CCACHE_ENTRY_CAP="0.9G", **common)
         self.assertEqual(self.output.read_text(), "save=false\n")
         self.assertFalse(self.gh_log.exists())
         self.assertTrue((volume / "saved-by.txt").read_text().startswith("run 4242 attempt 1 (CI schedule)"))
+
+    def test_the_merge_queue_trims_and_cuts_its_volume_and_saves_no_entry(self):
+        # the queue builds what main gets next; Namespace commits its volume (tools/ci/plan_lanes.py), but
+        # an Actions-cache entry of its branch would reach no other run
+        volume = self.volume()
+        queue = dict(event="merge_group", REF="refs/heads/gh-readonly-queue/main/pr-7-c0ffee")
+        calls = self.trim(1000 * 1024, JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), **queue)
+        self.assertTrue([c for c in calls if c.startswith("--evict-older-than")], calls)
+        self.assertIn("--cleanup maxsize=0.95G", calls)
+        self.assertIn("kept on the Namespace cache volume", self.stdout)
+        self.assertIn("kept by run 4242 attempt 1 (CI merge_group)", self.stdout)
+        self.assertEqual(self.output.read_text(), "save=false\n")
+        # off a volume: restore only
+        self.log.unlink()
+        self.output.unlink()
+        calls = self.trim(1000 * 1024, **queue)
+        self.assertFalse([c for c in calls if c.startswith(("--cleanup", "--recompress", "--zero-stats"))], calls)
+        self.assertIn("merge_group runs restore only", self.stdout)
+        self.assertEqual(self.output.read_text(), "save=false\n")
+
+    def test_a_volume_of_a_failed_or_cancelled_job_is_kept_whole_and_cut_to_the_cap(self):
+        # its working set lacks what the build did not reach (all of it when configure failed), and
+        # Namespace commits a job whose runner exits cleanly, a failed one too
+        for event, ref in (("push", "refs/heads/main"), ("merge_group", "refs/heads/gh-readonly-queue/main/pr-7-c0ffee")):
+            for status in ("failure", "cancelled"):
+                volume = self.volume()
+                calls = self.trim(1000 * 1024, event=event, REF=ref, JOB_STATUS=status, JASPER_CCACHE_VOLUME="1",
+                                  CCACHE_DIR=str(volume), FAKE_GH_AGE="3600")
+                self.assertFalse([c for c in calls if c.startswith("--evict-older-than")], (event, status, calls))
+                self.assertIn("--cleanup maxsize=0.95G", calls)
+                self.assertIn(f"the job's status is {status}", self.stdout)
+                self.assertIn(f"untrimmed: the job {status}", (volume / "saved-by.txt").read_text())
+                self.log.unlink()
+                self.output.unlink()
+                shutil.rmtree(self.root / "cache")
+        # a successful one (or a caller that names no status) is trimmed to its working set
+        for extra in ({"JOB_STATUS": "success"}, {}):
+            volume = self.volume()
+            calls = self.trim(1000 * 1024, JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), FAKE_GH_AGE="3600", **extra)
+            self.assertTrue([c for c in calls if c.startswith("--evict-older-than")], (extra, calls))
+            self.assertNotIn("untrimmed", (volume / "saved-by.txt").read_text())
+            self.log.unlink()
+            shutil.rmtree(self.root / "cache")
+        # an Actions-cache entry is no volume: trimmed as before
+        calls = self.trim(1000 * 1024, JOB_STATUS="failure")
+        self.assertTrue([c for c in calls if c.startswith("--evict-older-than")], calls)
 
     def test_what_main_keeps_names_its_run(self):
         # an Actions-cache entry too; not a push that saves nothing

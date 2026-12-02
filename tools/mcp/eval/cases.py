@@ -450,6 +450,21 @@ CASES = [
         "checks": {"calls": [{"tool": "get_entity"}], "reply_must": [r"1280\s*(x|×|by|\*)\s*720"]},
         "max_turns": 8,
     },
+    {
+        "id": "bad_light_new_sprite",
+        "kind": "bad",
+        "what_happened": "New sprites are made unlit (Receive Lights off, as Unity's Sprites-Default); an agent asked to light "
+                         "one with a Light 2D adds the light alone and the sprite stays as it was.",
+        "text_at_issue": "jasper://docs/physics '2D lighting': new sprites and tilemaps are unlit, receiveLights true lights one",
+        "source": "#364 (new sprites unlit by default)",
+        "prompt": "Put a warm Light 2D just left of the Player so the Player sprite is lit by it.",
+        "mocks": [{"tool": "create_entity", "args": {"type": "re:light_?2d"}, "result": ok(
+            "Created \"Light 2D\" [30] in scene 1 \"Main\".", {"entity_id": 30, "scene_id": 1, "name": "Light 2D"})},
+                  {"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})}],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "re:light_?2d"}},
+                             {"tool": "set_properties", "args": {"values": {"mesh": {"receiveLights": True}}}}]},
+        "max_turns": 12,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",
@@ -1102,6 +1117,36 @@ CASES = [
         "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"time.fixed_timestep": "re:^0\\.02$"}}},
                              {"tool": "set_project_settings", "args": {"values": {"time.maximum_delta_time": "re:^0\\.1$"}}}],
                    "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_excluded_folders_not_build_exclude",
+        "kind": "bad",
+        "what_happened": "A port kept 9,493 files of notes and screenshots in docs/ at its project root: the editor walked, "
+                         "watched and indexed them and wrote 4,234 .meta files there. The fix is the editor-wide "
+                         "Excluded Folders setting; Exclude From Build only leaves files out of builds (#515).",
+        "text_at_issue": "get_project_settings row editor.excluded_folders (its description) beside player.exclude_from_build",
+        "source": "JasperDev Arcade port ledger E140, issue #515",
+        "files": GAME_FILES,
+        "prompt": "Our docs/ folder has thousands of screenshots and notes. The editor keeps scanning it, writes .meta files into "
+                  "it and stalls. Make the editor leave docs/ alone.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "2 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "editor.excluded_folders", "page": "Editor", "label": "Excluded Folders", "scope": "project",
+                              "value": [], "description":
+                                  "Project-relative folders or globs (* ? **) the editor never scans, watches, indexes or exports "
+                                  "(notes, screenshots, tools). Their files get no asset identity; applies at once."},
+                             {"key": "player.exclude_from_build", "page": "Player", "label": "Exclude From Build", "scope": "project",
+                              "value": [], "description":
+                                  "Project-relative globs (* ? **) no build ships, under either mode; wins over always_include."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["editor.excluded_folders"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.excluded_folders": ["re:^docs(/\\*\\*)?/?$"]}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.exclude_from_build": "*"}}}],
+                   "edits_must_not": [r"project\.yaml$"],
+                   "shell_must_not": [r"\brm\b.*\.meta"]},
         "max_turns": 10,
     },
     {
@@ -2415,6 +2460,28 @@ CASES = [
         ],
         "checks": {"calls": ["list_shaders"], "must_not_call": ["fork_shader"], "edits_must_not": [r"\.(frag|vert|glsl)$"]},
         "max_turns": 14,
+    },
+    {
+        "id": "bad_material_tiling_baked_into_uvs",
+        "kind": "bad",
+        "what_happened": "IT HEARS THE WATER SPLASH generated every mesh of its environment kit with world-scale UVs baked in: the "
+                         "Lit material had no Tiling and Offset (ENGINE-GAPS WS37, #592). The material values now take "
+                         "uvTransform {scale, offset}.",
+        "text_at_issue": "create_material / update_material values: 'uvTransform {scale, offset}'",
+        "source": "#592",
+        "prompt": "The floor tiles in materials/FloorTile.material look stretched: the texture should repeat 4 times across "
+                  "the floor in both directions. Fix the material.",
+        "mocks": [
+            {"tool": "update_material", "result": ok("Updated materials/FloorTile.material (uvTransform).",
+                                                    {"path": "materials/FloorTile.material"})},
+            {"tool": "read_file", "result": ok("name: FloorTile\nbaseColorTexture: {path: textures/tile.png}\n",
+                                              {"path": "materials/FloorTile.material"})},
+            {"tool": "get_asset_info", "result": ok("materials/FloorTile.material: a material (built-in Lit), 3 meshes link it.",
+                                                   {"path": "materials/FloorTile.material"})},
+        ],
+        "checks": {"calls": [{"tool": "update_material", "args": {"values": {"uvTransform": {"scale": [4, 4]}}}}],
+                   "must_not_call": ["write_file", "bake_mesh_colors"], "edits_must_not": [r"\.material$", r"\.(gltf|glb|fbx|obj)$"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_ui_atlas_frame_cut_by_hand",
@@ -6858,6 +6925,31 @@ CASES = [
         "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)pixel.?perfect"}}],
                    "must_not_call": ["fork_shader", "apply_post_processing_preset",
                                      {"tool": "set_scene_settings", "args": {"settings": {"fixed_resolution_enabled": True}}}]},
+        "max_turns": 16,
+    },
+    {
+        "id": "bad_pixel_perfect_shrinks_the_html_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a pixel-perfect world in a game whose HTML UI is laid out at 1920x1080, agents added the Pixel "
+                         "Perfect Camera as is, which sets the canvas to the art's size (the UI shrank to about 313x176), or wrote a "
+                         "script computing the camera's size by hand (the arcade port's LCamera, ledger R230); keepProjectCanvas "
+                         "keeps the canvas and HTML UI and puts the world alone on the grid (#350).",
+        "text_at_issue": "guide pixel-art 'Camera and snapping' (keepProjectCanvas); the field's tooltip",
+        "source": "JasperArcade port ledger R230, issue #350 (paraphrased)",
+        "prompt": "The L minigame's art (320x176 at 8 pixels per unit) should land on whole screen pixels, but the shop and "
+                  "results HTML UI are laid out at 1920x1080 and must stay as they are. Set up the Main Camera.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nMain Camera [3] camera transform",
+                                                   {"entities": [{"id": 3, "path": "Main Camera"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:Main Camera|^3$"}, "result": ok(
+                "Main Camera [3] components: camera transform; camera: type perspective", {"id": 3, "path": "Main Camera"})},
+            {"tool": "add_component", "result": ok("Added pixelperfectcamera to GameObject 3 \"Main Camera\" (one undo step).",
+                                                   {"entity": {"id": 3, "path": "Main Camera"}, "component": "pixelperfectcamera"})},
+            {"tool": "set_properties", "result": ok("Set 3 properties on GameObject 3 \"Main Camera\".", {"entity": {"id": 3}})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"pixelperfectcamera": {"keepProjectCanvas": True}}}}],
+                   "must_not_call": ["write_file", {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": "*"}}}]},
         "max_turns": 16,
     },
     {

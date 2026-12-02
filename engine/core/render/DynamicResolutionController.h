@@ -178,6 +178,11 @@ namespace jasperengine{
         // frame dedup survives it
         void reset(float startScale);
 
+        // drops what the laws learned from the measurements (the smoothed costs, the response fit and
+        // its ineffective verdict, the frame law's window) when they come from another source (a GPU
+        // time pinned for a test, or released): the scale, its dwell and its slew budget stay
+        void resetMeasurements();
+
         // advances one frame; returns the scale to apply (getScale())
         float update(const DynamicResolutionSample& sample, float deltaSeconds);
         // the same, once per app frame: a frameIndex equal to the previous call's is ignored

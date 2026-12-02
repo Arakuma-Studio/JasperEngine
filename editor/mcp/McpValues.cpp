@@ -2151,6 +2151,9 @@ Json McpValues::materialToJson(Project* project, SceneProject* scene, const Mate
         {"emissiveFactor", toJson(material.emissiveFactor)}
     };
     materialStochasticToJson(material, out);
+    // Tiling and Offset, when set
+    if (material.uvTransform != MaterialUvTransform())
+        out["uvTransform"] = {{"scale", toJson(material.uvTransform->scale)}, {"offset", toJson(material.uvTransform->offset)}};
     for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
         const Texture& texture = material.*field.texture;
         Json json = textureToJson(project, scene, texture);
@@ -2200,6 +2203,23 @@ bool McpValues::materialStochasticFromJson(const Json& value, Material& out, std
     return true;
 }
 
+bool McpValues::materialUvTransformFromJson(const Json& uv, Material& out, std::string& error) {
+    // {"scale": [x, y], "offset": [x, y]}, each optional, over the material's; the defaults keep
+    // nothing allocated
+    MaterialUvTransform parsed = out.uvTransform.get();
+    bool valid = uv.is_object();
+    for (auto it = uv.begin(); valid && it != uv.end(); ++it) {
+        Vector2* target = it.key() == "scale" ? &parsed.scale : it.key() == "offset" ? &parsed.offset : nullptr;
+        valid = target && parseVector2(it.value(), *target) && std::isfinite(target->x) && std::isfinite(target->y);
+    }
+    if (!valid) {
+        error = "uvTransform is {\"scale\": [x, y], \"offset\": [x, y]} (Tiling, default [1, 1]; Offset, default [0, 0]).";
+        return false;
+    }
+    if (parsed == MaterialUvTransform()) out.uvTransform.reset(); else out.uvTransform = parsed;
+    return true;
+}
+
 bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Json& value, Material& out, std::string& error) {
     if (!value.is_object()) {
         error = "a material is an object of its fields, a .material path, or null.";
@@ -2219,7 +2239,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         bool known = key == "name" || key == "baseColorFactor" || key == "metallicFactor" || key == "roughnessFactor" ||
                      key == "alphaCutoff" || key == "foliageTransmission" || key == "alphaMode" ||
                      key == "emissiveFactor" || key == "emissiveStrength" || key == "pbr" || key == "file" ||
-                     isMaterialStochasticKey(key);
+                     key == "uvTransform" || isMaterialStochasticKey(key);
         for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
             if (key == field.name || key == field.texCoordName) known = true;
         }
@@ -2227,7 +2247,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         if (!known) {
             error = "unknown material key \"" + key + "\"; valid: name, baseColorFactor, metallicFactor, roughnessFactor, "
                     "alphaCutoff, foliageTransmission, alphaMode, emissiveFactor, emissiveStrength, pbr, baseColorTexture, emissiveTexture, "
-                    "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, stochasticTiling, "
+                    "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, uvTransform, stochasticTiling, "
                     "stochasticCellSize, stochasticBlendSharpness, stochasticContrast, stochasticRotation, shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
                     "depthOffsetUnits, sortPriority, lighting, stencil, colorWrite, extraPass, file.";
@@ -2251,6 +2271,9 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
     }
     if (!number("metallicFactor", out.metallicFactor) || !number("roughnessFactor", out.roughnessFactor) ||
         !number("alphaCutoff", out.alphaCutoff) || !number("foliageTransmission", out.foliageTransmission)) {
+        return false;
+    }
+    if (value.contains("uvTransform") && !materialUvTransformFromJson(value["uvTransform"], out, error)) {
         return false;
     }
     if (!materialStochasticFromJson(value, out, error)) {

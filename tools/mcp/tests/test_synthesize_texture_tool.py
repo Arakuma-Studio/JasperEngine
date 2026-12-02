@@ -11,7 +11,7 @@ project with small generated textures (value noise; a 16-bit height companion; a
 - the whole set is one undo step (undo removes the files, redo puts them back);
 - existing outputs are refused without overwrite: true;
 - the job path: a tiny timeout returns a job_id that get_job follows to the result and its images; cancel_job
-  stops a run and nothing is written;
+  stops a run and nothing is written (both held unfinished by JASPER_TEST_JOB_HOLD, so on any machine);
 - inpaint keeps the pixels outside the mask; make_tileable keeps the size;
 - get_asset_info / view_asset show the recipe, its sources' state and regenerate arguments that
   reproduce the file;
@@ -38,7 +38,9 @@ import harness
 from harness import REPO as REPO_ROOT, Editor, TestFailure
 from htmlui_pixels import decode_png
 
-EDITOR = {"create": True, "name": "SynthTool"}
+# a job does not finish while this file is in the project (JASPER_TEST_JOB_HOLD; a dot file is no asset)
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "SynthTool", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 CI = True
 TIMEOUT = 900
 
@@ -269,11 +271,17 @@ async def test_undo_removes_set(ed: Editor):
 
 
 async def test_job_and_cancel(ed: Editor):
-    r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 768, "quality": "high", "seed": 3,
-                                                 "companions": "none", "timeout_seconds": 1})
+    hold = ed.project / HOLD
+    # held past its timeout: the call returns the job, which finishes once let go
+    hold.write_text("")
+    try:
+        r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 768, "quality": "high", "seed": 3,
+                                                     "companions": "none", "timeout_seconds": 1})
+    finally:
+        hold.unlink()
     check(not r.is_error, r.text)
     v = r.structured
-    check(v.get("status") == "running" and v.get("job_id"), f"a long run returns a job: {v}")
+    check(v.get("status") == "running" and v.get("job_id"), f"a run past its timeout returns a job: {v}")
     job = v["job_id"]
     for _ in range(600):
         state = await ed.call("get_job", job_id=job)
@@ -288,17 +296,22 @@ async def test_job_and_cancel(ed: Editor):
     w, h, _, _ = decode_png(done.images[0][0])
     check((w, h) == (512, 512), f"the result fitted to 512: {w}x{h}")
 
+    # held, a run is still going when its cancel arrives
     out = f"{TEX}/cancelled.png"
-    r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 1024, "quality": "high", "seed": 4,
-                                                 "companions": "none", "output": out, "wait": False})
-    job = r.structured["job_id"]
-    cancel = await ed.call("cancel_job", job_id=job)
-    check("ancel" in json.dumps(cancel), f"cancel_job: {cancel}")
-    for _ in range(100):
-        state = await ed.call("get_job", job_id=job)
-        if state["status"] != "running":
-            break
-        await asyncio.sleep(0.2)
+    hold.write_text("")
+    try:
+        r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 1024, "quality": "high", "seed": 4,
+                                                     "companions": "none", "output": out, "wait": False})
+        job = r.structured["job_id"]
+        cancel = await ed.call("cancel_job", job_id=job)
+        check("ancel" in json.dumps(cancel), f"cancel_job: {cancel}")
+        for _ in range(100):
+            state = await ed.call("get_job", job_id=job)
+            if state["status"] != "running":
+                break
+            await asyncio.sleep(0.2)
+    finally:
+        hold.unlink()
     check(state["status"] == "cancelled", f"cancelled: {state}")
     check(not (ed.project / out).exists(), "nothing written")
 

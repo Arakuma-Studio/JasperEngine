@@ -4220,6 +4220,35 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        // Excluded Folders (docs/specs/excluded-folders.md): folders no editor scan enters
+        {
+            Setting s;
+            s.key = "editor.excluded_folders";
+            s.type = "list";
+            s.description = "Project-relative folders or globs (* ? **) the editor never scans, watches, indexes or exports (notes, "
+                            "screenshots, tools). Their files get no asset identity; applies at once.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getExcludedFolders()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                const char* shape = "must be a list of project-relative folders or globs (\"docs\", \"tools/**\")";
+                if (!value.is_array()) {
+                    error = shape;
+                    return false;
+                }
+                std::vector<std::string> globs;
+                for (const Json& item : value) {
+                    if (!item.is_string()) {
+                        error = shape;
+                        return false;
+                    }
+                    const std::string glob = item.get<std::string>();
+                    if (!buildglob::isValid(glob, error)) return false;
+                    if (std::find(globs.begin(), globs.end(), glob) == globs.end()) globs.push_back(glob);
+                }
+                if (apply) ctx.project()->setExcludedFolders(globs);
+                return true;
+            };
+            add(s);
+        }
         add(boolSetting("editor.version_control_files", "Write version-control metadata files (.gitignore etc.) with the project.",
                         [](Project& p) { return p.hasVersionControlMetadata(); }, [](Project& p, bool v) { p.setVersionControlMetadata(v); }));
         // ---- version control (S29): the project's choice, project.yaml versionControl
@@ -5200,6 +5229,7 @@ const Placement placements[] = {
     {"editor.vcs.commit_and_push", "Version Control", "Commit", "Commit and Push", "push remote"},
     {"editor.vcs.code_editor_changes", "Version Control", "Code Editor", "Show Changes in Code Editor", "gutter markers diff lines"},
     {"editor.assets_dir", "Editor", "", "Assets Directory", "assets root"},
+    {"editor.excluded_folders", "Editor", "", "Excluded Folders", "exclude ignore folders docs scan index meta watch"},
     {"tags_and_layers.tags", "Tags and Layers", "Tags", "Tags", "tag"},
     {"tags_and_layers.layers", "Tags and Layers", "Layers", "Layers", "layer"},
     {"tags_and_layers.sorting_layers", "Tags and Layers", "Sorting Layers", "Sorting Layers", "sorting layer order 2d draw order"},

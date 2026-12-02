@@ -445,7 +445,8 @@ The curve maths and graph references (`Mathematics/Curve.h`, `AnimationClip.h:34
   logged and the partial file is kept, renamed `*.failed.mp4`.
 - **R31** `Recordings/` and `EditorSettings/` join `.` and `build` in one predicate,
   `Project::isNonAssetTopLevelDir`. That predicate is used by the export and scan sites in §3.
-  `Recordings/` is added to the generated `.gitignore` (`Project.cpp:5232`).
+  `Recordings/` is added to the generated `.gitignore` (`Project.cpp:5232`). A project's own folders
+  join them through Project Settings > Editor > Excluded Folders (docs/specs/excluded-folders.md).
 
 ### Platform & backends
 

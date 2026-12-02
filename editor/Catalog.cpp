@@ -211,6 +211,7 @@ namespace {
         {"material.stochasticContrast", SubmeshOverride_StochasticTiling},
         {"material.stochasticRotation", SubmeshOverride_StochasticTiling},
         {"material.emissiveStrength", SubmeshOverride_EmissiveStrength},
+        {"material.uvTransform", SubmeshOverride_UvTransform},
         {"material.pbr", SubmeshOverride_PbrExtensions},
         {"propertyOverrides", SubmeshOverride_PropertyOverrides},
         {"propertyOverrides.values", SubmeshOverride_PropertyOverrides},
@@ -246,6 +247,11 @@ namespace {
         }
         if (field.compare(0, 19, "material.extraPass.") == 0) {
             fields = SubmeshOverride_ExtraPass;
+            return true;
+        }
+        // Tiling and Offset are one bit
+        if (field.compare(0, 21, "material.uvTransform.") == 0) {
+            fields = SubmeshOverride_UvTransform;
             return true;
         }
         // so does a field of the extended lobes (one bit for all of them)

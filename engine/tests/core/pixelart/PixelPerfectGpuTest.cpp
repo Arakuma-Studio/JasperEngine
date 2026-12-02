@@ -568,6 +568,97 @@ TEST_F(PixelPerfectGpu, EvenColumns){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+namespace {
+
+    // the box of the pixels that are not the black background (rows top first)
+    bool artBox(const PixelPerfectShot& image, int& x0, int& y0, int& x1, int& y1){
+        x0 = image.width; y0 = image.height; x1 = 0; y1 = 0;
+        for (int y = 0; y < image.height; y++){
+            for (int x = 0; x < image.width; x++){
+                if (image.at(x, y) == kPixelPerfectBlack)
+                    continue;
+                x0 = std::min(x0, x); y0 = std::min(y0, y);
+                x1 = std::max(x1, x + 1); y1 = std::max(y1, y + 1);
+            }
+        }
+        return x1 > x0 && y1 > y0;
+    }
+
+}
+
+// S41 addendum A KA1, KA2 (#350): Keep Project Canvas puts the art on k x k screen pixels over the
+// project's own view (720, 768 and 1080 high, an odd size), through an orthographic camera and
+// through a perspective one 100 units from the art's plane, while the Engine's canvas and view
+// rect (what HTML UI documents and input are laid out in) stay what the project gives without the
+// component. Red control: without the option the component sets the canvas to the art's size.
+TEST_F(PixelPerfectGpu, KeepProjectCanvas){
+    JASPER_REQUIRE_GPU();
+    sprite("pixelart|keep|checker", pixelArtTexture(320, 180, &checkerTexel), 320, 180, 0.0f, 0.0f);
+    struct Size { int width, height, scale; };
+    const Size sizes[] = {{1280, 720, 4}, {1366, 768, 4}, {1920, 1080, 6}, {1281, 721, 4}};
+    for (const Size& size : sizes){
+        SCOPED_TRACE(::testing::Message() << "orthographic " << size.width << "x" << size.height);
+        if (scene.findComponent<PixelPerfectCameraComponent>(camera.getEntity()))
+            scene.removeComponent<PixelPerfectCameraComponent>(camera.getEntity());
+        GpuEnvironment::setView(size.width, size.height, 1920, 1080, Scaling::FITWIDTH);
+        ASSERT_TRUE(render());
+        const int canvasWidth = Engine::getCanvasWidth(), canvasHeight = Engine::getCanvasHeight();
+        const Rect view = Engine::getViewRect();
+
+        PixelPerfectCamera ppc = pixelPerfect(320, 180);
+        ppc.setKeepProjectCanvas(true);
+        ASSERT_TRUE(render());
+        EXPECT_EQ(Engine::getCanvasWidth(), canvasWidth);
+        EXPECT_EQ(Engine::getCanvasHeight(), canvasHeight);
+        EXPECT_TRUE(Engine::getViewRect() == view);
+        EXPECT_FALSE(Engine::getPixelPerfectView().active);
+        EXPECT_EQ(ppc.getPixelRatio(), size.scale);
+        const PixelPerfectShot image = pixelPerfectReadImage();
+        int x0, y0, x1, y1;
+        ASSERT_TRUE(artBox(image, x0, y0, x1, y1));
+        EXPECT_EQ(x1 - x0, 320 * size.scale);
+        EXPECT_EQ(y1 - y0, 180 * size.scale);
+        EXPECT_EQ(runLengths(image, x0, y0, x1, y1), std::set<int>{size.scale});
+
+        // red control: the canvas mode takes the canvas
+        ppc.setKeepProjectCanvas(false);
+        ASSERT_TRUE(render());
+        EXPECT_EQ(Engine::getCanvasWidth(), 320);
+        EXPECT_EQ(Engine::getCanvasHeight(), 180);
+    }
+
+    // a perspective camera 100 units from the art's plane, the art at 8 texels per unit in a
+    // project at 1 (the camera's Assets Pixels Per Unit, as the arcade port's L scene): the z = 0
+    // plane at k
+    if (scene.findComponent<PixelPerfectCameraComponent>(camera.getEntity()))
+        scene.removeComponent<PixelPerfectCameraComponent>(camera.getEntity());
+    sprites.clear();
+    sprite("pixelart|keep|checker3d", pixelArtTexture(80, 45, &checkerTexel), 80, 45, -5.0f, -3.0f).setPixelsPerUnit(8.0f);
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.setPerspective(0.75f, 16.0f / 9.0f, 1.0f, 200.0f);
+    camera.setPosition(0.0f, 0.0f, 100.0f);
+    for (const Size& size : {Size{1280, 720, 4}, Size{1920, 1080, 6}, Size{1281, 721, 4}}){
+        SCOPED_TRACE(::testing::Message() << "perspective " << size.width << "x" << size.height);
+        GpuEnvironment::setView(size.width, size.height, 1920, 1080, Scaling::FITWIDTH);
+        PixelPerfectCamera ppc = pixelPerfect(313, 176);
+        ppc.setKeepProjectCanvas(true);
+        ppc.setAssetsPixelsPerUnit(8);
+        ASSERT_TRUE(render());
+        EXPECT_EQ(Engine::getCanvasWidth(), 1920);
+        const PixelPerfectShot image = pixelPerfectReadImage();
+        int x0, y0, x1, y1;
+        ASSERT_TRUE(artBox(image, x0, y0, x1, y1));
+        EXPECT_EQ(runLengths(image, x0, y0, x1, y1), std::set<int>{size.scale});
+        // red control: the camera's own field of view draws the art at a fractional scale
+        scene.removeComponent<PixelPerfectCameraComponent>(camera.getEntity());
+        ASSERT_TRUE(render());
+        const PixelPerfectShot own = pixelPerfectReadImage();
+        ASSERT_TRUE(artBox(own, x0, y0, x1, y1));
+        EXPECT_GT(runLengths(own, x0, y0, x1, y1).size(), 1u);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // AC6 (R13): a 40 x 23 floor of 8-pixel tiles (the spec's 64 x 36 is past MAX_TILEMAP_TILES)
 // whose positions are 1e-4 off (and 1e-2: a gap the rasterizer's sub-pixel grid keeps), under a
 // camera swept over fractional positions (around the rounding ties): no background shows between

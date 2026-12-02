@@ -22,6 +22,7 @@
 #include "sprite/SpriteSheetSources.h"
 #include "texture/Texture.h"
 #include "util/Sha256.h"
+#include "util/TestJobHold.h"
 
 #include <algorithm>
 #include <cctype>
@@ -966,10 +967,13 @@ namespace jasperengine::editor::sprite {
         options.cancel = r.cancel.get();
         auto progress = r.progress;
         auto cancel = r.cancel;
-        r.task = jobs::submit([this, input, progress, cancel]() -> std::shared_ptr<AtlasBuildResult> {
+        const fs::path root = project->getProjectPath();
+        r.task = jobs::submit([this, input, progress, cancel, root]() -> std::shared_ptr<AtlasBuildResult> {
             struct Wake {
                 ~Wake() { getEditorHost().enqueueMainThreadTask([]() {}); }
             } wake;
+            // (JASPER_TEST_JOB_HOLD: a test's cancel lands before the end)
+            while (testJobHeld(root) && !cancel->isCancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
             try {
                 return build(input, progress.get(), cancel.get());
             } catch (const std::exception& e) {

@@ -217,6 +217,29 @@ namespace {
 
         std::vector<FoliageInstanceInfo> details() const { return foliage->getInstancesInRadius(entity, Vector3(0.0f, 0.0f, 0.0f), 2000.0f, 1, 10000000); }
         std::vector<FoliageInstanceInfo> trees() const { return foliage->getInstancesInRadius(entity, Vector3(0.0f, 0.0f, 0.0f), 2000.0f, 0, 10000000); }
+
+        // what a settle that timed out was waiting on, per tile of the square low..high: a failed read
+        // (error, no region), a tree file never read (a region, its trees missing, nothing pending) and
+        // a load that never ends (loading, or pending for ever) each read differently
+        std::string describe(int low, int high) const {
+            std::string text;
+            for (int z = low; z <= high; z++) {
+                for (int x = low; x <= high; x++) {
+                    const TileCoord tile(x, z);
+                    const bool region = foliage->hasRegion(entity, tile.key());
+                    const jasperengine::terraincore::TileState state = runtime->tileState(tile);
+                    if (!region && (state == TileState::Cold || state == TileState::Absent)) continue;
+                    text += "\n  tile (" + std::to_string(x) + ", " + std::to_string(z) + "): " + jasperengine::terraincore::tileStateName(state) +
+                            (runtime->resident(tile) ? ", resident" : "") + (region ? ", region" : ", no region");
+                }
+            }
+            const auto& stream = runtime->tiles().stats();
+            const jasperengine::FoliageStats& stats = foliage->getStats(entity);
+            return text + "\n  trees " + std::to_string(trees().size()) + " (total " + std::to_string(stats.treesTotal) + "), pending updates " +
+                   (foliage->hasPendingUpdates() ? "yes" : "no") + ", pending cells " + std::to_string(stats.pendingCells) + "; tile reads in flight " +
+                   std::to_string(stream.inFlight) + ", queued " + std::to_string(stream.queued) + ", loaded " + std::to_string(stream.loaded) +
+                   ", errors " + std::to_string(stream.errors) + ", cancelled " + std::to_string(stream.cancelled);
+        }
     };
 
     uint32_t groveTileKey(const Vector3& position) {
@@ -464,7 +487,7 @@ TEST(TerrainWorldFoliage, RuntimeStateCoversEveryTile) {
     world.scene->getComponent<TerrainComponent>(world.entity).treeDistance = 2000.0f;
     world.setCamera(-160.0f, -160.0f);
     const int focus = world.runtime->addFocus(-160.0f, -160.0f);
-    ASSERT_TRUE(world.settle([&] { return world.foliage->hasRegion(world.entity, TileCoord(-3, -2).key()) && world.trees().size() == 3; }));
+    ASSERT_TRUE(world.settle([&] { return world.foliage->hasRegion(world.entity, TileCoord(-3, -2).key()) && world.trees().size() == 3; })) << world.describe(-3, 2);
 
     for (const FoliageInstanceInfo& tree : world.trees()) {
         if (std::lround(tree.position.x) != -150) {
@@ -484,21 +507,21 @@ TEST(TerrainWorldFoliage, RuntimeStateCoversEveryTile) {
     world.runtime->tiles().budgets().cpuCapBytes = 1;
     world.setCamera(96.0f, 96.0f);
     ASSERT_TRUE(world.runtime->setFocus(focus, 96.0f, 96.0f));
-    ASSERT_TRUE(world.settle([&] { return !world.foliage->hasRegion(world.entity, TileCoord(-3, -3).key()); }));
+    ASSERT_TRUE(world.settle([&] { return !world.foliage->hasRegion(world.entity, TileCoord(-3, -3).key()); })) << world.describe(-3, 2);
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), state);
 
     // and back: the removed trees stay removed, the added one is there
     world.setCamera(-160.0f, -160.0f);
     ASSERT_TRUE(world.runtime->setFocus(focus, -160.0f, -160.0f));
-    ASSERT_TRUE(world.settle([&] { return world.foliage->hasRegion(world.entity, TileCoord(-3, -3).key()) && world.trees().size() == 2; }));
+    ASSERT_TRUE(world.settle([&] { return world.foliage->hasRegion(world.entity, TileCoord(-3, -3).key()) && world.trees().size() == 2; })) << world.describe(-3, 2);
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), state);
 
     // cleared, then set back from the string
     world.foliage->clearRuntimeState(world.entity);
-    ASSERT_TRUE(world.settle([&] { return world.trees().size() == 3; }));
+    ASSERT_TRUE(world.settle([&] { return world.trees().size() == 3; })) << world.describe(-3, 2);
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), "JEFW1");
     ASSERT_TRUE(world.foliage->setRuntimeState(world.entity, state));
-    ASSERT_TRUE(world.settle([&] { return world.trees().size() == 2; }));
+    ASSERT_TRUE(world.settle([&] { return world.trees().size() == 2; })) << world.describe(-3, 2);
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), state);
     EXPECT_FALSE(world.foliage->setRuntimeState(world.entity, "JEFW1|x;;;")) << "a bad tile key";
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), state) << "a refused string changes nothing";

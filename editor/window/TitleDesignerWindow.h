@@ -563,6 +563,9 @@ namespace jasperengine::editor {
         // the canvas will render again without an edit: the view has not settled, or an Auto draft
         // waits for its full render (what agents read as busy, not a finished image)
         bool canvasRendersAgain() const;
+        // seconds until the last timed message of the status bar (notice, agent chip, toast, error)
+        // clears, 0 when none shows: the window changes then without an edit
+        double timedMessagesLeft() const;
         void handleCanvasInput();
         std::string pickLayer(ImVec2 screen, bool drill);
         titledesigner::TitleRect layerBounds(const std::string& layerId) const;

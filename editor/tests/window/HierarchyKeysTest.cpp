@@ -1,11 +1,15 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Hierarchy's arrow keys over the rows it shows (window/HierarchyKeys.h)
+// The Hierarchy's arrow keys over the rows it shows (window/HierarchyKeys.h), and the parents of
+// the rows as the panel records them (HierarchyKeyParents, #104)
 
 #include "window/HierarchyKeys.h"
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
+#include <random>
 
 namespace HierarchyKeysTest_cpp {
 
@@ -62,6 +66,46 @@ TEST(HierarchyKeys, LeftAndRightFoldAndWalkTheTree) {
     step = hierarchyKeyStep(list, 1, HierarchyKey::Right);
     EXPECT_EQ(step.select, -1);
     EXPECT_EQ(step.toggle, -1);
+}
+
+// the parents HierarchyKeyParents gives are the scan back over the rows the panel did before
+// (the nearest shallower row above, none past a row of another scene), on rows of every shape
+TEST(HierarchyKeys, ParentsAreTheNearestShallowerRowOfTheScene) {
+    auto scanned = [](const std::vector<unsigned int>& scenes, const std::vector<int>& depths, size_t at) {
+        for (int i = static_cast<int>(at) - 1; i >= 0; i--) {
+            if (scenes[static_cast<size_t>(i)] != scenes[at]) return -1;
+            if (depths[static_cast<size_t>(i)] < depths[at]) return i;
+        }
+        return -1;
+    };
+    // 0 A (scene 1)   1   B   2     C   3   D   4 E   5 F (scene 2)   6   G   7 H (scene 1)   8   I
+    const std::vector<unsigned int> scenes = {1, 1, 1, 1, 1, 2, 2, 1, 1};
+    const std::vector<int> depths = {1, 2, 3, 2, 1, 1, 2, 2, 3};
+    const std::vector<int> expected = {-1, 0, 1, 0, -1, -1, 5, -1, 7};
+    HierarchyKeyParents parents;
+    for (size_t i = 0; i < scenes.size(); i++)
+        EXPECT_EQ(parents.add(scenes[i], depths[i]), expected[i]) << "row " << i;
+
+    std::mt19937 random(104);
+    for (int round = 0; round < 50; round++) {
+        std::vector<unsigned int> s;
+        std::vector<int> d;
+        parents.clear();
+        int depth = 1;
+        for (int i = 0; i < 400; i++) {
+            if (random() % 20 == 0) s.push_back(1 + random() % 3);
+            else s.push_back(s.empty() ? 1u : s.back());
+            depth = std::max(1, depth + static_cast<int>(random() % 3) - 1);
+            d.push_back(depth);
+            EXPECT_EQ(parents.add(s.back(), d.back()), scanned(s, d, s.size() - 1)) << "round " << round << ", row " << i;
+        }
+    }
+
+    // 10,000 GameObjects at the root, then a child of the last: each its own parent lookup
+    parents.clear();
+    for (int i = 0; i < 10000; i++)
+        ASSERT_EQ(parents.add(7, 1), -1);
+    EXPECT_EQ(parents.add(7, 2), 9999);
 }
 
 }  // namespace HierarchyKeysTest_cpp

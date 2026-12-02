@@ -564,6 +564,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<MeshComponent>(entity, {});
         scene->addComponent<SpriteComponent>(entity, {});
+        // unlit, as Unity's Sprites-Default (#364): Receive Lights lights it
+        scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
         SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
         sprite.width = 100;
@@ -582,6 +584,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<MeshComponent>(entity, {});
         scene->addComponent<TilemapLayerComponent>(entity, {});
         scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
+        // unlit, as a sprite (Unity's Tilemap Renderer draws with Sprites-Default)
+        scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
     }else if (type == EntityCreationType::TILEMAP){
 
@@ -591,6 +595,7 @@ bool editor::CreateEntityCmd::execute(){
 
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         mesh.numSubmeshes = 1;
+        mesh.receiveLights = false;
 
         TilemapComponent& tilemap = scene->getComponent<TilemapComponent>(entity);
         tilemap.width = 100;
@@ -775,6 +780,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<MeshComponent>(entity, {});
         scene->addComponent<SpriteComponent>(entity, {});
         scene->addComponent<FluidSimulationComponent>(entity, {});
+        // the simulation's own colours, as any new sprite (unlit)
+        scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
         const unsigned int size = sceneProject->sceneType == SceneType::SCENE_3D ? 4 : 512;
         SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
@@ -833,6 +840,7 @@ bool editor::CreateEntityCmd::execute(){
         }else{
             scene->addComponent<MeshComponent>(entity, {});
             scene->addComponent<SpriteComponent>(entity, {});
+            scene->getComponent<MeshComponent>(entity).receiveLights = false;
             SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
             sprite.width = 100;
             sprite.height = 100;

@@ -159,6 +159,7 @@
 #include "audio/AudioWaveform.h"
 #include "stb_image_write.h"
 #include "stb_image_resize2.h"
+#include "asset/ExcludedFolders.h"
 
 using namespace jasperengine;
 
@@ -3077,8 +3078,8 @@ const std::vector<fs::path>& editor::ProjectWindow::treeSubdirectories(const fs:
         const auto entry = *it;
         it.increment(ec);
 
-        // Skip hidden directories (starting with '.')
-        if (entry.path().filename().string()[0] == '.') {
+        // Skip hidden directories (starting with '.') and Excluded Folders
+        if (entry.path().filename().string()[0] == '.' || ExcludedFolders::isExcluded(entry.path())) {
             continue;
         }
 
@@ -3254,8 +3255,9 @@ void editor::ProjectWindow::scanDirectory(const fs::path& path) {
         const auto entry = *it;
         it.increment(ec);
 
-        // Skip hidden files and directories (starting with '.')
-        if (entry.path().filename().string()[0] == '.') {
+        // Skip hidden files and directories (starting with '.'), and Excluded Folders (Project
+        // Settings > Editor: the editor never looks inside them)
+        if (entry.path().filename().string()[0] == '.' || ExcludedFolders::isExcluded(entry.path())) {
             continue;
         }
 
@@ -4611,6 +4613,8 @@ void editor::ProjectWindow::cleanupThumbnails() {
     std::error_code walk;
     for (fs::recursive_directory_iterator it(projectPath, options, walk), end; !walk && it != end; it.increment(walk)) {
         std::error_code entry;
+        // an excluded folder's files get no thumbnails (theirs from before go with the cleanup)
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(entry))
             continue;
 
@@ -4842,6 +4846,12 @@ void editor::ProjectWindow::drawSpriteNormalsMenuItems(const FileEntry& file, co
 
 void editor::ProjectWindow::show() {
     uiBuilding = UiState();
+    // Excluded Folders changed: the tree and the current folder are listed again
+    if (excludedFoldersVersion != ExcludedFolders::version()) {
+        excludedFoldersVersion = ExcludedFolders::version();
+        dirTreeGeneration++;
+        if (!currentPath.empty()) scanDirectory(currentPath);
+    }
     // the watcher's staleness changed: the badges follow (no directory re-read)
     if (SpriteNormalsWatcher* watcher = SpriteNormalsWatcher::active()) {
         if (watcher->revision() != spriteNormalsRevision) {

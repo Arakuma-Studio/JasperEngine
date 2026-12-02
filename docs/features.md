@@ -76,6 +76,12 @@ Names follow Unity; see [docs/unity-glossary.md](unity-glossary.md) for the old 
 starts inactive gets its `init` on the first activation; `onDestroy` also runs on scene unload
 and Play stop; disabled C++ scripts are compiled too.
 
+**New sprites in older projects**: a Sprite, Tilemap or Tilemap Layer made now starts unlit
+(Receive Lights off, as Unity's Sprites-Default), from the editor and from scripts alike
+(`Sprite(scene)`, `Tilemap(scene)`, `TilemapLayer(scene)`): in a lit scene it draws its texture's
+colours. Saved sprites and tilemaps keep theirs. A script that makes a sprite to be lit sets
+`receiveLights = true` ([sprites](sprites.md#lighting)).
+
 **2D normal maps in older projects**:
 
 - 2D normal maps are read in the OpenGL convention (green up), like 3D Lit materials: a map made for the old 2D behaviour lights upside down. Flip its green channel (`check --normals` reports it as `normals-green-convention`) or generate it again.

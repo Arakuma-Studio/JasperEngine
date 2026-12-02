@@ -3883,6 +3883,16 @@ namespace {
 
 }
 
+Rect RenderSystem::getDrawnTextureRect(const Submesh& submesh){
+    const Vector2& scale = submesh.material.uvTransform->scale;
+    const Vector2& offset = submesh.material.uvTransform->offset;
+    const Rect& rect = submesh.textureRect;
+    if (scale == Vector2(1.0f, 1.0f) && offset == Vector2(0.0f, 0.0f))
+        return rect;
+    // (uv * rect.zw + rect.xy) * scale + offset
+    return Rect(rect[0] * scale.x + offset.x, rect[1] * scale.y + offset.y, rect[2] * scale.x, rect[3] * scale.y);
+}
+
 std::string RenderSystem::getBaseColorMainTexture(const MeshComponent& mesh, const Submesh& submesh){
     const ShaderManifest* manifest = submesh.manifest.get();
     if (!manifest || !manifest->present || !submesh.shader)
@@ -4482,6 +4492,10 @@ SubmeshShaderInputs RenderSystem::getSubmeshShaderInputs(const MeshComponent& me
     inputs.vertexColor3 = submesh.hasVertexColor3;
     inputs.vertexColor4 = submesh.hasVertexColor4;
     inputs.textureRect = submesh.hasTextureRect;
+    {
+        Rect frame = submesh.textureRect; // Rect compares non-const
+        inputs.textureRectFrame = submesh.hasTextureRect && frame != Rect(0.0f, 0.0f, 1.0f, 1.0f);
+    }
     inputs.skinning = submesh.hasSkinning;
     inputs.morphTarget = submesh.hasMorphTarget;
     inputs.morphNormal = submesh.hasMorphNormal;
@@ -4820,12 +4834,13 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // define LIT_STOCHASTIC_PARAMS; a shader with a manifest has its own STOCHASTIC feature) when the variant samples one of the
     // material's textures by its UVs: the base colour, lit the other PBR maps, the normal map on
     // the 2D light path too. Not on a terrain (its layers have their own, the base material's
-    // maps are the base tile) nor through a texture rect (a sprite's atlas frame, a tilemap's
-    // tiles), whose offset taps would read the neighbouring frames.
+    // maps are the base tile) nor through a texture rect that is a frame (a sprite's atlas
+    // frame, a tilemap's tiles), whose offset taps would read the neighbouring frames; a rect
+    // holding only the material's Tiling and Offset keeps it.
     // A fork of Lit made before Stochastic Tiling samples plainly (it does not define
     // LIT_STOCHASTIC_PARAMS): none of the submesh's passes take it then, so the shadows' and
     // pre-passes' alpha clip and the SSR G-buffer match the colour it draws.
-    const bool stochasticAllowed = inputs.stochasticTiling && inputs.stochasticShader && !manifest && !inputs.terrain && !inputs.textureRect;
+    const bool stochasticAllowed = inputs.stochasticTiling && inputs.stochasticShader && !manifest && !inputs.terrain && !inputs.textureRectFrame;
     const bool p_stochastic = stochasticAllowed && p_hasTexture1 &&
         (inputs.baseColorTexture ||
          (!p_unlit && (inputs.metallicRoughnessTexture || inputs.occlusionTexture || inputs.emissiveTexture)) ||
@@ -5031,6 +5046,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
         }
         if (inputs.voxelTier != 0)
             variant.gbufferProperties |= ShaderPool::getGBufferVoxelProperty();
+        // its maps on the first UV set through the texture rect, as the colour pass reads them
+        if (inputs.textureRect && !inputs.terrain && (inputs.baseColorTexture || inputs.metallicRoughnessTexture || g_occlusion))
+            variant.gbufferProperties |= ShaderPool::getGBufferTextureRectProperty();
     }
 
     // T3 R20: every pass cuts the same holes, on every shader of the terrain
@@ -7231,6 +7249,14 @@ void RenderSystem::updateDynamicResolution(){
         return;
     }
 
+    // a GPU time pinned, changed or released is another source: the laws drop what they learned from the
+    // last one (blended with it, a pinned constant walks the ladder rung by rung, and the fit reads it as
+    // content the scale does not move)
+    if (dynamicResolutionFakeGpuMs != dynamicResolutionFedFakeGpuMs){
+        dynamicResolutionFedFakeGpuMs = dynamicResolutionFakeGpuMs;
+        dynamicResolution.resetMeasurements();
+    }
+
     // the last frame: its period and CPU time, and its GPU time when there is one
     DynamicResolutionSample sample;
     sample.framePeriodMs = (float)(Engine::getFramePeriod() * 1000.0);
@@ -8295,6 +8321,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             // the instance distance fade, as the colour and depth passes shrink it ('Ifd')
             mesh.submeshes[i].slotVSGBufferFade = (mesh.submeshes[i].gbufferShaderProperties & shaderPropertyBit(18)) ?
                 gbufferShaderData.getUniformBlockIndex(UniformBlockType::PBR_VS_FADE) : -1;
+            mesh.submeshes[i].slotVSGBufferSprite = (variant.gbufferProperties & ShaderPool::getGBufferTextureRectProperty()) ?
+                gbufferShaderData.getUniformBlockIndex(UniformBlockType::SPRITE_VS_PARAMS) : -1;
             mesh.submeshes[i].slotFSGBufferMaterial = gbufferShaderData.getUniformBlockIndex(UniformBlockType::GBUFFER_FS_MATERIAL);
             gbufferShaderData.getUniformBlockMembers("u_fs_gbufferMaterial", mesh.submeshes[i].sizeFSGBufferMaterial);
 
@@ -10255,7 +10283,8 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
         render.applyUniformBlock(extra.slotFSLighting2D, sizeof(fs_lighting2d_t), &fs_lighting2d);
     }
     if (extra.slotVSSprite != -1){
-        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &submesh.textureRect);
+        Rect drawnRect = getDrawnTextureRect(submesh);
+        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &drawnRect);
     }
     if (submesh.hasSkinning){
         applySkinningUniform(render, extra.slotVSSkinning, mesh, submesh);
@@ -10471,7 +10500,8 @@ void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
 #endif
     }
     if (extra.slotVSSprite != -1){
-        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &submesh.textureRect);
+        Rect drawnRect = getDrawnTextureRect(submesh);
+        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &drawnRect);
     }
     if (submesh.hasSkinning){
         applySkinningUniform(render, extra.slotVSSkinning, mesh, submesh);
@@ -11905,8 +11935,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             if (mesh.submeshes[i].hasTextureRect){
                 // (a batch's UVs have the rect in them; a Sprite Batch's instances carry theirs)
                 static const Rect fullRect(0.0f, 0.0f, 1.0f, 1.0f);
+                const Rect drawnRect = getDrawnTextureRect(mesh.submeshes[i]);
                 render.applyUniformBlock(mesh.submeshes[i].slotVSSprite, sizeof(float) * 4,
-                                         (void*)((batch || spriteInstances) ? &fullRect : &mesh.submeshes[i].textureRect));
+                                         (void*)((batch || spriteInstances) ? &fullRect : &drawnRect));
             }
 
             if (mesh.submeshes[i].hasSkinning){
@@ -12222,8 +12253,9 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
             if (mesh.submeshes[i].slotVSDepthSprite != -1){
                 // (a batch's UVs have the rect in them)
                 static const Rect fullRect(0.0f, 0.0f, 1.0f, 1.0f);
+                const Rect drawnRect = getDrawnTextureRect(mesh.submeshes[i]);
                 depthRender.applyUniformBlock(mesh.submeshes[i].slotVSDepthSprite, sizeof(float) * 4,
-                                              (void*)((batch || spriteInstances) ? &fullRect : &mesh.submeshes[i].textureRect));
+                                              (void*)((batch || spriteInstances) ? &fullRect : &drawnRect));
             }
 
             if (mesh.submeshes[i].slotFSDepthMaterial != -1){
@@ -13576,6 +13608,10 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
         if (mesh.submeshes[i].sizeFSGBufferMaterial > gbufferMaterialSize)
             gbufferMaterialSize = std::min((unsigned int)sizeof(fs_gbuffer_material_t), mesh.submeshes[i].sizeFSGBufferMaterial);
         gbufferRender.applyUniformBlock(mesh.submeshes[i].slotFSGBufferMaterial, gbufferMaterialSize, &mat);
+        if (mesh.submeshes[i].slotVSGBufferSprite != -1){
+            Rect drawnRect = getDrawnTextureRect(mesh.submeshes[i]);
+            gbufferRender.applyUniformBlock(mesh.submeshes[i].slotVSGBufferSprite, sizeof(float) * 4, &drawnRect);
+        }
 
         if (mesh.submeshes[i].hasSkinning){
             applySkinningUniform(gbufferRender, mesh.submeshes[i].slotVSGBufferSkinning, mesh, mesh.submeshes[i]);
@@ -14889,6 +14925,7 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
 
         submesh.slotVSGBufferParams = -1;
         submesh.slotVSGBufferFade = -1;
+        submesh.slotVSGBufferSprite = -1;
         submesh.slotFSGBufferMaterial = -1;
         submesh.sizeFSGBufferMaterial = 0;
         submesh.slotVSGBufferSkinning = -1;
@@ -19706,9 +19743,12 @@ void RenderSystem::update(double dt){
     auto transforms = scene->getComponentArray<Transform>();
     auto cameras = scene->getComponentArray<CameraComponent>();
 
-    propagateTransforms(*scene, [this](Transform& transform, Entity entity){
-        updateTransform(transform, entity);
-    });
+    {
+        JE_PROFILE_SCOPE("Render Transforms");
+        propagateTransforms(*scene, [this](Transform& transform, Entity entity){
+            updateTransform(transform, entity);
+        });
+    }
 
     updateSkinBindingBones();
 
@@ -20064,6 +20104,7 @@ void RenderSystem::update(double dt){
             needReloadMeshes();
     }
 
+    JE_PROFILE_SCOPE("Render Objects");
     for (int i = 0; i < transforms->size(); i++){
         Transform& transform = transforms->getComponentFromIndex(i);
 
@@ -20441,7 +20482,10 @@ void RenderSystem::update(double dt){
         }
     }
 
-    updateFrameLights(mainCamera, mainCameraTransform, numLights);
+    {
+        JE_PROFILE_SCOPE("Render Frame Lights");
+        updateFrameLights(mainCamera, mainCameraTransform, numLights);
+    }
 
     // what moves from here to the draw is the late transform pass's (updateLateTransforms)
     lateTransformGate = scene->getChangeClock().sample();
@@ -20497,10 +20541,14 @@ void RenderSystem::drawFramePasses(){
     if (CameraComponent* mainCamera = scene->findComponent<CameraComponent>(scene->getCamera())){
         frameShadows.cameraMask = mainCamera->cullingMask;
         if (Transform* mainCameraTransform = scene->findComponent<Transform>(scene->getCamera())){
+            JE_PROFILE_SCOPE("Render Instance Views");
             buildInstanceViews(*mainCamera, *mainCameraTransform);
         }
     }
-    updateInstanceBuffers();
+    {
+        JE_PROFILE_SCOPE("Render Instance Buffers");
+        updateInstanceBuffers();
+    }
 
     // free the fixed-resolution target when the setting is turned off (the blit
     // pipeline itself is kept; it is cheap and may be re-enabled)
@@ -20517,7 +20565,10 @@ void RenderSystem::drawFramePasses(){
         }
     }
 
-    renderShadowMaps(true, true);
+    {
+        JE_PROFILE_SCOPE("Render Shadow Maps");
+        renderShadowMaps(true, true);
+    }
     renderShadowAtlasDebug();
     // the frame's maps hold this update's casters; what they hold is worked out only
     // when another camera asks (computeShadowKeys)
@@ -20649,8 +20700,14 @@ void RenderSystem::draw(){
     // the scene lights' records, before any pass draws a mesh reading them (once a frame)
     syncLightRecords();
     beginBatchFrame();
-    drawFramePasses();
-    drawCameras(true);
+    {
+        JE_PROFILE_SCOPE("Render Frame Passes");
+        drawFramePasses();
+    }
+    {
+        JE_PROFILE_SCOPE("Render Cameras");
+        drawCameras(true);
+    }
     endBatchFrame();
     // the main camera's pass made every MVP with its view
     mainViewMVPStale = false;
@@ -21577,6 +21634,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     std::vector<OpaqueRenderData>& opaqueRenders = opaqueQueue;
     opaqueRenders.clear();
     if (distanceSort || depthPrepass){
+        JE_PROFILE_SCOPE("Render Pass Queue");
         for (int i = 0; i < transforms->size(); i++){
             Transform& transform = transforms->getComponentFromIndex(i);
             Entity entity = transforms->getEntity(i);
@@ -21801,6 +21859,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     if (distanceSort){
         // (GPU Instancing: consecutive draws of one mesh, material and pipeline drawn as one)
+        JE_PROFILE_SCOPE("Render Opaque Draws");
         SystemRender::beginDrawBatch();
         for (const OpaqueRenderData& opaque : opaqueRenders){
             // (a transparent mesh here is split: its opaque submeshes)
@@ -22411,7 +22470,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             }
         }
         // a Pixel Perfect Camera's target: its inner base image, its bars and its Stretch Fill
-        if (mainPixelDrive){
+        // (a kept project canvas has the project's own bars: S41 addendum A)
+        if (mainPixelDrive && !mainPixelDrive->keepCanvas){
             if (useFixedRes && !chainResult)
                 uberInnerUV = pixelPerfectInnerUV(*mainPixelDrive);
             uberClearColor = &mainPixelDrive->letterboxColor;
@@ -22450,7 +22510,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }
     }
 
-    const Vector4* barsColor = mainPixelDrive ? &mainPixelDrive->letterboxColor : nullptr;
+    const Vector4* barsColor = (mainPixelDrive && !mainPixelDrive->keepCanvas) ? &mainPixelDrive->letterboxColor : nullptr;
     // the scene drawn offscreen for its scene-colour copy, onto the swapchain
     if (useSceneColorRedirect){
         renderBlit(&rv().sceneColorRedirect.getRender().getColorTexture(), targetViewRect(), barsColor);
@@ -23792,9 +23852,11 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     if (desc.pixelPerfect && scene->isComponentRegistered<PixelPerfectCameraComponent>()){
         if (PixelPerfectCameraComponent* component = scene->findComponent<PixelPerfectCameraComponent>(desc.camera)){
             if (makePixelPerfectDrive(desc.camera, *sceneCamera, *component, desc.baseLayer, (int)desc.target->getWidth(),
-                                      (int)desc.target->getHeight(), view.pixelPerfect)){
+                                      (int)desc.target->getHeight(), view.pixelPerfect, desc.viewRect)){
                 view.pixelPerfectActive = true;
-                view.viewRect = view.pixelPerfect.layout.viewport;
+                // keeping the project canvas, the world fills the view's own rect (S41 addendum A)
+                if (!view.pixelPerfect.keepCanvas)
+                    view.viewRect = view.pixelPerfect.layout.viewport;
                 // the Game view's layout is what the component reports outside Play
                 if (!desc.editorOverlays && !Engine::isSceneRunning(scene))
                     component->layout = view.pixelPerfect.layout;

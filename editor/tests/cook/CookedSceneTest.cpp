@@ -648,6 +648,31 @@ TEST(CookedScene, MaterialKeepsPaletteBindings) {
     EXPECT_EQ(after.submeshes[0].material, mesh.submeshes[0].material);
 }
 
+// #592: Tiling and Offset ship in the cooked scene; a material at the defaults reads none back
+// (the out-of-line value's flag: nothing allocated)
+TEST(CookedScene, MaterialKeepsItsTilingAndOffsetAndAllocatesNoneAtTheDefaults) {
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    const Entity tiled = scene->createEntity();
+    const Entity plain = scene->createEntity();
+    for (Entity entity : {tiled, plain}) {
+        ProjectUtils::addEntityComponent(scene, entity, ComponentType::MeshComponent, source.scene->entities, YAML::Node());
+        scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
+    }
+    MaterialUvTransform& uv = scene->getComponent<MeshComponent>(tiled).submeshes[0].material.uvTransform.edit();
+    uv.scale = Vector2(4.0f, 2.0f);
+    uv.offset = Vector2(0.25f, -0.5f);
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, {tiled, plain}, loaded, error)) << error;
+    const Material& after = loaded.scene->scene->getComponent<MeshComponent>(tiled).submeshes[0].material;
+    ASSERT_TRUE(after.uvTransform.isSet());
+    EXPECT_EQ(after.uvTransform->scale, Vector2(4.0f, 2.0f));
+    EXPECT_EQ(after.uvTransform->offset, Vector2(0.25f, -0.5f));
+    EXPECT_FALSE(loaded.scene->scene->getComponent<MeshComponent>(plain).submeshes[0].material.uvTransform.isSet());
+}
+
 // V1 R70: the Lit's Vertex Color section ships in the cooked scene, which every build reads
 // (S98: Compile builds too, where Factory wrote it as C++ before)
 TEST(CookedScene, MaterialKeepsItsVertexColorSection) {

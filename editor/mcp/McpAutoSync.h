@@ -73,6 +73,8 @@ namespace jasperengine::editor::mcp {
     class McpAutoSync {
     public:
         static McpAutoSync& get();
+        // Excluded Folders changed: the next call takes a new baseline of the project
+        void rebaseline() { root.clear(); }
 
         // When the MCP server starts (before the startup project loads): files of the
         // `--project` project changed after this, while it was loading, are reported by the

@@ -29,6 +29,7 @@
     #include <signal.h>
     #include <setjmp.h>
     #include <cstring>
+    #include <mutex>
 #endif
 
 namespace jasperengine {
@@ -90,6 +91,15 @@ namespace jasperengine {
         return ok;
     }
 
+    // (no signal handlers to install here: a batch changes nothing)
+    class CrashGuardBatch {
+    public:
+        CrashGuardBatch() {}
+        CrashGuardBatch(const CrashGuardBatch&) = delete;
+        CrashGuardBatch& operator=(const CrashGuardBatch&) = delete;
+    };
+    inline unsigned long crashGuardInstalls() { return 0; }
+
 #elif defined(__EMSCRIPTEN__)
 
     // Emscripten/WASM does not support POSIX signals or SEH. Just execute directly.
@@ -99,14 +109,31 @@ namespace jasperengine {
         return true;
     }
 
+    // (no signal handlers to install here: a batch changes nothing)
+    class CrashGuardBatch {
+    public:
+        CrashGuardBatch() {}
+        CrashGuardBatch(const CrashGuardBatch&) = delete;
+        CrashGuardBatch& operator=(const CrashGuardBatch&) = delete;
+    };
+    inline unsigned long crashGuardInstalls() { return 0; }
+
 #elif !defined(_WIN32)
     // POSIX implementation
 
     namespace detail {
+        struct SignalScope;
+        struct GuardBatchState;
+
         struct GuardTLS {
             sigjmp_buf env;
             bool active = false;
             int lastSig = 0;
+            // the dispatch whose handlers are installed (CrashGuardBatch): its guarded calls only
+            // set a jump point
+            GuardBatchState* batch = nullptr;
+            // how many times this thread installed the handlers (tests: crashGuardInstalls)
+            unsigned long installs = 0;
         };
 
         // One TLS state per thread
@@ -153,6 +180,7 @@ namespace jasperengine {
             bool installed = false;
 
             void install() {
+                g_tls.installs++;
                 struct sigaction sa{};
                 sa.sa_sigaction = &crashSignalHandler;
                 sigemptyset(&sa.sa_mask);
@@ -184,6 +212,26 @@ namespace jasperengine {
     } // namespace detail
 
     namespace detail {
+        // One dispatch's handlers, and the signal mask its calls run with: a fault's jump does not
+        // restore the mask (sigsetjmp without savemask: that is a system call per guarded call),
+        // the recovery puts this one back
+        struct GuardBatchState {
+            sigset_t mask;
+        };
+
+        // the batches' handlers: process-wide, so installed by the first batch of any thread and
+        // put back by the last (a Jolt thread's events and the main thread's may overlap)
+        struct BatchHandlers {
+            std::mutex mutex;
+            int count = 0;
+            SignalScope scope;
+        };
+
+        inline BatchHandlers& batchHandlers() {
+            static BatchHandlers* handlers = new BatchHandlers();
+            return *handlers;
+        }
+
         // One guard's frame: the thread's previous guard state (an outer guard's jump buffer, a
         // nesting guard returning hands it back) and the signal handlers before this guard. Put
         // back when the guard ends however it ends: a normal return, a recovered fault, or a C++
@@ -196,7 +244,9 @@ namespace jasperengine {
 
             GuardFrame() : previousActive(g_tls.active), previousSig(g_tls.lastSig) {
                 std::memcpy(&previousEnv, &g_tls.env, sizeof(sigjmp_buf));
-                scope.install();
+                // inside a CrashGuardBatch its handlers are in place already
+                if (!g_tls.batch)
+                    scope.install();
             }
 
             ~GuardFrame() {
@@ -220,12 +270,15 @@ namespace jasperengine {
         g_tls.active = true;
         g_tls.lastSig = 0;
 
-        // sigsetjmp stays in this function's own frame: the jump lands here
-        if (sigsetjmp(g_tls.env, 1) == 0) {
+        // sigsetjmp stays in this function's own frame: the jump lands here. In a batch the mask
+        // is not saved (a system call): the batch's is put back below
+        if (sigsetjmp(g_tls.env, g_tls.batch ? 0 : 1) == 0) {
             // Execute the user function
             fn();
             return true;
         }
+        if (g_tls.batch)
+            pthread_sigmask(SIG_SETMASK, &g_tls.batch->mask, nullptr);
 
         diag::crash::ringWrite("CrashGuard: recovered a guarded callback crash");
         {
@@ -241,6 +294,43 @@ namespace jasperengine {
         return false;
     }
 
+    // The guarded calls of one dispatch (an event's subscribers) share one install of the signal
+    // handlers: the guard of each then costs a jump point, not ten sigaction calls and a mask
+    // save (10,000 scripts' onUpdate in editor Play: #104). Nested in another batch: nothing.
+    class CrashGuardBatch {
+    public:
+        CrashGuardBatch() {
+            if (detail::g_tls.batch)
+                return;
+            pthread_sigmask(SIG_SETMASK, nullptr, &state.mask);
+            detail::BatchHandlers& handlers = detail::batchHandlers();
+            {
+                std::lock_guard<std::mutex> lock(handlers.mutex);
+                if (handlers.count++ == 0)
+                    handlers.scope.install();
+            }
+            detail::g_tls.batch = &state;
+            outer = true;
+        }
+        ~CrashGuardBatch() {
+            if (!outer)
+                return;
+            detail::g_tls.batch = nullptr;
+            detail::BatchHandlers& handlers = detail::batchHandlers();
+            std::lock_guard<std::mutex> lock(handlers.mutex);
+            if (--handlers.count == 0)
+                handlers.scope.restore();
+        }
+        CrashGuardBatch(const CrashGuardBatch&) = delete;
+        CrashGuardBatch& operator=(const CrashGuardBatch&) = delete;
+    private:
+        detail::GuardBatchState state;
+        bool outer = false;
+    };
+
+    // how many times this thread installed the guard's signal handlers (tests)
+    inline unsigned long crashGuardInstalls() { return detail::g_tls.installs; }
+
 #else
     // Windows with non-MSVC compilers (e.g., MinGW/clang-mingw):
     // SEH __try/__except is not available, and POSIX sigaction isn't reliable on Windows.
@@ -250,6 +340,15 @@ namespace jasperengine {
         fn();
         return true;
     }
+
+    // (no signal handlers to install here: a batch changes nothing)
+    class CrashGuardBatch {
+    public:
+        CrashGuardBatch() {}
+        CrashGuardBatch(const CrashGuardBatch&) = delete;
+        CrashGuardBatch& operator=(const CrashGuardBatch&) = delete;
+    };
+    inline unsigned long crashGuardInstalls() { return 0; }
 #endif
 
 } // namespace jasperengine

@@ -224,6 +224,9 @@
 #include "PrefabManager.h"
 #include "ObjectManager.h"
 #include "script/ScriptRuntime.h"
+#include "asset/ExcludedFolders.h"
+#include "io/watch/FileWatchService.h"
+#include "mcp/McpAutoSync.h"
 
 using namespace jasperengine;
 
@@ -1779,6 +1782,8 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     }
 
     pauseEngineScene(scene, true);
+    // its bodies exist only in Play (S96 REQ-17): showing it in the Scene view makes none
+    scene->getSystem<PhysicsSystem>()->setEditTime(true);
     // a scene being edited holds its light effects at time 0 (S105 R4) until Play
     scene->setLightEffectsEditMode(true);
     // an edited scene's Rule layers re-solve on every change of what they read (S106 R33); a Play
@@ -2402,6 +2407,37 @@ editor::WindowSettings editor::Project::getWindowSettings() const{
         if (uc < 0x20 || uc == 0x7F) c = ' ';
     }
     return settings;
+}
+
+void editor::Project::setExcludedFolders(const std::vector<std::string>& globs) {
+    std::vector<std::string> normal;
+    for (const std::string& glob : globs) {
+        if (std::find(normal.begin(), normal.end(), glob) == normal.end()) normal.push_back(glob);
+    }
+    if (normal == excludedFolders) return;
+    excludedFolders = std::move(normal);
+    applyExcludedFolders(true);
+}
+
+void editor::Project::applyExcludedFolders(bool rescan) {
+    // a build's settings snapshot is the open project's: the predicate stays the editor's
+    if (settingsSnapshot) return;
+    ExcludedFolders::set(projectPath, excludedFolders);
+    if (excludedFolders.empty()) {
+        watch::setExcludedPredicate({});
+    } else {
+        watch::setExcludedPredicate([](const std::string& relative) { return ExcludedFolders::isExcludedRelative(relative); });
+    }
+    if (!rescan || projectPath.empty() || !assetDatabase.isOpen()) return;
+    // what left the set gets identity and what joined it leaves the database (its .meta files
+    // stay on disk, untouched): the next poll's walk applies it
+    assetScanRequested = true;
+    // the watcher registers again without (or with) those folders
+    if (FileWatchService::get().isAttached()) HotReloadService::get().startWatching(*this);
+    mcp::McpAutoSync::get().rebaseline();
+    assetSearchIndex.rewalkFolders();
+    // the idle editor loop wakes to apply it (the Project window lists again: ExcludedFolders::version)
+    editor::getEditorHost().enqueueMainThreadTask([]() {});
 }
 
 void editor::Project::setAssetsDir(const std::filesystem::path& assetsDir){
@@ -5336,6 +5372,7 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
         runtime->scene->getSystem<RenderSystem>()->setDrawEditorOverlays(false);
     }
     pauseEngineScene(runtime->scene, false);
+    runtime->scene->getSystem<PhysicsSystem>()->setEditTime(false);
 
     entry.initialized = true;
 
@@ -6600,12 +6637,15 @@ bool editor::Project::saveSceneNow(uint32_t sceneId, const fs::path& pathIfUntit
 }
 
 bool editor::Project::isNonAssetTopLevelDir(const std::string& name) {
-    return name.empty() || name[0] == '.' || name == "build" || name == "Recordings" || name == "EditorSettings";
+    return name.empty() || name[0] == '.' || name == "build" || name == "Recordings" || name == "EditorSettings" ||
+           ExcludedFolders::isExcludedRelative(name);
 }
 
 bool editor::Project::isNonAssetDir(const fs::path& dir) const {
     const std::string name = FileUtils::pathToUtf8(dir.filename());
     if (name.empty() || name[0] == '.' || name == "build") return true;
+    // Project Settings > Editor > Excluded Folders
+    if (dir.is_absolute() && ExcludedFolders::isExcluded(dir)) return true;
     std::error_code ec;
     // another project inside this one (a sample, a test project) holds none of this project's assets
     if (AssetTypes::isNestedProject(dir) && !fs::equivalent(dir, projectPath, ec)) return true;
@@ -6786,6 +6826,8 @@ bool editor::Project::loadChildSceneInline(uint32_t childSceneId) {
 }
 
 void editor::Project::prepareInlineChildForView(Scene* scene) {
+    // an inline child scene is an edit-time scene too: its load makes no bodies
+    if (scene) scene->getSystem<PhysicsSystem>()->setEditTime(true);
     if (scene && scene->getCamera() == NULL_ENTITY && Engine::isViewLoaded()) {
         scene->load();
     }
@@ -7073,6 +7115,12 @@ void editor::Project::deleteScenes() {
 }
 
 void editor::Project::resetConfigs() {
+    // the next project's Excluded Folders come with it (none until then)
+    excludedFolders.clear();
+    if (!settingsSnapshot) {
+        ExcludedFolders::clear();
+        watch::setExcludedPredicate({});
+    }
     // an old project has no terrain tiers: High everywhere (T3 R51), set again as it loads
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         setTerrainQualityTier(platform, terraincore::TerrainQuality::HIGH);
@@ -7763,6 +7811,14 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         // and the NavMesh Agents: their crowd poses and destinations would walk the restored
         // Transforms back to where Play left them
         if (auto navigation = sceneProject->scene->findSystem<NavigationSystem>()) navigation->resetAgents();
+        // and the bodies, joints and contacts the Play made: the edit-time scene has none
+        // (S96 REQ-17), so an edit-time query answers the same after any Play. Before the
+        // snapshot decodes over the components, while their body handles are still the live ones
+        if (!entry.ownedRuntime) {
+            PhysicsSystem* physics = sceneProject->scene->getSystem<PhysicsSystem>().get();
+            physics->restartWorlds();
+            physics->setEditTime(true);
+        }
 
         // The copy goes with Stop, so its id does too: after the prefab instances the game
         // made in it went (their destroyer finds the copy by that id), before the copy is
@@ -8486,6 +8542,10 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         if (projectNode["assetsDir"]) {
             setAssetsDir(projectNode["assetsDir"].as<std::string>());
         }
+        // and Excluded Folders which folders it never enters (before its first walk)
+        // (said once, by decodeProject below)
+        excludedFolders = Stream::decodeExcludedFolders(projectNode, false);
+        applyExcludedFolders(false);
         openAssetDatabase();
         // what changes on disk from now on reloads (S05)
         if (watchFiles) HotReloadService::get().startWatching(*this);
@@ -11669,8 +11729,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     if (!scene) continue;
                     scene->setSceneTime(0.0);
                     PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
+                    physics->setEditTime(false);
                     physics->restartWorlds();
-                    physics->load();
+                    physics->loadBodies();
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);

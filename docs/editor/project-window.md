@@ -68,6 +68,19 @@ wrong (a different file already at the destination, a file that can't be written
 out of the new directory) it says what and changes nothing. It can't be undone; changing the
 directory back moves the files back. Agents: `set_project_settings` with `dry_run` first.
 
+## Excluded Folders
+
+Project Settings > Editor > **Excluded Folders** lists project-relative folders or globs (`*`
+within a folder, `**` across folders, as Exclude From Build) the editor leaves alone: notes,
+screenshots, tools and other material kept beside the game. The Project window and the folder
+pickers don't show them, search doesn't find them, the file watcher and the MCP auto-sync don't
+watch them, the Code Editor, the project checks and the script and asset tools don't scan them,
+and builds never ship them. Their files get no asset identity: no `.meta` is written next to them,
+and the ones already there are left as they are (never deleted, never read). A scene or prefab that
+references a file there lists it in Missing Assets with the entry that covers it, and the Console
+says so once. A change applies at once (the editor rescans), one undo step. Stored in
+`project.yaml` as `excludedFolders`; agents set `editor.excluded_folders` with `set_project_settings`.
+
 ## Shortcuts
 
 | Command | Keys |

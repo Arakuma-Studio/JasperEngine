@@ -2350,7 +2350,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
 | `setNormalTexture([submesh,] path)`, `setNormalTexture(id, TextureData)`, `getNormalTexture([submesh])` | methods: the normal map of submesh 0 or of a submesh (tangent-space, OpenGL convention, green up; on sprites, tilemaps and polygons it answers Light 2Ds whose `height` is above 0; same size and frame layout as the colour texture; a Tilemap's submesh `i` is the tileset of its colour texture `i`) |
 | `material` | rw `Material`; `getMaterial([submesh])`, `setMaterial([submesh,] mat)` |
-| `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights`, `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
+| `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights` (false on a new Sprite, Tilemap or TilemapLayer), `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
 | `contributeBakedLighting` (it occludes in and receives the scene's light bake), `lightmapScale` (its Scale In Lightmap) | ro (set in the editor) |
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
 | `renderOnTop` (drawn over the world, its own faces still hiding each other, `jasper://docs/meshes`) | rw |
@@ -2370,7 +2370,8 @@ template works). A walk of the scene's meshes: load once, not every frame.
 `metallicRoughnessTexture`, `occlusionTexture`, `normalTexture` (a `Texture` assigned is copied:
 `m.emissiveTexture = m.baseColorTexture`), `lighting`
 (`MaterialLighting.*`: the stages evaluating the object's lights; set it on the copy
-`getMaterial(i)` returns, then `setMaterial(i, m)`), `stochasticTiling` (Stochastic Tiling of
+`getMaterial(i)` returns, then `setMaterial(i, m)`), `uvScale` and `uvOffset` (`Vector2`:
+Tiling and Offset of the maps on the first UV set; a tiled mesh draws outside instancing batches), `stochasticTiling` (Stochastic Tiling of
 the built-in Lit's maps) with `stochasticCellSize`, `stochasticBlendSharpness`, `stochasticContrast`
 and `stochasticRotation` (see the shaders guide). Shader library (same copy-then-set rule):
 `shader` (`""` built-in Lit, `"library:<name>"`, or a fork), `blendMode`
@@ -2965,7 +2966,9 @@ every sprite, tile, UI element and particle on whole base pixels.
 - rw: `enabled`, `referenceResolution` (`Vector2`, `(0, 0)` = the project canvas), `upscaleMode`
   (`PixelUpscaleMode.INTEGER`, `INTEGER_EXPAND`, `STRETCH_FILL`), `upscaleRenderTexture`,
   `pixelSnapping`, `rotationMode` (`PixelRotation.STEPS_90`, `ON_GRID`), `subpixelSmoothing`,
-  `letterboxColor` (`Vector4`).
+  `letterboxColor` (`Vector4`), `keepProjectCanvas` (the world alone on the grid over the project's
+  view; the canvas and HTML UI keep the project's resolution; a perspective camera's z = 0 plane),
+  `assetsPixelsPerUnit` (0 = the project's Pixels Per Unit).
 - ro, the layout of this frame: `pixelRatio` (k), `baseResolution`, `targetResolution`
   (`Vector2`), `viewport` (`Rect`, screen pixels), `snappedPosition` (`Vector3`, where the camera
   draws from), `subpixelOffset` (`Vector2`, base pixels), `cropped`.

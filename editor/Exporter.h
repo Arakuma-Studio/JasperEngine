@@ -689,6 +689,8 @@ namespace jasperengine::editor {
         bool writeExportSettingsScript(std::string& cmakeContent);
         bool writeAndroidProjectSettings();
         bool writeAppleProjectSettings();
+        // the project's ios.icon and macos.icon over the template's default AppIcon slots
+        bool writeAppleAppIcon(const fs::path& appIconSetDir);
         // The exported project's sources (scenes, prefabs, scene_scripts.cpp, C++ scripts) in
         // the Xcode app targets, with the include directories CMake gives the game target
         bool addXcodeProjectSources(std::string& xcodeProject);
@@ -859,6 +861,9 @@ namespace jasperengine::editor {
         // player's alike: UISupportedInterfaceOrientations and its ~ipad key (the allowed set, the
         // default first) and UIRequiresFullScreen; true when that is on
         static bool applyIosOrientations(std::string& plist, const PresentationSettings& presentation);
+        // An iOS app icon's RGBA made opaque, as the App Store requires: composited over the flat
+        // background of the engine's default icons (tools/make_logo_art.py BACKGROUND)
+        static void flattenAppIcon(std::vector<unsigned char>& rgba);
         static std::string getShaderDisplayName(ShaderType type, uint64_t properties, uint16_t customId = 0);
         static std::string getCMakeGraphicBackend(::jasperengine::ShaderBackend backend);
         static EmsdkInfo detectEmsdk(const std::string& overridePath);

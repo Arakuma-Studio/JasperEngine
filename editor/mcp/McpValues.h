@@ -343,6 +343,8 @@ namespace jasperengine::editor::mcp {
         // written while it is on or away from their defaults; out of range is an error naming
         // the field, what it does and its default.
         static void materialStochasticToJson(const Material& material, Json& out);
+        // a material's Tiling and Offset from {"scale": [x, y], "offset": [x, y]} (#592)
+        static bool materialUvTransformFromJson(const Json& uv, Material& out, std::string& error);
         static bool materialStochasticFromJson(const Json& value, Material& out, std::string& error);
         static bool isMaterialStochasticKey(const std::string& key);
 

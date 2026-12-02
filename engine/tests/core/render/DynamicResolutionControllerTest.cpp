@@ -755,6 +755,40 @@ TEST(DynamicResolutionController, ResetClearsAdaptationState)
     EXPECT_FLOAT_EQ(c.getStats().smoothedMs, 12.0f);
 }
 
+// set_post_processing_debug's fake_gpu_ms (AC17's 40 ms after 5 ms): a constant pinned cost is a dead
+// lever to the response fit, and blended into the light source's average it walks the ladder rung by rung
+// until the fit has positions enough to give the resolution back. RenderSystem drops the measurements when
+// the pin changes: the first sample is the cost, the emergency drop spends the banked slew budget and the
+// floor is reached in two changes, too few positions for a verdict
+TEST(DynamicResolutionController, ResetMeasurementsKeepsTheScaleAndReachesTheFloorFromThere)
+{
+    DynamicResolutionConfig cfg{};   // the engine's range and ladder, the detector armed
+    cfg.targetMs = 10.0f;
+    DynamicResolutionController c;
+    c.configure(cfg);
+    c.reset(cfg.maxScale);
+    for (int i = 0; i < 120; ++i)
+        c.update(makeSample(5.0f), DYNAMIC_RESOLUTION_CONTROLLER_DT);
+    ASSERT_FLOAT_EQ(c.getScale(), cfg.maxScale);
+
+    c.resetMeasurements();
+    EXPECT_FLOAT_EQ(c.getScale(), cfg.maxScale);
+    EXPECT_FLOAT_EQ(c.getStats().smoothedMs, 0.0f);
+    int changes = 0;
+    float last = c.getScale();
+    for (int i = 0; i < 600; ++i){
+        c.update(makeSample(30.0f), DYNAMIC_RESOLUTION_CONTROLLER_DT);
+        if (c.getScale() != last){
+            changes++;
+            last = c.getScale();
+        }
+    }
+    EXPECT_FLOAT_EQ(c.getScale(), cfg.minScale);
+    EXPECT_TRUE(c.getStats().saturatedLow);
+    EXPECT_FALSE(c.getStats().scalingIneffective);
+    EXPECT_EQ(changes, 2);
+}
+
 TEST(DynamicResolutionController, ZeroDeltaTimeCannotMoveTheScale)
 {
     // A paused/stepped frame has dt == 0; the slew limit must collapse to zero

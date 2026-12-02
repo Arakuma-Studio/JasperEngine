@@ -4272,11 +4272,13 @@ void editor::SceneWindow::drawPixelPerfectFrames(SceneProject& sceneProject, con
     const PixelPerfectCameraComponent* component = scene->findComponent<PixelPerfectCameraComponent>(cameraEntity);
     if (!transform || !component)
         return;
-    const float ppu = (float)project->getPixelsPerUnit();
+    // the component's Assets Pixels Per Unit, else the project's
+    const int pixelsPerUnit = component->assetsPixelsPerUnit > 0 ? (int)component->assetsPixelsPerUnit : project->getPixelsPerUnit();
+    const float ppu = (float)pixelsPerUnit;
     const float referenceWidth = (float)(component->referenceWidth > 0 ? component->referenceWidth : project->getCanvasWidth());
     const float referenceHeight = (float)(component->referenceHeight > 0 ? component->referenceHeight : project->getCanvasHeight());
     // the camera draws from its snapped position (R8), its image spanning the base resolution
-    const Vector3 origin = jasperengine::pixelart::snapWorld(transform->worldPosition, project->getPixelsPerUnit());
+    const Vector3 origin = jasperengine::pixelart::snapWorld(transform->worldPosition, pixelsPerUnit);
     const ImVec2 engineScale = canvasEngineScale(sceneProject.id);
     SceneRender* sceneRender = sceneProject.sceneRender;
     auto toScreen = [&](float x, float y, ImVec2& screen){
@@ -4292,13 +4294,16 @@ void editor::SceneWindow::drawPixelPerfectFrames(SceneProject& sceneProject, con
         drawList->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), color, 0.0f, 0,
                           Theme::dpi(1.0f));
     }
-    if (component->upscaleMode != PixelUpscaleMode::INTEGER_EXPAND)
+    // Integer (Expand), and Keep Project Canvas (S41 addendum A): what the Game view's size shows
+    if (component->upscaleMode != PixelUpscaleMode::INTEGER_EXPAND && !component->keepProjectCanvas)
         return;
     jasperengine::pixelart::PixelPerfectLayout layout;
     if (!pixelart::computeEditLayout(*project, scene, cameraEntity, layout))
         return;
+    const float spanWidth = layout.extentWidth > 0.0f ? layout.extentWidth : (float)layout.baseWidth;
+    const float spanHeight = layout.extentHeight > 0.0f ? layout.extentHeight : (float)layout.baseHeight;
     ImVec2 c, d;
-    if (!toScreen(origin.x, origin.y, c) || !toScreen(origin.x + (float)layout.baseWidth / ppu, origin.y + (float)layout.baseHeight / ppu, d))
+    if (!toScreen(origin.x, origin.y, c) || !toScreen(origin.x + spanWidth / ppu, origin.y + spanHeight / ppu, d))
         return;
     const ImVec2 lo(std::min(c.x, d.x), std::min(c.y, d.y));
     const ImVec2 hi(std::max(c.x, d.x), std::max(c.y, d.y));

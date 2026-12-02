@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Stream.h"
+#include "util/BuildGlob.h"
 #include "export/SizeBudget.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/ScreenTransition.h"
@@ -2807,6 +2808,26 @@ editor::InputActionsMigration convertInputManagerNode(editor::Project* project, 
 
 }
 
+std::vector<std::string> editor::Stream::decodeExcludedFolders(const YAML::Node& projectNode, bool report) {
+    std::vector<std::string> globs;
+    const YAML::Node list = projectNode["excludedFolders"];
+    if (!list) return globs;
+    if (!list.IsSequence()) {
+        if (report) Out::warning("project.yaml: excludedFolders is not a list of project-relative folders: ignored (Project Settings > Editor > Excluded Folders)");
+        return globs;
+    }
+    for (const YAML::Node& item : list) {
+        const std::string glob = item.IsScalar() ? item.as<std::string>() : std::string();
+        std::string error;
+        if (!buildglob::isValid(glob, error)) {
+            if (report) Out::warning("project.yaml: excludedFolders entry ignored: %s", error.c_str());
+            continue;
+        }
+        if (std::find(globs.begin(), globs.end(), glob) == globs.end()) globs.push_back(glob);
+    }
+    return globs;
+}
+
 YAML::Node editor::Stream::encodeProject(Project* project) {
     YAML::Node root;
 
@@ -3019,6 +3040,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     }
     if (!project->getLuaDir().empty()) {
         root["luaDir"] = portablePath(project->getLuaDir());
+    }
+    // Project Settings > Editor > Excluded Folders: written only when set (old projects have none)
+    if (!project->getExcludedFolders().empty()) {
+        root["excludedFolders"] = project->getExcludedFolders();
     }
     if (!project->getScriptDirs().empty()) {
         YAML::Node scriptDirsNode;
@@ -4081,6 +4106,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     if (node["luaDir"]) {
         project->setLuaDir(FileUtils::pathFromUtf8(portablePath(node["luaDir"].as<std::string>())));
     }
+
+    project->setExcludedFolders(decodeExcludedFolders(node));
 
     if (node["scriptDirs"]) {
         std::vector<fs::path> scriptDirs;
@@ -6584,6 +6611,13 @@ YAML::Node editor::Stream::encodeMaterial(const Material& material, bool embedTe
     if (material.stochasticBlendSharpness != defaults.stochasticBlendSharpness) node["stochasticBlendSharpness"] = YamlNumbers::text(finiteOr(material.stochasticBlendSharpness));
     if (material.stochasticContrast != defaults.stochasticContrast) node["stochasticContrast"] = YamlNumbers::text(finiteOr(material.stochasticContrast));
     if (material.stochasticRotation != defaults.stochasticRotation) node["stochasticRotation"] = YamlNumbers::text(finiteOr(material.stochasticRotation));
+    // Tiling and Offset, the same way
+    if (material.uvTransform != MaterialUvTransform()) {
+        YAML::Node uv;
+        if (material.uvTransform->scale != Vector2(1.0f, 1.0f)) uv["scale"] = encodeVector2(material.uvTransform->scale);
+        if (material.uvTransform->offset != Vector2(0.0f, 0.0f)) uv["offset"] = encodeVector2(material.uvTransform->offset);
+        node["uvTransform"] = uv;
+    }
 
     // Phase 2, the same way: stencil, colour write and the extra pass when set
     encodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
@@ -6755,6 +6789,13 @@ Material editor::Stream::decodeMaterial(const YAML::Node& node, const Material* 
     material.stochasticBlendSharpness = decodeFinite(node["stochasticBlendSharpness"], defaults.stochasticBlendSharpness);
     material.stochasticContrast = decodeFinite(node["stochasticContrast"], defaults.stochasticContrast);
     material.stochasticRotation = decodeFinite(node["stochasticRotation"], defaults.stochasticRotation);
+    material.uvTransform.reset();
+    if (const YAML::Node uv = node["uvTransform"]; uv && uv.IsMap()) {
+        MaterialUvTransform parsed;
+        if (uv["scale"]) parsed.scale = decodeVector2(uv["scale"]);
+        if (uv["offset"]) parsed.offset = decodeVector2(uv["offset"]);
+        if (parsed != MaterialUvTransform()) material.uvTransform = parsed;
+    }
     decodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
     material.extraPass = decodeMaterialPass(node["extraPass"]);
     material.emissiveStrength = std::max(decodeFinite(node["emissiveStrength"], 1.0f), 0.0f);

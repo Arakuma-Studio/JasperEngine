@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "pixelart/BuiltinPalettes.h"
 #include "util/FileUtils.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <fstream>
@@ -57,7 +58,7 @@ std::vector<ProjectPalette> listProjectPalettes(const Project& project) {
         if (error) break;
         const fs::path& file = it->path();
         // hidden folders (.git, editor caches) hold no project palettes
-        if (it->is_directory(error) && !file.filename().empty() && file.filename().string()[0] == '.') {
+        if (it->is_directory(error) && ((!file.filename().empty() && file.filename().string()[0] == '.') || ExcludedFolders::isExcluded(file))) {
             it.disable_recursion_pending();
             continue;
         }

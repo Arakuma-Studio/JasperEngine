@@ -178,6 +178,7 @@ local function buildLights2D(ctx)
     caster:setScale(0.18 / TEXELS)
     caster.pivotPreset = PivotPreset.CENTER
     caster.castShadows = false
+    caster.receiveLights = true -- lit by the 2D lights as before (a new Sprite is unlit, #364)
     caster.position = Vector3(position.x - 0.42, position.y + 0.36, position.z + 0.1)
     caster:getShadowCaster2D()
 

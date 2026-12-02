@@ -221,6 +221,11 @@ Old scripts keep running; a few old names print a one-time deprecation warning w
   longer removes a joint that has a bodyA (before, the next garbage collection did); remove it with
   `joint:destroy()` or `GameObject.destroy(joint)`. A joint never given a bodyA still goes with its
   handle.
+- **Sprites made from Lua** (#364). `Sprite(scene)`, `Tilemap(scene)` and `TilemapLayer(scene)` make
+  an unlit object (Receive Lights off), as the editor's new sprites: in a scene with lights (or
+  Light State On) it draws its texture's colours where it took the lights before. **Change:** set
+  `receiveLights = true` on one that should be lit. Sprites in scenes and prefabs keep their value
+  (one saved without the key stays lit).
 
 ## Rendering
 

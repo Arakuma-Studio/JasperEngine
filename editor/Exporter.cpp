@@ -110,6 +110,7 @@
 #include "tinyxml2.h"
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <chrono>
@@ -394,7 +395,7 @@ namespace {
                 const std::string name = path.filename().string();
                 std::error_code entryError;
                 if (it->is_directory(entryError)) {
-                    if (!name.empty() && name[0] == '.') it.disable_recursion_pending();
+                    if ((!name.empty() && name[0] == '.') || editor::ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
                     continue;
                 }
                 std::string extension = path.extension().string();
@@ -4262,6 +4263,8 @@ void editor::Exporter::walkTree(const fs::path& root, const TreeVisitor& visit, 
             const fs::directory_entry& entry = *it;
             const fs::path name = entry.path().filename();
             const fs::path relPath = relDir / name;
+            // Excluded Folders never ship (docs/specs/excluded-folders.md); false out of the project
+            if (ExcludedFolders::isExcluded(dir / name)) continue;
             const bool link = watch::isLink(entry);
             const fs::path real = link ? safewrite::resolvedPath(dir / name) : branch.back() / name;
             std::error_code typeError;
@@ -4711,6 +4714,7 @@ void editor::Exporter::collectFontOnlySources() {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(assetsRoot, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
         if (ec) break;
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(ec) || !Util::isBitmapFontFile(it->path().string())) continue;
         const std::string rel = it->path().lexically_relative(assetsRoot).generic_string();
         std::shared_ptr<::jasperengine::pixelart::BitmapFont> font = ::jasperengine::pixelart::BitmapFont::load(rel);
@@ -5870,7 +5874,7 @@ if(WEB)
     endif()
     if(hide_ui)
         # Keep nodes alive: the SDK's status/print callbacks reference them.
-        string(APPEND extra "<style>#emscripten_logo, .emscripten_logo, #status, #progress, #spinner, .spinner, #controls, #output, body > a[href='http://emscripten.org'], body > a[href='https://emscripten.org'] { display: none !important; } .emscripten_border { border: 0 !important; } body > hr { display: none; }</style>\n")
+        string(APPEND extra "<style>#emscripten_logo, .emscripten_logo, #loading, #status, #progress, #spinner, .spinner, #controls, #output, body > a[href='http://emscripten.org'], body > a[href='https://emscripten.org'] { display: none !important; } .emscripten_border { border: 0 !important; } body > hr { display: none; }</style>\n")
     endif()
     if(NOT native_scripts STREQUAL "")
         string(APPEND extra "${native_scripts}")
@@ -6090,6 +6094,7 @@ std::string editor::Exporter::videoUrlScene() const {
         files.push_back(sceneProject.filepath);
     std::error_code ec;
     for (watch::LinkedDirectoryIterator it(project->getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->is_regular_file(ec) && Util::isPrefabFile(it->path().string()))
             files.push_back(it->path());
     }
@@ -6226,8 +6231,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     if (!writeOrFail(buildGradlePath, gradle)) return false;
 
     // every density, round, and the adaptive layers over the template's own ic_launcher
-    platform::AndroidIcons icons;
     {
+        platform::AndroidIcons icons;
         std::string iconError;
         if (!platform::writeAndroidLauncherIcons(android, project->getProjectPath(), androidAppDir / "src" / "main" / "res", "ic_launcher",
                                                  icons, iconError)) {
@@ -6318,7 +6323,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     manifest += "        android:appCategory=\"game\"\n";
     manifest += std::string("        android:allowBackup=\"") + (android.allowBackup ? "true" : "false") + "\"\n";
     manifest += "        android:icon=\"@mipmap/ic_launcher\"\n";
-    if (!icons.roundIcon.empty()) manifest += "        android:roundIcon=\"" + icons.roundIcon + "\"\n";
+    // the project's round icon, else the template's default (an adaptive one from Android 8)
+    manifest += "        android:roundIcon=\"@mipmap/ic_launcher_round\"\n";
     // plain http:// (cleartext): Project Settings > Player > Allow Insecure HTTP; localhost always
     manifest += "        android:networkSecurityConfig=\"@xml/network_security_config\"\n";
     manifest += "        android:label=\"@string/app_name\">\n\n";
@@ -6611,39 +6617,6 @@ bool editor::Exporter::writeAppleProjectSettings() {
         }
         out.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
         normalizeNewlines(out);
-        return true;
-    };
-
-    auto writeAppleIconPng = [&](const fs::path& sourcePath, const fs::path& outputPath, int size) -> bool {
-        if (sourcePath.empty()) return true;
-
-        fs::path source = resolveProjectFile(project, sourcePath);
-        int srcWidth = 0, srcHeight = 0, srcChannels = 0;
-        unsigned char* srcPixels = stbi_load(source.string().c_str(), &srcWidth, &srcHeight, &srcChannels, 4);
-        if (!srcPixels) {
-            setError("Apple icon could not be loaded: " + source.string());
-            return false;
-        }
-
-        std::vector<unsigned char> pixels((size_t)size * size * 4);
-        if (srcWidth == size && srcHeight == size) {
-            memcpy(pixels.data(), srcPixels, pixels.size());
-        } else {
-            stbir_resize_uint8_srgb(srcPixels, srcWidth, srcHeight, 0,
-                                    pixels.data(), size, size, 0, STBIR_RGBA);
-        }
-        stbi_image_free(srcPixels);
-
-        std::error_code ec;
-        fs::create_directories(outputPath.parent_path(), ec);
-        if (ec) {
-            setError("Failed to create Apple icon directory: " + ec.message());
-            return false;
-        }
-        if (!writePng(outputPath, size, size, 4, pixels.data(), size * 4, io::Durability::Cache)) {
-            setError("Failed to write Apple icon: " + outputPath.string());
-            return false;
-        }
         return true;
     };
 
@@ -6979,58 +6952,73 @@ bool editor::Exporter::writeAppleProjectSettings() {
         }
     }
 
-    if (!ios.icon.empty() || !macOS.icon.empty()) {
-        struct AppleIconSlot {
-            const char* filename;
-            const char* idiom;
-            const char* platform;
-            const char* sizeText;
-            const char* scale;
-            int pixelSize;
-            bool ios;
-        };
-        const AppleIconSlot slots[] = {
-            {"AppIcon-iOS-1024.png", "universal", "ios", "1024x1024", nullptr, 1024, true},
-            {"AppIcon-mac-16.png", "mac", nullptr, "16x16", "1x", 16, false},
-            {"AppIcon-mac-16@2x.png", "mac", nullptr, "16x16", "2x", 32, false},
-            {"AppIcon-mac-32.png", "mac", nullptr, "32x32", "1x", 32, false},
-            {"AppIcon-mac-32@2x.png", "mac", nullptr, "32x32", "2x", 64, false},
-            {"AppIcon-mac-128.png", "mac", nullptr, "128x128", "1x", 128, false},
-            {"AppIcon-mac-128@2x.png", "mac", nullptr, "128x128", "2x", 256, false},
-            {"AppIcon-mac-256.png", "mac", nullptr, "256x256", "1x", 256, false},
-            {"AppIcon-mac-256@2x.png", "mac", nullptr, "256x256", "2x", 512, false},
-            {"AppIcon-mac-512.png", "mac", nullptr, "512x512", "1x", 512, false},
-            {"AppIcon-mac-512@2x.png", "mac", nullptr, "512x512", "2x", 1024, false},
-        };
+    if (!writeAppleAppIcon(appIconSetDir)) return false;
 
-        std::string contents;
-        contents += "{\n";
-        contents += "  \"images\" : [\n";
-        bool first = true;
-        for (const AppleIconSlot& slot : slots) {
-            const fs::path source = slot.ios ? ios.icon : macOS.icon;
-            if (!source.empty() && !writeAppleIconPng(source, appIconSetDir / slot.filename, slot.pixelSize)) {
-                return false;
-            }
-            if (!first) contents += ",\n";
-            first = false;
-            contents += "    {\n";
-            if (!source.empty()) contents += "      \"filename\" : \"" + std::string(slot.filename) + "\",\n";
-            contents += "      \"idiom\" : \"" + std::string(slot.idiom) + "\",\n";
-            if (slot.platform) contents += "      \"platform\" : \"" + std::string(slot.platform) + "\",\n";
-            if (slot.scale) contents += "      \"scale\" : \"" + std::string(slot.scale) + "\",\n";
-            contents += "      \"size\" : \"" + std::string(slot.sizeText) + "\"\n";
-            contents += "    }";
-        }
-        contents += "\n  ],\n";
-        contents += "  \"info\" : {\n";
-        contents += "    \"author\" : \"xcode\",\n";
-        contents += "    \"version\" : 1\n";
-        contents += "  }\n";
-        contents += "}\n";
-        if (!writeOrFail(appIconSetDir / "Contents.json", contents)) return false;
+    return true;
+}
+
+void editor::Exporter::flattenAppIcon(std::vector<unsigned char>& rgba) {
+    // the default icons' background (tools/make_logo_art.py BACKGROUND)
+    const float background[3] = {0x1a, 0x1a, 0x1a};
+    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        const float alpha = rgba[i + 3] / 255.0f;
+        for (int c = 0; c < 3; c++) rgba[i + c] = static_cast<unsigned char>(rgba[i + c] * alpha + background[c] * (1.0f - alpha) + 0.5f);
+        rgba[i + 3] = 255;
     }
+}
 
+// The template's AppIcon set holds the engine's default icon in every slot (tools/make_logo_art.py);
+// the project's iOS and macOS icons replace their own slots, so a project setting one keeps the
+// default on the other platform
+bool editor::Exporter::writeAppleAppIcon(const fs::path& appIconSetDir) {
+    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const MacOSProjectSettings& macOS = settings->getMacOSProjectSettings();
+    auto writeAppleIconPng = [&](const fs::path& sourcePath, const fs::path& outputPath, int size, bool opaque) -> bool {
+        fs::path source = resolveProjectFile(project, sourcePath);
+        int srcWidth = 0, srcHeight = 0, srcChannels = 0;
+        unsigned char* srcPixels = stbi_load(source.string().c_str(), &srcWidth, &srcHeight, &srcChannels, 4);
+        if (!srcPixels) {
+            setError("Apple icon could not be loaded: " + source.string());
+            return false;
+        }
+
+        std::vector<unsigned char> pixels((size_t)size * size * 4);
+        if (srcWidth == size && srcHeight == size) {
+            memcpy(pixels.data(), srcPixels, pixels.size());
+        } else {
+            stbir_resize_uint8_srgb(srcPixels, srcWidth, srcHeight, 0,
+                                    pixels.data(), size, size, 0, STBIR_RGBA);
+        }
+        stbi_image_free(srcPixels);
+        // App Store icons have no alpha
+        if (opaque) flattenAppIcon(pixels);
+
+        std::error_code ec;
+        fs::create_directories(outputPath.parent_path(), ec);
+        if (ec) {
+            setError("Failed to create Apple icon directory: " + ec.message());
+            return false;
+        }
+        if (!writePng(outputPath, size, size, 4, pixels.data(), size * 4, io::Durability::Cache)) {
+            setError("Failed to write Apple icon: " + outputPath.string());
+            return false;
+        }
+        return true;
+    };
+
+    // the slots of the template's Contents.json: the iOS App Store icon and the macOS sizes
+    const std::pair<const char*, int> macSlots[] = {
+        {"AppIcon-mac-16.png", 16},       {"AppIcon-mac-16@2x.png", 32},   {"AppIcon-mac-32.png", 32},
+        {"AppIcon-mac-32@2x.png", 64},    {"AppIcon-mac-128.png", 128},    {"AppIcon-mac-128@2x.png", 256},
+        {"AppIcon-mac-256.png", 256},     {"AppIcon-mac-256@2x.png", 512}, {"AppIcon-mac-512.png", 512},
+        {"AppIcon-mac-512@2x.png", 1024},
+    };
+    if (!ios.icon.empty() && !writeAppleIconPng(ios.icon, appIconSetDir / "AppIcon-iOS-1024.png", 1024, true)) return false;
+    if (!macOS.icon.empty()) {
+        for (const auto& [filename, size] : macSlots) {
+            if (!writeAppleIconPng(macOS.icon, appIconSetDir / filename, size, false)) return false;
+        }
+    }
     return true;
 }
 
@@ -8771,6 +8759,8 @@ std::string editor::Exporter::webTreePathRefusal(const std::vector<fs::path>& ro
         if (const std::string refusal = webPathRefusal({root}); !refusal.empty()) return refusal;
         watch::LinkedDirectoryIterator it(root, fs::directory_options::skip_permission_denied, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
+            // an excluded folder never ships: its names need no check
+            if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
             if (++seen > maxEntries) {
                 return "Web builds on Windows check every file name for % and this project has more than " + std::to_string(maxEntries) +
                        " files in " + root.string() + ": too many to check";

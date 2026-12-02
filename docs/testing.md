@@ -95,6 +95,7 @@ loaded a model in the background while that file exists, so what else loads the 
 (a Project window thumbnail's preview) comes first (`tools/mcp/tests/test_model_texture_bind.py`).
 `JASPER_TEST_MCP_LOG_MAX_BYTES=<bytes>` lowers the MCP call log's 16 MB rotation size (`test_call_log` in `tools/mcp/tests/test_protocol.py`).
 `JASPER_TEST_MATERIAL_THUMBNAIL_STUCK=<project-relative file>` keeps a material thumbnail loading while that file exists (`test_material_thumbnail.py`).
+`JASPER_TEST_JOB_HOLD=<project-relative file>` keeps a VAT bake, a texture synthesis and a sprite atlas build from finishing while that file exists, so a test cancels one or outlasts a timeout on any machine (`test_bake_vertex_animation.py`, `test_synthesize_texture_tool.py`, `test_sprite_atlas.py`).
 `JASPER_TEST_TRANSITION_TWIN_SKEW=<coverage>` shifts the CPU evaluation a transition capture's `transition_edges` compares the frames with, for the lint's red path (`tools/mcp/tests/test_contact_sheet.py`).
 `JASPER_TEST_STAGING_HOLD=<path>` holds a Project Hub import or template copy with part of its files in
 its staging folder while that file exists, after creating `<path>.held`: the tests kill the editor
@@ -1496,10 +1497,22 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 
   A volume holds the committed cache (at most its cap), a build's uncapped growth on top (at most one
   build) and the images and Gradle (at most 5.4 GB before a job, android's), so twice the largest cap
-  (smoke's) and that come to 12.4 of its 20 GB. Only a push commits a CI lane's volume: an advisory run, planned
-  hours before it ends, committed older trees over a newer push's (`nscloud-cache-exp-do-not-commit` on
-  every other event, `tools/ci/plan_lanes.py` `namespace_labels`; the nightly's own volumes, below, are
-  the nightly's to commit). A push only, not the nightly, refreshes a seed.
+  (smoke's) and that come to 12.4 of its 20 GB. A push and the merge queue commit a CI lane's volume; a
+  pull request and an advisory run do not: the advisory run, planned hours before it ends, committed older
+  trees over a newer push's (`nscloud-cache-exp-do-not-commit` on those events, `tools/ci/plan_lanes.py`
+  `namespace_labels`; the nightly's own volumes, below, are the nightly's to commit). The queue builds
+  what `main` gets next, so the next group misses only its own change; with pushes alone committing (many
+  are cancelled), the linux lane's restores lagged `main` by several merges and hit 54-64 % instead of
+  93-99 % (2026-11-29 to 12-01, its build 3.8 to 22.6 min). The queue's branch
+  (`gh-readonly-queue/main/pr-<N>-<sha>`) is not `main`, so its jobs carry no
+  `nscloud-cache-allow-commit-from-main` (PR 621's probe: a job without one commits); the second editor
+  unit part commits nothing (the first part's trim holds both halves). A job that failed or was cancelled
+  (`ccache-save`'s `status`, the job's `job.status`) keeps its volume whole, cut to the cap only: its
+  working set lacks what the build did not reach, all of it when a step before the build failed, and
+  Namespace commits a job whose runner exits cleanly, a failed one too. Concurrent committers do not
+  shrink a volume: Namespace keeps the last commit, which holds one whole build's working set. A push
+  only, not the queue nor the nightly, refreshes a seed (an entry of the queue's branch reaches no other
+  run).
 - **Seeds**: an empty volume (6 of 105 restores of main's runs on 2026-11-28, each a cold build:
   asan-editor 75-102 min) starts from the lane's Actions-cache entry. A push refreshes that entry from
   the volume when it is missing or a day old (`ccache-save`: one upload a day per lane), and when the
@@ -1759,7 +1772,9 @@ Its tests: `python3 -I tools/ci/test_time_budget.py`.
 - An MCP shard: `tools/build.sh linux`, download the run's `plan` artifact into `build/ci-plan`, then
   `tools/ci/mcp_shard.sh <k> build/ci-plan`.
 - Windows: `tools/ci/windows.sh <step>` in Git Bash inside an x64 Native Tools prompt. macOS:
-  `tools/ci/macos.sh <step>` with Xcode.
+  `tools/ci/macos.sh <step>` with Xcode. A unit test's line is the `tests` step narrowed to it
+  (`TEST_SUITES=<suite> GTEST_FILTER=<test> tools/ci/windows.sh tests`), after the `editor` or `engine`
+  step built that suite.
 
 ### Job setup
 
@@ -1959,9 +1974,12 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
 - **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
   volume (tag `jasperengine-<lane>`, 20 GB; Windows mounts it at `K:\cache`).
-  Namespace forks it for each job and commits it only from a push's jobs
-  (`nscloud-cache-allow-commit-from-main`, and `nscloud-cache-exp-do-not-commit` on every other event):
-  pull requests, the queue and the advisory run read it, as with the Actions cache. ccache lives there
+  Namespace forks it for each job and commits it from the jobs of a push
+  (`nscloud-cache-allow-commit-from-main`) and of the merge queue (no branch label: "ccache in CI"), with
+  `nscloud-cache-exp-do-not-commit` on every other event: pull requests and the advisory run read it, as
+  with the Actions cache. Each Namespace node keeps the last commit it saw, and a job on a node that has
+  not received the newest one forks an older one (Namespace's cache-volume docs), so a restore can be
+  hours older than the newest commit (`ccache-restore` prints which run saved it). ccache lives there
   (`ccache-restore`: Linux binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`,
   macOS and Windows point `CCACHE_DIR` into it), and `ccache-save` trims it and cuts it to the lane's
   volume cap (`volume-max-size`, "ccache in CI"). A volume with no cache of its lane yet is seeded from

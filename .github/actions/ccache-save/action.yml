@@ -6,9 +6,11 @@ description: >
   caches job then deletes the lane's older entries, so each lane keeps one live copy
   (docs/superpowers/specs/2026-11-12-ci-design.md §10.2); prune: true does that here instead, for a job that
   has actions: write. A Namespace cache volume (ccache-restore) is trimmed the same way: Namespace commits
-  it as the job ends, from a push's jobs only (and the nightly's own), and a push uploads it as the lane's
-  entry, the seed of an empty volume, when that entry is missing or a day old. What main keeps names the
-  run that kept it. A read-only cache (ccache-restore's read-only) only gets its statistics printed.
+  it as the job ends, from the jobs of a push and of the merge queue (and the nightly's own), and a push
+  uploads it as the lane's entry, the seed of an empty volume, when that entry is missing or a day old.
+  The volume of a job that failed or was cancelled (status) is kept whole, only cut to the cap. What main
+  keeps names the run that kept it. A read-only cache (ccache-restore's read-only) only gets its
+  statistics printed.
 inputs:
   lane:
     description: The lane ccache-restore was given
@@ -17,6 +19,12 @@ inputs:
     description: Delete the lane's older entries after the save (needs actions write on the job)
     required: false
     default: 'false'
+  status:
+    description: >
+      The job's status (job.status): a volume of a job that failed or was cancelled keeps what it restored,
+      since its working set lacks what the build did not reach. Empty: success
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -27,6 +35,7 @@ runs:
         LANE: ${{ inputs.lane }}
         EVENT: ${{ github.event_name }}
         REF: ${{ github.ref }}
+        JOB_STATUS: ${{ inputs.status }}
         # (a volume's seed: the lane's entries, by gh cache list)
         GH_TOKEN: ${{ github.token }}
       run: '"$GITHUB_ACTION_PATH/trim.sh"'

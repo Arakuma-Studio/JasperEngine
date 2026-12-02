@@ -31,6 +31,7 @@
 #include "lua.h"
 #include "Jolt/Jolt.h"
 #include "Jolt/Physics/Collision/ObjectLayer.h"
+#include "asset/ExcludedFolders.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -1243,7 +1244,7 @@ void editor::Generator::writeSourceFiles(const fs::path& projectPath, const fs::
                 // Hidden and build directories hold the generated sources the
                 // target already compiles through PROJECT_SOURCE.
                 const std::string name = it->path().filename().string();
-                if (it->is_directory() && (name.empty() || name[0] == '.' || name == "build")) {
+                if (it->is_directory() && (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path()))) {
                     it.disable_recursion_pending();
                     continue;
                 }
@@ -2063,7 +2064,7 @@ void collectCppSources(const fs::path& root, std::vector<std::string>& out, std:
         // as script discovery (Generator::writeSourceFiles): hidden and build directories hold
         // generated sources and build trees
         if (it->is_directory(entryEc)) {
-            if (name.empty() || name[0] == '.' || name == "build") {
+            if (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path())) {
                 it.disable_recursion_pending();
             }
             continue;

@@ -111,6 +111,7 @@ namespace jasperengine::editor{
             std::vector<HierarchyKeyRow> rows;
             std::vector<EntitySelectionEntry> entities;
             std::vector<int> depths;
+            HierarchyKeyParents parents;
         };
         KeyRows keyRows;
         KeyRows drawingKeyRows;

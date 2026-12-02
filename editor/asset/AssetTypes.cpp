@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AssetTypes.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -179,7 +180,8 @@ bool editor::AssetTypes::isNestedProject(const fs::path& directory) {
 }
 
 bool editor::AssetTypes::isSkippedDirectoryAt(const fs::path& directory) {
-    return isSkippedDirectory(directory.filename().string()) || isNestedProject(directory);
+    return isSkippedDirectory(directory.filename().string()) || isNestedProject(directory) ||
+           (directory.is_absolute() && ExcludedFolders::isExcluded(directory));
 }
 
 bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
@@ -187,6 +189,10 @@ bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
     const std::string name = normal.filename().string();
     if (name.rfind('.', 0) == 0) {
         return true; // hidden files, the S03 atomic-write temporaries among them
+    }
+    // Excluded Folders: no asset identity there (no .meta written or read)
+    if (ExcludedFolders::isExcludedRelative(normal.generic_string())) {
+        return true;
     }
     // In the project root only: what the editor generates or owns there
     if (normal.has_parent_path() && normal.parent_path() != ".") {

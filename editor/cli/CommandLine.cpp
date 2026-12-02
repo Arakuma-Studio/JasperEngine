@@ -114,6 +114,7 @@
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "unity/UnityParticleImport.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2968,7 +2969,7 @@ fs::path findServedCopy(const fs::path& assets, const std::string& url) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string entry = it->path().filename().string();
-        if (it->is_directory(ec) && !entry.empty() && (entry[0] == '.' || entry == "build")) {
+        if (it->is_directory(ec) && !entry.empty() && (entry[0] == '.' || entry == "build" || ExcludedFolders::isExcluded(it->path()))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -4156,7 +4157,7 @@ namespace {
                 break;
             const fs::path& path = it->path();
             const std::string name = path.filename().string();
-            if (it->is_directory(ec) && (name == "build" || name == "out" || (!name.empty() && name[0] == '.'))) {
+            if (it->is_directory(ec) && (name == "build" || name == "out" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path))) {
                 it.disable_recursion_pending();
                 continue;
             }

@@ -287,6 +287,8 @@ MeshComponent editor::Stream::decodeMeshComponent(const YAML::Node& node, const 
     if (node["verticesAABB"]) mesh.verticesAABB = decodeAABB(node["verticesAABB"]);
     if (node["worldAABB"]) mesh.worldAABB = decodeAABB(node["worldAABB"]);
 
+    // without the key, the struct's true: a sprite saved so stays lit as it was drawn; only new
+    // sprites and tilemaps start unlit, set where they are made (#364)
     if (node["receiveLights"]) mesh.receiveLights = YamlNumbers::as<bool>(node["receiveLights"]);
     if (node["receiveIBL"]) mesh.receiveIBL = YamlNumbers::as<bool>(node["receiveIBL"]);
     if (node["castShadows"]) mesh.castShadows = YamlNumbers::as<bool>(node["castShadows"]);

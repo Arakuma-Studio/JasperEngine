@@ -102,6 +102,7 @@
 #include "texture/TextureCookReport.h"
 #include "texture/TextureDecode.h"
 #include "texture/PsdLayerImport.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -671,6 +672,8 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
                 return false;
             }
             material.emissiveStrength = value.get<float>();
+        } else if (key == "uvTransform") {
+            if (!McpValues::materialUvTransformFromJson(value, material, error)) return false;
         } else if (key == "pbr") {
             // a partial object merges into the lobes the material has
             MaterialPbrExtensions pbr = material.pbr;
@@ -727,7 +730,7 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
         if (!handled) {
             error = "Unknown material field \"" + key + "\". Fields: baseColorFactor, metallicFactor, roughnessFactor, alphaCutoff, "
                     "alphaMode, emissiveFactor, emissiveStrength, pbr, foliageTransmission, baseColorTexture, emissiveTexture, metallicRoughnessTexture, "
-                    "occlusionTexture, normalTexture, the *TexCoord indices, stochasticTiling and its stochasticCellSize, "
+                    "occlusionTexture, normalTexture, the *TexCoord indices, uvTransform {scale, offset}, stochasticTiling and its stochasticCellSize, "
                     "stochasticBlendSharpness, stochasticContrast, stochasticRotation, and the shader library's shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
                     "depthOffsetUnits, sortPriority, lighting, stencil, colorWrite, extraPass.";
@@ -817,6 +820,11 @@ void listAssetsTool(const CallPtr& call) {
         call->fail(dirArg + " is not a directory.");
         return;
     }
+    if (const std::string glob = ExcludedFolders::coveringGlob(root); !glob.empty()) {
+        call->fail(dirArg + " is inside the Excluded Folders entry \"" + glob + "\": the editor does not list it. Remove the entry "
+                   "(set_project_settings editor.excluded_folders) to list it, or read its files with read_file.");
+        return;
+    }
     const std::string pattern = args.value("pattern", "");
     const std::string query = lowerCase(args.value("query", ""));
     const std::string type = args.value("type", "");
@@ -833,6 +841,8 @@ void listAssetsTool(const CallPtr& call) {
         const std::string rel = projectRelative(project, path);
         // the asset .meta sidecars go with their assets (S04): not listed
         if (!isDir && AssetTypes::isMetaFile(path)) return;
+        // a file glob of Excluded Folders (its folders are pruned below)
+        if (!isDir && ExcludedFolders::isExcluded(path)) return;
         const std::string kind = isDir ? "folder" : assetType(path);
         if (!type.empty() && type != "any" && kind != type) return;
         if (!query.empty() && lowerCase(FileUtils::pathToUtf8(path.filename())).find(query) == std::string::npos) return;
@@ -4654,7 +4664,8 @@ void registerAssetTools(McpRegistry& registry) {
     const Json materialValues = anyObject(
         "baseColorFactor [r,g,b,a], metallicFactor, roughnessFactor, alphaMode, alphaCutoff, emissiveFactor, "
         "foliageTransmission, *Texture (path|null), *TexCoord, stochasticTiling (Lit: hides tiling repetition, up to 3x the "
-        "reads) with stochasticCellSize (0.25-4) / BlendSharpness / Contrast / Rotation (0-1); emissiveStrength; pbr "
+        "reads) with stochasticCellSize (0.25-4) / BlendSharpness / Contrast / Rotation (0-1); uvTransform {scale, offset} "
+        "(Lit Tiling and Offset); emissiveStrength; pbr "
         "{clearcoat|sheen|anisotropy|iridescence|transmission|volume|specular|hex: {enabled, fields, map: path|null}} merged "
         "(jasper://docs/materials); shader (\"library:<name>\"), shaderParams {member: value}, shaderTextures {uniform: path}, "
         "shaderFeatures [defines]|{define: bool}, render state (blendMode, cullMode, depth*, sortPriority, lighting, stencil "

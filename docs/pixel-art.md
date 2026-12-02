@@ -10,7 +10,7 @@ record are in `docs/specs/S41-pixel-perfect-camera.md`.
 
 Add it to the main camera of your scene: Inspector, Add Component > Rendering > Pixel Perfect
 Camera (it is offered only on GameObjects with a Camera). On a perspective camera it does nothing
-and the Inspector says so.
+unless Keep Project Canvas is on (below), and the Inspector says so.
 
 | Field | What it does |
 |---|---|
@@ -21,6 +21,8 @@ and the Inspector says so.
 | Rotation | **90 Degree Steps** (default): a rotated sprite is drawn at the nearest multiple of 90 degrees; its Transform, physics and scripts keep the real angle. **Rotate On Grid**: the angle is kept and the pivot snaps; with the render texture the rotation is a nearest-neighbour rotation on the base grid. |
 | Subpixel Smoothing | The camera stays on whole pixels, and its remainder moves the final image by whole screen pixels: scrolling is smooth while every base pixel stays k x k. Input follows the moved image. |
 | Letterbox Color | The bars' colour. |
+| Assets Pixels Per Unit | Unity's field: the texels per world unit of the art this camera shows, one base pixel. 0 (default) takes Project Settings > Graphics > Pixels Per Unit. Set it when one part of the game uses another size of art than the project's, such as a 2.5D minigame drawn at 8 texels per unit in a project at 1. |
+| Keep Project Canvas | Off (default): the component drives the game's canvas and view (below). On: only the world is drawn on the integer grid, over the project's own view, and the canvas, input, Canvas Scaler and HTML UI stay at the project's resolution, as Unity's Pixel Perfect Camera does under a Screen Space - Overlay canvas. Each base pixel is k x k screen pixels, with k the largest whole number at which the Reference Resolution fits the view. The base grows to fill the view (Integer Expand, so a wider screen sees more world), and there are no bars and no render texture (Upscale Mode, Upscale Render Texture and Letterbox Color do not apply). On a perspective camera it draws the plane z = 0, where a 2.5D game's sprites live, at k pixels per base pixel: the field of view follows from the camera's distance to that plane, and the camera's own Field Of View is kept for when the option is off. |
 
 The Inspector shows the **Current Pixel Ratio** for the Game view's size ("4x - 320x180 in
 1280x720, bars 0x0"; the live one in Play) and warns when the camera is not its scene's main
@@ -28,7 +30,7 @@ camera, when Rotate On Grid has no render texture, when it overrides the scene's
 (the scene's setting is kept and unused while the component drives the camera) and when Pixels Per
 Unit is above 1 with UI in the same scene.
 
-While it drives the main camera, the component sets the game's canvas to the base resolution and
+Unless it keeps the project canvas, while it drives the main camera the component sets the game's canvas to the base resolution and
 its view to the integer viewport, so input, the Canvas Scaler (Follow Game Canvas) and layer scenes
 follow it. A layer scene's camera with a Pixel Perfect Camera (a HUD) takes the main scene's
 layout and draws directly on its grid. A render-to-texture camera with one snaps to its texture's

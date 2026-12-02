@@ -27,6 +27,13 @@ template<> struct Codec<MaterialPass> {
 template<> struct TextureVisit<MaterialPass> {
     static void visit(MaterialPass& value, const TextureVisitor& f);
 };
+template<> struct Codec<MaterialUvTransform> {
+    static void write(Writer& w, const MaterialUvTransform& value);
+    static void read(Reader& r, MaterialUvTransform& value);
+};
+template<> struct TextureVisit<MaterialUvTransform> {
+    static void visit(MaterialUvTransform& value, const TextureVisitor& f);
+};
 template<> struct Codec<MaterialPbrExtensions::Clearcoat> {
     static void write(Writer& w, const MaterialPbrExtensions::Clearcoat& value);
     static void read(Reader& r, MaterialPbrExtensions::Clearcoat& value);
@@ -419,6 +426,15 @@ void Codec<MaterialPass>::write(Writer& w, const MaterialPass& value) { writeStr
 void Codec<MaterialPass>::read(Reader& r, MaterialPass& value) { readStruct(r, kStruct_MaterialPass, &value); }
 void TextureVisit<MaterialPass>::visit(MaterialPass& value, const TextureVisitor& f) { visitStructTextures(kStruct_MaterialPass, &value, f); }
 
+const FieldEntry kStruct_MaterialUvTransform_fields[] = {
+    JE_RF(MaterialUvTransform, scale, 0xee99616du, Vector2),
+    JE_RF(MaterialUvTransform, offset, 0x3e096ac6u, Vector2),
+};
+const StructTable kStruct_MaterialUvTransform{"MaterialUvTransform", kStruct_MaterialUvTransform_fields, std::size(kStruct_MaterialUvTransform_fields)};
+void Codec<MaterialUvTransform>::write(Writer& w, const MaterialUvTransform& value) { writeStruct(w, kStruct_MaterialUvTransform, &value); }
+void Codec<MaterialUvTransform>::read(Reader& r, MaterialUvTransform& value) { readStruct(r, kStruct_MaterialUvTransform, &value); }
+void TextureVisit<MaterialUvTransform>::visit(MaterialUvTransform& value, const TextureVisitor& f) { visitStructTextures(kStruct_MaterialUvTransform, &value, f); }
+
 const FieldEntry kStruct_MaterialPbrExtensions__Clearcoat_fields[] = {
     JE_RF(MaterialPbrExtensions::Clearcoat, enabled, 0x0d50d8a6u, Bool),
     JE_RF(MaterialPbrExtensions::Clearcoat, factor, 0xdfad9e8eu, Float),
@@ -611,6 +627,7 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, colorWrite, 0x2d920d74u, Int),
     JE_RF(Material, extraPass, 0x872968e1u, Struct),
     JE_RF(Material, emissiveStrength, 0x86ae0918u, Float),
+    JE_RF(Material, uvTransform, 0xa3351b67u, Struct),
     JE_RF(Material, pbr, 0x96a2be22u, Struct),
 };
 const StructTable kStruct_Material{"Material", kStruct_Material_fields, std::size(kStruct_Material_fields)};
@@ -2807,6 +2824,8 @@ const FieldEntry kBody_PixelPerfectCameraComponent_fields[] = {
     JE_RF(PixelPerfectCameraComponent, rotationMode, 0xf779ad8au, Enum),
     JE_RF(PixelPerfectCameraComponent, subpixelSmoothing, 0xdd22b981u, Bool),
     JE_RF(PixelPerfectCameraComponent, letterboxColor, 0x7cab54bfu, Vector4),
+    JE_RF(PixelPerfectCameraComponent, keepProjectCanvas, 0x8b43cc2fu, Bool),
+    JE_RF(PixelPerfectCameraComponent, assetsPixelsPerUnit, 0x264184e8u, UInt),
 };
 const StructTable kBody_PixelPerfectCameraComponent{"pixelperfectcamera", kBody_PixelPerfectCameraComponent_fields, std::size(kBody_PixelPerfectCameraComponent_fields)};
 

@@ -53,7 +53,7 @@ versionControl:
   lfs: true
 export:
   assetStripping: referencedOnly
-startSceneId: 2367212326
+startSceneId: 2892471572
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -63,4 +63,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 07c08ef7e9c96f88a86d1f74ef70bcbe
+    filepathGuid: 40e7b970bfb7c2a9cc521441c6c17454

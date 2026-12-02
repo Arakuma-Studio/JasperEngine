@@ -1,6 +1,6 @@
 """Dynamic resolution wiring (docs/specs/S13-post-fx.md R8, R9, R16, AC17): in Play the controller drives
 the main camera's render scale from the frame cost. set_post_processing_debug feeds it a GPU time:
-40 ms at a 60 fps target reaches the min scale within 2 s, 5 ms returns it to the max within 10 s;
+40 ms at a 60 fps target (after 5 ms) reaches the min scale within 2 s, 5 ms returns it to the max within 10 s;
 force_render_scale 0.5 pins the scale the uber pass's source is drawn at (frame stats: the bloom chain's
 prefilter, a quarter of that source, halves).
 Edit mode never changes the scale, and Play's end releases the pins. Off by default."""
@@ -29,8 +29,8 @@ async def status(ed: Editor, sid: int) -> dict:
     return await ed.call("get_post_processing_status", scene=sid)
 
 
-async def wait_for(ed: Editor, sid: int, what: str, ok, seconds: float) -> tuple[dict, float]:
-    """Polls the status (frames keep running) until ok(status), within `seconds` of the controller's
+async def run_until(ed: Editor, sid: int, ok, seconds: float) -> tuple[dict, float, float]:
+    """Polls the status (frames keep running) until ok(status), for at most `seconds` of the controller's
     time: the frames' periods, each capped at 0.25 s as the renderer caps the controller's delta
     (a loaded test machine drawing a frame in 0.4 s gives the controller 0.25 s of it)."""
     start = time.monotonic()
@@ -42,7 +42,11 @@ async def wait_for(ed: Editor, sid: int, what: str, ok, seconds: float) -> tuple
         period = (time.monotonic() - before) / 3
         controller += 3 * min(period, 0.25)
         got = await status(ed, sid)
-    elapsed = time.monotonic() - start
+    return got, controller, time.monotonic() - start
+
+
+async def wait_for(ed: Editor, sid: int, what: str, ok, seconds: float) -> tuple[dict, float]:
+    got, controller, elapsed = await run_until(ed, sid, ok, seconds)
     ed.check(ok(got), f"{what} within {seconds} s (after {controller:.2f} s of controller time, {elapsed:.2f} s wall): "
                       f"scene {got['scene_id']}, playing {got['playing']}, {got['dynamic_resolution']}")
     return got, controller
@@ -98,12 +102,22 @@ async def test_dynamic_resolution_in_play(ed: Editor):
         ed.check_eq(got["dynamic_resolution"]["max_scale"], 1.0)
         ed.check(abs(got["dynamic_resolution"]["target_ms"] - 1000 / 60) < 0.01, f"target {got['dynamic_resolution']}")
 
-        # a heavy GPU (40 ms at a 16.7 ms target): the GPU law drops to the min scale fast
+        # from the max held a second (a light GPU, 5 ms), whatever this machine's own GPU time did to the
+        # scale since Play began: the step below starts from the same place everywhere
+        await ed.call("set_post_processing_debug", scene=sid, fake_gpu_ms=5)
+        await wait_for(ed, sid, "max scale before the heavy GPU", lambda s: abs(s["dynamic_resolution"]["scale"] - 1.0) < 1e-3, 10.0)
+        await run_until(ed, sid, lambda s: False, 1.0)
+
+        # a heavy GPU (40 ms at a 16.7 ms target): the GPU law drops to the min scale fast and stays there,
+        # still over the target. (A pinned time ignores the scale, which the response fit would read as a
+        # dead lever once the scale had stood at enough positions; a new pin drops what the laws learned,
+        # and the emergency drop takes two changes, too few positions for that verdict.)
         await ed.call("set_post_processing_debug", scene=sid, fake_gpu_ms=40)
-        got, elapsed = await wait_for(ed, sid, "min scale",
-                                      lambda s: abs(s["dynamic_resolution"]["scale"] - 0.6) < 1e-3, 2.0)
+        got, elapsed = await wait_for(ed, sid, "min scale, saturated",
+                                      lambda s: abs(s["dynamic_resolution"]["scale"] - 0.6) < 1e-3 and s["dynamic_resolution"]["saturated_low"],
+                                      2.0)
         ed.check_eq(got["dynamic_resolution"]["source"], "gpu")
-        ed.check(got["dynamic_resolution"]["saturated_low"] is True, f"still over the target at the min: {got['dynamic_resolution']}")
+        ed.check(got["dynamic_resolution"]["ineffective"] is False, f"the scale is not judged useless: {got['dynamic_resolution']}")
         print(f"40 ms: min scale after {elapsed:.2f} s, {got['dynamic_resolution']['accepted_changes']} changes")
 
         # a light GPU (5 ms): back to the max, slowly
