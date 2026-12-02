@@ -2878,6 +2878,30 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
             }
 
+            // S105 R86: the .lightbake each shipped scene still references, and its lights that ship
+            // with their data
+            lightBakePlan.clear();
+            {
+                const std::string assetsDir = project->getAssetRoots().assetsDir;
+                std::vector<cook::LightBakeScene> bakeScenes;
+                for (const auto& sceneProject : scenes) {
+                    if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+                    const AssetRef& ref = sceneProject.scene->getBakedLighting();
+                    if (!ref.isSet()) continue;
+                    const std::string hint = assetsDir.empty() ? ref.path : assetsDir + "/" + ref.path;
+                    const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(ref.guid, hint, AssetType::LightBake, true);
+                    // a reference to nothing ships nothing (the missing assets check names it)
+                    if (!found.found()) continue;
+                    std::string path = found.path;
+                    if (!assetsDir.empty()) {
+                        if (path.rfind(assetsDir + "/", 0) != 0) continue;
+                        path.erase(0, assetsDir.size() + 1);
+                    }
+                    bakeScenes.push_back({sceneProject.name, sceneProject.scene, path});
+                }
+                lightBakePlan = cook::planLightBakes(bakeScenes);
+            }
+
             // A disabled backend silently drops its components from the build
             auto warnDroppedPhysics = [&](const char* backend, auto usesBackend) {
                 std::string names;
@@ -4019,6 +4043,8 @@ void editor::Exporter::measureBuildContent(const fs::path& contentRoot) {
     std::map<std::string, std::pair<std::string, uint64_t>> cooked = cookedModelSizes;
     for (const auto& [file, source] : BuildReport::cookedTextures(contentRoot / "assets", project->getAssetsPath())) cooked[file] = source;
     for (const auto& [file, source] : cookedAudioSizes) cooked[file] = source;
+    for (const auto& [file, source] : cookedLightBakeSizes) cooked[file] = source;
+    buildReport.lightsWithoutBakedData = lightsWithoutBakedData;
     for (const char* tree : {"assets", "lua", "scenes", "prefabs"}) {
         std::error_code ec;
         if (fs::is_directory(contentRoot / tree, ec)) buildReport.addTree(contentRoot / tree, cooked, {}, std::string(tree) + "/");
@@ -4308,6 +4334,8 @@ bool editor::Exporter::copyAssets() {
 
     // build-size-tools R2: what is not shipped as itself, with its bytes (a folder: each file in it)
     leftOutSources.clear();
+    lightsWithoutBakedData.clear();
+    cookedLightBakeSizes.clear();
     auto leaveOut = [this](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const char* reason) {
         std::error_code ec;
         if (!isDirectory) {
@@ -4477,6 +4505,38 @@ bool editor::Exporter::copyAssets() {
         if (isDirectory) return TreeStep::Enter;
         std::error_code typeError;
         if (!entry.is_regular_file(typeError) || isCppSourceFile(entry.path())) return TreeStep::Skip;
+
+        // S105 R86: a .lightbake ships while a shipped scene references it, in the player form and
+        // without the data of the lights that are not BAKED now
+        if (cook::isLightBakeFile(entry.path())) {
+            const auto shipment = lightBakePlan.find(relPath.generic_string());
+            if (shipment == lightBakePlan.end()) {
+                leaveOut(entry, relPath, false, "light_bake_unreferenced");
+                return removeStale(assetsDst / relPath) ? TreeStep::Skip : stop();
+            }
+            std::vector<Entity> withoutData;
+            std::string why;
+            if (!cook::cookLightBakeFile(entry.path(), assetsDst / relPath, shipment->second, withoutData, why)) {
+                setError("Cannot export " + relPath.generic_string() + ": " + why);
+                return stop();
+            }
+            std::string scenesText;
+            for (const std::string& scene : shipment->second.scenes) scenesText += (scenesText.empty() ? "" : ", ") + scene;
+            std::string names;
+            for (Entity light : withoutData) {
+                const auto name = shipment->second.names.find(light);
+                const std::string lightName = name == shipment->second.names.end() ? std::string() : name->second;
+                lightsWithoutBakedData.push_back({relPath.generic_string(), scenesText, light, lightName});
+                names += (names.empty() ? "" : ", ") + (lightName.empty() ? "entity " + std::to_string(light) : lightName);
+            }
+            if (!withoutData.empty()) {
+                Out::warning("%s: %zu light(s) are not baked now and ship without baked data (they draw as Realtime lights): %s",
+                             relPath.generic_string().c_str(), withoutData.size(), names.c_str());
+            }
+            std::error_code sizeError;
+            cookedLightBakeSizes["assets/" + relPath.generic_string()] = {relPath.generic_string(), (uint64_t)entry.file_size(sizeError)};
+            return TreeStep::Skip;
+        }
 
         // A project that only bakes its Noise Graphs pays nothing for them (T2 R45)
         if (!shipsForNoise(relPath, moduleUsageKnown ? &moduleUsage : nullptr)) return TreeStep::Skip;
@@ -8289,6 +8349,10 @@ const char* editor::Exporter::openEngineLicensePath() {
     return "licenses/OpenEngine-LICENSE.txt";
 }
 
+const char* editor::Exporter::dynamicLightingLicensePath() {
+    return "licenses/dynamiclighting-LICENSE.txt";
+}
+
 namespace {
 
     // the notice at `relative` (under the export's root) when `ship`, copied from `source`;
@@ -8354,11 +8418,17 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The OpenEngine notice: " + error);
         return false;
     }
+    // every game links the light effects and presets (core/lighting), adapted from Dynamic
+    // Lighting (NOTICE.md, S105 R88)
+    if (!writeNotice(true, config.targetDir, dynamicLightingLicensePath(), engineSourceDir() / "core" / "lighting" / "LICENSE.dynamiclighting.txt", error)) {
+        setError("The Dynamic Lighting notice: " + error);
+        return false;
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
                                  "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;

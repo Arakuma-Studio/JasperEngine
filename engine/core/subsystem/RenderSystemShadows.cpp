@@ -7,6 +7,7 @@
 // fit, cache, registry and planner logic are the pure CPU units of render/shadow/.
 
 #include "RenderSystem.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "FoliageSystem.h"
 #include "component/Transform.h"
 #include "component/TerrainComponent.h"
@@ -237,6 +238,10 @@ void RenderSystem::planShadowSlots(int numLights){
         shadowDynamicSeen = shadowFrame;
     const bool staticAndDynamic = shadowCasters.getStaticBounds().valid && shadowDynamicSeen > 0 &&
                                   shadowFrame - shadowDynamicSeen <= STATIC_CACHE_KEEP_UPDATES;
+    // S105 R39: a BAKED light with a depth tile asks for a slot only while a caster its bake does not
+    // hold (not a contributor) reaches its range; that slot draws those alone, with no static layer
+    const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
+    std::unordered_set<Entity> slotLights;
     for (int i = 0; i < numLights; i++){
         LightComponent& light = lights->getComponentFromIndex(i);
         light.shadowMapIndex = -1;
@@ -246,6 +251,19 @@ void RenderSystem::planShadowSlots(int numLights){
         const Entity entity = lights->getEntity(i);
         if (!hasShadows || !light.shadows || light.intensity <= 0.0f || !isLightActive(entity, light))
             continue;
+
+        bool bakedSlot = false;
+        BakedLightingRuntime::LightSampling sampling;
+        if (baked && baked->hasData() && baked->getLightSampling(entity, sampling) && sampling.depthTile >= 0){
+            const Transform* lightTransform = scene->findComponent<Transform>(entity);
+            if (!lightTransform || !nonContributorCasterInRange(lightTransform->worldPosition, light.range))
+                continue;
+            bakedSlot = true;
+            slotLights.insert(entity);
+        }
+        // (its maps hold other casters from now on: drawn again)
+        if (bakedSlot != (bakedSlotLights.count(entity) > 0))
+            light.shadowRevision++;
 
         ShadowLightRequest request;
         request.id = (uint32_t)entity;
@@ -269,10 +287,11 @@ void RenderSystem::planShadowSlots(int numLights){
             }
             request.importance = light.resolvedIntensity * coverage / (1.0f + away);
         }
-        request.wantsStatic = light.shadowUpdateMode == ShadowUpdateMode::AUTO && staticAndDynamic;
+        request.wantsStatic = light.shadowUpdateMode == ShadowUpdateMode::AUTO && staticAndDynamic && !bakedSlot;
         shadowRequests.push_back(request);
         shadowRequestLight.push_back(i);
     }
+    bakedSlotLights = std::move(slotLights);
 
     ShadowSlotPlanner::Limits limits;
     limits.projectiveSlots = MAX_SHADOW_ATLAS_SLOTS;
@@ -544,6 +563,7 @@ void RenderSystem::appendCasterChanges(){
 
 void RenderSystem::updateShadowCasters(){
     shadowCasters.beginUpdate();
+    nonContributorCasters.clear();
     if (!hasShadows){
         shadowCasters.endUpdate();
         appendCasterChanges();
@@ -580,6 +600,10 @@ void RenderSystem::updateShadowCasters(){
         state.bounds = toShadowBounds(mesh.worldAABB);
         state.layerBit = 1u << scene->getEntityLayer(entity);
         state.isStatic = mesh.staticShadowCaster;
+        state.contributor = mesh.contributeBakedLighting;
+        // S105 R39: what the BAKED lights' slots may need to draw (planShadowSlots' reach test)
+        if (!mesh.contributeBakedLighting)
+            nonContributorCasters.push_back(mesh.worldAABB);
 
         // what the bounds can miss: the mesh's own revision (transforms, reloads, buffers),
         // the detail levels and billboarding it is drawn with, its morph weights
@@ -1774,6 +1798,8 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
     // view, point faces draw everything
     auto drawShadowCasters = [&](LightComponent& light, int lightIndex, int cameraIndex, int instanceView, int casters){
         const LightCamera& shadowCamera = lightCamera(lightIndex, light, cameraIndex);
+        // S105 R39: a BAKED light's slot draws only the casters its bake does not hold
+        const bool nonContributorsOnly = !bakedSlotLights.empty() && bakedSlotLights.count(lights->getEntity(lightIndex)) > 0;
         const LodView shadowLod = (instanceView >= 0) ? shadowLodView(light, lightIndex, cameraIndex, instanceView - 1) : pointFaceLodView(light, lightIndex, cameraIndex);
         const LodView* lodView = &shadowLod;
         const uint32_t casterMask = shadowCameraMask & light.cullingMask;
@@ -1831,6 +1857,8 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
         for (const Caster& caster : casterList){
             MeshComponent& mesh = *caster.mesh;
             if (!(casters & (mesh.staticShadowCaster ? 1 : 2)))
+                continue;
+            if (nonContributorsOnly && mesh.contributeBakedLighting)
                 continue;
             if (!isLayerVisible(caster.entity, casterMask))
                 continue;

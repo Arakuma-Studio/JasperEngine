@@ -6,7 +6,8 @@
 // layer scene without a camera drawn under a Pixel Perfect Camera is a pixel-art scene (R9); a later
 // spec's drawables (S52's Sprite Batch) come in through registerDrawableCollector; the window's
 // Project scope reads scene files the build list does not name; a fix planned before an edit is
-// refused as stale rather than overwriting it (R13). Runs a headless project, as
+// refused as stale rather than overwriting it (R13); a sprite whose quad no frame has built yet still
+// counts as a reference of its texture and as a drawable of the check (#365). Runs a headless project, as
 // SpriteNormalsApplyTest does.
 
 #include <gtest/gtest.h>
@@ -18,8 +19,10 @@
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/CreateEntityCmd.h"
+#include "command/type/SetAssetMetaCmd.h"
 #include "component/MeshComponent.h"
 #include "Catalog.h"
+#include "pixelart/PixelArtAssign.h"
 #include "pixelart/PixelArtCheck.h"
 #include "pixelart/PixelArtFix.h"
 #include "pixelart/PixelArtInput.h"
@@ -288,6 +291,73 @@ TEST(PixelArtFix, AFixPlannedBeforeAnEditIsRefused) {
     const float x = positionOf(scene, hero).x;
     EXPECT_NE(x, 10.2537f);
     EXPECT_NEAR(x, 10.2537f, 0.5f) << "moved onto whole pixels from where it is now";
+}
+
+// A sprite just created has its texture in submeshes[0] before a frame builds its quad (numSubmeshes
+// is still 0). The importer's Apply to N References and set_texture_import_settings's
+// apply_to_references (and the next hint that names what drifted) must see it then too: under load an
+// MCP call came before that frame, the reference was missed and the tool said nothing (#365)
+TEST(PixelArtFix, ASpriteWhoseQuadIsNotBuiltYetFollowsTheFilterMode) {
+    ASSERT_TRUE(pixelArtInputHeadless().ready);
+    Project* project = pixelArtInputProject();
+    const fs::path image = project->getAssetsPath() / "sprites" / "late.png";
+    fs::create_directories(image.parent_path());
+    std::ofstream(image, std::ios::binary) << "png";
+    std::ofstream(SetAssetMetaCmd::metaPathOf(image)) << "import:\n  textureImporter:\n    version: 1\n    filterMode: point\n";
+    const uint32_t id = pixelArtInputNewScene("Unbuilt");
+    auto* cmd = new CreateEntityCmd(project, id, "Late", EntityCreationType::SPRITE);
+    cmd->setQuiet(true);
+    CommandHandle::get(id)->addCommandNoMerge(cmd);
+    Scene* scene = project->getScene(id)->scene;
+    MeshComponent& mesh = scene->getComponent<MeshComponent>(cmd->getEntity());
+    ASSERT_EQ(mesh.numSubmeshes, 0u) << "no frame has built the quad";
+    // the texture as an assignment before that frame stores it, still bilinear
+    Texture& base = mesh.submeshes[0].material.baseColorTexture;
+    base = Texture("sprites/late.png");
+    base.setMinFilter(TextureFilter::LINEAR);
+    base.setMagFilter(TextureFilter::LINEAR);
+
+    const std::vector<px::FixChange> changes = px::referenceFilterChanges(*project, "sprites/late.png");
+    ASSERT_EQ(changes.size(), 1u) << "the reference is found before its quad is built";
+    px::FixApplyReport report;
+    std::string error;
+    ASSERT_TRUE(px::applyChanges(*project, changes, "Apply Filter Mode", report, error, nullptr)) << error;
+    const Texture& after = scene->getComponent<MeshComponent>(cmd->getEntity()).submeshes[0].material.baseColorTexture;
+    EXPECT_EQ(after.getPath(), "sprites/late.png") << "the reference keeps its image";
+    EXPECT_EQ(after.getMinFilter(), TextureFilter::NEAREST);
+    EXPECT_EQ(after.getMagFilter(), TextureFilter::NEAREST);
+    EXPECT_TRUE(px::referenceFilterChanges(*project, "sprites/late.png").empty());
+}
+
+// The check's input too: a sprite just created (its quad not built by a frame yet) is a drawable
+// with its texture, so a check right after create_entity judges it (#365's race, in the validator)
+TEST(PixelArtInput, ASpriteWhoseQuadIsNotBuiltYetIsADrawable) {
+    ASSERT_TRUE(pixelArtInputHeadless().ready);
+    Project* project = pixelArtInputProject();
+    const uint32_t id = pixelArtInputNewScene("UnbuiltCheck");
+    px::PixelArtMode::setupNewScene(*project, id);
+    auto* cmd = new CreateEntityCmd(project, id, "Fresh", EntityCreationType::SPRITE);
+    cmd->setQuiet(true);
+    CommandHandle::get(id)->addCommandNoMerge(cmd);
+    Scene* scene = project->getScene(id)->scene;
+    MeshComponent& mesh = scene->getComponent<MeshComponent>(cmd->getEntity());
+    ASSERT_EQ(mesh.numSubmeshes, 0u) << "no frame has built the quad";
+    Texture& base = mesh.submeshes[0].material.baseColorTexture;
+    base = Texture("sprites/fresh.png");
+    base.setMinFilter(TextureFilter::LINEAR);
+    base.setMagFilter(TextureFilter::LINEAR);
+
+    px::Scope scope;
+    scope.scenes = {"UnbuiltCheck"};
+    std::vector<px::PixelProblem> errors;
+    const px::PixelArtCheckInput input = px::inputFromProject(*project, scope, errors);
+    ASSERT_EQ(input.scenes.size(), 1u);
+    const px::PixelArtDrawable* fresh = nullptr;
+    for (const px::PixelArtDrawable& d : input.scenes.front().drawables)
+        if (d.entityId == (uint32_t)cmd->getEntity()) fresh = &d;
+    ASSERT_NE(fresh, nullptr) << "the sprite is a drawable before its first frame";
+    EXPECT_EQ(fresh->texture, "sprites/fresh.png");
+    EXPECT_EQ(fresh->minFilter, TextureFilter::LINEAR);
 }
 
 }  // namespace PixelArtInputTest_cpp

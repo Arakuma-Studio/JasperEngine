@@ -62,6 +62,9 @@ namespace jasperengine {
         // what starts the log line of a variant built without the light profiles (S99: IES Profiles
         // and the Area Lights' LTC tables, compile)
         static constexpr const char* LIGHT_PROFILES_LEFT_OUT = "light-profiles-left-out";
+        // what starts the log line of a variant built without S105's baked lighting (its array
+        // texture): the last of the fallbacks past the bind limits (compile)
+        static constexpr const char* BAKED_LIGHTING_LEFT_OUT = "baked-lighting-left-out";
 
         using FileReader = std::function<bool(const std::string& path, std::string& content)>;
         using ProgressFn = std::function<void(float progress)>;

@@ -638,6 +638,8 @@ void setPropertiesTool(const CallPtr& call) {
         return;
     }
     const uint32_t sceneId = scene->id;
+    // S105 R77: a bake input of a baked light, or a contributor, changed by this edit
+    const lightingtools::BakeBaseline bake = lightingtools::bakeBaseline(project, sceneId);
     if (!runSceneCommand(sceneId, multi, error)) {
         call->fail(error);
         return;
@@ -691,6 +693,9 @@ void setPropertiesTool(const CallPtr& call) {
                                  "object only and keep the link: set_shader_uniform {name, value, submesh, override: true}.";
         data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
     }
+    const std::string bakeNext = lightingtools::bakeNext(project, sceneId, bake);
+    if (!bakeNext.empty())
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + bakeNext : bakeNext;
     std::string warningText;
     if (!warnings.empty()) {
         data["warnings"] = warnings;

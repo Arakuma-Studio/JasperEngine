@@ -143,8 +143,8 @@ Json ModelCookRecord::toJson() const{
             {"lodPrimitives", lodPrimitives}, {"lods", lodsJson}, {"modelSize", modelSize}, {"positionError", positionError},
             {"passThrough", passThrough}, {"requiredExtensions", requiredExtensions}, {"sourceExtensions", sourceExtensions},
             {"keptOrder", keptOrder}, {"warnings", warnings}, {"diagnostics", diagnosticsJson}, {"transcoded", transcoded},
-            {"authoredLodPrimitives", authoredLodPrimitives}, {"openMeshes", openMeshes}, {"facetedMeshes", facetedMeshes},
-            {"cookMs", cookMs}};
+            {"authoredLodPrimitives", authoredLodPrimitives}, {"secondUvLevels", secondUvLevels}, {"openMeshes", openMeshes},
+            {"facetedMeshes", facetedMeshes}, {"cookMs", cookMs}};
 }
 
 bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
@@ -181,6 +181,9 @@ bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
     }
     out.transcoded = stringsOf(json, "transcoded");
     out.authoredLodPrimitives = json.value("authoredLodPrimitives", 0);
+    if (json.contains("secondUvLevels") && json["secondUvLevels"].is_array())
+        for (const Json& levels : json["secondUvLevels"])
+            out.secondUvLevels.push_back(levels.is_number_unsigned() ? levels.get<uint32_t>() : 0);
     out.openMeshes = stringsOf(json, "openMeshes");
     out.facetedMeshes = stringsOf(json, "facetedMeshes");
     out.cookMs = json.value("cookMs", 0.0);

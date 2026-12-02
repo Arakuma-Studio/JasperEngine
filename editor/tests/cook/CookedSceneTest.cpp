@@ -765,6 +765,20 @@ namespace {
         tail.f32(scene.getFixedTimestep());
         return tail.data().size();
     }
+
+    // the bytes format 1.14 appends after them (S105: the scene's .lightbake and bake settings)
+    size_t bakedLightingTailBytes(const Scene& scene) {
+        jasperengine::cook::StringTable none;
+        jasperengine::cook::Writer tail(none, [](Entity e) { return static_cast<uint32_t>(e); });
+        jasperengine::cook::write(tail, scene.getBakedLighting());
+        tail.f32(scene.getBakeTexelsPerMeter());
+        tail.svarint(scene.getBakeMaxAtlasSize());
+        tail.svarint(scene.getBakeMaskChannels());
+        tail.svarint(scene.getBakeBounceChannels());
+        tail.svarint(scene.getBakeBounceSamples());
+        tail.svarint(scene.getBakeDepthTileSize());
+        return tail.data().size();
+    }
 }
 
 // S57: the scene's capsule shadows survive a cook (format 1.1), and S54's LOD cross-fade after
@@ -809,7 +823,7 @@ TEST(CookedScene, SceneSettingsKeepCapsuleShadows) {
     for (int type = 0; type < 5; type++) jasperengine::cook::write(v13, ShaderUniformValues());
     // (1.4) the planar reflections, (1.5) the Water Wakes' map, (1.6) the physics world and (1.7) the
     // Canvas Scaler after them
-    const size_t v14 = planarReflectionTailBytes(*scene) + waterWakeTailBytes(*scene) + physicsWorldTailBytes(*scene) + canvasScalerTailBytes(*scene) + (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + fixedTimestepTailBytes(*scene));
+    const size_t v14 = planarReflectionTailBytes(*scene) + waterWakeTailBytes(*scene) + physicsWorldTailBytes(*scene) + canvasScalerTailBytes(*scene) + (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene)));
     ASSERT_GT(bytes.size(), v11.data().size() + v12.data().size() + v13.data().size() + v14);
 
     // the 1.1 record: the same bytes without the cross-fade (and the 1.3 and 1.4 values)
@@ -944,7 +958,7 @@ TEST(CookedScene, SceneSettingsKeepPlanarReflections) {
     // the 1.3 record: the same bytes without the planar reflections (and the newer values)
     DecodedScene older = emptyScene();
     jasperengine::cook::Reader r13(std::span<const uint8_t>(bytes.data(), bytes.size() - planarReflectionTailBytes(*scene) - waterWakeTailBytes(*scene) -
-                                                                                physicsWorldTailBytes(*scene) - canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + fixedTimestepTailBytes(*scene))),
+                                                                                physicsWorldTailBytes(*scene) - canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene)))),
                                    strings.strings(), entityOf);
     jasperengine::cook::readSceneSettings(r13, *older.scene->scene);
     ASSERT_FALSE(r13.failed()) << r13.error();
@@ -995,7 +1009,7 @@ TEST(CookedScene, SceneSettingsKeepWaterWakes) {
     // reflections still read
     DecodedScene older = emptyScene();
     jasperengine::cook::Reader r14(std::span<const uint8_t>(bytes.data(), bytes.size() - waterWakeTailBytes(*scene) - physicsWorldTailBytes(*scene) -
-                                                                                canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + fixedTimestepTailBytes(*scene))),
+                                                                                canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene)))),
                                    strings.strings(), entityOf);
     jasperengine::cook::readSceneSettings(r14, *older.scene->scene);
     ASSERT_FALSE(r14.failed()) << r14.error();
@@ -1005,6 +1019,49 @@ TEST(CookedScene, SceneSettingsKeepWaterWakes) {
     EXPECT_EQ(old.getWaterWakeResolution(), defaults.waterWakeResolution);
     EXPECT_FLOAT_EQ(old.getWaterWakeArea(), defaults.waterWakeArea);
     EXPECT_FLOAT_EQ(old.getWaterWakeFade(), defaults.waterWakeFade);
+}
+
+// S105 R83, R86: the scene's .lightbake reference and its bake settings survive a cook (format
+// 1.14, after the Fixed Timestep), so a player finds the bake; a 1.13 record has none
+TEST(CookedScene, SceneSettingsKeepBakedLighting) {
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    scene->setFixedTimestep(1.0f / 400.0f);
+    const Guid guid = Guid::parse("0123456789abcdef0123456789abcdef");
+    scene->setBakedLighting(AssetRef("Main/LightBake-Main.lightbake", guid));
+    scene->setBakeTexelsPerMeter(12.5f);
+    scene->setBakeMaxAtlasSize(1024);
+    scene->setBakeMaskChannels(16);
+    scene->setBakeBounceChannels(0);
+    scene->setBakeBounceSamples(64);
+    scene->setBakeDepthTileSize(128);
+
+    DecodedScene player;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, {}, player, error)) << error;
+    const Scene& read = *player.scene->scene;
+    EXPECT_EQ(read.getBakedLighting().path, "Main/LightBake-Main.lightbake");
+    EXPECT_EQ(read.getBakedLighting().guid, guid);
+    EXPECT_FLOAT_EQ(read.getBakeTexelsPerMeter(), 12.5f);
+    EXPECT_EQ(read.getBakeMaxAtlasSize(), 1024);
+    EXPECT_EQ(read.getBakeMaskChannels(), 16);
+    EXPECT_EQ(read.getBakeBounceChannels(), 0);
+    EXPECT_EQ(read.getBakeBounceSamples(), 64);
+    EXPECT_EQ(read.getBakeDepthTileSize(), 128);
+
+    jasperengine::cook::StringTable strings;
+    jasperengine::cook::Writer w(strings, [](Entity e) { return static_cast<uint32_t>(e); });
+    jasperengine::cook::writeSceneSettings(w, *scene);
+    const std::vector<uint8_t>& bytes = w.data();
+    auto entityOf = [](uint32_t id) { return static_cast<Entity>(id); };
+    DecodedScene older = emptyScene();
+    jasperengine::cook::Reader r13(std::span<const uint8_t>(bytes.data(), bytes.size() - bakedLightingTailBytes(*scene)),
+                                   strings.strings(), entityOf);
+    jasperengine::cook::readSceneSettings(r13, *older.scene->scene);
+    ASSERT_FALSE(r13.failed()) << r13.error();
+    EXPECT_EQ(older.scene->scene->getFixedTimestep(), 1.0f / 400.0f);
+    EXPECT_TRUE(older.scene->scene->getBakedLighting().empty());
+    EXPECT_EQ(older.scene->scene->getBakeMaxAtlasSize(), SceneSettings().bakeMaxAtlasSize);
 }
 
 // S95 REQ-13: the scene's Fixed Timestep survives a cook (format 1.13, after the Canvas Scaler); a
@@ -1034,7 +1091,7 @@ TEST(CookedScene, SceneSettingsKeepFixedTimestep) {
     EXPECT_EQ(player.scene->scene->getFixedTimestep(), 1.0f / 400.0f);
 
     DecodedScene older = emptyScene();
-    jasperengine::cook::Reader r17(std::span<const uint8_t>(bytes.data(), bytes.size() - fixedTimestepTailBytes(*scene)),
+    jasperengine::cook::Reader r17(std::span<const uint8_t>(bytes.data(), bytes.size() - (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene))),
                                    strings.strings(), entityOf);
     jasperengine::cook::readSceneSettings(r17, *older.scene->scene);
     ASSERT_FALSE(r17.failed()) << r17.error();
@@ -1072,7 +1129,7 @@ TEST(CookedScene, SceneSettingsKeepPhysicsWorld) {
     jasperengine::cook::writeSceneSettings(w, *scene);
     const std::vector<uint8_t>& bytes = w.data();
     DecodedScene older = emptyScene();
-    jasperengine::cook::Reader r15(std::span<const uint8_t>(bytes.data(), bytes.size() - physicsWorldTailBytes(*scene) - canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + fixedTimestepTailBytes(*scene))),
+    jasperengine::cook::Reader r15(std::span<const uint8_t>(bytes.data(), bytes.size() - physicsWorldTailBytes(*scene) - canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene)))),
                                    strings.strings(), [](uint32_t id) { return static_cast<Entity>(id); });
     jasperengine::cook::readSceneSettings(r15, *older.scene->scene);
     ASSERT_FALSE(r15.failed()) << r15.error();
@@ -1115,7 +1172,7 @@ TEST(CookedScene, SceneSettingsKeepCanvasScaler) {
 
     // the 1.6 record: the same bytes without it (and the newer values); the physics world still reads
     DecodedScene older = emptyScene();
-    jasperengine::cook::Reader r16(std::span<const uint8_t>(bytes.data(), bytes.size() - canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + fixedTimestepTailBytes(*scene))), strings.strings(),
+    jasperengine::cook::Reader r16(std::span<const uint8_t>(bytes.data(), bytes.size() - canvasScalerTailBytes(*scene) - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene)))), strings.strings(),
                                    [](uint32_t id) { return static_cast<Entity>(id); });
     jasperengine::cook::readSceneSettings(r16, *older.scene->scene);
     ASSERT_FALSE(r16.failed()) << r16.error();
@@ -1167,7 +1224,7 @@ TEST(CookedScene, SceneSettingsKeepLightSteps) {
     // the 1.7 record: the same bytes without them (and the newer values); the physics world still reads
     DecodedScene older = emptyScene();
     older.scene->scene->setAmbientLight2DWithoutLights(true);
-    jasperengine::cook::Reader r17(std::span<const uint8_t>(bytes.data(), bytes.size() - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + fixedTimestepTailBytes(*scene))),
+    jasperengine::cook::Reader r17(std::span<const uint8_t>(bytes.data(), bytes.size() - (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene)))),
                                    strings.strings(), entityOf);
     jasperengine::cook::readSceneSettings(r17, *older.scene->scene);
     ASSERT_FALSE(r17.failed()) << r17.error();
@@ -1209,7 +1266,7 @@ TEST(CookedScene, SceneSettingsKeepHtmlUi) {
 
     // the 1.8 record: the same bytes without them (and the 1.13 value); the Water Wakes still read
     DecodedScene older = emptyScene();
-    jasperengine::cook::Reader r15(std::span<const uint8_t>(bytes.data(), bytes.size() - htmlUiTailBytes(*scene) - ambientTailBytes(*scene) - fixedTimestepTailBytes(*scene)), strings.strings(), entityOf);
+    jasperengine::cook::Reader r15(std::span<const uint8_t>(bytes.data(), bytes.size() - htmlUiTailBytes(*scene) - ambientTailBytes(*scene) - (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene))), strings.strings(), entityOf);
     jasperengine::cook::readSceneSettings(r15, *older.scene->scene);
     ASSERT_FALSE(r15.failed()) << r15.error();
     const SceneSettings defaults;
@@ -1260,7 +1317,7 @@ TEST(CookedScene, SceneSettingsKeepAmbientGradient) {
 
     // the older record: the same bytes without them; the settings before them still read
     DecodedScene older = emptyScene();
-    jasperengine::cook::Reader rOld(std::span<const uint8_t>(bytes.data(), bytes.size() - ambientTailBytes(*scene) - fixedTimestepTailBytes(*scene)), strings.strings(), entityOf);
+    jasperengine::cook::Reader rOld(std::span<const uint8_t>(bytes.data(), bytes.size() - ambientTailBytes(*scene) - (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene))), strings.strings(), entityOf);
     jasperengine::cook::readSceneSettings(rOld, *older.scene->scene);
     ASSERT_FALSE(rOld.failed()) << rOld.error();
     const SceneSettings defaults;
@@ -1462,7 +1519,7 @@ namespace {
 TEST(CookedScene, ReadsAnOlderMinorsContent) {
     using namespace jasperengine::cook;
     // 1.12 (S95 REQ-20) adds only to Script components, which this scene has none of
-    ASSERT_EQ(FORMAT_MINOR, 13) << "the 1.4 layout below is 1.13's without its Water Wakes and physics world values and the additions of 1.7 "
+    ASSERT_EQ(FORMAT_MINOR, 14) << "the 1.4 layout below is 1.14's without its Water Wakes and physics world values and the additions of 1.7 "
                                    "and later (asMinor6): cut the newer minor's values too";
     DecodedScene source = emptyScene();
     Scene* scene = source.scene->scene;
@@ -1471,7 +1528,7 @@ TEST(CookedScene, ReadsAnOlderMinorsContent) {
     scene->setWaterWakeArea(32.0f);
     scene->setFixedTimestep(0.01f);
     scene->setLight2DSteps(6);
-    const std::vector<uint8_t> bytes = asMinor6(editor::cook::SceneCooker::cookScene(scene, 4242, {}, NULL_ENTITY, SceneResources{}), canvasScalerTailBytes(*scene) + (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + fixedTimestepTailBytes(*scene)));
+    const std::vector<uint8_t> bytes = asMinor6(editor::cook::SceneCooker::cookScene(scene, 4242, {}, NULL_ENTITY, SceneResources{}), canvasScalerTailBytes(*scene) + (lightStepsTailBytes(*scene) + htmlUiTailBytes(*scene) + ambientTailBytes(*scene) + (fixedTimestepTailBytes(*scene) + bakedLightingTailBytes(*scene))));
     const size_t cut = waterWakeTailBytes(*scene) + physicsWorldTailBytes(*scene);
     const uint32_t settingsLength = readLe32(bytes.data() + HEADER_BYTES);
     ASSERT_GT(settingsLength, cut);
@@ -1532,7 +1589,7 @@ TEST(CookedScene, SceneResourcesKeepEveryList) {
     older.controllers.clear();
     older.bitmapFonts.clear();
     const std::vector<uint8_t> v16 = asMinor6(editor::cook::SceneCooker::cookScene(source.scene->scene, 4242, {}, NULL_ENTITY, older),
-                                             canvasScalerTailBytes(*source.scene->scene) + (lightStepsTailBytes(*source.scene->scene) + htmlUiTailBytes(*source.scene->scene) + ambientTailBytes(*source.scene->scene) + fixedTimestepTailBytes(*source.scene->scene)));
+                                             canvasScalerTailBytes(*source.scene->scene) + (lightStepsTailBytes(*source.scene->scene) + htmlUiTailBytes(*source.scene->scene) + ambientTailBytes(*source.scene->scene) + (fixedTimestepTailBytes(*source.scene->scene) + bakedLightingTailBytes(*source.scene->scene))));
     const SceneResources readOlder = CookedSceneLoader::sceneResources(std::span<const uint8_t>(v16.data(), v16.size()));
     EXPECT_EQ(readOlder.models, resources.models);
     EXPECT_EQ(readOlder.clips, resources.clips);
