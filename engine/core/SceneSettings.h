@@ -545,6 +545,17 @@ namespace jasperengine{
         Vector3 ambientEquatorColor = Vector3(0.0083731f, 0.0103978f, 0.0118813f);   // sRGB (29, 32, 34)
         Vector3 ambientGroundColor = Vector3(0.0012017f, 0.0009924f, 0.0006382f);    // sRGB (12, 11, 9)
 
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R83): the scene's
+        // .lightbake (empty: none) and the settings its next bake runs with. Every key is
+        // optional in a scene file and omitted at its default.
+        AssetRef bakedLighting;
+        float bakeTexelsPerMeter = 32.0f;   // 1..256
+        int bakeMaxAtlasSize = 2048;        // 512, 1024, 2048 or 4096
+        int bakeMaskChannels = 8;           // 4, 8, 12 or 16: Mixed lights that may overlap at a texel
+        int bakeBounceChannels = 4;         // 0, 4 or 8: bounce lights that may overlap at a texel
+        int bakeBounceSamples = 32;         // 16..256
+        int bakeDepthTileSize = 64;         // 32, 64 or 128
+
         // lights evaluated per object (1..16); the rest of the lights reaching it are folded
         // into its spherical-harmonics ambient
         int maxLightsPerObject = 8;

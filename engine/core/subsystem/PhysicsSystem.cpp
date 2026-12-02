@@ -4330,8 +4330,23 @@ void PhysicsSystem::addBroadPhaseLayer3D(uint8_t index, uint32_t groupsToInclude
 #endif
 
 void PhysicsSystem::load(){
+    // Showing an edit-time scene in the Scene view loads it (Engine::setScene): bodies made
+    // then were whatever colliders existed at that frame, so an edit-time query saw some or
+    // none depending on when the view switched (query_physics' "no collider at edit time")
+    if (editTime){
+        return;
+    }
     loadBodies(false);
 }
+
+void PhysicsSystem::setEditTime(bool value){
+    editTime = value;
+}
+
+bool PhysicsSystem::isEditTime() const{
+    return editTime;
+}
+
 
 namespace {
 
@@ -4452,7 +4467,7 @@ void PhysicsSystem::loadForScripts(){
         }
     }
 #endif
-    load();
+    loadBodies();
 }
 
 void PhysicsSystem::restartWorlds(bool keepContactPairs){
@@ -4582,6 +4597,10 @@ bool PhysicsSystem::rebuildWorlds(bool keepVelocities){
     // the pairs touching stay known: what still touches after the rebuild stays (no Exit and Enter
     // again), what no longer does exits at the next step as it would have
     restartWorlds(true);
+    // the editor's edit-time scene keeps its worlds empty (load)
+    if (editTime){
+        return true;
+    }
     // made in the scene's hierarchy order, which follows what made the GameObjects and not what
     // came and went before: the same scene state gives the same worlds
     loadBodies(true);

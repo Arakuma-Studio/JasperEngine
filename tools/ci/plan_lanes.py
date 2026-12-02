@@ -1132,9 +1132,10 @@ WINDOWS_PARTS = ("editor", "engine-glcore", "engine-d3d11", "engine-vulkan")
 # Namespace's runners (docs/testing.md "Namespace runners"): the repository variable NAMESPACE_VARIABLE, `on`
 # or the OSes it takes (`linux macos`), puts every job of those OSes on a Namespace machine, labelled here
 # (no dashboard profile): nscloud-<os>-<arch>-<vCPU>x<GB>, sized by the job, and the cache volume of its
-# lane (the ccache lane's: ccache-restore keeps the cache there), committed by a push's jobs only (PRs and
-# the queue restore, as from the Actions cache; a dispatch on main too: an advisory run, planned hours
-# earlier, committed its older trees over a newer push's). Unset or `off`: today's labels, exactly
+# lane (the ccache lane's: ccache-restore keeps the cache there), committed by the jobs of a push and of the
+# merge queue, which builds what main gets next (PRs restore, as from the Actions cache; a dispatch on main
+# too: an advisory run, planned hours earlier, committed its older trees over a newer push's). Unset or
+# `off`: today's labels, exactly
 NAMESPACE_VARIABLE = "NAMESPACE_RUNNERS"
 NAMESPACE_OSES = ("linux", "windows", "macos")
 NAMESPACE_MACHINE = {"linux": "nscloud-ubuntu-24.04-amd64", "windows": "nscloud-windows-2022-amd64",
@@ -1248,20 +1249,25 @@ def namespace_oses(text: str) -> set[str]:
     return set(NAMESPACE_OSES) if "on" in words else words & set(NAMESPACE_OSES)
 
 
-def namespace_labels(job: str, os_: str, commit: bool = True):
+def namespace_labels(job: str, os_: str, commit: str = "main"):
     """The job's runs-on on Namespace: its machine label, and its lane's cache volume (Linux: with the
-    container images), which Namespace commits from main's jobs only, and from none unless commit (a
-    push's, the one run that saves the caches, one at a time; route) nor a nightly job that reads a CI
-    lane's (NIGHTLY_CI_CACHE)."""
+    container images), which Namespace commits as the job ends when commit is "main" (a push's, the
+    nightly's own: from main only) or "queue" (the merge queue's: each group's branch is its own
+    gh-readonly-queue/main/pr-<N>-<sha>, which no allow-commit-from label can name, so none; a job without
+    one commits, PR 621's probe), and never when commit is "" (route), for a nightly job that reads a CI
+    lane's (NIGHTLY_CI_CACHE), nor for the second editor unit part (UNIT_PARTS), which compiles half the
+    objects and runs no ccache-save: the first part's trim holds both halves."""
     machine = f"{NAMESPACE_MACHINE[os_]}-{by_job(NAMESPACE_SHAPES, job) or NAMESPACE_DEFAULT_SHAPE[os_]}"
     tag = NIGHTLY_CI_CACHE.get(job) or (job if job in NIGHTLY_OWN_CACHE + RELEASE_OWN_CACHE else by_job(NAMESPACE_CACHE, job))
     if not tag:
         return machine
-    labels = [f"{machine}-with-cache", f"nscloud-cache-tag-jasperengine-{tag}", f"nscloud-cache-size-{NAMESPACE_CACHE_GB}gb",
-              "nscloud-cache-allow-commit-from-main"]
+    labels = [f"{machine}-with-cache", f"nscloud-cache-tag-jasperengine-{tag}", f"nscloud-cache-size-{NAMESPACE_CACHE_GB}gb"]
+    if commit != "queue":
+        labels.append("nscloud-cache-allow-commit-from-main")
     if os_ == "linux":
         labels.append("nscloud-container-image-cache")
-    if not commit or job in NIGHTLY_CI_CACHE:
+    part = job.rsplit("-", 1)[-1]
+    if not commit or job in NIGHTLY_CI_CACHE or (job.startswith("unit-") and part.isdigit() and part != "1"):
         labels.append("nscloud-cache-exp-do-not-commit")
     return labels
 
@@ -1380,8 +1386,9 @@ def route(jobs: dict[str, str], state, now: float, trigger: str, head_repo: str,
     on = oses - set(down)
     for job, os_ in jobs.items():
         if os_ in on:
-            # (a ci.yml job's volume: a push's only; the nightly's own: the nightly's, on main)
-            runs_on[job] = namespace_labels(job, os_, commit=trigger == "push" or job in NIGHTLY_OWN_CACHE)
+            # (a ci.yml job's volume: a push's and the merge queue's; the nightly's own: the nightly's, on main)
+            commit = "main" if trigger == "push" or job in NIGHTLY_OWN_CACHE else "queue" if trigger == "merge_group" else ""
+            runs_on[job] = namespace_labels(job, os_, commit=commit)
     if on:
         notes.append(f"namespace: the {', '.join(o for o in NAMESPACE_OSES if o in on)} jobs on Namespace ({NAMESPACE_VARIABLE})")
     if force:
@@ -1391,7 +1398,7 @@ def route(jobs: dict[str, str], state, now: float, trigger: str, head_repo: str,
                 notes.append(f"{job}={label} ignored: only a workflow_dispatch forces a runner")
             elif label == NAMESPACE_FORCE:
                 if os_:
-                    runs_on[job] = namespace_labels(job, os_, commit=False)
+                    runs_on[job] = namespace_labels(job, os_, commit="")
                     notes.append(f"{job} on Namespace: forced (self_hosted)")
                 else:
                     notes.append(f"{job}={label} ignored: no job {job} in this plan")

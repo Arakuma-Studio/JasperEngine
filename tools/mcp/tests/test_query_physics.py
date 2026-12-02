@@ -116,6 +116,10 @@ async def test_query_physics_3d_in_play(ed: Editor):
         await ed.check_error("query_physics", shape="ray", origin=[0, 5, 0], direction=[0, -1, 0], contains="max_distance")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+    # Stop takes the Play's bodies with it: the played scene's edit-time world is empty again
+    after = (await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
+                           code="return Physics.raycast(scene, Vector3(0, 5, 0), Vector3(0, -1, 0), 10).hit"))["values"]
+    ed.check(after == [False], f"no collider at edit time after Stop: {after}")
 
 
 async def test_query_physics_2d_in_play(ed: Editor):

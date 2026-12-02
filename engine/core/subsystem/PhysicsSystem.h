@@ -112,6 +112,8 @@ namespace jasperengine{
 		bool worldSettings2DDirty = false;
 		bool worldSettings3DDirty = false;
 		void applyWorldSettings();
+		// the editor's edit-time scene: load() makes no bodies (setEditTime)
+		bool editTime = false;
 
 #ifdef JASPERENGINE_PHYSICS_2D
 		b2WorldId world2D;
@@ -963,10 +965,18 @@ namespace jasperengine{
 		void addBroadPhaseLayer3D(uint8_t index, uint32_t groupsToInclude, uint32_t groupsToExclude);
 #endif
 
+		// Bodies exist only in Play: an edit-time scene (setEditTime, the editor's; the Scene view
+		// loads one when it shows it) gets none from its load, whenever that comes; any other
+		// scene, a game's paused one included, gets them as before. loadBodies() makes them
 		void load() override;
-		// load's work: bodies, then joints, in the components' order or the hierarchy's
-		void loadBodies(bool hierarchyOrder);
-		// load() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
+		// the bodies and joints of the scene now (Play start, the scripts' start), in the components'
+		// order or the scene's hierarchy order (a Play's start and rebuildWorlds)
+		void loadBodies(bool hierarchyOrder = false);
+		// The editor's edit-time scene: load() makes no bodies (the editor clears it when the
+		// scene plays, and sets it again at Stop after releasing what the Play left)
+		void setEditTime(bool value);
+		bool isEditTime() const;
+		// loadBodies() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
 		// the Engine shows the scene: their init queries its colliders (#437). A collider whose
 		// model still parses on a worker has that model loaded now.
 		void loadForScripts();

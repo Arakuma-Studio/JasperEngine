@@ -61,6 +61,8 @@
 #include "vat/VatAssetFiles.h"
 #include "vat/VatDocument.h"
 #include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TilemapComponent.h"
 #include "component/Transform.h"
 #include "model/MeshAsset.h"
 #include "StreamSchema.h"
@@ -2931,12 +2933,17 @@ void applyMaterialPresetTool(const CallPtr& call) {
     if (!submeshArg(call, -1, onlySubmesh)) return;
     const bool oneSubmesh = onlySubmesh >= 0;
 
-    // a GameObject without a Mesh (a model root) takes the preset on the Meshes below it (S94 F23)
+    // a GameObject without a Mesh (a model root) takes the preset on the Meshes below it (S94 F23).
+    // A sprite or tilemap just created has its one submesh before a frame builds its quad
+    // (numSubmeshes is 0 until then): it counts as one
     Scene* scene = sceneProject->scene;
-    auto hasSubmeshes = [scene](Entity entity) {
+    auto submeshCount = [scene](Entity entity) -> unsigned int {
         const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-        return mesh && mesh->numSubmeshes > 0;
+        if (!mesh) return 0;
+        const bool quad = scene->findComponent<SpriteComponent>(entity) || scene->findComponent<TilemapComponent>(entity);
+        return std::max(mesh->numSubmeshes, quad ? 1u : 0u);
     };
+    auto hasSubmeshes = [&submeshCount](Entity entity) { return submeshCount(entity) > 0; };
     std::vector<Entity> targets;
     std::vector<std::string> descended;
     for (Entity entity : entities) {
@@ -2970,12 +2977,13 @@ void applyMaterialPresetTool(const CallPtr& call) {
     std::vector<std::string> unlinked;
     for (Entity entity : targets) {
         MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-        if (oneSubmesh && (onlySubmesh < 0 || (unsigned int)onlySubmesh >= mesh->numSubmeshes)) {
+        const unsigned int count = submeshCount(entity);
+        if (oneSubmesh && (onlySubmesh < 0 || (unsigned int)onlySubmesh >= count)) {
             delete multi;
-            call->fail("submesh must be 0.." + std::to_string(mesh->numSubmeshes - 1) + " for " + McpRefs::entityPath(sceneProject, entity) + ".");
+            call->fail("submesh must be 0.." + std::to_string(count - 1) + " for " + McpRefs::entityPath(sceneProject, entity) + ".");
             return;
         }
-        for (unsigned int s = 0; s < mesh->numSubmeshes; s++) {
+        for (unsigned int s = 0; s < count; s++) {
             if (oneSubmesh && (int)s != onlySubmesh) continue;
             Material from = mesh->submeshes[s].material;
             const std::string property = "submeshes[" + std::to_string(s) + "].material";

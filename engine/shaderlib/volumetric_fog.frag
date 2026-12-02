@@ -51,8 +51,8 @@ uniform u_fs_volumetricFog {
     vec4 volumeScroll[MAX_FOG_VOLUMES];    // xyz noise offset (m)
     vec4 lightPosition[MAX_FOG_LIGHTS];    // xyz world position, w 1 point / 2 spot
     vec4 lightColor[MAX_FOG_LIGHTS];       // rgb colour * intensity * volumetric intensity (linear), w range (0 unlimited)
-    vec4 lightSpot[MAX_FOG_LIGHTS];        // xyz spot direction, w unused
-    vec4 lightCone[MAX_FOG_LIGHTS];        // x inner cone cos, y outer cone cos, z shadow slot (spot: projective, point: first face; -1 none)
+    vec4 lightSpot[MAX_FOG_LIGHTS];        // xyz spot direction, w a BAKED light's depth tile + 1 + 2048 * the tile's side (0: none; S105 R40)
+    vec4 lightCone[MAX_FOG_LIGHTS];        // x inner cone cos, y outer cone cos, z shadow slot (spot: projective, point: first face; -1 none), w the tile's baked range
 } volFog;
 
 #include "includes/depth_util.glsl"
@@ -62,6 +62,34 @@ uniform u_fs_volumetricFog {
 // point block and atlas), the single-tap lookups of a ray
 #define SHADOW_RAY_TAPS
 #include "includes/shadow_sampling.glsl"
+
+#ifdef FOG_BAKED_DEPTH
+// S105 R40 ('Btl'): the BAKED lights' depth tiles (BakedLightingData.h), one compare a step at the
+// nearest texel; bound only while such a light is selected
+// @image_sample_type u_bakedDepth unfilterable_float
+uniform texture2D u_bakedDepth;
+// @sampler_type u_bakedDepth_smp nonfiltering
+uniform sampler u_bakedDepth_smp;
+
+float fogBakedDepth(float code, float range, vec3 lightPosition, vec3 p){
+    int packed = int(code);
+    int tile = (packed & 2047) - 1;
+    float size = float(packed >> 11);
+    vec3 d = p - lightPosition;
+    float distance = length(d);
+    if (tile < 0 || size < 1.0 || range <= 0.0 || distance >= range)
+        return 1.0;
+    // bakedlighting::octEncode
+    vec3 direction = d / max(distance, 1e-6);
+    vec2 e = direction.xy / max(abs(direction.x) + abs(direction.y) + abs(direction.z), 1e-8);
+    if (direction.z < 0.0)
+        e = (1.0 - abs(e.yx)) * vec2(e.x >= 0.0 ? 1.0 : -1.0, e.y >= 0.0 ? 1.0 : -1.0);
+    int perRow = max(int(float(textureSize(sampler2D(u_bakedDepth, u_bakedDepth_smp), 0).x) / (size + 2.0)), 1);
+    vec2 origin = vec2(float(tile % perRow), float(tile / perRow)) * (size + 2.0) + 1.0;
+    ivec2 texel = ivec2(floor(origin + (e * 0.5 + 0.5) * size));
+    return step(distance / range - 0.01, texelFetch(sampler2D(u_bakedDepth, u_bakedDepth_smp), texel, 0).r);
+}
+#endif
 
 // the density factor of volume v at a world point (0 outside, 1 past its blend distance)
 float volumeDensity(int v, vec3 p){
@@ -112,6 +140,10 @@ vec3 localLights(vec3 p, vec3 dir){
             float cosAngle = dot(normalize(volFog.lightSpot[i].xyz), -l);
             attenuation *= smoothstep(volFog.lightCone[i].y, volFog.lightCone[i].x, cosAngle);
         }
+        #ifdef FOG_BAKED_DEPTH
+            if (volFog.lightSpot[i].w > 0.5 && attenuation > 0.0)
+                attenuation *= fogBakedDepth(volFog.lightSpot[i].w, volFog.lightCone[i].w, volFog.lightPosition[i].xyz, p);
+        #endif
         // one shadow tap where the light reaches
         float shadowSlot = volFog.lightCone[i].z;
         if (shadowSlot > -0.5 && attenuation > 0.0){

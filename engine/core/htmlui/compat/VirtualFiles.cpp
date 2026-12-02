@@ -7,6 +7,7 @@
 #include "io/FileData.h"
 #include "io/ResourcePack.h"
 #include "System.h"
+#include "texture/CookedTextures.h"
 
 #include <cstdio>
 
@@ -162,8 +163,11 @@ bool jasperengine::htmlui::compat::assetFileExists(const FileAccess& access, con
     if (ResourcePack::contains(path))
         return true;
     FILE* file = System::instance().platformFopen(FileData::getSystemPath(path).c_str(), "rb");
-    if (!file)
-        return false;
-    std::fclose(file);
-    return true;
+    if (file){
+        std::fclose(file);
+        return true;
+    }
+    // a build ships a cooked texture in place of its source image, which the image loader reads
+    CookedTextureEntry cooked;
+    return CookedTextures::find(path, cooked);
 }

@@ -9,6 +9,7 @@
 #   tools/build.sh linux                                   # the editor install
 #   PLAYER_PLATFORM=android PLAYER_ANDROID_ABIS=x86_64 PLAYER_FLAVOURS=development tools/build.sh players
 #   tools/ci/android_prebuilt.sh [release|development]     # default development
+#   ANDROID_PREBUILT_PROJECT=tools/fixtures/lighting/room tools/ci/android_prebuilt.sh   # another fixture
 #
 # Needs KVM for the emulator (servers A and C). Results in build/android-prebuilt/.
 set -euo pipefail
@@ -22,7 +23,7 @@ FLAVOUR="${1:-development}"
 OUT=build/android-prebuilt
 rm -rf "$OUT"
 mkdir -p "$OUT"
-cp -r tools/fixtures/unified-lighting "$OUT/project"
+cp -r "${ANDROID_PREBUILT_PROJECT:-tools/fixtures/unified-lighting}" "$OUT/project"
 # the emulator's ABI only (the runtime above was built for it)
 cat >> "$OUT/project/project.yaml" <<'YAML'
 android:
@@ -40,4 +41,7 @@ APK="$(sed -n 's/^executable: //p' "$OUT/build.log" | head -1)"
 APK="${APK#/src/}"
 [[ -f "$APK" ]] || { echo "FAIL: no APK ($APK)" >&2; exit 1; }
 echo "APK: $APK ($(stat -c %s "$APK") bytes)"
-tools/android-emulator-test.sh "$APK" --out "$OUT/emulator" --timeout 600 --relaunch
+# another fixture's smoke-expect.txt: the lines its game logs, on the device too
+EXPECT=()
+[[ -n "${ANDROID_PREBUILT_PROJECT:-}" && -f "$OUT/project/smoke-expect.txt" ]] && EXPECT=(--expect-file "$OUT/project/smoke-expect.txt")
+tools/android-emulator-test.sh "$APK" --out "$OUT/emulator" --timeout 600 --relaunch ${EXPECT[@]+"${EXPECT[@]}"}

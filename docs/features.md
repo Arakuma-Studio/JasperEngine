@@ -25,6 +25,7 @@ The full feature list. The [README](../README.md) has the overview.
 - Sprites, tilemaps, and polygons, plus 2D lights, normal maps (OpenGL convention, green up; set from scripts with `setNormalTexture`, read by the built-in sprite material and `library:sprite`, correct on mirrored sprites), and 2D shadow casters
 - glTF, OBJ, and FBX models with skeletal animation, morph targets, and mesh instancing (the editor converts FBX to glTF with [ufbx](https://github.com/ufbx/ufbx): meshes, materials and textures, skins, animations, blend shapes, node hierarchy, units and axes; reimported when the file or its textures change)
 - PBR materials with dynamic lights and cascaded shadows, sky-driven IBL, SSAO, fog, and planar mirrors
+- Baked lighting for static point and spot lights: Mixed lights keep their shadows from a CPU bake of the static geometry while their colour, intensity, 14 animated effects (candle, fire, strobe, fluorescent...) and 8 per-pixel patterns stay live, with one baked bounce that follows the light, depth tiles that shadow moving characters, 23 presets, a Lighting window with findings and fixes, and the `lighting` MCP tools: see [docs/baked-lighting.md](baked-lighting.md)
 - A library of 40 ready-made shaders (toon, matcap, water, glass, outlines, sprites, skies, post effects...), per-pixel, per-vertex or mixed lighting with any number of lights, and a mobile-first post-processing stack (tone mapping and grading in the shaders, one uber pass, quarter-resolution bloom): see [docs/shaders](shaders/README.md)
 - Keyframe tracks, tweens with easing, crossfade blending, and sprite-sheet animation
 - Animation Clips played by the Animation Player component (Unity's legacy Animation): play, crossfade, blend and queue clips with wrap modes, clip events into Lua (`AnimationPlayer`), and read-only model clips (`hero.gltf#Walk`); clips bind by path, so one file animates every prefab, scene or character with the same rig
@@ -73,6 +74,12 @@ Names follow Unity; see [docs/unity-glossary.md](unity-glossary.md) for the old 
 `self.enabled` there, or remove the script to keep it fully off); a script on a GameObject that
 starts inactive gets its `init` on the first activation; `onDestroy` also runs on scene unload
 and Play stop; disabled C++ scripts are compiled too.
+
+**New sprites in older projects**: a Sprite, Tilemap or Tilemap Layer made now starts unlit
+(Receive Lights off, as Unity's Sprites-Default), from the editor and from scripts alike
+(`Sprite(scene)`, `Tilemap(scene)`, `TilemapLayer(scene)`): in a lit scene it draws its texture's
+colours. Saved sprites and tilemaps keep theirs. A script that makes a sprite to be lit sets
+`receiveLights = true` ([sprites](sprites.md#lighting)).
 
 **2D normal maps in older projects**:
 
