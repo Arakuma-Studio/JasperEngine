@@ -86,6 +86,7 @@ namespace jasperengine::editor {
 
     private:
         struct Document {
+            uint64_t serial = 0;   // the project file list's, when it vouches (unchanged: not stated)
             int64_t stamp = 0;
             uint64_t size = 0;
             bool scene = true;
@@ -95,6 +96,7 @@ namespace jasperengine::editor {
             std::map<std::string, std::vector<std::string>> readers;
         };
         struct Script {
+            uint64_t serial = 0;
             int64_t stamp = 0;
             uint64_t size = 0;
             std::vector<std::string> calls;
@@ -104,7 +106,10 @@ namespace jasperengine::editor {
         std::vector<std::string> scripts;
         std::filesystem::path root;
 
+        std::map<std::string, std::string> modelPaths;   // filename -> asset path, this refresh
+
         void readDocument(Project& project, const std::filesystem::path& absolute, const std::string& relative, Document& out);
+        std::string modelAssetPath(Project& project, const std::string& filename);
     };
 
 }

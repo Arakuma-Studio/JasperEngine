@@ -60,8 +60,11 @@ namespace jasperengine::editor {
         const std::vector<std::string>& files();
         // Bumped whenever a file is added, removed, renamed or written (by the journal), and on every walk
         uint64_t version() const { return listVersion; }
-        // The serial of a file's last change: equal serials, equal content (0: not listed)
+        // The serial of a file's last change: equal serials, equal content (0: not listed). Only
+        // while vouched(): a list walked because nothing vouched gives every file a new one
         uint64_t serialOf(const std::string& relative) const;
+        // The last files() came from the journal (or a walk it can follow from)
+        bool vouched() const { return journalVouched; }
 
         struct Stats {
             size_t walks = 0;         // whole-project walks (prime's included)
@@ -80,6 +83,7 @@ namespace jasperengine::editor {
         uint64_t primedRules = 0;
         bool valid = false;
         bool linked = false;
+        bool journalVouched = false;
         uint64_t cursor = 0;
         uint64_t nextSerial = 1;
         uint64_t listVersion = 0;

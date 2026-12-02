@@ -1710,7 +1710,8 @@ namespace jasperengine::editor{
         void applyFirstDrawSettings(SceneProject* sceneProject) const;
         // The project's own CMake build's content (<internal>/cooked): the scene (as `sceneId` when
         // not 0: a Play copy of it) and the build's prefabs, cooked as a build cooks them
-        void writeCookedScene(SceneProject* sceneProject, uint32_t sceneId = 0);
+        // `withPrefabs` false: the scene alone (a pass over many scenes cooks the prefabs once, after them)
+        void writeCookedScene(SceneProject* sceneProject, uint32_t sceneId = 0, bool withPrefabs = true);
         // `body` with the scene as its file would hold it now (unsaved edits included), decoded into
         // a scratch scene: what a build cooks, nothing the editor's drawing or loading made in it.
         // False (with why) when it cannot be written: a save that would lose a GameObject.
@@ -1719,7 +1720,24 @@ namespace jasperengine::editor{
         void clearCookedScene(uint32_t sceneId);
         bool hasCookedScene(uint32_t sceneId) const;
         bool hasMissingCookedScenes() const;
+        // Every scene without its cooked file, now (the script build's need); the pass a frame runs
+        // (updateGeneratedSources) ends here first
         void writeMissingCookedScenes();
+        // One scene without its cooked file (it could not be cooked: false)
+        bool cookMissingScene(SceneProject& sceneProject);
+        // The cook pass updateGeneratedSources runs a scene a frame (#515: one frame cooked every
+        // scene and, after each, every prefab), the open and selected scenes first, then the build's
+        struct CookPass {
+            uint64_t id = 0;
+            std::vector<uint32_t> queue;
+            size_t next = 0;
+            bool cookedAny = false;
+            bool active = false;
+        };
+        CookPass cookPass;
+        uint64_t cookPassCounter = 0;
+        void startCookPass();
+        void stepCookPass(double budgetMs);
         // main.cpp, CMakeLists.txt, scene_scripts.cpp and the cache's game.json
         void configureGenerator();
         void saveModifiedChildScenes(uint32_t sceneId, std::function<void(bool)> callback = nullptr);
@@ -2799,6 +2817,16 @@ namespace jasperengine::editor{
 
         void updateGeneratedSources();
         void markGeneratedSourcesDirty();
+        // The cook pass of the scenes without their cooked file (the editor_status job "cook_scenes")
+        struct CookProgress {
+            uint64_t pass = 0;
+            size_t done = 0;
+            size_t total = 0;
+            bool active = false;
+        };
+        CookProgress getCookProgress() const;
+        // cancel_job: the pass stops; what it left is cooked by the next one, or when a script build needs it
+        void cancelCookPass();
         // Exporter::runExport, around its whole run (any thread): updateGeneratedSources waits until
         // the export has finished, keeping the dirty flag, so what changed meanwhile is regenerated
         // after it. Waits for a regeneration in progress.

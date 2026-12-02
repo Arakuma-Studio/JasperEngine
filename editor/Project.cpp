@@ -7175,6 +7175,7 @@ void editor::Project::resetConfigs() {
     scriptTexts = ScriptTexts();
     prefabRefsCache.clear();
     shaderKeyPrefabFiles.clear();
+    cookPass = CookPass();
     // the next project's Excluded Folders come with it (none until then)
     excludedFolders.clear();
     if (!settingsSnapshot) {
@@ -9132,7 +9133,7 @@ fs::path editor::Project::getCookedCacheDir() const {
 
 // The project's own CMake build reads what a game reads (REQ-2): each scene and the build's
 // prefabs cooked into the editor's cache, as a build cooks them from what the editor holds
-void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t sceneId) {
+void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t sceneId, bool withPrefabs) {
     if (!sceneProject || !sceneProject->scene) return;
     safewrite::EditorInternal ownInternal(getProjectInternalPath());
     const uint32_t id = sceneId != 0 ? sceneId : sceneProject->id;
@@ -9149,7 +9150,7 @@ void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t scen
     const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(id) + ".jscn");
     FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     // prefabs only scripts reference or other prefabs nest are cooked too
-    writeCookedPrefabs();
+    if (withPrefabs) writeCookedPrefabs();
 }
 
 bool editor::Project::withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error) {
@@ -9228,31 +9229,104 @@ bool editor::Project::hasMissingCookedScenes() const {
     });
 }
 
-// Scenes the editor never saved or played, like one created outside it
+bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
+    if (sceneProject.scene) {
+        writeCookedScene(&sceneProject, 0, false);
+        return true;
+    }
+    std::unique_ptr<SceneProject> probe;
+    bool cooked = false;
+    try {
+        probe.reset(createRuntimeCloneFromSource(&sceneProject));
+        writeCookedScene(probe.get(), sceneProject.id, false);
+        cooked = true;
+    } catch (const std::exception& e) {
+        Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
+    }
+    if (probe) {
+        deleteSceneProject(probe.get());
+    }
+    // forget the prefab instances the probe registered
+    cleanupPrefabsForScene(sceneProject.id);
+    return cooked;
+}
+
+// Scenes the editor never saved or played, like one created outside it; the build's prefabs once
+// after them (each scene cooked them all again before #515: the same files, as many times)
 void editor::Project::writeMissingCookedScenes() {
+    bool cookedAny = cookPass.active && cookPass.cookedAny;
+    if (cookPass.active && cookPass.next < cookPass.queue.size()) {
+        Out::info("Cooking the %zu scene(s) left for the project's CMake build now: the script build needs them",
+                  cookPass.queue.size() - cookPass.next);
+    }
+    cookPass.active = false;
     for (SceneProject& sceneProject : scenes) {
         if (hasCookedScene(sceneProject.id)) {
             continue;
         }
-
-        if (sceneProject.scene) {
-            writeCookedScene(&sceneProject);
-            continue;
-        }
-
-        std::unique_ptr<SceneProject> probe;
-        try {
-            probe.reset(createRuntimeCloneFromSource(&sceneProject));
-            writeCookedScene(probe.get(), sceneProject.id);
-        } catch (const std::exception& e) {
-            Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
-        }
-        if (probe) {
-            deleteSceneProject(probe.get());
-        }
-        // forget the prefab instances the probe registered
-        cleanupPrefabsForScene(sceneProject.id);
+        cookedAny = cookMissingScene(sceneProject) || cookedAny;
     }
+    if (cookedAny) writeCookedPrefabs();
+}
+
+void editor::Project::startCookPass() {
+    // by need: the selected scene and the open ones (what the editor shows), then the build's in
+    // its order, then the rest
+    std::vector<uint32_t> queue;
+    const auto add = [&](const SceneProject& sceneProject) {
+        if (std::find(queue.begin(), queue.end(), sceneProject.id) == queue.end() && !hasCookedScene(sceneProject.id)) {
+            queue.push_back(sceneProject.id);
+        }
+    };
+    if (const SceneProject* selected = getScene(getSceneBehindPrefabStage(selectedScene))) add(*selected);
+    for (const SceneProject& sceneProject : scenes) {
+        if (sceneProject.scene) add(sceneProject);
+    }
+    for (const SceneProject& sceneProject : scenes) {
+        if (sceneProject.inBuild) add(sceneProject);
+    }
+    for (const SceneProject& sceneProject : scenes) add(sceneProject);
+    cookPass = CookPass();
+    cookPass.id = ++cookPassCounter;
+    cookPass.queue = std::move(queue);
+    cookPass.active = true;
+}
+
+void editor::Project::stepCookPass(double budgetMs) {
+    const auto start = std::chrono::steady_clock::now();
+    // a scene a step at least, more while the frame's budget lasts
+    while (cookPass.next < cookPass.queue.size()) {
+        const uint32_t id = cookPass.queue[cookPass.next++];
+        SceneProject* sceneProject = getScene(id);
+        // (gone since, or cooked by a save meanwhile)
+        if (sceneProject && !hasCookedScene(id)) {
+            cookPass.cookedAny = cookMissingScene(*sceneProject) || cookPass.cookedAny;
+        }
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+            return;
+        }
+    }
+    // every scene done: the prefabs once, then game.json and the build files
+    cookPass.active = false;
+    if (cookPass.cookedAny) {
+        writeCookedPrefabs();
+    }
+    configureGenerator();
+}
+
+editor::Project::CookProgress editor::Project::getCookProgress() const {
+    CookProgress progress;
+    progress.pass = cookPass.id;
+    progress.active = cookPass.active;
+    progress.total = cookPass.queue.size();
+    progress.done = std::min(cookPass.next, cookPass.queue.size());
+    return progress;
+}
+
+void editor::Project::cancelCookPass() {
+    if (!cookPass.active) return;
+    // what it cooked stays, the rest waits for the next pass (or a script build)
+    cookPass.queue.resize(cookPass.next);
 }
 
 // The editor's cache held one generated C++ file per scene and prefab before S98: a build
@@ -9310,8 +9384,13 @@ std::vector<editor::SceneScriptSource> editor::Project::prepareScriptBuild() {
     return collectAllSceneCppScripts();
 }
 
+namespace {
+    // what a frame spends on the cook pass beyond its first scene
+    constexpr double COOK_PASS_FRAME_MS = 20.0;
+}
+
 void editor::Project::updateGeneratedSources() {
-    if (!generatedSourcesDirty.load() || isAnyScenePlaying()) {
+    if ((!generatedSourcesDirty.load() && !cookPass.active) || isAnyScenePlaying()) {
         return;
     }
     // An export clears, rewrites and copies the folder from its own thread: the flag stays set
@@ -9320,18 +9399,22 @@ void editor::Project::updateGeneratedSources() {
     if (generatedExports > 0) {
         return;
     }
-    generatedSourcesDirty.store(false);
+    if (!cookPass.active) {
+        generatedSourcesDirty.store(false);
 
-    // nothing to update until a save or play creates the build
-    std::error_code ec;
-    if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
-        return;
+        // nothing to update until a save or play creates the build
+        std::error_code ec;
+        if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
+            return;
+        }
+        startCookPass();
     }
 
+    // a scene a frame (the editor stays responsive while a big project's scenes cook)
     try {
-        writeMissingCookedScenes();
-        configureGenerator();
+        stepCookPass(COOK_PASS_FRAME_MS);
     } catch (const std::exception& e) {
+        cookPass.active = false;
         Out::error("Failed to update generated sources: %s", e.what());
     }
 }

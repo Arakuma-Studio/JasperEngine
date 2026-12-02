@@ -9,7 +9,8 @@
 #include "util/Util.h"
 
 #include "yaml-cpp/yaml.h"
-#include "asset/ExcludedFolders.h"
+#include "project/ProjectFileList.h"
+#include "jobs/JobSystem.h"
 
 #include <algorithm>
 #include <fstream>
@@ -58,7 +59,7 @@ namespace {
 
     // a model filename as the document stores it ("models/a.glb", "asset://models/a.glb") ->
     // asset-relative
-    std::string modelAssetPath(Project& project, const std::string& filename){
+    std::string modelAssetPathUncached(Project& project, const std::string& filename){
         if (filename.empty())
             return {};
         const fs::path absolute = project.resolveAssetPath(filename).lexically_normal();
@@ -95,6 +96,13 @@ bool ModelUsage::anyLod() const{
     return std::any_of(documents.begin(), documents.end(), [](const ModelDocumentUse& use){ return use.lodEnabled; });
 }
 
+// a model filename's asset path, once per refresh (both resolutions ask the file system)
+std::string ModelUsageIndex::modelAssetPath(Project& project, const std::string& filename){
+    if (const auto known = modelPaths.find(filename); known != modelPaths.end())
+        return known->second;
+    return modelPaths.emplace(filename, modelAssetPathUncached(project, filename)).first->second;
+}
+
 ModelUsageIndex& ModelUsageIndex::get(){
     static ModelUsageIndex* index = new ModelUsageIndex();
     return *index;
@@ -104,6 +112,7 @@ void ModelUsageIndex::clear(){
     docs.clear();
     scriptFiles.clear();
     scripts.clear();
+    modelPaths.clear();
     root.clear();
 }
 
@@ -233,33 +242,42 @@ void ModelUsageIndex::refresh(Project& project){
         return;
     std::set<std::string> seenDocs, seenScripts;
     bool scriptsChanged = false;
-    std::error_code ec;
-    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)){
-        const fs::path& path = it->path();
-        const fs::path relativePath = path.lexically_relative(root);
-        const std::string first = relativePath.begin() != relativePath.end() ? relativePath.begin()->string() : std::string();
-        if (it->is_directory(ec)){
-            if (!first.empty() && (first[0] == '.' || Project::isNonAssetTopLevelDir(first) || first == "build" || ExcludedFolders::isExcluded(path)))
-                it.disable_recursion_pending();
-            continue;
-        }
+    // the project's file list (what findProjectFiles walks, kept from the watcher's journal): a file
+    // whose serial is the one it was read at is unchanged, without a stat (#515: this walked and
+    // stated the whole project every two seconds while models waited to cook)
+    const std::vector<fs::path> files = project.findProjectFiles([](const std::string& path){
+        return Util::isSceneFile(path) || Util::isPrefabFile(path) || Util::isScriptFile(path) ||
+               fs::path(path).extension() == ".cpp" || fs::path(path).extension() == ".h";
+    });
+    ProjectFileList* list = project.getProjectFileList();
+    const bool vouched = list && list->vouched() && jobs::isMainThread();
+    modelPaths.clear();
+    for (const fs::path& relativePath : files){
         const std::string relative = relativePath.generic_string();
+        const fs::path path = root / relativePath;
         const std::string text = path.generic_string();
+        const uint64_t serial = vouched ? list->serialOf(relative) : 0;
         uint64_t size = 0;
         if (Util::isSceneFile(text) || Util::isPrefabFile(text)){
-            const int64_t stamp = stampOf(path, size);
             seenDocs.insert(relative);
             Document& doc = docs[relative];
+            if (serial != 0 && doc.serial == serial)
+                continue;
+            const int64_t stamp = stampOf(path, size);
+            doc.serial = serial;
             if (doc.stamp != stamp || doc.size != size){
                 doc.stamp = stamp;
                 doc.size = size;
                 doc.scene = Util::isSceneFile(text);
                 readDocument(project, path, relative, doc);
             }
-        }else if (Util::isScriptFile(text) || path.extension() == ".cpp" || path.extension() == ".h"){
-            const int64_t stamp = stampOf(path, size);
+        }else{
             seenScripts.insert(relative);
             Script& script = scriptFiles[relative];
+            if (serial != 0 && script.serial == serial)
+                continue;
+            const int64_t stamp = stampOf(path, size);
+            script.serial = serial;
             if (script.stamp != stamp || script.size != size){
                 script.stamp = stamp;
                 script.size = size;

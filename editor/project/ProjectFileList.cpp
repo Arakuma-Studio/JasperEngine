@@ -75,8 +75,8 @@ void ProjectFileList::clear() {
 
 bool ProjectFileList::journalUsable() const {
     const FileWatchService& watcher = FileWatchService::get();
-    if (!watcher.isAttached() || !watcher.flushIsDrain()) return false;
-    const fs::path watched = watcher.root();
+    if (!watcher.isAttached() || !watcher.flushIsDrain() || watcher.stats().state != FileWatchService::State::Watching) return false;
+    const fs::path watched = watcher.getRoot();
     std::error_code ec;
     return !watched.empty() && (watched == root || fs::equivalent(watched, root, ec));
 }
@@ -144,7 +144,8 @@ void ProjectFileList::eraseUnder(const std::string& relative) {
 }
 
 void ProjectFileList::addFolder(const std::string& relative) {
-    if (!keeps(relative)) return;
+    // the folder's own name and rules (a nested project, an Excluded Folder): asked of a file in it
+    if (!keeps(relative) || !keeps(relative + "/_")) return;
     Walked walked = walk(relative);
     if (walked.linked || !walked.blindFolders.empty()) {
         // a link or a folder the watcher does not see arrived: from now on the whole walk decides
@@ -234,6 +235,7 @@ const std::vector<std::string>& ProjectFileList::files() {
         }
         walkNow();
         valid = false;
+        journalVouched = false;
     } else if (!valid) {
         // the walk prime() started (or one now), then what the journal holds since it began
         if (!takePrime()) walkNow();
@@ -241,6 +243,7 @@ const std::vector<std::string>& ProjectFileList::files() {
     } else if (!applyJournal()) {
         walkNow();
     }
+    if (valid) journalVouched = true;
     walkBlind();
     if (sortedDirty) {
         sorted.clear();

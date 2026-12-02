@@ -1,0 +1,252 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// Issue #515: the project's file list follows the file watcher's journal instead of walking the
+// project on every call, and what reads it (the shader keys' scripts and prefabs, the model usage
+// index) reads a file again only when the journal says it changed. Whatever happened on disk (files
+// added, written, deleted, renamed, folders renamed and added, an Excluded Folder, a folder the
+// watcher leaves out by name), the answers equal those of a cold walk that reads everything.
+
+#include <gtest/gtest.h>
+
+#include "support/EditorTestSupport.h"
+#include "support/TestTempDir.h"
+
+#include "Project.h"
+#include "io/watch/FileWatchService.h"
+#include "model/ModelUsage.h"
+#include "project/ProjectFileList.h"
+#include "reload/HotReloadService.h"
+#include "shader/ShaderListCache.h"
+
+#include "yaml-cpp/yaml.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace ProjectFileListTest_cpp {
+
+namespace fs = std::filesystem;
+using namespace jasperengine;
+using namespace jasperengine::editor;
+using namespace jasperengine::editor::test;
+
+namespace {
+
+    void projectFileListWrite(const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+    }
+
+    std::string projectFileListRead(const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+    // a scene using the panel model: submesh 1 blended, a mesh collider from it
+    const char* const kModelScene =
+        "id: 70\nname: Models\nsceneType: scene_3d\nentities:\n"
+        "  - type: Entity\n    entity: 1001\n    name: Panel\n    components:\n"
+        "      model:\n        filename: models/panel.gltf\n"
+        "      mesh:\n        submeshes:\n          - material: {alphaMode: ALPHA_OPAQUE}\n            overrideFields: 0\n"
+        "          - material: {alphaMode: BLEND}\n            overrideFields: 32\n"
+        "      rigidbody:\n        colliders:\n          - {type: mesh, source: entity_mesh}\n";
+
+    // tools/fixtures/prefab-runtime (Enemy nests Wheel) with two closed copies of its scene, the
+    // panel model's scenes, docs/ excluded and a node_modules folder (the watcher leaves it out)
+    void projectFileListFixture(const fs::path& root) {
+        fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", root, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        const std::string main = projectFileListRead(root / "Main Scene.scene");
+        for (int level : {2, 3}) {
+            std::string copy = main;
+            const std::string head = "id: 1\nname: Main Scene\n";
+            ASSERT_EQ(copy.rfind(head, 0), 0u);
+            copy.replace(0, head.size(), "id: " + std::to_string(level) + "\nname: Level" + std::to_string(level) + "\n");
+            projectFileListWrite(root / ("Level" + std::to_string(level) + ".scene"), copy);
+        }
+        projectFileListWrite(root / "levels" / "Models.scene", kModelScene);
+        projectFileListWrite(root / "docs" / "notes.lua", "-- Transition createMeshCollider\n");
+        projectFileListWrite(root / "node_modules" / "lib" / "util.lua", "return {}\n");
+        YAML::Node yaml = YAML::LoadFile((root / "project.yaml").string());
+        yaml["scenes"].push_back(YAML::Load("{filepath: Level2.scene}"));
+        yaml["scenes"].push_back(YAML::Load("{filepath: Level3.scene}"));
+        yaml["excludedFolders"].push_back("docs");
+        std::ofstream(root / "project.yaml", std::ios::binary | std::ios::trunc) << YAML::Dump(yaml) << "\n";
+    }
+
+    std::set<ShaderKey> projectFileListBuildKeys(Project& project) {
+        std::set<ShaderKey> keys;
+        project.collectBuildShaderKeys(keys);
+        return keys;
+    }
+
+    // what the answers are, for one state of the disk
+    struct Answers {
+        std::vector<std::string> files;
+        std::set<ShaderKey> mainKeys;
+        std::set<ShaderKey> buildKeys;
+        std::vector<std::string> scriptReaders;
+        int panelObjects = 0;
+        std::set<std::pair<int, int>> panelBlended;
+        std::vector<std::string> panelReaders;
+        size_t panelDocuments = 0;
+
+        bool operator==(const Answers&) const = default;
+    };
+
+    class ProjectFileListTest : public ::testing::Test {
+    protected:
+        jasperengine::test::TestTempDir dir{"project-file-list"};
+        std::unique_ptr<Project> project;
+        HotReloadService& service = HotReloadService::get();
+        ModelUsageIndex usage;
+
+        static void SetUpTestSuite() { ensureEngine(); }
+
+        void SetUp() override {
+            projectFileListFixture(dir.path());
+            project = std::make_unique<Project>();
+            project->setSkipProjectLock(true);
+            ASSERT_TRUE(project->loadProject(dir.path(), false));
+            ASSERT_NE(project->getProjectFileList(), nullptr);
+            watch();
+        }
+        void TearDown() override {
+            service.stopWatching();
+            ModelUsageIndex::get().clear();
+            if (project) closeProject(*project);
+            project.reset();
+        }
+        void watch() {
+            service.startWatching(*project);
+            ASSERT_TRUE(FileWatchService::get().isAttached());
+            ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+        }
+        SceneProject* mainScene() {
+            for (SceneProject& scene : project->getScenes()) {
+                if (scene.name == "Main Scene") return &scene;
+            }
+            return nullptr;
+        }
+        Answers answers(ModelUsageIndex& index) {
+            Answers out;
+            out.files = project->getProjectFileList()->files();
+            project->collectRequiredShaderKeys(mainScene(), out.mainKeys);
+            out.buildKeys = projectFileListBuildKeys(*project);
+            index.refresh(*project);
+            out.scriptReaders = index.scriptReaders();
+            const ModelUsage panel = index.usageOf("models/panel.gltf");
+            out.panelObjects = panel.objects();
+            out.panelBlended = panel.blended();
+            out.panelReaders = panel.readers;
+            out.panelDocuments = panel.documents.size();
+            return out;
+        }
+        // the journal's answers, then a cold walk's (the watcher stopped: every file listed and read
+        // again, an index that has read nothing)
+        void expectTheSame(const std::string& after) {
+            ProjectFileList& list = *project->getProjectFileList();
+            const size_t walksBefore = list.stats().walks;
+            const Answers journal = answers(ModelUsageIndex::get());
+            EXPECT_EQ(list.stats().walks, walksBefore) << after << ": the journal answered without a walk";
+            EXPECT_TRUE(list.vouched()) << after;
+
+            service.stopWatching();
+            ModelUsageIndex cold;
+            const Answers walked = answers(cold);
+            EXPECT_FALSE(list.vouched()) << after;
+            watch();
+            (void)list.files();
+
+            EXPECT_EQ(journal.files, walked.files) << after;
+            EXPECT_EQ(journal.mainKeys, walked.mainKeys) << after;
+            EXPECT_EQ(journal.buildKeys, walked.buildKeys) << after;
+            EXPECT_EQ(journal.scriptReaders, walked.scriptReaders) << after;
+            EXPECT_EQ(journal.panelObjects, walked.panelObjects) << after;
+            EXPECT_EQ(journal.panelBlended, walked.panelBlended) << after;
+            EXPECT_EQ(journal.panelReaders, walked.panelReaders) << after;
+            EXPECT_EQ(journal.panelDocuments, walked.panelDocuments) << after;
+        }
+        bool listed(const std::string& relative) {
+            const std::vector<std::string>& files = project->getProjectFileList()->files();
+            return std::find(files.begin(), files.end(), relative) != files.end();
+        }
+    };
+
+}
+
+TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
+    ASSERT_NE(mainScene(), nullptr);
+    ASSERT_NE(mainScene()->scene, nullptr);
+    (void)project->getProjectFileList()->files();
+    expectTheSame("the project as it opened");
+    EXPECT_TRUE(listed("prefabs/Wheel.prefab"));
+    EXPECT_FALSE(listed("docs/notes.lua")) << "an Excluded Folder";
+    EXPECT_TRUE(listed("node_modules/lib/util.lua")) << "the walk enters it, the watcher does not";
+
+    // added and written: a script the keys and the index read, a prefab, a scene, a nested prefab edited
+    projectFileListWrite(dir.path() / "scripts" / "Fade.lua", "-- Transition.play()\nself.body:createMeshCollider()\n");
+    fs::copy_file(dir.path() / "prefabs" / "Bullet.prefab", dir.path() / "prefabs" / "Bullet2.prefab");
+    projectFileListWrite(dir.path() / "levels" / "More.scene", std::string(kModelScene).replace(4, 2, "71"));
+    projectFileListWrite(dir.path() / "prefabs" / "Wheel.prefab", projectFileListRead(dir.path() / "prefabs" / "Wheel.prefab") + "\n# edited\n");
+    expectTheSame("files added and written");
+    EXPECT_TRUE(listed("scripts/Fade.lua"));
+
+    // deleted and renamed: a script, a prefab, a folder of scenes
+    fs::remove(dir.path() / "scripts" / "Fade.lua");
+    fs::rename(dir.path() / "prefabs" / "Bullet2.prefab", dir.path() / "prefabs" / "Shot.prefab");
+    fs::rename(dir.path() / "levels", dir.path() / "stages");
+    expectTheSame("a file deleted, a file and a folder renamed");
+    EXPECT_FALSE(listed("scripts/Fade.lua"));
+    EXPECT_TRUE(listed("prefabs/Shot.prefab"));
+    EXPECT_TRUE(listed("stages/Models.scene"));
+    EXPECT_FALSE(listed("levels/Models.scene"));
+
+    // a folder arriving whole, the Excluded Folder and the one the watcher does not see written to
+    fs::copy(dir.path() / "stages", dir.path() / "copied", fs::copy_options::recursive);
+    projectFileListWrite(dir.path() / "docs" / "more.lua", "-- Outline\n");
+    projectFileListWrite(dir.path() / "node_modules" / "lib" / "fade.lua", "-- Transition createMeshCollider\n");
+    expectTheSame("a folder copied in, an excluded and an unwatched one written");
+    EXPECT_TRUE(listed("copied/More.scene"));
+    EXPECT_TRUE(listed("node_modules/lib/fade.lua"));
+    EXPECT_FALSE(listed("docs/more.lua"));
+    EXPECT_GT(project->getProjectFileList()->stats().changesApplied, 0u);
+}
+
+// Every closed scene read in one pass reads the same prefabs: gathered once, the keys are those
+// each scene's own gathering gives (a pass of one scene per call)
+TEST(ProjectFileListShaderKeys, ClosedScenesReadTogetherAsOneByOne) {
+    ensureEngine();
+    std::map<std::string, std::set<ShaderKey>> together, oneByOne;
+    for (bool batched : {true, false}) {
+        jasperengine::test::TestTempDir dir{batched ? "closed-keys-together" : "closed-keys-one-by-one"};
+        projectFileListFixture(dir.path());
+        auto project = std::make_unique<Project>();
+        project->setSkipProjectLock(true);
+        ASSERT_TRUE(project->loadProject(dir.path(), false));
+        if (batched) {
+            ASSERT_TRUE(project->refreshClosedSceneShaderKeys().complete());
+        } else {
+            ShaderListLimit one;
+            one.maxScenes = 1;
+            for (int i = 0; i < 10 && !project->refreshClosedSceneShaderKeys(one).complete(); i++) {}
+        }
+        std::map<std::string, std::set<ShaderKey>>& keys = batched ? together : oneByOne;
+        for (const SceneProject& scene : project->getScenes()) {
+            if (!scene.scene) keys[scene.name] = scene.shaderKeys;
+        }
+        closeProject(*project);
+    }
+    ASSERT_EQ(together.size(), 2u);
+    EXPECT_FALSE(together.begin()->second.empty());
+    EXPECT_EQ(together, oneByOne);
+}
+
+}  // namespace ProjectFileListTest_cpp
