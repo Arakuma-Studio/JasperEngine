@@ -9303,7 +9303,20 @@ void editor::Project::stepCookPass(double budgetMs) {
             return;
         }
     }
-    // every scene done: the prefabs once, then game.json and the build files
+    // every scene done: the build's prefabs loaded a few a frame (the cook below loads what is not
+    // loaded any more), then cooked once, then game.json and the build files
+    if (cookPass.cookedAny) {
+        if (!cookPass.prefabsListed) {
+            for (const PrefabSceneInfo& info : collectAllPrefabs()) cookPass.prefabs.push_back(info.prefabPath);
+            cookPass.prefabsListed = true;
+        }
+        while (cookPass.nextPrefab < cookPass.prefabs.size()) {
+            loadPrefabAsset(cookPass.prefabs[cookPass.nextPrefab++]);
+            if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+                return;
+            }
+        }
+    }
     cookPass.active = false;
     if (cookPass.cookedAny) {
         writeCookedPrefabs();

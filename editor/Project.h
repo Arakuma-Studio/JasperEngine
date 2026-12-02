@@ -1734,6 +1734,9 @@ namespace jasperengine::editor{
             size_t next = 0;
             bool cookedAny = false;
             bool active = false;
+            std::vector<std::filesystem::path> prefabs;   // the build's, loaded ahead of their cook
+            size_t nextPrefab = 0;
+            bool prefabsListed = false;
         };
         CookPass cookPass;
         uint64_t cookPassCounter = 0;
