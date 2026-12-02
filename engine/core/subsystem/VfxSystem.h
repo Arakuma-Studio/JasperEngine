@@ -113,6 +113,8 @@ namespace jasperengine{
         void stop(Entity entity);
         void seek(Entity entity, double seconds);
         bool isPlaying(Entity entity) const;
+        // the system's own pause (Edit mode) stays callable beside a component's
+        using SubSystem::isPaused;
         bool isPaused(Entity entity) const;
         double getTime(Entity entity) const;
         // the effect's duration (0 before it loads)
