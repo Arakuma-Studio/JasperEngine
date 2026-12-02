@@ -112,9 +112,6 @@ void vfxedit::drawVfxAssetPage(Project* project, const fs::path& asset) {
     VisualEffectDocument& document = *state.document;
     const vfx::VfxDocument& doc = document.doc();
 
-    drawVfxAssetPreview(project, document);
-    drawVfxAssetChecks(project, document);
-
     if (ImGui::Button(ICON_FA_PEN_TO_SQUARE " Open in Visual Effect Designer", ImVec2(-1.0f, 0.0f))) {
         getEditorHost().openVisualEffect(project, document.absolutePath());
     }
@@ -175,6 +172,10 @@ void vfxedit::drawVfxAssetPage(Project* project, const fs::path& asset) {
     ImGui::EndDisabled();
     if (!state.commitError.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", state.commitError.c_str());
 
+    // the effect's own fields first, then what plays them: drawn before them, the preview and the
+    // Checks table pushed Duration, Loop and Seed below a short Inspector
+    drawVfxAssetPreview(project, document);
+
     // (a commit above reloaded the document: read it again)
     const vfx::VfxDocument& shown = document.doc();
     ImGui::Spacing();
@@ -219,6 +220,8 @@ void vfxedit::drawVfxAssetPage(Project* project, const fs::path& asset) {
             ImGui::TextWrapped("%s", text.c_str());
         }
     }
+
+    drawVfxAssetChecks(project, document);
 }
 
 void vfxedit::drawVfxAssetPreview(Project* project, VisualEffectDocument& document) {
