@@ -73,6 +73,8 @@ ImTextureID TitleLayerThumbnails::thumbnail(const std::string& slot, const std::
     entry.doc = doc;
     entry.bounds = bounds;
     entry.side = pixels;
+    entry.visible = visible;
+    entry.frame = ImGui::GetFrameCount();
     if (entry.request) TitlePreviewQueue::editor().setVisible(entry.request, visible);
     // a settled new key asks for a render (the shown picture stays until it is done)
     if (visible && entry.wantedKey != entry.key && entry.wantedKey != entry.requestKey && t - entry.wantedSince >= SETTLE_SECONDS && !bounds.empty()) {
@@ -133,6 +135,17 @@ void TitleLayerThumbnails::cancelAll() {
     }
     entries.clear();
     recency.clear();
+}
+
+size_t TitleLayerThumbnails::changingCount() const {
+    const int frame = ImGui::GetFrameCount();
+    size_t n = 0;
+    for (const auto& [slot, entry] : entries) {
+        const bool shown = entry.visible && entry.frame >= frame - 1;
+        const bool settling = shown && !entry.bounds.empty() && entry.wantedKey != entry.key && entry.wantedKey != entry.requestKey;
+        if ((entry.request && shown) || settling) n++;
+    }
+    return n;
 }
 
 size_t TitleLayerThumbnails::pendingCount() const {

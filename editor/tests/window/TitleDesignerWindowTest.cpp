@@ -661,6 +661,8 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
             titledesigner::TitleCanvasView::processFrame();
         };
         ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
+        // the Layers thumbnails would keep it busy here (no queue runs them)
+        ASSERT_TRUE(window->setPanel("properties", &error)) << error;
         titledesigner::TitleCanvasView* canvas = DesignerAccess::canvas(*window);
         ASSERT_TRUE(canvas);
         canvas->clear();
@@ -738,6 +740,26 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheLoadingModalCoversIt) {
         DesignerAccess::drawFrame(*window);
         DesignerAccess::drawFrame(*window);
         EXPECT_FALSE(window->state().value("covered", true)) << "closed";
+    });
+}
+
+// #646: a Layers thumbnail (or a Library tile) whose layer changed is a picture still to come: it
+// settles, then renders through the preview queue (whose shader builds open the Loading modal), so
+// the state counts it in previews_pending and says busy (test_title_designer_window screenshotted
+// the window while the tiles re-rendered). The queue is not run here: the request stays pending.
+TEST(TitleDesignerWindowDeathTest, BusyWhileLayerThumbnailsRender) {
+    IN_EDITOR("thumbsbusy", {
+        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
+        const fs::path file = newTitle(w, "thumbsbusy");
+        std::string error;
+        ASSERT_TRUE(window->open(file, &error)) << error;
+        ASSERT_TRUE(window->setPanel("layers", &error)) << error;
+        ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
+        DesignerAccess::canvas(*window)->clear();
+        for (int i = 0; i < 3; i++) DesignerAccess::drawFrame(*window);
+        const ta::Json state = window->state();
+        EXPECT_GT(state.value("previews_pending", 0), 0) << "the Title layer's thumbnail is still to come";
+        EXPECT_TRUE(state.value("busy", false)) << "busy while it is";
     });
 }
 

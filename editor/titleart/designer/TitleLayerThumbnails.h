@@ -60,6 +60,9 @@ namespace jasperengine::editor::titledesigner {
         void process();
         void cancelAll();
         size_t pendingCount() const;
+        // the pictures shown (visible) last frame that change without an edit: rendering, or a new
+        // key settling before its render is asked for
+        size_t changingCount() const;
         size_t requestCount() const { return requests; }
         // tests: the settle clock
         void setClock(std::function<double()> clock) { clockFn = std::move(clock); }
@@ -77,6 +80,8 @@ namespace jasperengine::editor::titledesigner {
             std::shared_ptr<const jasperengine::titleart::TitleArtDoc> doc;
             jasperengine::titleart::TitleRect bounds;
             int side = 48;
+            bool visible = false;
+            int frame = -1;                 // the ImGui frame that last asked for it
         };
         Project* project = nullptr;
         TitlePreviewOwner owner = 0;

@@ -325,8 +325,8 @@ void TitleDesignerWindow::commitNamed(const ta::Json& ops, const std::string& na
 bool TitleDesignerWindow::needsFrames() const {
     if (!windowOpen || !canvas) return false;
     const titledesigner::CanvasRenderInfo& info = canvas->info();
-    return info.busy || info.rebuilding || info.settling || timedMessagesLeft() > 0.0 || now() - lastViewChange < 0.5 || doc.gestureActive() || (thumbnails && thumbnails->pendingCount() > 0) ||
-           (libraryTiles && libraryTiles->pendingCount() > 0) ||
+    return info.busy || info.rebuilding || info.settling || timedMessagesLeft() > 0.0 || now() - lastViewChange < 0.5 || doc.gestureActive() ||
+           (thumbnails && thumbnails->changingCount() > 0) || (libraryTiles && libraryTiles->changingCount() > 0) ||
            textEditing() || drag != Drag::None || !livePreviews.empty() || titledesigner::engineFramesWanted();
 }
 
@@ -548,7 +548,11 @@ ta::Json TitleDesignerWindow::state() const {
     out["tool"] = toolName(currentTool);
     // the editor's Loading modal dims the window, as a screenshot shows it, until it closes by itself
     out["covered"] = EditorModal::progressOpen();
-    out["busy"] = (canvas ? canvas->info().busy || canvasRendersAgain() : false) || EditorModal::progressOpen();
+    // the Layers thumbnails and Library tiles still rendering change the window too (and their
+    // shader builds open the Loading modal)
+    const size_t previews = (thumbnails ? thumbnails->changingCount() : 0) + (libraryTiles ? libraryTiles->changingCount() : 0);
+    out["previews_pending"] = previews;
+    out["busy"] = (canvas ? canvas->info().busy || canvasRendersAgain() : false) || EditorModal::progressOpen() || previews > 0;
     out["staged"] = doc.gestureActive() && doc.hasStaged();
     out["preview_active"] = doc.previewActive();
     out["last_render_ms"] = canvas ? canvas->info().lastRenderMs : 0.0;
