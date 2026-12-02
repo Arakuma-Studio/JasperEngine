@@ -521,6 +521,43 @@ async def test_variant_synchronous_creation():
     await flip_test({"JASPER_ASYNC_SHADERS": "sync"}, VARIANT_CHANGE)
 
 
+LAYER_LOADER = """local LayerLoader = { properties = {} }
+function LayerLoader:init()
+    SceneManager.addChildScene("Layer")
+end
+return LayerLoader
+"""
+
+
+async def test_layer_scene_settles_while_held():
+    """A scene the game adds next to the played one (a child scene, the arcade's set-up) changes a
+    mesh's material at game frame AT while a take records: the new variant's pipelines are held back
+    (JASPER_ASYNC_SHADERS_DELAY_MS), the take holds the game for them, and the child scene's mesh swaps
+    to the new variant and settles during the hold, with no warning, as the played scene's does"""
+    async with Editor(create=True, name="Held Layer", env={"JASPER_ASYNC_SHADERS_DELAY_MS": "400"}) as ed:
+        await ed.call("tool_groups", enable=["editor_tools"])
+        await ed.call("set_project_settings", values={"graphics.canvas_width": WIDTH, "graphics.canvas_height": HEIGHT})
+        layer = (await ed.call("create_scene", name="Layer", type="3D", path="scenes/Layer"))["scene"]["id"]
+        red = write_image(ed, "red", (230, 30, 30))
+        await ed.call("sync_files")
+        box = (await ed.call("create_entity", scene=layer, type="box", name="Box"))["entity_id"]
+        await ed.call("set_properties", scene=layer, entity=box, values={"mesh": {"submeshes[0].material.baseColorTexture": red}})
+        await ed.call("create_script", kind="lua", name="Flip", content=FLIP.replace("AT", str(AT)).replace("CHANGE", VARIANT_CHANGE),
+                      scene=layer, entity=box)
+        await ed.call("save_scene", scene=layer)
+        main = (await ed.call("create_scene", name="Main", type="3D", path="scenes/Main"))["scene"]["id"]
+        loader = (await ed.call("create_entity", scene=main, type="empty", name="Loader"))["entity_id"]
+        await ed.call("create_script", kind="lua", name="LayerLoader", content=LAYER_LOADER, scene=main, entity=loader)
+        camera = (await ed.call("create_entity", scene=main, type="camera", name="Camera"))["entity_id"]
+        await ed.call("set_main_camera", scene=main, entity=camera)
+        await ed.call("set_transform", scene=main, entity=camera, position=[0.4, 0.5, 1.6])
+        await ed.call("save_scene", scene=main)
+        r = await ed.call("record_game", frames=FRAMES, fps=30, format="png", width=WIDTH, height=HEIGHT, output=str(ed.scratch.root / "layer"),
+                          timeout_seconds=600)
+        ed.check_eq(r["frames"], FRAMES, f"{json.dumps(r)[:600]}")
+        ed.check_eq(r["warnings"], [], "the child scene settled while the take held the game")
+
+
 async def test_loading_past_the_limit_fails():
     """A load past the wait's limit fails the recording, naming it: it never records the stand-in. The
     delay holds every texture decode: the box starts without a texture, or frame 0 waits for red.png

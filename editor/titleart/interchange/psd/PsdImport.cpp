@@ -16,6 +16,7 @@
 #include "titleart/library/TitleLibraryApply.h"
 #include "titleart/library/TitleLibraryFormats.h"
 #include "util/Sha256.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -137,6 +138,7 @@ namespace {
             std::error_code ec;
             size_t seen = 0;
             for (fs::recursive_directory_iterator it(assetsDir, ec), end; !ec && it != end && seen < 4000; it.increment(ec)) {
+                if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
                 if (!it->is_regular_file(ec)) continue;
                 const std::string ext = lower(it->path().extension().string());
                 if (ext != ".ttf" && ext != ".otf" && ext != ".ttc") continue;

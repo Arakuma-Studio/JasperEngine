@@ -31,6 +31,7 @@
 #include "window/ProjectWindow.h"
 
 #include "imgui_internal.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2194,7 +2195,7 @@ void editor::PaletteWindow::drawUsage() {
             for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
                 if (ec) break;
                 const fs::path& path = it->path();
-                if (it->is_directory(ec) && !path.filename().empty() && path.filename().string()[0] == '.') {
+                if (it->is_directory(ec) && ((!path.filename().empty() && path.filename().string()[0] == '.') || ExcludedFolders::isExcluded(path))) {
                     it.disable_recursion_pending();
                     continue;
                 }

@@ -807,3 +807,101 @@ Recorded by the implementation (branch `feature/s41-pixel-perfect-camera`).
     project's Pixels Per Unit (S44 used 1 until S41 landed), and changing the project's value
     imports those sheets again. A sheet Sprite's own Pixels Per Unit, when not 0, wins over its
     sheet's, as it does over the project's for a texture Sprite.
+
+## Addendum A: Keep Project Canvas (#350)
+
+### Problem
+
+While it drives the main camera, the component sets the game's canvas to its base resolution and its
+view to the integer viewport. A game whose HTML UI is laid out at the project canvas (the arcade
+port's shell, 1920 x 1080 documents) then sees that UI laid out at the art's size (about 313 x 176).
+The component also does nothing on a perspective camera. A 2.5D game draws its sprites on the
+z = 0 plane through a perspective camera (the port's L scene: 100 units away, Unity's orthographic
+size 11 = 176 art pixels at PPU 8). So the port replaced the component with a script
+(`LCamera.lua`, ledger R230): k = round(screen height / 176) screen pixels per art pixel, a
+view height of screen height / (PPU k), and the camera on whole screen pixels.
+
+Unity users expect what Unity does there. With URP 2D's Pixel Perfect Camera and a
+Screen Space - Overlay canvas, the UI is never affected by the camera: the camera's orthographic
+size becomes screen height / (2 k PPU) (no crop frame, no upscale render texture), the world fills
+the screen at a whole k, and the overlay canvas keeps the screen's own layout. HTML UI documents
+here are that overlay canvas: since #324 they fill the view in screen space under any camera.
+
+### Options
+
+1. **The world in a viewport of its own.** The world passes draw into k x B centred in the
+   project's view (bars around it), while the canvas, HTML UI and input keep the whole view. This
+   needs a second viewport through every pass that takes the frame's view rect: the colour,
+   SSR, post-processing, fixed-resolution, uber and blit paths, and the editor's views. They all
+   read one `targetViewRect()` today. The bars would also sit under a UI that does not know them.
+2. **A fractional base drawn over the project's view (Integer Expand).** The canvas, the view
+   rect and the UI stay the project's. k = the largest whole number at which the reference
+   fits in the project's view, and the camera spans view / k base pixels, a fraction
+   when k does not divide the view. Every base pixel is then exactly k x k screen pixels, the
+   world fills the view, and there are no bars. It is Unity's behaviour, and the port's script
+   without its rounding to the nearest k.
+3. **A render texture of the world, blitted at k into the view.** This makes the world a separate
+   pass with a composite, the cost option 2 avoids. It also loses the HTML UI's draw order between
+   layer scenes.
+
+**Chosen: option 2.** It works on all five backends with the passes as they are: one projection
+and one snap grid, no extra target, no MRT, no compute. It costs nothing when the option is off
+(the old path is unchanged), it is the cheapest on mobile and web (no target, no blit), and it is
+what Unity users expect.
+
+### Requirements
+
+- **KR1. Field.** `keepProjectCanvas` (Inspector "Keep Project Canvas", default false, written only
+  when on: old scenes are unchanged, no version bump).
+- **KR2. Canvas, view and UI unchanged.** With the option on, the component publishes no
+  `PixelPerfectViewRequest`. The Engine's canvas, view rect, input mapping, Canvas Scaler and HTML
+  UI documents are exactly what the project's Scaling Mode gives without the component. The Game
+  view and exports lay out as without it.
+- **KR3. Integer layout over the view.** For a view of W x H screen pixels (the project's view
+  rect, inside any letterbox the project's Scaling Mode makes; the Game view's size in the editor):
+  - k = fitScale(W, H, reference), capped by the Game view's Pixel Scale.
+  - The camera spans W / k x H / k base pixels: `PixelPerfectLayout::extentWidth/extentHeight`,
+    with `baseWidth/baseHeight` their floors.
+  - The viewport is the whole view, with no bars (Letterbox Color is unused).
+  - Upscale Mode and Upscale Render Texture do not apply: drawn directly, as Integer Expand.
+  - The reference resolution is a minimum: wider views see more world.
+- **KR4. Orthographic camera.** The clips span extent / PPU world units from the camera's
+  position, as the canvas mode's. The snap grid is `extentWidth x extentHeight` cells over the view,
+  so the vertex rule rounds to whole base pixels of k x k screen pixels.
+- **KR5. Perspective camera.** A perspective camera with the option on draws the plane z = 0 (where
+  2.5D sprites live) at k screen pixels per base pixel. The projection's vertical field of view
+  spans extentHeight / PPU world units at the camera's distance to that plane along its view
+  direction. The aspect is the extent's, and the stored `yfov` is left alone (the drive replaces the
+  projection matrix after `updateCamera`). If the camera does not face the plane (distance <= 0) it
+  is not driven. Without the option, a perspective camera stays inert, as before.
+- **KR6. Snapping, rotation, smoothing.** The camera position snaps to whole base pixels (R8), and
+  sub-pixel smoothing moves the world image by whole screen pixels through the projection (direct
+  mode, R12). Input is not shifted, because the canvas did not move. Rotation and the per-draw
+  rules are as in the canvas mode.
+- **KR7. Editor.** The Inspector's Current Pixel Ratio reports "k x - extent in W x H, canvas kept",
+  and greys out Upscale Mode, Upscale Render Texture and Letterbox Color while the option is on. The
+  perspective warning becomes "on a perspective camera turn on Keep Project Canvas". The Scene
+  view's frame shows the extent.
+- **KR1b. Assets Pixels Per Unit.** `assetsPixelsPerUnit` (Unity's "Assets Pixels Per Unit",
+  default 0 = the project's Pixels Per Unit, at most 256, written only when set). It is the base
+  pixel's world size for this camera, in both modes. This serves a game whose minigames use other
+  art densities than the project's: the arcade port's project is at PPU 1, and its L scene is at 8.
+- **KR8. Lua and MCP.** `PixelPerfectCamera.keepProjectCanvas` (Lua, C++). MCP reaches it through
+  `set_properties` / `get_entity` (`pixelperfectcamera.keepProjectCanvas`), like the other fields.
+- **KR9. Dynamic resolution and Render Scale.** The layout uses the view rect's screen pixels. A
+  render scale below 1 renders the frame smaller and scales it up, which no Pixel Perfect mode can
+  keep whole. `check_pixel_art`'s `render_scale` check reports it, as for the canvas mode. The safe
+  area is a layout input of the UI only, so it does not move the world.
+
+### Acceptance
+
+- **KA1** (GPU, glcore and Vulkan): a 320 x 180 checker at PPU 1, the option on, views of
+  1280 x 720, 1366 x 768, 1920 x 1080 and 1281 x 721 under a 1920 x 1080 project canvas. Every run
+  of equal colour in the art is k pixels (k = 4, 4, 6, 4). The Engine's canvas and view rect equal
+  the ones the same view gives without the component.
+- **KA2** (GPU): the same through a perspective camera 100 units from the plane at PPU 8: runs of
+  k pixels.
+- **KA3** (pure): `computeWorldPixelLayout`'s k and extents at those sizes.
+- **KA4** (real case): a scratch copy of the arcade port's L scene, `LCamera`'s script grid off and
+  the component on. Its art is on k x k pixels at 720, 768 and 1080 high, and the shell's
+  1920 x 1080 HTML UI is unchanged.

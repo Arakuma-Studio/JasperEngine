@@ -234,9 +234,11 @@ void listMissingAssetsTool(const CallPtr& call) {
                 if (inScope(referrer)) referrers.push_back(referrerJson(referrer));
             }
             if (referrers.empty()) continue;
-            missing.push_back({{"guid", group.guid.isNull() ? Json(nullptr) : Json(group.guid.str())},
-                               {"expected_type", assetTypeName(group.expected)}, {"last_path", group.lastPath},
-                               {"referrers", referrers}});
+            Json item = {{"guid", group.guid.isNull() ? Json(nullptr) : Json(group.guid.str())},
+                         {"expected_type", assetTypeName(group.expected)}, {"last_path", group.lastPath},
+                         {"referrers", referrers}};
+            if (!group.excludedBy.empty()) item["excluded_by"] = group.excludedBy;
+            missing.push_back(std::move(item));
         }
         Json healed = Json::array();
         for (const MissingAssetTracker::ResolvedByPath& entry : tracker.getResolvedByPath()) {
@@ -258,6 +260,9 @@ void listMissingAssetsTool(const CallPtr& call) {
                            " resolved by path, " + std::to_string(orphans.size()) + " orphan meta(s).";
         for (const Json& group : missing) {
             text += "\n" + group["last_path"].get<std::string>() + " (" + std::to_string(group["referrers"].size()) + " reference(s))";
+            if (group.contains("excluded_by")) {
+                text += ": inside the Excluded Folders entry \"" + group["excluded_by"].get<std::string>() + "\" (editor.excluded_folders)";
+            }
         }
         Json result{{"missing", missing}, {"resolved_by_path", healed}, {"orphan_metas", orphans}};
         // only when a linked folder can't be written: a project without one reads as it did

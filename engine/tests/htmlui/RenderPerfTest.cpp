@@ -32,7 +32,8 @@
 // median of the measured frames, each started with the GPU idle (finishGpu: the software
 // rasterizer's threads, one per core, would otherwise take the cores from the engine's thread
 // while they draw the last frame, more for the heavier frame); gates take the least of up to 3 runs and the
-// JASPER_HTMLUI_PERF_SLACK factor (compat/PerfFixtures.h). Results go to
+// JASPER_HTMLUI_PERF_SLACK factor (compat/PerfFixtures.h). B1's and the gathering's budgets are enforced only
+// with that variable set (benchmarkPerfSlack: the benchmark run, CI's htmlui lane) and printed elsewhere. Results go to
 // build/<platform>/htmlui-render-bench[-vulkan].json and the table to docs/html-ui/render-benchmark.md.
 
 #include "FixtureRunner.h"
@@ -327,11 +328,14 @@ namespace {
 
 TEST(HtmlUIRenderPerf, B1Examples){
     JASPER_REQUIRE_GPU();
-    const double slack = compat::perfSlack();
+    // the CPU-time budgets are the benchmark run's (JASPER_HTMLUI_PERF_SLACK set): their margins are a few
+    // hundredths of a ms, under another machine's run-to-run noise, so elsewhere they are printed
+    const double slack = compat::benchmarkPerfSlack();
+    const auto budget = [&](const BenchRun& b){ return b.engineMs * 1.05 * slack + 0.05; };
     for (const char* example : examples){
         BenchRun baseline, s16;
         const std::string asset = std::string(example) + "/" + example + ".html";
-        both(asset, 1280, baseline, s16, [&](const BenchRun& b){ return b.engineMs * 1.05 * slack + 0.05; }, examplesRoot().string());
+        both(asset, 1280, baseline, s16, slack > 0.0 ? std::function<double(const BenchRun&)>(budget) : nullptr, examplesRoot().string());
         record(std::string("B1 ") + example, baseline, s16);
         // R21's "<= 30 % of the baseline and <= 40" is reported, not gated (spec Deviations): the
         // examples' draws are mostly their effects' passes (filters, backdrop blurs, gradients,
@@ -339,12 +343,21 @@ TEST(HtmlUIRenderPerf, B1Examples){
         const bool target = s16.maxDraws <= std::max(1u, (uint32_t)(0.30 * baseline.maxDraws)) && s16.maxDraws <= 40u;
         std::printf("[ ui-bench ] %-24s R21 draw target (<= 30 %%, <= 40): %s\n", "", target ? "met" : "not met");
         EXPECT_LE(s16.maxDraws, baseline.maxDraws) << example;
-        EXPECT_LE(s16.engineMs, baseline.engineMs * 1.05 * slack + 0.05) << example;
         // S92 R33
         const BenchRun kept = keptRun(asset, examplesRoot().string());
         reportSignature(std::string("B1 ") + example, s16, &kept);
-        EXPECT_LE(signatureShare(s16), 0.05 * slack) << example;
-        EXPECT_LE(kept.engineMs, s16.engineMs * slack + 0.02) << example;
+        const double factor = slack > 0.0 ? slack : 1.0;
+        const bool engine = s16.engineMs <= baseline.engineMs * 1.05 * factor + 0.05;
+        const bool signature = signatureShare(s16) <= 0.05 * factor;
+        const bool keptCost = kept.engineMs <= s16.engineMs * factor + 0.02;
+        std::printf("[ ui-bench ] %-24s CPU budgets (engine <= baseline + 5 %%, signature <= 5 %%, kept <= replayed): %s, %s, %s%s\n", "",
+                    engine ? "met" : "not met", signature ? "met" : "not met", keptCost ? "met" : "not met",
+                    slack > 0.0 ? "" : " (not enforced: JASPER_HTMLUI_PERF_SLACK unset)");
+        if (slack > 0.0){
+            EXPECT_TRUE(engine) << example << ": engine " << s16.engineMs << " ms, baseline " << baseline.engineMs << " ms";
+            EXPECT_TRUE(signature) << example << ": signature " << 100.0 * signatureShare(s16) << " % of record + plan";
+            EXPECT_TRUE(keptCost) << example << ": kept " << kept.engineMs << " ms, replayed " << s16.engineMs << " ms";
+        }
     }
 }
 
@@ -528,7 +541,13 @@ TEST(HtmlUIRenderPerf, GatherCost){
     std::printf("[ ui-bench ] gathering: %u vertices (instances x 4) in %.3f ms (%.3f ms per 10k); the driver's buffer updates %.3f ms\n",
                 vertices, least, per10k, upload);
     results()["gather"] = {{"items", vertices}, {"ms", least}, {"msPer10k", per10k}, {"uploadMs", upload}};
-    EXPECT_LE(per10k, 0.2 * compat::perfSlack());
+    // the benchmark run's budget (JASPER_HTMLUI_PERF_SLACK set), printed elsewhere
+    const double slack = compat::benchmarkPerfSlack();
+    std::printf("[ ui-bench ] gathering budget 0.2 ms per 10k: %s%s\n", per10k <= 0.2 * (slack > 0.0 ? slack : 1.0) ? "met" : "not met",
+                slack > 0.0 ? "" : " (not enforced: JASPER_HTMLUI_PERF_SLACK unset)");
+    if (slack > 0.0){
+        EXPECT_LE(per10k, 0.2 * slack);
+    }
 }
 
 TEST(HtmlUIRenderPerf, OneSampleReport){

@@ -7,6 +7,9 @@
 #include "AtomicFile.h"
 #include "ProjectFileIndex.h"
 
+#include <mutex>
+#include <memory>
+#include <atomic>
 #include <algorithm>
 #include <cctype>
 
@@ -165,6 +168,41 @@ bool watch::relativeTo(const fs::path& root, const fs::path& path, std::string& 
     return true;
 }
 
+namespace {
+
+    std::mutex& watchExcludedMutex() {
+        static std::mutex mutex;
+        return mutex;
+    }
+
+    // replaced whole, never changed in place: a reader keeps the one it took
+    std::shared_ptr<const watch::ExcludedPredicate>& watchExcludedPredicate() {
+        static std::shared_ptr<const watch::ExcludedPredicate> predicate;
+        return predicate;
+    }
+
+    std::atomic<bool> watchExcludedSet{false};
+
+}
+
+void watch::setExcludedPredicate(ExcludedPredicate excluded) {
+    std::shared_ptr<const ExcludedPredicate> next;
+    if (excluded) next = std::make_shared<const ExcludedPredicate>(std::move(excluded));
+    std::lock_guard<std::mutex> lock(watchExcludedMutex());
+    watchExcludedPredicate() = std::move(next);
+    watchExcludedSet.store(watchExcludedPredicate() != nullptr, std::memory_order_release);
+}
+
+bool watch::isExcludedRelative(const std::string& relative) {
+    if (relative.empty() || !watchExcludedSet.load(std::memory_order_acquire)) return false;
+    std::shared_ptr<const ExcludedPredicate> predicate;
+    {
+        std::lock_guard<std::mutex> lock(watchExcludedMutex());
+        predicate = watchExcludedPredicate();
+    }
+    return predicate && (*predicate)(relative);
+}
+
 bool watch::isExcludedPath(const fs::path& root, const fs::path& path) {
     std::string rel;
     if (!relativeTo(root, path, rel)) return true;
@@ -176,7 +214,7 @@ bool watch::isExcludedPath(const fs::path& root, const fs::path& path) {
         if (slash == std::string::npos) break;
         start = slash + 1;
     }
-    return false;
+    return isExcludedRelative(rel);
 }
 
 bool watch::isTemporaryName(const std::string& filename) {

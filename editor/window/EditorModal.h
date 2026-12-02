@@ -129,6 +129,9 @@ namespace jasperengine::editor {
         static std::string takeAnswerError();
         // MCP: a modal of this title is open in the last frame (under the top-most one too)
         static bool isOpen(const std::string& title);
+        // a progress modal (Loading) was open in the last frame: it dims the editor until it closes
+        // by itself, which topModal does not report
+        static bool progressOpen();
 
         // Tests: forgets the frames so far
         static void reset();

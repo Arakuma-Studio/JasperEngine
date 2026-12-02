@@ -4,7 +4,9 @@
 // What every exported project builds with (engine/CMakeLists.txt, the Android Studio template):
 // the project's sources globbed again at each build (S98 REQ-6, AC7), and game.json with the cooked
 // scenes and prefabs (the export's project/content) at each platform's content root, beside
-// assets/ and lua/ (S98 D1).
+// assets/ and lua/ (S98 D1). The web pages a compiled and a prebuilt game load in.
+
+#include "Exporter.h"
 
 #include <gtest/gtest.h>
 
@@ -16,6 +18,7 @@
 namespace ExportTemplateTest_cpp {
 
 namespace fs = std::filesystem;
+using namespace jasperengine;
 
 namespace {
 
@@ -53,6 +56,28 @@ TEST(ExportTemplate, CookedContentReachesEveryContentRoot) {
     // Android merges it into the APK's assets root
     const std::string gradle = repoText("engine/workspaces/androidstudio/app/build.gradle");
     EXPECT_NE(gradle.find("from(projectSourceRootAbs + '/content')"), std::string::npos);
+}
+
+// red before the engine's own page: a compiled web game linked Emscripten's default shell (its
+// logo, "powered by emscripten"). Both pages show the page's icon while the game loads (the
+// favicon: Web > Favicon, else the Player icon, else the JasperEngine logo), and only a page that
+// links one asks for it (a 404 is an error in the browser's console)
+TEST(ExportTemplate, WebPagesShowTheGamesIconWhileLoading) {
+    EXPECT_NE(repoText("engine/CMakeLists.txt").find("--shell-file \\\"${PLATFORM_ROOT}/web/shell.html\\\""), std::string::npos);
+    const std::string shell = repoText("engine/platform/emscripten/web/shell.html");
+    EXPECT_NE(shell.find("{{{ SCRIPT }}}"), std::string::npos);
+    for (const std::string& page : {shell, repoText("engine/platform/emscripten/web/player.html")}) {
+        ASSERT_FALSE(page.empty());
+        EXPECT_EQ(page.find("emscripten.org"), std::string::npos);
+        EXPECT_NE(page.find("document.querySelector('link[rel=\"icon\"]')"), std::string::npos) << page;
+        EXPECT_NE(page.find("<div id=\"loading\"><div id=\"status\"></div></div>"), std::string::npos) << page;
+        EXPECT_EQ(page.find("src=\"favicon.png\""), std::string::npos) << page;
+    }
+    // a prebuilt page links the favicon; Hide Emscripten UI hides the logo with the status
+    const std::string composed = editor::Exporter::composeWebPage(repoText("engine/platform/emscripten/web/player.html"), "Game", "",
+                                                                 false, true, true, 960, 540, false);
+    EXPECT_NE(composed.find("<link rel=\"icon\" href=\"favicon.png\">"), std::string::npos);
+    EXPECT_NE(composed.find("#loading { display: none !important; }"), std::string::npos) << composed;
 }
 
 }  // namespace ExportTemplateTest_cpp

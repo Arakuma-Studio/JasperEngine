@@ -53,14 +53,43 @@ async def ui(ed: Editor) -> dict:
     return (await ed.call("editor_status"))["ui"]
 
 
-async def wait_ui(ed: Editor, predicate, what: str, timeout: float = 30.0) -> dict:
+async def wait_ui(ed: Editor, predicate, what: str, timeout: float = 30.0, fail: bool = True) -> dict | None:
     state = None
     for _ in range(int(timeout / 0.25)):
         state = await ui(ed)
         if predicate(state):
             return state
         await ui_input.frames(ed, 2)
-    ed.fail(f"{what}; ui: {state}")
+    if fail:
+        ed.fail(f"{what}; {await where(ed)}; ui: {state}")
+    return None
+
+
+async def where(ed: Editor) -> str:
+    """What else the editor showed: a modal or a progress popup over the window takes a click"""
+    status = await ed.call("editor_status")
+    return f"focused window {status['windows']['focused']!r}, dialog {status['dialog']!r}, status {status['status_message']!r}"
+
+
+async def open_in_tree(ed: Editor, folder: str, child: str) -> dict:
+    """Clicks folder's arrow in the Project window's tree until child shows. A click can land in a frame
+    where something else takes it (the Loading progress modal opens while models or shaders build, and
+    ui_input checks for it only before the press): each miss is printed with what the editor showed then,
+    and the arrow, read again, is clicked again."""
+    misses = []
+    for _ in range(3):
+        state = await wait_ui(ed, lambda s: s["project_window"]["drawn"] and tree_node(s, folder), f"the tree shows {folder}")
+        if tree_node(state, child):
+            return state
+        window(ed)
+        ui_obj = ui_input.for_editor(ed)
+        await ui_obj.click(ui_obj.at(tree_node(state, folder)["arrow"]))
+        opened = await wait_ui(ed, lambda s: tree_node(s, child), f"{folder} opened in the tree", timeout=10.0, fail=False)
+        if opened:
+            return opened
+        misses.append(await where(ed))
+        print(f"     [model-importer-ui] a click on {folder}'s arrow did not open it: {misses[-1]}", flush=True)
+    ed.fail(f"{folder} never opened in the tree after {len(misses)} clicks: {misses}")
 
 
 def tree_node(state: dict, path: str) -> dict | None:
@@ -98,13 +127,7 @@ async def test_model_importer_audit_and_build_report(ed: Editor):
     ed.check(all(m["status"] == "cooked" for m in result["models"]), f"{result['models']}")
 
     await ed.call("focus_window", window="project")
-    state = await wait_ui(ed, lambda s: s["project_window"]["drawn"] and tree_node(s, "assets"), "the tree shows assets")
-    if not tree_node(state, "assets/models"):
-        x, y = tree_node(state, "assets")["arrow"]
-        window(ed)
-        ui_obj = ui_input.for_editor(ed)
-        await ui_obj.click(ui_obj.at((x, y)))
-        state = await wait_ui(ed, lambda s: tree_node(s, "assets/models"), "assets opened in the tree")
+    state = await open_in_tree(ed, "assets", "assets/models")
     await click(ed, tree_node(state, "assets/models")["rect"])
     state = await wait_ui(ed, lambda s: entry(s, "grid.glb") and entry(s, "panel.gltf"), "assets/models shown")
 

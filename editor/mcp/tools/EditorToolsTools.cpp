@@ -282,6 +282,11 @@ void recordGameTool(const CallPtr& call) {
                 data["next"] = requested + " existed, so this take is " + output + ": record with overwrite true to replace it.";
                 message += " " + requested + " existed and was left as it was.";
             }
+            // a paused Play records a frozen game (a pause menu's take): said where the agent reads it
+            if (result.startedPaused) {
+                const std::string next = "Play was paused: the game did not advance in this take (its UI did). play action resume first to record the game.";
+                data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+            }
             // a script error that did not end Play (one in init): the frames may not show what was meant
             if (!result.consoleErrors.empty()) {
                 const std::string errors = std::to_string(result.consoleErrors.size()) + " error(s) were logged during the take, the last: " +

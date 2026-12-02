@@ -92,3 +92,46 @@ async def test_lua_api(ed: Editor):
         ed.check(abs(kept - 37) < 1e-3, f"the Transform keeps 37 degrees under 90 Degree Steps: {kept}")
     finally:
         await ed.call("play", action="stop")
+
+
+KEEP_LUA = """
+local cam = Camera(scene, scene:findEntity("Main Camera"))
+local ppc = PixelPerfectCamera(scene, cam.entity)
+ppc.referenceResolution = Vector2(160, 90)
+ppc.assetsPixelsPerUnit = 2
+ppc.keepProjectCanvas = true
+return {ppc.keepProjectCanvas, ppc.assetsPixelsPerUnit}
+"""
+
+KEEP_READ_LUA = """
+local ppc = Camera(scene, scene:findEntity("Main Camera")):getPixelPerfectCamera()
+return {Engine.canvasWidth, Engine.canvasHeight, ppc.pixelRatio, ppc.viewport.width, ppc.viewport.height}
+"""
+
+
+async def test_keep_project_canvas(ed: Editor):
+    """S41 addendum A (#350): keepProjectCanvas and assetsPixelsPerUnit bind in Lua and MCP; with it the
+    Engine's canvas stays the project's 320 x 180 (the canvas mode would make it 160 x 90 / 2) while
+    the world is laid out at k 8 over the 1280 x 720 view"""
+    s = await setup(ed)
+    started = await ed.call("play", action="start", scene=s["scene"])
+    ed.check_eq(started["state"], "playing", "the scene plays")
+    try:
+        first = (await ed.call("eval_lua", code=KEEP_LUA))["values"][0]
+        ed.check(first == [True, 2], f"the fields read back: {first}")
+        await ed.call("wait", frames=4)
+        values = (await ed.call("eval_lua", code=KEEP_READ_LUA))["values"][0]
+        ed.check(values[0] == 320 and values[1] == 180, f"the canvas stays the project's: {values}")
+        ed.check(values[2] == 8 and values[3] == 1280 and values[4] == 720, f"k 8 over the whole view: {values}")
+    finally:
+        await ed.call("play", action="stop")
+    # the stored fields, through MCP
+    await ed.call("add_component", scene=s["scene"], entity="Main Camera", component="pixelperfectcamera")
+    await ed.call("set_properties", scene=s["scene"], entity="Main Camera",
+                  values={"pixelperfectcamera": {"keepProjectCanvas": True, "assetsPixelsPerUnit": 2}})
+    got = (await ed.call("get_entity", scene=s["scene"], entity="Main Camera", components=["pixelperfectcamera"]))["components"]
+    ed.check(got["pixelperfectcamera"]["keepProjectCanvas"] is True and got["pixelperfectcamera"]["assetsPixelsPerUnit"] == 2,
+             f"set_properties writes them: {got}")
+    await ed.call("undo", scene=s["scene"])
+    got = (await ed.call("get_entity", scene=s["scene"], entity="Main Camera", components=["pixelperfectcamera"]))["components"]
+    ed.check(got["pixelperfectcamera"].get("keepProjectCanvas", False) is False, f"one undo step: {got}")

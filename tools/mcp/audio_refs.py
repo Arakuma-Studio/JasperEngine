@@ -637,7 +637,11 @@ def write_meta_section(asset, name: str, lines: list) -> None:
         kept.append(name + ":")
         kept += ["  " + line for line in lines]
     meta.parent.mkdir(parents=True, exist_ok=True)
-    meta.write_text("\n".join(kept) + "\n")
+    # renamed into place: the editor's asset walk reading a half-written meta takes it for a broken one
+    # and writes a fresh identity over it, losing this section (a dot file is no asset of the walk)
+    staged = meta.with_name("." + meta.name + ".tmp")
+    staged.write_text("\n".join(kept) + "\n")
+    os.replace(staged, meta)
 
 
 def write_import(asset, text: str) -> None:

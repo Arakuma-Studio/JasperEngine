@@ -752,14 +752,15 @@ bool Engine::getPixelPerfectRequest(Scene* scene, Entity cameraEntity, PixelPerf
         return false;
     const PixelPerfectCameraComponent* component = scene->findComponent<PixelPerfectCameraComponent>(cameraEntity);
     const CameraComponent* camera = scene->findComponent<CameraComponent>(cameraEntity);
-    if (!component || !camera || !component->enabled || camera->type == CameraType::CAMERA_PERSPECTIVE)
+    // Keep Project Canvas (S41 addendum A): the canvas and view stay the project's
+    if (!component || !camera || !component->enabled || camera->type == CameraType::CAMERA_PERSPECTIVE || component->keepProjectCanvas)
         return false;
     request.active = true;
     request.referenceWidth = (int)component->referenceWidth;
     request.referenceHeight = (int)component->referenceHeight;
     request.mode = component->upscaleMode;
     request.smoothing = component->subpixelSmoothing;
-    request.pixelsPerUnit = pixelsPerUnit;
+    request.pixelsPerUnit = pixelPerfectPixelsPerUnit(*component);
     return true;
 }
 

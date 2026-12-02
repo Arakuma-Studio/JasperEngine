@@ -17,8 +17,9 @@ R33-R36; AC6, AC7, AC11-AC13, AC16, AC17), on a new project holding three item t
   with the mode Disabled (game time, fixed 60 fps);
 - AC6: one member's new pixels rewrite only its page (page file hashes) and the others keep their
   files; a member of a new size relayouts; a build's job reports its progress and cancel_job
-  cancels a running build; a changed member reaches its page within 300 ms (median of 20 runs,
-  harness.over_budget: enforced with JASPER_MCP_PERF_SLACK);
+  cancels a running build (held unfinished by JASPER_TEST_JOB_HOLD, so on any machine); a changed
+  member reaches its page within 300 ms (median of 20 runs, harness.over_budget: enforced with
+  JASPER_MCP_PERF_SLACK);
 - an empty atlas, Disabled mode (written, not built), a deleted member (rebuilt without it, a
   missing_member warning), a renamed one (followed), a deleted atlas (its cache gone);
 - AC17: Lua loads the atlas, finds sword, sets a Sprite's sheet and frameName, logs frameCount and
@@ -44,7 +45,9 @@ import pngdiff
 from harness import REPO, Editor, TestFailure
 
 CI = True
-EDITOR = {"create": True, "name": "SpriteAtlas"}
+# a build does not finish while this file is in the project (JASPER_TEST_JOB_HOLD; a dot file is no asset)
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "SpriteAtlas", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 
 IDLE_SRC = REPO / "editor" / "tests" / "fixtures" / "aseprite" / "s44-mcp" / "hero_idle.aseprite"
 ITEMS = ["assets/items/sword.png", "assets/items/shield.png", "assets/items/gem.png"]
@@ -488,20 +491,29 @@ async def test_progress_and_cancel(ed: Editor):
     await atlas_call(ed, "edit_sprite_atlas", path=path, create=True, add=[grid], settings=settings, include_pages=False, output=True)
     first = await built(ed, path, timeout=300)
     check(first["build_state"] == "built" and len(first["pages"]) >= 200, f"65,536 frames on many pages: {len(first.get('pages', []))}")
-    # a build to its end: its job's progress is the pages written
-    raw = await ed.call_raw("edit_sprite_atlas", {"path": path, "settings": {"padding": 1}, "include_pages": False, "output": True})
+    # a build to its end: its job's progress is the pages written (held past the call's wait, then let go)
+    hold = ed.project / HOLD
+    hold.write_text("")
+    try:
+        raw = await ed.call_raw("edit_sprite_atlas", {"path": path, "settings": {"padding": 1}, "include_pages": False, "output": True})
+    finally:
+        hold.unlink()
     value = raw.structured or {}
     check(value.get("status") == "running" and value.get("job_id"), f"a build job: {raw.text} {value}")
     job = await wait_job(ed, value["job_id"])
     second = await built(ed, path)
     pages = len(second["pages"])
     check(job["status"] == "succeeded" and job.get("progress") == 1.0 and job["result"].get("built") is True, f"the job's progress is done: {job}")
-    # a build cancelled while it runs: the job says so and the last build stays
-    raw = await ed.call_raw("edit_sprite_atlas", {"path": path, "settings": {"padding": 2}, "include_pages": False, "output": True})
-    value = raw.structured or {}
-    check(value.get("status") == "running" and value.get("job_id"), f"a build job: {raw.text} {value}")
-    await ed.call("cancel_job", job_id=value["job_id"])
-    job = await wait_job(ed, value["job_id"])
+    # a build cancelled while it runs (held): the job says so and the last build stays
+    hold.write_text("")
+    try:
+        raw = await ed.call_raw("edit_sprite_atlas", {"path": path, "settings": {"padding": 2}, "include_pages": False, "output": True})
+        value = raw.structured or {}
+        check(value.get("status") == "running" and value.get("job_id"), f"a build job: {raw.text} {value}")
+        await ed.call("cancel_job", job_id=value["job_id"])
+        job = await wait_job(ed, value["job_id"])
+    finally:
+        hold.unlink()
     check(job["status"] == "cancelled", f"cancelled: {job}")
     got = await built(ed, path)
     check(got["frame_count"] == second["frame_count"] and len(got["pages"]) == pages, f"the editor keeps its last build: {len(got['pages'])} pages")

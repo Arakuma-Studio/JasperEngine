@@ -21,7 +21,9 @@
 #                                                  (TEST_SUITES=core or editor: that suite alone, as the
 #                                                  lane's engine-glcore and editor jobs run them;
 #                                                  TEST_TIMEOUT=<s>: a suite still running then is
-#                                                  stopped and fails, googletest having no per-test one)
+#                                                  stopped and fails, googletest having no per-test one;
+#                                                  GTEST_FILTER=<filter>: only those tests, as the CI
+#                                                  report's reproduce line runs one)
 #   tools/ci/windows.sh compile-smoke <project-dir> [backend]  a Compile build of the project with MSVC,
 #                                                  as Build with Method Compile makes it (tools/ci/compile-smoke.sh)
 #   tools/ci/windows.sh package <version>          dist/JasperEngine-<version>-windows-x64.zip of instdir/bin
@@ -96,8 +98,6 @@ engine_lib_size() {
     du -b --max-depth=2 "$objects" | sort -rn | sed -n 1,8p
 }
 
-min_tests() { sed -n "s/^$1=//p" tools/build.sh; }
-
 step_tests() {
     local backend="$1" status=0 suite
     local core="build/windows/engine-$backend/tests/core/jasperengine-core-tests.exe"
@@ -117,7 +117,7 @@ step_tests() {
         local binary="$core" minimum=CORE_MIN_TESTS
         [[ "$suite" == editor ]] && binary="$editor" minimum=EDITOR_MIN_TESTS
         rm -f "$RESULTS/$suite-windows.xml"
-        local run=("$binary" --gtest_filter=-*Gpu* --gtest_output=xml:"$RESULTS/$suite-windows.xml")
+        local run=("$binary" --gtest_filter="$(ci_gtest_filter)" --gtest_output=xml:"$RESULTS/$suite-windows.xml")
         if [[ -n "${TEST_TIMEOUT:-}" ]]; then
             # (the last "[ RUN      ]" line of the log names the test that did not finish)
             local code=0
@@ -129,7 +129,7 @@ step_tests() {
         else
             "${run[@]}" || status=1
         fi
-        "$PY" tools/ci/gtest-gate.py --xml "$RESULTS/$suite-windows.xml" --min-tests "$(min_tests "$minimum")" --max-skipped 0 \
+        "$PY" tools/ci/gtest-gate.py --xml "$RESULTS/$suite-windows.xml" --min-tests "$(ci_min_tests "$minimum")" --max-skipped 0 \
             --allow-skip-reason 'count(s)? allocations|allocation counter' || status=1
     done
     return "$status"

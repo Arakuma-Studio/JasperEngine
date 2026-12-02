@@ -10,6 +10,7 @@
 
 #include "Project.h"
 #include "asset/AssetTypes.h"
+#include "asset/ExcludedFolders.h"
 #include "animation/AnimationClipDocument.h"
 #include "graph/GraphDocument.h"
 #include "graph/GraphRegistry.h"
@@ -260,6 +261,8 @@ bool McpAutoSync::isSkippedDirName(const std::string& name) {
 }
 
 bool McpAutoSync::insideSkippedDir(const std::string& rel) const {
+    // Project Settings > Editor > Excluded Folders
+    if (ExcludedFolders::isExcludedRelative(rel)) return true;
     size_t start = 0;
     while (true) {
         const size_t slash = rel.find('/', start);
@@ -367,7 +370,8 @@ void McpAutoSync::walkDir(const std::string& rel, std::vector<Change>* changes, 
         std::error_code typeEc;
         const std::string child = childOf(rel, name);
         if (it->is_directory(typeEc)) {
-            if (!isSkippedDirName(name) && !AssetTypes::isNestedProject(it->path()) && entersFolder(*it, child)) walkDir(child, changes, depth + 1);
+            if (!isSkippedDirName(name) && !ExcludedFolders::isExcludedRelative(child) && !AssetTypes::isNestedProject(it->path()) &&
+                entersFolder(*it, child)) walkDir(child, changes, depth + 1);
             continue;
         }
         if (!tracks(child)) continue;
@@ -507,7 +511,8 @@ void McpAutoSync::checkDir(const std::string& rel, std::vector<Change>& changes)
         std::error_code typeEc;
         const std::string child = childOf(rel, name);
         if (it->is_directory(typeEc)) {
-            if (isSkippedDirName(name) || AssetTypes::isNestedProject(it->path()) || !entersFolder(*it, child)) continue;
+            if (isSkippedDirName(name) || ExcludedFolders::isExcludedRelative(child) || AssetTypes::isNestedProject(it->path()) ||
+                !entersFolder(*it, child)) continue;
             presentDirs.insert(child);
             if (!dirs.count(child)) walkDir(child, &changes, 1);
             continue;

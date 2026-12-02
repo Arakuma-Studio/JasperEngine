@@ -8,6 +8,7 @@
 #include "util/FontFace.h"
 
 #include "hb.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -571,7 +572,7 @@ std::vector<TitleLuaLiteral> editor::collectTitleLuaLiterals(const fs::path& pro
         const fs::path& path = it->path();
         if (it->is_directory(ec)) {
             // .jasperengine, .git and the other hidden folders hold no project script
-            if (!path.filename().empty() && path.filename().string()[0] == '.') it.disable_recursion_pending();
+            if ((!path.filename().empty() && path.filename().string()[0] == '.') || ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
             continue;
         }
         if (path.extension() != ".lua" || !it->is_regular_file(ec)) continue;

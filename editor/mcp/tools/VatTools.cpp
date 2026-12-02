@@ -27,6 +27,7 @@
 #include "animation/AnimationClipIO.h"
 #include "pose/PoseEditSession.h"
 #include "texsynth/SynthesisSession.h"
+#include "util/TestJobHold.h"
 #include "command/type/CreateVatCmd.h"
 #include "util/AssetDatabase.h"
 #include "util/EntityPath.h"
@@ -994,6 +995,11 @@ void tick(const VatCallPtr& state) {
         state->finished = true;
         if (state->session) state->session->cancel();
         failJob(job, "Nothing was written:", {projectChangedIssue()});
+        return;
+    }
+    // (JASPER_TEST_JOB_HOLD: a test's cancel lands before the end)
+    if (testJobHeld(state->root) && !job->cancelRequested()) {
+        scheduleTick(state);
         return;
     }
     if (state->request.import) {

@@ -3989,6 +3989,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("rotationMode", &PixelPerfectCamera::getRotationMode, &PixelPerfectCamera::setRotationMode)
         .addProperty("subpixelSmoothing", &PixelPerfectCamera::isSubpixelSmoothing, &PixelPerfectCamera::setSubpixelSmoothing)
         .addProperty("letterboxColor", &PixelPerfectCamera::getLetterboxColor, &PixelPerfectCamera::setLetterboxColor)
+        .addProperty("keepProjectCanvas", &PixelPerfectCamera::isKeepProjectCanvas, &PixelPerfectCamera::setKeepProjectCanvas)
+        .addProperty("assetsPixelsPerUnit", &PixelPerfectCamera::getAssetsPixelsPerUnit, &PixelPerfectCamera::setAssetsPixelsPerUnit)
         .addProperty("pixelRatio", &PixelPerfectCamera::getPixelRatio)
         .addProperty("baseResolution", &PixelPerfectCamera::getBaseResolution)
         .addProperty("targetResolution", &PixelPerfectCamera::getTargetResolution)

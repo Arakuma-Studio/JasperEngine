@@ -125,4 +125,40 @@ TEST(PixelPerfectLayoutTest, EmptyInputsGiveAnEmptyLayout){
     EXPECT_EQ(fitScale(100, 100, 320, 180), 1);
 }
 
+// S41 addendum A KA3 (#350): Keep Project Canvas lays the world over the project's view: k the
+// largest whole number at which the reference fits, the camera spanning view / k base pixels (a
+// fraction when k does not divide the view), the viewport the whole view, no bars
+TEST(PixelPerfectLayout, KeepProjectCanvasSpansTheView){
+    struct Row { int width, height, forced; int scale; float extentWidth, extentHeight; };
+    const Row rows[] = {
+        {1280, 720, 0,   4, 320.0f, 180.0f},
+        {1366, 768, 0,   4, 341.5f, 192.0f},
+        {1920, 1080, 0,  6, 320.0f, 180.0f},
+        {1281, 721, 0,   4, 320.25f, 180.25f},
+        {1920, 1080, 2,  2, 960.0f, 540.0f},
+    };
+    for (const Row& row : rows){
+        SCOPED_TRACE(::testing::Message() << row.width << "x" << row.height << " forced " << row.forced);
+        const PixelPerfectLayout layout = computeWorldPixelLayout(row.width, row.height, 320, 180, row.forced, 8);
+        EXPECT_EQ(layout.scale, row.scale);
+        EXPECT_FLOAT_EQ(layout.extentWidth, row.extentWidth);
+        EXPECT_FLOAT_EQ(layout.extentHeight, row.extentHeight);
+        EXPECT_EQ(layout.baseWidth, row.width / row.scale);
+        EXPECT_EQ(layout.baseHeight, row.height / row.scale);
+        EXPECT_EQ(layout.viewport.getX(), 0.0f);
+        EXPECT_EQ(layout.viewport.getY(), 0.0f);
+        EXPECT_EQ(layout.viewport.getWidth(), (float)row.width);
+        EXPECT_EQ(layout.viewport.getHeight(), (float)row.height);
+        EXPECT_FLOAT_EQ(layout.canvasHeight, row.extentHeight / 8.0f);
+        EXPECT_FALSE(layout.cropped);
+    }
+    // the port's L scene: 176 art pixels high at PPU 8
+    EXPECT_EQ(computeWorldPixelLayout(1280, 720, 313, 176, 0, 8).scale, 4);
+    EXPECT_EQ(computeWorldPixelLayout(1920, 1080, 313, 176, 0, 8).scale, 6);
+    EXPECT_EQ(computeWorldPixelLayout(1366, 768, 313, 176, 0, 8).scale, 4);
+    // smaller than the reference: k 1, cropped; empty inputs: an empty layout
+    EXPECT_TRUE(computeWorldPixelLayout(300, 100, 320, 180, 0, 1).cropped);
+    EXPECT_EQ(computeWorldPixelLayout(0, 720, 320, 180, 0, 1).baseWidth, 0);
+}
+
 }  // namespace PixelPerfectLayoutTest_cpp
