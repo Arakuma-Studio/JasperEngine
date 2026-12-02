@@ -95,7 +95,9 @@ build first-apk cached --android-format apk
 grep -q "^android_template: built" "$OUT/first.log" && echo "ok: Gradle built the template once; the APK came from the cache"
 if [[ -e /dev/kvm ]]; then
     apk="$(ls "$OUT"/first-apk/*.apk | head -n 1)"
-    tools/android-emulator-test.sh "$apk" --expect-file "$FIXTURE/expect-android.txt" --forbid E/JasperEngine --out "$OUT/emulator" \
+    # (JASPER_DOCKER_IMAGE is the no-compiler image the builds run in, which CI's image action sets: the emulator
+    # check builds its own emulator image instead)
+    env -u JASPER_DOCKER_IMAGE tools/android-emulator-test.sh "$apk" --expect-file "$FIXTURE/expect-android.txt" --forbid E/JasperEngine --out "$OUT/emulator" \
         || fail "the plugins did not log their results on the emulator"
     echo "ok: the Kotlin and Java plugins answered through the native bridge on the emulator"
 else
