@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: MIT
 
 // The one renderer of Visual Effect previews (VfxPreviewRender.h, docs/specs/VFX-visual-effects.md
-// D11, R43-R45, R93). Every function draws through one private VfxPreviewScene kept between calls,
+// D11, R43-R45, R93). Every function draws through private VfxPreviewScenes kept between calls,
 // so a call that returns `not_ready:` (a shader, a pipeline or a pattern still being made: the
-// scene waits instead of reading back a stand-in) goes on where it stopped when called again on a
+// scene waits instead of reading back a stand-in) finds what it loaded when called again on a
 // later frame, as Title Art's renders do (TitleArtRenderHost.h).
 //
 // A cell is drawn twice, on opaque black and on opaque white, without the Look or the Figure: its
 // statistics (coverage, luma, clipped pixels, bounds) and the run's hash come from that pair, and
 // on a plain background (dark, light, checker) the shown cell is composed from it as the particle
 // preview composes its cells. A Look, the scene's sky, the preview plates or the Figure make the
-// shown cell a third draw of its own, in a second sweep, so the scene's post-processing is not
-// switched on and off between the draws of one cell.
+// shown cell a third draw of its own, in a second sweep, through a second scene: a scene whose
+// Look went on and off within a call reloaded every object's post-colour variant at each switch,
+// and a call made again on a later frame switched it back before the reload ended, so a Look
+// without the uber pass (one that leaves the colour in the objects' shaders) never finished.
+// The pair's scene never has a Look; the shown cells' scene keeps the request's.
 
 #include "VfxPreviewRender.h"
 
@@ -35,6 +38,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <utility>
@@ -53,6 +57,13 @@ namespace {
 
     // the renderer's private scene, kept between calls (a render that waited goes on from there)
     VfxPreviewScene& vfxRenderScene(){
+        static VfxPreviewScene* scene = new VfxPreviewScene(VFX_PREVIEW_VIEW_ID);
+        return *scene;
+    }
+
+    // the scene of the shown cells (a Look, the sky, the plates, the Figure): their own, so the
+    // measuring scene's post-processing never changes (a view id keys a scene's caches per scene)
+    VfxPreviewScene& vfxRenderShownScene(){
         static VfxPreviewScene* scene = new VfxPreviewScene(VFX_PREVIEW_VIEW_ID);
         return *scene;
     }
@@ -88,6 +99,9 @@ namespace {
         bool sceneDraw = false;
         Scene* skySource = nullptr;
         bool figure = false;
+        // the pair draws the Figure too: an effect of screen layers alone (a flash, an Impact
+        // Frame, a shake) acts on the world in front of it, and the Figure is that world
+        bool pairFigure = false;
         bool look = false;
         PostProcessingSettings lookSettings;
         std::vector<PostProcessPass> lookPasses;
@@ -211,8 +225,13 @@ namespace {
         setup.figure = document.preview.figure;
         setup.sceneDraw = setup.sceneDraw || setup.look || setup.figure;
         setup.particles = false;
-        for (const vfx::CompiledLayer& layer : setup.asset->compiled().layers)
+        bool world = false;
+        for (const vfx::CompiledLayer& layer : setup.asset->compiled().layers){
             setup.particles = setup.particles || layer.type == vfx::LayerType::Particles;
+            if (layer.enabled && layer.type != vfx::LayerType::Screen && layer.type != vfx::LayerType::Overlay && !layer.screenSpace())
+                world = true;
+        }
+        setup.pairFigure = setup.figure && !world;
         return true;
     }
 
@@ -248,16 +267,17 @@ namespace {
         return true;
     }
 
-    // a cell on black and on white, without the Look or the Figure
+    // a cell on black and on white, without the Look (and the Figure, but in front of screen layers alone)
     bool vfxRenderPair(VfxPreviewScene& scene, const VfxRenderSetup& setup, VfxPixels& black, VfxPixels& white, std::string& error){
-        return vfxRenderPass(scene, VfxSceneBackground::Black, nullptr, false, nullptr, setup.width, setup.height, black, error) &&
-               vfxRenderPass(scene, VfxSceneBackground::White, nullptr, false, nullptr, setup.width, setup.height, white, error);
+        return vfxRenderPass(scene, VfxSceneBackground::Black, nullptr, setup.pairFigure, nullptr, setup.width, setup.height, black, error) &&
+               vfxRenderPass(scene, VfxSceneBackground::White, nullptr, setup.pairFigure, nullptr, setup.width, setup.height, white, error);
     }
 
     // Every cell of a run: the composite row (and one row per layer above it with layerRows) at each
-    // time, with each time's statistics and the run's hash (state and pixels on black)
-    bool vfxRenderRunCells(VfxPreviewScene& scene, const VfxRenderSetup& setup, const std::vector<double>& times, bool layerRows,
-                           VfxRenderRun& run, std::string& error){
+    // time, with each time's statistics and the run's hash (state and pixels on black) from `scene`,
+    // the shown cells of a scene draw from `shown`
+    bool vfxRenderRunCells(VfxPreviewScene& scene, VfxPreviewScene& shown, const VfxRenderSetup& setup, const std::vector<double>& times,
+                           bool layerRows, VfxRenderRun& run, std::string& error){
         const vfx::CompiledEffect& compiled = setup.asset->compiled();
         std::vector<int32_t> rows;
         if (layerRows){
@@ -323,17 +343,17 @@ namespace {
         if (setup.sceneDraw){
             // the shown cells: the background, the Figure and the Look of the request
             for (size_t col = 0; col < columns; col++){
-                scene.setSoloLayer(-1);
-                scene.seek(times[col]);
+                shown.setSoloLayer(-1);
+                shown.seek(times[col]);
                 for (size_t row = 0; row <= compositeRow; row++){
-                    scene.setSoloLayer(row < rows.size() ? rows[row] : -1);
-                    VfxPixels shown;
-                    if (!vfxRenderPass(scene, setup.background, setup.skySource, setup.figure, &setup, setup.width, setup.height, shown, error))
+                    shown.setSoloLayer(row < rows.size() ? rows[row] : -1);
+                    VfxPixels pixels;
+                    if (!vfxRenderPass(shown, setup.background, setup.skySource, setup.figure, &setup, setup.width, setup.height, pixels, error))
                         return false;
-                    run.images[row * columns + col] = vfxRenderImage(std::move(shown));
+                    run.images[row * columns + col] = vfxRenderImage(std::move(pixels));
                 }
             }
-            scene.setSoloLayer(-1);
+            shown.setSoloLayer(-1);
         }
         return true;
     }
@@ -507,9 +527,12 @@ bool renderVfxFilmstrip(Project* project, const VfxPreviewRequest& request, VfxR
                           vfxRenderFraming(inputs), width, height, setup, error))
         return false;
     VfxPreviewScene& scene = vfxRenderScene();
+    VfxPreviewScene& shown = vfxRenderShownScene();
     vfxRenderConfigure(scene, setup);
+    if (setup.sceneDraw)
+        vfxRenderConfigure(shown, setup);
     VfxRenderRun run;
-    if (!vfxRenderRunCells(scene, setup, inputs.times, request.layers, run, error))
+    if (!vfxRenderRunCells(scene, shown, setup, inputs.times, request.layers, run, error))
         return false;
     uint64_t second = 0;
     if (!vfxRenderRunHash(scene, setup, inputs.times, second, error))
@@ -567,6 +590,7 @@ bool renderVfxVariants(Project* project, const VfxPreviewRequest& request, const
     layout.cellHeight = height;
     PoseContactSheet sheet(layout);
     VfxPreviewScene& scene = vfxRenderScene();
+    VfxPreviewScene& shown = vfxRenderShownScene();
     for (size_t i = 0; i < variants.size(); i++){
         const VfxRunInputs& inputs = runs[i];
         VfxRenderSetup setup;
@@ -575,8 +599,10 @@ bool renderVfxVariants(Project* project, const VfxPreviewRequest& request, const
                               setup, error))
             return false;
         vfxRenderConfigure(scene, setup);
+        if (setup.sceneDraw)
+            vfxRenderConfigure(shown, setup);
         VfxRenderRun run;
-        if (!vfxRenderRunCells(scene, setup, inputs.times, false, run, error))
+        if (!vfxRenderRunCells(scene, shown, setup, inputs.times, false, run, error))
             return false;
         for (size_t k = 0; k < run.plan.size(); k++){
             const VfxCellPlan& plan = run.plan[k];
@@ -626,9 +652,12 @@ bool renderVfxStill(Project* project, const VfxPreviewRequest& request, double t
                           vfxRenderFraming(inputs), width, height, setup, error))
         return false;
     VfxPreviewScene& scene = vfxRenderScene();
+    VfxPreviewScene& shown = vfxRenderShownScene();
     vfxRenderConfigure(scene, setup);
+    if (setup.sceneDraw)
+        vfxRenderConfigure(shown, setup);
     VfxRenderRun run;
-    if (!vfxRenderRunCells(scene, setup, std::vector<double>{at}, false, run, error))
+    if (!vfxRenderRunCells(scene, shown, setup, std::vector<double>{at}, false, run, error))
         return false;
     out = std::move(run.images.front());
     return true;
@@ -713,27 +742,31 @@ bool renderVfxSceneFilmstrip(Project* project, uint32_t sceneId, Entity entity, 
     setup.sceneDraw = true;
 
     VfxPreviewScene& scene = vfxRenderScene();
-    vfxRenderConfigure(scene, setup);
+    VfxPreviewScene& shown = vfxRenderShownScene();
     const Transform* transform = live->findComponent<Transform>(entity);
-    scene.setTransform(transform ? transform->modelMatrix : Matrix4());
-    scene.setScreenEffects(values.screenEffects);
-    vfx::VfxInstance& instance = scene.editInstance();
-    for (const VfxRenderComponent::Binding& binding : values.bindings){
-        // Endpoints land the path on two points (R29); a Spline binding draws the authored path
-        if (binding.mode == 1)
-            instance.setPathEndpoints(binding.path, binding.from, binding.to);
-    }
-    for (const VfxRenderComponent::Override& value : values.overrides){
-        if (value.type == "color")
-            instance.setColor(value.name, value.color);
-        else if (value.type == "gradient" && value.hasGradient)
-            instance.setGradient(value.name, value.gradient);
-        else
-            instance.setFloat(value.name, value.value);
+    // the measuring scene and the shown cells' play the component's instance alike
+    for (VfxPreviewScene* each : {&scene, &shown}){
+        vfxRenderConfigure(*each, setup);
+        each->setTransform(transform ? transform->modelMatrix : Matrix4());
+        each->setScreenEffects(values.screenEffects);
+        vfx::VfxInstance& instance = each->editInstance();
+        for (const VfxRenderComponent::Binding& binding : values.bindings){
+            // Endpoints land the path on two points (R29); a Spline binding draws the authored path
+            if (binding.mode == 1)
+                instance.setPathEndpoints(binding.path, binding.from, binding.to);
+        }
+        for (const VfxRenderComponent::Override& value : values.overrides){
+            if (value.type == "color")
+                instance.setColor(value.name, value.color);
+            else if (value.type == "gradient" && value.hasGradient)
+                instance.setGradient(value.name, value.gradient);
+            else
+                instance.setFloat(value.name, value.value);
+        }
     }
 
     VfxRenderRun run;
-    if (!vfxRenderRunCells(scene, setup, inputs.times, request.layers, run, error))
+    if (!vfxRenderRunCells(scene, shown, setup, inputs.times, request.layers, run, error))
         return false;
     uint64_t second = 0;
     if (!vfxRenderRunHash(scene, setup, inputs.times, second, error))
@@ -744,8 +777,10 @@ bool renderVfxSceneFilmstrip(Project* project, uint32_t sceneId, Entity entity, 
     inputs.firstRunHash = vfxHashText(run.hash);
     inputs.secondRunHash = vfxHashText(second);
     // nothing of the instance's values reaches the next render
-    scene.clearInstanceValues();
-    scene.setTransform(Matrix4());
+    for (VfxPreviewScene* each : {&scene, &shown}){
+        each->clearInstanceValues();
+        each->setTransform(Matrix4());
+    }
     return true;
 }
 
@@ -800,7 +835,10 @@ bool captureVfxFrames(Project* project, const VfxCaptureRequest& request, VfxCap
         return false;
     // a capture holds the effect, not the preview's dummy
     setup.figure = false;
-    VfxPreviewScene& scene = vfxRenderScene();
+    setup.pairFigure = false;
+    // with a Look (or the shown background) it draws through the shown cells' scene: the measuring
+    // scene never has one
+    VfxPreviewScene& scene = (setup.look || request.opaque) ? vfxRenderShownScene() : vfxRenderScene();
     vfxRenderConfigure(scene, setup);
     const vfx::CompiledEffect& compiled = setup.asset->compiled();
 

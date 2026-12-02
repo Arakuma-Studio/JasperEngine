@@ -229,9 +229,18 @@ namespace {
         return ink;
     }
 
-    // Writes each entry's document into the scratch project; the items that wrote. `thumbnails`:
-    // the documents as a thumbnail shows them (their titles made first, the dummy in a worldless one,
-    // the times of the still and the strip)
+    // How a library entry is shown, the same for its thumbnail and for verify's render of it: the
+    // document's background (sky and plates: dark), the light one for dark ink alone, and the
+    // preview's dummy in front of screen layers alone
+    void vfxCliShowAs(vfx::VfxDocument& doc, VfxCliItem& item) {
+        const std::string& background = doc.preview.background;
+        item.background = background == "light" || background == "checker" ? background : std::string("dark");
+        if (item.background == "dark" && vfxCliInkOnly(doc)) item.background = "light";
+        if (vfxCliWorldless(doc)) doc.preview.figure = true;
+    }
+
+    // Writes each entry's document into the scratch project, shown as vfxCliShowAs sets it, its
+    // titles made first; the items that wrote. `thumbnails`: with the times of the still and the strip
     std::vector<VfxCliItem> vfxCliPlan(vfxedit::VfxLibrary& library, const std::vector<const vfxedit::VfxLibraryEntry*>& entries,
                                        const fs::path& scratch, bool thumbnails, std::vector<std::string>& failures) {
         std::vector<VfxCliItem> items;
@@ -247,16 +256,11 @@ namespace {
             item.name = "t" + std::to_string(items.size());
             item.document = "items/" + item.name + vfx::kVfxExtension;
             item.recipe = vfxedit::vfxThumbnailRecipe(*entry, library);
-            const std::string& background = doc.preview.background;
-            item.background = background == "light" || background == "checker" ? background : std::string("dark");
-            if (thumbnails && item.background == "dark" && vfxCliInkOnly(doc)) item.background = "light";
+            vfxCliShowAs(doc, item);
             vfxCliTitles(doc, item.name, item.titles);
-            if (thumbnails) {
-                if (vfxCliWorldless(doc)) doc.preview.figure = true;
-                if (!vfxCliTimes(doc, item, error)) {
-                    failures.push_back(entry->id + ": " + error);
-                    continue;
-                }
+            if (thumbnails && !vfxCliTimes(doc, item, error)) {
+                failures.push_back(entry->id + ": " + error);
+                continue;
             }
             if (!vfxCliWrite(scratch / "assets" / item.document, vfx::VfxCodec::write(doc), error) ||
                     !vfxCliWriteBuiltins(scratch, doc, error)) {
@@ -422,7 +426,8 @@ namespace {
             std::vector<size_t> at;
             const std::string platform = options.platform;
             const std::vector<VfxCliCall> calls = vfxCliCalls(items, [&platform](const VfxCliItem& item) {
-                return nlohmann::json{{"path", "assets/" + item.document}, {"frames", 6}, {"platform", platform}, {"timeout_seconds", 600}};
+                return nlohmann::json{{"path", "assets/" + item.document}, {"frames", 6}, {"background", item.background}, {"platform", platform},
+                                      {"timeout_seconds", 600}};
             }, at);
             vfxCliShaderCache();
             std::vector<cli::CallResult> results;
