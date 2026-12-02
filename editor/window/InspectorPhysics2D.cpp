@@ -36,6 +36,7 @@
 #include "Theme.h"
 
 #include "imgui.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -184,7 +185,7 @@ namespace {
             if (ec) break;
             const fs::path& path = it->path();
             const std::string name = path.filename().string();
-            if (!name.empty() && name[0] == '.' && it->is_directory(ec)){
+            if (((!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path)) && it->is_directory(ec)){
                 it.disable_recursion_pending();
                 continue;
             }

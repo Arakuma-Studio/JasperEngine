@@ -10,7 +10,11 @@
 //   (games never carry them: the cook transcodes those files);
 // - KHR_mesh_quantization: integer attributes the vertex layout cannot bind widened to floats
 //   (positions always, the readers on the CPU take floats), the normalized ones it binds kept;
-// - KHR_texture_transform baked into the UVs of the texture sets it covers;
+// - KHR_texture_transform: one transform without rotation shared by every texture of the first
+//   UV set (none on the second, float UVs: not a quantized set's dequantization) becomes the
+//   material's Tiling and Offset (the key
+//   MATERIAL_UV_TRANSFORM in the material's extras, which the loader reads); any other mix is baked
+//   into the UVs of the texture sets it covers;
 // - normalized animation outputs and instance transforms (EXT_mesh_gpu_instancing) to floats;
 // - KHR_texture_basisu's image as the texture's source (decoded by the KTX2/Basis path);
 // - MSFT_lod: the lower levels taken off the scene, their chain kept for the cook.
@@ -109,6 +113,10 @@ namespace jasperengine {
 
     class JASPERENGINE_API GltfNormalize {
     public:
+        // the material extras key a uniform KHR_texture_transform is handed to the loader under:
+        // [scale u, scale v, offset u, offset v] (Material::uvTransform)
+        static constexpr const char* MATERIAL_UV_TRANSFORM = "jasperUvTransform";
+
         // a Draco stream (a KHR_draco_mesh_compression bufferView) into the requested attributes
         using DracoDecoder = bool (*)(const uint8_t* data, size_t size, const std::vector<GltfDracoRequest>& requests,
                                       GltfDracoMesh& mesh, std::string& error);

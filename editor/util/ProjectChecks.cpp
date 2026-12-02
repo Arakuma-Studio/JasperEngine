@@ -46,6 +46,7 @@
 #include "lua.hpp"
 #include "yaml-cpp/yaml.h"
 #include "util/FileUtils.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -185,11 +186,14 @@ std::string editor::ProjectChecks::projectRelative(const fs::path& projectRoot, 
 
 bool editor::ProjectChecks::isSkippedDir(const fs::path& dir) {
     const std::string name = editor::FileUtils::pathToUtf8(dir.filename());
-    return name.empty() || name[0] == '.' || name == "build";
+    if (name.empty() || name[0] == '.' || name == "build") return true;
+    // Excluded Folders: a walker gives the full path (a bare name says nothing about where it is)
+    return dir.is_absolute() && ExcludedFolders::isExcluded(dir);
 }
 
 bool editor::ProjectChecks::isInSkippedDir(const fs::path& relative) {
     const fs::path parent = relative.lexically_normal().parent_path();
+    if (ExcludedFolders::isExcludedRelative(editor::FileUtils::pathToGenericUtf8(parent))) return true;
     bool top = true;
     for (const fs::path& part : parent) {
         if (part == ".") continue;
@@ -2304,7 +2308,9 @@ std::vector<editor::ProjectChecks::Finding> editor::ProjectChecks::stochasticTil
                          "turn it on per terrain layer (surfaceLayers[N].stochasticTiling) instead");
                     continue;
                 }
-                if (atlas || MeshSystem::usesTextureRect(submesh)) {
+                // (a rect holding only the material's Tiling and Offset keeps it: RenderSystem's textureRectFrame)
+                Rect frame = submesh.textureRect; // Rect compares non-const
+                if (atlas || (MeshSystem::usesTextureRect(submesh) && frame != Rect(0.0f, 0.0f, 1.0f, 1.0f))) {
                     warn(where + ": Stochastic Tiling is on, but the submesh draws through a texture rect (a sprite's atlas frame, "
                          "a tilemap's tiles), whose offset reads would show the neighbouring frames: it is left off", noEffectCode,
                          "turn it off, or draw the texture on a mesh without a texture rect");

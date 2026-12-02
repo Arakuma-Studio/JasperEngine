@@ -9,6 +9,7 @@
 #include "util/Util.h"
 #include "window/EditorModal.h"
 #include "util/FileUtils.h"
+#include "asset/ExcludedFolders.h"
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -271,7 +272,7 @@ void SceneSaveDialog::displayDirectoryTree(const fs::path& currentPath) {
         std::vector<fs::path> subDirs;
 
         for (const auto& entry : fs::directory_iterator(currentPath)) {
-            if (entry.is_directory()) {
+            if (entry.is_directory() && !ExcludedFolders::isExcluded(entry.path())) {
                 subDirs.push_back(entry.path());
             }
         }
@@ -297,7 +298,7 @@ void SceneSaveDialog::displayDirectoryTree(const fs::path& currentPath) {
             bool hasSubDirs = false;
             try {
                 for (const auto& subEntry : fs::directory_iterator(dirPath)) {
-                    if (subEntry.is_directory()) {
+                    if (subEntry.is_directory() && !ExcludedFolders::isExcluded(subEntry.path())) {
                         hasSubDirs = true;
                         break;
                     }

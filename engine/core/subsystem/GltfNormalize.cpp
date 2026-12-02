@@ -1041,6 +1041,50 @@ namespace je_gltf_normalize {
             }
             const std::string materialPart = "material " + std::to_string(m);
 
+            // one transform without rotation on every texture of the first UV set, none on the
+            // second, float UVs: the material's Tiling and Offset (#592), editable, the UVs left
+            // as they are
+            bool uniform = true;
+            bool haveFirst = false;
+            UvTransform first;
+            for (const TextureSlot& slot : slots){
+                const UvTransform here = slot.hasTransform ? slot.transform : UvTransform();
+                if (slot.set() == 0){
+                    if (!haveFirst){
+                        first = here;
+                        haveFirst = true;
+                    }
+                    uniform = uniform && here == first && here.rotation == 0.0;
+                }else{
+                    uniform = uniform && here.identity();
+                }
+            }
+            // a quantized UV set's transform is its dequantization (gltfpack), not a tiling: baked
+            if (context.used(QUANTIZATION))
+                uniform = false;
+            for (tinygltf::Primitive* primitive : users[m]){
+                auto uv = primitive->attributes.find("TEXCOORD_0");
+                if (uv != primitive->attributes.end() && uv->second >= 0 && uv->second < (int)model.accessors.size() &&
+                        model.accessors[uv->second].componentType != TINYGLTF_COMPONENT_TYPE_FLOAT)
+                    uniform = false;
+            }
+            tinygltf::Material& gltfMaterial = model.materials[m];
+            if (uniform && haveFirst && !first.identity() && (gltfMaterial.extras.Type() == tinygltf::NULL_TYPE || gltfMaterial.extras.IsObject())){
+                tinygltf::Value::Object extras;
+                if (gltfMaterial.extras.IsObject())
+                    extras = gltfMaterial.extras.Get<tinygltf::Value::Object>();
+                tinygltf::Value::Array values = {tinygltf::Value(first.scale[0]), tinygltf::Value(first.scale[1]),
+                                                 tinygltf::Value(first.offset[0]), tinygltf::Value(first.offset[1])};
+                extras[GltfNormalize::MATERIAL_UV_TRANSFORM] = tinygltf::Value(values);
+                gltfMaterial.extras = tinygltf::Value(extras);
+                for (TextureSlot& slot : slots){
+                    if (slot.transform.texCoord >= 0)
+                        slot.setSet(slot.transform.texCoord);
+                    slot.dropTransform();
+                }
+                continue;
+            }
+
             // per UV set, the transforms its textures ask for (the first slot's first: the base colour)
             std::map<int, std::vector<UvTransform>> perSet;
             for (const TextureSlot& slot : slots){

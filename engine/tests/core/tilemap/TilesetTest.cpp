@@ -904,4 +904,52 @@ TEST(TilesetPool, SourceResolvesByGuidBeforeItsPath){
     EXPECT_TRUE(byPath->tile(1));
 }
 
+// S106 R140: an exported tileset's optional `opaque` list reads sorted and unique, writes last,
+// and is left out when empty (so every document written before it keeps its bytes)
+TEST(Tileset, OpaqueListRoundTripsAndIsLeftOutWhenEmpty){
+    TilesetData data;
+    std::vector<TilesetProblem> problems;
+    ASSERT_TRUE(tileset::parse(R"({"version": 1, "tiles": [{"id": 0, "source": 0}, {"id": 1, "source": 0}, {"id": 3, "source": 0}], "opaque": [3, 1, 3]})", data, problems));
+    EXPECT_TRUE(problems.empty());
+    EXPECT_EQ(data.opaque, (std::vector<int32_t>{1, 3}));
+    const std::string text = tileset::write(data);
+    EXPECT_NE(text.find("  \"stamps\": [],\n  \"opaque\": [1, 3]\n}\n"), std::string::npos) << text;
+    TilesetData again;
+    ASSERT_TRUE(tileset::parse(text, again, problems));
+    EXPECT_TRUE(again == data);
+    data.opaque.clear();
+    EXPECT_EQ(tileset::write(data).find("opaque"), std::string::npos);
+    EXPECT_FALSE(tileset::parse(R"({"version": 1, "opaque": [-1]})", again, problems));
+}
+
+// S106 R22, R140: the runtime's opaque bits come from the editor's provider when one is set, else
+// from the document's list (an exported game)
+TEST(TilesetPool, OpaqueBitsComeFromTheProviderOrTheList){
+    jasperengine::test::TestTempDir dir("tileset-opaque");
+    const std::vector<uint8_t> rgba(32 * 16 * 4, 255);
+    const std::string png = (dir.path() / "tiles.png").generic_string();
+    ASSERT_TRUE(stbi_write_png(png.c_str(), 32, 16, 4, rgba.data(), 32 * 4));
+    std::shared_ptr<TilesetData> data = twoTileTileset(AssetRef(png));
+    data->opaque = {1, 9};
+
+    const std::shared_ptr<const TilesetRuntime> fromList = TilesetPool::resolve("list.tileset", data);
+    ASSERT_TRUE(fromList);
+    EXPECT_EQ(fromList->opaque, (std::vector<uint8_t>{0, 1})) << "an id the tileset lacks is ignored";
+    EXPECT_EQ(fromList->opaqueIds(), (std::vector<int32_t>{1}));
+
+    TilesetPool::setOpacityProvider([](const TilesetRuntime& runtime, std::vector<uint8_t>& opaque){
+        if (runtime.path == "refused.tileset")
+            return false;
+        opaque.assign(runtime.tiles.size(), 1);
+        return true;
+    });
+    const std::shared_ptr<const TilesetRuntime> computed = TilesetPool::resolve("computed.tileset", data);
+    const std::shared_ptr<const TilesetRuntime> refused = TilesetPool::resolve("refused.tileset", data);
+    TilesetPool::setOpacityProvider(nullptr);
+    ASSERT_TRUE(computed);
+    EXPECT_EQ(computed->opaqueIds(), (std::vector<int32_t>{0, 1}));
+    ASSERT_TRUE(refused);
+    EXPECT_EQ(refused->opaqueIds(), (std::vector<int32_t>{1})) << "a provider that cannot read the pages falls back to the list";
+}
+
 }  // namespace TilesetTest_cpp

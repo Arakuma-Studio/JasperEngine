@@ -18,7 +18,7 @@ namespace jasperengine{
     // of the Engine's main scene it drives the Engine canvas and view rect, the fixed-resolution
     // target and its blit (RenderSystem); on a layer scene's camera it takes the main scene's
     // layout and draws directly; on a render-to-texture camera it snaps to the texture's pixels.
-    // Inert on a perspective camera.
+    // Inert on a perspective camera, unless it keeps the project canvas.
     struct JASPERENGINE_API PixelPerfectCameraComponent{
         bool enabled = true;
         // 0 x 0: the project canvas (graphics.canvas_width / canvas_height)
@@ -34,6 +34,13 @@ namespace jasperengine{
         // the camera's residual moves the final image by whole screen pixels
         bool subpixelSmoothing = false;
         Vector4 letterboxColor = Vector4(0, 0, 0, 1);
+        // S41 addendum A (#350): the world on the integer grid over the project's view, the canvas,
+        // view, input and HTML UI left as the project's (Unity's Screen Space - Overlay); drawn
+        // directly as Integer Expand; on a perspective camera, the z = 0 plane at k pixels
+        bool keepProjectCanvas = false;
+        // Unity's Assets Pixels Per Unit: the texels per world unit of the art this camera shows
+        // (its base pixel); 0 = the project's Pixels Per Unit
+        unsigned int assetsPixelsPerUnit = 0;
 
         // runtime, never saved: RenderSystem's while the component drives a camera, else what the
         // editor computes for the Game view's size
@@ -42,6 +49,9 @@ namespace jasperengine{
         Vector2 subpixelOffset = Vector2(0, 0);   // base px, the residual f of R8
         bool active = false;                       // drives its camera this frame
     };
+
+    // the component's Assets Pixels Per Unit, else the project's (object/PixelPerfectCamera.cpp)
+    JASPERENGINE_API int pixelPerfectPixelsPerUnit(const PixelPerfectCameraComponent& component);
 
 }
 

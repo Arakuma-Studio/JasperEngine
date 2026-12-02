@@ -16,6 +16,7 @@
 #include "command/type/DeleteEntityCmd.h"
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
+#include "util/ScriptOverrideNames.h"
 #include "util/ScriptPropertyCache.h"
 #include "util/YamlNumbers.h"
 #include "component/MeshComponent.h"
@@ -2045,8 +2046,10 @@ std::vector<editor::Prefab::EntityMember> editor::Project::instantiatePrefabBran
             for (auto& [propertyName, registryProperty] : Catalog::findEntityProperties(registry, member.registryEntity, componentType)) {
                 const Entity target = propertyEntityTarget(registryProperty);
                 auto resolved = registryToLocal.find(target);
+                // (an overridden script property may be named by its class, PREFABS.md 7)
                 if (target == NULL_ENTITY || !createdIds.count(target) || resolved == registryToLocal.end() ||
-                    (overridden && overridden->hasProperty(componentType, propertyName))) {
+                    (overridden && (overridden->hasProperty(componentType, propertyName) || (overridden->hasComponent(componentType) &&
+                        !ScriptOverrideNames::findIn(scene, member.localEntity, componentType, overridden->properties.at(componentType), propertyName).empty())))) {
                     continue;
                 }
                 if (!localRead) {

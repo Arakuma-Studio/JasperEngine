@@ -29,6 +29,7 @@
 #include "Stream.h"
 #include "reflect/Reflect.h"
 #include "util/FileUtils.h"
+#include "util/PrefabPlacement.h"
 #include "util/Util.h"
 #include "util/YamlNumbers.h"
 
@@ -869,6 +870,10 @@ YAML::Node editor::Project::encodePrefabNode(const std::filesystem::path& filepa
     // an older file keeps its embedded material copies across saves (S98 REQ-29, prefab 9 -> 10)
     if (!prefab->followMaterialFiles) {
         prefabNode["followMaterialFiles"] = false;
+    }
+    // the editor-only placement block (S106 R49): written only when the prefab has one
+    if (prefab->placement) {
+        prefabNode[prefabplacement::KEY] = prefabplacement::encode(*prefab->placement);
     }
     std::vector<Entity> topLevel = getTopLevelEntities(prefab->registry.get(), prefab->registryEntities);
     auto rootIt = std::find(topLevel.begin(), topLevel.end(), prefab->root);

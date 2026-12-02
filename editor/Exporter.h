@@ -8,6 +8,7 @@
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
 #include "cook/BuildReport.h"
+#include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
 #include "players/ModuleUsage.h"
 #include "shader/ShaderBuilder.h"
@@ -365,6 +366,15 @@ namespace jasperengine::editor {
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
+        // assets-relative: the .lightbake files shipped scenes reference (S105 R86), taken while they are
+        // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
+        std::map<std::string, cook::LightBakeShipment> lightBakePlan;
+        std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
+        std::map<std::string, std::pair<std::string, uint64_t>> cookedLightBakeSizes;
+        // S106 R138: assets-relative, the .tilerules a game reads (Values layers with Runtime Rules
+        // on); the others ship cooked into the scenes. Unknown (every one ships) until the scan ran
+        std::set<std::string> tileRulesShipped;
+        bool tileRulesKnown = false;
         std::shared_ptr<PlayerInfo> player;
         // S34: what the project reaches of the optional modules, found while every scene was
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
@@ -500,6 +510,7 @@ namespace jasperengine::editor {
 
         bool isCancelled() const;
 
+        void waitForDrawnScenes();
         void resolveShaderKeys();
         std::vector<int> terrainExportPlatforms() const;
         bool loadShaderWarmup();
@@ -651,6 +662,8 @@ namespace jasperengine::editor {
         // S50: a .tileset written with each source's current path (its GUID resolved) and no GUIDs,
         // so the game loads its images by path; false (it ships as it is) when it does not parse or write
         bool writeResolvedTileset(const fs::path& source, const fs::path& destination);
+        // S106 R138: a .tilerules a game reads, likewise with its rule layers' tilesets by path
+        bool writeResolvedTileRules(const fs::path& source, const fs::path& destination);
         // S04: a reference of the build's scenes (and the prefabs and materials they use) that
         // resolves to no asset fails the export, listing each one, unless allowMissingAssets
         bool checkMissingAssets();
@@ -677,6 +690,8 @@ namespace jasperengine::editor {
         bool writeExportSettingsScript(std::string& cmakeContent);
         bool writeAndroidProjectSettings();
         bool writeAppleProjectSettings();
+        // the project's ios.icon and macos.icon over the template's default AppIcon slots
+        bool writeAppleAppIcon(const fs::path& appIconSetDir);
         // The exported project's sources (scenes, prefabs, scene_scripts.cpp, C++ scripts) in
         // the Xcode app targets, with the include directories CMake gives the game target
         bool addXcodeProjectSources(std::string& xcodeProject);
@@ -737,6 +752,8 @@ namespace jasperengine::editor {
         bool shipsFluidEffect() const;
         static const char* postFxLicensePath();
         static const char* openEngineLicensePath();
+        // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
+        static const char* dynamicLightingLicensePath();
         // licenses/vfx-lab-LICENSE.txt when the export holds material ported from VFX.LAB (VFX
         // AC44): a Visual Effect program (a library:vfx_* custom shader or the vfx_screen pass) or
         // the library:halftone pass among the shaders, or a built-in pattern or sprite image
@@ -857,6 +874,9 @@ namespace jasperengine::editor {
         // player's alike: UISupportedInterfaceOrientations and its ~ipad key (the allowed set, the
         // default first) and UIRequiresFullScreen; true when that is on
         static bool applyIosOrientations(std::string& plist, const PresentationSettings& presentation);
+        // An iOS app icon's RGBA made opaque, as the App Store requires: composited over the flat
+        // background of the engine's default icons (tools/make_logo_art.py BACKGROUND)
+        static void flattenAppIcon(std::vector<unsigned char>& rgba);
         static std::string getShaderDisplayName(ShaderType type, uint64_t properties, uint16_t customId = 0);
         static std::string getCMakeGraphicBackend(::jasperengine::ShaderBackend backend);
         static EmsdkInfo detectEmsdk(const std::string& overridePath);

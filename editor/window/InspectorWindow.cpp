@@ -5,6 +5,7 @@
 #include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
 #include "lighting/ExtractSun.h"
+#include "lighting/LightModeRules.h"
 #include "Engine.h"
 #include "mcp/TerrainMaterialInfo.h"
 #include "animation/BoneOverlay.h"
@@ -80,6 +81,9 @@
 #include "util/UIProbe.h"
 #include "procmat/ProceduralBake.h"
 #include "util/ScriptAttach.h"
+#include "util/ScriptFieldInfo.h"
+#include "scenetool/ReferencePickTool.h"
+#include "window/InspectorReferencedBy.h"
 #include "component/ScriptComponent.h"
 #include "util/ProjectChecks.h"
 #include "search/SearchScorer.h"
@@ -210,11 +214,14 @@
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "subsystem/TilemapSystem.h"
+#include "tilemap/CreateTilemap.h"
 #include "tilemap/TilemapMeshAccess.h"
 #include "tilemap/TilemapBrush.h"
 #include "tilemap/TilemapCellsCmd.h"
 #include "tilemap/TilemapConvert.h"
+#include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetPool.h"
+#include "tilemap/import/LevelImportApply.h"
 #include "tilemap/import/TilemapImportApply.h"
 #include "imgui.h"
 #include <set>
@@ -272,6 +279,17 @@ static std::vector<editor::EnumEntry>& entriesLightType = *editor::InspectorWind
 static std::vector<editor::EnumEntry>& entriesShadowCaster2DShape = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kShadowCaster2DShape);
 static std::vector<editor::EnumEntry>& entriesLightShading = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightShading);
 static std::vector<editor::EnumEntry>& entriesAreaLightShape = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kAreaLightShape);
+static std::vector<editor::EnumEntry>& entriesLightBakeMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightBakeMode);
+static std::vector<editor::EnumEntry>& entriesLightEffect = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightEffect);
+static std::vector<editor::EnumEntry>& entriesLightPattern = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightPattern);
+// a Spot light's patterns: all but Discoball, whose beams need a Point light (S105 R44)
+static std::vector<editor::EnumEntry> entriesSpotLightPattern = [](){
+    std::vector<editor::EnumEntry> entries;
+    for (const editor::EnumEntry& entry : entriesLightPattern){
+        if (entry.value != (int)LightPattern::DISCOBALL) entries.push_back(entry);
+    }
+    return entries;
+}();
 static std::vector<editor::EnumEntry>& entriesCullingMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCullingMode);
 static std::vector<editor::EnumEntry>& entriesLodFadeMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLodFadeMode);
 static std::vector<editor::EnumEntry>& entriesFogType = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kFogType);
@@ -3225,7 +3243,15 @@ bool editor::InspectorWindow::propertyHeader(std::string label, float secondColS
         prefix();
         ImGui::SameLine();
     }
+    const ImVec2 labelMin = ImGui::GetCursorScreenPos();
+    const ImVec2 labelMax(labelMin.x + ImGui::GetContentRegionAvail().x, labelMin.y + ImGui::GetFrameHeight());
     drawPrefabPropertyLabel(label);
+    if (!propertyLabelTooltip.empty()){
+        if (ImGui::IsMouseHoveringRect(labelMin, labelMax) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+            ImGui::SetTooltip("%s", propertyLabelTooltip.c_str());
+        }
+        propertyLabelTooltip.clear();
+    }
     ImGui::SameLine();
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
@@ -3338,6 +3364,16 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         ~RowTint(){ if (pushed) ImGui::PopStyleColor(); }
     } rowTint{rowRecorded};
     if (rowRecorded) ImGui::PushStyleColor(ImGuiCol_FrameBg, ImLerp(Theme::Colors::ErrorText, ImVec4(0, 0, 0, 1), rowAnimated ? 0.55f : 0.78f));
+
+    // S106 R80: what a linked map owns (a Level's or an object's place, the fields' script
+    // properties) is read-only here; MCP refuses it with locked_linked
+    const bool mapOwned = (cpType == ComponentType::Transform || cpType == ComponentType::LevelComponent || cpType == ComponentType::ScriptComponent) &&
+        std::any_of(entities.begin(), entities.end(), [&](Entity entity){ return tilemapimport::fileOwned(project, sceneProject, entity, cpType, id); });
+    struct MapOwnedRow{
+        bool locked;
+        ~MapOwnedRow(){ if (locked) ImGui::EndDisabled(); }
+    } mapOwnedRow{mapOwned};
+    if (mapOwned) ImGui::BeginDisabled(true);
 
     constexpr float compThreshold = 1e-4;
     constexpr float zeroThreshold = 1e-4;
@@ -4176,6 +4212,15 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                     }
                 }
                 ImGui::EndDragDropTarget();
+            }
+            if (assign && settings.assetRefusal){
+                for (Entity& entity : entities){
+                    const std::string refusal = settings.assetRefusal(entity, assigned);
+                    if (refusal.empty()) continue;
+                    Out::warning("%s: %s", label.c_str(), refusal.c_str());
+                    assign = false;
+                    break;
+                }
             }
             if (assign){
                 for (Entity& entity : entities){
@@ -6329,6 +6374,8 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
         float clearButtonWidth = ImGui::CalcTextSize(ICON_FA_XMARK).x;
         ImVec2 inputSize = ImVec2(ImGui::GetContentRegionAvail().x - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2, 0);
+        // S106 R114: room for Pick in Scene
+        inputSize.x -= ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
 
         // Tint button color to differentiate ExternalEntity from LocalEntity
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ExtEntityButton);
@@ -6409,6 +6456,12 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         if (different || invalidSelection) {
             ImGui::PopStyleColor();
+        }
+
+        // S106 R114: Pick in Scene rings the GameObjects the reference takes, a click assigns one
+        if (!propName.empty()) {
+            ImGui::SameLine();
+            drawPickInSceneButton(project, sceneProject, entities, static_cast<uint32_t>(scriptIdx), propName, -1);
         }
 
         ImGui::SameLine();
@@ -6535,6 +6588,26 @@ void editor::InspectorWindow::submitRowCommand(SceneProject* sceneProject, Compo
                 multi->addPropertyCmd<float>(project, sceneProject->id, entity, cpType, "orthographicSize", 0.0f);
         }
         cmd = multi;
+    }
+    // S105 R10, R44: a light's type that cannot keep its Mixed mode or Discoball pattern resets them in
+    // the same undo step (as set_properties does)
+    if (cpType == ComponentType::LightComponent && cmd && id == "type"){
+        std::vector<std::pair<Entity, std::vector<float>>> types;
+        const RecordablePropertyCommand* recordable = dynamic_cast<const RecordablePropertyCommand*>(cmd);
+        if (recordable && recordable->newValueFloats(types)){
+            auto* multi = new MultiPropertyCmd();
+            multi->addCommand(std::unique_ptr<Command>(cmd));
+            for (const auto& [entity, value] : types){
+                const LightComponent* light = sceneProject->scene->findComponent<LightComponent>(entity);
+                if (!light || value.empty()) continue;
+                const lightmode::TypeResets resets = lightmode::typeResets(light->bakeMode, light->pattern, (LightType)(int)value[0]);
+                if (resets.bakeMode)
+                    multi->addPropertyCmd<int>(project, sceneProject->id, entity, cpType, "bakeMode", (int)LightBakeMode::REALTIME);
+                if (resets.pattern)
+                    multi->addPropertyCmd<int>(project, sceneProject->id, entity, cpType, "pattern", (int)LightPattern::NONE);
+            }
+            cmd = multi;
+        }
     }
     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
 }
@@ -8136,8 +8209,16 @@ void editor::InspectorWindow::drawSubmeshMaterialRows(ComponentType cpType, Scen
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.occlusionTexture", "Occlusion Texture", sceneProject, entities, settingsMaterial);
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.normalTexture", "Normal Texture", sceneProject, entities, settingsNormalTexture);
 
-    // Stochastic Tiling of these maps (includes/pbr.glsl), its values while it is on
+    // Tiling and Offset of these maps (Unity's), through the submesh's texture rect
     const std::string materialPrefix = "submeshes[" + std::to_string(s) + "].material.";
+    RowSettings settingsUv = settingsMaterial;
+    settingsUv.help = "How many times the maps repeat across the mesh's UVs (x, y). The textures must repeat. A GameObject "
+                      "whose material is tiled is not drawn in a GPU instancing batch.";
+    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvTransform.scale", "Tiling", sceneProject, entities, settingsUv);
+    settingsUv.help = "Moves the maps across the mesh's UVs (x, y), in texture repeats.";
+    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvTransform.offset", "Offset", sceneProject, entities, settingsUv);
+
+    // Stochastic Tiling of these maps (includes/pbr.glsl), its values while it is on
     RowSettings settingsStochastic = settingsMaterial;
     settingsStochastic.help = "Hides the repetition of the material's tiled maps: hexagonal cells each read them at a random offset "
                               "and blend at their borders, every map alike (shadows and reflections too). Up to three reads per "
@@ -8454,7 +8535,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     }
 
     RowSettings lightsSettings;
-    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only.";
+    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only. New sprites and tilemaps start with it off.";
     propertyRow(RowPropertyType::Bool, cpType, "receiveLights", "Receive Lights", sceneProject, entities, lightsSettings);
 
     RowSettings iblSettings;
@@ -8537,6 +8618,26 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     transparencySettings.help = "Just for render ordering";
     propertyRowWithAutoButton(RowPropertyType::Bool, cpType, "transparent", "Transparent", "autoTransparency", "Auto Transparency", sceneProject, entities, transparencySettings);
 
+    endTable();
+
+    // S105 R14, R67: the mesh's part in the scene's baked lighting
+    separatorText("Lighting");
+    beginTable(cpType, getLabelSize("Contribute Baked Lighting"), "mesh_lighting");
+    RowSettings contributeSettings;
+    contributeSettings.help = "Take part in the scene's baked lighting: with Cast Shadows on it occludes Mixed lights in the bake, with "
+                              "Receive Shadows on and a lightmap UV set it receives their baked shadows (needs a bake).";
+    propertyRow(RowPropertyType::Bool, cpType, "contributeBakedLighting", "Contribute Baked Lighting", sceneProject, entities, contributeSettings);
+    if (sceneProject->scene->getComponent<MeshComponent>(entities[0]).contributeBakedLighting){
+        RowSettings scaleSettings;
+        scaleSettings.floatMin = 0.01f;
+        scaleSettings.floatMax = 16.0f;
+        scaleSettings.logarithmic = true;
+        scaleSettings.help = "A multiplier on the texels the bake gives this mesh, over the scene's Texels Per Meter (needs a bake).";
+        propertyRow(RowPropertyType::Float, cpType, "lightmapScale", "Scale In Lightmap", sceneProject, entities, scaleSettings);
+        // R67: a lightmap UV set the bake cannot use, and its fix
+        if (entities.size() == 1)
+            drawMeshLightmapHelp(sceneProject, entities[0]);
+    }
     endTable();
 
     // the morph target weights (Record keys them, animation clips 9.R5)
@@ -11501,10 +11602,34 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
     RowSettings settingsLightType;
     settingsLightType.enumEntries = &entriesLightType;
 
+    // S105: a Mixed light's bake inputs say so (R11, R65)
+    const bool mixed = lightmode::isMixed(light);
+    const char* const needsBake = " A bake input of this Mixed light (needs a bake).";
+
     beginTable(cpType, std::max(getLabelSize("Volumetric Intensity"), getLabelSize("Culling Mask")));
     propertyRow(RowPropertyType::Enum, cpType, "type", "Type", sceneProject, entities, settingsLightType);
+    // S105 R10: Point and Spot lights only; drawn disabled on the others
+    {
+        const bool takesMixed = lightmode::takesMixed(light.type);
+        RowSettings settingsMode;
+        settingsMode.enumEntries = &entriesLightBakeMode;
+        settingsMode.help = takesMixed
+            ? "Realtime: lit and shadowed at run time. Mixed: lit at run time, its shadows from static geometry come from the scene's "
+              "bake (Window > Rendering > Lighting). Colour, intensity, effects and patterns stay free; moving it, its Range, Soft "
+              "Shadows, Source Radius and Bake Bounce need a bake."
+            : "Only Point and Spot lights can be Mixed: this light is lit and shadowed at run time.";
+        ImGui::BeginDisabled(!takesMixed);
+        propertyRow(RowPropertyType::Enum, cpType, "bakeMode", "Mode", sceneProject, entities, settingsMode);
+        ImGui::EndDisabled();
+        // R65: under Mode, the light's bake status and Bake
+        if (mixed && entities.size() == 1)
+            drawLightBakeStatus(sceneProject, entities[0]);
+    }
     drawLightIntensityRows(cpType, sceneProject, entities, settingsFloat);
-    propertyRow(RowPropertyType::Float, cpType, "range", "Range", sceneProject, entities, settingsFloat);
+    RowSettings settingsRange = settingsFloat;
+    if (mixed)
+        settingsRange.help = std::string("How far the light reaches.") + needsBake;
+    propertyRow(RowPropertyType::Float, cpType, "range", "Range", sceneProject, entities, settingsRange);
     // with a colour temperature, the colour filters the black body's (Unity's Filter)
     propertyRow(RowPropertyType::Color3L, cpType, "color", light.useColorTemperature ? "Filter" : "Color", sceneProject, entities);
     drawLightTemperatureRows(cpType, sceneProject, entities);
@@ -11564,6 +11689,118 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
                            "Materials lit Per Pixel or Per Vertex evaluate every light their own way.";
     propertyRow(RowPropertyType::Enum, cpType, "shading", "Shading", sceneProject, entities, settingsShading);
     endTable();
+
+    // S105 R65: the Effect group, then only the rows the effect reads (R2)
+    separatorText("Effect");
+    beginTable(cpType, getLabelSize("Minimum"), "light_effect");
+    RowSettings settingsEffect;
+    settingsEffect.enumEntries = &entriesLightEffect;
+    settingsEffect.help = "An animated multiplier on the intensity (Candle, Fire, Strobe...) from the game time: it stops while the game "
+                          "is paused, and holds in edit mode unless the Lighting window's Preview Effects is on. No bake.";
+    propertyRow(RowPropertyType::Enum, cpType, "effect", "Effect", sceneProject, entities, settingsEffect);
+    const uint32_t effectRows = lightmode::effectInputs(light.effect);
+    if (effectRows & lightmode::EFFECT_SPEED){
+        RowSettings settingsSpeed = settingsFloat;
+        settingsSpeed.help = "A multiplier on the effect's own rate.";
+        propertyRow(RowPropertyType::FloatPositive, cpType, "effectSpeed", "Speed", sceneProject, entities, settingsSpeed);
+    }
+    if (effectRows & lightmode::EFFECT_MINIMUM){
+        RowSettings settingsMinimum;
+        settingsMinimum.help = "The lowest multiplier the effect reaches (0 to 1).";
+        propertyRow(RowPropertyType::Float_0_1, cpType, "effectMinimum", "Minimum", sceneProject, entities, settingsMinimum);
+    }
+    if (effectRows & lightmode::EFFECT_PHASE){
+        RowSettings settingsPhase;
+        settingsPhase.help = "An offset into the effect's cycle (0 to 1), so copies of a light do not move together.";
+        propertyRow(RowPropertyType::Float_0_1, cpType, "effectPhase", "Phase", sceneProject, entities, settingsPhase);
+    }
+    if (effectRows & lightmode::EFFECT_RATE){
+        RowSettings settingsRate;
+        settingsRate.floatMin = 1.0f;
+        settingsRate.floatMax = 120.0f;
+        settingsRate.format = "%.0f Hz";
+        settingsRate.help = "The steps a second (1 to 120 Hz): each holds its level for one step. Strobe and Flicker over 3 flashes a "
+                            "second can trouble photosensitive players.";
+        propertyRow(RowPropertyType::Float, cpType, "effectRate", "Rate", sceneProject, entities, settingsRate);
+    }
+    if (effectRows & lightmode::EFFECT_SEED){
+        RowSettings settingsSeed;
+        settingsSeed.help = "The effect's random sequence. 0: derived from the GameObject, so two copies of a light do not move in step.";
+        propertyRow(RowPropertyType::UInt, cpType, "effectSeed", "Seed", sceneProject, entities, settingsSeed);
+    }
+    endTable();
+
+    // S105 R65: the Pattern group of a Point or Spot light, then only the rows the pattern reads (R42)
+    if (lightmode::takesPatterns(light.type)){
+        separatorText("Pattern");
+        beginTable(cpType, getLabelSize("Disco Vertical Speed"), "light_pattern");
+        RowSettings settingsPattern;
+        settingsPattern.enumEntries = light.type == LightType::SPOT ? &entriesSpotLightPattern : &entriesLightPattern;
+        settingsPattern.help = "An animated shape on the light, per pixel (Rotor, Wave, Disco...). Vertex lights, fog and bounce light "
+                               "ignore it. No bake. Discoball needs a Point light.";
+        propertyRow(RowPropertyType::Enum, cpType, "pattern", "Pattern", sceneProject, entities, settingsPattern);
+        const uint32_t patternRows = lightmode::patternInputs(light.pattern);
+        if (patternRows & lightmode::PATTERN_SPEED){
+            RowSettings settingsSpeed = settingsFloat;
+            settingsSpeed.help = "How fast the pattern moves; negative reverses it.";
+            propertyRow(RowPropertyType::Float, cpType, "patternSpeed", "Speed", sceneProject, entities, settingsSpeed);
+        }
+        if (patternRows & lightmode::PATTERN_FREQUENCY){
+            RowSettings settingsFrequency = settingsFloat;
+            settingsFrequency.help = "How many rings, bands, blades or spots the pattern has.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "patternFrequency", "Frequency", sceneProject, entities, settingsFrequency);
+        }
+        if (patternRows & lightmode::PATTERN_PHASE){
+            RowSettings settingsPhase;
+            settingsPhase.help = "An offset into the pattern's cycle (0 to 1).";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "patternPhase", "Phase", sceneProject, entities, settingsPhase);
+        }
+        if (patternRows & lightmode::PATTERN_ROTOR_CENTER){
+            RowSettings settingsRotor = settingsFloat;
+            settingsRotor.floatMin = -1.0f;
+            settingsRotor.floatMax = 1.0f;
+            settingsRotor.help = "The width of the light at the centre of the blades (-1 dark, 1 lit).";
+            propertyRow(RowPropertyType::Float, cpType, "rotorCenter", "Rotor Center", sceneProject, entities, settingsRotor);
+        }
+        if (patternRows & lightmode::PATTERN_DISCO_VERTICAL_SPEED){
+            RowSettings settingsDisco = settingsFloat;
+            settingsDisco.help = "How fast the spots rise along the light's up axis.";
+            propertyRow(RowPropertyType::Float, cpType, "discoVerticalSpeed", "Disco Vertical Speed", sceneProject, entities, settingsDisco);
+        }
+        // a Spot light draws its cone above; a Discoball gives each beam a Point light's cone
+        if ((patternRows & lightmode::PATTERN_CONE) && light.type == LightType::POINT){
+            propertyRow(RowPropertyType::HalfCone, cpType, "innerConeCos", "Inner Cone", sceneProject, entities, settingsCone);
+            propertyRow(RowPropertyType::HalfCone, cpType, "outerConeCos", "Outer Cone", sceneProject, entities, settingsCone);
+        }
+        if (patternRows & lightmode::PATTERN_SHIMMER_SCALE){
+            RowSettings settingsScale = settingsFloat;
+            settingsScale.help = "How many blocks a metre the shimmer has.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "shimmerScale", "Shimmer Scale", sceneProject, entities, settingsScale);
+        }
+        if (patternRows & lightmode::PATTERN_SHIMMER_MINIMUM){
+            RowSettings settingsMinimum;
+            settingsMinimum.help = "The darkest a block gets (0 to 1).";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "shimmerMinimum", "Shimmer Minimum", sceneProject, entities, settingsMinimum);
+        }
+        endTable();
+    }
+
+    // S105 R65: the Bounce group of a Mixed light (R45)
+    if (mixed){
+        separatorText("Bounce");
+        beginTable(cpType, getLabelSize("Indirect Multiplier"), "light_bounce");
+        RowSettings settingsBounce;
+        settingsBounce.help = "Bake one diffuse bounce of this light off the contributors; its colour, intensity and effect drive it at run "
+                              "time (needs a bake).";
+        propertyRow(RowPropertyType::Bool, cpType, "bakeBounce", "Bake Bounce", sceneProject, entities, settingsBounce);
+        RowSettings settingsMultiplier = settingsFloat;
+        settingsMultiplier.help = "A multiplier on the baked bounce light. No bake.";
+        propertyRow(RowPropertyType::FloatPositive, cpType, "indirectMultiplier", "Indirect Multiplier", sceneProject, entities, settingsMultiplier);
+        RowSettings settingsTint;
+        settingsTint.help = "A colour the baked bounce light is multiplied by. No bake.";
+        propertyRow(RowPropertyType::Color3L, cpType, "bounceTint", "Bounce Tint", sceneProject, entities, settingsTint);
+        endTable();
+    }
 
     drawLightShadows(cpType, sceneProject, entities);
 }
@@ -13022,20 +13259,40 @@ static void drawAssetScriptProperty(editor::Project* project, editor::SceneProje
 // or text edit merges into one step until it ends
 static void drawScriptValueProperty(editor::Project* project, editor::SceneProject* sceneProject, const std::vector<Entity>& entities,
         editor::ComponentType cpType, const std::string& propertyId, const ScriptProperty& prop,
-        const std::function<void()>& onValueChanged, editor::Command*& cmd) {
+        const std::function<void()>& onValueChanged, editor::Command*& cmd, size_t scriptIdx) {
     using namespace editor;
 
     PropertyData data = Catalog::findProperty(sceneProject->scene, entities.front(), cpType, propertyId);
     if (!data.ref) return;
-    ScriptPropertyValue value = prop.type == ScriptPropertyType::List ? ScriptPropertyValue(*static_cast<ScriptPropertyList*>(data.ref))
-                                                                      : ScriptPropertyValue(*static_cast<AssetRef*>(data.ref));
-    const ScriptValueEdit edit = drawScriptValue(project, sceneProject, prop, value, propertyId);
+    ScriptPropertyValue value;
+    switch (prop.type) {
+        case ScriptPropertyType::List: value = *static_cast<ScriptPropertyList*>(data.ref); break;
+        // S106 R115: a ranged number, a multiline string, an enum
+        case ScriptPropertyType::Int: value = *static_cast<int*>(data.ref); break;
+        case ScriptPropertyType::Float: value = *static_cast<float*>(data.ref); break;
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: value = *static_cast<std::string*>(data.ref); break;
+        default: value = *static_cast<AssetRef*>(data.ref); break;
+    }
+    // S106 R114: a list of GameObject references picks each element in the Scene view
+    ScriptValuePick pick;
+    pick.referrers = entities;
+    pick.scriptIndex = static_cast<uint32_t>(scriptIdx);
+    pick.property = prop.name;
+    const bool pickable = prop.type == ScriptPropertyType::List && prop.elementType == ScriptPropertyType::EntityReference;
+    const ScriptValueEdit edit = drawScriptValue(project, sceneProject, prop, value, propertyId, pickable ? &pick : nullptr);
     if (edit.changed) {
         for (Entity entity : entities) {
             if (const ScriptPropertyList* list = std::get_if<ScriptPropertyList>(&value)) {
                 cmd = new PropertyCmd<ScriptPropertyList>(project, sceneProject->id, entity, cpType, propertyId, *list, onValueChanged);
             } else if (const AssetRef* ref = std::get_if<AssetRef>(&value)) {
                 cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, propertyId, *ref, onValueChanged);
+            } else if (const int* number = std::get_if<int>(&value)) {
+                cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, propertyId, *number, onValueChanged);
+            } else if (const float* real = std::get_if<float>(&value)) {
+                cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, propertyId, *real, onValueChanged);
+            } else if (const std::string* text = std::get_if<std::string>(&value)) {
+                cmd = new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, propertyId, *text, onValueChanged);
             } else {
                 continue;
             }
@@ -13046,6 +13303,29 @@ static void drawScriptValueProperty(editor::Project* project, editor::SceneProje
         cmd->setNoMerge();
         cmd = nullptr;
     }
+}
+
+// S106 R115: a script property's declared header (a row above it), its tooltip on the label and R45's
+// error mark before the label, which no setting hides
+void editor::InspectorWindow::drawScriptPropertyAttributes(const ScriptProperty& prop){
+    const ScriptPropertyAttributes& a = prop.attributes;
+    if (!a.header.empty()){
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::PushFont(App::getBoldFont(), 0.0f);
+        ImGui::TextUnformatted(a.header.c_str());
+        ImGui::PopFont();
+    }
+    propertyLabelTooltip = a.tooltip;
+    const std::vector<ScriptPropertyIssue> issues = scriptPropertyIssues(prop);
+    if (issues.empty()) return;
+    std::string text;
+    for (const ScriptPropertyIssue& issue : issues) text += (text.empty() ? "" : "\n") + issue.message + ": " + issue.fix;
+    propertyLabelPrefix = [text, name = prop.name]() {
+        ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), ICON_FA_CIRCLE_EXCLAMATION);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", text.c_str());
+        UIProbe::item("inspector.scriptPropertyError." + name);
+    };
 }
 
 void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
@@ -13628,10 +13908,21 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                 beginTable(cpType, maxPropLabelSize, "script_properties_" + std::to_string(scriptIdx));
 
                 for (size_t propIdx = 0; propIdx < script.properties.size(); propIdx++) {
-                    ScriptProperty& prop = script.properties[propIdx];
+                    // what the script declares besides the type (S106 R43 to R45), read from the script
+                    const ScriptProperty prop = ScriptFieldInfo::withAttributes(project, script, script.properties[propIdx]);
 
                     std::string propertyId = "scripts[" + std::to_string(scriptIdx) + "]." + prop.name;
                     std::string displayName = prop.displayName.empty() ? prop.name : prop.displayName;
+                    // S106 R80: a field of a linked map, read-only (its own drawers too)
+                    const bool mapOwnedField = std::any_of(entities.begin(), entities.end(), [&](Entity entity){
+                        return tilemapimport::fileOwned(project, sceneProject, entity, cpType, propertyId);
+                    });
+                    struct MapOwnedField{
+                        bool locked;
+                        ~MapOwnedField(){ if (locked) ImGui::EndDisabled(); }
+                    } mapOwnedFieldLock{mapOwnedField};
+                    if (mapOwnedField) ImGui::BeginDisabled(true);
+                    drawScriptPropertyAttributes(prop);
 
                     RowPropertyType propType = scriptPropertyTypeToRowPropertyType(prop.type);
 
@@ -13659,11 +13950,15 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                         drawPrefabScriptProperty(project, sceneProject, entities, cpType, propertyId, propSettings.onValueChanged, cmd, finishProperty);
                         continue;
                     }
-                    if (prop.type == ScriptPropertyType::List || prop.isDataAssetReference()) {
+                    const bool attributeEditor = prop.type == ScriptPropertyType::Enum ||
+                        ((prop.type == ScriptPropertyType::Int || prop.type == ScriptPropertyType::Float) &&
+                         (prop.attributes.hasRange() || prop.attributes.step > 0.0)) ||
+                        (prop.type == ScriptPropertyType::String && prop.attributes.multiline);
+                    if (prop.type == ScriptPropertyType::List || prop.isDataAssetReference() || attributeEditor) {
                         prefabRowProperty = propertyId;
                         propertyHeader(displayName, -1, false, false);
                         prefabRowProperty.clear();
-                        drawScriptValueProperty(project, sceneProject, entities, cpType, propertyId, prop, propSettings.onValueChanged, cmd);
+                        drawScriptValueProperty(project, sceneProject, entities, cpType, propertyId, prop, propSettings.onValueChanged, cmd, scriptIdx);
                         continue;
                     }
                     if (prop.type == ScriptPropertyType::Asset) {
@@ -14485,6 +14780,11 @@ void editor::InspectorWindow::show(){
             drawRemovedPrefabComponents(sceneProject, entities, isRuntimeSelection);
         }
 
+        // S106 R53: the script properties referencing this GameObject (not in Play: runtime objects)
+        if (entities.size() == 1 && !isRuntimeSelection) {
+            drawReferencedBy(project, sceneProject, entities[0]);
+        }
+
         drawAddComponentButton(sceneProject, entities, isRuntimeSelection, openAddComponent);
 
     }else{
@@ -15112,6 +15412,7 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
     }
     endTable();
 
+    drawLevelCheckButton(sceneProject, entities);
     if (entities.size() != 1) return;
     const Entity gridEntity = entities[0];
     const uint32_t sceneId = sceneProject->id;
@@ -15127,8 +15428,14 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         ImGui::PushID((int)layer);
         const std::string name = scene->getEntityName(layer);
         const std::string label = std::string(ICON_FA_GRIP_LINES " ") + name + "  (Order " + std::to_string(tilemapmesh::sortingOrder(scene, layer)) + ")";
-        // the row spans the width: overlap lets its x button, drawn over it, take the click
-        ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowOverlap);
+        // the row spans the width: overlap lets its x button, drawn over it, take the click; a click
+        // makes it the Tile Palette's active layer (S106 R95)
+        tilemap::TilemapTools& tileTools = tilemap::TilemapTools::get();
+        const bool activeLayer = tileTools.activeScene() == sceneId && tileTools.activeLayer() == layer;
+        if (ImGui::Selectable(label.c_str(), activeLayer, ImGuiSelectableFlags_AllowOverlap)) {
+            tileTools.setActiveLayer(sceneId, layer);
+            tileTools.notify("Layer: " + name);
+        }
         if (ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(inspectortilemap::kLayerRowPayload, &layer, sizeof(layer));
             ImGui::TextUnformatted(name.c_str());
@@ -15153,15 +15460,26 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         const Entity entity = create->getEntity();
         auto* properties = new MultiPropertyCmd();
         bool any = false;
+        std::vector<std::string> tilesets;
         if (!layers.empty()) {
-            // the next Order in Layer (R3), the same tileset as the top layer
+            // the next Order in Layer (R3), the active layer's tileset, else the top layer's (S106 R102)
             if (tilemapmesh::hasMesh(scene, layers.back())) {
                 properties->addPropertyCmd<int>(project, sceneId, entity, ComponentType::MeshComponent, "sortingOrder",
                                                 (int)tilemapmesh::sortingOrder(scene, layers.back()) + 1);
                 any = true;
             }
-            if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(layers.back()); sibling && !sibling->tileset.path.empty()) {
+            const Entity active = tilemap::TilemapTools::get().activeLayer();
+            const Entity source = std::find(layers.begin(), layers.end(), active) != layers.end() ? active : layers.back();
+            if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(source); sibling && !sibling->tileset.path.empty()) {
                 properties->addPropertyCmd<AssetRef>(project, sceneId, entity, ComponentType::TilemapLayerComponent, "tileset", sibling->tileset);
+                any = true;
+            }
+        } else {
+            // a first layer: the project's only tileset, or a choice of several
+            tilesets = tilemap::projectTilesets(*project);
+            if (tilesets.size() == 1) {
+                properties->addPropertyCmd<AssetRef>(project, sceneId, entity, ComponentType::TilemapLayerComponent, "tileset",
+                                                     project->makeAssetRef(tilesets.front(), AssetPathBase::Assets));
                 any = true;
             }
         }
@@ -15169,6 +15487,7 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         else delete properties;
         history->groupSince(mark, "Add Tilemap Layer");
         project->setSelectedEntity(sceneId, entity);
+        if (tilesets.size() > 1) tilemap::CreateTilemapDialog::get().chooseTileset(project, sceneId, entity, tilesets);
     }
     if (remove != NULL_ENTITY) {
         history->addCommandNoMerge(new DeleteEntityCmd(project, sceneId, remove));
@@ -15215,6 +15534,16 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
     }
     ImGui::EndDisabled();
     if (grid.importSource.empty()) ImGui::SetItemTooltip("This Grid was not imported from a Tiled or LDtk map");
+    // S106 R81: an earlier import keeps S50's mapping until it is upgraded (one undo step)
+    if (tilemapimport::isEarlierImport(scene, gridEntity)) {
+        ImGui::SameLine();
+        if (ImGui::Button("Upgrade Import")) {
+            const tilemapimport::MapImportResult upgraded = tilemapimport::upgradeImport(project, sceneId, gridEntity);
+            if (!upgraded.ok) Out::error("Upgrade Import: %s", upgraded.problem.message.c_str());
+            else if (upgraded.root != NULL_ENTITY) project->setSelectedEntity(sceneId, upgraded.root);
+        }
+        ImGui::SetItemTooltip("Imports the map again with Levels, Values layers and objects (S50's mapping: terrain sets and overlay layers)");
+    }
 }
 
 void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
@@ -15240,6 +15569,7 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
 
     beginTable(cpType, getLabelSize("Animation Speed"));
     propertyRow(RowPropertyType::Asset, cpType, "tileset", "Tileset", sceneProject, entities, tileset);
+    drawTilemapLayerRulesRows(cpType, sceneProject, entities, base);
     propertyRow(RowPropertyType::Color4L, cpType, "tint", "Tint", sceneProject, entities, base);
     propertyRow(RowPropertyType::Material, ComponentType::MeshComponent, "submeshes[0].material", "Material", sceneProject, entities, base);
     drawSortingRows(ComponentType::MeshComponent, sceneProject, entities);
@@ -15266,8 +15596,8 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
     auto system = scene->getSystem<TilemapSystem>();
     const Entity gridEntity = system ? system->findGrid(layerEntity) : NULL_ENTITY;
     const GridComponent* grid = gridEntity != NULL_ENTITY ? scene->findComponent<GridComponent>(gridEntity) : nullptr;
-    const bool linked = grid && grid->linked;
-    if (linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: unlink the Grid or edit the source map");
+    const bool linked = (grid && grid->linked) || tilemapimport::linkedCells(scene, layerEntity);
+    if (linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: unlink the import or edit the source map");
 
     ImGui::BeginDisabled(linked);
     if (ImGui::Button("Clear")) {
@@ -15279,7 +15609,15 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
             edit.patch.setValue(store, cell, 0);
             edit.patch.setTerrainValue(store, cell, TERRAIN_NONE_VALUE);
         }
-        CommandHandle::get(sceneId)->addCommandNoMerge(new tilemap::TilemapCellsCmd(project, sceneId, layerEntity, edit.patch.changes(), "Erase Tiles"));
+        // S106 R40: an import's baked tiles go with the cells
+        if (layer.tileRules.empty() && layer.bakedTiles.isSet() && !layer.bakedTiles.read().empty()) {
+            TileEntries& baked = layer.bakedTiles.edit();
+            for (const TileCellEntry& entry : baked.all()) {
+                if (baked.at(entry.cell).empty()) continue;
+                edit.baked.replaceAt(baked, entry.cell, {});
+            }
+        }
+        CommandHandle::get(sceneId)->addCommandNoMerge(new tilemap::TilemapCellsCmd(project, sceneId, layerEntity, edit.patch.changes(), edit.baked.changes(), "Erase Tiles"));
     }
     ImGui::SameLine();
     if (ImGui::Button("Refresh Autotile")) {
@@ -15302,6 +15640,7 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("The store keeps only chunks with cells, so the used rectangle is always tight");
+    drawTilemapLayerRulesButtons(sceneProject, layerEntity);
 }
 
 // the legacy Free Tilemap's "Convert to Grid Tilemap" (R50, R72), with check()'s result first

@@ -271,6 +271,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: release-players-android-${{ matrix.variant }}
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:

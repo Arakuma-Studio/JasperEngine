@@ -179,12 +179,14 @@
     "bonesMatrix",
     "buffer",
     "castShadows",
+    "contributeBakedLighting",
     "cullingMode",
     "customDepthShader",
     "customShader",
     "eBuffers",
     "enabled",
     "indices",
+    "lightmapScale",
     "lodAnimateCrossFading",
     "lodBias",
     "lodCullBelow",
@@ -232,6 +234,11 @@
      8,
      true
     ],
+    "contributeBakedLighting": [
+     0,
+     8,
+     true
+    ],
     "cullingMode": [
      13,
      8,
@@ -249,6 +256,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightmapScale": [
+     2,
      0,
      true
     ],
@@ -409,6 +421,11 @@
      8,
      true
     ],
+    "contributeBakedLighting": [
+     0,
+     8,
+     true
+    ],
     "cullingMode": [
      13,
      8,
@@ -426,6 +443,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightmapScale": [
+     2,
      0,
      true
     ],
@@ -1199,6 +1221,16 @@
      8,
      true
     ],
+    "submeshes[].material.uvTransform.offset": [
+     4,
+     0,
+     true
+    ],
+    "submeshes[].material.uvTransform.scale": [
+     4,
+     0,
+     true
+    ],
     "submeshes[].primitiveType": [
      13,
      8,
@@ -1932,6 +1964,18 @@
       "Disc"
      ]
     ],
+    "bakeMode": [
+     [
+      0,
+      "realtime",
+      "Realtime"
+     ],
+     [
+      1,
+      "mixed",
+      "Mixed"
+     ]
+    ],
     "cascadeSplitMode": [
      [
       0,
@@ -1942,6 +1986,83 @@
       1,
       "manual",
       "Manual"
+     ]
+    ],
+    "effect": [
+     [
+      0,
+      "none",
+      "None"
+     ],
+     [
+      1,
+      "pulse",
+      "Pulse"
+     ],
+     [
+      2,
+      "flicker",
+      "Flicker"
+     ],
+     [
+      3,
+      "random",
+      "Random"
+     ],
+     [
+      4,
+      "strobe",
+      "Strobe"
+     ],
+     [
+      5,
+      "candle",
+      "Candle"
+     ],
+     [
+      6,
+      "fire",
+      "Fire"
+     ],
+     [
+      7,
+      "generator",
+      "Generator"
+     ],
+     [
+      8,
+      "lightning",
+      "Lightning"
+     ],
+     [
+      9,
+      "pulsar",
+      "Pulsar"
+     ],
+     [
+      10,
+      "fluorescent_starter",
+      "Fluorescent Starter"
+     ],
+     [
+      11,
+      "fluorescent_clicker",
+      "Fluorescent Clicker"
+     ],
+     [
+      12,
+      "fluorescent_random",
+      "Fluorescent Random"
+     ],
+     [
+      13,
+      "cloudy",
+      "Cloudy"
+     ],
+     [
+      14,
+      "overcast",
+      "Overcast"
      ]
     ],
     "intensityUnit": [
@@ -1969,6 +2090,53 @@
       4,
       "nits",
       "Nits"
+     ]
+    ],
+    "pattern": [
+     [
+      0,
+      "none",
+      "None"
+     ],
+     [
+      1,
+      "wave",
+      "Wave"
+     ],
+     [
+      2,
+      "interference",
+      "Interference"
+     ],
+     [
+      3,
+      "rotor",
+      "Rotor"
+     ],
+     [
+      4,
+      "shock",
+      "Shock"
+     ],
+     [
+      5,
+      "disco",
+      "Disco"
+     ],
+     [
+      6,
+      "discoball",
+      "Discoball"
+     ],
+     [
+      7,
+      "water_shimmer",
+      "Water Shimmer"
+     ],
+     [
+      8,
+      "fire_shimmer",
+      "Fire Shimmer"
      ]
     ],
     "shading": [
@@ -2037,6 +2205,9 @@
     "areaShape",
     "areaWidth",
     "automaticShadowCamera",
+    "bakeBounce",
+    "bakeMode",
+    "bounceTint",
     "cascadeSplitMode",
     "cascadeSplits",
     "color",
@@ -2047,15 +2218,28 @@
     "contactShadows",
     "cullingMask",
     "direction",
+    "discoVerticalSpeed",
+    "effect",
+    "effectMinimum",
+    "effectPhase",
+    "effectRate",
+    "effectSeed",
+    "effectSpeed",
     "enabled",
     "iesProfile",
+    "indirectMultiplier",
     "innerConeCos",
     "intensity",
     "intensityUnit",
     "mapResolution",
     "numShadowCascades",
     "outerConeCos",
+    "pattern",
+    "patternFrequency",
+    "patternPhase",
+    "patternSpeed",
     "range",
+    "rotorCenter",
     "shading",
     "shadowAngularDiameter",
     "shadowBias",
@@ -2066,6 +2250,8 @@
     "shadowStrength",
     "shadowUpdateMode",
     "shadows",
+    "shimmerMinimum",
+    "shimmerScale",
     "softShadows",
     "spotMask",
     "type",
@@ -2098,6 +2284,21 @@
     "automaticShadowCamera": [
      0,
      4096,
+     true
+    ],
+    "bakeBounce": [
+     0,
+     0,
+     true
+    ],
+    "bakeMode": [
+     13,
+     4096,
+     true
+    ],
+    "bounceTint": [
+     5,
+     0,
      true
     ],
     "cascadeSplitMode": [
@@ -2150,6 +2351,41 @@
      1,
      true
     ],
+    "discoVerticalSpeed": [
+     2,
+     0,
+     true
+    ],
+    "effect": [
+     13,
+     0,
+     true
+    ],
+    "effectMinimum": [
+     2,
+     0,
+     true
+    ],
+    "effectPhase": [
+     2,
+     0,
+     true
+    ],
+    "effectRate": [
+     2,
+     0,
+     true
+    ],
+    "effectSeed": [
+     9,
+     0,
+     true
+    ],
+    "effectSpeed": [
+     2,
+     0,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -2157,6 +2393,11 @@
     ],
     "iesProfile": [
      18,
+     0,
+     true
+    ],
+    "indirectMultiplier": [
+     2,
      0,
      true
     ],
@@ -2190,9 +2431,34 @@
      4096,
      true
     ],
+    "pattern": [
+     13,
+     137438953472,
+     true
+    ],
+    "patternFrequency": [
+     2,
+     0,
+     true
+    ],
+    "patternPhase": [
+     2,
+     0,
+     true
+    ],
+    "patternSpeed": [
+     2,
+     0,
+     true
+    ],
     "range": [
      2,
      4096,
+     true
+    ],
+    "rotorCenter": [
+     2,
+     0,
      true
     ],
     "shading": [
@@ -2248,6 +2514,16 @@
     "shadows": [
      0,
      137438957568,
+     true
+    ],
+    "shimmerMinimum": [
+     2,
+     0,
+     true
+    ],
+    "shimmerScale": [
+     2,
+     0,
      true
     ],
     "softShadows": [
@@ -2302,6 +2578,21 @@
      4096,
      true
     ],
+    "bakeBounce": [
+     0,
+     0,
+     true
+    ],
+    "bakeMode": [
+     13,
+     4096,
+     true
+    ],
+    "bounceTint": [
+     5,
+     0,
+     true
+    ],
     "cascadeSplitMode": [
      13,
      4096,
@@ -2352,6 +2643,41 @@
      1,
      true
     ],
+    "discoVerticalSpeed": [
+     2,
+     0,
+     true
+    ],
+    "effect": [
+     13,
+     0,
+     true
+    ],
+    "effectMinimum": [
+     2,
+     0,
+     true
+    ],
+    "effectPhase": [
+     2,
+     0,
+     true
+    ],
+    "effectRate": [
+     2,
+     0,
+     true
+    ],
+    "effectSeed": [
+     9,
+     0,
+     true
+    ],
+    "effectSpeed": [
+     2,
+     0,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -2359,6 +2685,11 @@
     ],
     "iesProfile": [
      18,
+     0,
+     true
+    ],
+    "indirectMultiplier": [
+     2,
      0,
      true
     ],
@@ -2392,9 +2723,34 @@
      4096,
      true
     ],
+    "pattern": [
+     13,
+     137438953472,
+     true
+    ],
+    "patternFrequency": [
+     2,
+     0,
+     true
+    ],
+    "patternPhase": [
+     2,
+     0,
+     true
+    ],
+    "patternSpeed": [
+     2,
+     0,
+     true
+    ],
     "range": [
      2,
      4096,
+     true
+    ],
+    "rotorCenter": [
+     2,
+     0,
      true
     ],
     "shading": [
@@ -2450,6 +2806,16 @@
     "shadows": [
      0,
      137438957568,
+     true
+    ],
+    "shimmerMinimum": [
+     2,
+     0,
+     true
+    ],
+    "shimmerScale": [
+     2,
+     0,
      true
     ],
     "softShadows": [
@@ -23036,7 +23402,9 @@
    "icon": "ef808a",
    "key": "pixelperfectcamera",
    "known_keys": [
+    "assetsPixelsPerUnit",
     "enabled",
+    "keepProjectCanvas",
     "letterboxColor",
     "pixelSnapping",
     "referenceHeight",
@@ -23048,6 +23416,11 @@
    ],
    "name": "PixelPerfectCameraComponent",
    "properties_of_default": {
+    "assetsPixelsPerUnit": [
+     9,
+     0,
+     true
+    ],
     "baseHeight": [
      8,
      0,
@@ -23064,6 +23437,11 @@
      false
     ],
     "enabled": [
+     0,
+     0,
+     true
+    ],
+    "keepProjectCanvas": [
      0,
      0,
      true
@@ -23140,6 +23518,11 @@
     ]
    },
    "properties_without_component": {
+    "assetsPixelsPerUnit": [
+     9,
+     0,
+     true
+    ],
     "baseHeight": [
      8,
      0,
@@ -23156,6 +23539,11 @@
      false
     ],
     "enabled": [
+     0,
+     0,
+     true
+    ],
+    "keepProjectCanvas": [
      0,
      0,
      true
@@ -24166,16 +24554,23 @@
    "key": "tilemaplayer",
    "known_keys": [
     "animationSpeed",
+    "bakedTiles",
     "chunkSize",
     "chunks",
     "dualGrid",
     "enabled",
+    "enabledGroups",
     "gpuResidency",
     "mode",
+    "ruleLayer",
+    "runtimeRules",
     "seed",
     "tileAnchor",
+    "tileRules",
     "tileset",
     "tint",
+    "valueSource",
+    "valueTable",
     "version"
    ],
    "name": "TilemapLayerComponent",
@@ -24183,6 +24578,11 @@
     "animationSpeed": [
      2,
      0,
+     true
+    ],
+    "bakedTiles": [
+     15,
+     144115188075855872,
      true
     ],
     "cellCount": [
@@ -24215,6 +24615,16 @@
      144115188075855872,
      true
     ],
+    "enabledGroups": [
+     15,
+     144115188075855872,
+     true
+    ],
+    "generatedTiles": [
+     9,
+     0,
+     false
+    ],
     "gpuResidency": [
      13,
      0,
@@ -24222,6 +24632,21 @@
     ],
     "mode": [
      13,
+     144115188075855872,
+     true
+    ],
+    "ruleLayer": [
+     1,
+     144115188075855872,
+     true
+    ],
+    "ruleSolves": [
+     9,
+     0,
+     false
+    ],
+    "runtimeRules": [
+     0,
      144115188075855872,
      true
     ],
@@ -24235,6 +24660,11 @@
      144115188075855872,
      true
     ],
+    "tileRules": [
+     18,
+     144115188075855872,
+     true
+    ],
     "tileset": [
      18,
      144115188075855872,
@@ -24242,6 +24672,16 @@
     ],
     "tint": [
      6,
+     144115188075855872,
+     true
+    ],
+    "valueSource": [
+     16,
+     144115188075855872,
+     true
+    ],
+    "valueTable": [
+     15,
      144115188075855872,
      true
     ],
@@ -24257,6 +24697,11 @@
      0,
      true
     ],
+    "bakedTiles": [
+     15,
+     144115188075855872,
+     true
+    ],
     "cellCount": [
      9,
      0,
@@ -24287,6 +24732,16 @@
      144115188075855872,
      true
     ],
+    "enabledGroups": [
+     15,
+     144115188075855872,
+     true
+    ],
+    "generatedTiles": [
+     9,
+     0,
+     false
+    ],
     "gpuResidency": [
      13,
      0,
@@ -24294,6 +24749,21 @@
     ],
     "mode": [
      13,
+     144115188075855872,
+     true
+    ],
+    "ruleLayer": [
+     1,
+     144115188075855872,
+     true
+    ],
+    "ruleSolves": [
+     9,
+     0,
+     false
+    ],
+    "runtimeRules": [
+     0,
      144115188075855872,
      true
     ],
@@ -24307,6 +24777,11 @@
      144115188075855872,
      true
     ],
+    "tileRules": [
+     18,
+     144115188075855872,
+     true
+    ],
     "tileset": [
      18,
      144115188075855872,
@@ -24314,6 +24789,16 @@
     ],
     "tint": [
      6,
+     144115188075855872,
+     true
+    ],
+    "valueSource": [
+     16,
+     144115188075855872,
+     true
+    ],
+    "valueTable": [
+     15,
      144115188075855872,
      true
     ],
@@ -24353,6 +24838,11 @@
       1,
       "terrain",
       "Terrain"
+     ],
+     [
+      2,
+      "values",
+      "Values"
      ]
     ]
    },
@@ -26746,216 +27236,47 @@
    "type_of_name": 114
   },
   {
-   "display_name": "Visual Effect",
-   "enum_options": {
-    "loop": [
-     [
-      0,
-      "asset",
-      "Asset"
-     ],
-     [
-      1,
-      "on",
-      "On"
-     ],
-     [
-      2,
-      "off",
-      "Off"
-     ]
-    ],
-    "renderMode": [
-     [
-      0,
-      "live",
-      "Live"
-     ],
-     [
-      1,
-      "baked",
-      "Baked"
-     ],
-     [
-      2,
-      "auto",
-      "Auto"
-     ]
-    ],
-    "stopAction": [
-     [
-      0,
-      "none",
-      "None"
-     ],
-     [
-      1,
-      "disable",
-      "Disable"
-     ],
-     [
-      2,
-      "destroy",
-      "Destroy"
-     ],
-     [
-      3,
-      "callback",
-      "Callback"
-     ]
-    ]
-   },
-   "has_enabled": true,
-   "icon": "ee939c",
-   "key": "visualeffect",
+   "display_name": "Level",
+   "enum_options": {},
+   "has_enabled": false,
+   "icon": "ef919c",
+   "key": "level",
    "known_keys": [
-    "autoRandomSeed",
-    "driveTime",
-    "effect",
-    "enabled",
-    "loop",
-    "overrides",
-    "paths",
-    "playOnAwake",
-    "renderMode",
-    "screenEffects",
-    "seed",
-    "speed",
-    "stopAction",
-    "time",
-    "useUnscaledTime"
+    "color",
+    "depth",
+    "size"
    ],
-   "name": "VisualEffectComponent",
+   "name": "LevelComponent",
    "properties_of_default": {
-    "autoRandomSeed": [
-     0,
-     0,
-     true
-    ],
-    "driveTime": [
-     0,
+    "color": [
+     6,
      0,
      true
     ],
-    "effect": [
-     18,
+    "depth": [
+     8,
      0,
      true
     ],
-    "enabled": [
-     0,
-     0,
-     true
-    ],
-    "loop": [
-     13,
-     0,
-     true
-    ],
-    "playOnAwake": [
-     0,
-     0,
-     true
-    ],
-    "renderMode": [
-     13,
-     0,
-     true
-    ],
-    "screenEffects": [
-     0,
-     0,
-     true
-    ],
-    "seed": [
-     9,
-     0,
-     true
-    ],
-    "speed": [
-     2,
-     0,
-     true
-    ],
-    "stopAction": [
-     13,
-     0,
-     true
-    ],
-    "time": [
-     2,
-     0,
-     true
-    ],
-    "useUnscaledTime": [
-     0,
+    "size": [
+     4,
      0,
      true
     ]
    },
    "properties_without_component": {
-    "autoRandomSeed": [
-     0,
-     0,
-     true
-    ],
-    "driveTime": [
-     0,
+    "color": [
+     6,
      0,
      true
     ],
-    "effect": [
-     18,
+    "depth": [
+     8,
      0,
      true
     ],
-    "enabled": [
-     0,
-     0,
-     true
-    ],
-    "loop": [
-     13,
-     0,
-     true
-    ],
-    "playOnAwake": [
-     0,
-     0,
-     true
-    ],
-    "renderMode": [
-     13,
-     0,
-     true
-    ],
-    "screenEffects": [
-     0,
-     0,
-     true
-    ],
-    "seed": [
-     9,
-     0,
-     true
-    ],
-    "speed": [
-     2,
-     0,
-     true
-    ],
-    "stopAction": [
-     13,
-     0,
-     true
-    ],
-    "time": [
-     2,
-     0,
-     true
-    ],
-    "useUnscaledTime": [
-     0,
+    "size": [
+     4,
      0,
      true
     ]
@@ -26964,6 +27285,263 @@
    "type": 115,
    "type_of_key": 115,
    "type_of_name": 115
+  },
+  {
+   "display_name": "Level World",
+   "enum_options": {
+    "layout": [
+     [
+      0,
+      "free",
+      "Free"
+     ],
+     [
+      1,
+      "grid",
+      "Grid"
+     ],
+     [
+      2,
+      "horizontal",
+      "Horizontal"
+     ],
+     [
+      3,
+      "vertical",
+      "Vertical"
+     ]
+    ],
+    "streaming": [
+     [
+      0,
+      "off",
+      "Off"
+     ],
+     [
+      1,
+      "neighbours",
+      "Neighbours"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef89b9",
+   "key": "levelworld",
+   "known_keys": [
+    "cellSize",
+    "confineCamera",
+    "focus",
+    "layout",
+    "neighbourSteps",
+    "spacing",
+    "streaming"
+   ],
+   "name": "LevelWorldComponent",
+   "properties_of_default": {
+    "cellSize": [
+     4,
+     0,
+     true
+    ],
+    "confineCamera": [
+     0,
+     0,
+     true
+    ],
+    "focus": [
+     15,
+     0,
+     true
+    ],
+    "layout": [
+     13,
+     0,
+     true
+    ],
+    "neighbourSteps": [
+     8,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ],
+    "streaming": [
+     13,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "cellSize": [
+     4,
+     0,
+     true
+    ],
+    "confineCamera": [
+     0,
+     0,
+     true
+    ],
+    "focus": [
+     15,
+     0,
+     true
+    ],
+    "layout": [
+     13,
+     0,
+     true
+    ],
+    "neighbourSteps": [
+     8,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ],
+    "streaming": [
+     13,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 116,
+   "type_of_key": 116,
+   "type_of_name": 116
+  },
+  {
+   "display_name": "Object Layer",
+   "enum_options": {
+    "snap": [
+     [
+      0,
+      "cellcenter",
+      "Cell Center"
+     ],
+     [
+      1,
+      "cellbottom",
+      "Cell Bottom"
+     ],
+     [
+      2,
+      "cellcorner",
+      "Cell Corner"
+     ],
+     [
+      3,
+      "none",
+      "None"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef8987",
+   "key": "objectlayer",
+   "known_keys": [
+    "snap"
+   ],
+   "name": "ObjectLayerComponent",
+   "properties_of_default": {
+    "snap": [
+     13,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "snap": [
+     13,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 117,
+   "type_of_key": 117,
+   "type_of_name": 117
+  },
+  {
+   "display_name": "Map Import",
+   "enum_options": {
+    "autoLayers": [
+     [
+      0,
+      "baked",
+      "Baked"
+     ],
+     [
+      1,
+      "rules",
+      "Rules"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef95af",
+   "key": "mapimport",
+   "known_keys": [
+    "autoLayers",
+    "ids",
+    "linked",
+    "source"
+   ],
+   "name": "MapImportComponent",
+   "properties_of_default": {
+    "autoLayers": [
+     13,
+     0,
+     true
+    ],
+    "ids": [
+     15,
+     0,
+     true
+    ],
+    "linked": [
+     0,
+     0,
+     true
+    ],
+    "source": [
+     18,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "autoLayers": [
+     13,
+     0,
+     true
+    ],
+    "ids": [
+     15,
+     0,
+     true
+    ],
+    "linked": [
+     0,
+     0,
+     true
+    ],
+    "source": [
+     18,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 118,
+   "type_of_key": 118,
+   "type_of_name": 118
   }
  ],
  "ease_options": [
@@ -30032,6 +30610,65 @@
     true
    ]
   },
+  "LevelComponent": {
+   "color": [
+    6,
+    0,
+    true
+   ],
+   "depth": [
+    8,
+    0,
+    true
+   ],
+   "size": [
+    4,
+    0,
+    true
+   ]
+  },
+  "LevelWorldComponent": {
+   "cellSize": [
+    4,
+    0,
+    true
+   ],
+   "confineCamera": [
+    0,
+    0,
+    true
+   ],
+   "focus": [
+    15,
+    0,
+    true
+   ],
+   "focus[N]": [
+    16,
+    0,
+    true
+   ],
+   "layout": [
+    13,
+    0,
+    true
+   ],
+   "neighbourSteps": [
+    8,
+    0,
+    true
+   ],
+   "spacing": [
+    2,
+    0,
+    true
+   ],
+   "streaming": [
+    13,
+    0,
+    true
+   ]
+  },
   "Light2DComponent": {
    "color": [
     5,
@@ -30110,6 +30747,21 @@
     4096,
     true
    ],
+   "bakeBounce": [
+    0,
+    0,
+    true
+   ],
+   "bakeMode": [
+    13,
+    4096,
+    true
+   ],
+   "bounceTint": [
+    5,
+    0,
+    true
+   ],
    "cascadeSplitMode": [
     13,
     4096,
@@ -30160,6 +30812,41 @@
     1,
     true
    ],
+   "discoVerticalSpeed": [
+    2,
+    0,
+    true
+   ],
+   "effect": [
+    13,
+    0,
+    true
+   ],
+   "effectMinimum": [
+    2,
+    0,
+    true
+   ],
+   "effectPhase": [
+    2,
+    0,
+    true
+   ],
+   "effectRate": [
+    2,
+    0,
+    true
+   ],
+   "effectSeed": [
+    9,
+    0,
+    true
+   ],
+   "effectSpeed": [
+    2,
+    0,
+    true
+   ],
    "enabled": [
     0,
     0,
@@ -30167,6 +30854,11 @@
    ],
    "iesProfile": [
     18,
+    0,
+    true
+   ],
+   "indirectMultiplier": [
+    2,
     0,
     true
    ],
@@ -30200,9 +30892,34 @@
     4096,
     true
    ],
+   "pattern": [
+    13,
+    137438953472,
+    true
+   ],
+   "patternFrequency": [
+    2,
+    0,
+    true
+   ],
+   "patternPhase": [
+    2,
+    0,
+    true
+   ],
+   "patternSpeed": [
+    2,
+    0,
+    true
+   ],
    "range": [
     2,
     4096,
+    true
+   ],
+   "rotorCenter": [
+    2,
+    0,
     true
    ],
    "shading": [
@@ -30258,6 +30975,16 @@
    "shadows": [
     0,
     137438957568,
+    true
+   ],
+   "shimmerMinimum": [
+    2,
+    0,
+    true
+   ],
+   "shimmerScale": [
+    2,
+    0,
     true
    ],
    "softShadows": [
@@ -30510,6 +31237,38 @@
     true
    ]
   },
+  "MapImportComponent": {
+   "autoLayers": [
+    13,
+    0,
+    true
+   ],
+   "ids": [
+    15,
+    0,
+    true
+   ],
+   "ids[N].entity": [
+    16,
+    0,
+    true
+   ],
+   "ids[N].id": [
+    1,
+    0,
+    true
+   ],
+   "linked": [
+    0,
+    0,
+    true
+   ],
+   "source": [
+    18,
+    0,
+    true
+   ]
+  },
   "MeshComponent": {
    "allowGpuInstancing": [
     0,
@@ -30522,6 +31281,11 @@
     true
    ],
    "castShadows": [
+    0,
+    8,
+    true
+   ],
+   "contributeBakedLighting": [
     0,
     8,
     true
@@ -30543,6 +31307,11 @@
    ],
    "enabled": [
     0,
+    0,
+    true
+   ],
+   "lightmapScale": [
+    2,
     0,
     true
    ],
@@ -31316,6 +32085,16 @@
     8,
     true
    ],
+   "submeshes[N].material.uvTransform.offset": [
+    4,
+    0,
+    true
+   ],
+   "submeshes[N].material.uvTransform.scale": [
+    4,
+    0,
+    true
+   ],
    "submeshes[N].primitiveType": [
     13,
     8,
@@ -31383,6 +32162,16 @@
     true
    ],
    "bonesIdMapping[N]": [
+    16,
+    0,
+    true
+   ],
+   "bonesNameMapping[Root]": [
+    16,
+    0,
+    true
+   ],
+   "bonesNameMapping[Tip]": [
     16,
     0,
     true
@@ -31733,6 +32522,11 @@
     true
    ],
    "meshNodesMapping[N]": [
+    16,
+    0,
+    true
+   ],
+   "nodesIdMapping[N]": [
     16,
     0,
     true
@@ -32227,6 +33021,13 @@
     true
    ]
   },
+  "ObjectLayerComponent": {
+   "snap": [
+    13,
+    0,
+    true
+   ]
+  },
   "OnScreenButtonComponent": {
    "action": [
     1,
@@ -32508,6 +33309,11 @@
    ]
   },
   "PixelPerfectCameraComponent": {
+   "assetsPixelsPerUnit": [
+    9,
+    0,
+    true
+   ],
    "baseHeight": [
     8,
     0,
@@ -32524,6 +33330,11 @@
     false
    ],
    "enabled": [
+    0,
+    0,
+    true
+   ],
+   "keepProjectCanvas": [
     0,
     0,
     true
@@ -33083,6 +33894,96 @@
     131072,
     true
    ],
+   "colliders[N]": [
+    15,
+    131072,
+    true
+   ],
+   "colliders[N].contactEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].density": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].enableHitEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].friction": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].loop": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].material": [
+    1,
+    131072,
+    true
+   ],
+   "colliders[N].pointA": [
+    4,
+    131072,
+    true
+   ],
+   "colliders[N].pointB": [
+    4,
+    131072,
+    true
+   ],
+   "colliders[N].points[N]": [
+    4,
+    131072,
+    true
+   ],
+   "colliders[N].preSolveEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].radius": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].receiver": [
+    16,
+    131072,
+    true
+   ],
+   "colliders[N].restitution": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].sensor": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].sensorEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].slice": [
+    1,
+    131072,
+    true
+   ],
+   "colliders[N].type": [
+    13,
+    131072,
+    true
+   ],
    "collisionDetection": [
     13,
     281474976710656,
@@ -33434,6 +34335,11 @@
    ],
    "scripts[N].enemyPrefab": [
     15,
+    0,
+    true
+   ],
+   "scripts[N].floorY": [
+    2,
     0,
     true
    ],
@@ -35192,6 +36098,11 @@
     0,
     true
    ],
+   "bakedTiles": [
+    15,
+    144115188075855872,
+    true
+   ],
    "cellCount": [
     9,
     0,
@@ -35222,6 +36133,16 @@
     144115188075855872,
     true
    ],
+   "enabledGroups": [
+    15,
+    144115188075855872,
+    true
+   ],
+   "generatedTiles": [
+    9,
+    0,
+    false
+   ],
    "gpuResidency": [
     13,
     0,
@@ -35229,6 +36150,21 @@
    ],
    "mode": [
     13,
+    144115188075855872,
+    true
+   ],
+   "ruleLayer": [
+    1,
+    144115188075855872,
+    true
+   ],
+   "ruleSolves": [
+    9,
+    0,
+    false
+   ],
+   "runtimeRules": [
+    0,
     144115188075855872,
     true
    ],
@@ -35242,6 +36178,11 @@
     144115188075855872,
     true
    ],
+   "tileRules": [
+    18,
+    144115188075855872,
+    true
+   ],
    "tileset": [
     18,
     144115188075855872,
@@ -35249,6 +36190,16 @@
    ],
    "tint": [
     6,
+    144115188075855872,
+    true
+   ],
+   "valueSource": [
+    16,
+    144115188075855872,
+    true
+   ],
+   "valueTable": [
+    15,
     144115188075855872,
     true
    ],
@@ -36302,103 +37253,6 @@
     true
    ],
    "waitForFirstFrame": [
-    0,
-    0,
-    true
-   ]
-  },
-  "VisualEffectComponent": {
-   "autoRandomSeed": [
-    0,
-    0,
-    true
-   ],
-   "driveTime": [
-    0,
-    0,
-    true
-   ],
-   "effect": [
-    18,
-    0,
-    true
-   ],
-   "enabled": [
-    0,
-    0,
-    true
-   ],
-   "loop": [
-    13,
-    0,
-    true
-   ],
-   "overrides.power": [
-    2,
-    0,
-    true
-   ],
-   "paths[N].from": [
-    5,
-    0,
-    true
-   ],
-   "paths[N].mode": [
-    13,
-    0,
-    true
-   ],
-   "paths[N].path": [
-    1,
-    0,
-    true
-   ],
-   "paths[N].spline": [
-    16,
-    0,
-    true
-   ],
-   "paths[N].to": [
-    5,
-    0,
-    true
-   ],
-   "playOnAwake": [
-    0,
-    0,
-    true
-   ],
-   "renderMode": [
-    13,
-    0,
-    true
-   ],
-   "screenEffects": [
-    0,
-    0,
-    true
-   ],
-   "seed": [
-    9,
-    0,
-    true
-   ],
-   "speed": [
-    2,
-    0,
-    true
-   ],
-   "stopAction": [
-    13,
-    0,
-    true
-   ],
-   "time": [
-    2,
-    0,
-    true
-   ],
-   "useUnscaledTime": [
     0,
     0,
     true

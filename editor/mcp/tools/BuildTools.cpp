@@ -60,6 +60,7 @@
 #include "stb_image.h"
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <atomic>
@@ -665,6 +666,7 @@ void estimateBuildJob(BuildRun& run, Project* project) {
     for (auto it = fs::recursive_directory_iterator(project->getAssetsPath(), fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::recursive_directory_iterator() && seen < 200000; it.increment(ec), seen++) {
         std::error_code entryError;
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(entryError)) continue;
         const uintmax_t size = it->file_size(entryError);
         run.workFiles++;
@@ -1815,9 +1817,14 @@ void getBuildInfoTool(const CallPtr& call) {
         config.platform = target;
         parseBuildMethod(project->getBuildMethod(), config.method);
         std::string findError;
-        const std::optional<PlayerInfo> runtime =
-            PlayerRuntimes::find(Exporter::playerIdFor(config, project->isDevelopmentBuild()), {}, false, findError);
+        const std::string runtimeId = Exporter::playerIdFor(config, project->isDevelopmentBuild());
+        const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(runtimeId, {}, false, findError);
         const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, config, runtime ? &*runtime : nullptr);
+        // a development editor's missing runtime this computer cannot build (an Apple one off a Mac, a
+        // Windows one off Windows): where it is built, and the source export that works here
+        const std::string host = buildPlatformName(hostBuildPlatform());
+        if (!runtime && !PlayerRuntimes::isReleaseEditor() && !PlayerRuntimes::hostBuildsRuntime(runtimeId, host))
+            missingTools.push_back("the " + runtimeId + " player runtime: " + PlayerRuntimes::localRuntimeHint(runtimeId, host));
         // S103: an Android Compile build's route, and the managed tools it lacks
         if (target == BuildPlatform::Android && choice.method == BuildMethod::Compile) {
             toolchains::ProbeContext context;

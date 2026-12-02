@@ -83,6 +83,7 @@
 #include "command/type/ShaderGlobalsCmd.h"
 #include "util/Color.h"
 #include "imgui_internal.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <array>
@@ -1140,6 +1141,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
         const fs::path assets = project->getAssetsPath();
         for (watch::LinkedDirectoryIterator it(assets, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)){
+            if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
             if (it->is_regular_file(ec) && it->path().extension() == ".inputactions")
                 m_inputActionsFiles.push_back(project->normalizeToProjectRelative(it->path()));
         }
@@ -1285,6 +1287,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_assetStripping = project->getAssetStripping();
     m_alwaysIncludeInput[0] = '\0';
     m_excludeInput[0] = '\0';
+    m_excludedFolders = project->getExcludedFolders();
+    m_excludedFolderInput[0] = '\0';
     m_vcs = project->getVcsProjectSettings();
 
     m_tags = project->getTags();
@@ -2922,6 +2926,15 @@ void ProjectSettingsWindow::drawMeshSettings() {
             endSettingsRow("A Model made in the editor starts with Preserve Hierarchy on: every node of its file gets a GameObject, "
                            "and a lone mesh is never merged into the Model's own. New projects start with it on; models already "
                            "placed keep theirs.");
+        }
+        if (settingsui::beginRow("mesh.generate_lightmap_uvs")) {
+            const ModelProjectSettings defaults;
+            if (projectBeginSettingsRow("Generate Lightmap UVs", m.generateLightmapUVs != defaults.generateLightmapUVs))
+                m.generateLightmapUVs = defaults.generateLightmapUVs;
+            ImGui::Checkbox("##MeshGenerateLightmapUvs", &m.generateLightmapUVs);
+            endSettingsRow("Models that do not set their own (Model Importer > Meshes): the cook unwraps each mesh into its "
+                           "second UV set, which baked lighting reads. A model whose material samples the second UV set "
+                           "refuses it.");
         }
         if (settingsui::beginRow("mesh.fbx_submesh_order")) {
             static const char* const orderLabels[] = {"Material Slots", "Used Materials"};
@@ -5018,6 +5031,35 @@ void ProjectSettingsWindow::drawEditorSettings() {
                 m_project, "Assets Directory", nullptr, "##AssetsPath", "Browse##assets",
                 m_assetsDir, fs::path(Project::defaultAssetsDir)
             );
+        }
+        // docs/specs/excluded-folders.md: the entries with Remove, and a field that adds one
+        if (settingsui::beginRow("editor.excluded_folders")) {
+            if (projectBeginSettingsRow("Excluded Folders", !m_excludedFolders.empty())) m_excludedFolders.clear();
+            int remove = -1;
+            for (size_t i = 0; i < m_excludedFolders.size(); i++) {
+                ImGui::PushID(("ExcludedFolder" + std::to_string(i)).c_str());
+                ImGui::TextUnformatted(m_excludedFolders[i].c_str());
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove")) remove = (int)i;
+                ImGui::PopID();
+            }
+            if (remove >= 0) m_excludedFolders.erase(m_excludedFolders.begin() + remove);
+            ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+            ImGui::InputTextWithHint("##ExcludedFolderInput", "docs", m_excludedFolderInput, sizeof(m_excludedFolderInput));
+            ImGui::SameLine();
+            std::string error;
+            const bool valid = buildglob::isValid(m_excludedFolderInput, error);
+            ImGui::BeginDisabled(!valid);
+            if (ImGui::Button("Add##ExcludedFolder")) {
+                const std::string entry = m_excludedFolderInput;
+                if (std::find(m_excludedFolders.begin(), m_excludedFolders.end(), entry) == m_excludedFolders.end()) m_excludedFolders.push_back(entry);
+                m_excludedFolderInput[0] = '\0';
+            }
+            ImGui::EndDisabled();
+            if (!valid && m_excludedFolderInput[0]) ImGui::TextDisabled("%s", error.c_str());
+            endSettingsRow("Project-relative folders or globs (* within a folder, ** across folders) the editor never scans, watches, "
+                "indexes or exports: notes, screenshots, tools. Their files get no asset identity (no .meta). Builds never ship them; "
+                "Exclude From Build stays the build-only list.");
         }
     });
     drawAssetLabelsSettings();
@@ -7262,6 +7304,12 @@ bool ProjectSettingsWindow::applySettings() {
             command->setNoMerge();
             m_project->getProjectCommandHistory()->addCommand(command);
         }
+    }
+    // Excluded Folders: one undo step, applied through its settings row (and rescanned there)
+    if (m_excludedFolders != m_project->getExcludedFolders()) {
+        auto* command = new ProjectSettingsValuesCmd(m_project, {{"editor.excluded_folders", mcp::Json(m_excludedFolders)}}, "Change Excluded Folders");
+        command->setNoMerge();
+        m_project->getProjectCommandHistory()->addCommand(command);
     }
     // S98 REQ-44: one undo step
     if (m_assetStripping != m_project->getAssetStripping()) {

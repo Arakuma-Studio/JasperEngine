@@ -9,6 +9,7 @@
 #include "component/AudioSourceComponent.h"
 #include "audio/SourceEffectEdit.h"
 #include "component/Transform.h"
+#include "util/ScriptOverrideNames.h"
 #include "util/ProjectChecks.h"
 #include "render/IesProfile.h"
 #include "component/CanvasGroupComponent.h"
@@ -40,12 +41,15 @@
 #include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "component/ModelComponent.h"
 #include "tiny_gltf.h"
 #include "component/TerrainComponent.h"
 #include "component/ScriptComponent.h"
 #include "dataasset/DataAssets.h"
 #include "component/RectTransformComponent.h"
+#include "component/LightComponent.h"
+#include "lighting/LightModeRules.h"
 #include "component/TextComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/UIDocumentComponent.h"
@@ -57,6 +61,7 @@
 #include "animation/AnimatorAssetIO.h"
 #include "animation/ModelSubClips.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/TilemapValues.h"
 #include "subsystem/UISystem.h"
 #include "util/EntityPath.h"
 #include "texture/TextureData.h"
@@ -84,6 +89,8 @@
 #include "stream/CurveCodec.h"
 #include "util/SafeWrite.h"
 #include "util/Util.h"
+#include "util/ScriptFieldInfo.h"
+#include "script/ScriptPropertyAttributes.h"
 #include "reflect/Enums.h"
 #include "reflect/Reflect.h"
 #include "util/YamlNumbers.h"
@@ -91,6 +98,7 @@
 
 #include <unordered_set>
 #include <algorithm>
+#include <climits>
 #include <limits>
 #include <cctype>
 #include <cmath>
@@ -2143,6 +2151,9 @@ Json McpValues::materialToJson(Project* project, SceneProject* scene, const Mate
         {"emissiveFactor", toJson(material.emissiveFactor)}
     };
     materialStochasticToJson(material, out);
+    // Tiling and Offset, when set
+    if (material.uvTransform != MaterialUvTransform())
+        out["uvTransform"] = {{"scale", toJson(material.uvTransform->scale)}, {"offset", toJson(material.uvTransform->offset)}};
     for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
         const Texture& texture = material.*field.texture;
         Json json = textureToJson(project, scene, texture);
@@ -2192,6 +2203,23 @@ bool McpValues::materialStochasticFromJson(const Json& value, Material& out, std
     return true;
 }
 
+bool McpValues::materialUvTransformFromJson(const Json& uv, Material& out, std::string& error) {
+    // {"scale": [x, y], "offset": [x, y]}, each optional, over the material's; the defaults keep
+    // nothing allocated
+    MaterialUvTransform parsed = out.uvTransform.get();
+    bool valid = uv.is_object();
+    for (auto it = uv.begin(); valid && it != uv.end(); ++it) {
+        Vector2* target = it.key() == "scale" ? &parsed.scale : it.key() == "offset" ? &parsed.offset : nullptr;
+        valid = target && parseVector2(it.value(), *target) && std::isfinite(target->x) && std::isfinite(target->y);
+    }
+    if (!valid) {
+        error = "uvTransform is {\"scale\": [x, y], \"offset\": [x, y]} (Tiling, default [1, 1]; Offset, default [0, 0]).";
+        return false;
+    }
+    if (parsed == MaterialUvTransform()) out.uvTransform.reset(); else out.uvTransform = parsed;
+    return true;
+}
+
 bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Json& value, Material& out, std::string& error) {
     if (!value.is_object()) {
         error = "a material is an object of its fields, a .material path, or null.";
@@ -2211,7 +2239,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         bool known = key == "name" || key == "baseColorFactor" || key == "metallicFactor" || key == "roughnessFactor" ||
                      key == "alphaCutoff" || key == "foliageTransmission" || key == "alphaMode" ||
                      key == "emissiveFactor" || key == "emissiveStrength" || key == "pbr" || key == "file" ||
-                     isMaterialStochasticKey(key);
+                     key == "uvTransform" || isMaterialStochasticKey(key);
         for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
             if (key == field.name || key == field.texCoordName) known = true;
         }
@@ -2219,7 +2247,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         if (!known) {
             error = "unknown material key \"" + key + "\"; valid: name, baseColorFactor, metallicFactor, roughnessFactor, "
                     "alphaCutoff, foliageTransmission, alphaMode, emissiveFactor, emissiveStrength, pbr, baseColorTexture, emissiveTexture, "
-                    "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, stochasticTiling, "
+                    "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, uvTransform, stochasticTiling, "
                     "stochasticCellSize, stochasticBlendSharpness, stochasticContrast, stochasticRotation, shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
                     "depthOffsetUnits, sortPriority, lighting, stencil, colorWrite, extraPass, file.";
@@ -2243,6 +2271,9 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
     }
     if (!number("metallicFactor", out.metallicFactor) || !number("roughnessFactor", out.roughnessFactor) ||
         !number("alphaCutoff", out.alphaCutoff) || !number("foliageTransmission", out.foliageTransmission)) {
+        return false;
+    }
+    if (value.contains("uvTransform") && !materialUvTransformFromJson(value["uvTransform"], out, error)) {
         return false;
     }
     if (!materialStochasticFromJson(value, out, error)) {
@@ -2742,21 +2773,82 @@ Json McpValues::readYamlProperty(ReadContext& ctx, const std::string& name, bool
 namespace {
 
 // The declared property a "scripts[N].<name>" names, null for any other property
+// The property "scripts[<script>].<name>" names (the script by index or by class, as Catalog and
+// the prefab overrides name it); null for anything else
 const ScriptProperty* findScriptPropertyNamed(Scene* scene, Entity entity, ComponentType component, const std::string& name) {
-    if (component != ComponentType::ScriptComponent || !scene || name.rfind("scripts[", 0) != 0) return nullptr;
-    const size_t close = name.find("].");
-    if (close == std::string::npos) return nullptr;
-    char* end = nullptr;
-    const unsigned long index = std::strtoul(name.c_str() + 8, &end, 10);
-    if (end != name.c_str() + close) return nullptr;
-    const std::string field = name.substr(close + 2);
+    if (component != ComponentType::ScriptComponent || !scene) return nullptr;
+    std::string scriptId, field;
+    if (!ScriptOverrideNames::split(name, scriptId, field)) return nullptr;
     ScriptComponent* scripts = scene->findComponent<ScriptComponent>(entity);
-    if (!scripts || index >= scripts->scripts.size()) return nullptr;
+    if (!scripts) return nullptr;
+    const size_t index = ScriptOverrideNames::findScript(scripts->scripts, scriptId);
+    if (index >= scripts->scripts.size()) return nullptr;
     for (const ScriptProperty& prop : scripts->scripts[index].properties) {
         if (prop.name == field) return &prop;
     }
     return nullptr;
 }
+
+// ---- S106 R43/R44: values set on script properties, as their scripts declare them ----
+
+// the property "scripts[N].<name>" names, with what its script declares (min, max, the enum's names)
+bool declaredScriptProperty(Project* project, Scene* scene, Entity entity, const std::string& name, ScriptProperty& out) {
+    const ScriptProperty* prop = findScriptPropertyNamed(scene, entity, ComponentType::ScriptComponent, name);
+    if (!prop) return false;
+    const unsigned long index = std::strtoul(name.c_str() + 8, nullptr, 10);
+    out = ScriptFieldInfo::withAttributes(project, scene->findComponent<ScriptComponent>(entity)->scripts[index], *prop);
+    return true;
+}
+
+std::string scriptEnumNames(const ScriptPropertyAttributes& a) {
+    std::string names;
+    for (const ScriptEnumOption& option : a.enumOptions) names += (names.empty() ? "" : ", ") + option.name;
+    return names;
+}
+
+// one element: a number clamped, an enum name checked
+bool scriptFieldElement(const std::string& shown, ScriptPropertyType type, const ScriptPropertyAttributes& a, const Json& value, Json& out,
+                        std::string& error, std::string* fix) {
+    out = value;
+    if (type == ScriptPropertyType::Enum && value.is_string() && !a.enumOptions.empty() && a.enumIndex(value.get<std::string>()) < 0) {
+        const std::string fixText = "set " + shown + " to one of: " + scriptEnumNames(a);
+        error = shown + ": '" + value.get<std::string>() + "' is not one of its names. Fix: " + fixText + ".";
+        if (fix) *fix = fixText;
+        return false;
+    }
+    if (!a.hasRange() || !value.is_number()) return true;
+    if (type == ScriptPropertyType::Float) {
+        out = std::get<float>(scriptPropertyElementClamped(a, ScriptPropertyElement(std::in_place_type<float>, value.get<float>())));
+    } else if (type == ScriptPropertyType::Int && (value.is_number_integer() || std::floor(value.get<double>()) == value.get<double>())) {
+        const double number = std::clamp(value.get<double>(), static_cast<double>(INT_MIN), static_cast<double>(INT_MAX));
+        out = std::get<int>(scriptPropertyElementClamped(a, ScriptPropertyElement(std::in_place_type<int>, static_cast<int>(number))));
+    }
+    return true;
+}
+
+} // namespace
+
+bool McpValues::scriptFieldValue(Project* project, Scene* scene, Entity entity, const std::string& propertyName, const Json& value,
+                                 Json& out, std::string& error, std::string* fix) {
+    out = value;
+    ScriptProperty declared;
+    if (!project || !declaredScriptProperty(project, scene, entity, propertyName, declared)) return true;
+    if (declared.type != ScriptPropertyType::List) {
+        return scriptFieldElement(propertyName, declared.type, declared.attributes, value, out, error, fix);
+    }
+    if (!value.is_array()) return true;
+    for (size_t i = 0; i < value.size(); i++) {
+        if (!scriptFieldElement(propertyName + "[" + std::to_string(i) + "]", declared.elementType, declared.attributes, value[i], out[i],
+                                error, fix)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+
+// ---- end of S106 R43/R44 ----
 
 // a list script property's value (S95 REQ-20): its elements as single values read
 Json scriptListToJson(Project* project, SceneProject* scene, const ScriptProperty& prop, const ScriptPropertyList& list) {
@@ -3012,7 +3104,13 @@ Command* McpValues::buildPropertyCommand(Project* project, uint32_t sceneId, Ent
                                          const std::string& propertyName, const PropertyData& property,
                                          const Json& value, std::string& error, std::function<void()> onChanged,
                                          const std::string* shaderReference, const std::set<std::string>* editedKeys) {
-    Command* command = buildPropertyCommandUnlinked(project, sceneId, entity, component, propertyName, property, value, error,
+    // a script property's declared range clamps, its enum takes only its names (S106 R43, R44)
+    Json declared = value;
+    if (component == ComponentType::ScriptComponent && project && project->getScene(sceneId) && project->getScene(sceneId)->scene &&
+            !scriptFieldValue(project, project->getScene(sceneId)->scene, entity, propertyName, value, declared, error)) {
+        return nullptr;
+    }
+    Command* command = buildPropertyCommandUnlinked(project, sceneId, entity, component, propertyName, property, declared, error,
                                                     onChanged, shaderReference, editedKeys);
     if (!command || component != ComponentType::MeshComponent || !project) {
         return command;
@@ -3109,6 +3207,16 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
         case PropertyType::Shader: {
             if (!value.is_string()) return expect("a string");
             std::string text = value.get<std::string>();
+            // S106 R134: a layer whose plane holds terrains does not become a Values layer
+            if (component == ComponentType::TilemapLayerComponent && propertyName == "tileRules" && !text.empty()) {
+                if (const TilemapLayerComponent* layer = scene->scene->findComponent<TilemapLayerComponent>(entity)) {
+                    const std::string refusal = tilemapvalues::tileRulesRefusal(*layer);
+                    if (!refusal.empty()) {
+                        error = "tileRules refused: " + refusal;
+                        return nullptr;
+                    }
+                }
+            }
             // the command of the property's own type: a path set on a reference gets its GUID
             // from the file at the path when the editor next resolves the scene's references
             const PropertyType stringType = property.type;
@@ -4337,6 +4445,56 @@ static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues:
     return true;
 }
 
+// A Light's Mode and Pattern follow its type (docs/specs/S105-baked-dynamic-lighting.md R10, R44): a
+// write of Mixed on a light that cannot be Mixed, or of Discoball on a Spot light, is refused; a type
+// change that leaves either invalid resets it in the same command, as the Inspector's Type row does.
+// A call that writes none of the three leaves an odd value a file holds as it is.
+static bool withLightModeWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes, std::string& error) {
+    const LightComponent* light = scene->findComponent<LightComponent>(entity);
+    if (!light) return true;
+    LightType type = light->type;
+    LightBakeMode bakeMode = light->bakeMode;
+    LightPattern pattern = light->pattern;
+    bool typeSet = false;
+    bool bakeModeSet = false;
+    bool patternSet = false;
+    for (const McpValues::Change& change : changes) {
+        if (change.component != ComponentType::LightComponent || change.op != "set") continue;
+        const bool isType = change.property == "type";
+        const bool isBakeMode = change.property == "bakeMode";
+        const bool isPattern = change.property == "pattern";
+        if (!isType && !isBakeMode && !isPattern) continue;
+        const McpValues::EnumOptions* options = McpValues::enumOptions(ComponentType::LightComponent, change.property);
+        int value = 0;
+        std::string why;
+        // (a value that does not parse is the property command's error)
+        if (!options || !McpValues::enumFromJson(change.value, *options, value, why)) continue;
+        if (isType) {
+            type = static_cast<LightType>(value);
+            typeSet = true;
+        } else if (isBakeMode) {
+            bakeMode = static_cast<LightBakeMode>(value);
+            bakeModeSet = true;
+        } else {
+            pattern = static_cast<LightPattern>(value);
+            patternSet = true;
+        }
+    }
+    if (bakeModeSet && bakeMode == LightBakeMode::MIXED && !lightmode::takesMixed(type)) {
+        error = lightmode::mixedRefused(type);
+        return false;
+    }
+    if (patternSet && !lightmode::takesPattern(type, pattern)) {
+        error = lightmode::discoballRefused();
+        return false;
+    }
+    if (!typeSet) return true;
+    const lightmode::TypeResets resets = lightmode::typeResets(bakeMode, pattern, type);
+    if (resets.bakeMode) changes.push_back({ComponentType::LightComponent, "bakeMode", "set", Json("realtime"), -1});
+    if (resets.pattern) changes.push_back({ComponentType::LightComponent, "pattern", "set", Json("none"), -1});
+    return true;
+}
+
 namespace {
 
     // The numbers of a value outside [min, max] (a number, or the lanes of a vector or colour)
@@ -4438,7 +4596,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
         const std::string label = "GameObject " + std::to_string(entity) + " \"" + scene->scene->getEntityName(entity) + "\"";
         std::vector<Change> changes = withCameraTargetWrites(scene->scene, entity,
             withCameraClipWrites(scene->scene, entity, withPlayerLayerList(project, scene->scene, entity, allChanges)));
-        if (!withAnchorWrites(scene->scene, entity, changes, error)) {
+        if (!withAnchorWrites(scene->scene, entity, changes, error) || !withLightModeWrites(scene->scene, entity, changes, error)) {
             error += " (" + label + ")";
             return false;
         }
@@ -4665,7 +4823,18 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                      change.property == "stencil" ||
                      endsWith(change.property, ".stencil") || endsWith(change.property, "material.extraPass") ||
                      isPlayerWrapProperty(component, change.property) || isPlayerLayerBlendProperty(component, change.property) ||
-                     isScriptPrefabProperty(scene->scene, entity, component, change.property));
+                     findScriptPropertyNamed(scene->scene, entity, component, change.property) != nullptr);
+                // A script property is always a typed command of its own (a list, a prefab: their
+                // Catalog type is Custom). Never the component's YAML: its path "scripts[N].<name>"
+                // names the entry's own keys there (path, type, className), so a property of such a
+                // name rewrote the script's file and dropped the script, and any other undeclared
+                // name was silently written beside the properties
+                if (!typedProperty && component == ComponentType::ScriptComponent && change.property.rfind("scripts[", 0) == 0 &&
+                        change.property.find("].") != std::string::npos) {
+                    error = componentLabel + "." + change.property + " on " + label + ": no such script property (set_script_properties lists "
+                            "a script's properties; \"enabled\" and the declared names are the ones set here).";
+                    return false;
+                }
                 if (typedProperty) {
                     std::string why;
                     Command* cmd = buildPropertyCommand(project, scene->id, entity, component, change.property, property, change.value, why,

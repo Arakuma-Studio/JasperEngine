@@ -16,6 +16,10 @@
 #include "mcp/McpContext.h"
 #include "mcp/McpRefs.h"
 #include "mcp/McpValues.h"
+#include "mcp/tools/TilemapObjectOps.h"
+#include "mcp/tools/LevelCheckTools.h"
+#include "mcp/tools/TilemapValueOps.h"
+#include "mcp/tools/TilemapLevelOps.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -25,10 +29,12 @@
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/WriteFilesCmd.h"
 #include "component/GridComponent.h"
+#include "component/ObjectLayerComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "io/FileData.h"
+#include "subsystem/TilemapValues.h"
 #include "tilemap/TilemapMeshAccess.h"
 #include "tilemap/TilemapBrush.h"
 #include "tilemap/TilemapCellsCmd.h"
@@ -36,6 +42,7 @@
 #include "tilemap/TilemapConvert.h"
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetPool.h"
+#include "tilemap/import/LevelImportApply.h"
 #include "util/Base64.h"
 #include "util/ProjectFileWrites.h"
 
@@ -120,9 +127,7 @@ Entity gridAbove(Scene* scene, Entity entity) {
     Entity current = entity;
     while (current != NULL_ENTITY) {
         if (scene->findComponent<GridComponent>(current)) return current;
-        const Transform* transform = scene->findComponent<Transform>(current);
-        if (!transform) break;
-        current = transform->parent;
+        current = levels::parentOf(scene, current);
     }
     return NULL_ENTITY;
 }
@@ -298,7 +303,8 @@ ToolImage pngOf(const jasperengine::editor::pixelart::PixelImage& image) {
 // R76's image: a CPU composite of a region (R83: same arguments, same bytes), at the project's
 // Pixels Per Unit, so the image places tiles where the scene draws them
 bool compositeImage(const TileCells& cells, const TilesetRuntime* tileset, const TileGridSpec& spec, const CellRect& region, int scale,
-                    double anchorX, double anchorY, bool dualGrid, ToolImage& out, Json& info, Problem& error) {
+                    double anchorX, double anchorY, bool dualGrid, ToolImage& out, Json& info, Problem& error,
+                    const TileEntries* entries = nullptr, bool cellsHideEntries = false) {
     if (!tileset || !tileset->data) {
         error = makeProblem("tileset_missing", "image", "the layer has no loaded tileset to draw", "assign a .tileset with edit_tilemap tileset");
         return false;
@@ -313,6 +319,9 @@ bool compositeImage(const TileCells& cells, const TilesetRuntime* tileset, const
     params.tileAnchorX = anchorX;
     params.tileAnchorY = anchorY;
     params.dualGrid = dualGrid;
+    // S106 R121: a Rule layer's generated tiles, or an import's baked ones
+    params.entries = entries;
+    params.cellsHideEntries = cellsHideEntries;
     tm::TilesetPagePixels pages;
     tm::CompositeResult result;
     if (!tm::compositeLayer(params, pages, result, error)) return false;
@@ -338,6 +347,13 @@ struct LayerSlot {
     bool dualGrid = false;
     bool setDualGrid = false;             // a new layer made from a dual-grid terrain set
     uint32_t seed = 0;
+    // S106: a Values layer (its values in the plane, its table), a Rule layer's Value Source, and
+    // the baked entries a paint or erase removes (R40), a private copy as `cells`
+    bool values = false;
+    TileValueTableRef table;
+    Entity valueSource = NULL_ENTITY;
+    TileEntries baked;
+    bool hasBaked = false;
 };
 
 struct GridEdit {
@@ -372,6 +388,9 @@ struct GridEdit {
     std::shared_ptr<const TilesetRuntime> firstLayerTileset;
     std::string firstLayerTilesetPath;
 
+    // S106 R119: the values op and a create from a .tilerules (TilemapValueOps.h)
+    tilemapvalueops::ValueEdit valueEdit;
+
     explicit GridEdit(const CallPtr& c): call(c), args(c->args()), project(c->ctx().project()), sceneProject(nullptr), scene(nullptr) {}
 };
 
@@ -380,12 +399,19 @@ void ensureOpened(GridEdit& e, LayerSlot& slot) {
         slot.opened = true;
         return;
     }
-    slot.cells = e.scene->getComponent<TilemapLayerComponent>(slot.entity).cells.read();
+    const TilemapLayerComponent& component = e.scene->getComponent<TilemapLayerComponent>(slot.entity);
+    slot.cells = component.cells.read();
+    if (component.tileRules.empty() && component.bakedTiles.isSet() && !component.bakedTiles.read().empty()) {
+        slot.baked = component.bakedTiles.read();
+        slot.hasBaked = true;
+    }
     slot.opened = true;
 }
 
 tm::BrushTarget targetOf(GridEdit& e, LayerSlot& slot) {
-    return tm::BrushTarget{slot.cells, slot.tileset ? slot.tileset->data.get() : nullptr, e.spec, slot.dualGrid, slot.seed};
+    tm::BrushTarget target{slot.cells, slot.tileset ? slot.tileset->data.get() : nullptr, e.spec, slot.dualGrid, slot.seed};
+    target.baked = slot.hasBaked ? &slot.baked : nullptr;
+    return target;
 }
 
 // R75: a tile by name or id; null erases; false with unknown_tile
@@ -536,7 +562,7 @@ const std::map<std::string, bool>& knownOps() {
     static const std::map<std::string, bool> ops = {
         {"paint", false}, {"fill", false}, {"erase", false}, {"set", false}, {"clear", false},
         {"line", true}, {"flood", true}, {"random", true}, {"terrain", true}, {"refresh", true},
-        {"stamp", true}, {"add_layer", true}, {"convert", true},
+        {"stamp", true}, {"add_layer", true}, {"convert", true}, {"values", true},
     };
     return ops;
 }
@@ -1117,7 +1143,17 @@ bool commitEdit(GridEdit& e, const TilesetArg& tilesetArg, Problem& error) {
         TilesetPool::set(tilesetArg.path, tilesetArg.data);
     }
 
-    if (e.createGrid) {
+    if (e.createGrid && e.valueEdit.creating()) {
+        // S106 R119: the Grid, the Values layer (slot 0), its Rule layers and collider
+        Entity values = NULL_ENTITY;
+        if (!e.valueEdit.commitCreate(e.project, e.sceneProject, e.args["create"], e.spec, e.gridEntity, values, error)) {
+            rollback();
+            return false;
+        }
+        LayerSlot& valuesSlot = e.slots.front();
+        valuesSlot.entity = values;
+        e.valueEdit.clipToBounds(e.scene, values, valuesSlot.cells, valuesSlot.edit);
+    } else if (e.createGrid) {
         const Json& create = e.args["create"];
         const std::string name = hasArg(create, "name") && create["name"].is_string() ? create["name"].get<std::string>() : std::string("Grid");
         Entity parent = NULL_ENTITY;
@@ -1187,10 +1223,12 @@ bool commitEdit(GridEdit& e, const TilesetArg& tilesetArg, Problem& error) {
             delete props;
         }
         std::vector<TileCellChange> list = slot.edit.patch.changes();
-        if (!list.empty()) {
+        std::vector<tm::TileEntriesChange> entries = slot.edit.baked.changes();
+        if (!list.empty() || !entries.empty()) {
             tm::TilemapCellsCmd::LayerChanges item;
             item.layer = slot.entity;
             item.changes = std::move(list);
+            item.entries = std::move(entries);
             changes.push_back(std::move(item));
         }
     }
@@ -1208,7 +1246,7 @@ bool resolveGridTarget(GridEdit& e, Entity entity, Problem& error, bool allowNoL
     if (grid != NULL_ENTITY) {
         const GridComponent& gridComponent = scene->getComponent<GridComponent>(grid);
         e.spec = gridSpecOf(gridComponent);
-        e.linked = gridComponent.linked;
+        e.linked = gridComponent.linked || tilemapimport::linkedCells(scene, grid);
     }
     std::vector<Entity> layers = grid != NULL_ENTITY ? gridLayers(e.sceneProject, grid) : std::vector<Entity>{entity};
     if (layers.empty() && !allowNoLayer) {
@@ -1225,6 +1263,9 @@ bool resolveGridTarget(GridEdit& e, Entity entity, Problem& error, bool allowNoL
         slot.tileset = runtimeOf(slot.tilesetPath);
         slot.dualGrid = component.dualGrid;
         slot.seed = component.seed;
+        slot.values = tilemapvalues::isValuesLayer(component);
+        if (slot.values) slot.table = tilemapvalues::tableOf(component);
+        slot.valueSource = component.valueSource;
         e.slots.push_back(std::move(slot));
     }
     e.specFromGrid = grid != NULL_ENTITY;
@@ -1364,6 +1405,8 @@ Json editResult(GridEdit& e, CellRect touched, const Json& ascii, bool created) 
 // Free Tilemap. Legacy-only arguments on a create keep making a Free Tilemap: rects can be any
 // pixel rectangle, which no .tileset source can hold
 bool editTilemapGrid(const CallPtr& call) {
+    // S106 R119: add_level, move_level and resize_level (TilemapLevelOps.cpp)
+    if (tilemaplevelops::editLevels(call)) return true;
     const Json& args = call->args();
     Project* project = call->ctx().project();
     std::string refError;
@@ -1389,7 +1432,9 @@ bool editTilemapGrid(const CallPtr& call) {
     if (hasArg(args, "entity")) {
         entity = McpRefs::resolveEntity(sceneProject, args["entity"], refError);
         if (entity == NULL_ENTITY) return false;
-        const bool isGrid = scene->findComponent<GridComponent>(entity) || scene->findComponent<TilemapLayerComponent>(entity);
+        // S106: an Object Layer stands for its Grid (TilemapObjectOps.h)
+        const bool isGrid = scene->findComponent<GridComponent>(entity) || scene->findComponent<TilemapLayerComponent>(entity) ||
+                            (scene->findComponent<ObjectLayerComponent>(entity) && gridAbove(scene, entity) != NULL_ENTITY);
         if ((isGrid || (convertFirst && scene->findComponent<TilemapComponent>(entity))) && legacyOnly) {
             // a Grid's tiles are its .tileset's: these fields would be dropped without a word
             const char* field = hasArg(args, "rects") ? "rects" : hasArg(args, "replace_rects") ? "replace_rects" : "origin";
@@ -1525,7 +1570,19 @@ bool editTilemapGrid(const CallPtr& call) {
 
     // ---- the tileset (a slice object writes <texture>.tileset at commit)
     TilesetArg tilesetArg;
-    if (!resolveTilesetArg(e, tilesetArg, error)) {
+    // S106 R119: a .tilerules makes the Grid, its Values layer, its Rule layers and the collider
+    const bool rulesTileset = tilemapvalueops::ValueEdit::namesTileRules(args);
+    if (rulesTileset) {
+        if (!e.valueEdit.resolveCreate(project, args, createNew, error)) {
+            failTyped(call, error);
+            return true;
+        }
+        double cellWidth = 0.0, cellHeight = 0.0;
+        if (!hasArg(args, "cell_size") && e.valueEdit.cellSize(cellWidth, cellHeight)) {
+            e.spec.cellWidth = cellWidth;
+            e.spec.cellHeight = cellHeight;
+        }
+    } else if (!resolveTilesetArg(e, tilesetArg, error)) {
         failTyped(call, error);
         return true;
     }
@@ -1537,7 +1594,15 @@ bool editTilemapGrid(const CallPtr& call) {
             e.spec.cellHeight = tilesetRuntime->data->tileHeight / projectPixelsPerUnit();
         }
     }
-    if (createNew) {
+    if (createNew && rulesTileset) {
+        LayerSlot slot;
+        slot.name = "Values";
+        slot.opened = true;
+        slot.values = true;
+        slot.table.values = e.valueEdit.createdValues();
+        e.slots.push_back(std::move(slot));
+        e.chosen = 0;
+    } else if (createNew) {
         LayerSlot slot;
         slot.name = "Tilemap";
         slot.opened = true;
@@ -1573,6 +1638,8 @@ bool editTilemapGrid(const CallPtr& call) {
     const Problem noLayer = makeProblem("unknown_layer", "entity", targetName + " has no Tilemap Layer to edit", "add one first: ops [{\"op\": \"add_layer\"}, ...]");
 
     // ---- run the ops on private copies; any failure just stops here, nothing was written
+    // S106 R119: the place ops are checked here and applied with the commit (TilemapObjectOps.h)
+    tilemapobjects::PlaceOps objectOps(project, sceneProject);
     for (size_t i = 0; i < ops.size(); i++) {
         const std::string where = "ops[" + std::to_string(i) + "]";
         const Json& op = ops[i];
@@ -1589,6 +1656,13 @@ bool editTilemapGrid(const CallPtr& call) {
             failTyped(call, makeProblem("invalid_value", where, "convert runs alone on a Free Tilemap, as the first op", "move it to the first op, on the legacy GameObject"));
             return true;
         }
+        if (kind == "place") {
+            if (!objectOps.add(op, where, error)) {
+                failTyped(call, error);
+                return true;
+            }
+            continue;
+        }
         if (e.slots.empty()) {
             failTyped(call, noLayer);
             return true;
@@ -1600,8 +1674,28 @@ bool editTilemapGrid(const CallPtr& call) {
         }
         LayerSlot& slot = e.slots[static_cast<size_t>(slotIndex)];
         ensureOpened(e, slot);
+        // S106 R119: values go on a Values layer, which takes no tile or terrain op (R2)
+        if (kind == "values" || slot.values) {
+            if (kind != "values") error = tilemapvalueops::ValueEdit::tileOpOnValuesLayer(kind, slot.name, where);
+            if (kind != "values" || !e.valueEdit.runValues(scene, slot.entity, slot.values, slot.name, slot.valueSource, slot.table.values, slot.cells, e.spec, op, where,
+                                                          slot.edit, error)) {
+                failTyped(call, error);
+                return true;
+            }
+            continue;
+        }
         if (!runOp(e, slot, kind, op, where, error)) {
             failTyped(call, error, where);
+            return true;
+        }
+    }
+    if (!objectOps.empty()) {
+        if (!objectOps.plan(e.gridEntity, error)) {
+            failTyped(call, error);
+            return true;
+        }
+        if (e.slots.empty()) {
+            if (!objectOps.replyAlone(call, e.gridEntity, e.preview, error)) failTyped(call, error);
             return true;
         }
     }
@@ -1619,7 +1713,12 @@ bool editTilemapGrid(const CallPtr& call) {
 
     // ---- commit (nothing to undo on preview)
     if (!e.preview) {
+        const size_t objectsMark = CommandHandle::get(sceneProject->id)->mark();
         if (!commitEdit(e, tilesetArg, error)) {
+            failTyped(call, error);
+            return true;
+        }
+        if (!objectOps.empty() && !objectOps.apply(e.gridEntity, objectsMark, error)) {
             failTyped(call, error);
             return true;
         }
@@ -1634,24 +1733,50 @@ bool editTilemapGrid(const CallPtr& call) {
     }
 
     const TilesetData* data = chosenSlot.tileset ? chosenSlot.tileset->data.get() : nullptr;
-    const Json ascii = flagArg(args, "return_grid", true) ? asciiGrid(chosenSlot.cells, data, touched, intArg(args, "max_cells", kDefaultMaxCells), e.preferredChars, e.spec) : Json::object();
+    Json ascii = Json::object();
+    if (flagArg(args, "return_grid", true)) {
+        if (chosenSlot.values) {
+            // S106 R119: a Values layer's grid is its values
+            ascii = tilemapvalueops::valueGrid(chosenSlot.cells, chosenSlot.table, touched, intArg(args, "max_cells", kDefaultMaxCells));
+            ascii["cell_size"] = Json::array({e.spec.cellWidth, e.spec.cellHeight});
+        } else {
+            ascii = asciiGrid(chosenSlot.cells, data, touched, intArg(args, "max_cells", kDefaultMaxCells), e.preferredChars, e.spec);
+        }
+    }
     const bool wasCreated = createNew;
     Json result = editResult(e, touched, ascii, wasCreated);
     if (converted) result["converted"] = true;
+    if (!objectOps.empty()) objectOps.report(result);
+    {
+        // S106 R119, R127: what the values op did, and the Rule layers' gaps it made
+        const LayerSlot* valuesSlot = chosenSlot.values ? &chosenSlot : nullptr;
+        for (const LayerSlot& slot : e.slots) {
+            if (!valuesSlot && slot.values) valuesSlot = &slot;
+        }
+        if (valuesSlot) e.valueEdit.report(project, sceneProject, valuesSlot->entity, valuesSlot->cells, e.spec, e.preview, result);
+        // R127: an applied values op points at check_level
+        if (valuesSlot && !e.preview && e.valueEdit.ranValues() && valuesSlot->entity != NULL_ENTITY)
+            levelchecktools::addCheckLevelHint(result, sceneProject, valuesSlot->entity);
+    }
 
     ToolResult reply;
     const std::string name = chosenSlot.name;
     reply.text = std::string(e.preview ? "Preview only (nothing written). " : "") + "Layer \"" + name + "\": " +
                  std::to_string(chosenSlot.cells.cellCount()) + " cells, " + std::to_string(result["changed_cells"].get<size_t>()) + " changed" +
-                 (e.preview ? "." : " (one undo step).");
-    if (wantImage && !touched.isEmpty()) {
+                 (e.preview ? "." : " (one undo step).") + (objectOps.empty() ? std::string() : objectOps.summary(e.preview));
+    if (wantImage && !touched.isEmpty() && chosenSlot.values) {
+        if (flagArg(args, "image")) {
+            result["warnings"].push_back("values_layer: a Values layer draws nothing; get_tilemap image on one of its Rule layers shows the art its rules draw");
+        }
+    } else if (wantImage && !touched.isEmpty()) {
         ToolImage image;
         Json info;
         Problem imageError;
         const TilemapLayerComponent* layerComponent = chosenSlot.entity != NULL_ENTITY ? scene->findComponent<TilemapLayerComponent>(chosenSlot.entity) : nullptr;
         const double anchorX = layerComponent ? layerComponent->tileAnchor.x : 0.0;
         const double anchorY = layerComponent ? layerComponent->tileAnchor.y : 0.0;
-        if (compositeImage(chosenSlot.cells, chosenSlot.tileset.get(), e.spec, touched, 1, anchorX, anchorY, chosenSlot.dualGrid, image, info, imageError)) {
+        if (compositeImage(chosenSlot.cells, chosenSlot.tileset.get(), e.spec, touched, 1, anchorX, anchorY, chosenSlot.dualGrid, image, info, imageError,
+                           chosenSlot.hasBaked ? &chosenSlot.baked : nullptr)) {
             reply.images.push_back(std::move(image));
             result["image"] = info;
         } else {
@@ -1666,6 +1791,8 @@ bool editTilemapGrid(const CallPtr& call) {
 // ---------------------------------------------------------------- get_tilemap
 
 bool getTilemapGrid(const CallPtr& call) {
+    // S106 R121: a Level or a Level World answers with the overview (TilemapLevelOps.cpp)
+    if (tilemaplevelops::getLevels(call)) return true;
     const Json& args = call->args();
     Project* project = call->ctx().project();
     std::string refError;
@@ -1674,7 +1801,10 @@ bool getTilemapGrid(const CallPtr& call) {
     Entity entity = McpRefs::resolveEntity(sceneProject, args["entity"], refError);
     if (entity == NULL_ENTITY) return false;
     Scene* scene = sceneProject->scene;
-    if (!scene->findComponent<GridComponent>(entity) && !scene->findComponent<TilemapLayerComponent>(entity)) return false;
+    const bool objectLayer = scene->findComponent<ObjectLayerComponent>(entity) && gridAbove(scene, entity) != NULL_ENTITY;
+    if (!scene->findComponent<GridComponent>(entity) && !scene->findComponent<TilemapLayerComponent>(entity) && !objectLayer) return false;
+    // S106 R121: a Grid of Object Layers alone (TilemapObjectOps.h)
+    if (tilemapobjects::replyGridWithoutLayers(call, project, sceneProject, entity)) return true;
 
     GridEdit e(call);
     e.sceneProject = sceneProject;
@@ -1693,6 +1823,7 @@ bool getTilemapGrid(const CallPtr& call) {
     LayerSlot& slot = e.slots[static_cast<size_t>(e.chosen)];
     ensureOpened(e, slot);
     const TilesetData* data = slot.tileset ? slot.tileset->data.get() : nullptr;
+    const TilemapLayerComponent& chosenComponent = scene->getComponent<TilemapLayerComponent>(slot.entity);
 
     CellRect region = slot.cells.usedRectWithTerrain();
     if (hasArg(args, "region")) {
@@ -1702,6 +1833,24 @@ bool getTilemapGrid(const CallPtr& call) {
             return true;
         }
         region = CellRect::of(CellCoord{given[0].get<int32_t>(), given[1].get<int32_t>()}, CellCoord{given[2].get<int32_t>(), given[3].get<int32_t>()});
+    }
+    // S106 R121: a Rule layer reads as it draws: its generated tiles under the painted ones, solved
+    // now from its inputs (by default over every cell its rules reach)
+    std::unique_ptr<tilemapvalueops::RuleOutput> rule;
+    std::string ruleWarning;
+    if (tilemapvalues::isRuleLayer(chosenComponent)) {
+        CellRect ruleRegion = hasArg(args, "region") ? region : CellRect();
+        rule = std::make_unique<tilemapvalueops::RuleOutput>();
+        Problem ruleError;
+        if (tilemapvalueops::ruleOutput(scene, slot.entity, ruleRegion, *rule, ruleError)) {
+            region = ruleRegion;
+        } else if (ruleError.kind == "region_too_large") {
+            failTyped(call, ruleError);
+            return true;
+        } else {
+            rule.reset();
+            ruleWarning = ruleError.kind + ": " + ruleError.message + " (" + ruleError.fix + "): only its painted tiles are shown";
+        }
     }
     if (region.exceeds(MAX_TILE_REGION_CELLS)) {
         failTyped(call, makeProblem("region_too_large", "region", "the region has " + std::to_string(region.area()) + " cells (limit " + std::to_string(MAX_TILE_REGION_CELLS) + ")",
@@ -1717,17 +1866,20 @@ bool getTilemapGrid(const CallPtr& call) {
         const TileCells& cells = component.cells.read();
         const CellRect used = cells.usedRect();
         Json usedRect = used.isEmpty() ? Json(nullptr) : Json::array({used.minX, used.minY, used.maxX, used.maxY});
-        layers.push_back({{"entity", McpRefs::entityJson(sceneProject, layer.entity)},
-                          {"name", layer.name},
-                          {"tileset", component.tileset.path.empty() ? std::string() : McpValues::assetPathToJson(project, component.tileset.path)},
-                          {"sorting_layer", tilemapmesh::sortingLayer(scene, layer.entity)},
-                          {"order_in_layer", tilemapmesh::sortingOrder(scene, layer.entity)},
-                          {"cells", cells.cellCount()},
-                          {"used_rect", usedRect},
-                          {"dual_grid", component.dualGrid}});
+        Json item = {{"entity", McpRefs::entityJson(sceneProject, layer.entity)},
+                     {"name", layer.name},
+                     {"tileset", component.tileset.path.empty() ? std::string() : McpValues::assetPathToJson(project, component.tileset.path)},
+                     {"sorting_layer", tilemapmesh::sortingLayer(scene, layer.entity)},
+                     {"order_in_layer", tilemapmesh::sortingOrder(scene, layer.entity)},
+                     {"cells", cells.cellCount()},
+                     {"used_rect", usedRect},
+                     {"dual_grid", component.dualGrid}};
+        // S106 R121: values, rules or tiles, and what a Values or Rule layer reads
+        tilemapvalueops::describeLayer(project, sceneProject, component, item);
+        layers.push_back(std::move(item));
     }
 
-    const Json ascii = asciiGrid(slot.cells, data, region, maxCells, {}, e.spec);
+    const Json ascii = asciiGrid(rule ? rule->shown : slot.cells, data, region, maxCells, {}, e.spec);
     Json grid = e.gridEntity != NULL_ENTITY ? McpRefs::entityJson(sceneProject, e.gridEntity) : Json{{"id", nullptr}};
     for (auto it = ascii.begin(); it != ascii.end(); ++it) grid[it.key()] = it.value();
 
@@ -1743,7 +1895,6 @@ bool getTilemapGrid(const CallPtr& call) {
                    {"layout", kLayoutNames[static_cast<int>(e.spec.layout)]},
                    {"cell_size", Json::array({e.spec.cellWidth, e.spec.cellHeight})},
                    {"texture", texture},
-                   {"rects", data ? legacyRects(*data) : Json::array()},
                    {"tiles", slot.cells.cellCount()},
                    {"region", region.isEmpty() ? Json(nullptr) : Json::array({region.minX, region.minY, region.maxX, region.maxY})}};
     result["layer"]["index"] = e.chosen;
@@ -1751,8 +1902,13 @@ bool getTilemapGrid(const CallPtr& call) {
         const std::string why = TilesetPool::lastError(slot.tilesetPath);
         result["warnings"] = Json::array({"tileset_missing: " + (why.empty() ? std::string("the tileset does not load") : why)});
     }
+    if (rule) result["generated_tiles"] = rule->entries.entryCount();
+    if (!ruleWarning.empty()) result["warnings"].push_back(ruleWarning);
 
-    if (flagArg(args, "include_terrain")) result["terrain"] = terrainGrid(slot.cells, data, region, maxCells);
+    // S106 R121: a Values layer's plane holds values: their grid with a legend of value names
+    if (flagArg(args, "include_terrain")) {
+        result["terrain"] = slot.values ? tilemapvalueops::valueGrid(slot.cells, slot.table, region, maxCells) : terrainGrid(slot.cells, data, region, maxCells);
+    }
     if (flagArg(args, "missing_tiles")) {
         Json missing = Json::array();
         size_t missingCount = 0;
@@ -1782,17 +1938,30 @@ bool getTilemapGrid(const CallPtr& call) {
         });
         result["cells"] = list;
         result["tile_list"] = tileList;
+        // S106 R121: the Grid's objects
+        result["objects"] = tilemapobjects::gridObjects(project, sceneProject, e.gridEntity, limit);
+        // S106 R121: the tileset's whole tile list only here (every read carried it before), and a
+        // Rule layer's generated or an import's baked entries
+        result["rects"] = data ? legacyRects(*data) : Json::array();
+        if (rule) result["entries"] = tilemapvalueops::entriesJson(rule->entries, region, limit, data);
+        else if (slot.hasBaked) result["entries"] = tilemapvalueops::entriesJson(slot.baked, region, limit, data);
     }
 
     ToolResult reply;
     reply.text = "Layer \"" + slot.name + "\": " + std::to_string(slot.cells.cellCount()) + " cells.";
+    if (flagArg(args, "image") && slot.values) {
+        failTyped(call, tilemapvalueops::valuesImageError(scene, slot.entity));
+        return true;
+    }
     if (flagArg(args, "image") && !region.isEmpty()) {
         ToolImage image;
         Json info;
         Problem imageError;
         const TilemapLayerComponent& layer = scene->getComponent<TilemapLayerComponent>(slot.entity);
         const int scale = intArg(args, "scale", 1);
-        if (!compositeImage(slot.cells, slot.tileset.get(), e.spec, region, scale, layer.tileAnchor.x, layer.tileAnchor.y, slot.dualGrid, image, info, imageError)) {
+        const TileEntries* entries = rule ? &rule->entries : slot.hasBaked ? &slot.baked : nullptr;
+        if (!compositeImage(slot.cells, slot.tileset.get(), e.spec, region, scale, layer.tileAnchor.x, layer.tileAnchor.y, slot.dualGrid, image, info, imageError,
+                            entries, rule != nullptr)) {
             failTyped(call, imageError);
             return true;
         }

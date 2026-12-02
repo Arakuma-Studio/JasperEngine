@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Stream.h"
+#include "util/BuildGlob.h"
 #include "export/SizeBudget.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/ScreenTransition.h"
@@ -2449,6 +2450,10 @@ YAML::Node editor::Stream::encodeSceneDisplaySettings(const SceneDisplaySettings
         sceneNode["showStats"] = ds.showStats;
     if (ds.frameChecks)
         sceneNode["frameChecks"] = ds.frameChecks;
+    if (ds.fieldGizmos)
+        sceneNode["fieldGizmos"] = ds.fieldGizmos;
+    if (ds.showValues)
+        sceneNode["showValues"] = ds.showValues;
     // S41: written only when turned off (on by default)
     if (!ds.pixelZoom) sceneNode["pixelZoom"] = false;
     if (!ds.pixelGrid) sceneNode["pixelGrid"] = false;
@@ -2505,6 +2510,8 @@ void editor::Stream::decodeSceneDisplaySettings(const YAML::Node& node, SceneDis
         vertexColorChannelFromKey(node["vertexColorChannel"].as<std::string>(), ds.vertexColorChannel);
     ds.showStats = node["showStats"] ? YamlNumbers::as<bool>(node["showStats"]) : false;
     ds.frameChecks = node["frameChecks"] ? YamlNumbers::as<bool>(node["frameChecks"]) : false;
+    ds.fieldGizmos = node["fieldGizmos"] ? YamlNumbers::as<bool>(node["fieldGizmos"]) : false;
+    ds.showValues = node["showValues"] ? YamlNumbers::as<bool>(node["showValues"]) : false;
     decodeNavOverlaySettings(node["navigation"], ds.navigation);
     decodeTerrainOverlaySettings(node["terrainOverlay"], ds.terrainOverlay);
     if (node["showGrid2D"])           ds.showGrid2D           = YamlNumbers::as<bool>(node["showGrid2D"]);
@@ -2801,6 +2808,26 @@ editor::InputActionsMigration convertInputManagerNode(editor::Project* project, 
 
 }
 
+std::vector<std::string> editor::Stream::decodeExcludedFolders(const YAML::Node& projectNode, bool report) {
+    std::vector<std::string> globs;
+    const YAML::Node list = projectNode["excludedFolders"];
+    if (!list) return globs;
+    if (!list.IsSequence()) {
+        if (report) Out::warning("project.yaml: excludedFolders is not a list of project-relative folders: ignored (Project Settings > Editor > Excluded Folders)");
+        return globs;
+    }
+    for (const YAML::Node& item : list) {
+        const std::string glob = item.IsScalar() ? item.as<std::string>() : std::string();
+        std::string error;
+        if (!buildglob::isValid(glob, error)) {
+            if (report) Out::warning("project.yaml: excludedFolders entry ignored: %s", error.c_str());
+            continue;
+        }
+        if (std::find(globs.begin(), globs.end(), glob) == globs.end()) globs.push_back(glob);
+    }
+    return globs;
+}
+
 YAML::Node editor::Stream::encodeProject(Project* project) {
     YAML::Node root;
 
@@ -3013,6 +3040,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     }
     if (!project->getLuaDir().empty()) {
         root["luaDir"] = portablePath(project->getLuaDir());
+    }
+    // Project Settings > Editor > Excluded Folders: written only when set (old projects have none)
+    if (!project->getExcludedFolders().empty()) {
+        root["excludedFolders"] = project->getExcludedFolders();
     }
     if (!project->getScriptDirs().empty()) {
         YAML::Node scriptDirsNode;
@@ -4089,6 +4120,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     if (node["luaDir"]) {
         project->setLuaDir(FileUtils::pathFromUtf8(portablePath(node["luaDir"].as<std::string>())));
     }
+
+    project->setExcludedFolders(decodeExcludedFolders(node));
 
     if (node["scriptDirs"]) {
         std::vector<fs::path> scriptDirs;
@@ -5594,6 +5627,24 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
         sceneNode["waterWakeArea"] = scene->getWaterWakeArea();
     if (scene->getWaterWakeFade() != SceneSettings().waterWakeFade)
         sceneNode["waterWakeFade"] = scene->getWaterWakeFade();
+    // baked lighting (S105 R82, R83): written only away from its defaults (old scenes re-save unchanged)
+    {
+        const SceneSettings defaults;
+        if (scene->getBakedLighting().isSet())
+            encodeAssetRef(sceneNode, "bakedLighting", scene->getBakedLighting());
+        if (scene->getBakeTexelsPerMeter() != defaults.bakeTexelsPerMeter)
+            sceneNode["bakeTexelsPerMeter"] = YamlNumbers::text(scene->getBakeTexelsPerMeter());
+        if (scene->getBakeMaxAtlasSize() != defaults.bakeMaxAtlasSize)
+            sceneNode["bakeMaxAtlasSize"] = scene->getBakeMaxAtlasSize();
+        if (scene->getBakeMaskChannels() != defaults.bakeMaskChannels)
+            sceneNode["bakeMaskChannels"] = scene->getBakeMaskChannels();
+        if (scene->getBakeBounceChannels() != defaults.bakeBounceChannels)
+            sceneNode["bakeBounceChannels"] = scene->getBakeBounceChannels();
+        if (scene->getBakeBounceSamples() != defaults.bakeBounceSamples)
+            sceneNode["bakeBounceSamples"] = scene->getBakeBounceSamples();
+        if (scene->getBakeDepthTileSize() != defaults.bakeDepthTileSize)
+            sceneNode["bakeDepthTileSize"] = scene->getBakeDepthTileSize();
+    }
     sceneNode["lightState"] = lightStateToString(scene->getLightState());
     sceneNode["globalIlluminationIntensity"] = scene->getGlobalIlluminationIntensity();
     sceneNode["globalIlluminationColor"] = encodeVector3(scene->getGlobalIlluminationColor());
@@ -5790,6 +5841,14 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
         ? decodeEnum(node, "waterWakeResolution", StreamSchema::waterWakeResolution()) : planarDefaults.waterWakeResolution);
     scene->setWaterWakeArea(node["waterWakeArea"] ? decodeFinite(node["waterWakeArea"], planarDefaults.waterWakeArea) : planarDefaults.waterWakeArea);
     scene->setWaterWakeFade(node["waterWakeFade"] ? decodeFinite(node["waterWakeFade"], planarDefaults.waterWakeFade) : planarDefaults.waterWakeFade);
+    // baked lighting: absent = no bake and the default settings (a reused scene decodes exactly)
+    scene->setBakedLighting(decodeAssetRef(node, "bakedLighting"));
+    scene->setBakeTexelsPerMeter(decodeFinite(node["bakeTexelsPerMeter"], planarDefaults.bakeTexelsPerMeter));
+    scene->setBakeMaxAtlasSize(node["bakeMaxAtlasSize"] ? YamlNumbers::as<int>(node["bakeMaxAtlasSize"]) : planarDefaults.bakeMaxAtlasSize);
+    scene->setBakeMaskChannels(node["bakeMaskChannels"] ? YamlNumbers::as<int>(node["bakeMaskChannels"]) : planarDefaults.bakeMaskChannels);
+    scene->setBakeBounceChannels(node["bakeBounceChannels"] ? YamlNumbers::as<int>(node["bakeBounceChannels"]) : planarDefaults.bakeBounceChannels);
+    scene->setBakeBounceSamples(node["bakeBounceSamples"] ? YamlNumbers::as<int>(node["bakeBounceSamples"]) : planarDefaults.bakeBounceSamples);
+    scene->setBakeDepthTileSize(node["bakeDepthTileSize"] ? YamlNumbers::as<int>(node["bakeDepthTileSize"]) : planarDefaults.bakeDepthTileSize);
 
     if (node["lightState"]) {
         scene->setLightState(decodeEnum(node, "lightState", StreamSchema::lightState()));
@@ -6236,6 +6295,7 @@ YAML::Node editor::Stream::encodeScriptProperty(const ScriptProperty& prop) {
             node["defaultValue"] = prop.getDefaultValue<float>();
             break;
         case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum:
             node["value"] = prop.getValue<std::string>();
             node["defaultValue"] = prop.getDefaultValue<std::string>();
             break;
@@ -6329,6 +6389,7 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
                 prop.defaultValue = node["defaultValue"] ? YamlNumbers::as<float>(node["defaultValue"]) : 0.0f;
                 break;
             case ScriptPropertyType::String:
+            case ScriptPropertyType::Enum:
                 prop.value = node["value"].as<std::string>();
                 prop.defaultValue = node["defaultValue"] ? node["defaultValue"].as<std::string>() : std::string("");
                 break;
@@ -6387,7 +6448,8 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
             case ScriptPropertyType::Bool: prop.value = false; prop.defaultValue = false; break;
             case ScriptPropertyType::Int: prop.value = 0; prop.defaultValue = 0; break;
             case ScriptPropertyType::Float: prop.value = 0.0f; prop.defaultValue = 0.0f; break;
-            case ScriptPropertyType::String: prop.value = std::string(""); prop.defaultValue = std::string(""); break;
+            case ScriptPropertyType::String:
+            case ScriptPropertyType::Enum: prop.value = std::string(""); prop.defaultValue = std::string(""); break;
             case ScriptPropertyType::Vector2: prop.value = Vector2(); prop.defaultValue = Vector2(); break;
             case ScriptPropertyType::Vector3:
             case ScriptPropertyType::Color3: prop.value = Vector3(); prop.defaultValue = Vector3(); break;
@@ -6575,6 +6637,13 @@ YAML::Node editor::Stream::encodeMaterial(const Material& material, bool embedTe
     if (material.stochasticBlendSharpness != defaults.stochasticBlendSharpness) node["stochasticBlendSharpness"] = YamlNumbers::text(finiteOr(material.stochasticBlendSharpness));
     if (material.stochasticContrast != defaults.stochasticContrast) node["stochasticContrast"] = YamlNumbers::text(finiteOr(material.stochasticContrast));
     if (material.stochasticRotation != defaults.stochasticRotation) node["stochasticRotation"] = YamlNumbers::text(finiteOr(material.stochasticRotation));
+    // Tiling and Offset, the same way
+    if (material.uvTransform != MaterialUvTransform()) {
+        YAML::Node uv;
+        if (material.uvTransform->scale != Vector2(1.0f, 1.0f)) uv["scale"] = encodeVector2(material.uvTransform->scale);
+        if (material.uvTransform->offset != Vector2(0.0f, 0.0f)) uv["offset"] = encodeVector2(material.uvTransform->offset);
+        node["uvTransform"] = uv;
+    }
 
     // Phase 2, the same way: stencil, colour write and the extra pass when set
     encodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
@@ -6746,6 +6815,13 @@ Material editor::Stream::decodeMaterial(const YAML::Node& node, const Material* 
     material.stochasticBlendSharpness = decodeFinite(node["stochasticBlendSharpness"], defaults.stochasticBlendSharpness);
     material.stochasticContrast = decodeFinite(node["stochasticContrast"], defaults.stochasticContrast);
     material.stochasticRotation = decodeFinite(node["stochasticRotation"], defaults.stochasticRotation);
+    material.uvTransform.reset();
+    if (const YAML::Node uv = node["uvTransform"]; uv && uv.IsMap()) {
+        MaterialUvTransform parsed;
+        if (uv["scale"]) parsed.scale = decodeVector2(uv["scale"]);
+        if (uv["offset"]) parsed.offset = decodeVector2(uv["offset"]);
+        if (parsed != MaterialUvTransform()) material.uvTransform = parsed;
+    }
     decodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
     material.extraPass = decodeMaterialPass(node["extraPass"]);
     material.emissiveStrength = std::max(decodeFinite(node["emissiveStrength"], 1.0f), 0.0f);

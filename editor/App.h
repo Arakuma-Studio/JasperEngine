@@ -93,6 +93,7 @@ namespace jasperengine::editor{
     namespace tilemap {
         class TilePaletteWindow;
         class TilesetEditorWindow;
+        class TileRulesWindow;
     }
     class VertexAnimationBakerWindow;
     class PhysicsPlacementWindow;
@@ -121,6 +122,7 @@ namespace jasperengine::editor{
     class UndoHistoryWindow;
     class InputActionsWindow;
     class NavigationWindow;
+    class LightingWindow;
     class VoxelEditWindow;
     class VoxelSliceView;
     class PlayModeChangesWindow;
@@ -301,6 +303,7 @@ namespace jasperengine::editor{
         PixelArtCleanupWindow* pixelArtCleanupWindow = nullptr;
         tilemap::TilePaletteWindow* tilePaletteWindow = nullptr;
         tilemap::TilesetEditorWindow* tilesetEditorWindow = nullptr;
+        tilemap::TileRulesWindow* tileRulesWindow = nullptr;
         ApplyPaletteDialog* applyPaletteDialog = nullptr;
         VertexAnimationBakerWindow* vertexAnimationBakerWindow;
         PhysicsPlacementWindow* physicsPlacementWindow;
@@ -327,6 +330,8 @@ namespace jasperengine::editor{
         InputActionsWindow* inputActionsWindow;
         // Window > AI > Navigation (S19)
         NavigationWindow* navigationWindow;
+        // Window > Rendering > Lighting (S105 R66)
+        LightingWindow* lightingWindow;
         VoxelEditWindow* voxelEditWindow;
         VoxelSliceView* voxelSliceView;
         PlayModeChangesWindow* playModeChangesWindow;
@@ -778,6 +783,7 @@ namespace jasperengine::editor{
         ProfilerWindow* getProfilerWindow() const { return profilerWindow; }
         FrameDebuggerWindow* getFrameDebuggerWindow() const { return frameDebuggerWindow; }
         UndoHistoryWindow* getUndoHistoryWindow() const { return undoHistoryWindow; }
+        LightingWindow* getLightingWindow() const { return lightingWindow; }
         vcs::VcsUi* getVcsUi() const { return vcsUi; }
         PlayModeChangesWindow* getPlayModeChangesWindow() const { return playModeChangesWindow; }
         TextureSynthesisWindow* getTextureSynthesisWindow() const;
@@ -809,6 +815,8 @@ namespace jasperengine::editor{
         PixelArtCleanupWindow* getPixelArtCleanupWindow() const { return pixelArtCleanupWindow; }
         tilemap::TilePaletteWindow* getTilePaletteWindow() const { return tilePaletteWindow; }
         tilemap::TilesetEditorWindow* getTilesetEditorWindow() const { return tilesetEditorWindow; }
+        // S106 R105, R110: the Tile Rules window ("Edit Rules", the selected rule, the coverage panel)
+        tilemap::TileRulesWindow* getTileRulesWindow() const { return tileRulesWindow; }
         ApplyPaletteDialog* getApplyPaletteDialog() const { return applyPaletteDialog; }
         void openVertexAnimationBaker(const std::filesystem::path& path, bool bakeNow) override;
         // Game view: setOpen()/isOpen() toggle it (Window menu), requestFocus() shows it

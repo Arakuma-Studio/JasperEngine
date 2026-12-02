@@ -149,6 +149,14 @@ namespace jasperengine::editor{
         // (1 x 1, upright, facing +Z)
         CONE,
         QUAD,
+        // GameObject > Light > Presets > <preset> (docs/specs/S105-baked-dynamic-lighting.md R71): the
+        // preset's Point light; the Hierarchy makes it (LightPresetCmd::create, a POINT_LIGHT)
+        LIGHT_PRESET,
+        // GameObject > 2D Object > Level, Level World, Object Layer (S106 R117): a Transform and the
+        // component (a Level in the scene's least used palette colour, R108)
+        LEVEL,
+        LEVEL_WORLD,
+        OBJECT_LAYER,
         // GameObject > Effects > Visual Effect, or a .vfx dropped in the Scene view or the Hierarchy
         // (VFX R24): a Transform and a Visual Effect (setVisualEffect: the effect it plays)
         VISUAL_EFFECT

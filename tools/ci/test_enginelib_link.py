@@ -3,7 +3,8 @@ stdlib only, no build, no editor).
 
 docs/specs/S102-prebuilt-engine-library.md AC3, AC6: the binary facts of synthetic ELF, PE, Mach-O (and universal)
 and wasm files; the comparison that fails another export, another linker or a section more than 1 % apart (and
-ignores debug sections); Ninja's log read for the units a prebuilt build compiled, which may not be the archive's;
+ignores debug sections); Ninja's log read for the units a prebuilt build compiled, which may not be the archive's,
+found wherever the editor's compile tree is; iOS's exported Xcode project; the archive Android's build linked;
 the archives unpacked into the editor's layout, a tampered or escaping one refused with nothing left behind.
 """
 
@@ -17,6 +18,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -225,6 +227,132 @@ class Units(unittest.TestCase):
             sources = el.xcode_sources(xcode)
             self.assertEqual(len(sources), 3)
             self.assertEqual(el.foreign_sources(sources, ["core/pool/ShaderPool.cpp"]), ["/p/engine/core/Scene.cpp"])
+            # a source export's project: the engine tree at its root, and Xcode's escaped spaces
+            out = "/w/game/.jasperengine/builds/source"
+            xcode = (f"CompileC {out}/derived-data/JasperEngine\\ iOS.build/arm64/Scene.o {out}/core/Scene.cpp normal arm64 c++\n"
+                     f"CompileC {out}/derived-data/JasperEngine\\ iOS.build/arm64/ShaderPool.o {out}/core/pool/ShaderPool.cpp normal arm64 c++\n"
+                     f"CompileC {out}/derived-data/JasperEngine\\ iOS.build/arm64/main.o {out}/project/main.cpp normal arm64 c++\n"
+                     f"CompileC {out}/derived-data/JasperEngine\\ iOS.build/arm64/Spinner.o {out}/My\\ Scripts/Spinner.cpp normal arm64 c++\n")
+            sources = el.xcode_sources(xcode)
+            self.assertEqual(sources, sorted([f"{out}/core/Scene.cpp", f"{out}/core/pool/ShaderPool.cpp", f"{out}/project/main.cpp",
+                                              f"{out}/My Scripts/Spinner.cpp"]))
+            self.assertEqual(el.foreign_sources(sources, ["core/pool/ShaderPool.cpp"], Path(out)), [f"{out}/core/Scene.cpp"])
+
+
+class WhereItBuilt(unittest.TestCase):
+    """The Ninja log of an editor build whose compile tree is outside the build's root: Windows keeps it in the known
+    LocalAppData folder whatever LOCALAPPDATA says, macOS in ~/Library/Caches (run 46746928762: "no .ninja_log")."""
+
+    def build(self, root: Path, mode: str, text: str):
+        build = el.Build.__new__(el.Build)
+        build.root, build.mode = root, mode
+        build.result = el.subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+        return build
+
+    def test_the_tree_its_log_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, shared = Path(d) / "prebuilt", Path(d) / "AppData" / "Local" / "jasperengine" / "compile-builds" / "2e02"
+            root.mkdir()
+            for tree in ("build", "build-prebuilt"):
+                (shared / tree).mkdir(parents=True)
+                (shared / tree / ".ninja_log").write_text("# ninja log v6\n")
+            said = f"[INFO] Building in the shared compile tree {shared}\r\n"
+            written = f"[BUILD] -- Build files have been written to: {(shared / 'build-prebuilt').as_posix()}\r\n"
+            self.assertEqual(self.build(root, "prebuilt", said + written).ninja_logs(), [shared / "build-prebuilt" / ".ninja_log"])
+            # no configure line (a tree configured before): the mode's tree of the one the editor names
+            self.assertEqual(self.build(root, "prebuilt", said).ninja_logs(), [shared / "build-prebuilt" / ".ninja_log"])
+            self.assertEqual(self.build(root, "local", said).ninja_logs(), [shared / "build" / ".ninja_log"])
+            # Linux: under the root (XDG_CACHE_HOME), as before
+            (root / "home" / "tree").mkdir(parents=True)
+            (root / "home" / "tree" / ".ninja_log").write_text("# ninja log v6\n")
+            self.assertEqual(self.build(root, "prebuilt", "").ninja_logs(), [root / "home" / "tree" / ".ninja_log"])
+
+
+class Routes(unittest.TestCase):
+    """iOS's game is the exported Xcode project (R9); Android's emulator check builds its own image."""
+
+    def ns(self, d: Path, platform: str):
+        return el.argparse.Namespace(platform=platform, out=d, libs=d / "engine-libs", toolchains=d / "toolchains", editor=d / "editor",
+                                     players_dir=None)
+
+    def test_android_builds_the_universal_apk(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "project").mkdir()
+            (d / "project" / "project.yaml").write_text("name: A\n")
+            seen = {}
+
+            def run(args, **kwargs):
+                seen["args"] = [str(a) for a in args]
+                result = el.subprocess.CompletedProcess(args, 0, stdout="engine_library: prebuilt android-arm64-gles3-release\n", stderr="")
+                result.seconds = 1.0
+                return result
+
+            ns = self.ns(d, "android")
+            ns.project, ns.backend, ns.players_dir = d / "project", "gles3", d / "players"
+            saved, el.run = el.run, run
+            try:
+                el.Build(ns, "prebuilt").build()
+            finally:
+                el.run = saved
+            self.assertEqual(seen["args"][seen["args"].index("--android-format") + 1], "apk")
+            self.assertEqual(seen["args"][seen["args"].index("--players-dir") + 1], str(d / "players"))
+
+    def test_the_android_emulator_check_builds_its_own_image(self):
+        # CI's image action exports the Android build image as JASPER_DOCKER_IMAGE, which the emulator check would
+        # run as its emulator image (no emulator in it: EMULATOR_API unbound)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            ns = self.ns(d, "android")
+            ns.out = d / "build" / "enginelib-link"
+            build = el.Build(ns, "prebuilt")
+            build.game_out.mkdir(parents=True)
+            (build.game_out / "game.apk").write_bytes(b"apk")
+            seen = {}
+
+            def run(args, **kwargs):
+                seen["args"], seen["env"] = [str(a) for a in args], kwargs.get("env")
+                return el.subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            exists = Path.exists
+            with mock.patch.object(el, "run", run), mock.patch.object(el, "REPO", d), \
+                    mock.patch.dict(el.os.environ, {"JASPER_DOCKER_IMAGE": "ghcr.io/x/jasperengine-android-build:0"}), \
+                    mock.patch.object(Path, "exists", lambda p, *a, **k: str(p) == "/dev/kvm" or exists(p, *a, **k)):
+                el.run_game(build)
+            self.assertTrue(seen["args"][0].endswith("tools/android-emulator-test.sh"))
+            self.assertIsNotNone(seen["env"])
+            self.assertNotIn("JASPER_DOCKER_IMAGE", seen["env"])
+            self.assertEqual(seen["env"]["PATH"], el.os.environ["PATH"])
+
+    def test_the_ios_xcode_project_and_what_it_links(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            export = d / "local" / "project" / ".jasperengine" / "builds" / "source"
+            export.mkdir(parents=True)
+            seen = {}
+
+            def run(args, **kwargs):
+                seen["args"], seen["env"] = [str(a) for a in args], kwargs["env"]
+                kwargs["log"].write_text("the call's log\n")
+                job = {"status": "succeeded", "result": {"mode": "source", "output_dir": str(export), "engine_library": "local",
+                                                         "engine_library_reasons": ["Compile Locally chosen"]}}
+                return el.subprocess.CompletedProcess(args, 0, stdout=json.dumps(job, indent=2), stderr="")
+
+            saved, el.run = el.run, run
+            try:
+                build = el.Build(self.ns(d, "ios"), "local")
+                build.export_xcode_project(d / "local" / "project")
+            finally:
+                el.run = saved
+            self.assertIn("build_project", seen["args"])
+            self.assertEqual(json.loads(seen["args"][-1])["mode"], "source")
+            self.assertEqual(seen["env"]["JASPER_ENGINE_LIBRARY"], "local")
+            self.assertEqual(el.keyed(build.result, "engine_library"), ["local (Compile Locally chosen)"])
+            self.assertEqual(build.game_out, export)
+            # --run-only finds the export again from the build's log
+            again = el.Build(self.ns(d, "ios"), "local")
+            again.load()
+            self.assertEqual(again.game_out, export)
 
 
 def enginelib_zip(directory: Path, archive_id: str, files: dict[str, bytes], tamper: bool = False, extra: dict | None = None) -> Path:
@@ -260,6 +388,15 @@ class LikeWithLike(unittest.TestCase):
                 (Path(d) / "project.yaml").write_text(text)
                 el.compile_every_module(Path(d))
                 self.assertEqual((Path(d) / "project.yaml").read_text(), expected)
+
+    def test_androids_archive_per_abi(self):
+        full = el.all_modules()
+        infos = [{"id": f"android-{abi}-gles3-release", "modules": full} for abi in ("arm64", "x64")]
+        prebuilt = self.result("engine_library: prebuilt android-arm64-gles3-release, android-x64-gles3-release\nmodules: " + " ".join(full) + "\n")
+        self.assertEqual(el.linked_archive(prebuilt, infos)["id"], "android-arm64-gles3-release")
+        self.assertEqual(el.archive_modules(prebuilt, infos), sorted(full))
+        with self.assertRaises(el.Failure):
+            el.linked_archive(self.result("engine_library: prebuilt android-arm64-gles3-release, android-armv7-gles3-release\n"), infos)
 
     def test_a_smaller_archive_or_a_game_shipping_other_modules_fails(self):
         lite = ["physics3d", "navigation", "soundlayer", "dialogue"]

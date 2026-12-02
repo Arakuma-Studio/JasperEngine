@@ -29,6 +29,7 @@
 #include "jobs/JobSystem.h"
 
 #include "yaml-cpp/yaml.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1745,7 +1746,7 @@ namespace jasperengine::editor::pixelart::cleanup {
             for (fs::recursive_directory_iterator it(input.assetsRoot, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
                 if (ec) break;
                 const fs::path& file = it->path();
-                if (it->is_directory(ec) && file.filename().string().rfind('.', 0) == 0) {
+                if (it->is_directory(ec) && (file.filename().string().rfind('.', 0) == 0 || ExcludedFolders::isExcluded(file))) {
                     it.disable_recursion_pending();
                     continue;
                 }

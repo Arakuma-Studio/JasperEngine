@@ -2389,6 +2389,16 @@ std::vector<Setting> mcpSettingsTable() {
                             m.preserveHierarchyForNewModels = flag;
                             return true;
                         });
+            meshSetting("mesh.generate_lightmap_uvs", "bool",
+                        "Generate Lightmap UVs of models that do not set their own: the cook unwraps each mesh into its second UV "
+                        "set for baked lighting.",
+                        [](const ModelProjectSettings& m) { return Json(m.generateLightmapUVs); },
+                        [](ModelProjectSettings& m, const Json& v, std::string& e) {
+                            bool flag = false;
+                            if (!readBool(v, flag, e)) return false;
+                            m.generateLightmapUVs = flag;
+                            return true;
+                        });
             meshSetting("mesh.material_creation_mode", "enum",
                         "Material Creation Mode of FBX models that do not set their own: import, or none (no materials or textures).",
                         [](const ModelProjectSettings& m) { return Json(materialCreationModeName(m.materialCreationMode)); },
@@ -4251,6 +4261,35 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        // Excluded Folders (docs/specs/excluded-folders.md): folders no editor scan enters
+        {
+            Setting s;
+            s.key = "editor.excluded_folders";
+            s.type = "list";
+            s.description = "Project-relative folders or globs (* ? **) the editor never scans, watches, indexes or exports (notes, "
+                            "screenshots, tools). Their files get no asset identity; applies at once.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getExcludedFolders()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                const char* shape = "must be a list of project-relative folders or globs (\"docs\", \"tools/**\")";
+                if (!value.is_array()) {
+                    error = shape;
+                    return false;
+                }
+                std::vector<std::string> globs;
+                for (const Json& item : value) {
+                    if (!item.is_string()) {
+                        error = shape;
+                        return false;
+                    }
+                    const std::string glob = item.get<std::string>();
+                    if (!buildglob::isValid(glob, error)) return false;
+                    if (std::find(globs.begin(), globs.end(), glob) == globs.end()) globs.push_back(glob);
+                }
+                if (apply) ctx.project()->setExcludedFolders(globs);
+                return true;
+            };
+            add(s);
+        }
         add(boolSetting("editor.version_control_files", "Write version-control metadata files (.gitignore etc.) with the project.",
                         [](Project& p) { return p.hasVersionControlMetadata(); }, [](Project& p, bool v) { p.setVersionControlMetadata(v); }));
         // ---- version control (S29): the project's choice, project.yaml versionControl
@@ -5250,6 +5289,7 @@ const Placement placements[] = {
     {"editor.vcs.commit_and_push", "Version Control", "Commit", "Commit and Push", "push remote"},
     {"editor.vcs.code_editor_changes", "Version Control", "Code Editor", "Show Changes in Code Editor", "gutter markers diff lines"},
     {"editor.assets_dir", "Editor", "", "Assets Directory", "assets root"},
+    {"editor.excluded_folders", "Editor", "", "Excluded Folders", "exclude ignore folders docs scan index meta watch"},
     {"tags_and_layers.tags", "Tags and Layers", "Tags", "Tags", "tag"},
     {"tags_and_layers.layers", "Tags and Layers", "Layers", "Layers", "layer"},
     {"tags_and_layers.sorting_layers", "Tags and Layers", "Sorting Layers", "Sorting Layers", "sorting layer order 2d draw order"},
@@ -5747,6 +5787,10 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
     addOrAbort(registry, uiRow("preferences.scene_view.alt_alternates", sceneView, "Brushes", "Alt Alternates While Painting", "alt alternate terrain voxel brush orbit",
         [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().altAlternates); },
         "With a terrain or voxel brush armed, Alt held is the tool's alternate and Alt+drag paints it instead of orbiting"));
+    addOrAbort(registry, uiRow("preferences.scene_view.right_drag_erases", sceneView, "Brushes", "Right Drag Erases While Painting",
+        "right button drag erase tile palette paint",
+        [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().rightDragErases); },
+        "With a tile tool up in a 2D view, dragging the right button erases with the tool's shape"));
     addOrAbort(registry, uiRow("preferences.scene_view.preview_particles", sceneView, "Animation", "Preview Particle Systems", "animator animation preview particles vfx scrub",
         [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().previewParticles); },
         "Animation previews in edit mode (Animator, Animation windows) play and scrub the Particle Systems under the previewed GameObject"));

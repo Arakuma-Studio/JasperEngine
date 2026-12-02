@@ -5,12 +5,14 @@ jobs:
 
     python3 tools/ci/enginelib_link.py --platform <linux|windows|macos|web|android|ios> --archives <dir>
         [--backend B] [--editor PATH] [--project tools/fixtures/cpp-cube] [--compare-local] [--no-run]
-        [--out build/enginelib-link]
+        [--players-dir D] [--out build/enginelib-link]
 
 1. The archives of the platform (jasperengine-enginelib-<platform>-*.zip in --archives) are unpacked into
    <out>/engine-libs/<id>/ (tools/ci/enginelib_fetch.py), the editor's JASPER_ENGINE_LIBS_DIR.
-2. AC3: the editor builds the C++-script fixture with `build --method compile --engine-library prebuilt`; it must
-   print `engine_library: prebuilt <id>` (R12), and its build log (Ninja's; Xcode's on iOS) must show only the
+2. AC3: the editor builds the C++-script fixture with `build --method compile --engine-library prebuilt` (iOS:
+   exports its Xcode project, `build_project mode: source` with JASPER_ENGINE_LIBRARY=prebuilt, which xcodebuild
+   builds: R9, the editor makes no iOS game with native code itself); it must say `engine_library: prebuilt <id>`
+   (R12), and its build log (Ninja's, wherever the editor's compile tree is; Xcode's on iOS) must show only the
    game's units: no object of a library the archive ships, but the per-game units its enginelib-info.json lists
    (R6). The units it compiled are printed.
 3. The game runs: headless with a screenshot (Linux under Xvfb, Windows, macOS), the browser gate (web), the
@@ -286,18 +288,33 @@ def ninja_objects(log: Path) -> list[str]:
 
 
 def xcode_sources(log_text: str) -> list[str]:
-    """The sources an xcodebuild log compiled (its CompileC lines name the object, then the source)."""
-    return sorted(set(re.findall(r"^CompileC \S+\.o (\S+) ", log_text, re.M)))
+    """The sources an xcodebuild log compiled (its CompileC lines name the object, then the source; a space in a
+    path is escaped: `JasperEngine\\ iOS.build`)."""
+    paths = re.findall(r"^CompileC (?:\\ |\S)+?\.o ((?:\\ |\S)+) ", log_text, re.M)
+    return sorted({p.replace("\\ ", " ") for p in paths})
 
 
 ENGINE_SOURCE = re.compile(r"[/\\]engine[/\\](core|renders|libs|platform|player)[/\\]")
+ENGINE_DIRS = ("core", "renders", "libs", "platform", "player")
 
 
-def foreign_sources(sources: list[str], per_game: list[str]) -> list[str]:
+def foreign_sources(sources: list[str], per_game: list[str], export_root: Path | None = None) -> list[str]:
     """The engine sources an Xcode build compiled (the exported project copies the engine tree, so a source of it
-    is the engine's whatever its target) but the per-game units."""
+    is the engine's whatever its target) but the per-game units. A source export holds that tree at its root
+    (<export>/core/...), the repository under engine/."""
     allowed = {re.sub(r"\.(c|cc|cpp|cxx|m|mm)$", "", Path(u.replace("\\", "/")).name) for u in per_game}
-    return [s for s in sources if ENGINE_SOURCE.search(s) and re.sub(r"\.(c|cc|cpp|cxx|m|mm)$", "", Path(s).name) not in allowed]
+
+    def engine(source: str) -> bool:
+        if ENGINE_SOURCE.search(source):
+            return True
+        if export_root is None:
+            return False
+        try:
+            return Path(source).relative_to(export_root).parts[0] in ENGINE_DIRS
+        except ValueError:
+            return False
+
+    return [s for s in sources if engine(s) and re.sub(r"\.(c|cc|cpp|cxx|m|mm)$", "", Path(s).name) not in allowed]
 
 
 def object_target(path: str) -> str:
@@ -364,12 +381,14 @@ def compile_every_module(project: Path) -> None:
 
 
 def linked_archive(prebuilt: "Build", infos: list[dict]) -> dict:
-    """The enginelib-info.json of the archive the prebuilt build linked."""
-    said = keyed(prebuilt.result, "engine_library")[0].split()
-    info = next((i for i in infos if len(said) > 1 and i.get("id") == said[1]), None)
-    if info is None:
-        raise Failure(f"prebuilt: it linked {' '.join(said)}, which is none of the archives unpacked")
-    return info
+    """The enginelib-info.json of the archive the prebuilt build linked; Android's names one per ABI (`prebuilt
+    android-arm64-gles3-release, android-x64-gles3-release`), of one variant: the first's."""
+    said = keyed(prebuilt.result, "engine_library")[0]
+    ids = [i.strip() for i in said.removeprefix("prebuilt").split(",") if i.strip()]
+    known = {i.get("id"): i for i in infos}
+    if not ids or any(i not in known for i in ids):
+        raise Failure(f"prebuilt: it linked {said.removeprefix('prebuilt').strip()}, not only archives unpacked ({', '.join(known)})")
+    return known[ids[0]]
 
 
 def archive_modules(prebuilt: "Build", infos: list[dict]) -> list[str]:
@@ -390,13 +409,14 @@ def archive_modules(prebuilt: "Build", infos: list[dict]) -> list[str]:
 class Build:
     """One build of the fixture by the editor, in <out>/<mode>/ with its own caches (so its build tree is found).
     modules: compile exactly these (every module: see archive_modules). machine_code: no link-time optimisation
-    (JASPERENGINE_RELEASE_LTO=OFF), as an archive of machine-code objects is linked (S102 §9: the prebuilt game is
+    (JASPERENGINE_RELEASE_LTO=OFF, Android's JASPERENGINE_ANDROID_THINLTO=OFF), as an archive of machine-code objects is linked (S102 §9: the prebuilt game is
     the same code as a shared-tree build without LTO, not the players' ThinLTO code)."""
 
     def __init__(self, ns, mode: str, modules: list[str] | None = None, machine_code: bool = False):
         self.ns, self.mode, self.modules, self.machine_code = ns, mode, modules, machine_code
         self.root = ns.out / mode
         self.home = self.root / "home"
+        self.game_out = self.root / "game-out"
         self.result: subprocess.CompletedProcess | None = None
 
     def env(self) -> dict:
@@ -407,6 +427,9 @@ class Build:
             env["LOCALAPPDATA"] = str(self.home / "localappdata")
         if self.machine_code:
             env["JASPERENGINE_RELEASE_LTO"] = "OFF"
+            env["JASPERENGINE_ANDROID_THINLTO"] = "OFF"
+        if self.ns.platform == "ios":
+            env["JASPER_ENGINE_LIBRARY"] = self.mode
         if shutil.which("ccache"):
             env.update(CMAKE_C_COMPILER_LAUNCHER="ccache", CMAKE_CXX_COMPILER_LAUNCHER="ccache")
         return env
@@ -417,11 +440,19 @@ class Build:
         shutil.copytree(self.ns.project, project)
         if self.modules is not None:
             compile_every_module(project)
-        args = [self.ns.editor, "build", "--project", project, "--platform", self.ns.platform, "--backend", self.ns.backend,
-                "--method", "compile", "--engine-library", self.mode, "--engine-libs-dir", self.ns.libs, "--out", self.root / "game-out"]
-        if self.ns.platform == "linux" and shutil.which("dbus-run-session"):
-            args = ["dbus-run-session", "--", *args]
-        self.result = run(args, cwd=self.root, env=self.env(), log=self.root / "build.log")
+        if self.ns.platform == "ios":
+            self.export_xcode_project(project)
+        else:
+            args = [self.ns.editor, "build", "--project", project, "--platform", self.ns.platform, "--backend", self.ns.backend,
+                    "--method", "compile", "--engine-library", self.mode, "--engine-libs-dir", self.ns.libs, "--out", self.game_out]
+            if self.ns.players_dir:
+                args += ["--players-dir", self.ns.players_dir]
+            if self.ns.platform == "android":
+                # the universal APK, which the emulator installs and AC6 reads (a project's default is the App Bundle)
+                args += ["--android-format", "apk"]
+            if self.ns.platform == "linux" and shutil.which("dbus-run-session"):
+                args = ["dbus-run-session", "--", *args]
+            self.result = run(args, cwd=self.root, env=self.env(), log=self.root / "build.log")
         said = keyed(self.result, "engine_library")
         want = "prebuilt " if self.mode == "prebuilt" else "local ("
         if not said or not said[0].startswith(want):
@@ -438,6 +469,29 @@ class Build:
             raise Failure(f"{self.mode}: the build linked with LTO, unlike the archive's machine code (JASPERENGINE_RELEASE_LTO=OFF)")
         return self.result
 
+    def export_xcode_project(self, project: Path) -> None:
+        """iOS: the Xcode project of the game (Build Settings > Export source; R9), linking the archive's xcframework
+        or compiling the engine as JASPER_ENGINE_LIBRARY says, into the export's default folder (where an agent may
+        write one). The result is kept with `build`'s keys (R12: engine_library, output)."""
+        request = {"mode": "source", "platform": "ios", "backends": ["metal-ios"], "timeout_seconds": 3000}
+        result = run([self.ns.editor, "call", "--project", project, "--timeout", "3600", "--structured", "build_project",
+                      json.dumps(request)], cwd=self.root, env=self.env(), timeout=3700, log=self.root / "build.log")
+        try:
+            job = json.loads(result.stdout[result.stdout.index("{"):])
+            content = job.get("result") or {}   # (the finished job's: get_job's shape)
+        except (ValueError, AttributeError) as e:
+            raise Failure(f"{self.mode}: build_project printed no result ({e})\n{result.stdout[-3000:]}")
+        said = content.get("engine_library", "")
+        if said == "local":
+            said = f"local ({'; '.join(content.get('engine_library_reasons') or []) or 'Compile Locally chosen'})"
+        self.game_out = Path(content.get("output_dir", ""))
+        if not self.game_out.is_dir():
+            raise Failure(f"{self.mode}: the export's output_dir {self.game_out} is no folder\n{result.stdout[-3000:]}")
+        result.stdout = f"engine_library: {said}\noutput: {self.game_out}\n" + result.stdout
+        log = self.root / "build.log"
+        log.write_text(f"engine_library: {said}\noutput: {self.game_out}\n" + log.read_text(errors="replace"))
+        self.result = result
+
     def load(self) -> None:
         """--run-only: the result of an earlier invocation's build (its build.log)."""
         log = self.root / "build.log"
@@ -445,6 +499,8 @@ class Build:
             raise Failure(f"{self.mode}: no build at {self.root} (--run-only runs what an earlier invocation built)")
         text = log.read_text(errors="replace")
         self.result = subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+        if self.ns.platform == "ios" and keyed(self.result, "output"):
+            self.game_out = Path(keyed(self.result, "output")[0])
 
     def executable(self) -> Path:
         found = keyed(self.result, "executable")
@@ -454,7 +510,18 @@ class Build:
         return exe if exe.is_absolute() else self.root / exe
 
     def ninja_logs(self) -> list[Path]:
-        return sorted(self.root.rglob(".ninja_log"), key=lambda p: p.stat().st_mtime)
+        """The Ninja logs of the build: under its root (Linux, where XDG_CACHE_HOME puts the editor's compile tree),
+        else in the build tree its configure names (CMake's "Build files have been written to"), else in the shared
+        compile tree the editor names. Windows keeps that tree in the known LocalAppData folder whatever LOCALAPPDATA
+        says (SHGetKnownFolderPath), macOS in ~/Library/Caches."""
+        logs = set(self.root.rglob(".ninja_log"))
+        text = f"{self.result.stdout}\n{self.result.stderr}" if self.result else ""
+        for tree in re.findall(r"Build files have been written to: (.+?)\s*$", text, re.M):
+            logs.update(p for p in [Path(tree) / ".ninja_log"] if p.is_file())
+        if not logs:
+            for tree in re.findall(r"Building in the shared compile tree (.+?)\s*$", text, re.M):
+                logs.update(p for p in Path(tree).glob("build*/.ninja_log") if p.parent.name.endswith("-prebuilt") == (self.mode == "prebuilt"))
+        return sorted(logs, key=lambda p: p.stat().st_mtime)
 
 
 # the pinned toolchains a platform's build needs, which the editor installs (`toolchains install <group>`); Windows
@@ -489,7 +556,7 @@ def check_units(build: Build, infos: list[dict]) -> None:
     per_game = [u for i in infos for u in i.get("perGameUnits", [])]
     if build.ns.platform == "ios":
         objects = xcode_sources((build.root / "xcodebuild.log").read_text(errors="replace"))
-        bad = foreign_sources(objects, per_game)
+        bad = foreign_sources(objects, per_game, build.game_out)
     else:
         logs = build.ninja_logs()
         if not logs:
@@ -520,7 +587,7 @@ def run_game(build: Build) -> Path | None:
         if pngdiff.flat(pngdiff.load(shot), tolerance=FRAME_TOLERANCE):
             raise Failure(f"{build.mode}: the frame is one colour (nothing drawn): {shot}")
     elif ns.platform == "web":
-        result = run([sys.executable, REPO / "tools/web/browser_gate.py", "--root", build.root / "game-out", "--page", "index.html",
+        result = run([sys.executable, REPO / "tools/web/browser_gate.py", "--root", build.game_out, "--page", "index.html",
                       "--until-ready", "--screenshot", shot, "--transcript", build.root / "gate.log"], timeout=600, check=False,
                      log=build.root / "run.log")
         if result.returncode != 0 or not shot.is_file():
@@ -528,17 +595,20 @@ def run_game(build: Build) -> Path | None:
     elif ns.platform == "android":
         if not Path("/dev/kvm").exists():
             raise Failure("android: no /dev/kvm on this runner: the emulator check cannot run (AC3)")
-        apk = next(iter(sorted((build.root / "game-out").rglob("*.apk"))), None)
+        apk = next(iter(sorted(build.game_out.rglob("*.apk"))), None)
         if apk is None:
             raise Failure(f"{build.mode}: the build made no APK")
         # (its --out is a path under build/ of the checkout; screen.png is the frame before the relaunch)
+        # (JASPER_DOCKER_IMAGE is the Android build image CI's image action sets, which the emulator check would take
+        # as its emulator image: it builds its own instead)
         emulator = build.root / "emulator"
+        env = {k: v for k, v in os.environ.items() if k != "JASPER_DOCKER_IMAGE"}
         run([REPO / "tools/android-emulator-test.sh", apk, "--relaunch", "--forbid", "E/JasperEngine", "--out",
-             emulator.relative_to(REPO)], cwd=REPO, timeout=1800, log=build.root / "run.log")
+             emulator.relative_to(REPO)], cwd=REPO, env=env, timeout=1800, log=build.root / "run.log")
         if (emulator / "screen.png").is_file():
             shutil.copy(emulator / "screen.png", shot)
     elif ns.platform == "ios":
-        run([REPO / "tools/ci/enginelib_ios.sh", "run", build.root / "game-out", shot], timeout=1800, log=build.root / "run.log")
+        run([REPO / "tools/ci/enginelib_ios.sh", "run", build.game_out, shot], timeout=1800, log=build.root / "run.log")
     print(f"ok: {build.mode}: the game ran" + (f", frame {shot}" if shot.is_file() else ""))
     return shot if shot.is_file() else None
 
@@ -582,6 +652,8 @@ def main(argv: list[str]) -> int:
                     "another script made, e.g. tools/ci/android_compile.sh's)")
     ap.add_argument("--toolchains-dir", type=Path, help="the pinned toolchains every build uses (JASPER_TOOLCHAINS_DIR; default: "
                     "the environment's, else <out>/toolchains); the platform's are installed there first")
+    ap.add_argument("--players-dir", type=Path, help="the player runtimes a build needs (`build --players-dir`: Android's "
+                    "template, S103 R6)")
     ap.add_argument("--out", type=Path, default=REPO / "build/enginelib-link")
     ns = ap.parse_args(argv)
     ns.backend = ns.backend or DEFAULT_BACKEND[ns.platform]
@@ -589,6 +661,7 @@ def main(argv: list[str]) -> int:
     ns.out = ns.out.resolve()
     ns.libs = ns.out / "engine-libs"
     ns.project = ns.project.resolve()
+    ns.players_dir = ns.players_dir.resolve() if ns.players_dir else None
     ns.toolchains = (ns.toolchains_dir or Path(os.environ.get("JASPER_TOOLCHAINS_DIR") or ns.out / "toolchains")).resolve()
     if ns.run_only and ns.no_run:
         print("enginelib_link: --run-only and --no-run exclude each other", file=sys.stderr)
@@ -613,20 +686,26 @@ def main(argv: list[str]) -> int:
         prebuilt = Build(ns, "prebuilt")
         prebuilt.build()
         if ns.platform == "ios":
-            run([REPO / "tools/ci/enginelib_ios.sh", "build", prebuilt.root / "game-out", prebuilt.root / "xcodebuild.log"], timeout=3600)
+            run([REPO / "tools/ci/enginelib_ios.sh", "build", prebuilt.game_out, prebuilt.root / "xcodebuild.log"], timeout=3600)
         check_units(prebuilt, infos)
         frame = None if ns.no_run else run_game(prebuilt)
         if ns.compare_local:
             archive = linked_archive(prebuilt, infos)
-            local = Build(ns, "local", modules=archive_modules(prebuilt, infos),
-                          machine_code=(archive.get("lto") or {}).get("kind", "none") == "none")
+            if ns.platform == "ios":
+                # a source export compiles every module (Exporter::compiledModules), the full variant's
+                if sorted(archive.get("modules") or []) != sorted(all_modules()):
+                    raise Failure(f"AC6: the archive {archive['id']} is not the full variant, which a source export compiles")
+                local = Build(ns, "local")
+            else:
+                local = Build(ns, "local", modules=archive_modules(prebuilt, infos),
+                              machine_code=(archive.get("lto") or {}).get("kind", "none") == "none")
             local.build()
             if ns.platform == "ios":
-                run([REPO / "tools/ci/enginelib_ios.sh", "build", local.root / "game-out", local.root / "xcodebuild.log"], timeout=3600)
+                run([REPO / "tools/ci/enginelib_ios.sh", "build", local.game_out, local.root / "xcodebuild.log"], timeout=3600)
             local_frame = None if ns.no_run else run_game(local)
             compare_frames(frame, local_frame)
             if ns.platform in ("linux", "windows", "macos", "web", "android"):
-                a, b = (binary_facts(enginelib_fetch.game_binary(x.root / "game-out", ns.platform)) for x in (prebuilt, local))
+                a, b = (binary_facts(enginelib_fetch.game_binary(x.game_out, ns.platform)) for x in (prebuilt, local))
                 problems = compare(a, b)
                 if problems:
                     raise Failure("AC6: the prebuilt game is not the shared tree's:\n  " + "\n  ".join(problems))

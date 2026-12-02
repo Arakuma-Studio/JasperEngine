@@ -35,6 +35,27 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // a source export's Xcode workspace written into targetDir (its workspaces/xcode copied there
+        // first); the export's error on failure
+        static bool writeAppleProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::SourceCode;
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.writeAppleProjectSettings();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons
+        static bool writeAppleAppIcon(Exporter& exporter, Project* project, const std::filesystem::path& appIconSetDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            const bool ok = exporter.writeAppleAppIcon(appIconSetDir);
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // VFX AC44: the Visual Effect shaders' notice of a build of `shaderKeys` into targetDir
         // (its shaderlib/ there); the export's error on failure
         static bool writeVfxLicense(Exporter& exporter, const std::set<ShaderKey>& shaderKeys, const std::filesystem::path& targetDir, std::string& error) {

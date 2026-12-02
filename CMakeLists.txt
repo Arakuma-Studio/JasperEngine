@@ -748,17 +748,18 @@ add_subdirectory(libs/nfd)
 add_subdirectory(libs/yaml-cpp)
 add_subdirectory(libs/ufbx)
 add_subdirectory(libs/tinyexr)
+add_subdirectory(libs/xatlas)
 # The model decoders games never carry (docs/specs/S53-model-import-cook.md R6): Draco meshes and
 # WebP images of glTF files, which the model cook transcodes
 add_subdirectory(editor/libs/draco)
 add_subdirectory(editor/libs/libwebp)
-jasperengine_apply_cxx_standard(nfd yaml-cpp tinyexr draco_decoder)
+jasperengine_apply_cxx_standard(nfd yaml-cpp tinyexr xatlas draco_decoder)
 # The standards the project setting offers (editor/util/CxxStandards.h) and the compiler floors
 # the Play plugin checks (Generator::getToolchainFloorCheck), from the engine's definitions
 get_directory_property(JASPERENGINE_CXX_STANDARDS DIRECTORY ${JASPERENGINE_ROOT} DEFINITION JASPERENGINE_CXX_STANDARDS)
 string(REPLACE ";" "," JASPERENGINE_CXX_STANDARD_LIST "${JASPERENGINE_CXX_STANDARDS}")
 
-foreach(lib IN ITEMS nfd yaml-cpp ufbx tinyexr draco_decoder webp_decoder)
+foreach(lib IN ITEMS nfd yaml-cpp ufbx tinyexr xatlas draco_decoder webp_decoder)
     target_compile_options(${lib} PRIVATE ${EXTERNAL_WARNING_FLAG})
     # Reaches the headers they export to the editor, which ImGui gets below
     get_target_property(lib_includes ${lib} INTERFACE_INCLUDE_DIRECTORIES)
@@ -871,7 +872,10 @@ set_source_files_properties(${JASPERENGINE_SPRITENORMALS_NO_FMA_SOURCES} PROPERT
 # The model cook (S53): its normalised normals, their octahedral decode and the LODs they guide
 # are the same bytes on every CPU, so a cooked model and its cache key do not depend on the machine
 set_source_files_properties(${EDITOR_DIR}/model/ModelCooker.cpp ${EDITOR_DIR}/model/GltfDocument.cpp
+    ${EDITOR_DIR}/model/LightmapUnwrap.cpp
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
+# and the charts of Generate Lightmap UVs (S105 R15)
+target_compile_options(xatlas PRIVATE ${JASPERENGINE_NO_FMA_FLAGS})
 # The audio analysis (S36, S39's tempo grid): the committed library analysis.json and every agent's
 # numbers are the same on every CPU (arm64 Clang fuses a multiply and an add by default); the
 # decoders and AudioMeter it reads get the same in engine/CMakeLists.txt
@@ -896,9 +900,11 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cli/VfxLibraryCli.cpp
     ${EDITOR_DIR}/cook/RuntimeFieldsEmitter.cpp
     ${EDITOR_DIR}/cook/GameConfig.cpp
+    ${EDITOR_DIR}/cook/LightBakeCook.cpp
     ${EDITOR_DIR}/cook/SceneCooker.cpp
     ${EDITOR_DIR}/cook/TerrainWorldCooker.cpp
     ${EDITOR_DIR}/cook/VoxelVolumeCook.cpp
+    ${EDITOR_DIR}/cook/TileRulesCook.cpp
     ${EDITOR_DIR}/voxel/VoxelAssetFile.cpp
     ${EDITOR_DIR}/voxel/VoxelGeneration.cpp
     ${EDITOR_DIR}/voxel/VoxelProjectSettings.cpp
@@ -1034,6 +1040,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/util/BuildGlob.cpp
+    ${EDITOR_DIR}/asset/ExcludedFolders.cpp
     ${EDITOR_DIR}/export/EngineLibrary.cpp
     ${EDITOR_DIR}/export/ExportFiles.cpp
     ${EDITOR_DIR}/export/ExporterAndroid.cpp
@@ -1138,7 +1146,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/SpriteNormalsTools.cpp
     ${EDITOR_DIR}/mcp/tools/PaletteTools.cpp
     ${EDITOR_DIR}/mcp/tools/TilemapGridTools.cpp
+    ${EDITOR_DIR}/mcp/tools/TilemapLevelOps.cpp
     ${EDITOR_DIR}/mcp/tools/TilesetTools.cpp
+    ${EDITOR_DIR}/mcp/tools/TileRulesTools.cpp
     ${EDITOR_DIR}/mcp/tools/VfxTools.cpp
     ${EDITOR_DIR}/mcp/tools/VfxToolsRender.cpp
 
@@ -1205,6 +1215,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/asset/ModelSubAssets.cpp
     ${EDITOR_DIR}/asset/TextReferences.cpp
     ${EDITOR_DIR}/util/Prefab.cpp
+    ${EDITOR_DIR}/util/ScriptOverrideNames.cpp
     ${EDITOR_DIR}/util/ProjectUtils.cpp
     ${EDITOR_DIR}/util/WaterEditorUtils.cpp
     ${EDITOR_DIR}/util/TerrainSplineBake.cpp
@@ -1241,6 +1252,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ScriptParser.cpp
     ${EDITOR_DIR}/util/ScriptAttach.cpp
     ${EDITOR_DIR}/util/ScriptPropertyCache.cpp
+    ${EDITOR_DIR}/util/ScriptFieldInfo.cpp
+    ${EDITOR_DIR}/util/ScriptReferences.cpp
     ${EDITOR_DIR}/util/ScriptReloadService.cpp
     ${EDITOR_DIR}/util/ScriptStatus.cpp
     ${EDITOR_DIR}/util/SourceLocation.cpp
@@ -1382,6 +1395,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     # S99 W7: the sun of an HDR sky (Remove Sun Disc in the cook, Extract Sun)
     ${EDITOR_DIR}/lighting/HdriSun.cpp
     ${EDITOR_DIR}/lighting/ExtractSun.cpp
+    # S105 R15: whether a mesh's second UV set can hold baked lighting
+    ${EDITOR_DIR}/lighting/LightmapUvCheck.cpp
     ${EDITOR_DIR}/texture/TextureEncoders.cpp
     ${EDITOR_DIR}/texture/TextureExport.cpp
     ${EDITOR_DIR}/texture/TextureFormatSelector.cpp
@@ -1395,6 +1410,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/BuildReportWindow.cpp
     ${EDITOR_DIR}/window/CrashReportsWindow.cpp
     ${EDITOR_DIR}/model/GltfDocument.cpp
+    ${EDITOR_DIR}/model/LightmapUnwrap.cpp
     ${EDITOR_DIR}/model/ModelAudit.cpp
     ${EDITOR_DIR}/model/ModelCookCache.cpp
     ${EDITOR_DIR}/model/ModelCookQueue.cpp
@@ -1603,6 +1619,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/gizmo/Object2DGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/AnchorGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/ViewportGizmo.cpp
+    ${EDITOR_DIR}/render/gizmo/FieldGizmos.cpp
+    ${EDITOR_DIR}/render/gizmo/FieldGizmoView.cpp
     ${EDITOR_DIR}/render/preview/MaterialRender.cpp
     ${EDITOR_DIR}/render/preview/MeshPreviewRender.cpp
     ${EDITOR_DIR}/render/preview/DirectionRender.cpp
@@ -1662,6 +1680,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/dataasset/DataAssets.cpp
     ${EDITOR_DIR}/window/InspectorDataAsset.cpp
     ${EDITOR_DIR}/window/ScriptValueEditor.cpp
+    ${EDITOR_DIR}/window/InspectorReferencedBy.cpp
+    ${EDITOR_DIR}/scenetool/ReferencePickTool.cpp
     ${EDITOR_DIR}/mcp/tools/DataAssetTools.cpp
     ${EDITOR_DIR}/window/InspectorIesProfile.cpp
     ${EDITOR_DIR}/window/InspectorAudioEffects.cpp
@@ -1820,6 +1840,8 @@ endif()
 
 # navigation (S19): its own list, so the streams adding editor files do not meet here
 include(${EDITOR_DIR}/navigation/NavigationEditorSources.cmake)
+# baked dynamic lighting (S105): its own list, so the streams adding editor files do not meet here
+include(${EDITOR_DIR}/lighting/LightingEditorSources.cmake)
 # the Voxel Volume's human editor (T6 R59-R65)
 include(${EDITOR_DIR}/voxel/VoxelEditorSources.cmake)
 # vertex colors (V1): its own globbed list
@@ -1842,6 +1864,14 @@ include(${EDITOR_DIR}/pixelart/PixelArtEditorSources.cmake)
 
 # grid tilemaps (S50): tileset editing, brushes, importers, the Tile Palette and Tileset Editor
 include(${EDITOR_DIR}/tilemap/TilemapEditorSources.cmake)
+# levels (S106): the Level components' reflection and the Level edits
+include(${EDITOR_DIR}/tilemap/LevelEditorSources.cmake)
+# objects on the grid (S106): the placement block, the place operation and tool, the place op
+include(${EDITOR_DIR}/tilemap/ObjectEditorSources.cmake)
+# values and Tile Rules (S106): value brushes, the values overlay, tilemaps from Tile Rules, the values op
+include(${EDITOR_DIR}/tilemap/ValueEditorSources.cmake)
+# level checks (S106): the check library, check_level and the Inspectors' Check Level button
+include(${EDITOR_DIR}/tilemap/LevelCheckSources.cmake)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)
@@ -2020,6 +2050,7 @@ function(configure_jasperengine_editor_target target_name)
         harfbuzz-subset
         ufbx
         tinyexr
+        xatlas
         draco_decoder
         webp_decoder
         woff2_decoder

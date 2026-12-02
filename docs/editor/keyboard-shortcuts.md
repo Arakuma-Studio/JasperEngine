@@ -116,6 +116,26 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Flip Brush Vertically | Shift+] | Tile Palette |
 | Copy Cells into the Brush | Ctrl+C | Tile Palette |
 | Delete Selected Cells | Delete / Backspace | Tile Palette |
+| Active Layer 1 | 1 | Tile Palette |
+| Active Layer 2 | 2 | Tile Palette |
+| Active Layer 3 | 3 | Tile Palette |
+| Active Layer 4 | 4 | Tile Palette |
+| Active Layer 5 | 5 | Tile Palette |
+| Active Layer 6 | 6 | Tile Palette |
+| Active Layer 7 | 7 | Tile Palette |
+| Active Layer 8 | 8 | Tile Palette |
+| Active Layer 9 | 9 | Tile Palette |
+| Erase with the Tool's Shape | Right Drag | Tile Palette |
+| Pick Across Layers | Alt+Click | Tile Palette |
+
+## Tile Rules
+
+| Command | Shortcut | Context |
+|---|---|---|
+| Copy Rule or Group | Ctrl+C | Tile Rules |
+| Paste Rules or Group | Ctrl+V | Tile Rules |
+| Duplicate Rule or Group | Ctrl+D | Tile Rules |
+| Delete Rule or Group | Delete / Backspace | Tile Rules |
 
 ## Tools
 
@@ -147,6 +167,8 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Toggle Pick Lock | L | Scene View |
 | Measure | M | Scene View |
 | Delete Measure | Delete / Backspace | Scene View |
+| Level Depth Up | PageUp | Scene View |
+| Level Depth Down | PageDown | Scene View |
 | Recall Camera Bookmark 1 | Shift+1 | Scene View |
 | Store Camera Bookmark 1 | Ctrl+Shift+1 | Scene View |
 | Recall Camera Bookmark 2 | Shift+2 | Scene View |

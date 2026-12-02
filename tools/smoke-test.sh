@@ -29,6 +29,8 @@
 # such a project runs 120 frames unless SMOKE_QUIT_AFTER says otherwise.
 # SMOKE_METHOD=build builds as the editor's Build does with Method Compile (jasperengine-editor build
 # --method compile): only the engine modules the project needs (S34), unlike compile's source export.
+# A smoke-shaders-expect.txt lists text each of which some shader name the export or build generated must
+# hold (every method: the variants a project needs ship with it).
 # A smoke-export-expect.txt lists lines that build's generated CMakeLists.txt must hold (build only),
 # a smoke-build-expect.txt lines only that build's game logs (a source export and a prebuilt player
 # keep every module, so the same game does not log them),
@@ -180,12 +182,25 @@ docker run --rm ${CPU_FLAGS[@]+"${CPU_FLAGS[@]}"} \
             fi
         }
 
+        # smoke-shaders-expect.txt: text each listed line must find in a shader name the export or build generated
+        # (tools/fixtures/lighting/room: its baked variants ship, so the game compiles none of them at run time)
+        check_shaders() {
+            [[ -f project/smoke-shaders-expect.txt ]] || return 0
+            local line
+            while IFS= read -r line; do
+                [[ -z "$line" || "$line" == "#"* ]] && continue
+                grep -a "Shader " "$1" | grep -qF -- "$line" || { echo "FAIL: no generated shader name holds: $line"; exit 1; }
+            done < project/smoke-shaders-expect.txt
+            echo "ok: the generated shaders hold project/smoke-shaders-expect.txt"
+        }
+
         if [[ "$SMOKE_METHOD" == build ]]; then
         echo "== build (Compile: the modules the project needs)"
         # shellcheck disable=SC2086
         "$EDITOR" build --project project --platform linux --backend "$EXPORT_BACKEND" --out game-out --method compile \
             $SMOKE_EXPORT_ARGS > build.log 2>&1 || { echo "FAIL: build"; tail -30 build.log; exit 1; }
         check_log build build.log
+        check_shaders build.log
         GAME="$(sed -n "s/^executable: //p" build.log | head -1)"
         [[ -x "$GAME" ]] || { echo "FAIL: no executable ($GAME)"; exit 1; }
         # smoke-export-expect.txt: lines the generated CMakeLists of the build must hold (module switches)
@@ -203,6 +218,7 @@ docker run --rm ${CPU_FLAGS[@]+"${CPU_FLAGS[@]}"} \
         "$EDITOR" build --project project --platform linux --backend "$EXPORT_BACKEND" --out game-out --method prebuilt \
             $SMOKE_EXPORT_ARGS > build.log 2>&1 || { echo "FAIL: build"; tail -30 build.log; exit 1; }
         check_log build build.log
+        check_shaders build.log
         grep -q "^method: prebuilt" build.log || { echo "FAIL: the build did not use the prebuilt player"; cat build.log; exit 1; }
         GAME="$(sed -n "s/^executable: //p" build.log | head -1)"
         [[ -x "$GAME" ]] || { echo "FAIL: no executable ($GAME)"; exit 1; }
@@ -213,6 +229,7 @@ docker run --rm ${CPU_FLAGS[@]+"${CPU_FLAGS[@]}"} \
         "$EDITOR" export --project project --out export --backend "$EXPORT_BACKEND" $SMOKE_EXPORT_ARGS > export.log 2>&1 \
             || { echo "FAIL: export"; tail -30 export.log; exit 1; }
         check_log export export.log
+        check_shaders export.log
 
         echo "== build exported project"
         cmake -S export -B export-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRAPHIC_BACKEND="$GRAPHIC_BACKEND" \

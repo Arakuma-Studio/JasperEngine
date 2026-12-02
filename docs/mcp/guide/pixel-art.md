@@ -73,7 +73,13 @@ The CLI runs the same rules on the saved project: `jasperengine-editor check --p
 - **Pixel Perfect Camera** (component `pixelperfectcamera`, on the camera GameObject; add it with
   `add_component`, edit it with `set_properties`): one base resolution (`referenceWidth`,
   `referenceHeight`; 0 x 0 = the project canvas) drawn at a whole-number scale k with bars around.
-  It does nothing on a perspective camera. Add it to the scene's main camera.
+  Add it to the scene's main camera. It sets the game's canvas to the base resolution, so HTML UI
+  laid out at the project canvas shrinks with it: for such a game set `keepProjectCanvas: true`.
+  The world then lands on k x k screen pixels over the project's view (k the largest at which the
+  reference fits, the base growing to fill the view; no bars, no render texture), and the canvas,
+  input and HTML UI stay the project's. On a perspective camera only `keepProjectCanvas` does
+  anything: it draws the z = 0 plane at k pixels (2.5D). `assetsPixelsPerUnit` (0 = the project's)
+  is the texels per world unit of the art the camera shows.
 - `upscaleMode`: `integer` (bars), `integer_expand` (the base grows to fill the screen, bars under k
   pixels), `stretch_fill` (the integer image stretched, sharp at its seams).
 - `upscaleRenderTexture` (default true): the base image is drawn into a target and scaled; false

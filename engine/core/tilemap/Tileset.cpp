@@ -944,7 +944,7 @@ const PropertySchemaEntry* TilesetData::findProperty(std::string_view wanted) co
 
 bool TilesetData::operator==(const TilesetData& o) const{
     return version == o.version && name == o.name && tileWidth == o.tileWidth && tileHeight == o.tileHeight && shape == o.shape && nextId == o.nextId &&
-           propertySchema == o.propertySchema && terrainSets == o.terrainSets && tiles == o.tiles && stamps == o.stamps &&
+           propertySchema == o.propertySchema && terrainSets == o.terrainSets && tiles == o.tiles && stamps == o.stamps && opaque == o.opaque &&
            std::equal(sources.begin(), sources.end(), o.sources.begin(), o.sources.end(), tsSourcesEqual);
 }
 
@@ -1093,7 +1093,7 @@ bool tileset::parse(std::string_view text, TilesetData& out, std::vector<Tileset
     }
     if (!reader.object(root, ""))
         return false;
-    reader.unknownKeys(root, "", {"version", "name", "tile_size", "tile_shape", "next_id", "sources", "property_schema", "terrain_sets", "tiles", "stamps"});
+    reader.unknownKeys(root, "", {"version", "name", "tile_size", "tile_shape", "next_id", "sources", "property_schema", "terrain_sets", "tiles", "stamps", "opaque"});
 
     TilesetData data;
     int version = 0;
@@ -1160,6 +1160,19 @@ bool tileset::parse(std::string_view text, TilesetData& out, std::vector<Tileset
     });
     if (!ok)
         return false;
+    // S106 R140: an exported tileset's opaque tiles
+    if (auto opaque = root.find("opaque"); opaque != root.end()){
+        if (!opaque->is_array())
+            return reader.fail("opaque", "expected an array of tile ids");
+        for (size_t i = 0; i < opaque->size(); i++){
+            int64_t id = 0;
+            if (!reader.integer((*opaque)[i], "opaque[" + std::to_string(i) + "]", 0, MAX_TILE_ID, id))
+                return false;
+            data.opaque.push_back((int32_t)id);
+        }
+        std::sort(data.opaque.begin(), data.opaque.end());
+        data.opaque.erase(std::unique(data.opaque.begin(), data.opaque.end()), data.opaque.end());
+    }
 
     std::unordered_set<int32_t> ids;
     int32_t maxId = -1;
@@ -1207,7 +1220,13 @@ std::string tileset::write(const TilesetData& data){
     }, false);
     tsWriteArray(out, "terrain_sets", data.terrainSets, tsTerrainSetText, false);
     tsWriteArray(out, "tiles", data.tiles, [&](const TileDef& tile){ return tsTileText(data, tile); }, false);
-    tsWriteArray(out, "stamps", data.stamps, tsStampText, true);
+    tsWriteArray(out, "stamps", data.stamps, tsStampText, data.opaque.empty());
+    if (!data.opaque.empty()){
+        out += "  \"opaque\": [";
+        for (size_t i = 0; i < data.opaque.size(); i++)
+            out += (i ? ", " : "") + std::to_string(data.opaque[i]);
+        out += "]\n";
+    }
     out += "}\n";
     return out;
 }

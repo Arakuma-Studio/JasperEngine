@@ -2424,7 +2424,8 @@ Json cppMemberJson(Project* project, SceneProject* sp, const ScriptProperty& pro
         case ScriptPropertyType::Bool: return *static_cast<bool*>(member);
         case ScriptPropertyType::Int: return *static_cast<int*>(member);
         case ScriptPropertyType::Float: return McpValues::number(*static_cast<float*>(member));
-        case ScriptPropertyType::String: return *static_cast<std::string*>(member);
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: return *static_cast<std::string*>(member);
         case ScriptPropertyType::Vector2: return McpValues::toJson(*static_cast<Vector2*>(member));
         case ScriptPropertyType::Vector3:
         case ScriptPropertyType::Color3: return McpValues::toJson(*static_cast<Vector3*>(member));

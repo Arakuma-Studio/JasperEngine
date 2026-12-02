@@ -22,10 +22,12 @@ In scope:
 
 Out of scope:
 
-- The Draw cost of a moved object. A move bumps the mesh's `shadowCasterRevision`
-  (`RenderSystem::updateTransform`), which invalidates the cached static shadows, so the casters
-  are drawn again (inferred from reading the code, not profiled here). That is what a moving
-  caster needs. Making moving casters cheaper is a rendering change, not part of this API.
+- The Draw cost of the objects themselves. The profile of the issue's scene
+  (`tools/mcp/tests/test_many_moving_objects.py`, 10,000 coins, RTX 3080 Ti) shows it is not the shadow
+  cache's invalidation (already per slot the moved bounds touch) but the per-draw path every coin
+  walks before the render layer merges the coins into one instanced draw: 15 to 26 ms a frame,
+  moving or not, and again per shadow cascade when the casters move. The instance fast path that
+  removes it is its own spec and change.
 - A query or system object that iterates a component set inside the engine. `findEntitiesWith`
   already gives the entity list once, and the scripts keep it.
 - Parallel or job-based Lua: the Lua state belongs to the main thread.

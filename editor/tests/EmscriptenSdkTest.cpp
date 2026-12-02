@@ -10,6 +10,7 @@
 
 #include "Exporter.h"
 #include "htmlui/HttpClient.h"
+#include "toolchains/ToolchainHashes.gen.h"
 #include "util/CommandRunner.h"
 
 #include "support/PosixCompat.h"
@@ -18,6 +19,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 
 namespace EmscriptenSdkTest_cpp {
@@ -123,6 +125,38 @@ TEST(EmscriptenSdk, NodeFromTheNewestInstallWhenTheConfigSaysNothingUsable) {
 
     // not an SDK: nothing found (a configured path alone decides)
     EXPECT_FALSE(Exporter::detectEmsdk((sdk.root / "node").string()).found);
+}
+
+// The emsdk the editor installs (S102 R8) when the user has none: a web C++ game builds with it alone
+// (red before: "the web build of native code needs emsdk (EMSDK or emcc on PATH)" with it installed)
+TEST(EmscriptenSdk, ThePinnedOneWhenTheUserHasNone) {
+    const fs::path base = fs::temp_directory_path() / ("jasper-emsdk-pinned-" + std::to_string(::getpid()));
+    fs::remove_all(base);
+    const std::string version = jasperengine::editor::toolchains::pins::EMSDK_VERSION;
+    const fs::path root = base / "toolchains" / ("emsdk-" + version);
+    emscriptenSdkWriteFile(root / "upstream" / "emscripten" / "emcc", "#!/bin/sh\n", true);
+    emscriptenSdkWriteFile(root / "upstream" / "emscripten" / "cmake" / "Modules" / "Platform" / "Emscripten.cmake", "# toolchain\n");
+    emscriptenSdkWriteFile(root / "upstream" / "emscripten" / "emscripten-version.txt", "\"" + version + "\"\n");
+    emscriptenSdkWriteFile(root / "emsdk.py", "# emsdk\n");
+    emscriptenSdkWriteFile(root / ".jasper-toolchain.json", "{\"version\": \"" + version + "\"}\n");
+    fs::create_directories(base / "empty-path");
+    auto saved = [](const char* name) { const char* v = std::getenv(name); return v ? std::optional<std::string>(v) : std::nullopt; };
+    const std::optional<std::string> path = saved("PATH"), emsdk = saved("EMSDK"), toolchains = saved("JASPER_TOOLCHAINS_DIR");
+    ::setenv("PATH", (base / "empty-path").string().c_str(), 1);
+    ::unsetenv("EMSDK");
+    ::setenv("JASPER_TOOLCHAINS_DIR", (base / "toolchains").string().c_str(), 1);
+    const EmsdkInfo pinned = Exporter::detectEmsdk("");
+    fs::remove(root / ".jasper-toolchain.json");
+    const EmsdkInfo none = Exporter::detectEmsdk("");
+    for (const auto& [name, value] : {std::pair<const char*, const std::optional<std::string>&>{"PATH", path}, {"EMSDK", emsdk},
+                                      {"JASPER_TOOLCHAINS_DIR", toolchains}}) {
+        if (value) ::setenv(name, value->c_str(), 1);
+        else ::unsetenv(name);
+    }
+    fs::remove_all(base);
+    EXPECT_TRUE(pinned.found);
+    EXPECT_EQ(fs::path(pinned.emsdkRoot), root);
+    EXPECT_FALSE(none.found) << "an incomplete install is not taken";
 }
 
 TEST(HttpClientProtocols, OnlyHttpAndHttpsAreFetched) {

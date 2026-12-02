@@ -594,6 +594,63 @@ async def test_lit_save_reload_and_prefab_override(ed: Editor):
     ed.check(close((await lit_values(ed, sid, await entity(ed, sid, "LitBox")))["stochasticContrast"], 0.45), "the source is untouched")
 
 
+async def test_lit_tiling_and_offset(ed: Editor):
+    """#592: a Lit material's Tiling and Offset: set, read back, one undo step, written only away from the
+    defaults, a material object and .material file take them, a prefab instance's edit is an override"""
+    sid = await scene_id(ed)
+    ground = await entity(ed, sid, "LitGround")
+    uv = M + "uvTransform."
+
+    async def tiling(eid) -> tuple:
+        got = await ed.call("get_entity", scene=sid, entity=eid, components=["mesh"], properties=[uv + "scale", uv + "offset"],
+                            detail="values")
+        values = next(iter(got["components"].values()))
+        return tuple(values[uv + "scale"]), tuple(values[uv + "offset"])
+
+    ed.check_eq(await tiling(ground), ((1, 1), (0, 0)), "defaults")
+    await ed.call("set_properties", scene=sid, entity=ground, values={"mesh": {uv + "scale": [4, 2], uv + "offset": [0.25, 0.5]}})
+    ed.check_eq(await tiling(ground), ((4, 2), (0.25, 0.5)), "set")
+    await ed.call("save_scene", scene=sid)
+    saved = yaml.safe_load((ed.project / SCENE_FILE).read_text())
+    node = next(e for e in saved["entities"] if e.get("name") == "LitGround")
+    material = node["components"]["mesh"]["submeshes"][0]["material"]
+    ed.check_eq(material.get("uvTransform"), {"scale": [4, 2], "offset": [0.25, 0.5]}, f"saved: {material!r}")
+    # the whole material object reads and takes them
+    whole = await ed.call("get_entity", scene=sid, entity=ground, components=["mesh"], properties=["submeshes[0].material"], detail="values")
+    ed.check_eq(next(iter(whole["components"].values()))["submeshes[0].material"].get("uvTransform"),
+                {"scale": [4, 2], "offset": [0.25, 0.5]}, "the material object")
+    err = await ed.call("set_properties", scene=sid, entity=ground, values={"mesh": {"submeshes[0].material": {"uvTransform": {"tile": [1, 1]}}}},
+                        expect_error=True)
+    ed.check_in("uvTransform", err, "a wrong key names the field")
+    # a .material file
+    await ed.call("create_material", path="materials/Tiled.material", values={"uvTransform": {"scale": [3, 3]}})
+    text = (ed.project / "materials/Tiled.material").read_text()
+    ed.check("uvTransform" in text and "scale" in text and "offset" not in text, f"the file: {text}")
+    # undo, and back at the defaults nothing is written
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await tiling(ground), ((1, 1), (0, 0)), "undo")
+    await ed.call("save_scene", scene=sid)
+    saved = yaml.safe_load((ed.project / SCENE_FILE).read_text())
+    node = next(e for e in saved["entities"] if e.get("name") == "LitGround")
+    ed.check("uvTransform" not in node["components"]["mesh"]["submeshes"][0]["material"], "defaults are not written")
+
+    # an instance of the LitBox prefab (test_lit_save_reload_and_prefab_override made it): its edit is an
+    # override of Tiling and Offset alone
+    made = await ed.call("instantiate_prefab", scene=sid, prefab="prefabs/LitBox.prefab", position=[-110, 1.5, 3], name="LitBox T")
+    b = made["instance"]["id"]
+    await ed.call("set_properties", scene=sid, entity=b, values={"mesh": {uv + "scale": [2, 2]}})
+    info = await ed.call("get_prefab_info", scene=sid, entity=b, usage=False)
+    names = set()
+    for entry in info["overrides"]:
+        names.update(entry.get("properties") or [])
+    ed.check(any(n.startswith(M + "uvTransform") for n in names), f"an override: {sorted(names)}")
+    ed.check_eq(await tiling(b), ((2, 2), (0, 0)), "the instance")
+    ed.check_eq(await tiling(await entity(ed, sid, "LitBox")), ((1, 1), (0, 0)), "the source is untouched")
+    # (the scene as the tests after expect it)
+    await ed.call("undo", scene=sid)
+    await ed.call("undo", scene=sid)
+
+
 def run_check_json(project: Path) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="jasper-sto-check-"))
     try:

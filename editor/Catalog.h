@@ -273,6 +273,12 @@ namespace jasperengine::editor{
         // Unity's Audio Listener and Audio Reverb Zone (docs/specs/S104-audio-listener-occlusion-reverb.md)
         AudioListenerComponent,
         AudioReverbZoneComponent,
+        // S106 levels: a rectangle of the world with content, the parent laying Levels out and
+        // streaming them, where placed objects live, and where an imported map came from
+        LevelComponent,
+        LevelWorldComponent,
+        ObjectLayerComponent,
+        MapImportComponent,
         // plays a .vfx at its GameObject (docs/specs/VFX-visual-effects.md R24)
         VisualEffectComponent
     };
@@ -592,6 +598,7 @@ namespace jasperengine::editor{
                 if constexpr (std::is_same_v<T, TextureFilter>) return TextureFilter::NEAREST;
                 if constexpr (std::is_same_v<T, std::string>) return std::string();
                 if constexpr (std::is_same_v<T, PostProcessingSettings>) return PostProcessingSettings();
+                if constexpr (std::is_same_v<T, AssetRef>) return AssetRef();
                 // Add other types as needed
             }
 
@@ -821,6 +828,28 @@ namespace jasperengine::editor{
             else if (propertyName == "water_wake_fade") {
                 if constexpr (std::is_same_v<T, float>) return scene->getWaterWakeFade();
             }
+            // baked lighting (S105 R83): the scene's .lightbake and its bake settings
+            else if (propertyName == "baked_lighting") {
+                if constexpr (std::is_same_v<T, AssetRef>) return scene->getBakedLighting();
+            }
+            else if (propertyName == "bake_texels_per_meter") {
+                if constexpr (std::is_same_v<T, float>) return scene->getBakeTexelsPerMeter();
+            }
+            else if (propertyName == "bake_max_atlas_size") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeMaxAtlasSize();
+            }
+            else if (propertyName == "bake_mask_channels") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeMaskChannels();
+            }
+            else if (propertyName == "bake_bounce_channels") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeBounceChannels();
+            }
+            else if (propertyName == "bake_bounce_samples") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeBounceSamples();
+            }
+            else if (propertyName == "bake_depth_tile_size") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeDepthTileSize();
+            }
             else if (propertyName == "ssao_enabled") {
                 if constexpr (std::is_same_v<T, bool>) {
                     return scene->isSSAOEnabled();
@@ -965,6 +994,7 @@ namespace jasperengine::editor{
             if constexpr (std::is_same_v<T, PlanarReflectionResolution>) return PlanarReflectionResolution::HALF;
             if constexpr (std::is_same_v<T, WaterWakeResolution>) return WaterWakeResolution::AUTO;
             if constexpr (std::is_same_v<T, uint32_t>) return 0xFFFFFFFFu;
+            if constexpr (std::is_same_v<T, AssetRef>) return AssetRef();
             // Add other types as needed
         }
 
@@ -1131,6 +1161,27 @@ namespace jasperengine::editor{
             }
             else if (propertyName == "water_wake_fade") {
                 if constexpr (std::is_same_v<T, float>) return d.waterWakeFade;
+            }
+            else if (propertyName == "baked_lighting") {
+                if constexpr (std::is_same_v<T, AssetRef>) return d.bakedLighting;
+            }
+            else if (propertyName == "bake_texels_per_meter") {
+                if constexpr (std::is_same_v<T, float>) return d.bakeTexelsPerMeter;
+            }
+            else if (propertyName == "bake_max_atlas_size") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeMaxAtlasSize;
+            }
+            else if (propertyName == "bake_mask_channels") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeMaskChannels;
+            }
+            else if (propertyName == "bake_bounce_channels") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeBounceChannels;
+            }
+            else if (propertyName == "bake_bounce_samples") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeBounceSamples;
+            }
+            else if (propertyName == "bake_depth_tile_size") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeDepthTileSize;
             }
             else if (propertyName == "ssao_enabled") {
                 if constexpr (std::is_same_v<T, bool>) return d.ssaoEnabled;
@@ -1449,6 +1500,27 @@ namespace jasperengine::editor{
             }
             else if (propertyName == "water_wake_fade") {
                 if constexpr (std::is_same_v<T, float>) scene->setWaterWakeFade(value);
+            }
+            else if (propertyName == "baked_lighting") {
+                if constexpr (std::is_same_v<T, AssetRef>) scene->setBakedLighting(value);
+            }
+            else if (propertyName == "bake_texels_per_meter") {
+                if constexpr (std::is_same_v<T, float>) scene->setBakeTexelsPerMeter(value);
+            }
+            else if (propertyName == "bake_max_atlas_size") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeMaxAtlasSize(value);
+            }
+            else if (propertyName == "bake_mask_channels") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeMaskChannels(value);
+            }
+            else if (propertyName == "bake_bounce_channels") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeBounceChannels(value);
+            }
+            else if (propertyName == "bake_bounce_samples") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeBounceSamples(value);
+            }
+            else if (propertyName == "bake_depth_tile_size") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeDepthTileSize(value);
             }
             else if (propertyName == "ssao_enabled") {
                 if constexpr (std::is_same_v<T, bool>) {

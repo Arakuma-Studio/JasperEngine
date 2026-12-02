@@ -133,6 +133,10 @@ namespace {
         &kDecalProjectorDesc,
         &kAudioListenerDesc,
         &kAudioReverbZoneDesc,
+        &kLevelDesc,
+        &kLevelWorldDesc,
+        &kObjectLayerDesc,
+        &kMapImportDesc,
         &kVisualEffectDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
@@ -255,6 +259,10 @@ namespace {
         &kVertexColorsDesc,
         &kAudioListenerDesc,
         &kAudioReverbZoneDesc,
+        &kLevelDesc,
+        &kLevelWorldDesc,
+        &kObjectLayerDesc,
+        &kMapImportDesc,
         &kVisualEffectDesc,
     };
 
@@ -375,6 +383,10 @@ namespace {
         &kVertexColorsDesc,
         &kAudioListenerDesc,
         &kAudioReverbZoneDesc,
+        &kLevelDesc,
+        &kLevelWorldDesc,
+        &kObjectLayerDesc,
+        &kMapImportDesc,
         &kVisualEffectDesc,
     };
 
@@ -386,7 +398,7 @@ namespace {
         &enums::kEaseType, &enums::kFogColorMode, &enums::kFogType, &enums::kFogVolumeFalloff, &enums::kFogVolumeShape, &enums::kFogZoneShape,
         &enums::kFluidOutput, &enums::kForceFieldKind, &enums::kForceFieldShape, &enums::kWaterVolumeWaves, &enums::kWaterExcluderShape, &enums::kSimulationState, &enums::kSimulationCullReason, &enums::kJoint2DType, &enums::kJoint3DType, &enums::kLatticeInterpolation, &enums::kLatticeJiggleAnchor,
         &enums::kLatticeMaskChannel, &enums::kLatticeOutside, &enums::kLatticeStage, &enums::kLayoutGroupType, &enums::kLightShading,
-        &enums::kLightType, &enums::kLightUnit, &enums::kLodFadeMode,
+        &enums::kLightType, &enums::kLightUnit, &enums::kLightBakeMode, &enums::kLightEffect, &enums::kLightPattern, &enums::kLodFadeMode,
         &enums::kMaterialAlphaMode, &enums::kMaterialBlendMode, &enums::kMaterialBlendFactor, &enums::kMaterialBlendOp, &enums::kMaterialCullMode, &enums::kMaterialDepthTest,
         &enums::kMaterialDepthWrite, &enums::kMaterialLighting, &enums::kVertexColorUse, &enums::kVertexColorTarget,
         &enums::kTerrainQualitySetting, &enums::kTerrainOffscreenShadows,
@@ -420,6 +432,8 @@ namespace {
         &enums::kOutlineMode, &enums::kOutlineWidthUnits,
         // Vertex Colors (V1)
         &enums::kVertexColorFormat, &enums::kVertexColorInitialValue,
+        // Levels (S106)
+        &enums::kLevelLayout, &enums::kLevelStreaming, &enums::kObjectSnap, &enums::kMapAutoLayers,
     };
 
     bool equalsIgnoreCase(std::string_view a, std::string_view b) {

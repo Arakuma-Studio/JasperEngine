@@ -280,8 +280,15 @@ the cap drops the rest: the Console warns once per Play and `Time.droppedFixedSt
 **Repeatable runs.** The same scene and the same inputs per fixed step give the same simulation, bit
 for bit, on the same build and platform, however many fixed steps a frame runs. Every Play (and
 `record_game` take) starts the scene's 2D and 3D worlds new, as a loaded scene's are. Box2D and Jolt
-repeat a run only from the same history: bodies destroyed and made again in a running scene (a level
-rebuilt in place) can resolve contacts differently from the first time.
+repeat a run only from the same history. A level rebuilt in place in a running scene (its old
+GameObjects destroyed, the new ones made) therefore calls `scene:rebuildPhysics()` once it is built,
+before its first playable step. The call makes the scene's worlds again from the components, as a Play
+does, so the level runs as its first load in a fresh Play:
+- bodies are made where their Transforms are, still (`rebuildPhysics(true)` keeps their velocities);
+- contacts that still touch get no `Exit` and no second `Enter`;
+- Rigidbody and Joint handles stay valid, and queries see the new worlds at once.
+
+Called inside the physics step or its contact callbacks, it runs when the step ends and returns false.
 
 ## 2D bodies, colliders and materials
 
@@ -890,7 +897,8 @@ that comes meanwhile), without an undo step. With `wait: false` there is no imag
 ## 2D lighting (not physics, but often confused)
 
 A Light 2D (`light_2d`) adds on top of the scene's 2D ambient (`ambient_light_2d_color`,
-`ambient_light_2d_intensity`): dim the ambient to see lights. A Shadow Caster 2D with shape
+`ambient_light_2d_intensity`): dim the ambient to see lights. New sprites and tilemaps are unlit:
+lights reach one only after `set_properties {values: {mesh: {receiveLights: true}}}`. A Shadow Caster 2D with shape
 AUTO_QUAD takes its outline from a sibling mesh, POLYGON uses its own points; enable the
 light's `shadows` to cast. Shadow smoothness is per scene: `shadows_quality` (3D) and
 `shadows_2d_quality` (2D), 0 none .. 3 high.

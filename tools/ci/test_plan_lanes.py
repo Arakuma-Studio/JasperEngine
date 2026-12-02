@@ -1052,9 +1052,10 @@ class Namespace(unittest.TestCase):
             self.assertEqual(runs_on[f"windows-{part}"], ["nscloud-windows-2022-amd64-8x16-with-cache",
                                                           f"nscloud-cache-tag-jasperengine-windows-{part}", *volume], part)
         self.assertEqual(runs_on["windows-compile"], "nscloud-windows-2022-amd64-8x16")
-        # both editor parts share the editor's volume, as does a push's one editor job (UNIT_PARTS)
+        # both editor parts share the editor's volume, as does a push's one editor job (UNIT_PARTS); the
+        # second commits none (the first one's trim holds both halves)
         self.assertEqual(runs_on["unit-editor-1"][1], "nscloud-cache-tag-jasperengine-unit-editor")
-        self.assertEqual(runs_on["unit-editor-2"][1:], runs_on["unit-editor-1"][1:])
+        self.assertEqual(runs_on["unit-editor-2"][1:], [*runs_on["unit-editor-1"][1:], "nscloud-cache-exp-do-not-commit"])
         self.assertEqual(route(state(), trigger="push", namespace="on", jobs={"unit-editor": "linux"})[0]["unit-editor"],
                          runs_on["unit-editor-1"])
         # only the OSes it names; the others route as before (je-win takes its leg of a saturated Windows)
@@ -1063,17 +1064,22 @@ class Namespace(unittest.TestCase):
         self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}), {"windows-engine-d3d11": "je-win"})
         self.assertEqual(set(on_namespace(route(state(), namespace="Windows", jobs=EVERY_JOB)[0]).values()), {"windows"})
 
-    def test_only_a_push_commits_a_volume(self):
+    def test_a_push_and_the_queue_commit_a_volume(self):
         # a dispatch on main (the advisory run, planned hours before it ends) committed its older trees over
-        # a newer push's: 2 of 6 empty or stale restores came after one (2026-11-28); a pull request and the
-        # merge queue are not main, which Namespace already leaves uncommitted
-        no_commit = "nscloud-cache-exp-do-not-commit"
-        for trigger, commits in (("push", True), ("workflow_dispatch", False), ("pull_request", False), ("merge_group", False)):
+        # a newer push's: 2 of 6 empty or stale restores came after one (2026-11-28); a pull request is not
+        # main. The merge queue builds what main gets next, and with pushes alone committing the linux
+        # lane's restores fell from 93-99 % hits to 54-64 % (2026-11-29 to 12-01): its branch,
+        # gh-readonly-queue/main/pr-<N>-<sha>, is no main, so its jobs carry no allow-commit-from label
+        no_commit, main_only = "nscloud-cache-exp-do-not-commit", "nscloud-cache-allow-commit-from-main"
+        for trigger, commits, branch in (("push", True, True), ("merge_group", True, False),
+                                         ("workflow_dispatch", False, True), ("pull_request", False, True)):
             runs_on = route(state(), trigger=trigger, namespace="on", jobs=EVERY_JOB)[0]
             volumes = {j: l for j, l in runs_on.items() if isinstance(l, list)}
             self.assertEqual(len(volumes), len([j for j in EVERY_JOB if pl.by_job(pl.NAMESPACE_CACHE, j)]), trigger)
             for job, labels in volumes.items():
-                self.assertEqual(no_commit not in labels, commits, (trigger, job))
+                # (the second editor part runs no ccache-save: the first one's trim holds both halves)
+                self.assertEqual(no_commit not in labels, commits and job != "unit-editor-2", (trigger, job))
+                self.assertEqual(main_only in labels, branch, (trigger, job))
         # nor a forced dispatch
         runs_on = route(None, trigger="workflow_dispatch", force={"linux": "namespace"})[0]
         self.assertIn(no_commit, runs_on["linux"])

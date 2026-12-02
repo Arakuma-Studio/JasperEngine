@@ -5,6 +5,8 @@
 // documented pixel positions, every encoding, infinite maps, external and collection tilesets,
 // wang sets, the skipped items, and malformed files. Goldens and pixel-position formulas are
 // hand-derived (editor/tests/fixtures/tilemaps/gen_fixtures.py makes the encoded fixtures).
+// S106's object layers (docs/specs/S106-level-design.md AC18, R79): classed objects with typed
+// properties and references by id, shapes without a class reported.
 
 #include "ImportPlanDump.h"
 
@@ -283,10 +285,121 @@ TEST(TiledImporterTest, DeepNestingIsRefused) {
 }
 
 // Malformed maps must never crash the importer: every fixture, truncated and with bytes flipped
+namespace {
+
+// The object layers as JSON, so the .tmj and .tmx readings compare whole
+nlohmann::json objectLayersJson(const ImportPlan& plan) {
+    nlohmann::json out = nlohmann::json::array();
+    for (const ImportLevelLayer& layer : plan.objectLayers) {
+        nlohmann::json objects = nlohmann::json::array();
+        for (const ImportObject& o : layer.objects) {
+            nlohmann::json fields = nlohmann::json::array();
+            for (const ImportField& f : o.fields) {
+                const ImportFieldValue& v = f.values.at(0);
+                fields.push_back({f.name, static_cast<int>(f.type), v.null, v.i, v.f, v.b, v.s});
+            }
+            objects.push_back({{"type", o.identifier}, {"id", o.sourceId}, {"name", o.name}, {"at", {o.x, o.y}}, {"size", {o.width, o.height}},
+                               {"pivot", {o.pivotX, o.pivotY}}, {"rotation", o.rotation}, {"tile", {o.tileValue, o.tileTileset}}, {"fields", fields}});
+        }
+        out.push_back({{"name", layer.name}, {"id", layer.sourceId}, {"visible", layer.visible}, {"opacity", layer.opacity},
+                       {"offset", {layer.offsetX, layer.offsetY}}, {"objects", objects}});
+    }
+    return out;
+}
+
+}
+
+TEST(TiledImporterTest, ObjectLayersBecomeObjectsWithTypedFields) {
+    const ImportPlan plan = parseFixture("objects.tmj");
+    ASSERT_EQ(plan.objectLayers.size(), 2u);
+    const ImportLevelLayer& actors = plan.objectLayers[0];
+    EXPECT_EQ(actors.kind, ImportLayerKind::Objects);
+    EXPECT_EQ(actors.name, "Actors");
+    EXPECT_EQ(actors.sourceId, "2");
+    EXPECT_EQ(actors.offsetX, 8.0);
+    EXPECT_EQ(actors.offsetY, -4.0);
+    // the classed objects, in order; the bare rectangle, polygon and text and the template are not
+    std::vector<std::string> ids;
+    for (const ImportObject& o : actors.objects) ids.push_back(o.sourceId);
+    EXPECT_EQ(ids, (std::vector<std::string>{"1", "2", "6", "7", "8"}));
+
+    // Tiled's (16, 32) on a 3-row map of 16 px is (16, 48 - 32), y up; a rectangle's position is its top-left
+    const ImportObject& hero = actors.objects[0];
+    EXPECT_EQ(hero.identifier, "Player");
+    EXPECT_EQ(hero.name, "Hero");
+    EXPECT_EQ(hero.x, 16.0);
+    EXPECT_EQ(hero.y, 16.0);
+    EXPECT_EQ(hero.width, 16.0);
+    EXPECT_EQ(hero.pivotX, 0.0);
+    EXPECT_EQ(hero.pivotY, 1.0);
+    ASSERT_EQ(hero.fields.size(), 8u);   // "stats" is a class property: reported
+    const struct {
+        const char* name;
+        ImportFieldType type;
+    } types[] = {{"speed", ImportFieldType::Float}, {"lives", ImportFieldType::Int}, {"alive", ImportFieldType::Bool}, {"title", ImportFieldType::String},
+                 {"tint", ImportFieldType::Color}, {"script", ImportFieldType::FilePath}, {"target", ImportFieldType::EntityRef}, {"nothing", ImportFieldType::EntityRef}};
+    for (size_t i = 0; i < 8; i++) {
+        EXPECT_EQ(hero.fields[i].name, types[i].name);
+        EXPECT_EQ(hero.fields[i].type, types[i].type) << types[i].name;
+    }
+    EXPECT_EQ(hero.fields[0].values[0].f, 2.5);
+    EXPECT_EQ(hero.fields[1].values[0].i, 3);
+    EXPECT_TRUE(hero.fields[2].values[0].b);
+    EXPECT_EQ(hero.fields[3].values[0].s, "Bob");
+    EXPECT_EQ(hero.fields[4].values[0].s, "#00ff00");   // Tiled's #AARRGGBB
+    EXPECT_EQ(hero.fields[5].values[0].s, "scripts/hero.lua");
+    EXPECT_EQ(hero.fields[6].values[0].s, "2");          // a reference by object id
+    EXPECT_TRUE(hero.fields[7].values[0].null);          // object 0: no reference
+
+    const ImportObject& gate = actors.objects[1];
+    EXPECT_EQ(gate.identifier, "Door");                  // the type of Tiled before 1.9
+    EXPECT_EQ(gate.rotation, -90.0);                     // Tiled's clockwise degrees
+    const ImportObject& coin = actors.objects[3];
+    EXPECT_EQ(coin.name, "Coin");
+    EXPECT_EQ(coin.y, 0.0);
+    EXPECT_EQ(coin.pivotY, 0.0);                         // a tile object's position is its bottom-left
+    EXPECT_EQ(coin.tileValue, makeCellValue(1, TILE_FLIP_X));
+    EXPECT_EQ(coin.tileTileset, 0);
+
+    const ImportLevelLayer& markers = plan.objectLayers[1];
+    EXPECT_EQ(markers.name, "Group/Markers");
+    EXPECT_FALSE(markers.visible);
+    EXPECT_FLOAT_EQ(markers.opacity, 0.5f);
+    ASSERT_EQ(markers.objects.size(), 1u);
+    EXPECT_EQ(markers.objects[0].identifier, "Marker");
+
+    std::vector<std::pair<std::string, std::string>> notes;
+    for (const ImportNote& n : plan.notImported) notes.emplace_back(n.kind, n.name);
+    const std::vector<std::pair<std::string, std::string>> expected = {
+        {"field", "Actors/Hero.stats"}, {"shape", "Actors/#3"}, {"shape", "Actors/Area"}, {"shape", "Actors/Label"},
+        {"shape_points", "Actors/Zone"}, {"object", "Actors/#9"}, {"reference", "Actors/Zone.target"}};
+    EXPECT_EQ(notes, expected);
+    // S50's view still skips the object layers
+    EXPECT_EQ(std::count_if(plan.skipped.begin(), plan.skipped.end(), [](const ImportSkipped& s) { return s.kind == "object_layer"; }), 2);
+
+    // the .tmx form of the same map reads the same
+    const ImportPlan xml = parseFixture("objects.tmx");
+    EXPECT_EQ(objectLayersJson(xml), objectLayersJson(plan)) << objectLayersJson(xml).dump(1);
+    EXPECT_EQ(xml.notImported.size(), plan.notImported.size());
+}
+
+// What S50 skips besides object layers is reported in the level-design view too
+TEST(TiledImporterTest, SkippedItemsAreReported) {
+    const ImportPlan plan = parseFixture("features.tmj");
+    for (const ImportSkipped& s : plan.skipped) {
+        if (s.kind == "object_layer") continue;
+        const bool found = std::any_of(plan.notImported.begin(), plan.notImported.end(), [&](const ImportNote& n) { return n.kind == s.kind && n.name == s.name && n.count == s.count; });
+        EXPECT_TRUE(found) << s.kind << " " << s.name;
+    }
+    ASSERT_EQ(plan.objectLayers.size(), 1u);
+    EXPECT_TRUE(plan.objectLayers[0].objects.empty());
+}
+
 // (the whole file parses as data, so anything can reach the mapper)
 TEST(TiledImporterTest, CorruptFilesNeverCrash) {
     std::mt19937 random(12345);
-    const char* files[] = {"features.tmj", "features.tmx", "ortho_zlib.tmx", "ortho_zstd.tmj", "ortho_gzip.tmj", "infinite_zlib.tmj", "wang.tmj", "hex_y_odd_h3.tmj", "collection.tmj"};
+    const char* files[] = {"features.tmj", "features.tmx", "ortho_zlib.tmx", "ortho_zstd.tmj", "ortho_gzip.tmj", "infinite_zlib.tmj", "wang.tmj", "hex_y_odd_h3.tmj", "collection.tmj",
+                           "objects.tmj", "objects.tmx"};
     int runs = 0;
     for (const char* file : files) {
         const std::string text = readFixture(file);
@@ -309,7 +422,7 @@ TEST(TiledImporterTest, CorruptFilesNeverCrash) {
             runs++;
         }
     }
-    EXPECT_GT(runs, 400);
+    EXPECT_GT(runs, 500);
 }
 
 }  // namespace TiledImporterTest_cpp

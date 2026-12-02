@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "component/ComponentEvents.h"
 #include "subsystem/CullingSystem.h"
+#include "subsystem/LevelWorldSystem.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "shader/ShaderGlobals.h"
 #include "Log.h"
@@ -758,14 +759,15 @@ bool Engine::getPixelPerfectRequest(Scene* scene, Entity cameraEntity, PixelPerf
         return false;
     const PixelPerfectCameraComponent* component = scene->findComponent<PixelPerfectCameraComponent>(cameraEntity);
     const CameraComponent* camera = scene->findComponent<CameraComponent>(cameraEntity);
-    if (!component || !camera || !component->enabled || camera->type == CameraType::CAMERA_PERSPECTIVE)
+    // Keep Project Canvas (S41 addendum A): the canvas and view stay the project's
+    if (!component || !camera || !component->enabled || camera->type == CameraType::CAMERA_PERSPECTIVE || component->keepProjectCanvas)
         return false;
     request.active = true;
     request.referenceWidth = (int)component->referenceWidth;
     request.referenceHeight = (int)component->referenceHeight;
     request.mode = component->upscaleMode;
     request.smoothing = component->subpixelSmoothing;
-    request.pixelsPerUnit = pixelsPerUnit;
+    request.pixelsPerUnit = pixelPerfectPixelsPerUnit(*component);
     return true;
 }
 
@@ -2059,6 +2061,7 @@ void Engine::clearComponentSubscriptions(Scene* scene) {
     scene->getSystem<PhysicsSystem>()->clearSubscriptions();
     scene->getSystem<TitleArtSystem>()->clearSubscriptions();
     scene->getSystem<CullingSystem>()->clearSubscriptions();
+    scene->getSystem<LevelWorldSystem>()->clearSubscriptions();
 #if JASPERENGINE_VFX_ENABLED
     scene->getSystem<VfxSystem>()->clearSubscriptions();
 #endif
@@ -3001,7 +3004,10 @@ void Engine::runFrame(bool draw){
         if (Engine::onUpdate.isEnabled()) {
             MainThreadQueue::drain();
         }
-        Engine::onUpdate.call();
+        {
+            JE_PROFILE_SCOPE("Engine onUpdate");
+            Engine::onUpdate.call();
+        }
         // Pause On Focus Loss without a listener: one warning in the first frame of a Play
         if (pauseRequestCheckPending && Engine::onUpdate.isEnabled()){
             pauseRequestCheckPending = false;

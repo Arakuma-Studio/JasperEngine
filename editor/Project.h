@@ -1791,6 +1791,10 @@ namespace jasperengine::editor{
         // A build's settings snapshot (makeSettingsSnapshot): its setters keep their values and
         // apply nothing to the engine, the editor or the files of the project it was made from
         bool settingsSnapshot = false;
+        std::vector<std::string> excludedFolders;
+        // the predicate (ExcludedFolders, the watcher's) set from excludedFolders; rescan: what
+        // already walked the project (asset database, watcher, auto-sync, search) starts again
+        void applyExcludedFolders(bool rescan);
         // what the engine's SortingLayers holds for the open project, a snapshot's own (a Build
         // Profile's graphics.transparency_sort_* override)
         std::vector<SortingLayerInfo> snapshotSortingLayers;
@@ -2138,6 +2142,13 @@ namespace jasperengine::editor{
         std::filesystem::path getAssetsDir() const;
         // Scans the project's assets (S04): every asset gets its GUID before anything references it
         void openAssetDatabase();
+
+        // Project Settings > Editor > Excluded Folders (project.yaml excludedFolders,
+        // docs/specs/excluded-folders.md): project-relative globs no editor scan enters. A change
+        // applies at once: the asset database rescans, the file watcher and the MCP auto-sync
+        // start again on the new set.
+        const std::vector<std::string>& getExcludedFolders() const { return excludedFolders; }
+        void setExcludedFolders(const std::vector<std::string>& globs);
 
         void setLuaDir(const std::filesystem::path& luaDir);
         std::filesystem::path getLuaDir() const;
@@ -3596,9 +3607,10 @@ namespace jasperengine::editor{
         YAML::Node encodeComponentForPrefab(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type, bool* outside = nullptr,
             const std::filesystem::path& level = {});
         // Whether a component of a scene GameObject refers to something outside the instance
-        // rooted at instanceRoot and the instances nested in it (what no prefab can hold)
+        // rooted at instanceRoot and the instances nested in it (what no prefab can hold); only
+        // in the properties named when some are (a script property by either name, PREFABS.md 7)
         bool componentReferencesOutside(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type,
-            const std::filesystem::path& level = {});
+            const std::filesystem::path& level = {}, const std::vector<std::string>& properties = {});
         // The root of the instance of `target` holding (at any depth) the instance rooted at
         // instanceRoot (itself when it is one of `target`), NULL_ENTITY when none. The
         // variants an instance is the base of hold it too, at the same root.

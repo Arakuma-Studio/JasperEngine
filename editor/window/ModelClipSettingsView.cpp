@@ -25,6 +25,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -459,6 +460,7 @@ void ModelClipSettingsView::drawActions(){
         std::error_code ec;
         for (fs::recursive_directory_iterator it(project->getAssetsPath(), fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)){
+            if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
             if (it->is_regular_file(ec) && clipNameLower(it->path().extension().string()) == ".controller"){
                 controllers.push_back(FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(it->path())));
             }

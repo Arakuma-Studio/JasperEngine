@@ -105,6 +105,7 @@ misses `notifications/tools/list_changed` can still call a group tool by name.
 | `profiling` | S15 |
 | `device` | S56 (`get_device_info`, `set_device_simulation`; the tier table through `set_project_settings`) |
 | `rendering_fx` | S11 (`get_material_variant`, `set_light_unit`), S12, S13 |
+| `lighting` | S105 (`bake_lighting`, `apply_light_preset`, `get_lighting_info`) |
 | `meshes` | S53 (model import and cook, render budgets), S54 (`capture_model_lods`) |
 | `splines` | S18 |
 | `terrain` | S31: `sculpt_terrain`, `set_terrain_maps`, `sample_terrain` (out of core to fit the budget) |
@@ -124,6 +125,7 @@ misses `notifications/tools/list_changed` can still call a group tool by name.
 | `shipping` | S30, build-size-tools (`get_build_report`), upstream's native-bridge `native_plugins` (out of core to fit the budget) |
 | `pixel_art` | S43 (`edit_palette`, `apply_palette`), S42 (`check_pixel_art`); S46 and S48 add theirs |
 | `localization` | game-ui-localization.md (`edit_string_table`) |
+| `vfx` | VFX-visual-effects (`list_vfx_library`, `get_vfx`, `edit_vfx`, `preview_vfx`, `bake_vfx`) |
 
 A spec may add a group: one row in `McpToolGroups.cpp` (name, one-line description), and a
 `budget.json` `groups` entry only if it needs other limits than the defaults. Registering a tool

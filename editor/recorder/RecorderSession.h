@@ -88,6 +88,7 @@ namespace jasperengine::editor::recorder {
         std::filesystem::path requested;  // the movie's name asked for, when it existed and another was taken ("": none)
         int64_t requestedFrames = -1;     // the frames asked for (-1: until stopped)
         bool playEnded = false;           // Play ended before the last frame asked for (a script crash, a stop)
+        bool startedPaused = false;       // Play was paused when it started: the game frozen in it (its UI going on)
         std::vector<std::string> consoleErrors;   // the last errors logged while it recorded (a script's)
         std::vector<std::filesystem::path> files;
         std::filesystem::path sidecar;

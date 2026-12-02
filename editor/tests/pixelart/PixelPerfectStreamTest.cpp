@@ -306,7 +306,7 @@ TEST(DepthOfFieldShaders, ShaderCacheVersionCoversTheBloomChain){
 }
 
 // the Visual Effects' screen pass (VFX_SCREEN, vfx_screen.frag) and the lines variants reading the scene
-// depth (library:vfx_ribbon's SOFT) are cached under v81 or later (after the Path shape's v80): an older
+// depth (library:vfx_ribbon's SOFT) are cached under v81 or later (with the Path shape, after main's v80): an older
 // cache holds no program of the type its key now names
 TEST(VfxShaders, ShaderCacheVersionCoversTheScreenPass){
     const std::string name = editor::App::getUserShaderCacheDir().filename().string();

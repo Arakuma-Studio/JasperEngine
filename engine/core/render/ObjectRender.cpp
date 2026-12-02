@@ -191,6 +191,10 @@ const char* ObjectRender::getBatchLinkFailure() const{
     return backend.getBatchLinkFailure();
 }
 
+bool ObjectRender::appendBatchInstance(const void* objectBlock, unsigned int size){
+    return backend.appendBatchInstance(objectBlock, size);
+}
+
 void ObjectRender::setNextDrawBatch(ObjectRender* variant, int objectSlot, float lodFade){
     backend.setNextDrawBatch(variant ? &variant->backend : nullptr, objectSlot, lodFade);
 }

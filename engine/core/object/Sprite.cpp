@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "component/MeshComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
@@ -29,6 +30,9 @@ Sprite::Sprite(Scene* scene): Mesh(scene){
     // first update), so a script can set its material right after creating it
     // (animation: a shared_ptr, made on first use by ensureAnimation)
     getComponent<MeshComponent>().numSubmeshes = 1;
+    // a new sprite is unlit, as Unity's Sprites-Default (#364); MeshComponent keeps true, the
+    // value a loaded sprite without the key was drawn with
+    getComponent<MeshComponent>().receiveLights = false;
 }
 
 Sprite::Sprite(Scene* scene, Entity entity): Mesh(scene, entity){

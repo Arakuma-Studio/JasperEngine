@@ -98,6 +98,8 @@ Run the generator and commit its output:
 | `editor/tests/procmat/SpirvOracleCases.h` | `python3 -I tools/procmat/spirv_oracle.py` |
 | `editor/tests/procmat/ExpanderReference.txt` | `python3 -I tools/procmat/expand_nodes.py --write-reference editor/tests/procmat/ExpanderReference.txt` |
 | `tools/mcp/ci-timings.json` | `python3 tools/ci/mcp_timings.py fetch --out <dir>`, then `refit --results <dir> --write` (the daily `.github/workflows/mcp-timings-refit.yml` opens its PR) |
+| `editor/resources/icons/jasperengine-editor.png`, `editor/resources/icons/jasperengine-editor.ico`, `editor/resources/icons/jasperengine-editor-cmd.ico`, `editor/resources/icons/linux/`, `editor/resources/icons/jasperengine-logo_png.h`, `engine/project/assets/jasperengine.png`, `engine/workspaces/androidstudio/app/src/main/res/mipmap-*/ic_launcher*`, `engine/workspaces/androidstudio/app/src/main/res/values/ic_launcher_background.xml`, `engine/workspaces/xcode/Assets.xcassets/AppIcon.appiconset/`, `engine/workspaces/xcode/macos/AppIcon.icns` | `uv run --no-project --with cairosvg --with pillow python tools/make_logo_art.py`, from `editor/resources/icons/jasperengine-logo.svg` |
+| `docs/images/readme/jasperengine-header.svg` | the same with `--font` (see the script) |
 | `docs/editor/keyboard-shortcuts.md` | the unit test `CommandCatalog.MarkdownReferenceMatchesDocs` with `JASPER_UPDATE_SHORTCUT_DOCS=1`, inside the image (the variable is not forwarded into it) |
 
 - `tools/lua_api` produces the Lua API data, joined stubs and completion data at build time.

@@ -624,7 +624,7 @@ an effect in a scene needs no tool: the component is added with `add_component` 
 - **R103. Particles stay at schema 1.** `ShapeType::Path` and the Follow Path `ModuleId` are
   appended; their fields are optional with defaults. Every file in `tools/fixtures/particles` loads
   and draws as before.
-- **R104. Appended values.** `AssetType::VisualEffect = 42` and the new `ComponentType` are
+- **R104. Appended values.** `AssetType::VisualEffect = 45` and the new `ComponentType` are
   appended. `ShakePreset`'s envelope is optional; old `.shake` files and every existing
   post-processing preset give the same result. The Transition overlay is unchanged.
 - **R105. Asset wiring.** The GUID is in the file. The type is a referrer (its `.particles`,
@@ -1005,6 +1005,16 @@ are where the look is judged.
 - **`ModuleUsage` counts what `.vfx` files need.** A compiled game that has Lettering, marker sounds or
   video Media in an effect keeps `titleart`, `soundlayer` or `video`, so R38's skip only happens in a
   player built without them.
+
+### Appended values after main's (R104)
+
+- **`AssetType::VisualEffect` is 45, not 42.** Main took 42 to 44 (`LightBake`, `TileRules`,
+  `MapSource`) while this was built, and those values may already be in users' files, so this
+  feature's values come after main's: `AssetType::VisualEffect = 45`, `AssetKind::VisualEffect`,
+  `ComponentType::VisualEffectComponent`, `AppMenuCommand`'s two commands and
+  `ShortcutContext::VfxDesigner` follow main's S105 and S106 additions. The asset index cache is
+  version 4 (main's 3 plus `.vfx` referrers), and the user shader cache is `v81` (main's `v80` plus
+  the Path shape and the Visual Effect programs in one step).
 
 ### Acceptance tests named differently
 

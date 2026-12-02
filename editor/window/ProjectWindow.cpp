@@ -98,8 +98,10 @@
 #include "util/PhysicsMaterialAssets.h"
 #include "window/ApplyPaletteDialog.h"
 #include "window/PaletteWindow.h"
+#include "tilemap/TileRulesEdit.h"
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetEditorWindow.h"
+#include "tilemap/TileRulesWindow.h"
 #include "tilemap/TilesetPool.h"
 #include "pixelart/Palette.h"
 #include "pose/PoseAnimationDocument.h"
@@ -159,6 +161,7 @@
 #include "audio/AudioWaveform.h"
 #include "stb_image_write.h"
 #include "stb_image_resize2.h"
+#include "asset/ExcludedFolders.h"
 
 using namespace jasperengine;
 
@@ -310,6 +313,24 @@ static void makeTilesetFileIcon(int size, std::vector<uint8_t>& rgba) {
     const uint32_t cells[] = {0x4A7C59, 0x6AA36F, 0x8A6A3F, 0x4A7C59, 0x6AA36F, 0x3A6FD8, 0x8A6A3F, 0x4A7C59, 0x6AA36F, 0x3A6FD8, 0x3A6FD8, 0x8A6A3F};
     for (int i = 0; i < 12; i++) {
         image.fillRect(px(8 + (i % 4) * 12.5f), px(12 + (i / 4) * 14.0f), px(11.5f), px(13), editor::PoseColor::hex(cells[i]));
+    }
+    rgba = image.getPixels();
+}
+
+// The .tilerules icon (S106 R117): a 3 x 3 value pattern on the left, the tiles it draws on the right
+static void makeTileRulesFileIcon(int size, std::vector<uint8_t>& rgba) {
+    editor::PoseImage image(size, size);
+    const float s = static_cast<float>(size) / 64.0f;
+    auto px = [s](float v) { return static_cast<int>(v * s); };
+    image.fillRect(px(4), px(8), px(56), px(48), editor::PoseColor::hex(0x2B2F36));
+    const uint32_t values[] = {0x2B2F36, 0x3A6FD8, 0x2B2F36, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F};
+    for (int i = 0; i < 9; i++) {
+        image.fillRect(px(8 + (i % 3) * 8.0f), px(16 + (i / 3) * 8.0f), px(7), px(7), editor::PoseColor::hex(values[i] == 0x2B2F36 ? 0x454B55 : values[i]));
+    }
+    image.drawLine(31.0f * s, 28.0f * s, 37.0f * s, 28.0f * s, 2.0f * s, editor::PoseColor::hex(0xD0D4DA));
+    const uint32_t tiles[] = {0x6AA36F, 0x4A7C59, 0x6AA36F, 0x8A6A3F};
+    for (int i = 0; i < 4; i++) {
+        image.fillRect(px(40 + (i % 2) * 8.0f), px(20 + (i / 2) * 8.0f), px(7.5f), px(7.5f), editor::PoseColor::hex(tiles[i]));
     }
     rgba = image.getPixels();
 }
@@ -811,6 +832,13 @@ void editor::ProjectWindow::resumeThumbnailWork(){
     notifyThumbnailWork();
 }
 
+void editor::ProjectWindow::setThumbnailWorkPaused(bool paused){
+    if (thumbnailWorkPaused.exchange(paused) == paused)
+        return;
+    if (!paused)
+        notifyThumbnailWork();
+}
+
 void editor::ProjectWindow::notifyThumbnailWork(){
     thumbnailCondition.notify_all();
     scheduleThumbnailStep();
@@ -908,6 +936,8 @@ namespace {
 }
 
 void editor::ProjectWindow::processMaterialThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     ThumbnailRequest pending;
     {
         std::lock_guard<std::mutex> lock(thumbnailMutex);
@@ -1023,6 +1053,8 @@ void editor::ProjectWindow::processMaterialThumbnails() {
 }
 
 void editor::ProjectWindow::processModelThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     ThumbnailRequest pending;
     {
         std::lock_guard<std::mutex> lock(thumbnailMutex);
@@ -1198,6 +1230,8 @@ void editor::ProjectWindow::cancelPrefabThumbnails() {
 }
 
 void editor::ProjectWindow::processPrefabThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     if (!hasActivePrefabThumbnail) {
         if (!Engine::isViewLoaded()) {
             return;
@@ -1377,6 +1411,8 @@ ImU32 editor::ProjectWindow::fileSeparatorColor(const FileEntry& fe) const{
             return ImGui::GetColorU32(ImVec4(0.94f, 0.49f, 0.34f, 1.0f));
         case FileType::TILESET:
             return ImGui::GetColorU32(ImVec4(0.42f, 0.73f, 0.44f, 1.0f));
+        case FileType::TILE_RULES:
+            return ImGui::GetColorU32(ImVec4(0.54f, 0.42f, 0.25f, 1.0f));
         case FileType::MESH_ASSET:
             return ImGui::GetColorU32(ImVec4(0.56f, 0.72f, 0.91f, 1.0f));
         case FileType::VISUAL_EFFECT:
@@ -2525,6 +2561,17 @@ void editor::ProjectWindow::renderFileListing(bool showDirectories){
                         }
                     }
                 }
+                // S106 R117: a value table and one rule layer drawing with this tileset
+                if (!file.isDirectory && file.type == FileType::TILESET && project->isInsideAssetsPath(currentPath / file.name)) {
+                    const bool createRules = ImGui::MenuItem(ICON_FA_TABLE_CELLS " Create Tile Rules");
+                    uiBuilding.contextMenu.push_back({"Create Tile Rules", lastItemRect()});
+                    if (createRules) {
+                        std::string error;
+                        const fs::path created = tilemap::createTileRulesAsset(project, currentPath, currentPath / file.name, error);
+                        if (created.empty()) Backend::getApp().registerAlert("Create Tile Rules", "The Tile Rules could not be written: " + error);
+                        else selectCreated(currentPath, created.filename().string(), true);
+                    }
+                }
                 if (!file.isDirectory && Util::isAudioFile(file.name) && hasAudioSelection()) {
                     if (ImGui::MenuItem(ICON_FA_MUSIC " Create Sound Event from Clips")) {
                         assetsCreateSoundEventFromClips();
@@ -3076,8 +3123,8 @@ const std::vector<fs::path>& editor::ProjectWindow::treeSubdirectories(const fs:
         const auto entry = *it;
         it.increment(ec);
 
-        // Skip hidden directories (starting with '.')
-        if (entry.path().filename().string()[0] == '.') {
+        // Skip hidden directories (starting with '.') and Excluded Folders
+        if (entry.path().filename().string()[0] == '.' || ExcludedFolders::isExcluded(entry.path())) {
             continue;
         }
 
@@ -3253,8 +3300,9 @@ void editor::ProjectWindow::scanDirectory(const fs::path& path) {
         const auto entry = *it;
         it.increment(ec);
 
-        // Skip hidden files and directories (starting with '.')
-        if (entry.path().filename().string()[0] == '.') {
+        // Skip hidden files and directories (starting with '.'), and Excluded Folders (Project
+        // Settings > Editor: the editor never looks inside them)
+        if (entry.path().filename().string()[0] == '.' || ExcludedFolders::isExcluded(entry.path())) {
             continue;
         }
 
@@ -3335,6 +3383,9 @@ editor::FileEntry editor::ProjectWindow::makeFileEntry(const fs::path& path, con
         }else if (Util::isTilesetFile(fileEntry.extension)){
             fileEntry.type = FileType::TILESET;
             fileEntry.icon = tilesetIcon.getRender();
+        }else if (Util::isTileRulesFile(fileEntry.extension)){
+            fileEntry.type = FileType::TILE_RULES;
+            fileEntry.icon = tileRulesIcon.getRender();
         }else if (Util::isMeshAssetFile(fileEntry.extension)){
             fileEntry.type = FileType::MESH_ASSET;
             fileEntry.icon = meshAssetIcon.getRender();
@@ -4045,7 +4096,8 @@ void editor::ProjectWindow::scheduleThumbnailStep() {
 // schedules when it clears that state.
 void editor::ProjectWindow::thumbnailStep() {
     thumbnailStepScheduled.store(false);
-    if (stopThumbnailThread) {
+    // (setThumbnailWorkPaused(false) schedules the next step)
+    if (stopThumbnailThread || thumbnailWorkPaused.load()) {
         return;
     }
 
@@ -4616,6 +4668,8 @@ void editor::ProjectWindow::cleanupThumbnails() {
     std::error_code walk;
     for (fs::recursive_directory_iterator it(projectPath, options, walk), end; !walk && it != end; it.increment(walk)) {
         std::error_code entry;
+        // an excluded folder's files get no thumbnails (theirs from before go with the cleanup)
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(entry))
             continue;
 
@@ -4847,6 +4901,12 @@ void editor::ProjectWindow::drawSpriteNormalsMenuItems(const FileEntry& file, co
 
 void editor::ProjectWindow::show() {
     uiBuilding = UiState();
+    // Excluded Folders changed: the tree and the current folder are listed again
+    if (excludedFoldersVersion != ExcludedFolders::version()) {
+        excludedFoldersVersion = ExcludedFolders::version();
+        dirTreeGeneration++;
+        if (!currentPath.empty()) scanDirectory(currentPath);
+    }
     // the watcher's staleness changed: the badges follow (no directory re-read)
     if (SpriteNormalsWatcher* watcher = SpriteNormalsWatcher::active()) {
         if (watcher->revision() != spriteNormalsRevision) {
@@ -4962,6 +5022,7 @@ void editor::ProjectWindow::show() {
         physicsMaterialIcon.load();
         proceduralIcon(paletteIcon, paletteIconPixels, "editor:resources:palette_icon", makePaletteFileIcon);
         proceduralIcon(tilesetIcon, tilesetIconPixels, "editor:resources:tileset_icon", makeTilesetFileIcon);
+        proceduralIcon(tileRulesIcon, tileRulesIconPixels, "editor:resources:tile_rules_icon", makeTileRulesFileIcon);
         proceduralIcon(meshAssetIcon, meshAssetIconPixels, "editor:resources:mesh_asset_icon", makeMeshAssetFileIcon);
         proceduralIcon(visualEffectIcon, visualEffectIconPixels, "editor:resources:visual_effect_icon", makeVisualEffectFileIcon);
 
@@ -5480,6 +5541,21 @@ void editor::ProjectWindow::assetsCreateTileset(const fs::path& directory) {
     selectCreated(directory, created.filename().string(), true);
 }
 
+void editor::ProjectWindow::assetsCreateTileRules(const fs::path& directory) {
+    if (!fs::is_directory(directory)) {
+        Backend::getApp().registerAlert("Create", "The folder " + FileUtils::pathToUtf8(directory) + " is gone.");
+        return;
+    }
+    focusProjectPanel(this);
+    std::string error;
+    const fs::path created = tilemap::createTileRulesAsset(project, directory, {}, error);
+    if (created.empty()) {
+        Backend::getApp().registerAlert("Create Tile Rules", "The Tile Rules could not be written: " + error);
+        return;
+    }
+    selectCreated(directory, created.filename().string(), true);
+}
+
 void editor::ProjectWindow::assetsCreatePalette(const fs::path& directory) {
     PaletteWindow* palettes = Backend::getApp().getPaletteWindow();
     if (!palettes) return;
@@ -5772,6 +5848,8 @@ void editor::ProjectWindow::assetsCreateSoundEventFromClips() {
 }
 
 void editor::ProjectWindow::processPoseThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     poseThumbnailer.process();
     if (poseThumbnailer.busy() || poseThumbnailQueue.empty() || !Engine::isViewLoaded()) {
         return;
@@ -6045,6 +6123,8 @@ void editor::ProjectWindow::openFile(const FileEntry& file, const fs::path& file
         if (PaletteWindow* palettes = Backend::getApp().getPaletteWindow()) palettes->open(filePath);
     } else if (file.type == FileType::TILESET) {
         if (tilemap::TilesetEditorWindow* editorWindow = Backend::getApp().getTilesetEditorWindow()) editorWindow->open(filePath);
+    } else if (file.type == FileType::TILE_RULES) {
+        if (tilemap::TileRulesWindow* rulesWindow = Backend::getApp().getTileRulesWindow()) rulesWindow->open(filePath);
     } else if (graphEditorHooks().openGraph && graphEditorHooks().openGraph(filePath.string())) {
         // a graph kind's file: the window of its kind (S90 R26)
     } else {
@@ -6176,6 +6256,7 @@ void editor::ProjectWindow::createAsset(AssetCreateKind kind, const fs::path& di
         case AssetCreateKind::Palette: assetsCreatePalette(directory); break;
         case AssetCreateKind::NoiseGraph: assetsCreateNoiseGraph(std::string(), directory); break;
         case AssetCreateKind::Tileset: assetsCreateTileset(directory); break;
+        case AssetCreateKind::TileRules: assetsCreateTileRules(directory); break;
         default: break;
     }
 }

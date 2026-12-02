@@ -18,6 +18,7 @@
 #include "widget/ColorField.h"
 
 #include "imgui.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cmath>
@@ -101,6 +102,7 @@ void ContactSheetWindow::scanTargetFiles() {
     particleFiles.clear();
     std::error_code ec;
     for (fs::recursive_directory_iterator it(project->getAssetsPath(), ec), end; it != end && !ec; it.increment(ec)) {
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(ec)) continue;
         const fs::path file = it->path();
         if (file.extension() == ".anim") {

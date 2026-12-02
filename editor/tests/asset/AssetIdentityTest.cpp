@@ -310,6 +310,27 @@ TEST(AssetTypes, TableDecidesTracking) {
     EXPECT_EQ(AssetTypes::assetPathForMeta("a/hero.png.meta"), fs::path("a/hero.png"));
 }
 
+// S106 R10, R143: Tile Rules and the maps the tile import reads have a .meta (the GUID a linked
+// import follows); the maps' companion files stay untracked dependencies; a .tilerules names its
+// tilesets, so the index knows them
+TEST(AssetTypes, TileRulesAndMapSourcesHaveSidecars) {
+    const AssetTypeInfo* rules = AssetTypes::find("assets/cave.tilerules", "assets");
+    ASSERT_NE(rules, nullptr);
+    EXPECT_EQ(rules->type, AssetType::TileRules);
+    EXPECT_EQ(rules->identity, AssetIdentity::Sidecar);
+    EXPECT_EQ(rules->base, AssetPathBase::Assets);
+    EXPECT_TRUE(AssetIndex::isReferrerType(AssetType::TileRules, "assets/cave.tilerules"));
+    for (const char* path : {"assets/maps/world.ldtk", "assets/maps/level.tmj", "assets/maps/LEVEL.TMX"}) {
+        const AssetTypeInfo* map = AssetTypes::find(path, "assets");
+        ASSERT_NE(map, nullptr) << path;
+        EXPECT_EQ(map->type, AssetType::MapSource) << path;
+        EXPECT_EQ(map->identity, AssetIdentity::Sidecar) << path;
+    }
+    for (const char* path : {"assets/maps/world_0001.ldtkl", "assets/maps/tiles.tsj", "assets/maps/tiles.tsx"})
+        EXPECT_EQ(AssetTypes::find(path, "assets"), nullptr) << path;
+    EXPECT_EQ(AssetTypes::extensions(AssetType::MapSource), (std::vector<std::string>{".ldtk", ".tmj", ".tmx"}));
+}
+
 // BF23 F24: every file the texture cook takes has an identity
 TEST(AssetTypes, ExrIsATexture) {
     const AssetTypeInfo* exr = AssetTypes::find("assets/env.exr", "assets");

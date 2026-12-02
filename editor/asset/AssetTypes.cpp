@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AssetTypes.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -86,6 +87,14 @@ namespace {
             {{AssetType::VertexColors, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".vcolors"}},
             // Fog Profiles (docs/specs/S101-vapor.md R1): the file holds no GUID, its .meta does
             {{AssetType::FogProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".fogprofile"}},
+            // a scene's baked lighting (S105 R84): a binary file, its GUID in its .meta
+            {{AssetType::LightBake, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".lightbake"}},
+            // Tile Rules (docs/specs/S106-level-design.md R10): the file holds no GUID, its .meta does
+            {{AssetType::TileRules, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".tilerules"}},
+            // the maps the tile import reads (S106 R143): a .meta holds the GUID a linked import
+            // follows and the import's settings; their .ldtkl, .tsj and .tsx files stay untracked
+            // dependencies of the map
+            {{AssetType::MapSource, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".ldtk", ".tmj", ".tmx"}},
             // Visual Effects (docs/specs/VFX-visual-effects.md R105): their GUID in their JSON, as .titleart
             {{AssetType::VisualEffect, AssetIdentity::InFile, AssetPathBase::Assets, false, false}, {".vfx"}},
         };
@@ -173,7 +182,8 @@ bool editor::AssetTypes::isNestedProject(const fs::path& directory) {
 }
 
 bool editor::AssetTypes::isSkippedDirectoryAt(const fs::path& directory) {
-    return isSkippedDirectory(directory.filename().string()) || isNestedProject(directory);
+    return isSkippedDirectory(directory.filename().string()) || isNestedProject(directory) ||
+           (directory.is_absolute() && ExcludedFolders::isExcluded(directory));
 }
 
 bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
@@ -186,6 +196,10 @@ bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
     // Visual Effect libraries), never assets (S27 R31): a .vfx Starter saved there must not be
     // given a GUID, indexed or rewritten (VFX R84)
     if (normal.has_parent_path() && *normal.begin() == "EditorSettings") {
+        return true;
+    }
+    // Excluded Folders: no asset identity there (no .meta written or read)
+    if (ExcludedFolders::isExcludedRelative(normal.generic_string())) {
         return true;
     }
     // In the project root only: what the editor generates or owns there

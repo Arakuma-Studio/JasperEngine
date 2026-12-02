@@ -4,11 +4,14 @@
 #include "object/tilemap/TilemapLayer.h"
 
 #include "component/GridComponent.h"
+#include "component/MeshComponent.h"
 #include "component/Transform.h"
 #include "math/Matrix4.h"
 #include "subsystem/TilemapSystem.h"
 #include "tilemap/TerrainSolver.h"
+#include "tilemap/TileRulesPool.h"
 
+#include <algorithm>
 #include <vector>
 
 using namespace jasperengine;
@@ -68,6 +71,8 @@ int TilesetHandle::getNavArea(int32_t tile) const{
 
 TilemapLayer::TilemapLayer(Scene* scene): Mesh(scene){
     addComponent<TilemapLayerComponent>();
+    // unlit, as a sprite (MeshComponent::receiveLights)
+    getComponent<MeshComponent>().receiveLights = false;
 }
 
 TilemapLayer::TilemapLayer(Scene* scene, Entity entity): Mesh(scene, entity){
@@ -105,12 +110,15 @@ TilesetHandle TilemapLayer::getTileset() const{
     return TilesetHandle(layer.tileset.empty() ? nullptr : TilesetPool::get(layer.tileset.path));
 }
 
-void TilemapLayer::setCell(int x, int y, int tile, uint32_t flags){
+bool TilemapLayer::setCell(int x, int y, int tile, uint32_t flags){
+    if (isValuesLayer())
+        return false;
     editCells().setTile(CellCoord{x, y}, tile, flags);
+    return true;
 }
 
-void TilemapLayer::eraseCell(int x, int y){
-    setCell(x, y, NO_TILE);
+bool TilemapLayer::eraseCell(int x, int y){
+    return setCell(x, y, NO_TILE);
 }
 
 int TilemapLayer::getTile(int x, int y, uint32_t* flags) const{
@@ -119,7 +127,7 @@ int TilemapLayer::getTile(int x, int y, uint32_t* flags) const{
 
 bool TilemapLayer::fill(int x0, int y0, int x1, int y1, int tile, uint32_t flags){
     const CellRect rect = CellRect::of(CellCoord{x0, y0}, CellCoord{x1, y1});
-    if (rect.exceeds(MAX_TILE_REGION_CELLS))
+    if (rect.exceeds(MAX_TILE_REGION_CELLS) || isValuesLayer())
         return false;
     TileCells& cells = editCells();
     for (int64_t y = rect.minY; y <= rect.maxY; y++){
@@ -175,6 +183,14 @@ bool TilemapLayer::getCellAt(const Vector3& world, int& tile, CellCoord& cell) c
     const TilePoint shift = tilegrid::tileShift(spec, layer.tileAnchor.x, layer.tileAnchor.y, layer.dualGrid);
     cell = tilegrid::shownCellAt(spec, tilegrid::localToPlane(spec, xyz), shift);
     tile = layer.cells.read().getTile(cell);
+    if (tile == NO_TILE){
+        // S106 R42: the top generated or baked tile anchored at the cell (the first in rule order)
+        if (const TileEntries* entries = TilemapSystem::drawnEntries(layer)){
+            const std::span<const TileEntry> anchored = entries->at(cell);
+            if (!anchored.empty())
+                tile = cellValueTile(anchored.front().value);
+        }
+    }
     return tile != NO_TILE;
 }
 
@@ -197,6 +213,10 @@ namespace{
 
 bool TilemapLayer::paintTerrain(const CellRect& rect, int terrainIndex, std::string& error){
     TilemapLayerComponent& layer = getComponent<TilemapLayerComponent>();
+    if (tilemapvalues::isValuesLayer(layer)){
+        error = tilemapvalues::valuesLayerError("a terrain write");
+        return false;
+    }
     if (rect.exceeds(MAX_TILE_REGION_CELLS)){
         error = "the rectangle has more than 1,000,000 cells";
         return false;
@@ -222,6 +242,10 @@ int TilemapLayer::getTerrain(int x, int y) const{
 
 bool TilemapLayer::refreshAutotile(const CellRect& rect, std::string& error){
     TilemapLayerComponent& layer = getComponent<TilemapLayerComponent>();
+    if (tilemapvalues::isValuesLayer(layer)){
+        error = tilemapvalues::valuesLayerError("an autotile refresh");
+        return false;
+    }
     TerrainContext context;
     TilesetHandle keep;
     if (!makeTerrainContext(*this, layer, context, keep, error))
@@ -230,4 +254,140 @@ bool TilemapLayer::refreshAutotile(const CellRect& rect, std::string& error){
     TerrainReport report;
     terrain::refresh(editCells(), context, rect, patch, report);
     return true;
+}
+
+// ---- S106 Values layers and Rule layers
+
+bool TilemapLayer::isValuesLayer() const{
+    return tilemapvalues::isValuesLayer(getComponent<TilemapLayerComponent>());
+}
+
+bool TilemapLayer::isRuleLayer() const{
+    return tilemapvalues::isRuleLayer(getComponent<TilemapLayerComponent>());
+}
+
+bool TilemapLayer::setTileRules(const AssetRef& tileRules, std::string& error){
+    TilemapLayerComponent& layer = getComponent<TilemapLayerComponent>();
+    if (!tileRules.empty()){
+        const std::string refusal = tilemapvalues::tileRulesRefusal(layer);
+        if (!refusal.empty()){
+            error = refusal;
+            return false;
+        }
+    }
+    layer.tileRules = tileRules;
+    layer.needUpdate = true;
+    return true;
+}
+
+int TilemapLayer::getValue(int x, int y) const{
+    return tilemapvalues::readValue(scene, entity, CellCoord{x, y});
+}
+
+bool TilemapLayer::setValue(int x, int y, int value, std::string& error, TileValueWrite* result){
+    return fillValue(x, y, x, y, value, error, result);
+}
+
+bool TilemapLayer::fillValue(int x0, int y0, int x1, int y1, int value, std::string& error, TileValueWrite* result){
+    TileValueWrite write;
+    const bool ok = tilemapvalues::writeValues(scene, entity, CellRect::of(CellCoord{x0, y0}, CellCoord{x1, y1}), value, write, error);
+    if (result)
+        *result = write;
+    return ok;
+}
+
+TileValueTableRef TilemapLayer::getValueTable() const{
+    return tilemapvalues::tableOf(getComponent<TilemapLayerComponent>());
+}
+
+std::string TilemapLayer::getValueName(int value) const{
+    const TileValueTableRef table = getValueTable();
+    const TileValueDef* def = table.find(value);
+    return def ? def->name : std::string();
+}
+
+int TilemapLayer::findValue(const std::string& name) const{
+    return getValueTable().findByName(name);
+}
+
+bool TilemapLayer::findValueCells(const CellRect& rect, int value, std::vector<CellCoord>& out) const{
+    out.clear();
+    if (rect.isEmpty())
+        return true;
+    if (rect.exceeds(MAX_TILE_REGION_CELLS))
+        return false;
+    const TileLayerBounds bounds = tilemapvalues::layerBounds(scene, entity);
+    readCells().forEachCell(rect, [&](CellCoord cell, uint32_t, uint8_t stored){
+        if (stored == (uint8_t)value && value != TILE_VALUE_EMPTY && (!bounds.bounded || bounds.cells.contains(cell)))
+            out.push_back(cell);
+    });
+    return true;
+}
+
+CellRect TilemapLayer::getValueUsedRect() const{
+    CellRect used;
+    const TileLayerBounds bounds = tilemapvalues::layerBounds(scene, entity);
+    readCells().forEachUsed([&](CellCoord cell, uint32_t, uint8_t stored){
+        if (stored != 0 && (!bounds.bounded || bounds.cells.contains(cell)))
+            used.merge(cell);
+    });
+    return used;
+}
+
+bool TilemapLayer::setRuleGroupEnabled(const std::string& group, bool enabled, std::string& error){
+    TilemapLayerComponent& layer = getComponent<TilemapLayerComponent>();
+    if (!tilemapvalues::isRuleLayer(layer)){
+        error = "this is not a Rule layer (a Tilemap Layer with Tile Rules and a Rule Layer)";
+        return false;
+    }
+    std::shared_ptr<TilemapSystem> system = scene->getSystem<TilemapSystem>();
+    if (!system->rulesLive(layer)){
+        error = "its Value Source's Runtime Rules is off, so its Tile Rules are not part of the game: turn on Runtime Rules on the Values layer";
+        return false;
+    }
+    std::shared_ptr<const TileRulesRuntime> rules = TileRulesPool::get(layer.tileRules);
+    if (!rules || !rules->data){
+        error = "its Tile Rules '" + layer.tileRules.path + "' did not load";
+        return false;
+    }
+    const int ruleLayer = rules->data->findLayer(layer.ruleLayer);
+    if (ruleLayer < 0){
+        error = "unknown_rule_layer: '" + layer.ruleLayer + "' is not a rule layer of '" + layer.tileRules.path + "'";
+        return false;
+    }
+    const int index = rules->data->findGroup(ruleLayer, group);
+    if (index < 0){
+        error = "unknown_group: '" + group + "' is not a group of the rule layer '" + layer.ruleLayer + "'";
+        return false;
+    }
+    if (!rules->data->layers[(size_t)ruleLayer].groups[(size_t)index].optional){
+        error = "the group '" + group + "' is not optional: it applies on every Rule layer of '" + layer.ruleLayer + "' (make it optional in the Tile Rules)";
+        return false;
+    }
+    auto found = std::find(layer.enabledGroups.begin(), layer.enabledGroups.end(), group);
+    if (enabled && found == layer.enabledGroups.end())
+        layer.enabledGroups.push_back(group);
+    else if (!enabled && found != layer.enabledGroups.end())
+        layer.enabledGroups.erase(found);
+    return true;
+}
+
+bool TilemapLayer::refreshRules(std::string& error){
+    return scene->getSystem<TilemapSystem>()->refreshRuleLayer(entity, nullptr, error);
+}
+
+bool TilemapLayer::refreshRules(const CellRect& rect, std::string& error){
+    if (rect.exceeds(MAX_TILE_REGION_CELLS)){
+        error = "region_too_large: the rectangle has more than 1,000,000 cells";
+        return false;
+    }
+    return scene->getSystem<TilemapSystem>()->refreshRuleLayer(entity, &rect, error);
+}
+
+std::vector<TileEntry> TilemapLayer::getGeneratedTiles(int x, int y) const{
+    const TileEntries* entries = TilemapSystem::drawnEntries(getComponent<TilemapLayerComponent>());
+    if (!entries)
+        return {};
+    const std::span<const TileEntry> anchored = entries->at(CellCoord{x, y});
+    return std::vector<TileEntry>(anchored.begin(), anchored.end());
 }

@@ -5,6 +5,7 @@
 #include "PlayerRuntimeHashes.gen.h"
 
 #include "App.h"
+#include "ShippingTypes.h"
 #include "EditorVersion.h"
 #include "RepositoryUrl.h"
 #include "htmlui/HttpClient.h"
@@ -283,8 +284,68 @@ std::optional<PlayerInfo> PlayerRuntimes::find(const std::string& id, const fs::
     error = "no player runtime " + id + " for editor " + editorVersion();
     for (const std::string& why : rejected) error += "; " + why;
     error += isReleaseEditor() ? " (Build Settings > Download, or `jasperengine-editor players download " + id + "`)"
-                               : " (a development editor uses local players: tools/build.sh players, then --players-dir or JASPER_PLAYERS_DIR)";
+                               : " (" + localRuntimeHint(id, buildPlatformName(hostBuildPlatform())) + ")";
     return std::nullopt;
+}
+
+namespace {
+
+    // "<platform>-<arch>-<backend>-<flavour>[-<suffix>]" split at its dashes
+    std::vector<std::string> runtimeIdParts(const std::string& id) {
+        std::vector<std::string> parts;
+        size_t start = 0;
+        while (start <= id.size()) {
+            const size_t dash = std::min(id.find('-', start), id.size());
+            parts.push_back(id.substr(start, dash - start));
+            start = dash + 1;
+        }
+        return parts;
+    }
+
+}
+
+bool PlayerRuntimes::hostBuildsRuntime(const std::string& id, const std::string& host) {
+    const std::string platform = runtimeIdParts(id).front();
+    if (platform == "ios" || platform == "macos") return host == "macos";
+    if (platform == "windows") return host == "windows";
+    return true;
+}
+
+std::string PlayerRuntimes::localRuntimeHint(const std::string& id, const std::string& host) {
+    const std::vector<std::string> parts = runtimeIdParts(id);
+    const std::string& platform = parts[0];
+    const std::string backend = parts.size() > 2 ? parts[2] : std::string();
+    const std::string flavour = parts.size() > 3 && parts[3] == "development" ? "development" : "release";
+    // the scripts of the release workflow (tools/ci/players-apple.sh, players-windows.sh); their
+    // runtimes are locked to the commit they are built from, as this editor is
+    std::string script, where, label, sourcePlatform, sourceBuild;
+    if (platform == "ios") {
+        script = "tools/ci/players-apple.sh ios " + flavour;
+        where = "a Mac with Xcode";
+        label = "iOS";
+        sourcePlatform = "ios";
+        sourceBuild = "./jasperengine.py --platform ios-xcode builds on a Mac";
+    } else if (platform == "macos") {
+        script = "tools/ci/players-apple.sh macos-" + (backend.empty() ? std::string("metal") : backend) + " " + flavour;
+        where = "a Mac with Xcode and Ninja";
+        label = "macOS";
+        sourcePlatform = "macos";
+        sourceBuild = "./jasperengine.py --platform macos builds on a Mac";
+    } else if (platform == "windows") {
+        script = "tools/ci/players-windows.sh " + (backend.empty() ? std::string("d3d11") : backend) + " " + flavour;
+        where = "Windows with Visual Studio (Git Bash in an x64 developer prompt)";
+        label = "Windows";
+        sourcePlatform = "windows";
+        sourceBuild = "./jasperengine.py --platform windows builds on Windows";
+    } else {
+        return "a development editor uses local players: tools/build.sh players, then --players-dir or JASPER_PLAYERS_DIR";
+    }
+    if (hostBuildsRuntime(id, host))
+        return "a development editor uses local players: " + script + " builds this one, then --players-dir or JASPER_PLAYERS_DIR";
+    return "a development editor uses local players, and " + label + " player runtimes are built on " + where + ": " + script +
+           " there, from this editor's commit, then --players-dir or JASPER_PLAYERS_DIR at its build/players (a released editor "
+           "downloads them). On this computer, Export source (`jasperengine-editor export --platform " + sourcePlatform +
+           "`) writes the project that " + sourceBuild;
 }
 
 const std::vector<PlayerArchiveHash>& PlayerRuntimes::releaseHashes() {

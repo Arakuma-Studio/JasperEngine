@@ -37,6 +37,7 @@
 #include "util/NativeNeeds.h"
 #include "util/Sha256.h"
 #include "EditorVersion.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <fstream>
@@ -156,7 +157,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
              !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
             const std::string name = it->path().filename().string();
             // an earlier export left in the project holds the engine's sources: none of them is the game's
-            if (it->is_directory(ec) && (name.empty() || name[0] == '.' || name == "build" ||
+            if (it->is_directory(ec) && (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path()) ||
                                          !exportfiles::exportFolderMarker(it->path(), appName).empty())) {
                 it.disable_recursion_pending();
                 continue;
@@ -1113,7 +1114,7 @@ std::string editor::Exporter::composeWebPage(std::string page, const std::string
     if (resize)
         extra += "<style>html, body { margin: 0; width: 100%; min-height: 100%; } #canvas { width: 100% !important; height: 100vh !important; "
                  "height: 100dvh !important; display: block; border: 0; padding: 0; }</style>\n";
-    if (hideUi) extra += "<style>#status { display: none !important; }</style>\n";
+    if (hideUi) extra += "<style>#loading { display: none !important; }</style>\n";
     extra += nativeScripts;
     if (page.find("{{JASPERENGINE_HEAD_INCLUDE}}") == std::string::npos) {
         const size_t head = page.find("</head>");
@@ -1341,7 +1342,13 @@ bool editor::Exporter::finalizeIOS() {
         return false;
     }
     for (const BuildWarning& warning : warnings) warn(warning.code, warning.message);
-    for (const std::string& note : notes) Out::info("%s", note.c_str());
+    // a note names the project where the build ends up, not the staging folder it is swapped from
+    const std::string staged = stagingDir.string(), published = config.destinationDir.string();
+    for (std::string& note : notes) {
+        for (size_t at = note.find(staged); at != std::string::npos; at = note.find(staged, at + published.size()))
+            note.replace(at, staged.size(), published);
+        Out::info("%s", note.c_str());
+    }
     std::lock_guard<std::mutex> lock(progressMutex);
     result.notes = notes;
     result.artifacts = artifacts;

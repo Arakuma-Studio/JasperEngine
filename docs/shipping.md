@@ -177,7 +177,11 @@ jasperengine-editor players remove <id>
 An engine checkout builds its own runtimes: `tools/build.sh players` (Linux; `PLAYER_PLATFORM=web`
 and `PLAYER_PLATFORM=android` for those), into `build/players/`, or into the directory
 `PLAYERS_OUT` names (inside the checkout or outside it); point the editor at them with
-`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Its build trees stay in the checkout
+`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Windows runtimes are built on Windows with
+Visual Studio (`tools/ci/players-windows.sh <backend> development`), macOS and iOS ones on a Mac with
+Xcode (`tools/ci/players-apple.sh <macos-metal|macos-glcore|ios> development`); a computer that cannot
+build a platform's runtime still writes its source project (`jasperengine-editor export --platform
+<platform>`), which `./jasperengine.py` builds on that platform. Its build trees stay in the checkout
 (`build/players-build/`, and Gradle's `engine/workspaces/androidstudio/app/build/` for Android).
 A runtime is locked to the editor version it was built with, and reads the cooked content
 format of that version (`contentFormatVersion`,
@@ -334,6 +338,10 @@ jasperengine-editor build --project MyGame --platform web --json   # build_repor
   (`Texture("ui/logo.png")` keeps `ui/logo.png`); and **Always Include**. An FBX ships its
   import only when something reaches it, and Play and the export import only those.
 
+A folder in Project Settings > Editor > **Excluded Folders** never ships either, under any mode: the
+editor does not look inside it at all (docs/editor/project-window.md). Exclude From Build stays the
+build-only control: the editor still shows, watches and identifies what it names.
+
 Lua scripts, shader sources, scenes and data files always ship whole. **Always Include** and
 **Exclude From Build** are lists of project-relative globs (`*` within a folder, `**` across
 folders; a plain folder path names everything below it). Exclude From Build applies under both
@@ -428,7 +436,9 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   `ic_launcher_round` (`android:roundIcon`); an Adaptive Foreground and Background become their
   108 dp layers at every density with the `mipmap-anydpi-v26` icon, and the legacy and round icons
   are composed from them when no Launcher Icon is set. The template's default icons then do not
-  ship.
+  ship. A Launcher Icon alone also replaces the template's adaptive one. A game with neither
+  gets the template's: the JasperEngine logo as an adaptive icon on `#1a1a1a`, with a monochrome
+  layer for Android 13 themed icons.
 
   Project Settings > Android > Package Format picks what Build makes:
   - **App Bundle** (`aab`, the default) is what Google Play takes. Play gives each device only its
@@ -460,11 +470,16 @@ Project Settings > Player > Target Platforms records where the game ships; Build
     so. What `tools/ci/ios_packaging.sh` runs is on the simulator, the device build up to signing
     and an unsigned archive; a signed `.ipa` has not been made in any test, as that needs an
     Apple developer account.
+  - The app icon is Project Settings > iOS > Icon (a prebuilt build: else the Player icon), else
+    the JasperEngine logo. The App Store's 1024 px icon has no transparency: a transparent pixel
+    of the project's icon becomes `#1a1a1a`.
 - **macOS**: the bundle is signed ad hoc by `codesign` on a Mac, or by `rcodesign` anywhere
   (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon. With
   `JASPER_MACOS_SIGN_IDENTITY` set to a Developer ID Application identity, `codesign` signs with
   the hardened runtime and a secure timestamp, which is what notarization checks; then notarize
-  and staple by hand (`xcrun notarytool submit --wait`, `xcrun stapler staple`).
+  and staple by hand (`xcrun notarytool submit --wait`, `xcrun stapler staple`). The app icon is
+  Project Settings > macOS > Icon (a prebuilt build: else the Player icon), else the JasperEngine
+  logo; a source export with only an iOS icon keeps the logo on macOS, and the other way round.
 - **Web**: the page runs the pthreads player when the page is cross-origin isolated (COOP/COEP
   headers, `_headers` for hosts that read it). On a host that sends no such headers it installs
   `coi-serviceworker.js` once, reloads, and runs the pthreads player; when the browser does not
@@ -473,7 +488,8 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   folder over HTTP (`python3 tools/web/serve.py --root <folder>`): `file://` does not load
   WebAssembly. The page is always `index.html` (what web hosts such as itch.io open; a compiled
   build used to name it `<app>.html`, and a re-export removes that one). Its icon is Web >
-  Favicon, else the Player icon (a PNG), else the JasperEngine logo. A source export built with
+  Favicon, else the Player icon (a PNG), else the JasperEngine logo, and the page shows it while
+  the game loads (Web > Hide Emscripten UI hides it with the status text). A source export built with
   `jasperengine.py --platform web` writes `index.html` next to `<app>.export.html` and names it at
   the end.
 - **Windows**: the editor and `jasperengine-editor` (CLI exports included) need Windows 10

@@ -12,7 +12,7 @@ process. Section 19: Prefab Variants (`editor/project/ProjectPrefabVariant.cpp`)
 `tools/prefab-fixtures.py` makes test projects, `jasperengine-editor scene-dump --project
 <dir> [--save] [--ops <file>]` dumps what loading them gives (and runs prefab operations
 headless). Section 18: prefabs at runtime (Instantiate, Destroy, Prefab script properties,
-the build's prefab list).
+the build's prefab list). Section 20: the placement block the Tile Palette's Objects tab reads.
 Read this before changing how prefabs are identified, stored or loaded.
 
 ## 1. Prefab file format (version 3)
@@ -46,10 +46,11 @@ members:                                  # the root first; GameObjects without 
 stripped:                                 # GameObjects of nested instances it refers to (17)
   - entity: 1012
     source: [1004, 2003]                  # nested root here, ..., the GameObject's id inside
+placement: {color: [0.9, 0.3, 0.3, 1], maxPerLevel: 1, limit: moveexisting}   # optional (20)
 ```
 
 - The header is always written (`Project::encodePrefabNode`). `stripped` only when the
-  prefab has some.
+  prefab has some, `placement` only when it has a placement block (section 20).
 - Version 2 had the header but the old wrapper-root model; version 1 (no header) is
   the root entity node itself (`type: Entity ...`) or `{type: Prefab, members: [...]}`.
   The project-load scan inserts a `guid:` line into version 1 files and changes nothing
@@ -279,7 +280,7 @@ Everything else on the root is asset data, overridable like on any GameObject.
 
 | field | meaning |
 |---|---|
-| `properties` | `map<ComponentType, set<string>>`: overridden properties by the Catalog property names PropertyCmd uses (`position`, `color`, `submeshes[0].material`, `tiles[3].name`). `"*"` (`WHOLE_COMPONENT`) = every property of the component |
+| `properties` | `map<ComponentType, set<string>>`: overridden properties by the Catalog property names PropertyCmd uses (`position`, `color`, `submeshes[0].material`, `tiles[3].name`; a script property by its script's class, `scripts[Enemy].speed`, below). `"*"` (`WHOLE_COMPONENT`) = every property of the component |
 | `state` | bits `StateName`, `StateActive`, `StateTag`, `StateLayer` |
 | `addedComponents` | components the instance added to the GameObject |
 | `removedComponents` | components of the prefab GameObject the instance removed |
@@ -287,10 +288,40 @@ Everything else on the root is asset data, overridable like on any GameObject.
 - **Granularity**: one Catalog property. An indexed name is one element (applied when the
   element exists); compound properties (`scripts`, `actions`, `foliageLayers`,
   `shaderUniforms`, materials) are whole properties (Catalog::copyPropertyValue copies them
-  whole; a Script property copies the whole ScriptComponent). Array sizes are not property
-  overrides: a change of size goes through a whole-component change (`"*"`). Files written
-  before property overrides, an edit that rewrites a whole component (a mesh changed, a
-  model loaded or cleared) and a reference pointing outside the instance record `"*"`.
+  whole: `scripts`, the list of scripts, copies the whole ScriptComponent). Array sizes are not
+  property overrides: a change of size goes through a whole-component change (`"*"`). Files
+  written before property overrides, an edit that rewrites a whole component (a mesh changed, a
+  model loaded or cleared) and a reference pointing outside the instance record `"*"`, but for a
+  script property (below).
+- **Script properties** (S106 R47, `editor/util/ScriptOverrideNames.*`): one property of one
+  script is one override, `scripts[<script>].<property>` (`enabled` included). `<script>` is the
+  script's class name (`scripts[Enemy].speed`), `Enemy#1` for the second script of that class on
+  the GameObject, `Enemy#2` the third; the index when the class name cannot be one (empty,
+  starting with a digit, holding `[`, `]` or `#`). So reordering the prefab's scripts or adding
+  one keeps each override on its script; a script the prefab no longer has drops it (logged, as
+  any lost property). The Catalog resolves both forms (`scriptExtraProperty`), so values,
+  sources, Apply and Revert take either. A list property is one property (the whole list), a
+  Prefab property too; copyPropertyValue copies that one value (`ScriptProperty::value`), not the
+  component. Adding, removing, reordering or retargeting a script edits `scripts` (a whole
+  override of the list), and a Script component added or removed is an added / removed
+  component as for any other.
+  - Only new edits write the class form: `recordPrefabEdit` turns the index name an edit gives
+    (PropertyCmd, MCP, Reset / Paste values: `diffComponentProperties` leaves `scripts` out when
+    the scripts are the same) into it, unless the instance overrides that property already under
+    another name, which it keeps. `recordPropertyOverride` records names as given. Older
+    overrides (`"*"`, `scripts`, `scripts[0].speed`, the index form overrides written before
+    S106) are read, applied and written as they are: a scene holding them saves byte for byte
+    the same. Comparisons go through `ScriptOverrideNames::sameProperty` / `findIn` (either form
+    on the GameObject): Revert, Apply, the clearing of intermediate levels, the import's reference
+    pass, the Inspector rows (named by index: `InspectorWindow::prefabOverridesOf` maps them) and
+    the `prefab_overrides` selectors.
+  - A reference pointing outside the instance in a script property records that property
+    (class form) instead of `"*"` (`externalEntityRefOverrides`: Create Prefab, Add to Prefab,
+    Create Variant, `overrideExternalRefComponents`), so the script's other properties keep
+    following the prefab, and its value stays the instance's (None in the asset). Apply checks
+    only the applied properties for outside references (`componentReferencesOutside(...,
+    properties)`, `canApplyPrefabOverride`): a script property can be applied while another one
+    of the component refers outside.
 - **Which level owns an override** (`Project::findPrefabObject`, `PrefabObjectRef`): the
   instance the GameObject is a member of, else the instance it is the root of. So a
   nested instance root's overrides belong to the instance holding it (where it is a
@@ -504,7 +535,7 @@ scenes never see an instance edit. There is no "edit shared" path any more
 
 | edit | override recorded (`ProjectPrefabInstanceEdit.cpp`) |
 |---|---|
-| a property (PropertyCmd, MultiPropertyCmd, gizmos: ObjectTransformCmd records only what moved) | the property (`recordPrefabEdit`) |
+| a property (PropertyCmd, MultiPropertyCmd, gizmos: ObjectTransformCmd records only what moved) | the property (`recordPrefabEdit`; a script property by class, section 7) |
 | a whole component rewritten: Reset, Paste Component Values (ComponentValuesCmd) | the properties that now differ (`recordPrefabComponentEdit`, `diffComponentProperties`; `"*"` when no single property holds the change) |
 | mesh changed (MeshChangeCmd), model loaded (ModelLoadCmd) or cleared (ModelClearCmd) | `"*"` on the Mesh / Model; the model's old nodes that are prefab GameObjects become removed GameObject overrides, its new ones added GameObjects |
 | material linked / unlinked, animation track key created, terrain map created or deleted (its path) | that property |
@@ -876,8 +907,8 @@ same), decode it into the registry, then `moveNestedInstancesToAsset` for its ne
    the asset).
 
 Then every reference of X's registry is made X's (`remapReferencesToPrefab`); components of
-X's instance referring outside its tree become whole-component scene overrides
-(`overrideOutsideReferences`). Add to Prefab then re-imports every instance of X
+X's instance referring outside its tree become whole-component scene overrides, a script
+property referring outside an override of that property (`overrideOutsideReferences`, section 7). Add to Prefab then re-imports every instance of X
 (`refreshPrefabInstances`; ids kept). Undo: `CreatePrefabCmd` and `AddEntityToPrefabCmd`
 re-import the nested instances from their nodes taken before.
 
@@ -1408,3 +1439,40 @@ Fixtures (`tools/prefab-fixtures.py`):
 
 `tools/smoke-test.sh` on the `variant_export` project exports, builds and runs it. The
 game's screenshot matches the editor's Game view, plus the two runtime copies.
+
+## 20. Placement block (S106)
+
+Editor-only data of a prefab asset that the Tile Palette's Objects tab and the place operation
+read (docs/specs/S106-level-design.md R49, R112; `editor/util/PrefabPlacement.h`,
+`editor/tilemap/ObjectPlacement.h`):
+
+```yaml
+placement:
+  color: [0.9, 0.3, 0.3, 1]     # the object's frame in the Scene view when it draws nothing (sRGB)
+  snap: cellbottom              # cellcenter | cellbottom | cellcorner | none; absent: the Object Layer's
+  maxPerLevel: 1                # 0: no limit
+  limit: moveexisting           # moveexisting | prevent
+  chain: next                   # absent: no chain; an entity reference property of the root's scripts
+```
+
+- **Where.** The file's top-level `placement` key, beside the header (`StreamSchema`'s prefab
+  header keys list it). `Prefab::placement` holds it in memory (a shared, immutable block; null without one: `Prefab.h` only
+  forward-declares it, so the component header stays out of its includers), read by
+  `Prefab::loadRegistry` and written by `Project::encodePrefabNode` and the Prefab Mode save
+  (`encodePrefabStage`) only when set. A file without the key is a prefab no palette lists;
+  nothing else about it changes, and no prefab version bump goes with it. Unknown keys inside the
+  block are dropped on the next write of the block; omitted keys take the defaults above.
+- **Variants.** A variant without a block uses the nearest base's that has one
+  (`objectplacement::placementOf` follows `getPrefabFileBase`); `ownPlacementOf` reads the
+  prefab's own. Giving a variant a block of its own (the Objects tab's first edit of it) stops
+  following the base's.
+- **Reading.** `placementOf(project, path)` reads the files (the prefab's, then its bases'), parsed
+  again only when a file's time or size changes: `setPlacement` writes the file at once, and a block
+  written there by hand (an agent's `write_file`) counts before the asset reloads. `placeablePrefabs`
+  lists the project's prefabs that have one (their own or a base's).
+- **Writing.** `setPlacement(project, path, block | none, stepName, error)`: one
+  `PrefabPlacementCmd` on the project history, which sets `Prefab::placement` and writes the file
+  through `savePrefabToDisk` (so the load-report gate and the atomic write apply); undo puts the
+  previous block back and writes again. Dragging a prefab into the Objects tab adds
+  `defaultPlacement(path)` (the defaults, a colour of the twelve by the file name).
+- **Export.** Nothing of it reaches a build: the cooked prefab is built from the registry.

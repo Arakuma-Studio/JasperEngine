@@ -4,9 +4,17 @@
 // The brush operations (docs/specs/S50-grid-tilemap.md R21, R22, R26-R28, AC6) against golden ASCII
 // grids written by hand from the rules, on every layout; the top line is the highest row. One undo
 // of TilemapCellsCmd restores the cells exactly (D10), and two runs give identical cells (R28).
+// S106 AC9 (R26, R40, R42, D11): a tile painted on a Rule layer hides the cell's generated tiles and
+// erasing shows them again; painting and erasing take a baked layer's entries of their cells; one
+// undo of a stroke restores cells, values and entries exactly. The value brushes (R4, R96).
 
 #include "tilemap/TilemapBrush.h"
 #include "tilemap/TilemapCellsCmd.h"
+#include "tilemap/ValueBrush.h"
+
+#include "tilemap/TileRuleSolver.h"
+#include "tilemap/TileRules.h"
+#include "tilemap/TilemapChunkBuilder.h"
 
 #include "Project.h"
 #include "command/CommandHandle.h"
@@ -201,6 +209,28 @@ TEST(TilemapBrush, LineFollowsEachLayout) {
         BrushEdit edit;
         ASSERT_TRUE(paintLine(target, BrushStamp::single(1), CellCoord{0, 0}, c.to, PaintOptions{}, edit));
         EXPECT_EQ(tilemapBrushRender(cells, c.region), c.golden) << (int)c.layout;
+    }
+}
+
+// S106 R103: a Paint stroke joins two pointer samples with the layout's line (the Scene tool's
+// paintPoint), so a sample far from the last leaves no cell between them unpainted
+TEST(TilemapBrush, FarApartStrokeSamplesLeaveNoGap) {
+    for (TileGridLayout layout : kLayouts) {
+        const TileGridSpec spec = layoutSpec(layout);
+        const CellCoord from{-3, 2}, to{14, -9};
+        const std::vector<CellCoord> path = tilegrid::line(spec, from, to);
+        ASSERT_FALSE(path.empty()) << (int)layout;
+        EXPECT_EQ(path.front(), from) << (int)layout;
+        EXPECT_EQ(path.back(), to) << (int)layout;
+        for (size_t i = 1; i < path.size(); i++) {
+            EXPECT_EQ(tilegrid::distance(spec, path[i - 1], path[i]), 1) << (int)layout << " step " << i;
+        }
+        TileCells cells;
+        const TilesetData tileset = makeTileset();
+        BrushTarget target{cells, &tileset, spec};
+        BrushEdit edit;
+        for (const CellCoord& cell : path) ASSERT_TRUE(paintStamp(target, BrushStamp::single(2), cell, PaintOptions{}, edit));
+        EXPECT_EQ(edit.patch.changes().size(), path.size()) << (int)layout;
     }
 }
 
@@ -466,6 +496,154 @@ TEST(TilemapBrush, LockedLinkedErrorNamesTheFix) {
     EXPECT_EQ(error.fix, "unlink the Grid or edit the source map");
 }
 
+// S106 R40, D11: on a layer with baked tiles, a painted cell's baked entries are replaced by the
+// tile and an erased cell's removed, recorded beside the cells; other cells keep theirs
+TEST(TilemapBrush, PaintAndEraseTakeTheBakedEntriesOfTheirCells) {
+    TilesetData tileset = makeTileset();
+    TileCells cells;
+    TileEntries baked(8);
+    TileEntry entry;
+    entry.value = makeCellValue(2, 0);
+    entry.offsetX = 3;
+    entry.alpha = 200;
+    const TileEntry one[] = {entry};
+    for (const CellCoord& cell : {CellCoord{1, 1}, CellCoord{2, 1}, CellCoord{5, 5}, CellCoord{7, 1}}) baked.replaceAt(cell, one);
+    const TileEntries before = baked;
+    BrushTarget target{cells, &tileset, layoutSpec(TileGridLayout::Rectangle)};
+    target.baked = &baked;
+    BrushEdit edit;
+    ASSERT_TRUE(paintStamp(target, BrushStamp::single(1), CellCoord{1, 1}, PaintOptions{}, edit));
+    ASSERT_TRUE(eraseCell(target, CellCoord{2, 1}, edit));
+    EXPECT_TRUE(baked.at(CellCoord{1, 1}).empty()) << "painting replaces the cell's baked entries";
+    EXPECT_TRUE(baked.at(CellCoord{2, 1}).empty()) << "erasing removes them";
+    EXPECT_EQ(baked.at(CellCoord{5, 5}).size(), 1u) << "a cell the stroke did not touch keeps its own";
+    const std::vector<TileEntriesChange> changes = edit.baked.changes();
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_TRUE(changes[0].cell == (CellCoord{1, 1}));
+    EXPECT_EQ(changes[0].oldEntries.size(), 1u);
+    EXPECT_TRUE(changes[0].newEntries.empty());
+    // a move is not a paint: the selection's tiles move, the baked entries stay
+    BrushEdit move;
+    ASSERT_TRUE(moveRect(target, rectOf(1, 1, 1, 1), CellCoord{6, 0}, move));
+    EXPECT_EQ(baked.at(CellCoord{7, 1}).size(), 1u);
+    EXPECT_TRUE(move.baked.empty());
+    move.patch.revert(cells);
+    // the stroke undone in memory puts back exactly what it took
+    edit.patch.revert(cells);
+    edit.baked.revert(baked);
+    EXPECT_TRUE(baked == before);
+    EXPECT_TRUE(cells.empty());
+}
+
+// S106 R96, R4: the value brushes write the plane (D1) inside the bounds only, counting the rest
+TEST(TilemapBrush, ValueBrushesStayInsideTheBoundsAndCountTheRest) {
+    TileCells cells;
+    TileLayerBounds bounds;
+    bounds.bounded = true;
+    bounds.cells = rectOf(0, 0, 3, 3);
+    const ValueTarget target{cells, layoutSpec(TileGridLayout::Rectangle), bounds};
+    BrushEdit edit;
+    ValueWriteCount count;
+    ASSERT_TRUE(boxValues(target, rectOf(-2, 0, 1, 1), 1, edit, &count));
+    EXPECT_EQ(count.written, 4u);
+    EXPECT_EQ(count.clipped, 4u) << "R4: the cells left of the Level are dropped and counted";
+    EXPECT_EQ(cells.getTerrainValue(CellCoord{0, 0}), 1);
+    EXPECT_EQ(cells.getTerrainValue(CellCoord{-1, 0}), 0);
+    EXPECT_EQ(cells.cellCount(), 0u) << "values hold no tiles";
+    // the line, the flood of the empty cells inside the bounds, the pick
+    ASSERT_TRUE(lineValues(target, CellCoord{0, 3}, CellCoord{3, 3}, 2, edit));
+    EXPECT_EQ(pickValue(target, CellCoord{3, 3}), 2);
+    EXPECT_EQ(pickValue(target, CellCoord{9, 9}), 0) << "outside the bounds reads 0";
+    std::vector<CellCoord> flood;
+    PixelProblem error;
+    ASSERT_TRUE(floodValueCells(target, CellCoord{3, 0}, flood, error));
+    EXPECT_EQ(flood.size(), 16u - 4u - 4u) << "the empty cells of the Level, not past it";
+    ASSERT_TRUE(floodValues(target, CellCoord{3, 0}, 0, edit));
+    BrushEdit bad;
+    EXPECT_FALSE(writeValueCells(target, std::vector<CellCoord>{CellCoord{0, 0}}, 255, bad));
+    EXPECT_EQ(bad.error.kind, "unknown_value");
+    // unbounded: an empty start floods past the region limit, typed
+    const ValueTarget open{cells, layoutSpec(TileGridLayout::Rectangle), TileLayerBounds()};
+    EXPECT_FALSE(floodValueCells(open, CellCoord{100, 100}, flood, error));
+    EXPECT_EQ(error.kind, "region_too_large");
+    // the stroke reverts exactly
+    edit.patch.revert(cells);
+    EXPECT_TRUE(cells.usedRectWithTerrain().isEmpty());
+}
+
+namespace {
+
+    // a resolved tileset of the brush tiles (0, 1, 2) on one page, for the chunk builder alone
+    std::shared_ptr<TilesetRuntime> brushRuntime() {
+        auto data = std::make_shared<TilesetData>(makeTileset());
+        data->tileWidth = 1;
+        data->tileHeight = 1;
+        auto runtime = std::make_shared<TilesetRuntime>();
+        runtime->data = data;
+        runtime->pages = {"brush.png"};
+        runtime->tiles.assign(3, TileRenderInfo());
+        for (int i = 0; i < 3; i++) {
+            TileRenderInfo& info = runtime->tiles[(size_t)i];
+            info.valid = true;
+            info.u0 = (float)i / 3.0f;
+            info.u1 = (float)(i + 1) / 3.0f;
+            info.v1 = 1.0f;
+            info.x1 = 1.0f;
+            info.y1 = 1.0f;
+            info.width = 1;
+            info.height = 1;
+        }
+        return runtime;
+    }
+
+    size_t drawnInstances(const TileCells& cells, const TilesetRuntime& runtime, const TileEntries& entries) {
+        TilemapChunkParams params;
+        params.cells = &cells;
+        params.grid.cellWidth = 1.0;
+        params.grid.cellHeight = 1.0;
+        params.tileset = &runtime;
+        params.entries = &entries;
+        params.cellsHideEntries = true;
+        SpriteInstanceBatch batch;
+        TilemapChunkBuild build;
+        tilechunk::build(params, ChunkCoord{0, 0}, batch, build);
+        return batch.getCount();
+    }
+
+}
+
+// S106 AC9, R26, R42: a tile the brush paints on a Rule layer's cell hides the generated tiles
+// anchored there, which stay stored; erasing it shows them again. Undo restores the painted cell.
+TEST(TilemapBrush, APaintedTileHidesTheCellsGeneratedTilesAndErasingShowsThem) {
+    TileRulesData rules;
+    std::vector<TilesetProblem> problems;
+    ASSERT_TRUE(tilerules::parse(R"({"version": 1, "name": "brush", "next_value": 2, "next_id": 2,
+        "values": [{"value": 1, "name": "Solid"}],
+        "layers": [{"name": "Walls", "groups": [{"name": "Ground", "rules": [
+            {"id": 0, "salt": 7, "pattern": ["Solid"], "tiles": [1], "stop": false},
+            {"id": 1, "salt": 9, "pattern": ["Solid"], "tiles": [0]}]}]}]})", rules, problems));
+    const std::shared_ptr<TilesetRuntime> runtime = brushRuntime();
+    TileCells values(8);
+    for (int x = 0; x < 3; x++) values.setTerrainValue(CellCoord{x, 1}, 1);
+    TileEntries generated(8);
+    const tilerules::SolveContext context{rules, 0, *runtime->data};
+    ASSERT_TRUE(tilerules::solve(values, context, rectOf(0, 0, 7, 7), generated));
+    ASSERT_EQ(generated.at(CellCoord{1, 1}).size(), 2u) << "two rules drew the cell";
+
+    TileCells walls(8);
+    EXPECT_EQ(drawnInstances(walls, *runtime, generated), 6u) << "three cells, two tiles each";
+    BrushTarget target{walls, runtime->data.get(), layoutSpec(TileGridLayout::Rectangle)};
+    BrushEdit stroke;
+    ASSERT_TRUE(paintStamp(target, BrushStamp::single(2), CellCoord{1, 1}, PaintOptions{}, stroke));
+    EXPECT_EQ(drawnInstances(walls, *runtime, generated), 5u) << "the painted tile alone in its cell";
+    EXPECT_EQ(generated.at(CellCoord{1, 1}).size(), 2u) << "the generated tiles stay stored, hidden";
+    BrushEdit erase;
+    ASSERT_TRUE(eraseCell(target, CellCoord{1, 1}, erase));
+    EXPECT_EQ(drawnInstances(walls, *runtime, generated), 6u) << "erased: they show again";
+    erase.patch.revert(walls);
+    EXPECT_EQ(walls.getTile(CellCoord{1, 1}), 2) << "the erase undone puts the override back";
+}
+
 TEST(TilemapBrush, SameOperationGivesIdenticalCellsTwice) {
     const auto run = [] {
         TileCells cells;
@@ -638,6 +816,59 @@ TEST_F(TilemapBrushProjectTest, OneUndoRestoresEveryCellExactly) {
     EXPECT_EQ(layer.cells.read().get(CellCoord{5, 5}), makeCellValue(2, TILE_FLIP_X | TILE_LOCK));
     ASSERT_TRUE(history->redo());
     EXPECT_EQ(layer.cells.read(), after);
+}
+
+// S106 AC9, D11: one TilemapCellsCmd holds a stroke's tiles, the baked entries it took and another
+// layer's values; one undo restores all three exactly, redo the stroke's result
+TEST_F(TilemapBrushProjectTest, OneUndoRestoresCellsValuesAndBakedEntriesExactly) {
+    const Entity valuesEntity = scene->scene->createEntity();
+    TilemapLayerComponent valuesComponent;
+    valuesComponent.tileRules = AssetRef("rules/brush.tilerules");
+    scene->scene->addComponent<TilemapLayerComponent>(valuesEntity, valuesComponent);
+    TilemapLayerComponent& layer = scene->scene->getComponent<TilemapLayerComponent>(layerEntity);
+    TilemapLayerComponent& values = scene->scene->getComponent<TilemapLayerComponent>(valuesEntity);
+    TileEntry entry;
+    entry.value = makeCellValue(2, TILE_FLIP_X);
+    entry.offsetY = -4;
+    entry.alpha = 90;
+    const TileEntry one[] = {entry};
+    layer.bakedTiles.edit().replaceAt(CellCoord{0, 0}, one);
+    layer.bakedTiles.edit().replaceAt(CellCoord{4, 0}, one);
+    values.cells.edit().setTerrainValue(CellCoord{1, 1}, 3);
+    const TileCells cellsBefore = layer.cells.read();
+    const TileEntries bakedBefore = layer.bakedTiles.read();
+    const TileCells valuesBefore = values.cells.read();
+
+    TilesetData tileset = makeTileset();
+    BrushTarget target{layer.cells.edit(), &tileset, layoutSpec(TileGridLayout::Rectangle)};
+    target.baked = &layer.bakedTiles.edit();
+    BrushEdit tiles;
+    ASSERT_TRUE(boxFill(target, BrushStamp::single(1), rectOf(0, 0, 2, 0), PaintOptions{}, tiles));
+    BrushEdit valueStroke;
+    const ValueTarget valueTarget{values.cells.edit(), layoutSpec(TileGridLayout::Rectangle), TileLayerBounds()};
+    ASSERT_TRUE(boxValues(valueTarget, rectOf(-1, -1, 3, 1), 2, valueStroke));
+    const TileCells cellsAfter = layer.cells.read();
+    const TileEntries bakedAfter = layer.bakedTiles.read();
+    const TileCells valuesAfter = values.cells.read();
+    ASSERT_TRUE(layer.bakedTiles.read().at(CellCoord{0, 0}).empty());
+
+    std::vector<TilemapCellsCmd::LayerChanges> changes;
+    changes.push_back(TilemapCellsCmd::LayerChanges{layerEntity, tiles.patch.changes(), tiles.baked.changes()});
+    changes.push_back(TilemapCellsCmd::LayerChanges{valuesEntity, valueStroke.patch.changes(), {}});
+    CommandHistory* history = CommandHandle::get(sceneId);
+    const size_t position = history->position();
+    ASSERT_TRUE(history->addCommand(new TilemapCellsCmd(project.get(), sceneId, std::move(changes), "Paint Tiles")));
+    EXPECT_EQ(history->position(), position + 1) << "one step";
+
+    ASSERT_TRUE(history->undo());
+    TilemapLayerComponent& undone = scene->scene->getComponent<TilemapLayerComponent>(layerEntity);
+    EXPECT_EQ(undone.cells.read(), cellsBefore);
+    EXPECT_TRUE(undone.bakedTiles.read() == bakedBefore) << "the baked entries come back, offsets and alpha included";
+    EXPECT_EQ(scene->scene->getComponent<TilemapLayerComponent>(valuesEntity).cells.read(), valuesBefore);
+    ASSERT_TRUE(history->redo());
+    EXPECT_EQ(undone.cells.read(), cellsAfter);
+    EXPECT_TRUE(undone.bakedTiles.read() == bakedAfter);
+    EXPECT_EQ(scene->scene->getComponent<TilemapLayerComponent>(valuesEntity).cells.read(), valuesAfter);
 }
 
 TEST_F(TilemapBrushProjectTest, EmptyPatchIsNoOp) {

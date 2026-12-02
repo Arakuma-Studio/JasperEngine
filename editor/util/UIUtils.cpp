@@ -6,6 +6,7 @@
 #include "external/IconsFontAwesome6.h"
 #include "window/widget/InputTextContextMenu.h"
 #include "imgui_internal.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <vector>
@@ -15,7 +16,7 @@ namespace jasperengine::editor {
 // Symlinks are skipped so browsing cannot leave the tree it started in.
 static bool isBrowsableDir(const std::filesystem::directory_entry& entry) {
     std::string name = entry.path().filename().string();
-    return !name.empty() && name[0] != '.' && entry.is_directory() && !entry.is_symlink();
+    return !name.empty() && name[0] != '.' && entry.is_directory() && !entry.is_symlink() && !ExcludedFolders::isExcluded(entry.path());
 }
 
 void UIUtils::directoryTreeBrowser(const std::filesystem::path& currentPath,

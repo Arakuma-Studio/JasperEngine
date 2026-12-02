@@ -17,6 +17,7 @@
 #include "util/FileUtils.h"
 
 #include "json.hpp"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -487,7 +488,7 @@ namespace jasperengine::editor::titlefonts {
                 const auto options = fs::directory_options::skip_permission_denied;
                 for (auto it = fs::recursive_directory_iterator(assets, options, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
                     const std::string name = FileUtils::pathToUtf8(it->path().filename());
-                    if (!name.empty() && name[0] == '.') {
+                    if ((!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(it->path())) {
                         if (it->is_directory(ec)) it.disable_recursion_pending();
                         continue;
                     }

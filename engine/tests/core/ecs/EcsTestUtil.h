@@ -24,7 +24,7 @@ namespace jasperengine::test {
             "TerrainWorldSystem",
 #endif
             "LatticeSystem", "VertexAnimatorSystem", "CameraControlSystem", "UISystem", "UIDocumentSystem", "FluidSystem", "TitleArtSystem", "VideoPlayerSystem", "RenderSystem", "TrailSystem", "WaterInteractionSystem",
-            "NavigationSystem", "TilemapSystem", "PhysicsSystem", "CullingSystem", "ParticleSubsystem",
+            "LevelWorldSystem", "NavigationSystem", "TilemapSystem", "PhysicsSystem", "CullingSystem", "ParticleSubsystem",
 #if JASPERENGINE_VFX_ENABLED
             "VfxSystem",
 #endif

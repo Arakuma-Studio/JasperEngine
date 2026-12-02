@@ -15,6 +15,7 @@
 #include "hub/ProjectHubWindow.h"
 #include "mcp/McpLaunch.h"
 #include "reload/HotReloadService.h"
+#include "tilemap/TilesetEdit.h"
 #include "titleart/fonts/WebFontDecode.h"
 #include "titleart/library/TitleLibraryCli.h"
 #include "util/EditorDiagnostics.h"
@@ -310,6 +311,8 @@ int main(int argc, char* argv[]) {
     editor::Out::startLogging();
     // every mode loads fonts (the HTML UI's @font-face): .woff / .woff2 open in the editor too
     editor::titlefonts::installWebFontDecoder();
+    // every mode solves Tile Rules or exports tilesets: tile opacity from the page pixels (S106 R140)
+    editor::tilemap::installTileOpacityProvider();
     std::vector<char*> args(argv, argv + argc);
     takeAllowDebugCrashFlag(args);
     if (!takeLogLevelFlag(args) || !takeFileWatcherFlag(args) || !takeHubFlags(args)) {

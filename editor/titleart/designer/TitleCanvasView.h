@@ -123,7 +123,10 @@ namespace jasperengine::editor::titledesigner {
         std::vector<ta::TitleProblem> problems; // the shown image's
         std::vector<ta::NodeCost> nodeCosts;    // the shown image's (Stats)
         size_t cachedLayers = 0, totalLayers = 0;
-        bool titleDrawn = false;                // the last drawn view showed the image
+        bool titleDrawn = false;                // the last draw of the view showed the image, its scene fully loaded
+        // the view draws again without a new request: settle frames left after a change, or its
+        // scene (the quad's texture, a shader) still loading, so the title may not be on screen yet
+        bool settling = false;
     };
 
     class TitleCanvasView {
@@ -169,6 +172,7 @@ namespace jasperengine::editor::titledesigner {
         void invalidateForTesting();
 
     private:
+        friend struct TitleCanvasViewTestAccess;
         Project* project = nullptr;
         Scene* scene = nullptr;
         Camera* camera = nullptr;
@@ -193,6 +197,7 @@ namespace jasperengine::editor::titledesigner {
         CanvasViewSetup setup;
         CanvasBackdrop backdrop;
         bool drawRequested = false;
+        bool titlePlaced = false;               // the scene shows the image's quad
         bool sceneDirty = true;
         int settle = SETTLE_FRAMES;
         int draws = 0;

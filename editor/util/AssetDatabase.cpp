@@ -39,6 +39,7 @@
 #include "recorder/RecorderSettings.h"
 #include "ecs/View.h"
 #include "profiler/GpuMemory.h"
+#include "asset/ExcludedFolders.h"
 
 // One stat per file on Linux (std::filesystem asks twice: time, then size); the time is built
 // as libstdc++'s last_write_time builds it, so the cache compares equal either way
@@ -600,7 +601,7 @@ namespace {
         for (const fs::path& part : relative) {
             if (editor::AssetTypes::isSkippedDirectory(part.string())) return true;
         }
-        return false;
+        return editor::ExcludedFolders::isExcludedRelative(relative.generic_string());
     }
 
     // a folder from the project root down to `relative` (itself included) that holds a project.yaml
@@ -2394,6 +2395,9 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     const std::vector<std::string>& metas = scan.metas;
     std::unordered_set<std::string> present;
     for (const DiskScan::File& file : scan.assets) {
+        // a walk from before Excluded Folders changed lists what they cover now: no asset any more
+        // (its entry goes as a deleted file's would; its .meta stays on disk)
+        if (!AssetTypes::find(file.relative, assetsDir)) continue;
         present.insert(relativeKeyOf(file.relative));
     }
     for (auto alias = hardLinks.begin(); alias != hardLinks.end();) {
@@ -2404,6 +2408,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     for (const DiskScan::File& file : scan.assets) {
         const std::string& relative = file.relative;
         const std::string k = relativeKeyOf(relative);
+        if (!present.count(k)) continue;
         auto it = byPath.find(k);
         const AssetType type = AssetTypes::find(relative, assetsDir)->type;
         if (it == byPath.end() || it->second.type != type) {

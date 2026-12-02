@@ -27,6 +27,13 @@ template<> struct Codec<MaterialPass> {
 template<> struct TextureVisit<MaterialPass> {
     static void visit(MaterialPass& value, const TextureVisitor& f);
 };
+template<> struct Codec<MaterialUvTransform> {
+    static void write(Writer& w, const MaterialUvTransform& value);
+    static void read(Reader& r, MaterialUvTransform& value);
+};
+template<> struct TextureVisit<MaterialUvTransform> {
+    static void visit(MaterialUvTransform& value, const TextureVisitor& f);
+};
 template<> struct Codec<MaterialPbrExtensions::Clearcoat> {
     static void write(Writer& w, const MaterialPbrExtensions::Clearcoat& value);
     static void read(Reader& r, MaterialPbrExtensions::Clearcoat& value);
@@ -354,19 +361,12 @@ template<> struct TextureVisit<VehicleAntiRollBar> {
     static void visit(VehicleAntiRollBar& value, const TextureVisitor& f);
 };
 #endif // JASPERENGINE_PHYSICS_3D
-template<> struct Codec<VisualEffectPathBinding> {
-    static void write(Writer& w, const VisualEffectPathBinding& value);
-    static void read(Reader& r, VisualEffectPathBinding& value);
+template<> struct Codec<MapImportId> {
+    static void write(Writer& w, const MapImportId& value);
+    static void read(Reader& r, MapImportId& value);
 };
-template<> struct TextureVisit<VisualEffectPathBinding> {
-    static void visit(VisualEffectPathBinding& value, const TextureVisitor& f);
-};
-template<> struct Codec<VisualEffectOverride> {
-    static void write(Writer& w, const VisualEffectOverride& value);
-    static void read(Reader& r, VisualEffectOverride& value);
-};
-template<> struct TextureVisit<VisualEffectOverride> {
-    static void visit(VisualEffectOverride& value, const TextureVisitor& f);
+template<> struct TextureVisit<MapImportId> {
+    static void visit(MapImportId& value, const TextureVisitor& f);
 };
 
 }
@@ -425,6 +425,15 @@ const StructTable kStruct_MaterialPass{"MaterialPass", kStruct_MaterialPass_fiel
 void Codec<MaterialPass>::write(Writer& w, const MaterialPass& value) { writeStruct(w, kStruct_MaterialPass, &value); }
 void Codec<MaterialPass>::read(Reader& r, MaterialPass& value) { readStruct(r, kStruct_MaterialPass, &value); }
 void TextureVisit<MaterialPass>::visit(MaterialPass& value, const TextureVisitor& f) { visitStructTextures(kStruct_MaterialPass, &value, f); }
+
+const FieldEntry kStruct_MaterialUvTransform_fields[] = {
+    JE_RF(MaterialUvTransform, scale, 0xee99616du, Vector2),
+    JE_RF(MaterialUvTransform, offset, 0x3e096ac6u, Vector2),
+};
+const StructTable kStruct_MaterialUvTransform{"MaterialUvTransform", kStruct_MaterialUvTransform_fields, std::size(kStruct_MaterialUvTransform_fields)};
+void Codec<MaterialUvTransform>::write(Writer& w, const MaterialUvTransform& value) { writeStruct(w, kStruct_MaterialUvTransform, &value); }
+void Codec<MaterialUvTransform>::read(Reader& r, MaterialUvTransform& value) { readStruct(r, kStruct_MaterialUvTransform, &value); }
+void TextureVisit<MaterialUvTransform>::visit(MaterialUvTransform& value, const TextureVisitor& f) { visitStructTextures(kStruct_MaterialUvTransform, &value, f); }
 
 const FieldEntry kStruct_MaterialPbrExtensions__Clearcoat_fields[] = {
     JE_RF(MaterialPbrExtensions::Clearcoat, enabled, 0x0d50d8a6u, Bool),
@@ -618,6 +627,7 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, colorWrite, 0x2d920d74u, Int),
     JE_RF(Material, extraPass, 0x872968e1u, Struct),
     JE_RF(Material, emissiveStrength, 0x86ae0918u, Float),
+    JE_RF(Material, uvTransform, 0xa3351b67u, Struct),
     JE_RF(Material, pbr, 0x96a2be22u, Struct),
 };
 const StructTable kStruct_Material{"Material", kStruct_Material_fields, std::size(kStruct_Material_fields)};
@@ -1124,29 +1134,14 @@ void Codec<VehicleAntiRollBar>::read(Reader& r, VehicleAntiRollBar& value) { rea
 void TextureVisit<VehicleAntiRollBar>::visit(VehicleAntiRollBar& value, const TextureVisitor& f) { visitStructTextures(kStruct_VehicleAntiRollBar, &value, f); }
 #endif // JASPERENGINE_PHYSICS_3D
 
-const FieldEntry kStruct_VisualEffectPathBinding_fields[] = {
-    JE_RF(VisualEffectPathBinding, path, 0x516f70e1u, String),
-    JE_RF(VisualEffectPathBinding, mode, 0x7739bc69u, Enum),
-    JE_RF(VisualEffectPathBinding, from, 0x417af106u, Vector3),
-    JE_RF(VisualEffectPathBinding, to, 0x99009057u, Vector3),
-    JE_RF_ENTITY(VisualEffectPathBinding, spline, 0xcb138533u, Entity),
+const FieldEntry kStruct_MapImportId_fields[] = {
+    JE_RF(MapImportId, id, 0xd48b64d4u, String),
+    JE_RF_ENTITY(MapImportId, entity, 0xbfca0c86u, Entity),
 };
-const StructTable kStruct_VisualEffectPathBinding{"VisualEffectPathBinding", kStruct_VisualEffectPathBinding_fields, std::size(kStruct_VisualEffectPathBinding_fields)};
-void Codec<VisualEffectPathBinding>::write(Writer& w, const VisualEffectPathBinding& value) { writeStruct(w, kStruct_VisualEffectPathBinding, &value); }
-void Codec<VisualEffectPathBinding>::read(Reader& r, VisualEffectPathBinding& value) { readStruct(r, kStruct_VisualEffectPathBinding, &value); }
-void TextureVisit<VisualEffectPathBinding>::visit(VisualEffectPathBinding& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectPathBinding, &value, f); }
-
-const FieldEntry kStruct_VisualEffectOverride_fields[] = {
-    JE_RF(VisualEffectOverride, name, 0xf72e38f1u, String),
-    JE_RF(VisualEffectOverride, type, 0xfc36848au, String),
-    JE_RF(VisualEffectOverride, value, 0xdc10a6d3u, Float),
-    JE_RF(VisualEffectOverride, color, 0x26e9ebbdu, Vector4),
-    JE_RF(VisualEffectOverride, gradient, 0x016d359eu, Custom),
-};
-const StructTable kStruct_VisualEffectOverride{"VisualEffectOverride", kStruct_VisualEffectOverride_fields, std::size(kStruct_VisualEffectOverride_fields)};
-void Codec<VisualEffectOverride>::write(Writer& w, const VisualEffectOverride& value) { writeStruct(w, kStruct_VisualEffectOverride, &value); }
-void Codec<VisualEffectOverride>::read(Reader& r, VisualEffectOverride& value) { readStruct(r, kStruct_VisualEffectOverride, &value); }
-void TextureVisit<VisualEffectOverride>::visit(VisualEffectOverride& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectOverride, &value, f); }
+const StructTable kStruct_MapImportId{"MapImportId", kStruct_MapImportId_fields, std::size(kStruct_MapImportId_fields)};
+void Codec<MapImportId>::write(Writer& w, const MapImportId& value) { writeStruct(w, kStruct_MapImportId, &value); }
+void Codec<MapImportId>::read(Reader& r, MapImportId& value) { readStruct(r, kStruct_MapImportId, &value); }
+void TextureVisit<MapImportId>::visit(MapImportId& value, const TextureVisitor& f) { visitStructTextures(kStruct_MapImportId, &value, f); }
 
 const FieldEntry kBody_Transform_fields[] = {
     JE_RF(Transform, position, 0x89d4084cu, Vector3),
@@ -1184,6 +1179,8 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, lodFadeTransitionWidth, 0x1f4ff698u, Float),
     JE_RF(MeshComponent, lodCullBelow, 0x719f5582u, Float),
     JE_RF(MeshComponent, renderInReflectionProbes, 0x189dfb8fu, Bool),
+    JE_RF(MeshComponent, contributeBakedLighting, 0x32f1f888u, Bool),
+    JE_RF(MeshComponent, lightmapScale, 0x0c906e1eu, Float),
     JE_RF(MeshComponent, transparent, 0xec94f958u, Bool),
     JE_RF(MeshComponent, autoTransparency, 0x70c3bb7bu, Bool),
     JE_RF(MeshComponent, cullingMode, 0x9693d699u, Enum),
@@ -1269,6 +1266,24 @@ const FieldEntry kBody_LightComponent_fields[] = {
     JE_RF(LightComponent, areaHeight, 0x91033c35u, Float),
     JE_RF(LightComponent, areaRadius, 0x3a021f6cu, Float),
     JE_RF(LightComponent, iesProfile, 0xf6ad894bu, AssetPath),
+    JE_RF(LightComponent, bakeMode, 0x89fc98bdu, Enum),
+    JE_RF(LightComponent, effect, 0x83b693b6u, Enum),
+    JE_RF(LightComponent, effectSpeed, 0x713e2de9u, Float),
+    JE_RF(LightComponent, effectMinimum, 0x87b4f57au, Float),
+    JE_RF(LightComponent, effectPhase, 0x28aef6fdu, Float),
+    JE_RF(LightComponent, effectRate, 0xeaf924d4u, Float),
+    JE_RF(LightComponent, effectSeed, 0x08e6edefu, UInt),
+    JE_RF(LightComponent, pattern, 0x3ddc453bu, Enum),
+    JE_RF(LightComponent, patternSpeed, 0xac310906u, Float),
+    JE_RF(LightComponent, patternFrequency, 0xefdd73b3u, Float),
+    JE_RF(LightComponent, patternPhase, 0xeaba3146u, Float),
+    JE_RF(LightComponent, rotorCenter, 0x0cd6642cu, Float),
+    JE_RF(LightComponent, discoVerticalSpeed, 0xdcda2b34u, Float),
+    JE_RF(LightComponent, shimmerScale, 0xd7c8a3d4u, Float),
+    JE_RF(LightComponent, shimmerMinimum, 0x3cd1973au, Float),
+    JE_RF(LightComponent, bakeBounce, 0x72e8fc36u, Bool),
+    JE_RF(LightComponent, indirectMultiplier, 0xd69d7a72u, Float),
+    JE_RF(LightComponent, bounceTint, 0x9266bb46u, Vector3),
 };
 const StructTable kBody_LightComponent{"light", kBody_LightComponent_fields, std::size(kBody_LightComponent_fields)};
 
@@ -2809,6 +2824,8 @@ const FieldEntry kBody_PixelPerfectCameraComponent_fields[] = {
     JE_RF(PixelPerfectCameraComponent, rotationMode, 0xf779ad8au, Enum),
     JE_RF(PixelPerfectCameraComponent, subpixelSmoothing, 0xdd22b981u, Bool),
     JE_RF(PixelPerfectCameraComponent, letterboxColor, 0x7cab54bfu, Vector4),
+    JE_RF(PixelPerfectCameraComponent, keepProjectCanvas, 0x8b43cc2fu, Bool),
+    JE_RF(PixelPerfectCameraComponent, assetsPixelsPerUnit, 0x264184e8u, UInt),
 };
 const StructTable kBody_PixelPerfectCameraComponent{"pixelperfectcamera", kBody_PixelPerfectCameraComponent_fields, std::size(kBody_PixelPerfectCameraComponent_fields)};
 
@@ -2888,6 +2905,11 @@ const FieldEntry kBody_TilemapLayerComponent_fields[] = {
     JE_RF(TilemapLayerComponent, version, 0xf62e9c74u, Int),
     JE_RF(TilemapLayerComponent, enabled, 0x29852799u, Bool),
     JE_RF(TilemapLayerComponent, tileset, 0xaef943f4u, AssetPath),
+    JE_RF(TilemapLayerComponent, tileRules, 0x84169b23u, AssetPath),
+    JE_RF(TilemapLayerComponent, ruleLayer, 0xeeb4165bu, String),
+    JE_RF_ENTITY(TilemapLayerComponent, valueSource, 0xc89a3664u, Entity),
+    JE_RF(TilemapLayerComponent, enabledGroups, 0x171529f9u, Array),
+    JE_RF(TilemapLayerComponent, runtimeRules, 0x56f6b843u, Bool),
     JE_RF(TilemapLayerComponent, tint, 0xb4bb818du, Vector4),
     JE_RF(TilemapLayerComponent, mode, 0x5e09679bu, Enum),
     JE_RF(TilemapLayerComponent, chunkSize, 0x4dcc4cdcu, Int),
@@ -2897,6 +2919,8 @@ const FieldEntry kBody_TilemapLayerComponent_fields[] = {
     JE_RF(TilemapLayerComponent, seed, 0x5ef5fb7du, UInt),
     JE_RF(TilemapLayerComponent, gpuResidency, 0xa006c136u, Enum),
     JE_RF(TilemapLayerComponent, cells, 0xc612bda2u, Custom),
+    JE_RF(TilemapLayerComponent, bakedTiles, 0x6ffabb0cu, Custom),
+    JE_RF(TilemapLayerComponent, valueTable, 0xf6c050d3u, Custom),
 };
 const StructTable kBody_TilemapLayerComponent{"tilemaplayer", kBody_TilemapLayerComponent_fields, std::size(kBody_TilemapLayerComponent_fields)};
 
@@ -3103,24 +3127,36 @@ const FieldEntry kBody_AudioReverbZoneComponent_fields[] = {
 };
 const StructTable kBody_AudioReverbZoneComponent{"audioreverbzone", kBody_AudioReverbZoneComponent_fields, std::size(kBody_AudioReverbZoneComponent_fields)};
 
-const FieldEntry kBody_VisualEffectComponent_fields[] = {
-    JE_RF(VisualEffectComponent, enabled, 0xff3979b7u, Bool),
-    JE_RF(VisualEffectComponent, effect, 0x8edb8587u, AssetPath),
-    JE_RF(VisualEffectComponent, playOnAwake, 0x35a83ec4u, Bool),
-    JE_RF(VisualEffectComponent, loop, 0x259ee808u, Enum),
-    JE_RF(VisualEffectComponent, speed, 0x10d95c3du, Float),
-    JE_RF(VisualEffectComponent, time, 0xfa02c6dbu, Float),
-    JE_RF(VisualEffectComponent, driveTime, 0x9371fff7u, Bool),
-    JE_RF(VisualEffectComponent, useUnscaledTime, 0xfce11f75u, Bool),
-    JE_RF(VisualEffectComponent, autoRandomSeed, 0xc895b0f3u, Bool),
-    JE_RF(VisualEffectComponent, seed, 0x5f95ae7bu, UInt),
-    JE_RF(VisualEffectComponent, stopAction, 0x87f0f970u, Enum),
-    JE_RF(VisualEffectComponent, screenEffects, 0xbafcc938u, Bool),
-    JE_RF(VisualEffectComponent, renderMode, 0xaa0616d5u, Enum),
-    JE_RF(VisualEffectComponent, paths, 0x9e8fca0eu, Array),
-    JE_RF(VisualEffectComponent, overrides, 0x82c606f3u, Array),
+const FieldEntry kBody_LevelComponent_fields[] = {
+    JE_RF(LevelComponent, size, 0x306189b8u, Vector2),
+    JE_RF(LevelComponent, depth, 0x4244e3eeu, Int),
+    JE_RF(LevelComponent, color, 0x3804828cu, Vector4),
 };
-const StructTable kBody_VisualEffectComponent{"visualeffect", kBody_VisualEffectComponent_fields, std::size(kBody_VisualEffectComponent_fields)};
+const StructTable kBody_LevelComponent{"level", kBody_LevelComponent_fields, std::size(kBody_LevelComponent_fields)};
+
+const FieldEntry kBody_LevelWorldComponent_fields[] = {
+    JE_RF(LevelWorldComponent, layout, 0x8c5cb5d5u, Enum),
+    JE_RF(LevelWorldComponent, cellSize, 0x7ac7c2b2u, Vector2),
+    JE_RF(LevelWorldComponent, spacing, 0x8fa9797cu, Float),
+    JE_RF(LevelWorldComponent, streaming, 0xc8542729u, Enum),
+    JE_RF(LevelWorldComponent, neighbourSteps, 0x6da78ac1u, Int),
+    JE_RF_ENTITIES(LevelWorldComponent, focus, 0x812d5af1u, Array),
+    JE_RF(LevelWorldComponent, confineCamera, 0xf5ae693eu, Bool),
+};
+const StructTable kBody_LevelWorldComponent{"levelworld", kBody_LevelWorldComponent_fields, std::size(kBody_LevelWorldComponent_fields)};
+
+const FieldEntry kBody_ObjectLayerComponent_fields[] = {
+    JE_RF(ObjectLayerComponent, snap, 0xd14feeabu, Enum),
+};
+const StructTable kBody_ObjectLayerComponent{"objectlayer", kBody_ObjectLayerComponent_fields, std::size(kBody_ObjectLayerComponent_fields)};
+
+const FieldEntry kBody_MapImportComponent_fields[] = {
+    JE_RF(MapImportComponent, source, 0xb978e5cfu, AssetPath),
+    JE_RF(MapImportComponent, linked, 0x9748d2fbu, Bool),
+    JE_RF(MapImportComponent, autoLayers, 0x09f5b3d7u, Enum),
+    JE_RF(MapImportComponent, ids, 0x709ec8e4u, Array),
+};
+const StructTable kBody_MapImportComponent{"mapimport", kBody_MapImportComponent_fields, std::size(kBody_MapImportComponent_fields)};
 
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
@@ -3256,7 +3292,10 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
     JE_RF_COMPONENT(AudioListenerComponent, "audiolistener", 0x05db817du),
     JE_RF_COMPONENT(AudioReverbZoneComponent, "audioreverbzone", 0xe1dedfbbu),
-    JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
+    JE_RF_COMPONENT(LevelComponent, "level", 0x9b99e7ddu),
+    JE_RF_COMPONENT(LevelWorldComponent, "levelworld", 0x4da2735bu),
+    JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),
+    JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENTS_END
 };
 

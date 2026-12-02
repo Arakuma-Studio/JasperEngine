@@ -21,6 +21,7 @@
 #include "titleart/three_d/Title3DExport.h"
 #include "titleart/runtime/TitleArtRuntimeExport.h"
 #include "titleart/runtime/TitleArtRuntimeFonts.h"
+#include "cook/TileRulesCook.h"
 #include "cook/VoxelVolumeCook.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "io/watch/LinkedFolders.h"
@@ -67,15 +68,23 @@
 #include "util/FbxImporter.h"
 #include "util/CubeLut.h"
 #include "pixelart/BitmapFont.h"
+#include "tilemap/TileRules.h"
 #include "tilemap/Tileset.h"
+#include "tilemap/TilesetPool.h"
 #include "io/AtomicFile.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
 #include "util/ShellEnv.h"
+#include "toolchains/Toolchains.h"
 #include "util/MsBuildProgress.h"
 #include "util/ShaderHeaderBuilder.h"
 #include "pool/ShaderPool.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/SplineSystem.h"
+#include "subsystem/UISystem.h"
+#include "component/SplineComponent.h"
+#include "render/SceneRender.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "render/shadow/ShadowTiers.h"
@@ -108,6 +117,7 @@
 #include "tinyxml2.h"
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <chrono>
@@ -392,7 +402,7 @@ namespace {
                 const std::string name = path.filename().string();
                 std::error_code entryError;
                 if (it->is_directory(entryError)) {
-                    if (!name.empty() && name[0] == '.') it.disable_recursion_pending();
+                    if ((!name.empty() && name[0] == '.') || editor::ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
                     continue;
                 }
                 std::string extension = path.extension().string();
@@ -1611,8 +1621,77 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     return platforms;
 }
 
+namespace {
+    // An open scene's keys include what its objects were loaded with (Project::collectSceneShaderKeys),
+    // which the editor's frames fill: drawn once (a Text builds its glyphs, a spline its chunks, in
+    // that update), its splines built and nothing of it loading
+    bool exportSceneSettled(const editor::SceneProject& sceneProject) {
+        if (sceneProject.sceneRender->getRenderSystemUpdates() == 0) {
+            return false;
+        }
+        Scene* scene = sceneProject.scene;
+        std::shared_ptr<RenderSystem> renderSystem = scene->findSystem<RenderSystem>();
+        if (!renderSystem || !renderSystem->isAllLoaded()) {
+            return false;
+        }
+        if (std::shared_ptr<MeshSystem> meshSystem = scene->findSystem<MeshSystem>()) {
+            if (meshSystem->hasPendingAsyncModelLoads() || meshSystem->hasPendingFoliageUpdates()) {
+                return false;
+            }
+        }
+        if (std::shared_ptr<UISystem> uiSystem = scene->findSystem<UISystem>(); uiSystem && uiSystem->hasPendingImages()) {
+            return false;
+        }
+        if (std::shared_ptr<SplineSystem> splines = scene->findSystem<SplineSystem>()) {
+            auto splineArray = scene->getComponentArray<SplineComponent>();
+            for (size_t i = 0; i < splineArray->size(); ++i) {
+                if (splines->isRebuildPending(splineArray->getEntity(i))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}
+
+// The open scenes the editor draws (the selected one, a visible tab), settled (exportSceneSettled)
+// before their keys are read: an export that starts as a scene opens (a call right after the
+// editor starts) ships what one a moment later does. A scene not settled is asked for frames.
+void editor::Exporter::waitForDrawnScenes() {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!isCancelled()) {
+        std::promise<std::string> checked;
+        auto future = checked.get_future();
+        editor::getEditorHost().enqueueMainThreadTask([this, &checked]() {
+            std::string loading;
+            for (SceneProject& sceneProject : project->getScenes()) {
+                if (!sceneProject.opened || !sceneProject.scene || !sceneProject.sceneRender || !sceneProject.inBuild ||
+                        sceneProject.playState != ScenePlayState::STOPPED ||
+                        (sceneProject.id != project->getSelectedSceneId() && !sceneProject.isVisible)) {
+                    continue;
+                }
+                if (!exportSceneSettled(sceneProject)) {
+                    sceneProject.needUpdateRender = true;
+                    if (loading.empty()) loading = sceneProject.name;
+                }
+            }
+            checked.set_value(loading);
+        });
+        const std::string loading = future.get();
+        if (loading.empty()) {
+            return;
+        }
+        if (std::chrono::steady_clock::now() > deadline) {
+            Out::warning("Scene '%s' is still loading: this build's shaders are what its objects have loaded so far.", loading.c_str());
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 // Runs after loadAndCookAllScenes(): the open scenes' keys come from what they hold now, the
-// closed ones' from their files, before the overrides apply.
+// closed ones' from their files, before the overrides apply. On the main thread, whose frames
+// load the open scenes' objects.
 void editor::Exporter::resolveShaderKeys() {
     if (!project) {
         return;
@@ -1621,18 +1700,31 @@ void editor::Exporter::resolveShaderKeys() {
     std::set<ShaderKey> keys;
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
-    if (!config.shaderKeysOverride.empty()) {
-        // an explicit --shader list is the user's word: a fork that can't build fails it
-        for (ShaderKey key : config.shaderKeysOverride) {
-            keys.insert(ShaderPool::normalizeKey(key));
-        }
-    } else {
-        // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
-        // keys and, where it is loaded, what its objects were loaded with and what its content needs
-        // now (a save writes no loaded state: Project::collectSavedShaderKeys)
-        project->collectBuildShaderKeys(keys, &deadForks);
+    if (config.shaderKeysOverride.empty()) {
+        waitForDrawnScenes();
     }
-    keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+    std::promise<void> collected;
+    auto collectedFuture = collected.get_future();
+    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
+        try {
+            if (!config.shaderKeysOverride.empty()) {
+                // an explicit --shader list is the user's word: a fork that can't build fails it
+                for (ShaderKey key : config.shaderKeysOverride) {
+                    keys.insert(ShaderPool::normalizeKey(key));
+                }
+            } else {
+                // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
+                // keys and, where it is loaded, what its objects were loaded with and what its content needs
+                // now (a save writes no loaded state: Project::collectSavedShaderKeys)
+                project->collectBuildShaderKeys(keys, &deadForks);
+            }
+            keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+            collected.set_value();
+        } catch (...) {
+            collected.set_exception(std::current_exception());
+        }
+    });
+    collectedFuture.get();
     for (const std::string& fork : deadForks) {
         warn("W-SHADER-FORK-MISSING", "the variants of " + (fork.empty() ? std::string("an unknown shader fork") : fork) +
              " were left out: its files are gone");
@@ -2880,6 +2972,30 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
             }
 
+            // S105 R86: the .lightbake each shipped scene still references, and its lights that ship
+            // with their data
+            lightBakePlan.clear();
+            {
+                const std::string assetsDir = project->getAssetRoots().assetsDir;
+                std::vector<cook::LightBakeScene> bakeScenes;
+                for (const auto& sceneProject : scenes) {
+                    if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+                    const AssetRef& ref = sceneProject.scene->getBakedLighting();
+                    if (!ref.isSet()) continue;
+                    const std::string hint = assetsDir.empty() ? ref.path : assetsDir + "/" + ref.path;
+                    const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(ref.guid, hint, AssetType::LightBake, true);
+                    // a reference to nothing ships nothing (the missing assets check names it)
+                    if (!found.found()) continue;
+                    std::string path = found.path;
+                    if (!assetsDir.empty()) {
+                        if (path.rfind(assetsDir + "/", 0) != 0) continue;
+                        path.erase(0, assetsDir.size() + 1);
+                    }
+                    bakeScenes.push_back({sceneProject.name, sceneProject.scene, path});
+                }
+                lightBakePlan = cook::planLightBakes(bakeScenes);
+            }
+
             // A disabled backend silently drops its components from the build
             auto warnDroppedPhysics = [&](const char* backend, auto usesBackend) {
                 std::string names;
@@ -2948,6 +3064,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
             moduleUsageKnown = false;
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
+            tileRulesShipped.clear();
+            tileRulesKnown = false;
             if (imported) {
                 ModuleScan shipped = ModuleUsageDetector::collect(project);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it keeps
@@ -2965,6 +3083,14 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded
                 voxelKeptGenerators = cook::voxelVolumesGeneratedAtRuntime(shipped);
+                // S106 R138: the .tilerules a game reads at run time, as the asset tree names them
+                const std::string assetsPrefix = project->getAssetRoots().assetsDir.empty() ? std::string() : project->getAssetRoots().assetsDir + "/";
+                for (const std::string& path : cook::tileRulesShippedAtRuntime(shipped)) {
+                    tileRulesShipped.insert(path);
+                    // a reference written project-relative ("assets/...")
+                    if (!assetsPrefix.empty() && path.rfind(assetsPrefix, 0) == 0) tileRulesShipped.insert(path.substr(assetsPrefix.size()));
+                }
+                tileRulesKnown = true;
                 std::vector<std::string> voxelProblems;
                 voxelTerrainBases = cook::voxelTerrainBases(shipped, project->getAssetsPath(), voxelProblems);
                 if (!voxelProblems.empty()) {
@@ -4043,6 +4169,8 @@ void editor::Exporter::measureBuildContent(const fs::path& contentRoot) {
     std::map<std::string, std::pair<std::string, uint64_t>> cooked = cookedModelSizes;
     for (const auto& [file, source] : BuildReport::cookedTextures(contentRoot / "assets", project->getAssetsPath())) cooked[file] = source;
     for (const auto& [file, source] : cookedAudioSizes) cooked[file] = source;
+    for (const auto& [file, source] : cookedLightBakeSizes) cooked[file] = source;
+    buildReport.lightsWithoutBakedData = lightsWithoutBakedData;
     for (const char* tree : {"assets", "lua", "scenes", "prefabs"}) {
         std::error_code ec;
         if (fs::is_directory(contentRoot / tree, ec)) buildReport.addTree(contentRoot / tree, cooked, {}, std::string(tree) + "/");
@@ -4247,6 +4375,8 @@ void editor::Exporter::walkTree(const fs::path& root, const TreeVisitor& visit, 
             const fs::directory_entry& entry = *it;
             const fs::path name = entry.path().filename();
             const fs::path relPath = relDir / name;
+            // Excluded Folders never ship (docs/specs/excluded-folders.md); false out of the project
+            if (ExcludedFolders::isExcluded(dir / name)) continue;
             const bool link = watch::isLink(entry);
             const fs::path real = link ? safewrite::resolvedPath(dir / name) : branch.back() / name;
             std::error_code typeError;
@@ -4332,6 +4462,8 @@ bool editor::Exporter::copyAssets() {
 
     // build-size-tools R2: what is not shipped as itself, with its bytes (a folder: each file in it)
     leftOutSources.clear();
+    lightsWithoutBakedData.clear();
+    cookedLightBakeSizes.clear();
     auto leaveOut = [this](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const char* reason) {
         std::error_code ec;
         if (!isDirectory) {
@@ -4433,6 +4565,12 @@ bool editor::Exporter::copyAssets() {
             leaveOut(entry, relPath, isDirectory, "title_art_unused");
             return TreeStep::Enter;
         }
+        // S106 R138: a .tilerules ships only for a Values layer with Runtime Rules on: the scenes
+        // carry the others' tiles and value tables cooked
+        if (!isDirectory && relPath.extension() == ".tilerules" && tileRulesKnown && !tileRulesShipped.count(relPath.generic_string())) {
+            leaveOut(entry, relPath, isDirectory, "tile_rules_cooked");
+            return removeStale(assetsDst / relPath) ? TreeStep::Enter : stop();
+        }
         // S87 R25: the sets of the languages the build leaves out
         if (titleLanguages.droppedFiles.count(relPath.generic_string())) {
             leaveOut(entry, relPath, isDirectory, "language_dropped");
@@ -4501,6 +4639,38 @@ bool editor::Exporter::copyAssets() {
         if (isDirectory) return TreeStep::Enter;
         std::error_code typeError;
         if (!entry.is_regular_file(typeError) || isCppSourceFile(entry.path())) return TreeStep::Skip;
+
+        // S105 R86: a .lightbake ships while a shipped scene references it, in the player form and
+        // without the data of the lights that are not BAKED now
+        if (cook::isLightBakeFile(entry.path())) {
+            const auto shipment = lightBakePlan.find(relPath.generic_string());
+            if (shipment == lightBakePlan.end()) {
+                leaveOut(entry, relPath, false, "light_bake_unreferenced");
+                return removeStale(assetsDst / relPath) ? TreeStep::Skip : stop();
+            }
+            std::vector<Entity> withoutData;
+            std::string why;
+            if (!cook::cookLightBakeFile(entry.path(), assetsDst / relPath, shipment->second, withoutData, why)) {
+                setError("Cannot export " + relPath.generic_string() + ": " + why);
+                return stop();
+            }
+            std::string scenesText;
+            for (const std::string& scene : shipment->second.scenes) scenesText += (scenesText.empty() ? "" : ", ") + scene;
+            std::string names;
+            for (Entity light : withoutData) {
+                const auto name = shipment->second.names.find(light);
+                const std::string lightName = name == shipment->second.names.end() ? std::string() : name->second;
+                lightsWithoutBakedData.push_back({relPath.generic_string(), scenesText, light, lightName});
+                names += (names.empty() ? "" : ", ") + (lightName.empty() ? "entity " + std::to_string(light) : lightName);
+            }
+            if (!withoutData.empty()) {
+                Out::warning("%s: %zu light(s) are not baked now and ship without baked data (they draw as Realtime lights): %s",
+                             relPath.generic_string().c_str(), withoutData.size(), names.c_str());
+            }
+            std::error_code sizeError;
+            cookedLightBakeSizes["assets/" + relPath.generic_string()] = {relPath.generic_string(), (uint64_t)entry.file_size(sizeError)};
+            return TreeStep::Skip;
+        }
 
         // A project that only bakes its Noise Graphs pays nothing for them (T2 R45)
         if (!shipsForNoise(relPath, moduleUsageKnown ? &moduleUsage : nullptr)) return TreeStep::Skip;
@@ -4599,6 +4769,8 @@ bool editor::Exporter::copyAssets() {
         // A .tileset ships with its images' current paths (S50): their GUIDs follow a move in the
         // editor, a game loads by path
         if (relPath.extension() == ".tileset" && writeResolvedTileset(entry.path(), destPath)) return TreeStep::Skip;
+        // and a .tilerules a game reads, its rule layers' tilesets by path (S106 R138)
+        if (relPath.extension() == ".tilerules" && writeResolvedTileRules(entry.path(), destPath)) return TreeStep::Skip;
 
         // A .dataasset likewise (S95): its references' GUIDs follow a move in the editor
         if (Util::isDataAssetFile(relPath.generic_string()) && writeResolvedDataAsset(entry.path(), destPath)) return TreeStep::Skip;
@@ -4654,6 +4826,7 @@ void editor::Exporter::collectFontOnlySources() {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(assetsRoot, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
         if (ec) break;
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(ec) || !Util::isBitmapFontFile(it->path().string())) continue;
         const std::string rel = it->path().lexically_relative(assetsRoot).generic_string();
         std::shared_ptr<::jasperengine::pixelart::BitmapFont> font = ::jasperengine::pixelart::BitmapFont::load(rel);
@@ -4701,6 +4874,12 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
     TilesetData data;
     std::vector<TilesetProblem> problems;
     if (!tileset::parse(text, data, problems)) return false;
+    // S106 R140: a game cannot read pixels, so the tiles the editor finds opaque ship as a list
+    // (resolved before the sources lose their GUIDs; the editor's opacity provider reads the pages)
+    if (const std::shared_ptr<const TilesetRuntime> runtime = TilesetPool::resolve(project->normalizeToAssetsRelative(source).generic_string(),
+                                                                                   std::make_shared<const TilesetData>(data))) {
+        data.opaque = runtime->opaqueIds();
+    }
     for (TilesetSource& tilesetSource : data.sources) {
         if (tilesetSource.asset.guid.isNull()) continue;
         const std::string hint = project->assetHintToProjectPath(tilesetSource.asset.path, AssetPathBase::Assets);
@@ -4714,6 +4893,35 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
         tilesetSource.asset.guid = Guid();
     }
     const std::string bytes = tileset::write(data);
+    io::AtomicWriteOptions options;
+    options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
+    const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);
+    if (!written.ok()) {
+        Out::warning("%s ships as it is: %s", FileUtils::pathToGenericUtf8(source).c_str(), written.message.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool editor::Exporter::writeResolvedTileRules(const fs::path& source, const fs::path& destination) {
+    std::string text;
+    if (!assetio::readFile(source, text)) return false;
+    TileRulesData data;
+    std::vector<TilesetProblem> problems;
+    if (!tilerules::parse(text, data, problems)) return false;
+    for (TileRuleLayer& layer : data.layers) {
+        if (layer.tileset.guid.isNull()) continue;
+        const std::string hint = project->assetHintToProjectPath(layer.tileset.path, AssetPathBase::Assets);
+        const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(layer.tileset.guid, hint, AssetType::Unknown, true);
+        if (found.found()) {
+            layer.tileset.path = project->projectPathToAssetHint(found.path, AssetPathBase::Assets);
+        } else {
+            Out::warning("%s: rule layer %s's tileset (%s) resolves to no asset; it ships with its path", FileUtils::pathToGenericUtf8(source).c_str(),
+                         layer.name.c_str(), layer.tileset.path.c_str());
+        }
+        layer.tileset.guid = Guid();
+    }
+    const std::string bytes = tilerules::write(data);
     io::AtomicWriteOptions options;
     options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
     const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);
@@ -5779,7 +5987,7 @@ if(WEB)
     endif()
     if(hide_ui)
         # Keep nodes alive: the SDK's status/print callbacks reference them.
-        string(APPEND extra "<style>#emscripten_logo, .emscripten_logo, #status, #progress, #spinner, .spinner, #controls, #output, body > a[href='http://emscripten.org'], body > a[href='https://emscripten.org'] { display: none !important; } .emscripten_border { border: 0 !important; } body > hr { display: none; }</style>\n")
+        string(APPEND extra "<style>#emscripten_logo, .emscripten_logo, #loading, #status, #progress, #spinner, .spinner, #controls, #output, body > a[href='http://emscripten.org'], body > a[href='https://emscripten.org'] { display: none !important; } .emscripten_border { border: 0 !important; } body > hr { display: none; }</style>\n")
     endif()
     if(NOT native_scripts STREQUAL "")
         string(APPEND extra "${native_scripts}")
@@ -5999,6 +6207,7 @@ std::string editor::Exporter::videoUrlScene() const {
         files.push_back(sceneProject.filepath);
     std::error_code ec;
     for (watch::LinkedDirectoryIterator it(project->getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->is_regular_file(ec) && Util::isPrefabFile(it->path().string()))
             files.push_back(it->path());
     }
@@ -6135,8 +6344,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     if (!writeOrFail(buildGradlePath, gradle)) return false;
 
     // every density, round, and the adaptive layers over the template's own ic_launcher
-    platform::AndroidIcons icons;
     {
+        platform::AndroidIcons icons;
         std::string iconError;
         if (!platform::writeAndroidLauncherIcons(android, project->getProjectPath(), androidAppDir / "src" / "main" / "res", "ic_launcher",
                                                  icons, iconError)) {
@@ -6227,7 +6436,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     manifest += "        android:appCategory=\"game\"\n";
     manifest += std::string("        android:allowBackup=\"") + (android.allowBackup ? "true" : "false") + "\"\n";
     manifest += "        android:icon=\"@mipmap/ic_launcher\"\n";
-    if (!icons.roundIcon.empty()) manifest += "        android:roundIcon=\"" + icons.roundIcon + "\"\n";
+    // the project's round icon, else the template's default (an adaptive one from Android 8)
+    manifest += "        android:roundIcon=\"@mipmap/ic_launcher_round\"\n";
     // plain http:// (cleartext): Project Settings > Player > Allow Insecure HTTP; localhost always
     manifest += "        android:networkSecurityConfig=\"@xml/network_security_config\"\n";
     manifest += "        android:label=\"@string/app_name\">\n\n";
@@ -6523,39 +6733,6 @@ bool editor::Exporter::writeAppleProjectSettings() {
         return true;
     };
 
-    auto writeAppleIconPng = [&](const fs::path& sourcePath, const fs::path& outputPath, int size) -> bool {
-        if (sourcePath.empty()) return true;
-
-        fs::path source = resolveProjectFile(project, sourcePath);
-        int srcWidth = 0, srcHeight = 0, srcChannels = 0;
-        unsigned char* srcPixels = stbi_load(source.string().c_str(), &srcWidth, &srcHeight, &srcChannels, 4);
-        if (!srcPixels) {
-            setError("Apple icon could not be loaded: " + source.string());
-            return false;
-        }
-
-        std::vector<unsigned char> pixels((size_t)size * size * 4);
-        if (srcWidth == size && srcHeight == size) {
-            memcpy(pixels.data(), srcPixels, pixels.size());
-        } else {
-            stbir_resize_uint8_srgb(srcPixels, srcWidth, srcHeight, 0,
-                                    pixels.data(), size, size, 0, STBIR_RGBA);
-        }
-        stbi_image_free(srcPixels);
-
-        std::error_code ec;
-        fs::create_directories(outputPath.parent_path(), ec);
-        if (ec) {
-            setError("Failed to create Apple icon directory: " + ec.message());
-            return false;
-        }
-        if (!writePng(outputPath, size, size, 4, pixels.data(), size * 4, io::Durability::Cache)) {
-            setError("Failed to write Apple icon: " + outputPath.string());
-            return false;
-        }
-        return true;
-    };
-
     const MacOSProjectSettings& macOS = settings->getMacOSProjectSettings();
     std::string macOSPlist;
     if (!readText(macOSPlistPath, macOSPlist)) {
@@ -6817,6 +6994,16 @@ bool editor::Exporter::writeAppleProjectSettings() {
         setError("Apple export template has no CLANG_CXX_LANGUAGE_STANDARD setting");
         return false;
     }
+    // Both apps' Resources copy project/lua, which only a game with Lua scripts gets (copyLua):
+    // without it xcodebuild fails the copy ("lstat .../project/lua"), so it is there, empty
+    if (!xcodeProject.empty()) {
+        std::error_code luaEc;
+        fs::create_directories(getExportProjectRoot() / "lua", luaEc);
+        if (luaEc) {
+            setError("Failed to create " + FileUtils::pathToGenericUtf8(getExportProjectRoot() / "lua") + ": " + luaEc.message());
+            return false;
+        }
+    }
     XcodeNativeLayout layout;
     layout.nativeRoot = getExportProjectRoot() / NativePlugins::relativeRoot();
     layout.pluginsPath = "$(SRCROOT)/../../project/plugins/native";
@@ -6894,58 +7081,73 @@ bool editor::Exporter::writeAppleProjectSettings() {
         }
     }
 
-    if (!ios.icon.empty() || !macOS.icon.empty()) {
-        struct AppleIconSlot {
-            const char* filename;
-            const char* idiom;
-            const char* platform;
-            const char* sizeText;
-            const char* scale;
-            int pixelSize;
-            bool ios;
-        };
-        const AppleIconSlot slots[] = {
-            {"AppIcon-iOS-1024.png", "universal", "ios", "1024x1024", nullptr, 1024, true},
-            {"AppIcon-mac-16.png", "mac", nullptr, "16x16", "1x", 16, false},
-            {"AppIcon-mac-16@2x.png", "mac", nullptr, "16x16", "2x", 32, false},
-            {"AppIcon-mac-32.png", "mac", nullptr, "32x32", "1x", 32, false},
-            {"AppIcon-mac-32@2x.png", "mac", nullptr, "32x32", "2x", 64, false},
-            {"AppIcon-mac-128.png", "mac", nullptr, "128x128", "1x", 128, false},
-            {"AppIcon-mac-128@2x.png", "mac", nullptr, "128x128", "2x", 256, false},
-            {"AppIcon-mac-256.png", "mac", nullptr, "256x256", "1x", 256, false},
-            {"AppIcon-mac-256@2x.png", "mac", nullptr, "256x256", "2x", 512, false},
-            {"AppIcon-mac-512.png", "mac", nullptr, "512x512", "1x", 512, false},
-            {"AppIcon-mac-512@2x.png", "mac", nullptr, "512x512", "2x", 1024, false},
-        };
+    if (!writeAppleAppIcon(appIconSetDir)) return false;
 
-        std::string contents;
-        contents += "{\n";
-        contents += "  \"images\" : [\n";
-        bool first = true;
-        for (const AppleIconSlot& slot : slots) {
-            const fs::path source = slot.ios ? ios.icon : macOS.icon;
-            if (!source.empty() && !writeAppleIconPng(source, appIconSetDir / slot.filename, slot.pixelSize)) {
-                return false;
-            }
-            if (!first) contents += ",\n";
-            first = false;
-            contents += "    {\n";
-            if (!source.empty()) contents += "      \"filename\" : \"" + std::string(slot.filename) + "\",\n";
-            contents += "      \"idiom\" : \"" + std::string(slot.idiom) + "\",\n";
-            if (slot.platform) contents += "      \"platform\" : \"" + std::string(slot.platform) + "\",\n";
-            if (slot.scale) contents += "      \"scale\" : \"" + std::string(slot.scale) + "\",\n";
-            contents += "      \"size\" : \"" + std::string(slot.sizeText) + "\"\n";
-            contents += "    }";
-        }
-        contents += "\n  ],\n";
-        contents += "  \"info\" : {\n";
-        contents += "    \"author\" : \"xcode\",\n";
-        contents += "    \"version\" : 1\n";
-        contents += "  }\n";
-        contents += "}\n";
-        if (!writeOrFail(appIconSetDir / "Contents.json", contents)) return false;
+    return true;
+}
+
+void editor::Exporter::flattenAppIcon(std::vector<unsigned char>& rgba) {
+    // the default icons' background (tools/make_logo_art.py BACKGROUND)
+    const float background[3] = {0x1a, 0x1a, 0x1a};
+    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        const float alpha = rgba[i + 3] / 255.0f;
+        for (int c = 0; c < 3; c++) rgba[i + c] = static_cast<unsigned char>(rgba[i + c] * alpha + background[c] * (1.0f - alpha) + 0.5f);
+        rgba[i + 3] = 255;
     }
+}
 
+// The template's AppIcon set holds the engine's default icon in every slot (tools/make_logo_art.py);
+// the project's iOS and macOS icons replace their own slots, so a project setting one keeps the
+// default on the other platform
+bool editor::Exporter::writeAppleAppIcon(const fs::path& appIconSetDir) {
+    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const MacOSProjectSettings& macOS = settings->getMacOSProjectSettings();
+    auto writeAppleIconPng = [&](const fs::path& sourcePath, const fs::path& outputPath, int size, bool opaque) -> bool {
+        fs::path source = resolveProjectFile(project, sourcePath);
+        int srcWidth = 0, srcHeight = 0, srcChannels = 0;
+        unsigned char* srcPixels = stbi_load(source.string().c_str(), &srcWidth, &srcHeight, &srcChannels, 4);
+        if (!srcPixels) {
+            setError("Apple icon could not be loaded: " + source.string());
+            return false;
+        }
+
+        std::vector<unsigned char> pixels((size_t)size * size * 4);
+        if (srcWidth == size && srcHeight == size) {
+            memcpy(pixels.data(), srcPixels, pixels.size());
+        } else {
+            stbir_resize_uint8_srgb(srcPixels, srcWidth, srcHeight, 0,
+                                    pixels.data(), size, size, 0, STBIR_RGBA);
+        }
+        stbi_image_free(srcPixels);
+        // App Store icons have no alpha
+        if (opaque) flattenAppIcon(pixels);
+
+        std::error_code ec;
+        fs::create_directories(outputPath.parent_path(), ec);
+        if (ec) {
+            setError("Failed to create Apple icon directory: " + ec.message());
+            return false;
+        }
+        if (!writePng(outputPath, size, size, 4, pixels.data(), size * 4, io::Durability::Cache)) {
+            setError("Failed to write Apple icon: " + outputPath.string());
+            return false;
+        }
+        return true;
+    };
+
+    // the slots of the template's Contents.json: the iOS App Store icon and the macOS sizes
+    const std::pair<const char*, int> macSlots[] = {
+        {"AppIcon-mac-16.png", 16},       {"AppIcon-mac-16@2x.png", 32},   {"AppIcon-mac-32.png", 32},
+        {"AppIcon-mac-32@2x.png", 64},    {"AppIcon-mac-128.png", 128},    {"AppIcon-mac-128@2x.png", 256},
+        {"AppIcon-mac-256.png", 256},     {"AppIcon-mac-256@2x.png", 512}, {"AppIcon-mac-512.png", 512},
+        {"AppIcon-mac-512@2x.png", 1024},
+    };
+    if (!ios.icon.empty() && !writeAppleIconPng(ios.icon, appIconSetDir / "AppIcon-iOS-1024.png", 1024, true)) return false;
+    if (!macOS.icon.empty()) {
+        for (const auto& [filename, size] : macSlots) {
+            if (!writeAppleIconPng(macOS.icon, appIconSetDir / filename, size, false)) return false;
+        }
+    }
     return true;
 }
 
@@ -8320,6 +8522,10 @@ const char* editor::Exporter::openEngineLicensePath() {
     return "licenses/OpenEngine-LICENSE.txt";
 }
 
+const char* editor::Exporter::dynamicLightingLicensePath() {
+    return "licenses/dynamiclighting-LICENSE.txt";
+}
+
 const char* editor::Exporter::vfxLicensePath() {
     return "licenses/vfx-lab-LICENSE.txt";
 }
@@ -8427,11 +8633,17 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The OpenEngine notice: " + error);
         return false;
     }
+    // every game links the light effects and presets (core/lighting), adapted from Dynamic
+    // Lighting (NOTICE.md, S105 R88)
+    if (!writeNotice(true, config.targetDir, dynamicLightingLicensePath(), engineSourceDir() / "core" / "lighting" / "LICENSE.dynamiclighting.txt", error)) {
+        setError("The Dynamic Lighting notice: " + error);
+        return false;
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
                                  "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;
@@ -8657,6 +8869,13 @@ editor::EmsdkInfo editor::Exporter::detectEmsdk(const std::string& overridePath)
         }
     }
 
+    // none of the user's: the pinned one the editor installed (S102 R8), with which a prebuilt web
+    // build links anyway
+    if (!info.found) {
+        const toolchains::EmsdkToolset pinned = toolchains::emsdk({});
+        if (!pinned.problem) tryRoot(pinned.root, "the pinned emsdk");
+    }
+
     return info;
 }
 
@@ -8718,6 +8937,8 @@ std::string editor::Exporter::webTreePathRefusal(const std::vector<fs::path>& ro
         if (const std::string refusal = webPathRefusal({root}); !refusal.empty()) return refusal;
         watch::LinkedDirectoryIterator it(root, fs::directory_options::skip_permission_denied, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
+            // an excluded folder never ships: its names need no check
+            if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
             if (++seen > maxEntries) {
                 return "Web builds on Windows check every file name for % and this project has more than " + std::to_string(maxEntries) +
                        " files in " + root.string() + ": too many to check";

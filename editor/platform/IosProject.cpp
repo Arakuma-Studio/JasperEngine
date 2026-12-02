@@ -7,10 +7,10 @@
 #include "Out.h"
 #include "io/AtomicFile.h"
 #include "platform/ExternalTools.h"
+#include "util/PngWriter.h"
 
 #include "stb_image.h"
 #include "stb_image_resize2.h"
-#include "stb_image_write.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -151,23 +151,22 @@ bool stageIosProject(const IosProjectSettings& settings, std::string& error) {
         !rewrite(project / "xcshareddata" / "xcschemes" / "JasperEnginePlayer.xcscheme", settings, error))
         return false;
 
-    // the icon: one 1024 px image (Xcode makes the other sizes)
+    // the icon: one 1024 px image (Xcode makes the other sizes) over the template's default in its
+    // AppIcon set (engine/workspaces/xcode/Assets.xcassets, whose Contents.json names it)
     if (!settings.iconPng.empty() && fs::is_regular_file(settings.iconPng, ec)) {
         int width = 0, height = 0, channels = 0;
         unsigned char* pixels = stbi_load(settings.iconPng.string().c_str(), &width, &height, &channels, 4);
         if (pixels) {
             std::vector<unsigned char> scaled(1024 * 1024 * 4);
             stbir_resize_uint8_srgb(pixels, width, height, 0, scaled.data(), 1024, 1024, 0, STBIR_RGBA);
-            // App Store icons have no alpha
-            for (size_t i = 3; i < scaled.size(); i += 4) scaled[i] = 255;
+            stbi_image_free(pixels);
+            Exporter::flattenAppIcon(scaled);
             const fs::path set = settings.projectDir / "Assets.xcassets" / "AppIcon.appiconset";
             fs::create_directories(set, ec);
-            stbi_write_png((set / "AppIcon-1024.png").string().c_str(), 1024, 1024, 4, scaled.data(), 1024 * 4);
-            stbi_image_free(pixels);
-            io::writeFileAtomic(set / "Contents.json",
-                                "{\n  \"images\" : [\n    {\n      \"filename\" : \"AppIcon-1024.png\",\n      \"idiom\" : \"universal\",\n"
-                                "      \"platform\" : \"ios\",\n      \"size\" : \"1024x1024\"\n    }\n  ],\n  \"info\" : {\n    \"author\" : \"xcode\",\n"
-                                "    \"version\" : 1\n  }\n}\n");
+            if (!writePng(set / "AppIcon-iOS-1024.png", 1024, 1024, 4, scaled.data(), 1024 * 4, io::Durability::Cache)) {
+                error = "cannot write the iOS app icon";
+                return false;
+            }
         }
     }
     return true;
@@ -181,7 +180,11 @@ bool buildIosProject(const IosProjectSettings& settings, CommandRunner& runner, 
 
     const XcodeChoice xcode = findXcode();
     if (!xcode.found()) {
-        notes.push_back("iOS needs a Mac with Xcode (" + xcode.missing + "): open " + project.string() + " on a Mac with Xcode to build and sign it");
+#ifdef __APPLE__
+        notes.push_back("iOS needs a Mac with Xcode (" + xcode.missing + "): open " + project.string() + " in Xcode to build and sign it");
+#else
+        notes.push_back("iOS needs a Mac with Xcode: open " + project.string() + " on one to build and sign it");
+#endif
         return true;
     }
     if (cancelled()) {

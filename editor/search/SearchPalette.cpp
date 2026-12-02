@@ -86,7 +86,7 @@ namespace {
         {"Audio Mixer", "window.audioMixer"}, {"Particle Effect", "window.particleEffect"}, {"Visual Effect Designer", "window.visualEffectDesigner"}, {"Sound Browser", "window.soundBrowser"}, {"Audio Captures", "window.audioCaptures"},
         {"Color Picker", "window.colorPicker"},
         {"Terrain", "window.terrain"}, {"Noise Graph", "window.noiseGraph"}, {"Voxel Volume", "window.voxelVolume"}, {"Voxel Slice", "window.voxelSlice"},
-        {"Input Actions", "window.inputActions"}, {"Navigation", "window.navigation"},
+        {"Input Actions", "window.inputActions"}, {"Navigation", "window.navigation"}, {"Lighting", "window.lighting"},
         {"Texture Synthesis", "window.textureSynthesis"}, {"Sprite Normal Map", "window.spriteNormals"}, {"Pixel Art Cleanup", "window.pixelArtCleanup"},
         {"Pixel Art Check", "window.pixelArtCheck"}, {"Physics Placement", "window.physicsPlacement"},
         {"MCP Server", "window.mcpActivity"}, {"Bookmarks", "window.bookmarks"}, {"Saved Data", "window.savedData"},
@@ -95,7 +95,7 @@ namespace {
         {"Frame Debugger", "window.frameDebugger"}, {"Systems", "window.systems"}, {"Jobs & Memory", "window.jobsMemory"},
         {"Mesh Optimization Audit", "window.meshAudit"}, {"Build Report", "window.buildReport"}, {"Crash Reports", "window.crashReports"}, {"Animation Statistics", "window.animationStatistics"},
         {"Sprite Preview", "window.spritePreview"}, {"Skinning Editor", "window.skinningEditor"}, {"Palette", "window.palette"}, {"Tile Palette", "window.tilePalette"},
-        {"Tileset Editor", "window.tilesetEditor"}, {"Title Designer", "window.titleDesigner"},
+        {"Tileset Editor", "window.tilesetEditor"}, {"Tile Rules", "window.tileRules"}, {"Title Designer", "window.titleDesigner"},
         {"Localization Tables", "window.localizationTables"}, {"Dialogue", "window.dialogue"}, {"Test Runner", "window.testRunner"}, {"Vertex Paint", "window.vertexPaint"},
     };
 

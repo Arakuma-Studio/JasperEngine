@@ -79,6 +79,8 @@ namespace jasperengine::pixelart{
 namespace jasperengine{
 
 	struct FoliageViewList;
+	class BakedLightingRuntime;
+	struct BakedLightingData;
 	// V1: what painted meshes bind (subsystem/VertexColorRenderer.h)
 	class VertexColorRenderer;
 	// S52 (component/SpriteBatchComponent.h)
@@ -575,6 +577,10 @@ namespace jasperengine{
 		// view-space normal too (DEPTH 'Cvn'), so the depth pre-pass gives Cavity normals that match
 		// its depth
 		bool cavityNormals = false;
+		// S105: a light of the scene has a pattern ('Lpt' on every pixel-lit variant), and the scene's
+		// bake has depth tiles (MESH field 1 on the lit meshes that are not baked receivers)
+		bool lightPatterns = false;
+		bool bakedDepthTiles = false;
 	};
 
 	// The uber pass's compile-time features (shader library phase 4): the property bits of a
@@ -674,6 +680,9 @@ namespace jasperengine{
 		bool vertexColor3 = false;
 		bool vertexColor4 = false;
 		bool textureRect = false;
+		// its own texture rect is part of the texture (a sprite frame, an atlas tile), not only
+		// the material's Tiling and Offset: Stochastic Tiling would read the neighbours
+		bool textureRectFrame = false;
 		bool skinning = false;
 		bool morphTarget = false;
 		bool morphNormal = false;
@@ -702,6 +711,9 @@ namespace jasperengine{
 		// the shader is the engine's Lit (empty, or a builtin:lit reference; not a fork or a
 		// library shader): the one 'Dlo' applies to
 		bool builtinLit = true;
+		// S105: a baked receiver submesh (BakedLightingRuntime::isReceiver): the field of MESH bits
+		// 60-61 it asks for (ShaderPool::BakedLighting: 0 none, 2 masks, 3 masks and bounce)
+		uint8_t bakedLighting = 0;
 		// mesh
 		bool receiveLights = true;
 		bool receiveIBL = true;
@@ -778,6 +790,11 @@ namespace jasperengine{
 		// the sub-pixel smoothing's move of the image, base pixels (x right, y up of the image)
 		Vector2 shift;
 		Vector4 letterboxColor = Vector4(0, 0, 0, 1);
+		// Keep Project Canvas (S41 addendum A): the world over the project's view, no bars, the
+		// canvas and input untouched; layout.extentWidth/Height the base pixels it spans
+		bool keepCanvas = false;
+		// a perspective camera's: the z = 0 plane at k screen pixels per base pixel
+		bool perspective = false;
 	};
 
 	// The shaders one submesh draws with
@@ -2069,6 +2086,14 @@ namespace jasperengine{
 			int profileBits = 0;
 			LightShading shading = LightShading::BOTH;
 			bool active = false;      // enabled, on an active entity, giving light
+			// S105: its Mode (a change picks again), and while it samples the scene's bake its first
+			// per-light vector (packBakedLight; zero otherwise)
+			LightBakeMode bakeMode = LightBakeMode::REALTIME;
+			Vector4 baked;
+			// its second vector (packBakedLight2: the pattern's values, the baked range), and whether it
+			// samples the bake now
+			Vector4 baked2;
+			bool bakedSampling = false;
 
 			bool operator==(const SceneLight& other) const;
 		};
@@ -2115,7 +2140,8 @@ namespace jasperengine{
 		object_light_records_t lightRecordsBlock;
 		// a lights' block with the records form's tail, and where the frame's capsules and 2D
 		// lights start among the records (after the scene lights)
-		Vector4 lightBlockScratch[24];
+		// (the block form with a baked receiver's members and vectors: 4 + 4 C + 3 + C at C 16)
+		Vector4 lightBlockScratch[4 + 5 * MAX_LIGHTS_PER_OBJECT + 3];
 		int lightDataCapsuleBase = 0;
 		int lightData2DBase = 0;
 		TextureRender lightRecords;
@@ -2131,6 +2157,39 @@ namespace jasperengine{
 		static constexpr uint8_t LIGHT_RECORDS_LIGHTS = 1;
 		static constexpr uint8_t LIGHT_RECORDS_CAPSULES = 2;
 		static constexpr uint8_t LIGHT_RECORDS_2D = 4;
+		static constexpr uint8_t LIGHT_RECORDS_BAKED = 8;
+		// S105: where the frame's baked per-light rows start among the records (-1: none this frame)
+		int lightDataBakedBase = -1;
+		Entity bakedViewLight = NULL_ENTITY;
+		// S105 (RenderSystemBakedLighting.cpp): the scene's bake as the renderer holds it: its array
+		// texture, the data and state revisions it follows, whether some light samples it this
+		// frame (its per-light rows are written then), and the materials whose variant left it out
+		TextureRender bakedLightingTexture;
+		// the bake's depth atlas (R16F, texelFetch; R37, R38)
+		TextureRender bakedDepthTexture;
+		// a light with a pattern this update, one since load() (the variants keep 'Lpt'), and what the
+		// meshes loaded with
+		bool scenePatterns = false;
+		bool patternLightSeen = false;
+		bool loadedLightPatterns = false;
+		bool loadedBakedDepthTiles = false;
+		// R39: the BAKED lights with a depth tile whose slot draws only casters that are not
+		// contributors, and the bounds of those casters (the last update's)
+		std::unordered_set<Entity> bakedSlotLights;
+		std::vector<AABB> nonContributorCasters;
+		// R31: the engine's own load of the scene's .lightbake (a player's; the editor hands its own
+		// over first): the path it tried, the load in flight, what it loaded
+		struct BakedLightingLoad;
+		std::shared_ptr<BakedLightingLoad> bakedLoad;
+		jobs::Task<void> bakedLoadJob;
+		std::string bakedLoadPath;
+		std::shared_ptr<const BakedLightingData> bakedLoaded;
+		uint64_t bakedLightingDataRevision = 0;
+		uint64_t bakedLightingStateRevision = 0;
+		bool bakedLightRows = false;
+		std::map<std::pair<Entity, unsigned int>, std::string> bakedLightingFallbacks;
+		// (meshes may load on the scene loading thread)
+		mutable std::mutex bakedLightingFallbacksMutex;
 		light_occlusion_t lightOcclusionBlock;
 		LightingFeatureState lighting;
 		// the camera pass being drawn: its contact mask (null: white), whether it draws OIT
@@ -2470,6 +2529,7 @@ namespace jasperengine{
 		float dynamicResolutionOverride = 0.0f;
 		// > 0: GPU milliseconds given to the controller in place of a measurement (MCP fake_gpu_ms)
 		float dynamicResolutionFakeGpuMs = 0.0f;
+		float dynamicResolutionFedFakeGpuMs = 0.0f;   // the pin the controller's measurements came from
 		// running, it keeps the GPU timer on for its GPU law (S15 R5)
 		bool dynamicResolutionGpuTiming = false;
 		void setDynamicResolutionGpuTiming(bool on);
@@ -2639,7 +2699,8 @@ namespace jasperengine{
 		// the main camera's of the view being drawn (the Game view's own in a secondary view)
 		const PixelPerfectDrive* viewPixelPerfect() const;
 		bool makePixelPerfectDrive(Entity cameraEntity, const CameraComponent& camera, const PixelPerfectCameraComponent& component,
-		                           bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive) const;
+		                           bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive,
+		                           const Rect& projectView) const;
 		void applyPixelPerfectClips(CameraComponent& camera, const PixelPerfectDrive& drive) const;
 		// R8: the view at the camera's snapped position, its residual into the drive (shift)
 		void snapPixelPerfectView(CameraComponent& camera, const Transform& transform, PixelPerfectDrive& drive) const;
@@ -2719,7 +2780,7 @@ namespace jasperengine{
 		// the object's lights of a variant into its blocks (the Tiled form for 'Til')
 		void applyObjectLights(ObjectRender& render, int slotVS, unsigned int sizeVS, int slotFS, unsigned int sizeFS,
 		                       std::pair<int, int> slotLightRecords, const LightDataTail& tail, const MeshComponent& mesh,
-		                       uint64_t properties, uint32_t& builtLightBits);
+		                       uint64_t properties, uint32_t& builtLightBits, Entity entity = NULL_ENTITY, unsigned int submesh = 0);
 		// the records form's tail of a variant's lights' block (includes/lights.glsl LIGHT_DATA_TAIL)
 		static LightDataTail resolveLightDataTail(ShaderData& shaderData);
 	public:
@@ -2729,6 +2790,44 @@ namespace jasperengine{
 	private:
 		// its values for a draw of the mesh in the pass being drawn, into the block's bytes
 		void writeLightDataTail(const LightDataTail& tail, const MeshComponent& mesh, uint64_t properties, unsigned char* block, size_t size) const;
+
+		//-----S105 baked lighting (RenderSystemBakedLighting.cpp)-----
+		// once a frame after the scene lights: the bake's texture and variants on a new bake, R35's
+		// guards for what changed, each light's per-light vector; nothing without baked data
+		void updateBakedLighting(bool& restructured);
+		// R31: the scene's .lightbake into its runtime (wait: at once, on this thread: a build listing
+		// the variants of a scene the editor has not drawn)
+		void syncBakedLightingFile(bool wait);
+		// R39: whether a mesh that is not a contributor and casts shadows reaches the light's range
+		bool nonContributorCasterInRange(const Vector3& position, float range) const;
+		void releaseBakedLighting();
+		// the variant field a submesh asks for (SubmeshShaderInputs::bakedLighting)
+		uint8_t bakedLightingInput(Entity entity, unsigned int submesh) const;
+		// a baked receiver variant's members of its lights' block for a draw (the placement, the
+		// layers, the per-light vectors and the Draw Mode view)
+		void writeBakedLightingTail(const LightDataTail& tail, Entity entity, unsigned int submesh, const MeshComponent& mesh,
+		                            uint64_t properties, bool records, unsigned char* block, size_t size) const;
+		void applyBakedLighting(Submesh& submesh, ObjectRender& render);
+	public:
+		// S105 R56: the first per-light vector of a light that samples the bake (zero for every other
+		// light, which then draws as a Realtime light: R13)
+		static Vector4 packBakedLight(const BakedLightingRuntime* baked, Entity entity, const LightComponent& light);
+		// its second vector: the pattern's values at the light effects' time, w the baked range of a
+		// light that samples its depth tile
+		static Vector4 packBakedLight2(const BakedLightingRuntime* baked, Entity entity, const LightComponent& light, double seconds);
+		const TextureRender& getBakedDepthTexture() const { return bakedDepthTexture; }
+		// R39: whether the light's slot draws only the casters that are not contributors
+		bool isBakedShadowSlot(Entity light) const { return bakedSlotLights.count(light) > 0; }
+		// R55: the submeshes whose variant was built without the baked lighting (past the bind
+		// limits), with their material's name, for the variant_without_baked_lighting finding
+		struct BakedLightingFallback {
+			Entity entity = NULL_ENTITY;
+			unsigned int submesh = 0;
+			std::string material;
+		};
+		std::vector<BakedLightingFallback> getBakedLightingFallbacks() const;
+		TextureRender& getBakedLightingTexture() { return bakedLightingTexture; }
+	private:
 		// the records form's block (includes/lights.glsl, LIGHTS_FS_RECORDS): the object's pixel
 		// lights as rows of u_lightRecords
 		void buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block) const;
@@ -2745,8 +2844,9 @@ namespace jasperengine{
 		uint64_t lightRecordUploads = 0;
 		const TextureRender& getLightRecordsTexture() const { return lightRecords; }
 	private:
-		// a submesh variant's S57 blocks and textures: resolved at load, bound per draw
-		void loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData);
+		// a submesh variant's S57 blocks and textures: resolved at load, bound per draw (standIn: the
+		// shader is another variant's, drawing until the submesh's own is ready)
+		void loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData, bool standIn);
 		void applyLightingFeatures(Submesh& submesh, ObjectRender& render, const MeshComponent& mesh);
 		// the Hair shading model's values into a lobe variant's u_fs_pbrParams
 		void writePbrHairBlock(const Submesh& submesh, unsigned char* block, size_t size) const;
@@ -3513,7 +3613,6 @@ namespace jasperengine{
 			int normalOffset = -1;
 			int tangentOffset = -1;
 			int uv1Offset = -1;
-			int uv2Offset = -1;
 			int colorOffset = -1;
 			// other attributes baked by role (setBatchAttributeRole)
 			std::vector<std::pair<int, BatchAttributeRole>> extraAttributes;
@@ -3661,6 +3760,17 @@ namespace jasperengine{
 		void flushHeldBatchDraws();
 		bool batchingActive() const { return batchPassActive; }
 		// colour pass: drawn alone (drawMesh) or held for a batch
+		// the instance fast path (docs/specs/instance-fast-path.md): a draw of the opaque queue that
+		// would equal the previous one but for its object block becomes one more instance of that
+		// draw's batch, with none of its per-draw work. instanceRepeatable: whether a mesh's draw can
+		// be such a repeat at all; isRepeatDraw: whether cur repeats prev; drawRepeatInstance appends
+		// it to the batch runRender's draw is held in (false: draw it the full way)
+		bool instanceRepeatable(const OpaqueRenderData& entry) const;
+		bool isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const;
+		bool drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender, int runLod, PipelineType pipType,
+		                        int instanceView, const LodView* lodView);
+		// the level the last drawMesh drew (-1: none, or a fade), the fast path's run level
+		int passDrawnLod = -1;
 		bool submitMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType,
 		                InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView);
 		bool submitUI(Entity entity, UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride);
@@ -4270,6 +4380,9 @@ namespace jasperengine{
 		// the Draw Mode of the frame's view (the Scene view in Edit mode; editor only), and the
 		// channel of its Vertex Color mode
 		void setDrawMode(ViewDrawMode drawMode, ViewVertexColorChannel vertexColorChannel = ViewVertexColorChannel::RGB);
+		// the Mixed light whose coverage alone the Baked Shadow Mask Draw Mode shows (S105 R69;
+		// NULL_ENTITY: every light's)
+		void setBakedViewLight(Entity light){ bakedViewLight = light; }
 		// a mesh drawn in the Vertex Color Draw Mode waits for its view variant (drawn shaded meanwhile)
 		bool isVertexColorViewPending() const;
 		// the scene's Vertex Colors components on their meshes (V1 R11-R16), made on first use;
@@ -4422,6 +4535,9 @@ namespace jasperengine{
 		// apply (a shader reading the base colour texture itself, includes/base_color_fs.glsl)
 		static void resolveOverrideTextures(const MeshComponent& mesh, Submesh& submesh);
 		static std::string getBaseColorMainTexture(const MeshComponent& mesh, const Submesh& submesh);
+		// the texture rect a submesh draws with: its own (a sprite's frame) with its material's
+		// Tiling and Offset over it (Material::uvTransform)
+		static Rect getDrawnTextureRect(const Submesh& submesh);
 		// the base colour texture a loaded submesh's main @texture binds is not the one it would
 		// now (one set, changed or cleared since the load: a reload binds it)
 		static bool baseColorMainTextureStale(const MeshComponent& mesh, Submesh& submesh);
@@ -4711,6 +4827,10 @@ namespace jasperengine{
 		PlanarReflectionStats planarReflectionStats;
 		PlanarReflectionStats lastPlanarReflectionStats;
 	public:
+		// the instance fast path (docs/specs/instance-fast-path.md), on by default; off: every opaque
+		// draw walks drawMesh (JASPER_INSTANCE_FAST_PATH=0 at start, tests through the setter)
+		static bool isInstanceFastPathEnabled();
+		static void setInstanceFastPathEnabled(bool enabled);
 		bool hasPendingMeshLods() const;
 
 		// the detail levels the main view (draw()) drew in its last frame

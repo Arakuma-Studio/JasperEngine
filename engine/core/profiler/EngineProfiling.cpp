@@ -13,6 +13,7 @@
 #include "Profiler.h"
 #include "Scene.h"
 #include "System.h"
+#include "ecs/SystemScheduler.h"
 #include "jobs/JobSystem.h"
 #include "pool/AnimationClipPool.h"
 #include "registry/PhysicsLayers.h"
@@ -329,7 +330,22 @@ CommandLineOptions parseCommandLine(const std::vector<std::string>& args){
     return options;
 }
 
+// an ECS system's run (SystemScheduler): a scope of its name while recording, nothing otherwise;
+// systems run on the main thread and the workers, and nest in no other system
+static thread_local bool systemScopeBegun = false;
+
+static void onSystemBegin(const char* name){
+    systemScopeBegun = isEnabled() && beginScope(internName(name));
+}
+
+static void onSystemEnd(){
+    if (systemScopeBegun)
+        endScope();
+    systemScopeBegun = false;
+}
+
 void engineInit(const std::vector<std::string>& args){
+    SystemScheduler::setProfilerHooks(onSystemBegin, onSystemEnd);
     jobs::ProfilerHooks hooks;
     hooks.onThreadStart = onThreadStart;
     hooks.onJobBegin = onJobBegin;
@@ -377,6 +393,7 @@ void engineFrameEnd(bool scenesLoaded){
 }
 
 void engineShutdown(){
+    SystemScheduler::setProfilerHooks(nullptr, nullptr);
     jobs::setProfilerHooks(jobs::ProfilerHooks());
 }
 

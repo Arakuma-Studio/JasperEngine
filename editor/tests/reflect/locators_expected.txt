@@ -37,8 +37,9 @@
 1099 terrainworld/worldData terrain_world
 1101 grid/importSource any
 1102 tilemaplayer/tileset tileset
+1102 tilemaplayer/tileRules tile_rules
 1104 titleart/title title_art
 1108 dialoguerunner/dialogue dialogue
 1111 vertexcolors/data vertex_colors
 1112 fogzone/profile fog_profile
-1116 visualeffect/effect visual_effect
+1119 mapimport/source map_source

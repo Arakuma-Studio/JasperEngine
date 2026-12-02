@@ -1338,6 +1338,7 @@ Entities are plain integers (`0` = none).
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |
+| `rebuildPhysics([keepVelocity])` (method) | the scene's 2D and 3D physics worlds made again from its components, as at a Play's start: a level rebuilt in place then runs as in a fresh Play. Bodies where their Transforms are, still unless `keepVelocity`; touching contacts fire no Exit/Enter; handles stay valid. Returns false when called inside the physics step (it runs when the step ends). `jasper://docs/physics` "Repeatable runs" |
 | `sceneTime` (number, rw), `sceneTimePaused` (bool, rw) | the scene clock game-time shaders animate on (`Water.getTime(scene)`): seconds the scene has run, scaled by `Time.timeScale`; set it to jump the animation, pause it to hold it while the game runs (it already holds while the game is paused) |
 | `fixedTimestep` (number, rw) | the fixed step (seconds) while this is the main scene, 0 = the project's (default); the scene setting `fixed_timestep`. A load into this scene applies it before its scripts' `init`; a load into a scene without one after it brings the project's back. Setting it at runtime takes effect at the next load: change the running step with `Time.fixedDeltaTime` |
 | `physics2DSubSteps` (integer, rw) | Box2D sub-steps of each fixed step, 1-16 (default 4); the scene setting `physics_2d_sub_steps` |
@@ -2350,7 +2351,8 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
 | `setNormalTexture([submesh,] path)`, `setNormalTexture(id, TextureData)`, `getNormalTexture([submesh])` | methods: the normal map of submesh 0 or of a submesh (tangent-space, OpenGL convention, green up; on sprites, tilemaps and polygons it answers Light 2Ds whose `height` is above 0; same size and frame layout as the colour texture; a Tilemap's submesh `i` is the tileset of its colour texture `i`) |
 | `material` | rw `Material`; `getMaterial([submesh])`, `setMaterial([submesh,] mat)` |
-| `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights`, `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
+| `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights` (false on a new Sprite, Tilemap or TilemapLayer), `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
+| `contributeBakedLighting` (it occludes in and receives the scene's light bake), `lightmapScale` (its Scale In Lightmap) | ro (set in the editor) |
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
 | `renderOnTop` (drawn over the world, its own faces still hiding each other, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
@@ -2369,7 +2371,8 @@ template works). A walk of the scene's meshes: load once, not every frame.
 `metallicRoughnessTexture`, `occlusionTexture`, `normalTexture` (a `Texture` assigned is copied:
 `m.emissiveTexture = m.baseColorTexture`), `lighting`
 (`MaterialLighting.*`: the stages evaluating the object's lights; set it on the copy
-`getMaterial(i)` returns, then `setMaterial(i, m)`), `stochasticTiling` (Stochastic Tiling of
+`getMaterial(i)` returns, then `setMaterial(i, m)`), `uvScale` and `uvOffset` (`Vector2`:
+Tiling and Offset of the maps on the first UV set; a tiled mesh draws outside instancing batches), `stochasticTiling` (Stochastic Tiling of
 the built-in Lit's maps) with `stochasticCellSize`, `stochasticBlendSharpness`, `stochasticContrast`
 and `stochasticRotation` (see the shaders guide). Shader library (same copy-then-set rule):
 `shader` (`""` built-in Lit, `"library:<name>"`, or a fork), `blendMode`
@@ -2964,7 +2967,9 @@ every sprite, tile, UI element and particle on whole base pixels.
 - rw: `enabled`, `referenceResolution` (`Vector2`, `(0, 0)` = the project canvas), `upscaleMode`
   (`PixelUpscaleMode.INTEGER`, `INTEGER_EXPAND`, `STRETCH_FILL`), `upscaleRenderTexture`,
   `pixelSnapping`, `rotationMode` (`PixelRotation.STEPS_90`, `ON_GRID`), `subpixelSmoothing`,
-  `letterboxColor` (`Vector4`).
+  `letterboxColor` (`Vector4`), `keepProjectCanvas` (the world alone on the grid over the project's
+  view; the canvas and HTML UI keep the project's resolution; a perspective camera's z = 0 plane),
+  `assetsPixelsPerUnit` (0 = the project's Pixels Per Unit).
 - ro, the layout of this frame: `pixelRatio` (k), `baseResolution`, `targetResolution`
   (`Vector2`), `viewport` (`Rect`, screen pixels), `snappedPosition` (`Vector3`, where the camera
   draws from), `subpixelOffset` (`Vector2`, base pixels), `cropped`.
@@ -3180,6 +3185,28 @@ distance), `shadowDistance` (metres, 0: the scene's or the tier's), `shadowAngul
 `requestShadowUpdate()` redraws an On Demand light's maps. Contact shadows (directional and spot
 lights with shadows): `contactShadows`, `contactShadowLength` (metres), `contactShadowThickness`
 (metres), `contactShadowSampleCount` (8..16; `jasper://docs/lighting`).
+Light effects (an animated multiplier on the intensity, on game time; no bake, never written to
+`intensity`) rw: `effect` (`LightEffect.*`), `effectSpeed` (a multiplier on its rate, >= 0),
+`effectMinimum` (0-1, the lowest multiplier), `effectPhase` (0-1), `effectRate` (1-120 Hz, the
+steps a second of `FLICKER`, `RANDOM`, `STROBE`), `effectSeed` (0: from the entity); ro
+`effectValue` (this frame's multiplier, 1 without an effect). `applyPreset(id)` sets the fields a
+built-in preset lists (`"candle"`, `"fire"`, `"strobe"`, `"lightning"`, `"rotary_warning_light"`
+...; false and an error listing the ids for an unknown one). Baked lighting rw: `bakeMode`
+(`LightBakeMode.REALTIME/MIXED`; MIXED only on point and spot lights), `pattern`
+(`LightPattern.*`; `DISCOBALL` only on a point light), `patternSpeed` (negative reverses),
+`patternFrequency`, `patternPhase` (0-1), `rotorCenter` (-1..1), `discoVerticalSpeed`,
+`shimmerScale`, `shimmerMinimum` (0-1), `indirectMultiplier` (>= 0), `bounceTint` (Vector3,
+linear); ro `bakeBounce` (set in the editor), `bakeState` (`LightBakeState.NONE` Realtime,
+`NOT_BAKED`, `BAKED`, `STALE`, `OVERFLOW`: only `BAKED` takes its static shadows from the bake).
+
+```lua
+local lamp = Light(self.scene, self.scene:findEntity("Lamp"))
+lamp.effect = LightEffect.CANDLE
+lamp.effectMinimum = 0.4
+lamp:applyPreset("fluorescent_starter")
+if lamp.bakeMode == LightBakeMode.MIXED then print("its static shadows come from the bake") end
+print(lamp.effectValue)
+```
 
 Light2D rw: `enabled`, `color` (Vector3), `intensity`, `range`, `falloff`, `height`,
 `shadows`, `shadowBias`, `shadowSoftness`, `mapResolution`; methods `setColor(r,g,b)`,
@@ -4327,6 +4354,10 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `MaterialAlphaMode` | `AUTO`, `ALPHA_OPAQUE`, `MASK`, `BLEND` |
 | `MaterialLighting` | `AUTO`, `PIXEL`, `VERTEX`, `MIXED`, `NONE` |
 | `LightShading` | `BOTH`, `PIXEL`, `VERTEX` |
+| `LightBakeMode` | `REALTIME`, `MIXED` (`light.bakeMode`) |
+| `LightBakeState` | `NONE`, `NOT_BAKED`, `BAKED`, `STALE`, `OVERFLOW` (a Mixed light against the scene's bake) |
+| `LightEffect` | `NONE`, `PULSE`, `FLICKER`, `RANDOM`, `STROBE`, `CANDLE`, `FIRE`, `GENERATOR`, `LIGHTNING`, `PULSAR`, `FLUORESCENT_STARTER`, `FLUORESCENT_CLICKER`, `FLUORESCENT_RANDOM`, `CLOUDY`, `OVERCAST` (`light.effect`) |
+| `LightPattern` | `NONE`, `WAVE`, `INTERFERENCE`, `ROTOR`, `SHOCK`, `DISCO`, `DISCOBALL`, `WATER_SHIMMER`, `FIRE_SHIMMER` (`light.pattern`) |
 | `AreaLightShape` | `RECTANGLE`, `DISC` (`light.areaShape`) |
 | `LightState` | `OFF`, `ON`, `AUTO` |
 | `ShadowQuality` | `NONE`, `LOW`, `MEDIUM`, `HIGH` |

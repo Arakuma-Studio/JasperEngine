@@ -11,6 +11,7 @@
 // sources, scenes and data files always ship (only the file types below can be stripped).
 
 #include "Project.h"
+#include "util/BuildGlob.h"
 
 #include <set>
 #include <string>
@@ -21,19 +22,6 @@ namespace jasperengine::editor {
     // MCP and the Build Report: "ship_all", "referenced_only"
     const char* assetStrippingModeName(AssetStrippingMode mode);
     bool assetStrippingModeFromName(const std::string& name, AssetStrippingMode& mode);
-
-    namespace buildglob {
-        // A project-relative glob: '*' within one path segment, '**' across segments, '?' one
-        // character. A glob without wildcards names that file, or everything below that folder.
-        bool matches(const std::string& glob, const std::string& projectRelative);
-        // The first of `globs` that matches, or nullptr
-        const std::string* firstMatch(const std::vector<std::string>& globs, const std::string& projectRelative);
-        // What the Project window adds for a selected file ("assets/ui/logo.png") or folder
-        // ("assets/levels/**")
-        std::string forSelection(const std::string& projectRelative, bool folder);
-        // false with the fix in error: empty, absolute, "..", a backslash
-        bool isValid(const std::string& glob, std::string& error);
-    }
 
     // The settings with one glob added (on) or removed (off) from Always Include or Exclude From
     // Build: the Project window's toggles

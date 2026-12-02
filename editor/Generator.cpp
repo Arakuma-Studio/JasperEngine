@@ -18,6 +18,7 @@
 #include "util/SafeWrite.h"
 #include "util/ShellEnv.h"
 #include "util/Util.h"
+#include "toolchains/Toolchains.h"
 #include "render/shadow/ShadowTiers.h"
 #include "render/LightingTiers.h"
 #include "engine_lua_stubs.h"
@@ -31,6 +32,7 @@
 #include "lua.h"
 #include "Jolt/Jolt.h"
 #include "Jolt/Physics/Collision/ObjectLayer.h"
+#include "asset/ExcludedFolders.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -1243,7 +1245,7 @@ void editor::Generator::writeSourceFiles(const fs::path& projectPath, const fs::
                 // Hidden and build directories hold the generated sources the
                 // target already compiles through PROJECT_SOURCE.
                 const std::string name = it->path().filename().string();
-                if (it->is_directory() && (name.empty() || name[0] == '.' || name == "build")) {
+                if (it->is_directory() && (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path()))) {
                     it.disable_recursion_pending();
                     continue;
                 }
@@ -1578,7 +1580,8 @@ std::string luaPropertyType(const ScriptProperty& prop, const std::map<std::stri
         case ScriptPropertyType::Bool: return "boolean";
         case ScriptPropertyType::Int: return "integer";
         case ScriptPropertyType::Float: return "number";
-        case ScriptPropertyType::String: return "string";
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: return "string";
         case ScriptPropertyType::Vector2: return "Vector2";
         case ScriptPropertyType::Vector3:
         case ScriptPropertyType::Color3: return "Vector3";
@@ -2062,7 +2065,7 @@ void collectCppSources(const fs::path& root, std::vector<std::string>& out, std:
         // as script discovery (Generator::writeSourceFiles): hidden and build directories hold
         // generated sources and build trees
         if (it->is_directory(entryEc)) {
-            if (name.empty() || name[0] == '.' || name == "build") {
+            if (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path())) {
                 it.disable_recursion_pending();
             }
             continue;
@@ -2655,7 +2658,10 @@ std::string editor::Generator::checkBuildTools(bool requireEditorCompatibility, 
 #elif defined(__APPLE__)
     hasCompiler = commandExists("clang++") || commandExists("g++");
 #else
-    hasCompiler = commandExists("g++") || commandExists("clang++");
+    // the pinned Clang toolchain, installed and chosen, is a compiler too: a Linux game builds with it
+    // alone (S102 R18, AC4: no system compiler at all)
+    const toolchains::LinuxToolchain pinned = toolchains::linuxToolchain({});
+    hasCompiler = commandExists("g++") || commandExists("clang++") || (!pinned.system && !pinned.problem && !pinned.root.empty());
 #endif
 
     if (!hasCompiler) {

@@ -62,6 +62,7 @@ namespace {
     struct State {
         std::vector<Entry> drawn;   // this frame's modals, in drawing order
         std::vector<std::string> openTitles;    // the last complete frame's modals
+        bool progressOpen = false;              // one of them is a progress modal
         bool hasTop = false;
         Entry top;                  // the last complete frame's top-most modal
         // an agent's answer to `top`, for its next drawing
@@ -387,7 +388,11 @@ void EditorModal::endFrame() {
     s.hasTop = false;
     s.top = Entry();
     s.openTitles.clear();
-    for (const Entry& entry : s.drawn) s.openTitles.push_back(entry.title);
+    s.progressOpen = false;
+    for (const Entry& entry : s.drawn) {
+        s.openTitles.push_back(entry.title);
+        s.progressOpen = s.progressOpen || entry.role == Role::Progress;
+    }
 
     // top-most first; a progress modal has nothing to answer, so the one under it is reported
     ImGuiContext& g = *ImGui::GetCurrentContext();
@@ -547,6 +552,10 @@ std::string EditorModal::takeAnswerError() {
 bool EditorModal::isOpen(const std::string& title) {
     const std::vector<std::string>& titles = state().openTitles;
     return std::find(titles.begin(), titles.end(), title) != titles.end();
+}
+
+bool EditorModal::progressOpen() {
+    return state().progressOpen;
 }
 
 void EditorModal::reset() {

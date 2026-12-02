@@ -42,6 +42,7 @@
 #include "Polygon.h"
 #include "Terrain.h"
 #include "Light.h"
+#include "lighting/LightingTypes.h"
 #include "Light2D.h"
 #include "ShadowCaster2D.h"
 #include "CapsuleShadowCaster.h"
@@ -1607,6 +1608,56 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addVariable("VERTEX", LightShading::VERTEX)
         .endNamespace();
 
+    // baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md): a Light's Mode, its
+    // state against the scene's bake, its effect and its pattern
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightBakeMode")
+        .addVariable("REALTIME", LightBakeMode::REALTIME)
+        .addVariable("MIXED", LightBakeMode::MIXED)
+        .endNamespace();
+
+    // (C++'s OVERFLOWED: OVERFLOW is a macro of MSVC's math.h)
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightBakeState")
+        .addVariable("NONE", LightBakeState::NONE)
+        .addVariable("NOT_BAKED", LightBakeState::NOT_BAKED)
+        .addVariable("BAKED", LightBakeState::BAKED)
+        .addVariable("STALE", LightBakeState::STALE)
+        .addVariable("OVERFLOW", LightBakeState::OVERFLOWED)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightEffect")
+        .addVariable("NONE", LightEffect::NONE)
+        .addVariable("PULSE", LightEffect::PULSE)
+        .addVariable("FLICKER", LightEffect::FLICKER)
+        .addVariable("RANDOM", LightEffect::RANDOM)
+        .addVariable("STROBE", LightEffect::STROBE)
+        .addVariable("CANDLE", LightEffect::CANDLE)
+        .addVariable("FIRE", LightEffect::FIRE)
+        .addVariable("GENERATOR", LightEffect::GENERATOR)
+        .addVariable("LIGHTNING", LightEffect::LIGHTNING)
+        .addVariable("PULSAR", LightEffect::PULSAR)
+        .addVariable("FLUORESCENT_STARTER", LightEffect::FLUORESCENT_STARTER)
+        .addVariable("FLUORESCENT_CLICKER", LightEffect::FLUORESCENT_CLICKER)
+        .addVariable("FLUORESCENT_RANDOM", LightEffect::FLUORESCENT_RANDOM)
+        .addVariable("CLOUDY", LightEffect::CLOUDY)
+        .addVariable("OVERCAST", LightEffect::OVERCAST)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightPattern")
+        .addVariable("NONE", LightPattern::NONE)
+        .addVariable("WAVE", LightPattern::WAVE)
+        .addVariable("INTERFERENCE", LightPattern::INTERFERENCE)
+        .addVariable("ROTOR", LightPattern::ROTOR)
+        .addVariable("SHOCK", LightPattern::SHOCK)
+        .addVariable("DISCO", LightPattern::DISCO)
+        .addVariable("DISCOBALL", LightPattern::DISCOBALL)
+        .addVariable("WATER_SHIMMER", LightPattern::WATER_SHIMMER)
+        .addVariable("FIRE_SHIMMER", LightPattern::FIRE_SHIMMER)
+        .endNamespace();
+
 #ifdef JASPERENGINE_PHYSICS_2D
     luabridge::getGlobalNamespace(L)
         .beginNamespace("Collider2DType")
@@ -2476,6 +2527,29 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("contactShadowLength", &Light::getContactShadowLength, &Light::setContactShadowLength)
         .addProperty("contactShadowThickness", &Light::getContactShadowThickness, &Light::setContactShadowThickness)
         .addProperty("contactShadowSampleCount", &Light::getContactShadowSampleCount, &Light::setContactShadowSampleCount)
+        // baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R79): Mode, the
+        // effect (effectValue: this frame's multiplier), the pattern and bounce light
+        .addProperty("bakeMode", &Light::getBakeMode, &Light::setBakeMode)
+        .addProperty("effect", &Light::getEffect, &Light::setEffect)
+        .addProperty("effectSpeed", &Light::getEffectSpeed, &Light::setEffectSpeed)
+        .addProperty("effectMinimum", &Light::getEffectMinimum, &Light::setEffectMinimum)
+        .addProperty("effectPhase", &Light::getEffectPhase, &Light::setEffectPhase)
+        .addProperty("effectRate", &Light::getEffectRate, &Light::setEffectRate)
+        .addProperty("effectSeed", &Light::getEffectSeed, &Light::setEffectSeed)
+        .addProperty("effectValue", &Light::getEffectValue)
+        .addProperty("bakeState", &Light::getBakeState)
+        .addProperty("pattern", &Light::getPattern, &Light::setPattern)
+        .addProperty("patternSpeed", &Light::getPatternSpeed, &Light::setPatternSpeed)
+        .addProperty("patternFrequency", &Light::getPatternFrequency, &Light::setPatternFrequency)
+        .addProperty("patternPhase", &Light::getPatternPhase, &Light::setPatternPhase)
+        .addProperty("rotorCenter", &Light::getRotorCenter, &Light::setRotorCenter)
+        .addProperty("discoVerticalSpeed", &Light::getDiscoVerticalSpeed, &Light::setDiscoVerticalSpeed)
+        .addProperty("shimmerScale", &Light::getShimmerScale, &Light::setShimmerScale)
+        .addProperty("shimmerMinimum", &Light::getShimmerMinimum, &Light::setShimmerMinimum)
+        .addProperty("bakeBounce", &Light::isBakeBounce)
+        .addProperty("indirectMultiplier", &Light::getIndirectMultiplier, &Light::setIndirectMultiplier)
+        .addProperty("bounceTint", &Light::getBounceTint, &Light::setBounceTint)
+        .addFunction("applyPreset", &Light::applyPreset)
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -2762,6 +2836,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("castShadows", &Mesh::isCastShadows, &Mesh::setCastShadows)
         .addProperty("staticShadowCaster", &Mesh::isStaticShadowCaster, &Mesh::setStaticShadowCaster)
         .addProperty("receiveShadows", &Mesh::isReceiveShadows, &Mesh::setReceiveShadows)
+        // baked dynamic lighting (S105 R14), set in the editor
+        .addProperty("contributeBakedLighting", &Mesh::isContributeBakedLighting)
+        .addProperty("lightmapScale", &Mesh::getLightmapScale)
         .addProperty("lodEnabled", &Mesh::isLodEnabled, &Mesh::setLodEnabled)
         .addProperty("lodBias", &Mesh::getLodBias, &Mesh::setLodBias)
         .addProperty("allowGpuInstancing", &Mesh::isAllowGpuInstancing, &Mesh::setAllowGpuInstancing)
@@ -3918,6 +3995,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("rotationMode", &PixelPerfectCamera::getRotationMode, &PixelPerfectCamera::setRotationMode)
         .addProperty("subpixelSmoothing", &PixelPerfectCamera::isSubpixelSmoothing, &PixelPerfectCamera::setSubpixelSmoothing)
         .addProperty("letterboxColor", &PixelPerfectCamera::getLetterboxColor, &PixelPerfectCamera::setLetterboxColor)
+        .addProperty("keepProjectCanvas", &PixelPerfectCamera::isKeepProjectCanvas, &PixelPerfectCamera::setKeepProjectCanvas)
+        .addProperty("assetsPixelsPerUnit", &PixelPerfectCamera::getAssetsPixelsPerUnit, &PixelPerfectCamera::setAssetsPixelsPerUnit)
         .addProperty("pixelRatio", &PixelPerfectCamera::getPixelRatio)
         .addProperty("baseResolution", &PixelPerfectCamera::getBaseResolution)
         .addProperty("targetResolution", &PixelPerfectCamera::getTargetResolution)

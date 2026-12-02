@@ -486,6 +486,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 -s EXPORTED_FUNCTIONS=\"['_getScreenWidth','_getScreenHeight','_changeCanvasSize','_main','_malloc','_free']\" \
                 -s EXPORTED_RUNTIME_METHODS=\"['ccall', 'cwrap']\" \
                 --pre-js \"${PLATFORM_ROOT}/crash_pre.js\" \
+                --shell-file \"${PLATFORM_ROOT}/web/shell.html\" \
                 ${EM_PRELOAD_FILES} \
                 ${EM_ADDITIONAL_LINK_FLAGS} \
                 ${USE_PTHREADS} \
@@ -860,8 +861,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             # executable left the players-apple job and the packaging without one.
             if(JASPERENGINE_PLAYER)
                 set(PLATFORM_EXEC_FLAGS MACOSX_BUNDLE)
-                # the engine's privacy manifest; an export writes the game's over it
-                list(APPEND PLATFORM_RESOURCES ${JASPERENGINE_ROOT}/workspaces/xcode/macos/PrivacyInfo.xcprivacy)
+                # the engine's privacy manifest and default icon (the Info.plist an export writes names
+                # AppIcon); an export writes the game's over them
+                list(APPEND PLATFORM_RESOURCES ${JASPERENGINE_ROOT}/workspaces/xcode/macos/PrivacyInfo.xcprivacy
+                                               ${JASPERENGINE_ROOT}/workspaces/xcode/macos/AppIcon.icns)
                 list(APPEND PLATFORM_PROPERTIES
                     MACOSX_BUNDLE_BUNDLE_NAME "JasperEnginePlayer"
                     MACOSX_BUNDLE_GUI_IDENTIFIER "com.jaspergameengine.player"
@@ -1138,8 +1141,14 @@ endif()
 option(JASPERENGINE_RELEASE_LTO "The release link of a Linux game with link-time optimisation (Clang ThinLTO or GCC LTO)" ${jasperengineReleaseLtoDefault})
 # Android's ThinLTO (below). OFF compiles machine code: the tree an Android engine library archive is
 # made from, whose bitcode passes R14's 150 MB (docs/specs/S102-prebuilt-engine-library.md §9;
-# tools/players/android_enginelib.sh). A game links that archive with ThinLTO on or off.
-option(JASPERENGINE_ANDROID_THINLTO "ThinLTO objects and link of an Android release game (OFF: machine-code objects)" ON)
+# tools/players/android_enginelib.sh). A game links that archive with ThinLTO on or off. A first
+# configure takes its default from the environment, as JASPERENGINE_RELEASE_LTO's (OFF: the shared-tree
+# game S102 AC6 compares with the archive's, tools/ci/enginelib_link.py)
+set(jasperengineAndroidThinLtoDefault ON)
+if(DEFINED ENV{JASPERENGINE_ANDROID_THINLTO})
+    set(jasperengineAndroidThinLtoDefault "$ENV{JASPERENGINE_ANDROID_THINLTO}")
+endif()
+option(JASPERENGINE_ANDROID_THINLTO "ThinLTO objects and link of an Android release game (OFF: machine-code objects)" ${jasperengineAndroidThinLtoDefault})
 # A shipped game (a prebuilt player or a Compile build, release or Development) ships stripped:
 # it is built with debug information, which the link's post-build step moves into the build
 # tree's symbols/ (desktop: <exe>.debug with a debug link, <exe>.dSYM, the PDB). Publish prepare
@@ -1682,6 +1691,11 @@ set(JASPERENGINE_SRCS
     core/pixelart/BitmapTextRaster.cpp
     core/pixelart/BuiltinPixelFont.cpp
     core/pixelart/FontPixelReport.cpp
+    # baked dynamic lighting (S105): light effects and light presets, the bake at run time
+    core/lighting/BakedLightingRuntime.cpp
+    core/lighting/LightEffects.cpp
+    core/lighting/LightPatterns.cpp
+    core/lighting/LightPresets.cpp
     core/picking/BinnedSah.cpp
     core/picking/MeshBvh.cpp
     core/picking/MeshBvhSimd_avx2.cpp
@@ -2000,6 +2014,7 @@ set(JASPERENGINE_SRCS
     core/script/ScriptScheduler.cpp
     core/script/ScriptMessages.cpp
     core/script/ScriptProperty.cpp
+    core/script/ScriptPropertyAttributes.cpp
     core/script/DataAsset.cpp
     core/script/ToolchainFingerprint.cpp
     core/script/ScriptRuntime.cpp
@@ -2118,6 +2133,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/FoliageSystem.cpp
     core/subsystem/FoliagePhysics.cpp
     core/subsystem/RenderSystemBatch.cpp
+    core/subsystem/RenderSystemBakedLighting.cpp
     core/subsystem/RenderSystemLighting.cpp
     core/subsystem/RenderSystemLightProfiles.cpp
     core/subsystem/RenderSystemTerrain.cpp
@@ -2209,6 +2225,7 @@ set(JASPERENGINE_SRCS
     core/util/TextShaper.cpp
     core/util/TitleArtBakeInfo.cpp
     core/util/TitleArtLanguage.cpp
+    core/lighting/BakedLightingData.cpp
     core/localization/Localization.cpp
     core/localization/MessageFormat.cpp
     core/localization/PluralRules.cpp
@@ -2380,6 +2397,9 @@ list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_PIXELART_SRCS})
 # Grid tilemaps (S50): cells, layouts, tilesets, terrains
 include(core/tilemap/TilemapSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_TILEMAP_SRCS})
+# Levels and Level Worlds (S106)
+include(core/level/LevelSources.cmake)
+list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_LEVEL_SRCS})
 if(JASPERENGINE_HTMLUI)
     include(libs/lucide/lucide.cmake)
 endif()
@@ -2487,7 +2507,7 @@ if(JASPERENGINE_TESTS)
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them (the headers declare the same whatever the define)
-    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp renders/sokol/SokolObject.cpp
+    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     # the test_tint GPU quirk (the equivalence checks' red control): its catalogue entry and its lever
     set_property(SOURCE core/device/GpuQuirks.cpp renders/sokol/SokolCamera.cpp
@@ -2765,6 +2785,16 @@ jasperengine_skip_unity_build(
 jasperengine_skip_unity_build(
     REASON "the noise kernels build with their own floating-point flags"
     SOURCES ${JASPERENGINE_NOISE_SRCS} ${JASPERENGINE_NOISE_COMPAT_SRCS})
+# the light effects (S105 R3) give the same value on every CPU only without floating-point
+# contraction: a fused multiply-add could tip a step or a threshold
+if(MSVC)
+    set_source_files_properties(core/lighting/LightEffects.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+    set_source_files_properties(core/lighting/LightEffects.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+jasperengine_skip_unity_build(
+    REASON "the light effects: no floating-point contraction, per unit"
+    SOURCES core/lighting/LightEffects.cpp)
 
 # the mip chain and the import processing: no fused multiply-adds, so the levels (and the cook
 # cache keys built on them) are the same bytes on every CPU, like stb_image_resize2's
@@ -3029,6 +3059,16 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(jasperengineSymbols "${CMAKE_BINARY_DIR}/symbols")
         if(MSVC)
             set_target_properties(${APP_NAME} PROPERTIES PDB_OUTPUT_DIRECTORY "${jasperengineSymbols}")
+        elseif(APPLE AND CMAKE_GENERATOR STREQUAL "Xcode")
+            # Xcode writes the dSYM and strips the product itself: under it $<TARGET_FILE> holds
+            # ${EFFECTIVE_PLATFORM_NAME}, which a post-build command's script leaves unexpanded (an
+            # exported iOS project's simulator build failed in dsymutil)
+            set_target_properties(${APP_NAME} PROPERTIES
+                XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym"
+                XCODE_ATTRIBUTE_DWARF_DSYM_FOLDER_PATH "${jasperengineSymbols}"
+                XCODE_ATTRIBUTE_DEPLOYMENT_POSTPROCESSING "YES"
+                XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT "YES"
+                XCODE_ATTRIBUTE_STRIP_STYLE "non-global")
         elseif(APPLE)
             add_custom_command(TARGET ${APP_NAME} POST_BUILD
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${jasperengineSymbols}"
@@ -3145,7 +3185,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # edited script or asset relinks instead of shipping the previous bundle (appended after
     # PLATFORM_PROPERTIES, whose LINK_DEPENDS of the crash pre-js would replace them)
     if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-        set(EM_PRELOAD_DEPENDS)
+        # the page (--shell-file) is read at link time too
+        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html)
         foreach(preloadDir assets lua content)
             if(EXISTS "${PROJECT_ROOT}/${preloadDir}")
                 jasperengine_glob_escape(preloadGlob "${PROJECT_ROOT}/${preloadDir}")

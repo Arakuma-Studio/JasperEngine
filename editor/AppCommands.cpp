@@ -31,7 +31,10 @@
 #include "window/PaletteWindow.h"
 #include "window/PixelArtCheckWindow.h"
 #include "window/PixelArtCleanupWindow.h"
+#include "tilemap/LevelFrames.h"
+#include "tilemap/TileLayerList.h"
 #include "tilemap/TilePaletteWindow.h"
+#include "tilemap/TileRulesWindow.h"
 #include "tilemap/TilemapSceneTools.h"
 
 #include "AppMenuCommand.h"
@@ -361,6 +364,14 @@ void editor::App::registerCommands(){
     }, pixelScene, noDrag);
     onView("sceneView.togglePickLock", [](SceneViewController& view, SceneProject& scene) { view.togglePickLockSelection(scene); });
     onView("sceneView.measure", [](SceneViewController& view, SceneProject& scene) { view.setMeasuring(scene, !view.isMeasuring(scene.id)); });
+    // S106 R116: the depth the Level frames edit, while they show in the selected scene's view
+    auto levelFramesShown = [this, sceneShown]() {
+        return sceneShown() && levelframes::LevelFrames::get().showing(project.getSelectedSceneId());
+    };
+    bind("sceneView.levelDepthUp", [this](const CommandArgs&) { levelframes::LevelFrames::get().stepDepth(project.getSelectedSceneId(), 1); },
+         levelFramesShown, noDrag);
+    bind("sceneView.levelDepthDown", [this](const CommandArgs&) { levelframes::LevelFrames::get().stepDepth(project.getSelectedSceneId(), -1); },
+         levelFramesShown, noDrag);
     // the Path Tester (S75 R25): in the selected scene's view, edit or play
     bind("navigation.pathTester", [this](const CommandArgs&) {
         if (SceneProject* scene = project.getSelectedScene()) NavPathTester::get().toggle(*scene);
@@ -778,9 +789,12 @@ editor::ShortcutState editor::App::shortcutState() const{
     if (paletteWindow->takesKeys() || applyPaletteDialog->takesKeys()) state.panels.push_back(ShortcutContext::Palette);
     if (pixelArtCheckWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCheck);
     if (pixelArtCleanupWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCleanup);
-    // the Tile Palette, or a Scene view with a tile tool up under the pointer or focused (R64)
-    if (tilePaletteWindow->takesKeys() || (tilemap::TilemapTools::get().isToolActive() && (sceneWindow->isFocused() || sceneWindow->isHovered())))
+    // the Tile Palette, or a Scene view with a tile tool up under the pointer or focused (R64), or
+    // under the pointer with a Grid or a layer selected (S106 R97)
+    if (tilePaletteWindow->takesKeys() || (tilemap::TilemapTools::get().isToolActive() && (sceneWindow->isFocused() || sceneWindow->isHovered())) ||
+        (sceneWindow->isHovered() && tilemap::selectionTakesToolKeys(project)))
         state.panels.push_back(ShortcutContext::TilePalette);
+    if (tileRulesWindow->takesKeys()) state.panels.push_back(ShortcutContext::TileRules);
     if (state.nativeMenuOwnsKeys) state.nativeMenuChords = PanelClaims::editor().nativeMenuChords();
     if (spritePreviewWindow->isFocused()) state.panels.push_back(ShortcutContext::SpritePreview);
     return state;

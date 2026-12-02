@@ -72,6 +72,7 @@ namespace {
         else if (kind == "particles") noun = "particle effect";
         else if (kind == "palette") noun = "palette";
         else if (kind == "tileset") noun = "tileset";
+        else if (kind == "tilerules") noun = "Tile Rules asset";
         else if (kind == "mesh") noun = "mesh asset";
         else if (kind == "vfx") noun = "visual effect";
         return std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
@@ -413,7 +414,7 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
             // and its load problems are the call's)
             // (a palette the Palette window or edit_palette wrote: the swaps drawn with it update; an
             // .aseprite an editor tool wrote: imported again like another program's save, S44 R23)
-            if (kind == "material" || kind == "texture" || kind == "animation" || kind == "palette" || kind == "tileset" || kind == "fogprofile" || kind == "graph" ||
+            if (kind == "material" || kind == "texture" || kind == "animation" || kind == "palette" || kind == "tileset" || kind == "tilerules" || kind == "fogprofile" || kind == "graph" ||
                 kind == "aseprite" || kind == "font" || kind == "titleart" || kind == "vfx")
                 editorWritten[kind].push_back(change.path);
             if (reload::isHtmlUiFile(watch::pathToUtf8(change.path))) editorWritten["ui"].push_back(change.path);
@@ -505,6 +506,7 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
     reload::reloadPalettes(ctx, both("palette"));
     reload::reloadMeshAssets(ctx, files(external, "mesh"));
     reload::reloadTilesets(ctx, both("tileset"));
+    reload::reloadTileRules(ctx, both("tilerules"));
     reload::reloadFogProfiles(ctx, both("fogprofile"));
     reload::reloadVisualEffects(ctx, both("vfx"));
     {
