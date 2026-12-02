@@ -19584,9 +19584,12 @@ void RenderSystem::update(double dt){
     auto transforms = scene->getComponentArray<Transform>();
     auto cameras = scene->getComponentArray<CameraComponent>();
 
-    propagateTransforms(*scene, [this](Transform& transform, Entity entity){
-        updateTransform(transform, entity);
-    });
+    {
+        JE_PROFILE_SCOPE("Render Transforms");
+        propagateTransforms(*scene, [this](Transform& transform, Entity entity){
+            updateTransform(transform, entity);
+        });
+    }
 
     updateSkinBindingBones();
 
@@ -19938,6 +19941,7 @@ void RenderSystem::update(double dt){
             needReloadMeshes();
     }
 
+    JE_PROFILE_SCOPE("Render Objects");
     for (int i = 0; i < transforms->size(); i++){
         Transform& transform = transforms->getComponentFromIndex(i);
 
@@ -20315,7 +20319,10 @@ void RenderSystem::update(double dt){
         }
     }
 
-    updateFrameLights(mainCamera, mainCameraTransform, numLights);
+    {
+        JE_PROFILE_SCOPE("Render Frame Lights");
+        updateFrameLights(mainCamera, mainCameraTransform, numLights);
+    }
 
     // what moves from here to the draw is the late transform pass's (updateLateTransforms)
     lateTransformGate = scene->getChangeClock().sample();
@@ -20371,10 +20378,14 @@ void RenderSystem::drawFramePasses(){
     if (CameraComponent* mainCamera = scene->findComponent<CameraComponent>(scene->getCamera())){
         frameShadows.cameraMask = mainCamera->cullingMask;
         if (Transform* mainCameraTransform = scene->findComponent<Transform>(scene->getCamera())){
+            JE_PROFILE_SCOPE("Render Instance Views");
             buildInstanceViews(*mainCamera, *mainCameraTransform);
         }
     }
-    updateInstanceBuffers();
+    {
+        JE_PROFILE_SCOPE("Render Instance Buffers");
+        updateInstanceBuffers();
+    }
 
     // free the fixed-resolution target when the setting is turned off (the blit
     // pipeline itself is kept; it is cheap and may be re-enabled)
@@ -20391,7 +20402,10 @@ void RenderSystem::drawFramePasses(){
         }
     }
 
-    renderShadowMaps(true, true);
+    {
+        JE_PROFILE_SCOPE("Render Shadow Maps");
+        renderShadowMaps(true, true);
+    }
     renderShadowAtlasDebug();
     // the frame's maps hold this update's casters; what they hold is worked out only
     // when another camera asks (computeShadowKeys)
@@ -20523,8 +20537,14 @@ void RenderSystem::draw(){
     // the scene lights' records, before any pass draws a mesh reading them (once a frame)
     syncLightRecords();
     beginBatchFrame();
-    drawFramePasses();
-    drawCameras(true);
+    {
+        JE_PROFILE_SCOPE("Render Frame Passes");
+        drawFramePasses();
+    }
+    {
+        JE_PROFILE_SCOPE("Render Cameras");
+        drawCameras(true);
+    }
     endBatchFrame();
     // the main camera's pass made every MVP with its view
     mainViewMVPStale = false;
@@ -21451,6 +21471,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     std::vector<OpaqueRenderData>& opaqueRenders = opaqueQueue;
     opaqueRenders.clear();
     if (distanceSort || depthPrepass){
+        JE_PROFILE_SCOPE("Render Pass Queue");
         for (int i = 0; i < transforms->size(); i++){
             Transform& transform = transforms->getComponentFromIndex(i);
             Entity entity = transforms->getEntity(i);
@@ -21675,6 +21696,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     if (distanceSort){
         // (GPU Instancing: consecutive draws of one mesh, material and pipeline drawn as one)
+        JE_PROFILE_SCOPE("Render Opaque Draws");
         SystemRender::beginDrawBatch();
         for (const OpaqueRenderData& opaque : opaqueRenders){
             // (a transparent mesh here is split: its opaque submeshes)

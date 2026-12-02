@@ -543,6 +543,7 @@ void RenderSystem::appendCasterChanges(){
 }
 
 void RenderSystem::updateShadowCasters(){
+    JE_PROFILE_SCOPE("Render Shadow Casters");
     shadowCasters.beginUpdate();
     if (!hasShadows){
         shadowCasters.endUpdate();
