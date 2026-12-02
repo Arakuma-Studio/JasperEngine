@@ -2010,6 +2010,7 @@ set(JASPERENGINE_SRCS
     core/script/ScriptScheduler.cpp
     core/script/ScriptMessages.cpp
     core/script/ScriptProperty.cpp
+    core/script/ScriptPropertyAttributes.cpp
     core/script/DataAsset.cpp
     core/script/ToolchainFingerprint.cpp
     core/script/ScriptRuntime.cpp
@@ -2383,6 +2384,9 @@ list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_PIXELART_SRCS})
 # Grid tilemaps (S50): cells, layouts, tilesets, terrains
 include(core/tilemap/TilemapSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_TILEMAP_SRCS})
+# Levels and Level Worlds (S106)
+include(core/level/LevelSources.cmake)
+list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_LEVEL_SRCS})
 if(JASPERENGINE_HTMLUI)
     include(libs/lucide/lucide.cmake)
 endif()

@@ -12,6 +12,8 @@
 #include "ProjectPrefabInternal.h"
 #include "Out.h"
 #include "Stream.h"
+#include "component/ScriptComponent.h"
+#include "util/ScriptOverrideNames.h"
 
 #include <algorithm>
 #include <functional>
@@ -60,6 +62,21 @@ namespace jasperengine::editor::prefabinternal {
                 changed.push_back(name);
             }
         }
+        if (type == ComponentType::ScriptComponent && changed.size() > 1) {
+            // the same scripts in the same order: what changed is their properties, each its own
+            // override (S106 R47), not the whole list
+            const ScriptComponent* aScripts = a->findComponent<ScriptComponent>(aEntity);
+            const ScriptComponent* bScripts = b->findComponent<ScriptComponent>(bEntity);
+            bool sameScripts = aScripts && bScripts && aScripts->scripts.size() == bScripts->scripts.size();
+            for (size_t i = 0; sameScripts && i < aScripts->scripts.size(); i++) {
+                const ScriptEntry& x = aScripts->scripts[i];
+                const ScriptEntry& y = bScripts->scripts[i];
+                sameScripts = x.type == y.type && x.className == y.className && x.path == y.path && x.headerPath == y.headerPath;
+            }
+            if (sameScripts) {
+                changed.erase(std::remove(changed.begin(), changed.end(), std::string("scripts")), changed.end());
+            }
+        }
         if (changed.empty()) {
             // something no single property holds (an array's size, say)
             changed.push_back(PrefabObjectOverrides::WHOLE_COMPONENT);
@@ -80,9 +97,23 @@ bool editor::Project::recordPrefabEdit(uint32_t sceneId, Entity entity, Componen
     if (entity == NULL_ENTITY || type == ComponentType::PrefabComponent || isEditingPrefabAsset(sceneId, entity)) {
         return false;
     }
+    // A script property is recorded naming its script by class (S106 R47), unless the
+    // instance overrides it already under the name an older override gave it
+    std::vector<std::string> names = properties;
+    if (type == ComponentType::ScriptComponent) {
+        SceneProject* sceneProject = getScene(sceneId);
+        const std::set<std::string> stored = getOverriddenProperties(sceneId, entity, type);
+        for (std::string& name : names) {
+            if (!sceneProject || !sceneProject->scene) {
+                break;
+            }
+            const std::string held = ScriptOverrideNames::findIn(sceneProject->scene, entity, type, stored, name);
+            name = held.empty() ? ScriptOverrideNames::stableName(sceneProject->scene, entity, type, name) : held;
+        }
+    }
     // (recordPropertyOverride leaves out a component the instance added, which is its own
     // anyway, and an instance root's default overrides)
-    return recordPropertyOverride(sceneId, entity, type, properties);
+    return recordPropertyOverride(sceneId, entity, type, names);
 }
 
 bool editor::Project::recordPrefabComponentEdit(uint32_t sceneId, Entity entity, ComponentType type, const YAML::Node& before) {
@@ -223,10 +254,10 @@ bool editor::Project::canApplyPrefabOverride(uint32_t sceneId, Entity entity, Co
     const Entity holderRoot = isNestedRootApplyTarget(sceneId, ref, resolved) ? entity :
         self->findHolderInstanceRoot(sceneId, ref.instance->rootEntity, resolved, ref.path);
     const std::unordered_set<Entity> members = self->collectInstanceTreeObjects(sceneId, holderRoot, resolved);
-    if (prefabinternal::componentHasExternalEntityRef(sceneProject->scene, entity, type, members)) {
+    // (only the properties applied: another script property may keep its own outside reference)
+    if (prefabinternal::propertiesHaveExternalEntityRef(sceneProject->scene, entity, type, properties, members)) {
         return fail("It references a GameObject outside the Prefab, which the Prefab cannot hold");
     }
-    (void)properties;
     return true;
 }
 

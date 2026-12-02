@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "tilemap/import/LevelImportApply.h"
 #include "util/CppIdentifier.h"
 #include "window/TerrainQualityPanel.h"
 #include "pixelart/PixelArtMode.h"
@@ -32,6 +33,7 @@
 #include "camera/CameraShake.h"
 #include "subsystem/TitleArtSystem.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/LevelWorldSystem.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
@@ -275,7 +277,8 @@ static bool scriptPropertyValuesEqual(ScriptPropertyType type, const ScriptPrope
             const float* b = std::get_if<float>(&rhs);
             return a && b && scriptPropertyFloatEqual(*a, *b, false);
         }
-        case ScriptPropertyType::String: {
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: {
             const std::string* a = std::get_if<std::string>(&lhs);
             const std::string* b = std::get_if<std::string>(&rhs);
             return a && b && *a == *b;
@@ -374,6 +377,9 @@ static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const
         merged.assetType = parsedProp.assetType;
         merged.elementType = parsedProp.elementType;
         merged.defaultValue = parsedProp.defaultValue;
+        // read from the script each time, never stored (S106 R137): no change of the scene; an enum
+        // whose names changed keeps the stored one (R44), flagged when the list lost it
+        merged.attributes = parsedProp.attributes;
 
         if (updateValue) {
             merged.value = parsedProp.defaultValue;
@@ -1780,6 +1786,9 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     scene->getSystem<PhysicsSystem>()->setEditTime(true);
     // a scene being edited holds its light effects at time 0 (S105 R4) until Play
     scene->setLightEffectsEditMode(true);
+    // an edited scene's Rule layers re-solve on every change of what they read (S106 R33); a Play
+    // copy is a game's
+    if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(true);
 
     SceneRender* sceneRender = nullptr;
     switch (type) {
@@ -5330,6 +5339,10 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
 
     restartFluids(runtime->scene);
 
+    // S106 R9, R138: the game's rules: a Rule layer re-solves value writes only with its Values
+    // layer's Runtime Rules (play reuses the edit-time Scene, whose Tilemap system is in Edit mode)
+    if (auto tilemaps = runtime->scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(false);
+
     // T1 R77, R78: a terrain the game may edit draws from copies of its maps from the start, so
     // the edit scene's terrain and the files keep what was authored
     auto runtimeTerrains = runtime->scene->getComponentArray<TerrainComponent>();
@@ -5583,6 +5596,16 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
 
         if (opened && !isNewScene) {
             removeMissingChildSceneReferences(*targetScene);
+        }
+
+        // S106 R80: a linked map that changed while the scene was closed re-imports now; after the
+        // load, as one undo step of the scene (none when nothing changed)
+        if (opened && !isNewScene) {
+            const uint32_t openedId = targetScene->id;
+            editor::getEditorHost().enqueueMainThreadTask([this, openedId]() {
+                SceneProject* openedScene = getScene(openedId);
+                if (openedScene && openedScene->scene && !isAnyScenePlaying()) tilemapimport::reimportLinkedOnOpen(*this, openedId);
+            });
         }
 
         // The path answers again, so it is no longer one the project only knows by
@@ -7388,6 +7411,8 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     // only the tile animation clock (S50 R73): the layers keep drawing; a stopped scene's moves
     // while the Scene view's Always Refresh is on (updateSceneRender)
     if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setPaused(pause);
+    // Level Worlds stream in Play only: in edit mode every Level stays as authored (S106 R60)
+    if (auto levels = scene->findSystem<LevelWorldSystem>()) levels->setPaused(pause);
 }
 
 void editor::Project::stopCameraShakePreviews() {
@@ -7759,6 +7784,8 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         }
 
         pauseEngineScene(sceneProject->scene, true);
+        // back to editing: Rule layers re-solve on every change again (S106 R33)
+        if (auto tilemaps = sceneProject->scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(true);
         // the wakes the game left go with it (paused, the system would hold them in edit mode)
         if (auto water = sceneProject->scene->findSystem<WaterInteractionSystem>()) water->clearWakes();
         applyEditCanvasScale(sceneProject->scene, sceneProject->sceneType, sceneProject->sceneRender);

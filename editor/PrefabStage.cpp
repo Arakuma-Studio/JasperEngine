@@ -21,6 +21,7 @@
 #include "reflect/Reflect.h"
 #include "command/CommandHandle.h"
 #include "render/SceneRender.h"
+#include "util/PrefabPlacement.h"
 #include "util/ProjectUtils.h"
 #include "util/Util.h"
 #include "util/YamlNumbers.h"
@@ -698,6 +699,10 @@ YAML::Node editor::Project::encodePrefabStage(PrefabStage& stage) {
     // an older file keeps its embedded material copies across saves (S98 REQ-29, prefab 9 -> 10)
     if (prefab && !prefab->followMaterialFiles) {
         node["followMaterialFiles"] = false;
+    }
+    // the asset's placement block (S106 R49) is no GameObject's: Prefab Mode keeps it
+    if (prefab && prefab->placement) {
+        node[prefabplacement::KEY] = prefabplacement::encode(*prefab->placement);
     }
     node["members"] = membersNode;
     // the asset's header keys this editor does not know go with it (docs/data-safety.md)

@@ -38,6 +38,7 @@ std::string reload::kindOf(const fs::path& path) {
     if (ext == ".voxelvolume") return "voxel";
     if (Util::isPaletteFile(text)) return "palette";
     if (Util::isTilesetFile(text)) return "tileset";
+    if (Util::isTileRulesFile(text)) return "tilerules";
     if (Util::isMeshAssetFile(text)) return "mesh";
     if (Util::isFogProfileFile(text)) return "fogprofile";
     if (Util::isShaderFile(text)) return "shader";

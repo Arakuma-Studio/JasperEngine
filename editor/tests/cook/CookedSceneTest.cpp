@@ -29,8 +29,17 @@
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "component/TweenComponent.h"
+#include "component/GridComponent.h"
+#include "component/TilemapCollider2DComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "cook/RuntimeFieldsEmitter.h"
 #include "cook/SceneCooker.h"
+#include "cook/TileRulesCook.h"
+#include "players/ModuleUsage.h"
+#include "subsystem/TilemapSystem.h"
+#include "tilemap/TileRuleSolver.h"
+#include "tilemap/TileRulesPool.h"
+#include "tilemap/TilesetPool.h"
 #include "log/Logger.h"
 #include "object/sound/AudioSourceSlots.h"
 #include "reflect/Reflect.h"
@@ -1620,6 +1629,116 @@ TEST(CookedScene, SceneResourcesKeepEveryList) {
     EXPECT_EQ(readOlder.clips, resources.clips);
     EXPECT_TRUE(readOlder.masks.empty());
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// S106 AC28 (R84, R91, R138): the cook solves a Rule layer into its cooked bakedTiles and gives a
+// Values layer its value table, neither written into the scene itself; the loaded scene draws the
+// same entries and builds its Values collider with no .tilerules to load; and a build ships a
+// .tilerules only for a Values layer with Runtime Rules on
+TEST(CookedScene, TileRulesShipCookedAndPlayWithoutTheAsset) {
+    const char* const rulesPath = "cook-values.tilerules";
+    const char* const tilesetPath = "cook-values.tileset";
+    auto rules = std::make_shared<TileRulesData>();
+    TileValueDef* solid = rules->addValue("Solid");
+    solid->collision = TileValueCollision::Solid;
+    solid->navArea = 2;
+    TileRuleLayer walls;
+    walls.name = "Walls";
+    walls.groups.push_back(TileRuleGroup{});
+    walls.groups[0].name = "Main";
+    rules->layers.push_back(walls);
+    TileRule* rule = rules->addRule(0, 0, 0x4242u);
+    rule->pattern.cells[0] = TilePatternCell{TilePatternKind::Value, 1, ""};
+    rule->tiles.push_back(TileRuleTile{TileRef{1, ""}, 1.0f});
+    rule->offsetX = 2;
+    TileRulesPool::set(rulesPath, rules);
+    auto tiles = std::make_shared<TilesetData>();
+    tiles->tileWidth = 16;
+    tiles->tileHeight = 16;
+    TilesetSource source;
+    source.id = 0;
+    tiles->sources.push_back(source);
+    for (int i = 0; i < 2; i++) tiles->addTile(0, i, 0);
+    TilesetPool::set(tilesetPath, tiles);
+
+    DecodedScene from = emptyScene();
+    Scene* scene = from.scene->scene;
+    auto entityUnder = [&](Entity parent) {
+        const Entity entity = scene->createEntity();
+        scene->addComponent<Transform>(entity, Transform());
+        if (parent != NULL_ENTITY) scene->addEntityChild(parent, entity, false);
+        return entity;
+    };
+    const Entity grid = entityUnder(NULL_ENTITY);
+    GridComponent cells;
+    cells.cellSize = Vector2(16.0f, 16.0f);
+    scene->addComponent<GridComponent>(grid, cells);
+    const Entity values = entityUnder(grid);
+    TilemapLayerComponent valuesLayer;
+    valuesLayer.tileRules = AssetRef(rulesPath);
+    valuesLayer.chunkSize = 8;
+    for (int x = 0; x < 6; x++) valuesLayer.cells.edit().setTerrainValue(CellCoord{x, 0}, 1);
+    scene->addComponent<TilemapLayerComponent>(values, valuesLayer);
+    Rigidbody2DComponent body;
+    body.type = BodyType::STATIC;
+    scene->addComponent<Rigidbody2DComponent>(values, body);
+    TilemapCollider2DComponent collider;
+    collider.source = TileColliderSource::Values;
+    scene->addComponent<TilemapCollider2DComponent>(values, collider);
+    const Entity art = entityUnder(grid);
+    TilemapLayerComponent ruleLayer;
+    ruleLayer.tileset = AssetRef(tilesetPath);
+    ruleLayer.tileRules = AssetRef(rulesPath);
+    ruleLayer.ruleLayer = "Walls";
+    ruleLayer.valueSource = values;
+    ruleLayer.chunkSize = 8;
+    scene->addComponent<TilemapLayerComponent>(art, ruleLayer);
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, {grid, values, art}, loaded, error)) << error;
+    Scene* game = loaded.scene->scene;
+    const TilemapLayerComponent& cookedValues = game->getComponent<TilemapLayerComponent>(values);
+    const TilemapLayerComponent& cookedArt = game->getComponent<TilemapLayerComponent>(art);
+    ASSERT_TRUE(cookedValues.valueTable.cooked) << "R138: the value table ships";
+    ASSERT_EQ(cookedValues.valueTable.values.size(), 1u);
+    EXPECT_EQ(cookedValues.valueTable.values[0].name, "Solid");
+    EXPECT_EQ(cookedValues.valueTable.values[0].collision, TileValueCollision::Solid);
+    EXPECT_EQ(cookedValues.valueTable.values[0].navArea, 2);
+    ASSERT_TRUE(cookedArt.bakedTiles.isSet()) << "R138: the solved tiles ship";
+    EXPECT_EQ(cookedArt.bakedTiles.read().entryCount(), 6u);
+    ASSERT_EQ(cookedArt.bakedTiles.read().at(CellCoord{3, 0}).size(), 1u);
+    EXPECT_EQ(cookedArt.bakedTiles.read().at(CellCoord{3, 0})[0].value, makeCellValue(1, 0));
+    EXPECT_EQ(cookedArt.bakedTiles.read().at(CellCoord{3, 0})[0].offsetX, 2);
+    EXPECT_EQ(cookedArt.valueSource, values);
+    // the editor's own components gain nothing (D3: a scene stores values, never the output)
+    EXPECT_FALSE(scene->getComponent<TilemapLayerComponent>(art).bakedTiles.isSet());
+    EXPECT_FALSE(scene->getComponent<TilemapLayerComponent>(values).valueTable.isSet());
+    const std::string saved = encodeSceneText(from);
+    EXPECT_EQ(saved.find("bakedTiles"), std::string::npos);
+    EXPECT_EQ(saved.find("valueTable"), std::string::npos);
+
+    // a player: no .tilerules, and it never asks for one (R91); the art and the collider are there
+    TileRulesPool::invalidate(rulesPath);
+    const size_t warningsBefore = jasperengine::test::LogCapture::sinceTestStart().count(D_LOG_WARN, rulesPath);
+    std::shared_ptr<TilemapSystem> tilemaps = game->getSystem<TilemapSystem>();
+    tilemaps->update(1.0 / 60.0);
+    tilemaps->update(1.0 / 60.0);
+    EXPECT_EQ(game->getComponent<TilemapLayerComponent>(art).generatedTiles, 6u) << "the cooked entries are drawn as loaded";
+    EXPECT_EQ(game->getComponent<TilemapLayerComponent>(art).ruleSolves, 0u) << "nothing solves at load";
+    const TilemapCollider2DComponent& cookedCollider = game->getComponent<TilemapCollider2DComponent>(values);
+    EXPECT_GT(cookedCollider.generatedChains + cookedCollider.generatedPolygons, 0u) << "its Values collider still blocks";
+    EXPECT_EQ(TileRulesPool::find(rulesPath), nullptr);
+    EXPECT_EQ(jasperengine::test::LogCapture::sinceTestStart().count(D_LOG_WARN, rulesPath), warningsBefore) << "no load was tried";
+
+    // what ships: no .tilerules with Runtime Rules off; with it on, the asset of the layers reading it
+    ModuleScan scan;
+    scan.contents.push_back(ModuleContent{"scene Cooked", scene, {grid, values, art}});
+    EXPECT_TRUE(editor::cook::tileRulesShippedAtRuntime(scan).empty());
+    scene->getComponent<TilemapLayerComponent>(values).runtimeRules = true;
+    const std::set<std::string> shipped = editor::cook::tileRulesShippedAtRuntime(scan);
+    EXPECT_EQ(shipped, std::set<std::string>{rulesPath});
+    TilesetPool::invalidate(tilesetPath);
 }
 
 TEST(RuntimeFields, Generated) {

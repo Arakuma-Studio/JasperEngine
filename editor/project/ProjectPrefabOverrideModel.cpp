@@ -21,6 +21,7 @@
 #include "pose/PoseEditSession.h"
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
+#include "util/ScriptOverrideNames.h"
 #include "util/YamlNumbers.h"
 
 #include <algorithm>
@@ -505,18 +506,28 @@ bool editor::Project::clearPropertyOverride(uint32_t sceneId, Entity entity, Com
     if (properties.empty() || std::find(properties.begin(), properties.end(), PrefabObjectOverrides::WHOLE_COMPONENT) != properties.end()) {
         it->second.properties.erase(names);
     } else {
+        // (a script property in either name form, PREFABS.md 7)
+        Scene* scene = getScene(sceneId)->scene;
+        auto requested = [&](const std::string& name) {
+            for (const std::string& property : properties) {
+                if (ScriptOverrideNames::sameProperty(scene, entity, type, name, property)) {
+                    return true;
+                }
+            }
+            return false;
+        };
         if (names->second.count(PrefabObjectOverrides::WHOLE_COMPONENT)) {
-            // the rest of the component stays overridden, property by property
+            // the rest of the component stays overridden, property by property (a new
+            // record: script properties by class)
             names->second.clear();
-            for (auto& [name, data] : Catalog::findEntityProperties(getScene(sceneId)->scene, entity, type)) {
-                if (std::find(properties.begin(), properties.end(), name) == properties.end() &&
-                    !(ref.isRoot && isPrefabRootDefaultOverride(type, name))) {
-                    names->second.insert(name);
+            for (auto& [name, data] : Catalog::findEntityProperties(scene, entity, type)) {
+                if (!requested(name) && !(ref.isRoot && isPrefabRootDefaultOverride(type, name))) {
+                    names->second.insert(ScriptOverrideNames::stableName(scene, entity, type, name));
                 }
             }
         } else {
-            for (const std::string& property : properties) {
-                names->second.erase(property);
+            for (auto name = names->second.begin(); name != names->second.end();) {
+                name = requested(*name) ? names->second.erase(name) : std::next(name);
             }
         }
         if (names->second.empty()) {
@@ -704,7 +715,7 @@ bool editor::Project::applyPropertyOverride(uint32_t sceneId, Entity entity, Com
         if (!inner || !nested->registry || !jasperengine::editor::prefabinternal::hasComponent(nested->registry.get(), nested->root, type)) {
             return false;
         }
-        if (componentReferencesOutside(sceneId, entity, entity, type, target)) {
+        if (componentReferencesOutside(sceneId, entity, entity, type, target, properties)) {
             return false;
         }
         EntityRegistry* registry = nested->registry.get();
@@ -740,7 +751,7 @@ bool editor::Project::applyPropertyOverride(uint32_t sceneId, Entity entity, Com
         EntityRegistry* registry = prefab.registry.get();
         // references into the instances nested in it are the prefab's (stripped objects)
         if (!jasperengine::editor::prefabinternal::hasComponent(registry, ref.registryEntity, type) ||
-            componentReferencesOutside(sceneId, instanceRoot, entity, type, ref.path)) {
+            componentReferencesOutside(sceneId, instanceRoot, entity, type, ref.path, properties)) {
             return false; // a reference outside the instance cannot go into the shared Prefab
         }
         if (whole) {
@@ -776,7 +787,8 @@ bool editor::Project::applyPropertyOverride(uint32_t sceneId, Entity entity, Com
         bool outside = false;
         const Entity holderRoot = findHolderInstanceRoot(sceneId, instanceRoot, target, ref.path);
         const YAML::Node value = holderRoot != NULL_ENTITY ? encodeComponentForPrefab(sceneId, holderRoot, entity, type, &outside, target) : YAML::Node();
-        if (!value || outside) {
+        // (only the properties applied count: the layer reads no other one of the value)
+        if (!value || (outside && (whole || componentReferencesOutside(sceneId, holderRoot, entity, type, target, properties)))) {
             return false;
         }
         Prefab* targetPrefab = nullptr;
@@ -855,17 +867,27 @@ void editor::Project::clearIntermediateOverrides(uint32_t sceneId, const PrefabO
                 if (properties.empty()) {
                     overrides->properties.erase(names);
                 } else {
-                    if (names->second.count(PrefabObjectOverrides::WHOLE_COMPONENT) && sceneProject && sceneProject->scene) {
+                    // (a script property in either name form, PREFABS.md 7)
+                    Scene* scene = sceneProject ? sceneProject->scene : nullptr;
+                    auto requested = [&](const std::string& name) {
+                        for (const std::string& property : properties) {
+                            if (ScriptOverrideNames::sameProperty(scene, ref.localEntity, type, name, property)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    };
+                    if (names->second.count(PrefabObjectOverrides::WHOLE_COMPONENT) && scene) {
                         // the rest of the component stays overridden there, property by property
                         names->second.clear();
-                        for (auto& [name, data] : Catalog::findEntityProperties(sceneProject->scene, ref.localEntity, type)) {
-                            if (std::find(properties.begin(), properties.end(), name) == properties.end()) {
-                                names->second.insert(name);
+                        for (auto& [name, data] : Catalog::findEntityProperties(scene, ref.localEntity, type)) {
+                            if (!requested(name)) {
+                                names->second.insert(ScriptOverrideNames::stableName(scene, ref.localEntity, type, name));
                             }
                         }
                     } else {
-                        for (const std::string& property : properties) {
-                            names->second.erase(property);
+                        for (auto name = names->second.begin(); name != names->second.end();) {
+                            name = requested(*name) ? names->second.erase(name) : std::next(name);
                         }
                     }
                     if (names->second.empty()) {

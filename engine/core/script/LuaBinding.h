@@ -147,6 +147,8 @@ namespace jasperengine {
         static void registerPixelFxClasses(lua_State *L);
         // S50: Grid, TilemapLayer, Tileset, TileFlip (TilemapClassesLua.cpp)
         static void registerTilemapClasses(lua_State *L);
+        // S106: LevelWorld, WorldLevel, LevelNeighbour, LevelLayout, LevelStreaming (LevelClassesLua.cpp)
+        static void registerLevelClasses(lua_State *L);
         static void registerCrashClasses(lua_State *L);
         static void registerDataAssetClasses(lua_State *L);
         // InputRecording and InputReplay (InputRecordingClassesLua.cpp)

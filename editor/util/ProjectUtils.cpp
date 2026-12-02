@@ -39,6 +39,8 @@
 #include "script/LuaBinding.h"
 #include "script/DataAsset.h"
 #include "dataasset/DataAssets.h"
+#include "script/ScriptPropertyAttributes.h"
+#include "util/ScriptFieldInfo.h"
 #include "System.h"
 #include "pool/TextureDataPool.h"
 
@@ -1532,6 +1534,7 @@ ScriptPropertyValue editor::ProjectUtils::luaValueToScriptPropertyValue(lua_Stat
         return ScriptPropertyValue((float)luaL_optnumber(L, idx, 0.0));
 
     case ScriptPropertyType::String:
+    case ScriptPropertyType::Enum:
         if (lua_isstring(L, idx))
             return ScriptPropertyValue(std::string(lua_tostring(L, idx)));
         return ScriptPropertyValue(std::string());
@@ -1707,6 +1710,10 @@ editor::ProjectUtils::LuaPropertiesResult editor::ProjectUtils::runLuaScriptProp
                 }
             }
         }
+        // what the file declares besides types and defaults, for the GameObjects using it (S106 R43)
+        if (result.status == LuaPropertiesResult::Ok && (result.noPropertiesField || result.propertiesTable)) {
+            ScriptFieldInfo::record(std::filesystem::path(chunkName), entry.properties);
+        }
     }
     lua_settop(L, top);
     return result;
@@ -1752,6 +1759,68 @@ static void readLuaPropertyType(const std::string& typeName, ScriptPropertyType&
     }
     ptrTypeName = typeName;
 }
+
+// ---- S106 R43 to R45: property attributes and enums ----
+
+// `enum = "<written>"`: a file of the Lua directory ("enums/Kind.lua"), else an enum module found by
+// name as data classes are (a Lua file whose first line is ---@enum)
+static bool resolveLuaPropertyEnum(const std::string& written, std::string& moduleName, std::string& error) {
+    const std::filesystem::path luaDir(System::instance().getLuaPath());
+    std::string luaPath;
+    std::string extension = written.size() > 4 ? written.substr(written.size() - 4) : std::string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (extension == ".lua") {
+        std::string code;
+        if (!editor::ProjectChecks::readFile(luaDir / std::filesystem::path(written), code)) {
+            error = "no file '" + written + "' in the Lua folder";
+            return false;
+        }
+        if (!editor::DataAssets::hasAnnotation(code, SCRIPT_ENUM_ANNOTATION)) {
+            error = "'" + written + "' does not start with " + std::string(SCRIPT_ENUM_ANNOTATION);
+            return false;
+        }
+        luaPath = written;
+    } else {
+        editor::DataAssets::Class enumModule;
+        if (!editor::DataAssets::findEnum(luaDir, written, enumModule)) {
+            error = "no enum module '" + written + "' (a Lua file in the Lua folder whose first line is " + std::string(SCRIPT_ENUM_ANNOTATION) + ")";
+            return false;
+        }
+        luaPath = enumModule.luaPath;
+    }
+    moduleName = DataAsset::moduleName(luaPath);
+    return true;
+}
+
+// the attribute keys of the entry at the top of the stack; an authoring mistake raises a Lua error (the
+// script keeps its last properties, as for a default of the wrong type)
+static void readLuaPropertyAttributes(lua_State* L, ScriptProperty& prop) {
+    std::string error;
+    if (!readScriptPropertyAttributes(L, lua_gettop(L), prop.type, prop.elementType, resolveLuaPropertyEnum, prop.attributes, error)) {
+        luaL_error(L, "property '%s': %s", prop.name.c_str(), error.c_str());
+    }
+}
+
+// Without a default, an enum takes its first name and a number the nearest value of its range; a
+// default written outside the range or not one of the names is an authoring mistake (a stored value
+// that is, is kept and flagged instead)
+static void checkLuaPropertyDefault(lua_State* L, ScriptProperty& prop) {
+    const ScriptPropertyAttributes& a = prop.attributes;
+    lua_getfield(L, -1, "default");
+    const bool none = lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (none && prop.type == ScriptPropertyType::Enum && !a.enumOptions.empty()) prop.defaultValue = a.enumOptions.front().name;
+    if (none) prop.defaultValue = scriptPropertyClamped(a, prop.defaultValue);
+    for (const ScriptPropertyIssue& issue : scriptPropertyIssues(prop.name, prop.type, prop.elementType, a, prop.defaultValue)) {
+        const bool enumUnchecked = issue.kind == ScriptPropertyIssueKind::InvalidEnum && !a.enumError.empty();
+        if (issue.kind != ScriptPropertyIssueKind::RequiredUnset && !enumUnchecked) {
+            luaL_error(L, "property '%s': its default: %s", prop.name.c_str(), issue.message.c_str());
+        }
+    }
+    prop.value = prop.defaultValue;
+}
+
+// ---- end of S106 R43 to R45 ----
 
 static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
 
@@ -1805,6 +1874,8 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
                 }
                 lua_pop(L, 1);
 
+                readLuaPropertyAttributes(L, prop);
+
                 if (prop.type == ScriptPropertyType::List) {
                     lua_getfield(L, -1, "default");
                     const int defaultIndex = lua_gettop(L);
@@ -1821,6 +1892,7 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
                     prop.defaultValue = list;
                     prop.value = prop.defaultValue;
                     lua_pop(L, 1);
+                    checkLuaPropertyDefault(L, prop);
                     entry.properties.push_back(std::move(prop));
                     lua_pop(L, 1);  // pop value, keep key
                     continue;
@@ -1841,6 +1913,7 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
                 prop.defaultValue = editor::ProjectUtils::luaValueToScriptPropertyValue(L, -1, prop.type);
                 prop.value = prop.defaultValue;
                 lua_pop(L, 1);
+                checkLuaPropertyDefault(L, prop);
 
                 entry.properties.push_back(std::move(prop));
             }

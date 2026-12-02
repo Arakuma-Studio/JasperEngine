@@ -6,6 +6,7 @@
 #include "StreamPreserved.h"
 
 #include "Stream.h"
+#include "util/PrefabPlacement.h"
 #include "util/WorldTransforms.h"
 #include "util/YamlNumbers.h"
 
@@ -243,6 +244,9 @@ Prefab::FileHeader Prefab::loadRegistry(const YAML::Node& node, const std::strin
     } else {
         followMaterialFiles = true;
     }
+    // the editor-only placement block (S106 R49); a file without one has none
+    const std::optional<PrefabPlacement> block = prefabplacement::fromFile(node);
+    placement = block ? std::make_shared<const PrefabPlacement>(*block) : nullptr;
 
     // Stripped objects: references into the nested instances
     if (node && node.IsMap() && node["stripped"] && node["stripped"].IsSequence()) {

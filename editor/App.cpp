@@ -45,9 +45,14 @@
 #include "window/PaletteWindow.h"
 #include "window/PixelArtCheckWindow.h"
 #include "window/PixelArtCleanupWindow.h"
+#include "tilemap/CreateTilemap.h"
+#include "tilemap/import/MapImportDialog.h"
+#include "tilemap/LevelFrames.h"
+#include "tilemap/LevelOverview.h"
 #include "tilemap/TilePaletteWindow.h"
 #include "vertexcolor/VertexPaintWindow.h"
 #include "tilemap/TilesetEditorWindow.h"
+#include "tilemap/TileRulesWindow.h"
 #include "window/PhysicsPlacementWindow.h"
 #include "window/PlayInput.h"
 #include "window/PoseAnimationWindow.h"
@@ -331,6 +336,7 @@ editor::App::App(){
     pixelArtCleanupWindow = new PixelArtCleanupWindow(&project);
     tilePaletteWindow = new tilemap::TilePaletteWindow(&project);
     tilesetEditorWindow = new tilemap::TilesetEditorWindow(&project);
+    tileRulesWindow = new tilemap::TileRulesWindow(&project);
     // S42 R19, R25: the window checks again after imports; a Console summary opens it on its finding
     pixelart::PixelArtMode::get().setAssetsListener([this]() { pixelArtCheckWindow->assetsChanged(); });
     pixelart::PixelArtMode::get().setOpenAction([this](const std::string& key) { pixelArtCheckWindow->focusFinding(key); });
@@ -794,7 +800,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         // Animation Clip: once the clip asset task set its hook
         if (item.kind == AssetCreateKind::AnimationClip && !animationClipAppHooks().createClipAsset) continue;
         // Sprite Atlas and Palette: in Create > 2D below
-        if (item.kind == AssetCreateKind::SpriteAtlas || item.kind == AssetCreateKind::Palette || item.kind == AssetCreateKind::Tileset) continue;
+        if (item.kind == AssetCreateKind::SpriteAtlas || item.kind == AssetCreateKind::Palette || item.kind == AssetCreateKind::Tileset ||
+            item.kind == AssetCreateKind::TileRules) continue;
         if (item.separatorBefore) assetsCreateItems.push_back(menuSeparator());
         if (item.kind == AssetCreateKind::DataAsset) {
             // Data Asset > <each data class> (S95 REQ-21), the classes looked at once a second
@@ -812,7 +819,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
     assetsCreateItems.push_back(menuSubmenu("2D", {catalogItem("assets.createSpriteAtlas", "Sprite Atlas"),
                                                    catalogItem("assets.createSpriteAtlasFromSelection", "Sprite Atlas from Selection"),
                                                    catalogItem("assets.createPalette", "Palette"),
-                                                   catalogItem("assets.createTileset", "Tileset")}));
+                                                   catalogItem("assets.createTileset", "Tileset"),
+                                                   catalogItem("assets.createTileRules", "Tile Rules")}));
     assetsCreateItems.push_back(menuSubmenu("Scene", newSceneItems(), !isProjectBusy));
     assetsCreateItems.push_back(catalogItem("assets.createNativePlugin", "Native Plugin..."));
 
@@ -944,7 +952,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.pixelArtCheck", windowMenuLabel(PixelArtCheckWindow::WINDOW_NAME)),
             catalogItem("window.pixelArtCleanup", windowMenuLabel(PixelArtCleanupWindow::WINDOW_NAME)),
             catalogItem("window.tilePalette", windowMenuLabel(tilemap::TilePaletteWindow::WINDOW_NAME)),
-            catalogItem("window.tilesetEditor", windowMenuLabel(tilemap::TilesetEditorWindow::WINDOW_NAME))
+            catalogItem("window.tilesetEditor", windowMenuLabel(tilemap::TilesetEditorWindow::WINDOW_NAME)),
+            catalogItem("window.tileRules", windowMenuLabel(tilemap::TileRulesWindow::WINDOW_NAME))
         }),
         menuSubmenu("MCP", {
             catalogItem("window.mcpActivity", windowMenuLabel(mcp::McpActivityWindow::WINDOW_NAME))
@@ -1298,6 +1307,11 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             if (!command.payload.empty()) tilesetEditorWindow->open(FileUtils::pathFromUtf8(command.payload));
             else tilesetEditorWindow->setOpen(true);
             break;
+        case AppMenuCommand::ToggleTileRules:
+            // the payload: a .tilerules to open (S106 R105)
+            if (!command.payload.empty()) tileRulesWindow->open(FileUtils::pathFromUtf8(command.payload));
+            else tileRulesWindow->setOpen(true);
+            break;
         case AppMenuCommand::ToggleParticleEffect:
             showEditorWindow(particleEffectWindow);
             break;
@@ -1503,6 +1517,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::AssetsCreateTileset:
             projectWindow->createAsset(AssetCreateKind::Tileset, projectWindow->createTargetDirectory());
+            break;
+        case AppMenuCommand::AssetsCreateTileRules:
+            projectWindow->createAsset(AssetCreateKind::TileRules, projectWindow->createTargetDirectory());
             break;
         case AppMenuCommand::AssetsCreatePalette:
             projectWindow->createAsset(AssetCreateKind::Palette, projectWindow->createTargetDirectory());
@@ -2879,6 +2896,7 @@ void editor::App::setup() {
     pixelArtCheckWindow->bindCommands(CommandCatalog::editor());
     pixelArtCleanupWindow->bindCommands(CommandCatalog::editor());
     tilePaletteWindow->bindCommands(CommandCatalog::editor());
+    tileRulesWindow->bindCommands(CommandCatalog::editor());
     vertexcolor::VertexPaintWindow::get().bindCommands(CommandCatalog::editor());
     vertexcolor::VertexPaintWindow::installPaintToolHook();
     applyPaletteDialog->bindCommands(CommandCatalog::editor());
@@ -3098,6 +3116,8 @@ void editor::App::duplicateSelection() {
     }
     if (!tileDuplicated) {
         const std::vector<Entity>& selectedEntities = project.getSelectedEntities(targetSceneId);
+        // S106 R116: Levels are copied beside their sources by their Level World's layout, never on top of them
+        if (leveloverview::duplicateLevels(&project, targetSceneId, selectedEntities)) return;
         if (!selectedEntities.empty()){
             CommandHandle::get(sceneId)->addCommandNoMerge(new DuplicateEntityCmd(&project, targetSceneId, selectedEntities));
         }
@@ -3389,7 +3409,12 @@ void editor::App::show(){
     pixelArtCheckWindow->show();
     pixelArtCleanupWindow->show();
     tilePaletteWindow->show();
+    // a tile sheet dropped (S106 R94): once the tilemap is made, the palette opens (Paint is armed)
+    if (tilemap::CreateTilemapDialog::get().show()) tilePaletteWindow->setOpen(true);
+    // a dropped .tmj, .tmx or .ldtk (S106 R117): its import dialog
+    tilemapimport::MapImportDialog::get().show();
     tilesetEditorWindow->show();
+    tileRulesWindow->show();
     // also the cursor's fade and a running generator with the window closed
     vertexcolor::VertexPaintWindow::get().setProject(&project);
     vertexcolor::VertexPaintWindow::get().show();
@@ -5964,8 +5989,11 @@ void editor::App::prepareForProjectSwitch() {
     pixelArtCheckWindow->resetForProjectSwitch();
     pixelArtCleanupWindow->resetForProjectSwitch();
     tilePaletteWindow->resetForProjectSwitch();
+    // S106 R92: the Level thumbnails' textures
+    levelframes::LevelFrames::get().clear();
     vertexcolor::VertexPaintTools::get().reset();
     tilesetEditorWindow->resetForProjectSwitch();
+    tileRulesWindow->resetForProjectSwitch();
     applyPaletteDialog->resetForProjectSwitch();
     // a live preview or a Shift-click generation is cancelled, its sources and results forgotten
     spriteNormalsWindow->resetForProjectSwitch();

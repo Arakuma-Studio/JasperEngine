@@ -20,6 +20,8 @@
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/TilemapValues.h"
+#include "tilemap/TileRulesPool.h"
 #include "tilemap/TilesetPool.h"
 #include "component/Transform.h"
 #include "io/Data.h"
@@ -2342,6 +2344,17 @@ namespace {
                     hasher.string(tilemap->tilesRect[r].name);
             } else if (const TilemapLayerComponent* layer = scene->findComponent<TilemapLayerComponent>(source)) {
                 hasher.string(layer->tileset.path);
+                if (tilemapvalues::isValuesLayer(*layer)) {
+                    // S106 R7: a Values layer's areas come from its table and its bounds (R4)
+                    hasher.string(layer->tileRules.path);
+                    hasher.u64(layer->valueTable.isSet() ? 0 : TileRulesPool::revision());
+                    const TileLayerBounds bounds = tilemapvalues::layerBounds(scene, source);
+                    hasher.u32(bounds.bounded ? 1u : 0u);
+                    hasher.i32(bounds.cells.minX);
+                    hasher.i32(bounds.cells.minY);
+                    hasher.i32(bounds.cells.maxX);
+                    hasher.i32(bounds.cells.maxY);
+                }
                 hasher.u64(layer->cells.read().getRevision());
                 for (const ChunkCoord& coord : layer->cells.read().sortedChunks()) {
                     hasher.i32(coord.x);
@@ -2409,7 +2422,39 @@ bool NavigationSystem::rebuildGrid(Entity grid, std::string& error) {
         std::map<std::string, uint8_t> areas;
         for (const NavGridTileArea& row : component->tileAreas)
             areas[row.rect] = (uint8_t)std::clamp(row.area, 0, nav::AREA_COUNT - 1);
-        if (tileLayer) {
+        if (tileLayer && tilemapvalues::isValuesLayer(*tileLayer)) {
+            // a Values layer (S106 R7): a value's nav_area; a solid value without one is not
+            // walkable; any other cell (empty, outside the layer's bounds: R4) the default area
+            const TileValueTableRef table = tilemapvalues::tableOf(*tileLayer);
+            if (!table.known()) {
+                error = "the Values layer's Tile Rules '" + tileLayer->tileRules.path + "' did not load, so its values' areas are unknown";
+                return false;
+            }
+            uint8_t areaOf[256];
+            for (int v = 0; v < 256; v++) areaOf[v] = (uint8_t)nav::AREA_WALKABLE;
+            for (const TileValueDef& def : *table.values) {
+                if (def.value < MIN_TILE_VALUE || def.value > MAX_TILE_VALUE) continue;
+                if (def.navArea >= 0)
+                    areaOf[def.value] = (uint8_t)std::clamp(def.navArea, 0, nav::AREA_COUNT - 1);
+                else if (def.collision == TileValueCollision::Solid)
+                    areaOf[def.value] = (uint8_t)nav::AREA_NOT_WALKABLE;
+            }
+            const TileGridSpec spec = scene->getSystem<TilemapSystem>()->layerSpec(source, *tileLayer);
+            const TileCells& cells = tileLayer->cells.read();
+            const TileLayerBounds bounds = tilemapvalues::layerBounds(scene, source);
+            const Matrix4 inverse = tilemapTransform->modelMatrix.inverse();
+            for (int y = 0; y < map->getHeight(); y++) {
+                for (int x = 0; x < map->getWidth(); x++) {
+                    const nav::GridCell cell{x, y};
+                    const Vector3 local = inverse * gridWorld(frame, map->cellCenter(cell), 0.0f, 0.0f);
+                    const float xyz[3] = {local.x, local.y, local.z};
+                    // the logical cell (values are not drawn: no tile shift)
+                    const CellCoord at = tilegrid::localToCell(spec, tilegrid::localToPlane(spec, xyz));
+                    const uint8_t value = (bounds.bounded && !bounds.cells.contains(at)) ? (uint8_t)0 : cells.getTerrainValue(at);
+                    assign(cell, value == 0 ? (uint8_t)nav::AREA_WALKABLE : areaOf[value]);
+                }
+            }
+        } else if (tileLayer) {
             // a Tilemap Layer (S50 R51): a tile's nav_area wins, else the name table, else walkable
             std::shared_ptr<const TilesetRuntime> tileset = tileLayer->tileset.empty() ? nullptr : TilesetPool::get(tileLayer->tileset.path);
             const TileGridSpec spec = scene->getSystem<TilemapSystem>()->layerSpec(source, *tileLayer);

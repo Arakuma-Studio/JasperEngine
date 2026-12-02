@@ -69,6 +69,8 @@ namespace jasperengine::editor::reload {
     void reloadFogProfiles(Context& ctx, const std::vector<std::filesystem::path>& files);
     // .tileset files (S50 R11): the pool's copy goes, so the layers rebuild from the file
     void reloadTilesets(Context& ctx, const std::vector<std::filesystem::path>& files);
+    // .tilerules files (S106 R33): the pool's copy goes, so the Rule layers solve from the file again
+    void reloadTileRules(Context& ctx, const std::vector<std::filesystem::path>& files);
     // Audio: a new sample for the next plays
     void reloadAudio(Context& ctx, const std::vector<std::filesystem::path>& files);
     // Fonts: a new pool entry; the texts using it rebuild their atlas

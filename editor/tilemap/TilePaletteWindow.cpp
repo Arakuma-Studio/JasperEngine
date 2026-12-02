@@ -15,9 +15,16 @@
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "external/IconsFontAwesome6.h"
+#include "sceneview/SceneViewVisibility.h"
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/TilemapValues.h"
+#include "tilemap/CreateTilemap.h"
+#include "tilemap/LevelEdit.h"
+#include "tilemap/ObjectPlacementTool.h"
+#include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
+#include "tilemap/TileRulesPool.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetEdit.h"
 
@@ -79,6 +86,14 @@ using namespace jasperengine::editor::tilemap;
         return IM_COL32(r, g, b, 255);
     }
 
+    // the layers list's keys (R95): row 1 to 9, top first
+    constexpr int kLayerKeys = 9;
+    std::string layerCommandId(int row) {
+        return "tilePalette.layer" + std::to_string(row);
+    }
+
+    constexpr const char* kLayerRowPayload = "TILE_PALETTE_LAYER_ROW";
+
 }
 
 
@@ -106,28 +121,54 @@ void TilePaletteWindow::resetForProjectSwitch() {
 }
 
 void TilePaletteWindow::bindCommands(CommandCatalog& catalog) {
-    auto bind = [&catalog](const char* id, std::function<void()> action, std::function<bool()> enabled) {
+    auto bind = [&catalog](const std::string& id, std::function<void()> action, std::function<bool()> enabled, std::function<bool()> gate) {
         const CommandDef* existing = catalog.find(id);
         if (!existing) return;
         CommandDef def = *existing;
         def.run = [action](const CommandArgs&) { action(); };
         def.enabled = std::move(enabled);
-        // while the window has the keyboard, or a Scene tool is up: the Scene view's keys it shares
-        // (L, [, ], Delete) belong to the tile tools then
-        def.keyGate = []() { return !ImGui::IsAnyItemActive(); };
+        def.keyGate = std::move(gate);
         catalog.add(std::move(def));
     };
     const auto always = []() { return true; };
+    // the tool and layer keys also work from the Scene view with a Grid or a layer selected (R97):
+    // the Scene view's keys they share (L, G, S) belong to the tile tools then
+    const auto toolGate = []() { return !ImGui::IsAnyItemActive(); };
+    // the brush's and the cell selection's keys only while the window has the keyboard or a tool is
+    // up: with a Grid merely selected, [, ], Ctrl+C and Delete stay the Scene view's
+    const auto brushGate = [this]() { return !ImGui::IsAnyItemActive() && (takesKeys() || TilemapTools::get().isToolActive()); };
     for (const tilepalette::ToolButton& button : tilepalette::kToolButtons) {
         const TileTool tool = button.tool;
-        bind(button.command, [tool]() { TilemapTools::get().activate(tool); }, always);
+        bind(button.command, [this, tool]() {
+            // the palette may be closed: the selection gives the layer first
+            syncActiveLayerFromSelection();
+            TilemapTools::get().activate(tool);
+        }, always, toolGate);
     }
-    bind("tilePalette.rotateCW", []() { TilemapTools::get().rotateBrush(1); }, always);
-    bind("tilePalette.rotateCCW", []() { TilemapTools::get().rotateBrush(-1); }, always);
-    bind("tilePalette.flipX", []() { TilemapTools::get().flipBrush(false); }, always);
-    bind("tilePalette.flipY", []() { TilemapTools::get().flipBrush(true); }, always);
-    bind("tilePalette.copySelection", []() { TilemapTools::get().copySelection(); }, []() { return TilemapTools::get().hasSelection(); });
-    bind("tilePalette.deleteSelection", []() { TilemapTools::get().deleteSelection(); }, []() { return TilemapTools::get().hasSelection(); });
+    for (int row = 1; row <= tilepalette::kLayerKeys; row++) {
+        bind(tilepalette::layerCommandId(row), [this, row]() { selectLayerRow((size_t)(row - 1)); }, always, toolGate);
+    }
+    bind("tilePalette.rotateCW", []() { TilemapTools::get().rotateBrush(1); }, always, brushGate);
+    bind("tilePalette.rotateCCW", []() { TilemapTools::get().rotateBrush(-1); }, always, brushGate);
+    bind("tilePalette.flipX", []() { TilemapTools::get().flipBrush(false); }, always, brushGate);
+    bind("tilePalette.flipY", []() { TilemapTools::get().flipBrush(true); }, always, brushGate);
+    bind("tilePalette.copySelection", []() { TilemapTools::get().copySelection(); }, []() { return TilemapTools::get().hasSelection(); }, brushGate);
+    bind("tilePalette.deleteSelection", []() { TilemapTools::get().deleteSelection(); }, []() { return TilemapTools::get().hasSelection(); }, brushGate);
+}
+
+bool TilePaletteWindow::selectLayerRow(size_t index) {
+    SceneProject* sceneProject = nullptr;
+    Entity grid = NULL_ENTITY;
+    std::vector<Entity> layers;
+    syncActiveLayerFromSelection();
+    gridLayers(sceneProject, grid, layers);
+    if (!sceneProject) return false;
+    const std::vector<TileLayerRow> rows = gridLayerRows(*sceneProject, grid);
+    if (index >= rows.size()) return false;
+    TilemapTools& tools = TilemapTools::get();
+    tools.setActiveLayer(sceneProject->id, rows[index].entity);
+    tools.notify("Layer: " + rows[index].name);
+    return true;
 }
 
 void TilePaletteWindow::gridLayers(SceneProject*& sceneProject, Entity& grid, std::vector<Entity>& layers) const {
@@ -147,13 +188,12 @@ void TilePaletteWindow::gridLayers(SceneProject*& sceneProject, Entity& grid, st
     } else if (system) {
         grid = system->findGrid(selected[0]);
     }
-    auto components = scene->getComponentArray<TilemapLayerComponent>();
+    // the Grid's Tilemap Layers and (S106) Object Layers
     std::vector<std::pair<std::string, Entity>> named;
-    for (size_t i = 0; i < components->size(); i++) {
-        const Entity entity = components->getEntity(i);
-        if (system && system->findGrid(entity) != grid) continue;
+    forEachLayer(scene, [&](Entity entity, TileLayerKind) {
+        if (system && system->findGrid(entity) != grid) return;
         named.emplace_back(scene->getEntityName(entity), entity);
-    }
+    });
     std::sort(named.begin(), named.end());
     for (auto& [name, entity] : named) layers.push_back(entity);
 }
@@ -165,10 +205,16 @@ void TilePaletteWindow::syncActiveLayerFromSelection() {
     gridLayers(sceneProject, grid, layers);
     if (!sceneProject) return;
     TilemapTools& tools = TilemapTools::get();
-    // a selected layer becomes the active one; while the active one still belongs to the list it stays
+    // a layer newly selected becomes the active one; while the active one still belongs to the list
+    // it stays (chosen in the list, by a key or by Alt+click under an unchanged selection)
     const std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
-    for (Entity entity : selected) {
-        if (sceneProject->scene->findComponent<TilemapLayerComponent>(entity)) {
+    const bool selectionChanged = syncedScene != sceneProject->id || syncedSelection != selected;
+    syncedScene = sceneProject->id;
+    syncedSelection = selected;
+    if (selectionChanged) {
+        for (Entity entity : selected) {
+            TileLayerKind kind;
+            if (!layerKindOf(sceneProject->scene, entity, kind)) continue;
             if (std::find(layers.begin(), layers.end(), entity) != layers.end() || layers.empty()) {
                 tools.setActiveLayer(sceneProject->id, entity);
                 return;
@@ -191,6 +237,21 @@ void TilePaletteWindow::createLayer(SceneProject* sceneProject, Entity grid) {
     for (size_t i = 0; i < components->size(); i++) {
         if (system && system->findGrid(components->getEntity(i)) == grid) layers.push_back(components->getEntity(i));
     }
+    // the active layer's tileset (else the top one's), so it can paint at once; a first layer takes
+    // the project's only tileset, or asks which when there are several (R102)
+    TilemapTools& tools = TilemapTools::get();
+    Entity tilesetSource = NULL_ENTITY;
+    if (!layers.empty()) {
+        const bool activeHere = tools.activeScene() == sceneProject->id && std::find(layers.begin(), layers.end(), tools.activeLayer()) != layers.end();
+        // the top tile layer when the active one is no tile layer of this Grid (an Object Layer)
+        tilesetSource = layers.front();
+        for (const TileLayerRow& row : gridLayerRows(*sceneProject, grid)) {
+            if (row.kind != TileLayerKind::Tiles) continue;
+            tilesetSource = row.entity;
+            break;
+        }
+        if (activeHere) tilesetSource = tools.activeLayer();
+    }
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t mark = history->mark();
     auto* create = new CreateEntityCmd(project, sceneProject->id, "Tilemap", EntityCreationType::TILEMAP_LAYER, grid, false);
@@ -203,10 +264,17 @@ void TilePaletteWindow::createLayer(SceneProject* sceneProject, Entity grid) {
         properties->addPropertyCmd<int>(project, sceneProject->id, entity, ComponentType::MeshComponent, "sortingOrder", order);
         any = true;
     }
-    // the same tileset as the layer it stands beside, so it can paint at once
-    if (!layers.empty()) {
-        if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(layers.front()); sibling && !sibling->tileset.path.empty()) {
+    std::vector<std::string> choices;
+    if (tilesetSource != NULL_ENTITY) {
+        if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(tilesetSource); sibling && !sibling->tileset.path.empty()) {
             properties->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, ComponentType::TilemapLayerComponent, "tileset", sibling->tileset);
+            any = true;
+        }
+    } else {
+        choices = projectTilesets(*project);
+        if (choices.size() == 1) {
+            properties->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, ComponentType::TilemapLayerComponent, "tileset",
+                                                 project->makeAssetRef(choices.front(), AssetPathBase::Assets));
             any = true;
         }
     }
@@ -214,7 +282,86 @@ void TilePaletteWindow::createLayer(SceneProject* sceneProject, Entity grid) {
     else delete properties;
     history->groupSince(mark, "Add Tilemap Layer");
     project->setSelectedEntity(sceneProject->id, entity);
-    TilemapTools::get().setActiveLayer(sceneProject->id, entity);
+    tools.setActiveLayer(sceneProject->id, entity);
+    if (choices.size() > 1) CreateTilemapDialog::get().chooseTileset(project, sceneProject->id, entity, choices);
+}
+
+void TilePaletteWindow::drawLayers() {
+    SceneProject* sceneProject = nullptr;
+    Entity grid = NULL_ENTITY;
+    std::vector<Entity> layers;
+    gridLayers(sceneProject, grid, layers);
+    ImGui::TextUnformatted("Layers");
+    if (!sceneProject) return;
+    const std::vector<TileLayerRow> rows = gridLayerRows(*sceneProject, grid);
+    if (rows.empty()) {
+        ImGui::TextDisabled(grid == NULL_ENTITY ? "Select a Grid" : "No layers");
+    }
+    TilemapTools& tools = TilemapTools::get();
+    const CommandCatalog& catalog = CommandCatalog::editor();
+    const ImGuiIO& io = ImGui::GetIO();
+    Entity moved = NULL_ENTITY, target = NULL_ENTITY;
+    for (size_t i = 0; i < rows.size(); i++) {
+        const TileLayerRow& row = rows[i];
+        ImGui::PushID((int)row.entity);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(kindIcon(row.kind));
+        ImGui::SetItemTooltip("%s", kindName(row.kind));
+        // the Hierarchy's own Scene visibility and pick lock (S26 R23), then the name over the rest
+        ImGui::SameLine();
+        const std::string eye = std::string(row.hidden ? ICON_FA_EYE_SLASH : ICON_FA_EYE) + "##layerEye." + row.name;
+        if (ImGui::SmallButton(eye.c_str())) {
+            if (io.KeyShift) showOnly(*sceneProject, rows, row.entity);
+            else sceneview::setHidden(*sceneProject, row.entity, !row.hidden, true);
+            project->saveWorkspaceFile();
+        }
+        ImGui::SetItemTooltip("%s", row.hidden ? "Hidden in the Scene view (click: show; Shift+click: show only this layer)"
+                                               : "Hide in the Scene view (Shift+click: show only this layer)");
+        ImGui::SameLine();
+        const std::string lock = std::string(row.locked ? ICON_FA_HAND : ICON_FA_HAND_POINTER) + "##layerLock." + row.name;
+        if (ImGui::SmallButton(lock.c_str())) {
+            sceneview::setPickLocked(*sceneProject, row.entity, !row.locked, true);
+            project->saveWorkspaceFile();
+        }
+        ImGui::SetItemTooltip("%s", row.locked ? "Locked: not pickable in the Scene view, the brushes refuse it (click: unlock)"
+                                               : "Lock against picking and painting");
+        ImGui::SameLine();
+        const bool active = tools.activeScene() == sceneProject->id && tools.activeLayer() == row.entity;
+        const std::string label = row.name + "##layerRow." + row.name;
+        if (row.hidden) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        if (ImGui::Selectable(label.c_str(), active)) tools.setActiveLayer(sceneProject->id, row.entity);
+        if (row.hidden) ImGui::PopStyleColor();
+        if (i < (size_t)tilepalette::kLayerKeys) {
+            ImGui::SetItemTooltip("%s", catalog.tooltip(tilepalette::layerCommandId((int)i + 1), "Make this the active layer").c_str());
+        }
+        if (ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload(tilepalette::kLayerRowPayload, &row.entity, sizeof(row.entity));
+            ImGui::TextUnformatted(row.name.c_str());
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(tilepalette::kLayerRowPayload)) {
+                moved = *static_cast<const Entity*>(payload->Data);
+                target = row.entity;
+            }
+            ImGui::EndDragDropTarget();
+        }
+        ImGui::PopID();
+    }
+    if (moved != NULL_ENTITY && target != NULL_ENTITY) reorderLayers(project, sceneProject->id, rows, moved, target);
+    if (grid != NULL_ENTITY && ImGui::SmallButton(ICON_FA_PLUS " Layer##addLayer")) createLayer(sceneProject, grid);
+    // S106 R48, R96: an Object Layer under the Grid, made the active layer (the Objects tab)
+    if (grid != NULL_ENTITY) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton(ICON_FA_CUBES " Object Layer##addObjectLayer")) {
+            const Entity made = leveledit::createObjectLayer(project, sceneProject->id, grid, false);
+            if (made != NULL_ENTITY) {
+                project->setSelectedEntity(sceneProject->id, made);
+                tools.setActiveLayer(sceneProject->id, made);
+            }
+        }
+        ImGui::SetItemTooltip("Add an Object Layer: prefabs placed on the Grid go under it");
+    }
 }
 
 void TilePaletteWindow::drawActiveTilemap() {
@@ -546,6 +693,107 @@ bool TilePaletteWindow::writeTileset(const TilesetData& data, const std::string&
     return true;
 }
 
+// S106 R96: a Values layer's tab: its value table as coloured rows; a click chooses the value the
+// brushes paint (the first row, Erase, paints 0) and arms Paint
+void TilePaletteWindow::drawValues(const TileLayerContext& context) {
+    TilemapTools& tools = TilemapTools::get();
+    TileBrushState& brush = tools.brush();
+    if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
+    const TileValueTableRef table = tilemapvalues::tableOf(*context.layer);
+    if (!table.known()) {
+        const std::string& path = context.layer->tileRules.path;
+        ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TileRulesPool::lastError(TileRulesPool::pathOf(context.layer->tileRules)).c_str());
+        return;
+    }
+    if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
+    if (!ImGui::BeginTabBar("##TilePaletteValueTabs")) return;
+    if (ImGui::BeginTabItem("Values")) {
+        const auto choose = [&](int value) {
+            brush.value = value;
+            brush.terrainOn = false;
+            brush.randomOn = false;
+            if (!tools.isToolActive() || tools.currentTool() == TileTool::Select || tools.currentTool() == TileTool::Picker) tools.activate(TileTool::Paint);
+        };
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float chip = ImGui::GetFontSize();
+        if (ImGui::Selectable("    Erase (0)##valueRow.0", brush.value == TILE_VALUE_EMPTY)) choose(TILE_VALUE_EMPTY);
+        ImGui::SetItemTooltip("Paint 0: the brushes erase values");
+        {
+            const ImVec2 min = ImGui::GetItemRectMin();
+            ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x + style.ItemInnerSpacing.x, min.y + 1.0f), ImVec2(min.x + chip, min.y + chip - 1.0f),
+                                                IM_COL32(200, 200, 200, 255));
+        }
+        for (const TileValueDef& def : *table.values) {
+            ImGui::PushID(def.value);
+            const std::string label = "    " + std::to_string(def.value) + "  " + def.name + "##valueRow." + def.name;
+            if (ImGui::Selectable(label.c_str(), brush.value == def.value)) choose(def.value);
+            const ImVec2 min = ImGui::GetItemRectMin();
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(min.x + style.ItemInnerSpacing.x, min.y + 1.0f), ImVec2(min.x + chip, min.y + chip - 1.0f),
+                                                      tilepalette::colorFromHex(def.color));
+            std::string tooltip = std::string("Collision: ") + tilerules::collisionName(def.collision);
+            if (!def.group.empty()) tooltip += "\nGroup: " + def.group;
+            if (def.navArea >= 0) tooltip += "\nNavigation Area: " + std::to_string(def.navArea);
+            ImGui::SetItemTooltip("%s", tooltip.c_str());
+            ImGui::PopID();
+        }
+        if (table.values->empty()) ImGui::TextDisabled("The Tile Rules have no values: add them in the Tile Rules window.");
+        const TileLayerBounds bounds = tilemapvalues::layerBounds(context.scene, context.entity);
+        if (bounds.bounded) {
+            ImGui::TextDisabled("Painted only inside its Level: cells (%d, %d) to (%d, %d)", bounds.cells.minX, bounds.cells.minY, bounds.cells.maxX,
+                                bounds.cells.maxY);
+        }
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+}
+
+// the active layer's tabs (the tile tabs: S106 R96 gives each layer kind its own, chosen here)
+void TilePaletteWindow::drawBody() {
+    TilemapTools& tools = TilemapTools::get();
+    const TileLayerContext context = tools.resolve();
+    if (ObjectBrush::targetsObjects()) {
+        // S106 R96, R112: an Object Layer's tab
+        if (ImGui::BeginTabBar("##TilePaletteObjectTabs")) {
+            if (ImGui::BeginTabItem("Objects")) {
+                ObjectBrush::get().drawTab(project);
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+    } else if (!context.layer) {
+        textfit::wrappedDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
+    } else if (tilemapvalues::isValuesLayer(*context.layer)) {
+        drawValues(context);
+    } else if (!context.tileset) {
+        // a set path that does not load says why, rather than "no Tileset"
+        const std::string& path = context.layer->tileset.path;
+        if (path.empty()) ImGui::TextDisabled("This Tilemap Layer has no Tileset: assign one in its Inspector.");
+        else ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TilesetPool::lastError(path).c_str());
+    } else {
+        if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
+        if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
+        if (ImGui::BeginTabBar("##TilePaletteTabs")) {
+            if (ImGui::BeginTabItem("Tiles")) {
+                drawTiles(context.tileset);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Terrains")) {
+                drawTerrains(context.tileset);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Random")) {
+                drawRandom(context.tileset);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Stamps")) {
+                drawStamps(context.tileset);
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+    }
+}
+
 void TilePaletteWindow::show() {
     TilePageTextures::get().beginFrame();
     if (!windowOpen) {
@@ -568,38 +816,14 @@ void TilePaletteWindow::show() {
         syncActiveLayerFromSelection();
         drawToolbar();
         ImGui::Separator();
-        TilemapTools& tools = TilemapTools::get();
-        const TileLayerContext context = tools.resolve();
-        if (!context.layer) {
-            textfit::wrappedDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
-        } else if (!context.tileset) {
-            // a set path that does not load says why, rather than "no Tileset"
-            const std::string& path = context.layer->tileset.path;
-            if (path.empty()) ImGui::TextDisabled("This Tilemap Layer has no Tileset: assign one in its Inspector.");
-            else ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TilesetPool::lastError(path).c_str());
-        } else {
-            if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
-            if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
-            if (ImGui::BeginTabBar("##TilePaletteTabs")) {
-                if (ImGui::BeginTabItem("Tiles")) {
-                    drawTiles(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Terrains")) {
-                    drawTerrains(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Random")) {
-                    drawRandom(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Stamps")) {
-                    drawStamps(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                ImGui::EndTabBar();
-            }
-        }
+        // the layers beside the tabs (R95)
+        ImGui::BeginChild("##TileLayers", ImVec2(Theme::dpi(180.0f), 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
+        drawLayers();
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("##TilePaletteBody", ImVec2(0.0f, 0.0f));
+        drawBody();
+        ImGui::EndChild();
     } else {
         focused = false;
     }
