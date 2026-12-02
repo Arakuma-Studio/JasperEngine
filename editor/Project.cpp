@@ -11363,14 +11363,15 @@ void editor::Project::startProjectFileList() {
         [this, root](const std::string& folder) { return projectWalk(*this, root, folder, !folder.empty() && projectWalkBlind(folder)); },
         [this, root](const std::string& relative) {
             // the walk's rules, for one path the journal names
+            // (MSVC's path iterator is not bidirectional: the parts in a vector)
             const fs::path rel = FileUtils::pathFromUtf8(relative);
+            const std::vector<fs::path> parts(rel.begin(), rel.end());
             fs::path dir = root;
-            const auto last = std::prev(rel.end());
-            for (auto part = rel.begin(); part != rel.end(); ++part) {
-                const std::string name = FileUtils::pathToUtf8(*part);
+            for (size_t i = 0; i < parts.size(); i++) {
+                const std::string name = FileUtils::pathToUtf8(parts[i]);
                 if (name.empty() || name[0] == '.' || name == "build") return false;
-                if (part == last) break;
-                dir /= *part;
+                if (i + 1 == parts.size()) break;
+                dir /= parts[i];
                 if (isNonAssetDir(dir)) return false;
             }
             return true;
