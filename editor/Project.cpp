@@ -33,6 +33,7 @@
 #include "camera/CameraShake.h"
 #include "subsystem/TitleArtSystem.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/VfxSystem.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
@@ -7380,6 +7381,9 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     // only the tile animation clock (S50 R73): the layers keep drawing; a stopped scene's moves
     // while the Scene view's Always Refresh is on (updateSceneRender)
     if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setPaused(pause);
+    // Visual Effects play in Play only (Play On Awake, the time a component shows); Edit mode plays
+    // only the Inspector's test strip and the Designer's In Context, on the editor's clock
+    if (auto effects = scene->findSystem<VfxSystem>()) effects->setPaused(pause);
 }
 
 void editor::Project::stopCameraShakePreviews() {

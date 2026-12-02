@@ -33,6 +33,7 @@
 #include "spline/SplineData.h"
 #include "vfx/VfxInstance.h"
 
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -175,6 +176,8 @@ namespace jasperengine{
             bool finishedSent = false;
             bool previewing = false;    // Edit mode: the test strip plays it
             bool editShown = false;     // Edit mode: a keyed Time or a scrub shows it
+            // Edit mode: the test strip's last step (paused game events give it no frame time)
+            std::chrono::steady_clock::time_point previewLast;
             bool wasActive = false;
             float lastTime = -1.0f;     // Drive Time: the time last sought
             FunctionSubscribe<void()> onFinished;

@@ -766,7 +766,16 @@ void VfxSystem::updateComponent(Entity entity, VisualEffectComponent& component,
     if (editMode){
         // Edit mode: only the test strip plays (on real time); a keyed Time or a scrub shows a still
         runs = state.previewing || state.editShown;
-        if (state.previewing) step = (double)Engine::getUnscaledDeltatime() * std::max(0.0f, component.speed);
+        // the frame time is 0 while the editor pauses game events: the strip runs on the wall clock,
+        // as a Title Art's Edit-mode animation preview does
+        if (state.previewing){
+            const auto now = std::chrono::steady_clock::now();
+            const double wall = state.previewLast.time_since_epoch().count() ? std::chrono::duration<double>(now - state.previewLast).count() : 0.0;
+            state.previewLast = now;
+            step = std::min(wall, 0.25) * (double)std::max(0.0f, component.speed);
+        }else{
+            state.previewLast = {};
+        }
     }else{
         runs = state.playing || component.driveTime;
         if (state.playing && !state.paused && !component.driveTime){
