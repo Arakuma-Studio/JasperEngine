@@ -180,7 +180,11 @@ bool buildIosProject(const IosProjectSettings& settings, CommandRunner& runner, 
 
     const XcodeChoice xcode = findXcode();
     if (!xcode.found()) {
-        notes.push_back("iOS needs a Mac with Xcode (" + xcode.missing + "): open " + project.string() + " on a Mac with Xcode to build and sign it");
+#ifdef __APPLE__
+        notes.push_back("iOS needs a Mac with Xcode (" + xcode.missing + "): open " + project.string() + " in Xcode to build and sign it");
+#else
+        notes.push_back("iOS needs a Mac with Xcode: open " + project.string() + " on one to build and sign it");
+#endif
         return true;
     }
     if (cancelled()) {

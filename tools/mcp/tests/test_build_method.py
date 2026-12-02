@@ -462,7 +462,11 @@ async def build_ios(ed: Editor, name: str) -> tuple[dict, Path]:
     r = await ed.call("build_project", mode="player", platform="ios", output_dir=str(out), timeout_seconds=600)
     ed.check_eq(r["status"], "succeeded", f"{r}")
     if sys.platform != "darwin":
-        ed.check(any("iOS needs a Mac with Xcode" in n for n in r["result"].get("notes", [])), f"{r['result'].get('notes')}")
+        notes = [n for n in r["result"].get("notes", []) if "iOS needs a Mac with Xcode" in n]
+        ed.check(notes, f"{r['result'].get('notes')}")
+        # the project it names is the one the build left, not the staging folder swapped into place
+        named = re.search(r"open (.+?\.xcodeproj)", notes[0] if notes else "")
+        ed.check(named and Path(named.group(1)).is_dir(), f"the note's project exists: {notes}")
     project_dirs = [p for p in out.iterdir() if (p / "JasperEnginePlayer.xcodeproj").is_dir()]
     ed.check_eq(len(project_dirs), 1, f"{list(out.iterdir())}")
     return r, project_dirs[0]
