@@ -160,7 +160,9 @@ std::vector<uint8_t> jasperengine::titleart::writeTitleMesh(const TitleMesh& mes
     w.u32(mesh.stats.triangles);
     w.u32(mesh.stats.vertices);
     w.u32(mesh.stats.solids);
-    w.f32(mesh.stats.buildMs);
+    // the mesher's time is no part of the mesh: two exports write the same bytes, and a game
+    // shows 0 for a cooked mesh anyway (Title3DPass)
+    w.f32(0.0f);
     w.u8(mesh.stats.fallbackUsed ? 1 : 0);
     w.end(s);
     return std::move(w.out);

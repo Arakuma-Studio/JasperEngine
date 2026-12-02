@@ -510,6 +510,7 @@ namespace jasperengine::editor {
 
         bool isCancelled() const;
 
+        void waitForDrawnScenes();
         void resolveShaderKeys();
         std::vector<int> terrainExportPlatforms() const;
         bool loadShaderWarmup();

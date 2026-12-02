@@ -162,6 +162,28 @@ TEST(TitleCooked3D, FixedGeometryRule) {
     EXPECT_TRUE(titleArt3DFixedGeometry(other, layer, &why));
 }
 
+// S103 AC12's export parity: two exports of title3d-fixed wrote its meshes 3 bytes apart (the
+// mesher's time), so the same title meshed twice writes the same bytes
+TEST(TitleCooked3D, MeshingTwiceWritesTheSameBytes) {
+    const std::shared_ptr<const TitleArtDoc> doc = plateDoc();
+    auto content = makeGeometryTitleContentProvider();
+    for (TitleTier tier : {TitleTier::High, TitleTier::Medium, TitleTier::Low}) {
+        std::vector<uint8_t> written[2];
+        for (std::vector<uint8_t>& bytes : written) {
+            three_d::TitleMeshRequest r;
+            r.source = three_d::collectTitleSource(doc->layers()[0], *doc, *content, nullptr, nullptr);
+            r.style = decodeStyle3D(doc->layers()[0]);
+            r.blocks = three_d::collectCharBlocks(doc->layers()[0], r.style.bands.size());
+            r.tier = tier;
+            r.outputScale = 1.0;
+            three_d::TitleMesher mesher;
+            bytes = writeTitleMesh(*mesher.build(r));
+        }
+        ASSERT_FALSE(written[0].empty()) << titleTierName(tier);
+        EXPECT_TRUE(written[0] == written[1]) << titleTierName(tier) << ": " << written[0].size() << " and " << written[1].size() << " bytes differ";
+    }
+}
+
 TEST(TitleCooked3D, FileNames) {
     EXPECT_EQ(titleCookedEnvironmentFile("web", "studio"), "environments/web/studio.ktx2");
     const std::string high = titleCookedMeshFile(TITLE_PATH, "00000001", TitleTier::High);
