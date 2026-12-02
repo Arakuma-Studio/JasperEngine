@@ -56,11 +56,11 @@ What honours it:
 ## 4. Decisions
 
 - **References into an excluded folder.** An asset there has no identity, so a reference by GUID
-  resolves to nothing (a missing reference, as today). A reference by path is reported: the
-  project check `excluded_reference` names the referrer, the path and the Excluded Folders entry
-  that covers it. The editor does not intercept a load by path (the engine opens files by path
-  everywhere), so such a file may still draw in the editor while it exists; it never ships, so a
-  build reports it like any missing file.
+  resolves to nothing (a missing reference, as today). The Missing Assets tracker names it once in
+  the Console: the referrer, the path and the Excluded Folders entry that covers it, and
+  `list_missing_assets` gives that entry as `excluded_by`. The editor does not intercept a load by
+  path (the engine opens files by path everywhere), so such a file may still draw in the editor
+  while it exists; it never ships, so a build reports it like any missing file.
 - **Exclude From Build** stays the build-only control. An excluded folder also never ships
   (docs/shipping.md says so).
 - **Existing `.meta` files** inside a folder that becomes excluded are left as they are: never
@@ -68,7 +68,8 @@ What honours it:
 - **Changing the setting** takes effect at once, without restarting: the asset database rescans
   (what became excluded drops out, what became included gets identity), the search index and the
   Project window refresh, the file watcher restarts on the new set, the auto-sync takes a new
-  baseline.
+  baseline. A walk the poll started before the change can still list the folder's files: its
+  refresh drops them as it drops deleted files.
 - **Unity's conventions.** A folder whose name starts with `.` is skipped already. A folder whose
   name ends with `~` is not added: projects that hold assets in such folders would lose them on
   update (old projects must load unchanged). An `excludedFolders` entry covers that case.
@@ -83,6 +84,35 @@ What honours it:
   images, a scene and a script: none identified, no `.meta` written, nothing listed by the Project
   window's folder listing or the search index, nothing returned by `findProjectFiles`, no watch.
 - MCP test: `set_project_settings editor.excluded_folders` excludes a folder at once (its assets
-  leave `list_assets` and `search_assets`, no `.meta` appears), undo brings it back.
+  leave `list_assets` and `search_assets`, no `.meta` appears, an export does not ship it), and
+  clearing the setting brings them back.
 - Measured on a copy of the Arcade port, before and after excluding `docs` and `tools`: project
   open, the asset database's first scan, the walks' visits, hang reports, watches.
+
+## 6. Measured
+
+A copy of the Arcade port, a headless editor: open, idle, then three rounds of the MCP calls
+`tools/je/je.py` makes (status, console, scenes, Play, input, a Game view screenshot, Lua, Stop).
+The same build both times (with temporary walk counters), nothing excluded and then `docs` and
+`tools`:
+
+| | nothing excluded | `docs`, `tools` excluded |
+|---|---|---|
+| Entries per project walk | 17,831 | 6,577 |
+| `Project::findProjectFiles` (847 walks) | 104.2 s | 40.7 s |
+| `ProjectChecks::findProjectFiles` (126 walks) | 12.8 s | 4.1 s |
+| Asset database walks | 2.2 s | 0.5 s |
+| File watcher watches | 945 | 493 |
+| MCP auto-sync baseline | 945 folders, 7,816 files | 493 folders, 2,927 files |
+| New `.meta` files in `docs` | 3 | 0 |
+| "Not responding" reports (longest) | 17 (33 s) | 8 (23 s) |
+| Play start, three rounds | 284 s | 155 s |
+
+The host was shared with other builds: the times move by tens of percent from run to run (main's
+build, nothing excluded: 209 s of Play start); the counts do not.
+
+The stalls left are not walks: the hang reports' stacks show cooking the scenes and prefabs after
+open (`Project::writeMissingCookedScenes`), the model usage index (`ModelUsageIndex::refresh`),
+and collecting the shader keys after Stop (`Project::collectRequiredShaderKeys` parsing every
+prefab, and walking the project once per call through `scriptsMention` and
+`scriptsPostProcessingFields`).
