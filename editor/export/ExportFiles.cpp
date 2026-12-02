@@ -5,6 +5,7 @@
 
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cstring>
@@ -118,6 +119,8 @@ WalkResult walk(const fs::path& root, const DirFilter& filter, const Visitor& vi
         for (const fs::directory_entry& entry : entries) {
             const fs::path rel = entry.path().lexically_relative(base);
             if (rel.empty()) continue;
+            // Excluded Folders never ship; asked with the plain path (the long form is not under the project root)
+            if (ExcludedFolders::isExcluded(root / rel)) continue;
             std::error_code statusError;
             const fs::file_status linkStatus = entry.symlink_status(statusError);
             if (statusError) {

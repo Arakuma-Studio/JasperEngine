@@ -9,6 +9,7 @@
 
 #include "htmlui/HtmlUIDependencies.h"
 #include "util/FileUtils.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <fstream>
@@ -61,7 +62,7 @@ std::vector<std::string> jasperengine::editor::htmlui::findProjectDocuments(cons
     fs::recursive_directory_iterator it(target.assetsDir, fs::directory_options::skip_permission_denied, ec);
     for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)){
         if (it->is_directory(ec)){
-            if (skippedDirectory(it->path().filename()))
+            if (skippedDirectory(it->path().filename()) || ExcludedFolders::isExcluded(it->path()))
                 it.disable_recursion_pending();
             continue;
         }

@@ -79,6 +79,8 @@ leaves its globs out under either mode. Lua scripts always ship. The result's `s
 `stripped_bytes` and `build_report` (its `stripped[]`: path, bytes, reason) say what was left out;
 a Development Build's player logs "<path> was stripped from the build" when a script loads one.
 A path a script builds at runtime (`"level" .. n`) needs its files in `player.always_include`.
+Folders the editor must not scan at all (notes, screenshots, tools beside the game) go in
+`editor.excluded_folders`: never listed, watched, identified (no `.meta`) or shipped.
 
 Every mode's result carries `warnings[{code, message}]` and `notes[]`: `W-EXPORT-FOLDER-SKIPPED`
 (an earlier export inside the project, left out: move it out), `W-SCENE-UNSAVED` (a scene or

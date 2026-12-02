@@ -334,6 +334,10 @@ jasperengine-editor build --project MyGame --platform web --json   # build_repor
   (`Texture("ui/logo.png")` keeps `ui/logo.png`); and **Always Include**. An FBX ships its
   import only when something reaches it, and Play and the export import only those.
 
+A folder in Project Settings > Editor > **Excluded Folders** never ships either, under any mode: the
+editor does not look inside it at all (docs/editor/project-window.md). Exclude From Build stays the
+build-only control: the editor still shows, watches and identifies what it names.
+
 Lua scripts, shader sources, scenes and data files always ship whole. **Always Include** and
 **Exclude From Build** are lists of project-relative globs (`*` within a folder, `**` across
 folders; a plain folder path names everything below it). Exclude From Build applies under both

@@ -164,6 +164,9 @@ namespace jasperengine::editor {
         AssetStrippingSettings m_assetStripping;
         char m_alwaysIncludeInput[256] = {0};
         char m_excludeInput[256] = {0};
+        // Editor > Excluded Folders (one undo step on Apply), and the entry typed but not added yet
+        std::vector<std::string> m_excludedFolders;
+        char m_excludedFolderInput[256] = {0};
         int m_androidPackageFormatIndex = 0;   // apk, aab
         fs::path m_androidKeystorePath;
         char m_androidKeystoreAliasBuffer[128] = {0};

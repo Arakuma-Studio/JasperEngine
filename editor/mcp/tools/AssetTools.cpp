@@ -102,6 +102,7 @@
 #include "texture/TextureCookReport.h"
 #include "texture/TextureDecode.h"
 #include "texture/PsdLayerImport.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -819,6 +820,11 @@ void listAssetsTool(const CallPtr& call) {
         call->fail(dirArg + " is not a directory.");
         return;
     }
+    if (const std::string glob = ExcludedFolders::coveringGlob(root); !glob.empty()) {
+        call->fail(dirArg + " is inside the Excluded Folders entry \"" + glob + "\": the editor does not list it. Remove the entry "
+                   "(set_project_settings editor.excluded_folders) to list it, or read its files with read_file.");
+        return;
+    }
     const std::string pattern = args.value("pattern", "");
     const std::string query = lowerCase(args.value("query", ""));
     const std::string type = args.value("type", "");
@@ -835,6 +841,8 @@ void listAssetsTool(const CallPtr& call) {
         const std::string rel = projectRelative(project, path);
         // the asset .meta sidecars go with their assets (S04): not listed
         if (!isDir && AssetTypes::isMetaFile(path)) return;
+        // a file glob of Excluded Folders (its folders are pruned below)
+        if (!isDir && ExcludedFolders::isExcluded(path)) return;
         const std::string kind = isDir ? "folder" : assetType(path);
         if (!type.empty() && type != "any" && kind != type) return;
         if (!query.empty() && lowerCase(FileUtils::pathToUtf8(path.filename())).find(query) == std::string::npos) return;

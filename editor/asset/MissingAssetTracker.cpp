@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "MissingAssetTracker.h"
+#include "asset/ExcludedFolders.h"
+#include "Out.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <map>
@@ -88,6 +91,13 @@ void MissingAssetTracker::update(const AssetDatabase& database, const AssetIndex
     std::vector<Group> nextGroups;
     for (auto& [key, group] : missing) {
         std::sort(group.referrers.begin(), group.referrers.end(), byOwner);
+        // a file in an Excluded Folder has no identity: named once, with the setting that hides it
+        group.excludedBy = ExcludedFolders::coveringGlob(FileUtils::pathFromUtf8(group.lastPath));
+        if (!group.excludedBy.empty() && excludedWarned.insert(group.lastPath).second) {
+            Out::warning("%s uses %s, inside the Excluded Folders entry \"%s\" (Project Settings > Editor): it has no asset identity, "
+                         "never ships and may not load. Move it out, or remove the entry.",
+                         group.referrers.front().ownerPath.c_str(), group.lastPath.c_str(), group.excludedBy.c_str());
+        }
         nextGroups.push_back(std::move(group));
     }
     std::sort(nextGroups.begin(), nextGroups.end(), [](const Group& a, const Group& b) {
