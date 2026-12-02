@@ -8486,7 +8486,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     }
 
     RowSettings lightsSettings;
-    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only.";
+    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only. New sprites and tilemaps start with it off.";
     propertyRow(RowPropertyType::Bool, cpType, "receiveLights", "Receive Lights", sceneProject, entities, lightsSettings);
 
     RowSettings iblSettings;

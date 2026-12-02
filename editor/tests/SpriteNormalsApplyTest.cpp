@@ -167,9 +167,12 @@ TEST(SpriteNormalsApply, StillMapOntoASprite) {
     const Entity hero = spriteNormalsApplySprite(sceneId, dir + "/hero.png");
     sceneProject(sceneId)->isModified = false;
     const size_t before = spriteNormalsApplyHistory(sceneId)->position();
+    auto receivesLights = [&]() { return spriteNormalsApplySceneOf(sceneId)->getComponent<MeshComponent>(hero).receiveLights; };
+    EXPECT_FALSE(receivesLights()) << "a new Sprite is unlit (#364)";
 
     const sn::ApplyResult r = sn::applyToSprite(spriteNormalsApplyProject(), still(sceneId, hero, dir + "/hero_normal.png", dir + "/hero.png"));
     ASSERT_TRUE(r.ok) << r.error.message;
+    EXPECT_TRUE(receivesLights()) << "a normal map shows only under lights";
     EXPECT_EQ(r.submeshes, std::vector<int>{0});
     EXPECT_EQ(r.undoName, "Assign Normal Map");
     EXPECT_TRUE(r.warnings.empty());
@@ -185,9 +188,11 @@ TEST(SpriteNormalsApply, StillMapOntoASprite) {
 
     ASSERT_TRUE(spriteNormalsApplyHistory(sceneId)->undo());
     EXPECT_TRUE(material(sceneId, hero).normalTexture.getPath().empty());
+    EXPECT_FALSE(receivesLights()) << "undo";
     EXPECT_EQ(spriteNormalsApplyHistory(sceneId)->position(), before);
     ASSERT_TRUE(spriteNormalsApplyHistory(sceneId)->redo());
     EXPECT_EQ(material(sceneId, hero).normalTexture.getPath(), dir + "/hero_normal.png");
+    EXPECT_TRUE(receivesLights()) << "redo";
 }
 
 TEST(SpriteNormalsApply, OnlyTheMatchingSubmeshesAndSeveralMapsInOneStep) {

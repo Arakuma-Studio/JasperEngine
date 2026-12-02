@@ -4,6 +4,7 @@
 #include "object/tilemap/TilemapLayer.h"
 
 #include "component/GridComponent.h"
+#include "component/MeshComponent.h"
 #include "component/Transform.h"
 #include "math/Matrix4.h"
 #include "subsystem/TilemapSystem.h"
@@ -68,6 +69,8 @@ int TilesetHandle::getNavArea(int32_t tile) const{
 
 TilemapLayer::TilemapLayer(Scene* scene): Mesh(scene){
     addComponent<TilemapLayerComponent>();
+    // unlit, as a sprite (MeshComponent::receiveLights)
+    getComponent<MeshComponent>().receiveLights = false;
 }
 
 TilemapLayer::TilemapLayer(Scene* scene, Entity entity): Mesh(scene, entity){

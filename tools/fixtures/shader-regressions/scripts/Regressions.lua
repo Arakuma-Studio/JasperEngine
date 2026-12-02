@@ -264,6 +264,7 @@ local function buildAlpha(self, scene)
         s:setScale(0.9 / 64)
         s.pivotPreset = PivotPreset.CENTER
         s.castShadows = false
+        s.receiveLights = true -- lit as the quads beside it (a new Sprite is unlit, #364)
         s.position = Vector3(x, 0.9, 3.0)
         return s
     end
