@@ -16,7 +16,6 @@
 #include "support/TestTempDir.h"
 #include "util/AssetDatabase.h"
 #include "util/ProjectChecks.h"
-#include "util/Util.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -36,6 +35,7 @@ namespace ExcludedFoldersTest_cpp {
 namespace fs = std::filesystem;
 using namespace jasperengine;
 using namespace jasperengine::editor;
+using namespace jasperengine::editor::test;
 
 namespace {
 
@@ -215,7 +215,7 @@ TEST_F(ExcludedFoldersProject, NoWalkerEntersIt) {
     EXPECT_FALSE(listed);
 
     // the shared walkers: the scene, the script and the images are not found
-    const std::vector<fs::path> scenes = project->findProjectFiles(&Util::isSceneFile);
+    const std::vector<fs::path> scenes = project->findSceneFiles();
     EXPECT_FALSE(hasPath(scenes, "docs/Notes.scene"));
     const std::vector<fs::path> luas = ProjectChecks::findProjectFiles(dir.path(), {".lua"});
     EXPECT_FALSE(hasPath(luas, "docs/helper.lua"));
