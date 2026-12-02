@@ -89,8 +89,9 @@ TEST(VfxVariations, AreSeededAndBounded){
         EXPECT_EQ(vfx::VfxCodec::placementToJson(before.placement).dump(), vfx::VfxCodec::placementToJson(after.placement).dump()) << e.id;
         for (const vfx::FieldDesc& f : vfx::fieldsOf(before.type)){
             if (f.type == vfx::FieldType::Color || f.type == vfx::FieldType::Gradient || f.type == vfx::FieldType::Curve ||
-                f.type == vfx::FieldType::PathRef || f.type == vfx::FieldType::Enum)
+                f.type == vfx::FieldType::PathRef || f.type == vfx::FieldType::Enum) {
                 EXPECT_TRUE(*vfx::valueOf(before, f.key) == *vfx::valueOf(after, f.key)) << e.id << "." << f.key;
+            }
         }
     }
     EXPECT_EQ(vfx::VfxCodec::pathToJson(*a.paths.find("swing")).dump(), vfx::VfxCodec::pathToJson(*doc.paths.find("swing")).dump());

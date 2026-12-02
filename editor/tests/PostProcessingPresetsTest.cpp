@@ -609,7 +609,9 @@ TEST(PostProcessingPresets, ShippedLooksParse) {
         EXPECT_EQ(shipped->passes.size(), preset.passes.size());
         EXPECT_EQ(matchPostProcessingPreset(shipped->settings, nullptr, &shipped->passes), shipped) << "a Look is told from every other preset";
         // a Look that adds passes is never light on the Low tier
-        if (!preset.passes.empty()) EXPECT_NE(preset.cost[(size_t)DeviceTier::Low], PostProcessingCostClass::LIGHT);
+        if (!preset.passes.empty()) {
+            EXPECT_NE(preset.cost[(size_t)DeviceTier::Low], PostProcessingCostClass::LIGHT);
+        }
     }
     EXPECT_EQ(listPostProcessingPresets(PostProcessingPresetFilter::LOOKS).size(), std::size(kLookSlugs));
     EXPECT_EQ(listPostProcessingPresets().size(), getPostProcessingPresets().size());
@@ -687,11 +689,11 @@ namespace {
         Scene scene;
         scene.setPostProcessing(settings);
         scene.setPostProcessPasses(passes);
-        cook::StringTable strings;
-        cook::Writer record(strings, [](Entity) { return 0u; });
-        cook::writeSceneSettings(record, scene);
-        cook::StringTable none;
-        cook::Writer file(none, [](Entity) { return 0u; });
+        jasperengine::cook::StringTable strings;
+        jasperengine::cook::Writer record(strings, [](Entity) { return 0u; });
+        jasperengine::cook::writeSceneSettings(record, scene);
+        jasperengine::cook::StringTable none;
+        jasperengine::cook::Writer file(none, [](Entity) { return 0u; });
         file.varint(strings.strings().size());
         for (const std::string& text : strings.strings()) file.blob(text.data(), text.size());
         file.blob(record.data().data(), record.data().size());

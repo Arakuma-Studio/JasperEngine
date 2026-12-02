@@ -219,9 +219,15 @@ TEST(VfxReport, DrawCallsFollowR50){
     for (const qa::Json& layer : report["layers"]){
         const std::string type = layer.value("type", "");
         const int draws = layer.value("draw_calls_est", -1);
-        if (type == "mesh" || type == "ribbon") EXPECT_EQ(draws, 1) << layer.value("id", "");
-        if (type == "screen") EXPECT_EQ(draws, 0) << layer.value("id", "") << ": the screen pass is shared";
-        if (type == "mesh") EXPECT_TRUE(layer["peak_particles"].is_null());
+        if (type == "mesh" || type == "ribbon") {
+            EXPECT_EQ(draws, 1) << layer.value("id", "");
+        }
+        if (type == "screen") {
+            EXPECT_EQ(draws, 0) << layer.value("id", "") << ": the screen pass is shared";
+        }
+        if (type == "mesh") {
+            EXPECT_TRUE(layer["peak_particles"].is_null());
+        }
     }
     // the blast's Hit flashes: its draw is the screen pass, counted once in the totals
     EXPECT_GE(report["totals"].value("draw_calls_peak", 0), 1);
@@ -254,7 +260,9 @@ TEST(VfxReport, ChangedThresholdsAndRoundsReachTheResult){
     // an empty effect fails invisible a third time in a row: stop fixing and report
     EXPECT_EQ(report.value("verdict", ""), "FAIL");
     for (const qa::Json& row : report["checks"]){
-        if (row.value("id", "") == "invisible") EXPECT_EQ(row.value("round", 0), 3);
+        if (row.value("id", "") == "invisible") {
+            EXPECT_EQ(row.value("round", 0), 3);
+        }
     }
     const std::string guidance = report.value("guidance", "");
     EXPECT_EQ(guidance.rfind("A check failed 3 times in a row", 0), 0u) << guidance;
@@ -274,7 +282,9 @@ TEST(VfxReport, RendererFramesReachThePixelChecks){
     EXPECT_EQ(source.calls, 0);
     EXPECT_EQ(report["frames"], 0);
     for (const qa::Json& row : report["checks"]){
-        if (row.value("id", "") == "invisible") EXPECT_EQ(row.value("status", ""), "SKIP");
+        if (row.value("id", "") == "invisible") {
+            EXPECT_EQ(row.value("status", ""), "SKIP");
+        }
     }
 
     request.frames = 4;
@@ -285,7 +295,9 @@ TEST(VfxReport, RendererFramesReachThePixelChecks){
     ASSERT_TRUE(report.contains("frame_stats"));
     for (const qa::Json& row : report["checks"]){
         const std::string id = row.value("id", "");
-        if (id == "invisible" || id == "blown_out") EXPECT_EQ(row.value("status", ""), "PASS") << row.dump();
+        if (id == "invisible" || id == "blown_out") {
+            EXPECT_EQ(row.value("status", ""), "PASS") << row.dump();
+        }
     }
 
     // a wrong request is refused before anything runs

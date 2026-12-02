@@ -187,7 +187,9 @@ TEST(VfxDesignerModel, PropertyRowsFollowTheFieldTable){
     EXPECT_TRUE(hasRow(rows, "innerRadius"));
     EXPECT_FALSE(hasRow(rows, "spikeCount")) << "Spike Count does not apply to a Ring";
     for (const VfxPropertyRow& row : rows) {
-        if (row.kind == VfxRowKind::Field) EXPECT_TRUE(row.isDefault) << row.key;
+        if (row.kind == VfxRowKind::Field) {
+            EXPECT_TRUE(row.isDefault) << row.key;
+        }
     }
 
     ASSERT_TRUE(vx::setValue(*doc.layers.find("ring"), "shape", vx::tokenValue("spikes")).ok);

@@ -33,6 +33,8 @@ namespace VfxLibraryTest_cpp {
 
 using namespace jasperengine;
 namespace ev = jasperengine::editor::vfxedit;
+using jasperengine::editor::PoseColor;
+using jasperengine::editor::PoseImage;
 namespace fs = std::filesystem;
 
 namespace {
