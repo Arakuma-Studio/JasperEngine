@@ -86,8 +86,8 @@ A copy of the Arcade port, the session of #721 (open, idle, three rounds of the 
 | | main | #721, nothing excluded | this, nothing excluded | this, `docs` + `tools` excluded |
 |---|---|---|---|---|
 | "Not responding" reports (longest) | 11 (23 s) | 17 (33 s) | 0 | 0 |
-| Whole-project walks on the main thread | 973 | 973 | 4 | 4 |
-| ... of them during the session (not the load) | 973 | 973 | 1 | 1 |
+| Whole-project walks of `findProjectFiles` and `ProjectChecks` | 973 | 973 | 4 (1 on a worker) | 4 (1 on a worker) |
+| ... after the load | 973 | 973 | 0 | 0 |
 | Play start, three rounds | 209 s | 284 s | 85 s | 76 s |
 | Stop to idle | | | 0.4 s | 0.4 s |
 | First answer after the open (the load) | | | 10.4 s | 9.0 s |
