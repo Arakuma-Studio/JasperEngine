@@ -1920,6 +1920,16 @@ std::string MeshSystem::readFileToString(const char* filename){
     return filedata.readString(filedata.length());
 }
 
+namespace {
+    // tinyobj reads an .obj's .mtl through one process-wide hook (FileReader::externalFunc), which a
+    // load on the main thread and one on a worker each wrote: a data race (ThreadSanitizer). Set
+    // once instead; a static's initialization runs once and orders every later caller after it
+    void installTinyObjFileReader(std::string (*reader)(const char*)){
+        static const bool installed = (tinyobj::FileReader::externalFunc = reader, true);
+        (void)installed;
+    }
+}
+
 bool MeshSystem::fileExists(const std::string &abs_filename, void *) {
     // tinygltf checks here before loading external buffers and images
     if (ResourcePack::contains(abs_filename)) {
@@ -2323,7 +2333,7 @@ std::shared_ptr<MeshSystem::AsyncModelLoadResult> MeshSystem::loadModelFileOnWor
         ResourceProgress::updateProgress(buildId, 0.1f);
 
         if (obj){
-            tinyobj::FileReader::externalFunc = readFileToString;
+            installTinyObjFileReader(readFileToString);
             std::string baseDir = FileData::getBaseDir(filename);
             result->objModel = std::make_shared<ObjModelData>();
             // the .obj from the bytes read; its .mtl through the same file callbacks as a sync load
@@ -6038,7 +6048,7 @@ std::shared_ptr<ObjModelData> MeshSystem::parseOBJModel(const std::string& filen
 
     std::string warn;
     std::string err;
-    tinyobj::FileReader::externalFunc = readFileToString;
+    installTinyObjFileReader(readFileToString);
     const std::string baseDir = FileData::getBaseDir(filename);
     const bool ret = tinyobj::LoadObj(&model->attrib, &model->shapes, &model->materials, &warn, &err, filename.c_str(), baseDir.c_str());
 
