@@ -2939,10 +2939,11 @@ void registerViewTools(McpRegistry& registry) {
         // state. Budget-neutral with the pose_animation window added. title_designer (S82 R78): its keys
         // are in jasper://docs/title-art and an unknown key fails listing them, which pays for its schema;
         // its words were cut again when the wave-2 merges took core 16 characters over its limit, and the
-        // parameter notes once more to pay for skinning_editor (S94 F49).
+        // parameter notes once more to pay for skinning_editor (S94 F49). vfx_designer (VFX R78) paid with
+        // the systems note, a result field the result itself shows.
         tool.description =
             "Fronts a panel (screenshot needs none). console: "
-            "its rows, categories, selection; systems: each row's Enabled rect; "
+            "its rows, categories, selection; "
             "pose_animation: pose {entity, path, index, play, tab}.";
         tool.inputSchema = object({
             {"window", stringEnum("", {"scene", "game", "console", "hierarchy", "inspector", "project", "animation", "animator", "particle_effect", "pose_animation",
