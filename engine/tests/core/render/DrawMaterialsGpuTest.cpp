@@ -928,6 +928,11 @@ TEST_F(ShaderVariantGpu, LitTilingAndOffset){
     Material material = plane.getMaterial();
     material.baseColorTexture = halvesTexture();
     plane.setMaterial(material);
+    // over 64 vertices: GPU instancing, not the dynamic batching of small meshes (the plane's)
+    Primitive ball(&scene);
+    ball.createSphere(0.5f, 16, 16);
+    ball.setPosition(0.0f, 0.0f, 20.0f);
+    ball.setMaterial(material);
     ASSERT_TRUE(settle());
     // the plane's u runs along x: x = -1.5 is u = 0.25 (red), x = 1.5 is u = 0.75 (green)
     DrawPixel left = at(Vector3(-1.5f, 0.0f, 0.0f));
@@ -937,7 +942,7 @@ TEST_F(ShaderVariantGpu, LitTilingAndOffset){
     const MeshComponent& mesh = plane.getComponent<MeshComponent>();
     EXPECT_FALSE(mesh.submeshes[0].hasTextureRect);
     EXPECT_FALSE(mesh.submeshes[0].material.uvTransform.isSet());
-    EXPECT_NE(mesh.submeshes[0].batch, nullptr) << "an untiled plane takes the GPU instancing variants";
+    EXPECT_NE(ball.getComponent<MeshComponent>().submeshes[0].batch, nullptr) << "an untiled mesh takes the GPU instancing variants";
 
     material = plane.getMaterial();
     material.uvTransform.edit().offset = Vector2(0.5f, 0.0f);
@@ -947,7 +952,11 @@ TEST_F(ShaderVariantGpu, LitTilingAndOffset){
     EXPECT_GT(left.g, 200) << "the offset did not move the map";
     EXPECT_LT(left.r, 40);
     EXPECT_TRUE(mesh.submeshes[0].hasTextureRect);
-    EXPECT_EQ(mesh.submeshes[0].batch, nullptr) << "a tiled submesh draws alone (its rect is per draw)";
+    Material ballMaterial = ball.getMaterial();
+    ballMaterial.uvTransform.edit().scale = Vector2(2.0f, 2.0f);
+    ball.setMaterial(ballMaterial);
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(ball.getComponent<MeshComponent>().submeshes[0].batch, nullptr) << "a tiled submesh draws alone (its rect is per draw)";
 
     // tiled twice: u 0.125 reads 0.25 (red), u 0.375 reads 0.75 (green)
     material = plane.getMaterial();

@@ -634,10 +634,9 @@ async def test_lit_tiling_and_offset(ed: Editor):
     node = next(e for e in saved["entities"] if e.get("name") == "LitGround")
     ed.check("uvTransform" not in node["components"]["mesh"]["submeshes"][0]["material"], "defaults are not written")
 
-    # a prefab instance's edit is an override of Tiling and Offset alone
-    box = await entity(ed, sid, "LitBox")
-    await ed.call("create_prefab", scene=sid, entity=box, path="prefabs/LitBoxTiled.prefab")
-    made = await ed.call("instantiate_prefab", scene=sid, prefab="prefabs/LitBoxTiled.prefab", position=[-110, 1.5, 3], name="LitBox T")
+    # an instance of the LitBox prefab (test_lit_save_reload_and_prefab_override made it): its edit is an
+    # override of Tiling and Offset alone
+    made = await ed.call("instantiate_prefab", scene=sid, prefab="prefabs/LitBox.prefab", position=[-110, 1.5, 3], name="LitBox T")
     b = made["instance"]["id"]
     await ed.call("set_properties", scene=sid, entity=b, values={"mesh": {uv + "scale": [2, 2]}})
     info = await ed.call("get_prefab_info", scene=sid, entity=b, usage=False)
@@ -647,6 +646,9 @@ async def test_lit_tiling_and_offset(ed: Editor):
     ed.check(any(n.startswith(M + "uvTransform") for n in names), f"an override: {sorted(names)}")
     ed.check_eq(await tiling(b), ((2, 2), (0, 0)), "the instance")
     ed.check_eq(await tiling(await entity(ed, sid, "LitBox")), ((1, 1), (0, 0)), "the source is untouched")
+    # (the scene as the tests after expect it)
+    await ed.call("undo", scene=sid)
+    await ed.call("undo", scene=sid)
 
 
 def run_check_json(project: Path) -> dict:

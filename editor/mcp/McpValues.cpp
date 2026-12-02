@@ -2195,6 +2195,23 @@ bool McpValues::materialStochasticFromJson(const Json& value, Material& out, std
     return true;
 }
 
+bool McpValues::materialUvTransformFromJson(const Json& uv, Material& out, std::string& error) {
+    // {"scale": [x, y], "offset": [x, y]}, each optional, over the material's; the defaults keep
+    // nothing allocated
+    MaterialUvTransform parsed = out.uvTransform.get();
+    bool valid = uv.is_object();
+    for (auto it = uv.begin(); valid && it != uv.end(); ++it) {
+        Vector2* target = it.key() == "scale" ? &parsed.scale : it.key() == "offset" ? &parsed.offset : nullptr;
+        valid = target && parseVector2(it.value(), *target) && std::isfinite(target->x) && std::isfinite(target->y);
+    }
+    if (!valid) {
+        error = "uvTransform is {\"scale\": [x, y], \"offset\": [x, y]} (Tiling, default [1, 1]; Offset, default [0, 0]).";
+        return false;
+    }
+    if (parsed == MaterialUvTransform()) out.uvTransform.reset(); else out.uvTransform = parsed;
+    return true;
+}
+
 bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Json& value, Material& out, std::string& error) {
     if (!value.is_object()) {
         error = "a material is an object of its fields, a .material path, or null.";
@@ -2248,20 +2265,8 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         !number("alphaCutoff", out.alphaCutoff) || !number("foliageTransmission", out.foliageTransmission)) {
         return false;
     }
-    // Tiling and Offset: {"scale": [x, y], "offset": [x, y]}, each optional
-    if (value.contains("uvTransform")) {
-        const Json& uv = value["uvTransform"];
-        MaterialUvTransform parsed = out.uvTransform.get();
-        bool valid = uv.is_object();
-        for (auto it = uv.begin(); valid && it != uv.end(); ++it) {
-            Vector2* target = it.key() == "scale" ? &parsed.scale : it.key() == "offset" ? &parsed.offset : nullptr;
-            valid = target && parseVector2(it.value(), *target) && std::isfinite(target->x) && std::isfinite(target->y);
-        }
-        if (!valid) {
-            error = "uvTransform is {\"scale\": [x, y], \"offset\": [x, y]} (Tiling, default [1, 1]; Offset, default [0, 0]).";
-            return false;
-        }
-        if (parsed == MaterialUvTransform()) out.uvTransform.reset(); else out.uvTransform = parsed;
+    if (value.contains("uvTransform") && !materialUvTransformFromJson(value["uvTransform"], out, error)) {
+        return false;
     }
     if (!materialStochasticFromJson(value, out, error)) {
         return false;
