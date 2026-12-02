@@ -13,9 +13,11 @@
 //     (`jasper.vfx.thumb`): FNV-1a 64 of that document's canonical text, the kind, the id, the size
 //     and VFX_THUMBNAIL_RENDERER_VERSION, so an edit to the entry, to its host or to the renderer
 //     marks it stale;
-//   - the stills and strips made from captured frames (straight alpha, one size): the frames
-//     cropped to the union of their alpha bounds, fitted into the thumbnail and box-filtered over
-//     premultiplied colour; the still is the busiest frame (most covered light);
+//   - the stills and strips made from opaque preview frames (renderVfxStill's renderer, screen
+//     layers on, on one background): the frames cropped to the union of what differs from the
+//     background, widened to the thumbnail's 16:9 around it, fitted (at most 2x enlarged, the rest
+//     background) and box-filtered; an effect with screen layers keeps its whole 16:9 view. The
+//     still is the frame at the effect's busiest time (most live layers, then most particles);
 //   - verifyVfxLibrary: every built-in entry reads clean, has a name and a provenance, holds no
 //     denied term, and (Starters, Kits, Layer Presets, Surface Styles and element gradients, in the
 //     host for the last three) validates and passes the analytic checks at default thresholds on a
@@ -42,7 +44,7 @@ namespace jasperengine::editor::vfxedit {
     inline constexpr int VFX_THUMBNAIL_HOVER_FRAMES = 8;
     inline constexpr const char* VFX_THUMBNAIL_TEXT_KEY = "jasper.vfx.thumb";
     // raise when the preview renderer or the thumbnail framing changes what a thumbnail shows
-    inline constexpr int VFX_THUMBNAIL_RENDERER_VERSION = 1;
+    inline constexpr int VFX_THUMBNAIL_RENDERER_VERSION = 2;
 
     // Starters, Kits and Layer Presets have pre-rendered thumbnails
     bool vfxHasPrerenderedThumbnail(VfxLibraryKind kind);
@@ -71,8 +73,11 @@ namespace jasperengine::editor::vfxedit {
     // the image as a PNG with a tEXt chunk; false for an empty image
     bool vfxEncodePngWithText(const PoseImage& image, std::string_view key, std::string_view value, std::string& png);
 
-    // the still and the hover strip from captured frames (see the contract); false with `error`
-    bool vfxThumbnailImages(const std::vector<PoseImage>& frames, PoseImage& still, PoseImage& strip, std::string& error);
+    // The still from the busiest frame and the hover strip from the hover frames (the middle of each
+    // eighth of the run), all opaque and of one size (see the contract); `whole` keeps the whole view
+    // (an effect with screen layers). False with `error` when every frame is the bare background.
+    bool vfxThumbnailImages(const PoseImage& busiest, const std::vector<PoseImage>& hover, bool whole, PoseImage& still, PoseImage& strip,
+                            std::string& error);
 
     struct VfxLibraryFinding {
         std::string item;           // "<kind name>:<id>", or the file for a load problem
