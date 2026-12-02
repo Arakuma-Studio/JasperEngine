@@ -33,6 +33,15 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons
+        static bool writeAppleAppIcon(Exporter& exporter, Project* project, const std::filesystem::path& appIconSetDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            const bool ok = exporter.writeAppleAppIcon(appIconSetDir);
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
         static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {
             exporter.project = project;

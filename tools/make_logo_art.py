@@ -22,13 +22,20 @@ import re
 from pathlib import Path
 
 import cairosvg
-from PIL import Image
+from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parent.parent
 ICONS = ROOT / "editor/resources/icons"
 LOGO_SVG = ICONS / "jasperengine-logo.svg"
 HEADER_SVG = ROOT / "docs/images/readme/jasperengine-header.svg"
 ANDROID_RES = ROOT / "engine/workspaces/androidstudio/app/src/main/res"
+XCODE = ROOT / "engine/workspaces/xcode"
+
+# The one flat colour behind the logo wherever an icon needs a background or must be opaque: the iOS
+# App Store icon, the macOS icon's body, Android's adaptive and round icons, an exported web game's
+# loading page (engine/platform/emscripten/web) and a project icon's transparency on iOS
+# (Exporter::flattenAppIcon). Change it in all of those together.
+BACKGROUND = "#1a1a1a"
 
 WORDMARK = "JasperEngine"
 # The logo's white sticker border is about 25 of its 1250 units: the wordmark gets the same one.
@@ -38,6 +45,12 @@ STICKER = 25.0
 DESKTOP_MARGIN = 0.03  # Windows .ico, Linux hicolor, the window icon: fill the cell
 ANDROID_MARGIN = 2.0 / 48.0  # legacy launcher icon: 44 dp of live area in the 48 dp asset
 MACOS_MARGIN = 100.0 / 1024.0  # macOS app icon grid: an 824 px body on the 1024 px canvas
+MACOS_RADIUS = 185.4 / 1024.0  # the body's corner radius on that grid
+IOS_MARGIN = 0.16  # the logo clear of the corners iOS masks off the full-bleed square
+BODY_MARGIN = 0.10  # the logo inside the macOS body, as a fraction of the body
+# Android adaptive icon: a 108 dp layer, of which a 66 dp circle is never masked off
+ADAPTIVE_DP = 108.0
+SAFE_DP = 66.0
 
 
 def svg_root(svg):
@@ -75,6 +88,103 @@ def square_icon(svg, size, margin):
     side = max(w, h) / (1.0 - 2.0 * margin)
     box = (x + w / 2 - side / 2, y + h / 2 - side / 2, side, side)
     return rasterise(svg, box, size, size)
+
+
+def logo_body(svg):
+    """The artwork's elements: everything inside the root <svg>."""
+    root = svg_root(svg)
+    return svg[root.end():svg.rindex("</svg>")]
+
+
+def placed(svg, size, back, logo_box):
+    """A size x size image: `back` (SVG elements in a 1 x 1 space, "" for none) under the logo fitted
+    to logo_box (x, y, w, h, also of the 1 x 1 space)."""
+    x, y, w, h = content_box(svg)
+    lx, ly, lw, lh = logo_box
+    composed = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 1 1">{back}'
+        f'<svg x="{lx}" y="{ly}" width="{lw}" height="{lh}" viewBox="{x:g} {y:g} {w:g} {h:g}">{logo_body(svg)}</svg></svg>'
+    )
+    png = cairosvg.svg2png(bytestring=composed.encode(), output_width=size, output_height=size)
+    return Image.open(io.BytesIO(png)).convert("RGBA")
+
+
+def inset(margin):
+    return (margin, margin, 1.0 - 2.0 * margin, 1.0 - 2.0 * margin)
+
+
+def ios_icon(svg):
+    """The App Store icon: full bleed and opaque (iOS rejects alpha and draws its own mask)."""
+    return placed(svg, 1024, f'<rect width="1" height="1" fill="{BACKGROUND}"/>', inset(IOS_MARGIN)).convert("RGB")
+
+
+def macos_icon(svg, size):
+    """The macOS grid: a rounded body of 824 / 1024, the logo inside it, transparent around it."""
+    body = 1.0 - 2.0 * MACOS_MARGIN
+    back = (f'<rect x="{MACOS_MARGIN}" y="{MACOS_MARGIN}" width="{body}" height="{body}" rx="{MACOS_RADIUS}" '
+            f'fill="{BACKGROUND}"/>')
+    return placed(svg, size, back, inset(MACOS_MARGIN + BODY_MARGIN * body))
+
+
+def logo_radius(svg):
+    """The artwork's farthest pixel from its centre, in viewBox units (what must fit a circle)."""
+    x, y, w, h = view_box(svg)
+    cx, cy, cw, ch = content_box(svg)
+    alpha = rasterise(svg, (x, y, w, h), round(w), round(h)).getchannel("A")
+    centre = (cx - x + cw / 2, cy - y + ch / 2)
+    pixels = alpha.load()
+    far = 0.0
+    for py in range(alpha.height):
+        for px in range(alpha.width):
+            if pixels[px, py] > 8:
+                far = max(far, (px + 0.5 - centre[0]) ** 2 + (py + 0.5 - centre[1]) ** 2)
+    return far ** 0.5
+
+
+def adaptive_box(svg):
+    """The logo's box in a 1 x 1 adaptive layer: its farthest pixel 1 dp inside the 66 dp safe
+    circle (its antialiased edge stays inside)."""
+    _, _, w, h = content_box(svg)
+    scale = ((SAFE_DP / 2.0 - 1.0) / ADAPTIVE_DP) / logo_radius(svg)
+    lw, lh = w * scale, h * scale
+    return (0.5 - lw / 2, 0.5 - lh / 2, lw, lh)
+
+
+def monochrome(image):
+    """The themed-icon layer: the logo's black ink as alpha (Android tints it; colour is ignored)."""
+    r, g, b, a = image.split()
+    ink = ImageChops.invert(Image.merge("RGB", (r, g, b)).convert("L"))
+    layer = Image.new("RGBA", image.size, (255, 255, 255, 0))
+    layer.putalpha(ImageChops.multiply(ink, a))
+    return layer
+
+
+def write_icns(path, pngs):
+    """A PNG-in-ICNS file (the format Exporter writes for a prebuilt macOS game): {type: PNG bytes}."""
+    body = b"".join(kind.encode() + (len(data) + 8).to_bytes(4, "big") + data for kind, data in pngs.items())
+    path.write_bytes(b"icns" + (len(body) + 8).to_bytes(4, "big") + body)
+
+
+# the AppIcon set's slots, as Exporter::writeAppleProjectSettings writes them: file, idiom, platform,
+# size, scale, pixels
+APPLE_SLOTS = [("AppIcon-iOS-1024.png", "universal", "ios", "1024x1024", None, 1024)] + [
+    (f"AppIcon-mac-{pt}{'' if scale == 1 else '@2x'}.png", "mac", None, f"{pt}x{pt}", f"{scale}x", pt * scale)
+    for pt in (16, 32, 128, 256, 512) for scale in (1, 2)
+]
+
+
+def apple_contents():
+    entries = []
+    for name, idiom, platform, size, scale, _ in APPLE_SLOTS:
+        lines = [f'      "filename" : "{name}"', f'      "idiom" : "{idiom}"']
+        if platform:
+            lines.append(f'      "platform" : "{platform}"')
+        if scale:
+            lines.append(f'      "scale" : "{scale}"')
+        lines.append(f'      "size" : "{size}"')
+        entries.append("    {\n" + ",\n".join(lines) + "\n    }")
+    return ('{\n  "images" : [\n' + ",\n".join(entries) + '\n  ],\n  "info" : {\n    "author" : "xcode",\n'
+            '    "version" : 1\n  }\n}\n')
 
 
 def write_c_header(png, header_path, symbol):
@@ -216,6 +326,46 @@ def main():
     # Android: the export template's legacy launcher icons (a game without its own icon)
     for folder, s in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
         save_png(square_icon(logo, s, ANDROID_MARGIN), ANDROID_RES / f"mipmap-{folder}/ic_launcher.png")
+
+    # Android 8+: the adaptive icon (and its round twin) over the flat background, the logo inside the
+    # safe circle; a monochrome layer for Android 13 themed icons. The round legacy icon is that
+    # circle for older launchers. A project's own icons replace them (Exporter, AndroidIcons.cpp).
+    box = adaptive_box(logo)
+    for folder, s in (("mdpi", 108), ("hdpi", 162), ("xhdpi", 216), ("xxhdpi", 324), ("xxxhdpi", 432)):
+        foreground = placed(logo, s, "", box)
+        save_png(foreground, ANDROID_RES / f"mipmap-{folder}/ic_launcher_foreground.png")
+        save_png(monochrome(foreground), ANDROID_RES / f"mipmap-{folder}/ic_launcher_monochrome.png")
+    for folder, s in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
+        # the 72 dp a launcher shows of the 108 dp layers, cut to a circle
+        k = ADAPTIVE_DP / 72.0
+        round_box = tuple(v * k for v in box[2:])
+        round_box = (0.5 - round_box[0] / 2, 0.5 - round_box[1] / 2) + round_box
+        save_png(placed(logo, s, f'<circle cx="0.5" cy="0.5" r="0.5" fill="{BACKGROUND}"/>', round_box),
+                 ANDROID_RES / f"mipmap-{folder}/ic_launcher_round.png")
+    adaptive = ('<?xml version="1.0" encoding="utf-8"?>\n'
+                "<!-- Generated by tools/make_logo_art.py. Do not edit. -->\n"
+                '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '    <background android:drawable="@color/ic_launcher_background" />\n'
+                '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n'
+                '    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />\n'
+                "</adaptive-icon>\n")
+    (ANDROID_RES / "mipmap-anydpi-v26").mkdir(exist_ok=True)
+    for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+        (ANDROID_RES / "mipmap-anydpi-v26" / name).write_text(adaptive)
+    (ANDROID_RES / "values/ic_launcher_background.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<!-- Generated by tools/make_logo_art.py. Do not edit. -->\n'
+        f'<resources>\n    <color name="ic_launcher_background">{BACKGROUND.upper()}</color>\n</resources>\n')
+
+    # iOS and macOS: the Xcode template's AppIcon set, which a source export and the prebuilt iOS
+    # player start from; a project's ios.icon / macos.icon replace their own slots
+    icon_set = XCODE / "Assets.xcassets/AppIcon.appiconset"
+    for name, _, platform, _, _, s in APPLE_SLOTS:
+        save_png(ios_icon(logo) if platform == "ios" else macos_icon(logo, s), icon_set / name)
+    (icon_set / "Contents.json").write_text(apple_contents())
+    # the prebuilt macOS player's bundle icon (engine/CMakeLists.txt): Contents/Resources/AppIcon.icns
+    write_icns(XCODE / "macos/AppIcon.icns", {kind: png_bytes(macos_icon(logo, s)) for kind, s in (
+        ("icp4", 16), ("icp5", 32), ("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic08", 256),
+        ("ic14", 512), ("ic09", 512), ("ic10", 1024))})
 
     # The image engine/project/main.cpp shows. The web gate (tools/web/gates/sample-project*.json)
     # samples the canvas centre: the image's centre, on the raccoon's white forehead.

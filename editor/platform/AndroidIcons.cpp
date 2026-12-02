@@ -117,7 +117,9 @@ bool writeAndroidLauncherIcons(const AndroidProjectSettings& settings, const fs:
     const bool launcher = !settings.launcherIcon.empty();
     const bool adaptive = !settings.adaptiveIconForeground.empty() && !settings.adaptiveIconBackground.empty();
     std::error_code ec;
-    if (!adaptive) {
+    // a Launcher Icon alone: the template's default adaptive icon (or an earlier export's) of that
+    // name would still win on Android 8+. With no icon at all the template's default stays.
+    if (launcher && !adaptive) {
         for (const std::string& xml : {name + ".xml", name + "_round.xml"}) fs::remove(resDir / "mipmap-anydpi-v26" / xml, ec);
     }
     if (!launcher && !adaptive) return true;
