@@ -682,7 +682,7 @@ TEST_F(LevelImportApplyTest, GeneratedScriptsEnumsAndPlacementMatchTheGolden) {
     const fs::file_time_type written = fs::last_write_time(root / "lua" / "enums" / "ItemType.lua");
     const MapImportResult again = importMap("ldtk_levels.ldtk");
     ASSERT_TRUE(again.ok);
-    EXPECT_EQ(fs::last_write_time(root / "lua" / "enums" / "ItemType.lua"), written);
+    EXPECT_EQ(fs::last_write_time(root / "lua" / "enums" / "ItemType.lua").time_since_epoch().count(), written.time_since_epoch().count());
     for (const MapImportReport::File& f : again.report.files) {
         if (f.kind == "enum" || f.kind == "script") {
             EXPECT_EQ(f.action, "keep") << f.path;
