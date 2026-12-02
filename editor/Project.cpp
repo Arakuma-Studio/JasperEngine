@@ -1773,6 +1773,8 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     }
 
     pauseEngineScene(scene, true);
+    // its bodies exist only in Play (S96 REQ-17): showing it in the Scene view makes none
+    scene->getSystem<PhysicsSystem>()->setEditTime(true);
     // a scene being edited holds its light effects at time 0 (S105 R4) until Play
     scene->setLightEffectsEditMode(true);
 
@@ -5323,6 +5325,7 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
         runtime->scene->getSystem<RenderSystem>()->setDrawEditorOverlays(false);
     }
     pauseEngineScene(runtime->scene, false);
+    runtime->scene->getSystem<PhysicsSystem>()->setEditTime(false);
 
     entry.initialized = true;
 
@@ -6763,6 +6766,8 @@ bool editor::Project::loadChildSceneInline(uint32_t childSceneId) {
 }
 
 void editor::Project::prepareInlineChildForView(Scene* scene) {
+    // an inline child scene is an edit-time scene too: its load makes no bodies
+    if (scene) scene->getSystem<PhysicsSystem>()->setEditTime(true);
     if (scene && scene->getCamera() == NULL_ENTITY && Engine::isViewLoaded()) {
         scene->load();
     }
@@ -7736,6 +7741,14 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         // and the NavMesh Agents: their crowd poses and destinations would walk the restored
         // Transforms back to where Play left them
         if (auto navigation = sceneProject->scene->findSystem<NavigationSystem>()) navigation->resetAgents();
+        // and the bodies, joints and contacts the Play made: the edit-time scene has none
+        // (S96 REQ-17), so an edit-time query answers the same after any Play. Before the
+        // snapshot decodes over the components, while their body handles are still the live ones
+        if (!entry.ownedRuntime) {
+            PhysicsSystem* physics = sceneProject->scene->getSystem<PhysicsSystem>().get();
+            physics->restartWorlds();
+            physics->setEditTime(true);
+        }
 
         // The copy goes with Stop, so its id does too: after the prefab instances the game
         // made in it went (their destroyer finds the copy by that id), before the copy is
@@ -11642,8 +11655,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     if (!scene) continue;
                     scene->setSceneTime(0.0);
                     PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
+                    physics->setEditTime(false);
                     physics->restartWorlds();
-                    physics->load();
+                    physics->loadBodies();
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
