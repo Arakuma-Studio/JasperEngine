@@ -160,10 +160,13 @@ namespace {
         return patterns;
     }
 
+    // mipmapped: a pattern tiles many times across a small surface (a Shell's cells, a ring's
+    // streaks), and sampled from its 256 px level alone the threshold read every few texels
+    // apart, so the eroded edge broke into blocks and shimmered as it scrolled
     void vfxPatternSampling(Texture& texture){
         texture.setWrapU(TextureWrap::REPEAT);
         texture.setWrapV(TextureWrap::REPEAT);
-        texture.setMinFilter(TextureFilter::LINEAR);
+        texture.setMinFilter(TextureFilter::LINEAR_MIPMAP_LINEAR);
         texture.setMagFilter(TextureFilter::LINEAR);
     }
 
