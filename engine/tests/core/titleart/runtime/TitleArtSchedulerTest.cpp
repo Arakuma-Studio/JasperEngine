@@ -520,7 +520,7 @@ TEST_F(TitleArtSchedulerTest, LiveBudgetsByPlatformGroup) {
 // and copy or read what they need; the decode itself stayed allocated (a TextureData owns no
 // pixels by default): 1 MB a load here
 TEST_F(TitleArtSchedulerTest, ImageLoadsFreeTheirDecode){
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     constexpr int side = 512;
     std::vector<uint8_t> rgba((size_t)side * side * 4, 200);
     const std::string path = dir.file("layer.png").string();

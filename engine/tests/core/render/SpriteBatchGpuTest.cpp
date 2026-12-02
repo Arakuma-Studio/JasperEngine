@@ -180,6 +180,9 @@ namespace {
         Sprite& sprite(const std::string& texture, const TextureData& data, float x, float y, unsigned int w = 16, unsigned int h = 16){
             sprites.push_back(std::make_unique<Sprite>(&scene));
             Sprite& s = *sprites.back();
+            // lit, as the sprites these cases were written for (new ones are unlit, #364): the
+            // lit cases batch under lights, the others draw as before
+            s.setReceiveLights(true);
             s.setTexture(texture, data);
             s.setSize(w, h);
             s.setPosition(x, y, 0.0f);
