@@ -366,7 +366,7 @@ namespace {
         for (double t : times){
             scene.seek(t);
             VfxPixels black;
-            if (!vfxRenderPass(scene, VfxSceneBackground::Black, nullptr, false, nullptr, setup.width, setup.height, black, error))
+            if (!vfxRenderPass(scene, VfxSceneBackground::Black, nullptr, setup.pairFigure, nullptr, setup.width, setup.height, black, error))
                 return false;
             hash = vfxHashMix(hash, scene.stateHash());
             hash = vfxPixelHash(black, hash);
@@ -591,19 +591,37 @@ bool renderVfxVariants(Project* project, const VfxPreviewRequest& request, const
     PoseContactSheet sheet(layout);
     VfxPreviewScene& scene = vfxRenderScene();
     VfxPreviewScene& shown = vfxRenderShownScene();
+    // The rows already drawn by the same request, kept across its `not_ready:` returns: a call made
+    // again started over at the first row, whose effect replaced the next row's in the scene, so the
+    // later rows' loads (shaders, pipelines, patterns) never ended and a sheet of two effects waited
+    // for ever (test_vfx's library sheet and try rows)
+    std::string signature = request.view + "\n" + request.background + "\n" + request.look + "\n" + std::to_string(width) + "x" +
+                            std::to_string(height);
+    for (size_t i = 0; i < variants.size(); i++)
+        signature += "\n" + variants[i].label + "\n" + std::to_string(runs[i].seed) + "\n" + vfx::VfxCodec::write(runs[i].document);
+    static std::string* doneSignature = new std::string();
+    static std::vector<VfxRenderRun>* doneRuns = new std::vector<VfxRenderRun>();
+    if (*doneSignature != signature){
+        *doneSignature = signature;
+        doneRuns->clear();
+    }
     for (size_t i = 0; i < variants.size(); i++){
-        const VfxRunInputs& inputs = runs[i];
-        VfxRenderSetup setup;
-        const std::string& look = request.look.empty() ? inputs.document.preview.look : request.look;
-        if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, true, inputs.seed, bounds, width, height,
-                              setup, error))
-            return false;
-        vfxRenderConfigure(scene, setup);
-        if (setup.sceneDraw)
-            vfxRenderConfigure(shown, setup);
-        VfxRenderRun run;
-        if (!vfxRenderRunCells(scene, shown, setup, inputs.times, false, run, error))
-            return false;
+        if (i >= doneRuns->size()){
+            const VfxRunInputs& inputs = runs[i];
+            VfxRenderSetup setup;
+            const std::string& look = request.look.empty() ? inputs.document.preview.look : request.look;
+            if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, true, inputs.seed, bounds, width, height,
+                                  setup, error))
+                return false;
+            vfxRenderConfigure(scene, setup);
+            if (setup.sceneDraw)
+                vfxRenderConfigure(shown, setup);
+            VfxRenderRun next;
+            if (!vfxRenderRunCells(scene, shown, setup, inputs.times, false, next, error))
+                return false;
+            doneRuns->push_back(std::move(next));
+        }
+        const VfxRenderRun& run = (*doneRuns)[i];
         for (size_t k = 0; k < run.plan.size(); k++){
             const VfxCellPlan& plan = run.plan[k];
             // the variant's name heads its row
@@ -618,6 +636,8 @@ bool renderVfxVariants(Project* project, const VfxPreviewRequest& request, const
             out.cells.push_back(std::move(cell));
         }
     }
+    doneSignature->clear();
+    doneRuns->clear();
     out.image = sheet.getImage();
     out.cellWidth = width;
     out.cellHeight = height;
