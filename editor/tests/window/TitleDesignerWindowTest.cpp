@@ -31,6 +31,7 @@
 #include "titleart/fx/FxGeneratorChecks.h"
 #include "titleart/designer/TitleAddCatalog.h"
 #include "titleart/designer/TitleDesignerHooks.h"
+#include "titleart/designer/TitleLayerThumbnails.h"
 #include "titleart/designer/TitleTextEdit.h"
 #include "titleart/library/TitleLibraryRegistration.h"
 #include "window/EditorModal.h"
