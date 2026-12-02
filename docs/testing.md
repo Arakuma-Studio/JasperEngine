@@ -294,7 +294,8 @@ The cache cannot hide a bug:
   link without LTO (`JASPERENGINE_RELEASE_LTO=OFF` in the editor's environment, which an exported
   game's first configure takes as the option's default) except `test_build.py`'s (`lto=True`).
 - **The engine library** (S102 AC8): the files that check the compile path itself (`test_build.py`,
-  `test_compile_without_modules.py`, `test_build_parity.py`: `compile_env(..., local=True)`) always compile the
+  `test_compile_without_modules.py`, `test_build_parity.py`, `test_audio_module_compile.py`:
+  `compile_env(..., local=True)`) always compile the
   engine (`JASPER_ENGINE_LIBRARY=local`). The other compile tests link the run's engine library archives when it
   names them in `JASPER_ENGINE_LIBS_DIR`, strictly (`prebuilt`: a fallback fails the build with its reasons), or
   with a fallback for another version's archives (R17's override, `JASPER_ENGINE_LIBS_ANY_VERSION=1`:

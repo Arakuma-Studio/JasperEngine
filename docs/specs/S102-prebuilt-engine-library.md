@@ -783,3 +783,5 @@ with measurements.
   `/opt/jasper-toolchains/<name>` has none. So the editor also reads `JASPER_LINUX_TOOLCHAIN_DIR`, the variable
   `engine/cmake/JasperLinuxClang.cmake` reads, and takes the toolchain there when its stamps are the pin's; the
   shards set it whenever they have archives. With it the shards' shared-tree builds use the pinned Clang too (R20).
+  `test_audio_module_compile.py` joins AC8's files that compile locally: it checks that the engine compiled without
+  the sound layer, which every archive variant holds.
