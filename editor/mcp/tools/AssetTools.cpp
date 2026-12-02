@@ -839,6 +839,8 @@ void listAssetsTool(const CallPtr& call) {
         const std::string rel = projectRelative(project, path);
         // the asset .meta sidecars go with their assets (S04): not listed
         if (!isDir && AssetTypes::isMetaFile(path)) return;
+        // a file glob of Excluded Folders (its folders are pruned below)
+        if (!isDir && ExcludedFolders::isExcluded(path)) return;
         const std::string kind = isDir ? "folder" : assetType(path);
         if (!type.empty() && type != "any" && kind != type) return;
         if (!query.empty() && lowerCase(FileUtils::pathToUtf8(path.filename())).find(query) == std::string::npos) return;

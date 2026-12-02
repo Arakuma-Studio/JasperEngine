@@ -340,11 +340,11 @@ async def test_excluded_folders(ed: Editor):
         (ed.project / "docs" / "helper.lua").write_text("return {}\n")
         await ed.call("editor_status")
 
-        refused = await ed.call_raw("list_assets", {"dir": "docs"})
+        refused = await ed.call_raw("list_assets", {"directory": "docs"})
         ed.check(refused.is_error and "Excluded Folders" in refused.text, refused.text)
         found = await ed.call("list_assets", search="shot")
         ed.check("assets/notes/shot.png" not in [e["path"] for e in found["entries"]], f"not searched: {found}")
-        listed = await ed.call("list_assets", dir="assets")
+        listed = await ed.call("list_assets", directory="assets")
         ed.check(all(not e["path"].startswith("assets/notes") for e in listed["entries"]), f"not listed: {listed['entries']}")
         for path in ("assets/notes/shot.png.meta", "docs/readme.png.meta"):
             ed.check(not (ed.project / path).exists(), f"no identity written: {path}")
@@ -361,7 +361,7 @@ async def test_excluded_folders(ed: Editor):
 
     # the entry removed: listed, and the asset database gives the files identity
     for _ in range(50):
-        listed = await ed.call("list_assets", dir="docs", details=True)
+        listed = await ed.call("list_assets", directory="docs", details=True)
         entry = next((e for e in listed["entries"] if e["path"] == "docs/readme.png"), None)
         if entry and entry.get("guid"):
             break
