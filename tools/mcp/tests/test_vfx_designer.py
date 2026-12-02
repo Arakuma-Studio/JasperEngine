@@ -71,12 +71,18 @@ async def state(ed: Editor) -> dict:
     return (await ed.call("editor_status"))["ui"]["vfx_designer"]
 
 
+async def show_region(ed: Editor, tab: str) -> None:
+    """Below 960 px the Designer's regions are tabs (R62), and the harness's 1600 px Default layout gives it less"""
+    if (await state(ed))["narrow"]:
+        await ui_input.for_editor(ed).click_revealed(f"###vfx_tab_{tab}", WINDOW)
+
+
 async def focus(ed: Editor, **keys) -> dict:
     return (await ed.call("focus_window", window="vfx_designer", vfx_designer=keys))["state"]
 
 
 async def steps(ed: Editor, scope: str = "project") -> int:
-    return len((await ed.call("get_undo_history", scope=scope, limit=500))["entries"])
+    return len((await ed.call("get_undo_history", scope=scope, limit=500, include_redo=False))["entries"])
 
 
 def text(ed: Editor) -> str:
@@ -114,8 +120,10 @@ async def test_closed_it_holds_nothing_and_opens_on_an_effect(ed: Editor):
     ed.check_eq(status["windows"]["focused"], WINDOW, "focus_window fronts it")
     ed.check_eq(status["windows"]["open"].get(WINDOW), True, "a panel the layouts know")
     ring = row(s, "Ring")
-    ed.check(f"vfx_designer.timeline.bar.{ring['id']}" in ed.ui_items(), f"the Timeline draws Ring's bar: {sorted(ed.ui_items())[:40]}")
+    await show_region(ed, "timeline")
+    ed.check(await ed.ui_rect(f"vfx_designer.timeline.bar.{ring['id']}"), f"the Timeline draws Ring's bar: {sorted(ed.ui_items())[:40]}")
     await shot(ed, "01-opened")
+    await show_region(ed, "viewport")
 
 
 async def test_search_palette_layouts_and_screenshot(ed: Editor):
@@ -351,6 +359,7 @@ async def test_color_scheme_hover_writes_nothing_and_a_click_is_one_step(ed: Edi
     await setup(ed)
     ui = ui_input.for_editor(ed)
     await focus(ed, path=EFFECT)
+    await show_region(ed, "library")
     await ui.click_revealed("Color Schemes", WINDOW)
     # the scheme's swatch: an ImGui ColorButton labelled with its name (find_ui_item knows it by its id), scrolled into view
     tile = await ui.reveal("Arcane", WINDOW)
@@ -374,7 +383,8 @@ CHECKED = "assets/fx/checked.vfx"
 async def inspector_check_rows(ed: Editor, ui: Ui) -> dict:
     """The Inspector's Checks rows, {id: status}, read from their ui_probe names while the page scrolls past them"""
     prefix = "asset.vfx.checks.status."
-    item = await ui.reveal("##vfx_checks", "Inspector")
+    # the Platform combo of the Checks: a combo reports no label, so it is found by its full id
+    item = await ui.reveal("Platform##vfx_checks", "Inspector")
     point = ui.centre(item["window_rect"])
     found: dict = {}
     unchanged = 0

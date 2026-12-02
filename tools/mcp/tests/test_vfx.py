@@ -87,7 +87,7 @@ def check_of(result: dict, check_id: str) -> dict:
 
 
 async def steps(ed: Editor, scope: str = "project") -> int:
-    return len((await ed.call("get_undo_history", scope=scope, limit=500))["entries"])
+    return len((await ed.call("get_undo_history", scope=scope, limit=500, include_redo=False))["entries"])
 
 
 async def lua(ed: Editor, code: str, edit_mode: bool = True) -> list:
