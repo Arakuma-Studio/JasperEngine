@@ -112,6 +112,8 @@ namespace jasperengine{
 		bool worldSettings2DDirty = false;
 		bool worldSettings3DDirty = false;
 		void applyWorldSettings();
+		// the editor's edit-time scene: load() makes no bodies (setEditTime)
+		bool editTime = false;
 
 #ifdef JASPERENGINE_PHYSICS_2D
 		b2WorldId world2D;
@@ -165,7 +167,6 @@ namespace jasperengine{
 		bool steppingWorld3D = false;
 		// the Jolt world is made when the scene first needs it (a body, a query): editor
 		// previews, thumbnails and UI scenes never pay for it
-		bool editTime = false;
 		bool world3DReady = false;
 		void ensureWorld3D();
 		// pair filter changes asked for inside a step (Jolt's job threads read the filter then),
