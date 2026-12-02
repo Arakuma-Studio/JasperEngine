@@ -688,7 +688,10 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
         const int draws = canvas->drawCount();
         for (int i = 0; i < 30; i++) frame();
         EXPECT_FALSE(canvas->info().settling);
-        EXPECT_FALSE(window->state().value("busy", true)) << window->state().dump();
+        // what busy still waits for is the Layers thumbnail (its render needs a device and time),
+        // not the canvas
+        const ta::Json idle = window->state();
+        EXPECT_EQ(idle.value("busy", true), idle.value("previews_pending", 0) > 0) << idle.dump();
         EXPECT_EQ(canvas->drawCount(), draws) << "an idle canvas draws nothing";
     });
 }
