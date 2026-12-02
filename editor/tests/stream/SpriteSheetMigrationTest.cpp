@@ -11,7 +11,9 @@
 #include "DocumentFile.h"
 #include "Stream.h"
 #include "StreamMigrations.h"
+#include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
+#include "reflect/Reflect.h"
 #include "util/Prefab.h"
 
 #include <gtest/gtest.h>
@@ -124,6 +126,35 @@ TEST(SpriteSheetMigration, SheetSpriteRoundTrips) {
     EXPECT_FALSE(legacy["sheet"]);
     EXPECT_FALSE(legacy["frame"]);
     EXPECT_FALSE(legacy["frameName"]);
+}
+
+// #364: new sprites start unlit, saved ones keep how they were drawn. A scene and a prefab written
+// before (their Meshes without receiveLights, the files an older editor, a generator or a hand
+// wrote) load their sprites lit, as the Mesh's default, and save them lit
+TEST(SpriteSheetMigration, SpritesSavedWithoutReceiveLightsStayLit) {
+    const std::filesystem::path path = fixture("migrations/scene-v7-sprites.scene");
+    ASSERT_EQ(readText(path).find("receiveLights"), std::string::npos) << "a file without the key";
+    DecodedScene decoded = decodeSceneFile(path);
+    ASSERT_TRUE(decoded.scene);
+    Scene& scene = *decoded.scene->scene;
+    EXPECT_EQ(scene.getLightState(), LightState::ON) << "a lit scene: the key decides how its sprites look";
+    size_t sprites = 0;
+    for (Entity e : decoded.scene->entities) {
+        if (!scene.findComponent<SpriteComponent>(e)) continue;
+        sprites++;
+        ASSERT_TRUE(scene.findComponent<MeshComponent>(e)) << scene.getEntityName(e);
+        EXPECT_TRUE(scene.getComponent<MeshComponent>(e).receiveLights) << scene.getEntityName(e);
+    }
+    EXPECT_GT(sprites, 0u);
+    const YAML::Node saved = encodeScene(decoded);
+    ASSERT_TRUE(spriteSheetMigrationComponentOf(saved, "Hero", "mesh")["receiveLights"]);
+    EXPECT_TRUE(spriteSheetMigrationComponentOf(saved, "Hero", "mesh")["receiveLights"].as<bool>());
+
+    const DocumentFile prefab = DocumentFiles::read(fixture("migrations/prefab-v8-sprites.prefab"), DocumentKind::Prefab);
+    const YAML::Node mesh = prefab.root["members"][0]["components"]["mesh"];
+    ASSERT_TRUE(mesh);
+    EXPECT_FALSE(mesh["receiveLights"]);
+    EXPECT_TRUE(reflect::decodeValue<MeshComponent>(ComponentType::MeshComponent, mesh).receiveLights);
 }
 
 }  // namespace SpriteSheetMigrationTest_cpp

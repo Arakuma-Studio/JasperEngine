@@ -12,6 +12,8 @@ terrain autotiling, tile collision and animation, chunked rendering with no tile
   sort like sprites, by Sorting Layer and Order in Layer.
 - **Cells** are addressed by signed (x, y) with y up: row 0 is the bottom row, negative coordinates
   are allowed, and a layer has no tile limit.
+- A new **Tilemap Layer** (or Tilemap) is unlit, as a new Sprite ([sprites](sprites.md#lighting)):
+  tick its Mesh Renderer's **Receive Lights** to light it. Saved ones keep their value.
 - **Tileset** (`.tileset`) is an asset made from a texture slice, a Sprite Atlas or sprite sheet, or an
   Aseprite tileset. It stores each tile's name, probability, offset, collision, animation, terrain
   and properties.

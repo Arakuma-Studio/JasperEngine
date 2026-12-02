@@ -52,6 +52,9 @@ concurrency:
 jobs:
   runners:
     name: Route the jobs
+    # after decide: a late scheduled run that skips itself starts nothing (tools/ci/scheduled_guard.py)
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -172,6 +175,7 @@ jobs:
         if: ${{ !cancelled() && (matrix.suite.read-only || env.JASPER_CCACHE_VOLUME == '1') }}
         with:
           lane: ${{ matrix.suite.ccache }}
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -209,6 +213,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-web-threads
+          status: ${{ job.status }}
       - name: Browser gate (cross-origin isolated)
         run: tools/ci/logged.sh web-threads-gate 'GATE=sample-project-threads tools/build.sh web-gate'
       # the red control: served without COOP/COEP a threaded build cannot start, and the gate must say so
@@ -262,6 +267,7 @@ jobs:
         if: always()
         with:
           lane: linux
+          status: ${{ job.status }}
       - name: Compile and prebuilt frames of every Lua-only fixture
         run: tools/ci/logged.sh parity tools/ci/parity.sh
       # (the no-compiler image from here on)
@@ -344,6 +350,7 @@ jobs:
         if: always()
         with:
           lane: windows-engine-${{ matrix.backend }}
+          status: ${{ job.status }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -353,7 +360,8 @@ jobs:
   # --------------------------------------------------------- the MCP suite ---
   plan:
     name: MCP shards (the whole suite CI can run)
-    if: ${{ !inputs.dry_run }}
+    needs: decide
+    if: ${{ !cancelled() && !inputs.dry_run && needs.decide.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -438,6 +446,7 @@ jobs:
         if: always()
         with:
           lane: linux
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-editor-install
@@ -595,6 +604,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-export-checks
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -781,6 +791,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-coverage-editor
+          status: ${{ job.status }}
       # the install, and the build tree's .gcno (where each function is written), not its objects
       - name: Keep the install and the notes files
         run: |
@@ -892,13 +903,20 @@ jobs:
 
   # ------------------------------------------------------- nightly release ---
   # Only when main's head is not the newest nightly's commit; no other gate (§12.1): every commit on
-  # main passed the merge queue, and the slow lanes' failures go to the issue
+  # main passed the merge queue, and the slow lanes' failures go to the issue.
+  # First, a scheduled run that comes after this workflow already ran on main in the last 20 h (the CI host
+  # dispatches it at the schedule's time; GitHub's schedule fires late) skips itself: skip=true, and every
+  # other job, which needs this one or a job that does, is skipped (tools/ci/scheduled_guard.py)
   decide:
     name: Nightly release needed?
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish) || inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read  # this workflow's other runs (tools/ci/scheduled_guard.py)
     outputs:
+      skip: ${{ steps.scheduled.outputs.skip }}
       publish: ${{ steps.decide.outputs.publish }}
       version: ${{ steps.decide.outputs.version }}
       # the release whose Linux players are of this commit, for the MCP shards (tools/ci/mcp_shard.sh
@@ -908,8 +926,18 @@ jobs:
       players_version: ${{ steps.decide.outputs.players_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Skip a late scheduled run
+        id: scheduled
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/scheduled_guard.py --window-hours 20
+      - name: "Skipped: another run of this workflow ran"
+        if: steps.scheduled.outputs.skip == 'true'
+        run: echo "::notice::a run of this workflow already ran on main in the last 20 h; this scheduled one skips every job"
       - name: Compare main with the newest nightly
         id: decide
+        if: steps.scheduled.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -1105,6 +1133,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-linux
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1215,6 +1244,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-windows
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1268,6 +1298,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-macos
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1407,6 +1438,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-web
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1468,6 +1500,7 @@ jobs:
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
           lane: nightly-prebuilt-enginelib-android
+          status: ${{ job.status }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1657,7 +1690,7 @@ jobs:
     needs: [decide, release, mcp, prebuilt-enginelib-linux, enginelib-linux-toolchain, prebuilt-enginelib-windows,
             prebuilt-enginelib-macos, enginelib-floors-macos, prebuilt-enginelib-ios, prebuilt-enginelib-web,
             prebuilt-enginelib-android]
-    if: ${{ always() && !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    if: ${{ always() && !inputs.dry_run && github.ref == 'refs/heads/main' && needs.decide.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

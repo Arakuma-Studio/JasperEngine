@@ -306,6 +306,10 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "Recover AI or loose art as real pixels: a grid, a palette, verdicts and a split compare";
     b.menu("window.inputActions", "Input Actions", AppMenuCommand::ToggleInputActions);
     b.menu("window.navigation", "Navigation", AppMenuCommand::ToggleNavigation);
+    b.menu("window.lighting", "Lighting", AppMenuCommand::ToggleLighting).description =
+        "The scene's baked lighting: Generate Lighting, its settings, status and findings, Preview Effects";
+    b.menu("lighting.generate", "Generate Lighting", AppMenuCommand::GenerateLighting).description =
+        "Bake the selected scene's stale and new Mixed lights (the Lighting window's Generate Lighting)";
     b.menu("window.textureSynthesis", "Texture Synthesis", AppMenuCommand::ToggleTextureSynthesis);
     b.menu("window.spriteNormals", "Sprite Normal Map", AppMenuCommand::ToggleSpriteNormals).description =
         "Generate and edit normal maps for 2D sprites";

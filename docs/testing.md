@@ -1496,10 +1496,22 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 
   A volume holds the committed cache (at most its cap), a build's uncapped growth on top (at most one
   build) and the images and Gradle (at most 5.4 GB before a job, android's), so twice the largest cap
-  (smoke's) and that come to 12.4 of its 20 GB. Only a push commits a CI lane's volume: an advisory run, planned
-  hours before it ends, committed older trees over a newer push's (`nscloud-cache-exp-do-not-commit` on
-  every other event, `tools/ci/plan_lanes.py` `namespace_labels`; the nightly's own volumes, below, are
-  the nightly's to commit). A push only, not the nightly, refreshes a seed.
+  (smoke's) and that come to 12.4 of its 20 GB. A push and the merge queue commit a CI lane's volume; a
+  pull request and an advisory run do not: the advisory run, planned hours before it ends, committed older
+  trees over a newer push's (`nscloud-cache-exp-do-not-commit` on those events, `tools/ci/plan_lanes.py`
+  `namespace_labels`; the nightly's own volumes, below, are the nightly's to commit). The queue builds
+  what `main` gets next, so the next group misses only its own change; with pushes alone committing (many
+  are cancelled), the linux lane's restores lagged `main` by several merges and hit 54-64 % instead of
+  93-99 % (2026-11-29 to 12-01, its build 3.8 to 22.6 min). The queue's branch
+  (`gh-readonly-queue/main/pr-<N>-<sha>`) is not `main`, so its jobs carry no
+  `nscloud-cache-allow-commit-from-main` (PR 621's probe: a job without one commits); the second editor
+  unit part commits nothing (the first part's trim holds both halves). A job that failed or was cancelled
+  (`ccache-save`'s `status`, the job's `job.status`) keeps its volume whole, cut to the cap only: its
+  working set lacks what the build did not reach, all of it when a step before the build failed, and
+  Namespace commits a job whose runner exits cleanly, a failed one too. Concurrent committers do not
+  shrink a volume: Namespace keeps the last commit, which holds one whole build's working set. A push
+  only, not the queue nor the nightly, refreshes a seed (an entry of the queue's branch reaches no other
+  run).
 - **Seeds**: an empty volume (6 of 105 restores of main's runs on 2026-11-28, each a cold build:
   asan-editor 75-102 min) starts from the lane's Actions-cache entry. A push refreshes that entry from
   the volume when it is missing or a day old (`ccache-save`: one upload a day per lane), and when the
@@ -1651,6 +1663,17 @@ it; the next run's `changes` reads it.
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
   labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
   are kept); the slow lanes do not hold it back.
+- **Who starts the scheduled workflows**: GitHub's `schedule` is best effort (a 03:17 nightly fired 10 h late,
+  the next not at all), so a cron job on the CI host (`trigger-scheduled.sh`, outside the repository) dispatches
+  `nightly.yml` (03:17 UTC), `mcp-timings-refit.yml` (05:43 UTC) and `images.yml` (Mondays 04:41 UTC) on `main` at
+  those times, unless a dispatched or scheduled run of it was created in the last 20 h (120 h for `images.yml`).
+  Each keeps its `schedule:` as the backup, guarded: a `schedule` run first runs `tools/ci/scheduled_guard.py`
+  (`nightly.yml`'s `decide` job, the others' `scheduled` job, with `actions: read`), which skips the run when
+  another `workflow_dispatch` or `schedule` run of the same workflow on `main` was created in that window; a
+  scheduled run that skipped itself does not count. Then every other job is skipped, the run stays green, and
+  its summary and the step `Skipped: another run of this workflow ran` say why. A dispatch, by the cron job or
+  a person, is never skipped; an API error runs the workflow. `tools/ci/test_scheduled_guard.py` tests the
+  guard and that a skip leaves every other job skipped.
 - **The engine library archives** (S102 AC3-AC6, S103 AC1, AC2, AC4, AC7, AC12), after the nightly's release,
   with its archives (the `enginelib-archives-*` artifacts) and its editors: `prebuilt-enginelib-<platform>`
   for Linux, Windows, macOS, iOS, web and Android builds `tools/fixtures/cpp-cube` (a C++ script on a lit cube) against the archive
@@ -1948,9 +1971,12 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
 - **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
   volume (tag `jasperengine-<lane>`, 20 GB; Windows mounts it at `K:\cache`).
-  Namespace forks it for each job and commits it only from a push's jobs
-  (`nscloud-cache-allow-commit-from-main`, and `nscloud-cache-exp-do-not-commit` on every other event):
-  pull requests, the queue and the advisory run read it, as with the Actions cache. ccache lives there
+  Namespace forks it for each job and commits it from the jobs of a push
+  (`nscloud-cache-allow-commit-from-main`) and of the merge queue (no branch label: "ccache in CI"), with
+  `nscloud-cache-exp-do-not-commit` on every other event: pull requests and the advisory run read it, as
+  with the Actions cache. Each Namespace node keeps the last commit it saw, and a job on a node that has
+  not received the newest one forks an older one (Namespace's cache-volume docs), so a restore can be
+  hours older than the newest commit (`ccache-restore` prints which run saved it). ccache lives there
   (`ccache-restore`: Linux binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`,
   macOS and Windows point `CCACHE_DIR` into it), and `ccache-save` trims it and cuts it to the lane's
   volume cap (`volume-max-size`, "ccache in CI"). A volume with no cache of its lane yet is seeded from

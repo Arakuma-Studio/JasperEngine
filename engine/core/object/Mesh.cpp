@@ -877,6 +877,14 @@ bool Mesh::isReceiveShadows() const{
     return getFirstMesh().mesh->receiveShadows;
 }
 
+bool Mesh::isContributeBakedLighting() const{
+    return getFirstMesh().mesh->contributeBakedLighting;
+}
+
+float Mesh::getLightmapScale() const{
+    return getFirstMesh().mesh->lightmapScale;
+}
+
 void Mesh::setRenderInReflectionProbes(bool renderInReflectionProbes){
     bool changed = false;
     for (const MeshTarget& target : getTargetMeshes()){

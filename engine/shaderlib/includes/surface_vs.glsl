@@ -161,7 +161,7 @@ in vec3 a_position;
     #define TERRAIN_NO_SURFACE_VARYINGS
     #include "includes/terrain_vs.glsl"
 #endif
-#ifdef HAS_UV_SET2
+#if defined(HAS_UV_SET2) || (defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL))
     in vec2 a_texcoord2;
 #endif
 // the vertex colour attribute is declared only where something reads it (a GL driver drops
@@ -249,6 +249,11 @@ in vec3 a_position;
 #endif
 #ifdef SURFACE_COLOR
     out vec4 v_color;
+#endif
+// S105 R34: a baked receiver's lightmap coordinate (includes/baked_lighting.glsl), the second UV
+// set before any rect
+#if defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL)
+    out vec2 v_lightmapUV;
 #endif
 #ifdef SURFACE_RAW_COLOR
     out vec4 v_rawColor;
@@ -348,10 +353,8 @@ vec2 surfaceUV1(vec3 objectPosition){
 vec2 surfaceUV2(){
     vec2 uv = vec2(0.0);
     #ifdef HAS_UV_SET2
+        // (not through the texture rect: it is the first UV set's, as mesh.vert)
         uv = a_texcoord2;
-        #ifdef HAS_TEXTURERECT
-            uv = uv * spriteParams.textureRect.zw + spriteParams.textureRect.xy;
-        #endif
         #ifdef HAS_INSTANCING
             uv = uv * i_textureRect.zw + i_textureRect.xy;
         #endif
@@ -551,6 +554,9 @@ void main() {
     #endif
     #ifdef SURFACE_UV2
         v_uv2 = surfaceUV2();
+    #endif
+    #if defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL)
+        v_lightmapUV = a_texcoord2;
     #endif
     #ifdef SURFACE_COLOR
         v_color = color;

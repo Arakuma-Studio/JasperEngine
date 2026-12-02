@@ -23,6 +23,7 @@
 #include "htmlui/compat/ua/UserAgentStyle.h"
 
 #include "HtmlUI.h"
+#include "texture/CookedTextures.h"
 #include "RmlFile.h"
 
 #include <RmlUi/Core.h>
@@ -161,6 +162,21 @@ TEST(CompatVirtualFiles, StoreAndOwners){
     EXPECT_TRUE(readAssetFile(FileAccess(), "compat/css-properties.txt", content));
     EXPECT_FALSE(readAssetFile(FileAccess(), "compat/no-such-file.txt", content));
     VirtualFiles::remove("@htmlui/test/d.css");
+}
+
+// #469: a build ships a cooked texture in place of its source image, so an <img> or a url() that names
+// the source exists when the cooked index has it (an Android export's menu logged it "not found",
+// and drew it)
+TEST(CompatVirtualFiles, ACookedTextureCountsAsTheImageItReplaces){
+    EXPECT_FALSE(assetFileExists(FileAccess(), "compat/cooked-only.png"));
+    CookedTextures::setProvider([](const std::string& path, CookedTextureEntry& out){
+        if (path != "compat/cooked-only.png") return false;
+        out.file = "je-cooked/mobile/0123.ktx2";
+        return true;
+    }, "mobile");
+    EXPECT_TRUE(assetFileExists(FileAccess(), "compat/cooked-only.png"));
+    EXPECT_FALSE(assetFileExists(FileAccess(), "compat/neither-cooked-nor-shipped.png"));
+    CookedTextures::setProvider(nullptr, "");
 }
 
 TEST(CompatVirtualFiles, ServedThroughRmlFile){

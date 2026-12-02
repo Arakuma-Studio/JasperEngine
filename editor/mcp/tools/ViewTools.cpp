@@ -79,6 +79,7 @@
 #include "window/SceneWindow.h"
 #include "window/SystemsWindow.h"
 #include "window/UndoHistoryWindow.h"
+#include "lighting/LightingWindow.h"
 #include "util/UiItemLocator.h"
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseViewport.h"
@@ -1533,7 +1534,8 @@ void setSceneCameraTool(const CallPtr& call) {
             if (it.key() == "draw_mode") {
                 ViewDrawMode mode;
                 if (!it.value().is_string() || !drawModeFromKey(it.value().get<std::string>(), mode)) {
-                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw or vertex_color.");
+                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw, vertex_color, baked_shadow_mask, "
+                               "lightmap_texel_density or baked_bounce.");
                     return;
                 }
                 if (!is3D && mode != ViewDrawMode::SHADED) {
@@ -2240,6 +2242,9 @@ void focusWindowTool(const CallPtr& call) {
     } else if (window == "frame_debugger") {
         app.getFrameDebuggerWindow()->setOpen(true);
         imguiName = FrameDebuggerWindow::WINDOW_NAME;
+    } else if (window == "lighting") {
+        app.getLightingWindow()->setOpen(true);
+        imguiName = LightingWindow::WINDOW_NAME;
     } else if (window == "undo_history") {
         app.getUndoHistoryWindow()->setOpen(true);
         imguiName = UndoHistoryWindow::WINDOW_NAME;
@@ -2273,7 +2278,7 @@ void focusWindowTool(const CallPtr& call) {
     } else {
         call->fail("window must be one of: scene, game, console, hierarchy, inspector, project, animation, animator, particle_effect, pose_animation, terrain, mcp, "
                    "systems, jobs_memory, crash_reports, profiler, frame_debugger, preferences, undo_history, play_mode_changes, texture_synthesis, "
-                   "vertex_animation_baker, sprite_normals, pixel_art_cleanup, skinning_editor, title_designer, graph_editor.");
+                   "vertex_animation_baker, sprite_normals, pixel_art_cleanup, skinning_editor, title_designer, graph_editor, lighting.");
         return;
     }
     // A window opened just now exists after its next draw.
@@ -2794,7 +2799,7 @@ void registerViewTools(McpRegistry& registry) {
             {"window", stringEnum("", {"scene", "game", "console", "hierarchy", "inspector", "project", "animation", "animator", "particle_effect", "pose_animation",
                                        "terrain", "mcp", "systems", "jobs_memory", "crash_reports", "profiler", "frame_debugger", "preferences",
                                        "undo_history", "play_mode_changes", "texture_synthesis", "vertex_animation_baker", "sprite_normals",
-                                       "pixel_art_cleanup", "skinning_editor", "title_designer", "graph_editor"})},
+                                       "pixel_art_cleanup", "skinning_editor", "title_designer", "graph_editor", "lighting"})},
             {"scene", sceneRef("window scene's tab.")},
             {"console", object({
                 {"hidden_categories", array(string(""), "Categories the filter hides.")},

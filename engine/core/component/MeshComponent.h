@@ -88,6 +88,8 @@ namespace jasperengine{
         SubmeshOverride_ShaderPalettes           = 1ull << 34,
         // the submesh's Property Overrides (S94 F7): a model file never sets them
         SubmeshOverride_PropertyOverrides        = 1ull << 35,
+        // material.uvTransform (Tiling and Offset, #592)
+        SubmeshOverride_UvTransform              = 1ull << 36,
 
         SubmeshOverride_ShaderLibrary = SubmeshOverride_Shader | SubmeshOverride_ShaderParams |
                                         SubmeshOverride_ShaderTextures | SubmeshOverride_ShaderFeatures |
@@ -155,6 +157,12 @@ namespace jasperengine{
         int16_t bases = -1;       // lightDataBases
         int16_t occlusion = -1;   // contactViewport, contactParams, capsuleParams
         int16_t lights2D = -1;    // lights2DAmbient, lights2DAtlasInfo
+        // S105's baked receiver members (includes/lights.glsl LIGHT_DATA_BAKED): bakedPlacement,
+        // bakedLayers, bakedParams; the block form's bakedLights and bakedLights2; the block's whole size
+        int16_t baked = -1;
+        int16_t bakedLights = -1;
+        int16_t bakedLights2 = -1;
+        uint16_t size = 0;
     };
 
     struct JASPERENGINE_API SubmeshExtraPass{
@@ -350,6 +358,10 @@ namespace jasperengine{
         // the records form's tail in its lights' block
         std::pair<int, int> slotLightRecords = {-1, -1};
         LightDataTail lightDataTail;
+        // u_bakedLighting of a baked receiver variant (S105, includes/baked_lighting.glsl)
+        std::pair<int, int> slotBakedLighting = {-1, -1};
+        // u_bakedDepth of a depth tile variant (S105 R38)
+        std::pair<int, int> slotBakedDepth = {-1, -1};
 
         int slotVSDepthParams = -1;
         unsigned int sizeVSDepthParams = 0; // reflected: an older fork declares the block without mvpMatrix
@@ -369,6 +381,7 @@ namespace jasperengine{
         int slotVSGBufferParams = -1;
         int slotVSGBufferFoliage = -1;
         int slotVSGBufferFade = -1;
+        int slotVSGBufferSprite = -1;   // 'Trt': the texture rect
         int slotFSGBufferMaterial = -1;
         unsigned int sizeFSGBufferMaterial = 0; // reflected: 3 vec4 with Stochastic Tiling, else 2
         int slotVSGBufferSkinning = -1;
@@ -682,6 +695,15 @@ namespace jasperengine{
         // transform, a mesh reload, a buffer or depth texture update): the shadow cache's input
         uint32_t shadowCasterRevision = 0;
         bool renderInReflectionProbes = true; // when false the mesh is skipped by probe captures
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R14): a contributor
+        // occludes in the scene's bake when castShadows is on, and receives the baked shadow
+        // masks when receiveShadows is on and it has a valid lightmap UV set (its second UV set)
+        bool contributeBakedLighting = false;
+        // Scale In Lightmap: a multiplier on the texels the bake gives it (0.01..16)
+        float lightmapScale = 1.0f;
+        // runtime (editor): the contributeBakedLighting a built-in primitive's lightmap UV set was
+        // last matched to; MeshSystem builds the primitive again when they differ (S105 R16)
+        bool primitiveLightmapMatched = false;
 
         // authored (saved): transparent drawn when autoTransparency is off
         bool transparent = false;

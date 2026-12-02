@@ -27,6 +27,13 @@ template<> struct Codec<MaterialPass> {
 template<> struct TextureVisit<MaterialPass> {
     static void visit(MaterialPass& value, const TextureVisitor& f);
 };
+template<> struct Codec<MaterialUvTransform> {
+    static void write(Writer& w, const MaterialUvTransform& value);
+    static void read(Reader& r, MaterialUvTransform& value);
+};
+template<> struct TextureVisit<MaterialUvTransform> {
+    static void visit(MaterialUvTransform& value, const TextureVisitor& f);
+};
 template<> struct Codec<MaterialPbrExtensions::Clearcoat> {
     static void write(Writer& w, const MaterialPbrExtensions::Clearcoat& value);
     static void read(Reader& r, MaterialPbrExtensions::Clearcoat& value);
@@ -412,6 +419,15 @@ void Codec<MaterialPass>::write(Writer& w, const MaterialPass& value) { writeStr
 void Codec<MaterialPass>::read(Reader& r, MaterialPass& value) { readStruct(r, kStruct_MaterialPass, &value); }
 void TextureVisit<MaterialPass>::visit(MaterialPass& value, const TextureVisitor& f) { visitStructTextures(kStruct_MaterialPass, &value, f); }
 
+const FieldEntry kStruct_MaterialUvTransform_fields[] = {
+    JE_RF(MaterialUvTransform, scale, 0xee99616du, Vector2),
+    JE_RF(MaterialUvTransform, offset, 0x3e096ac6u, Vector2),
+};
+const StructTable kStruct_MaterialUvTransform{"MaterialUvTransform", kStruct_MaterialUvTransform_fields, std::size(kStruct_MaterialUvTransform_fields)};
+void Codec<MaterialUvTransform>::write(Writer& w, const MaterialUvTransform& value) { writeStruct(w, kStruct_MaterialUvTransform, &value); }
+void Codec<MaterialUvTransform>::read(Reader& r, MaterialUvTransform& value) { readStruct(r, kStruct_MaterialUvTransform, &value); }
+void TextureVisit<MaterialUvTransform>::visit(MaterialUvTransform& value, const TextureVisitor& f) { visitStructTextures(kStruct_MaterialUvTransform, &value, f); }
+
 const FieldEntry kStruct_MaterialPbrExtensions__Clearcoat_fields[] = {
     JE_RF(MaterialPbrExtensions::Clearcoat, enabled, 0x0d50d8a6u, Bool),
     JE_RF(MaterialPbrExtensions::Clearcoat, factor, 0xdfad9e8eu, Float),
@@ -604,6 +620,7 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, colorWrite, 0x2d920d74u, Int),
     JE_RF(Material, extraPass, 0x872968e1u, Struct),
     JE_RF(Material, emissiveStrength, 0x86ae0918u, Float),
+    JE_RF(Material, uvTransform, 0xa3351b67u, Struct),
     JE_RF(Material, pbr, 0x96a2be22u, Struct),
 };
 const StructTable kStruct_Material{"Material", kStruct_Material_fields, std::size(kStruct_Material_fields)};
@@ -1146,6 +1163,8 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, lodFadeTransitionWidth, 0x1f4ff698u, Float),
     JE_RF(MeshComponent, lodCullBelow, 0x719f5582u, Float),
     JE_RF(MeshComponent, renderInReflectionProbes, 0x189dfb8fu, Bool),
+    JE_RF(MeshComponent, contributeBakedLighting, 0x32f1f888u, Bool),
+    JE_RF(MeshComponent, lightmapScale, 0x0c906e1eu, Float),
     JE_RF(MeshComponent, transparent, 0xec94f958u, Bool),
     JE_RF(MeshComponent, autoTransparency, 0x70c3bb7bu, Bool),
     JE_RF(MeshComponent, cullingMode, 0x9693d699u, Enum),
@@ -1231,6 +1250,24 @@ const FieldEntry kBody_LightComponent_fields[] = {
     JE_RF(LightComponent, areaHeight, 0x91033c35u, Float),
     JE_RF(LightComponent, areaRadius, 0x3a021f6cu, Float),
     JE_RF(LightComponent, iesProfile, 0xf6ad894bu, AssetPath),
+    JE_RF(LightComponent, bakeMode, 0x89fc98bdu, Enum),
+    JE_RF(LightComponent, effect, 0x83b693b6u, Enum),
+    JE_RF(LightComponent, effectSpeed, 0x713e2de9u, Float),
+    JE_RF(LightComponent, effectMinimum, 0x87b4f57au, Float),
+    JE_RF(LightComponent, effectPhase, 0x28aef6fdu, Float),
+    JE_RF(LightComponent, effectRate, 0xeaf924d4u, Float),
+    JE_RF(LightComponent, effectSeed, 0x08e6edefu, UInt),
+    JE_RF(LightComponent, pattern, 0x3ddc453bu, Enum),
+    JE_RF(LightComponent, patternSpeed, 0xac310906u, Float),
+    JE_RF(LightComponent, patternFrequency, 0xefdd73b3u, Float),
+    JE_RF(LightComponent, patternPhase, 0xeaba3146u, Float),
+    JE_RF(LightComponent, rotorCenter, 0x0cd6642cu, Float),
+    JE_RF(LightComponent, discoVerticalSpeed, 0xdcda2b34u, Float),
+    JE_RF(LightComponent, shimmerScale, 0xd7c8a3d4u, Float),
+    JE_RF(LightComponent, shimmerMinimum, 0x3cd1973au, Float),
+    JE_RF(LightComponent, bakeBounce, 0x72e8fc36u, Bool),
+    JE_RF(LightComponent, indirectMultiplier, 0xd69d7a72u, Float),
+    JE_RF(LightComponent, bounceTint, 0x9266bb46u, Vector3),
 };
 const StructTable kBody_LightComponent{"light", kBody_LightComponent_fields, std::size(kBody_LightComponent_fields)};
 

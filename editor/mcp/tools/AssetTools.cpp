@@ -61,6 +61,8 @@
 #include "vat/VatAssetFiles.h"
 #include "vat/VatDocument.h"
 #include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TilemapComponent.h"
 #include "component/Transform.h"
 #include "model/MeshAsset.h"
 #include "StreamSchema.h"
@@ -669,6 +671,8 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
                 return false;
             }
             material.emissiveStrength = value.get<float>();
+        } else if (key == "uvTransform") {
+            if (!McpValues::materialUvTransformFromJson(value, material, error)) return false;
         } else if (key == "pbr") {
             // a partial object merges into the lobes the material has
             MaterialPbrExtensions pbr = material.pbr;
@@ -725,7 +729,7 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
         if (!handled) {
             error = "Unknown material field \"" + key + "\". Fields: baseColorFactor, metallicFactor, roughnessFactor, alphaCutoff, "
                     "alphaMode, emissiveFactor, emissiveStrength, pbr, foliageTransmission, baseColorTexture, emissiveTexture, metallicRoughnessTexture, "
-                    "occlusionTexture, normalTexture, the *TexCoord indices, stochasticTiling and its stochasticCellSize, "
+                    "occlusionTexture, normalTexture, the *TexCoord indices, uvTransform {scale, offset}, stochasticTiling and its stochasticCellSize, "
                     "stochasticBlendSharpness, stochasticContrast, stochasticRotation, and the shader library's shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
                     "depthOffsetUnits, sortPriority, lighting, stencil, colorWrite, extraPass.";
@@ -2931,12 +2935,17 @@ void applyMaterialPresetTool(const CallPtr& call) {
     if (!submeshArg(call, -1, onlySubmesh)) return;
     const bool oneSubmesh = onlySubmesh >= 0;
 
-    // a GameObject without a Mesh (a model root) takes the preset on the Meshes below it (S94 F23)
+    // a GameObject without a Mesh (a model root) takes the preset on the Meshes below it (S94 F23).
+    // A sprite or tilemap just created has its one submesh before a frame builds its quad
+    // (numSubmeshes is 0 until then): it counts as one
     Scene* scene = sceneProject->scene;
-    auto hasSubmeshes = [scene](Entity entity) {
+    auto submeshCount = [scene](Entity entity) -> unsigned int {
         const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-        return mesh && mesh->numSubmeshes > 0;
+        if (!mesh) return 0;
+        const bool quad = scene->findComponent<SpriteComponent>(entity) || scene->findComponent<TilemapComponent>(entity);
+        return std::max(mesh->numSubmeshes, quad ? 1u : 0u);
     };
+    auto hasSubmeshes = [&submeshCount](Entity entity) { return submeshCount(entity) > 0; };
     std::vector<Entity> targets;
     std::vector<std::string> descended;
     for (Entity entity : entities) {
@@ -2970,12 +2979,13 @@ void applyMaterialPresetTool(const CallPtr& call) {
     std::vector<std::string> unlinked;
     for (Entity entity : targets) {
         MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-        if (oneSubmesh && (onlySubmesh < 0 || (unsigned int)onlySubmesh >= mesh->numSubmeshes)) {
+        const unsigned int count = submeshCount(entity);
+        if (oneSubmesh && (onlySubmesh < 0 || (unsigned int)onlySubmesh >= count)) {
             delete multi;
-            call->fail("submesh must be 0.." + std::to_string(mesh->numSubmeshes - 1) + " for " + McpRefs::entityPath(sceneProject, entity) + ".");
+            call->fail("submesh must be 0.." + std::to_string(count - 1) + " for " + McpRefs::entityPath(sceneProject, entity) + ".");
             return;
         }
-        for (unsigned int s = 0; s < mesh->numSubmeshes; s++) {
+        for (unsigned int s = 0; s < count; s++) {
             if (oneSubmesh && (int)s != onlySubmesh) continue;
             Material from = mesh->submeshes[s].material;
             const std::string property = "submeshes[" + std::to_string(s) + "].material";
@@ -4646,7 +4656,8 @@ void registerAssetTools(McpRegistry& registry) {
     const Json materialValues = anyObject(
         "baseColorFactor [r,g,b,a], metallicFactor, roughnessFactor, alphaMode, alphaCutoff, emissiveFactor, "
         "foliageTransmission, *Texture (path|null), *TexCoord, stochasticTiling (Lit: hides tiling repetition, up to 3x the "
-        "reads) with stochasticCellSize (0.25-4) / BlendSharpness / Contrast / Rotation (0-1); emissiveStrength; pbr "
+        "reads) with stochasticCellSize (0.25-4) / BlendSharpness / Contrast / Rotation (0-1); uvTransform {scale, offset} "
+        "(Lit Tiling and Offset); emissiveStrength; pbr "
         "{clearcoat|sheen|anisotropy|iridescence|transmission|volume|specular|hex: {enabled, fields, map: path|null}} merged "
         "(jasper://docs/materials); shader (\"library:<name>\"), shaderParams {member: value}, shaderTextures {uniform: path}, "
         "shaderFeatures [defines]|{define: bool}, render state (blendMode, cullMode, depth*, sortPriority, lighting, stencil "

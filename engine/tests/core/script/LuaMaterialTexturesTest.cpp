@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Material textures in Lua (#97): the texture fields of a Material are writable (a Texture copy),
+// Material textures in Lua (#97; Tiling and Offset, #592): the texture fields of a Material are writable (a Texture copy),
 // Material:setShaderTexture and Mesh:setShaderTexture take a Framebuffer as well as a path, and
 // Mesh:setTexture(framebuffer) fills the main @texture of a library shader, as the path overload
 // does, instead of the Lit's base colour the shader never reads.
@@ -127,6 +127,33 @@ TEST(LuaMaterialTextures, SetTextureFramebufferFillsTheLibraryShadersMainTexture
     luabridge::setGlobal(L, static_cast<Mesh*>(&lit), "litBox");
     EXPECT_EQ(runMaterialLua(L, "litBox:setTexture(texturedTarget)\n"), "");
     EXPECT_EQ(scene.getComponent<MeshComponent>(lit.getEntity()).submeshes[0].material.baseColorTexture.getFramebuffer(), &framebuffer);
+}
+
+// #592: Tiling and Offset from Lua, on the copy then set
+TEST(LuaMaterialTextures, TilingAndOffset){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    Primitive box(&scene);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    luabridge::setGlobal(L, static_cast<Mesh*>(&box), "texturedBox");
+    EXPECT_EQ(runMaterialLua(L,
+        "local m = texturedBox:getMaterial(0)\n"
+        "assert(m.uvScale.x == 1 and m.uvOffset.y == 0)\n"
+        "m.uvScale = Vector2(3, 2)\n"
+        "m.uvOffset = Vector2(0.5, 0.25)\n"
+        "texturedBox:setMaterial(0, m)\n"
+        "assert(texturedBox:getMaterial(0).uvScale.y == 2)\n"), "");
+    const Material& material = scene.getComponent<MeshComponent>(box.getEntity()).submeshes[0].material;
+    EXPECT_EQ(material.uvTransform->scale, Vector2(3.0f, 2.0f));
+    EXPECT_EQ(material.uvTransform->offset, Vector2(0.5f, 0.25f));
+    // back at the defaults: nothing kept
+    EXPECT_EQ(runMaterialLua(L,
+        "local m = texturedBox:getMaterial(0)\n"
+        "m.uvScale = Vector2(1, 1)\n"
+        "m.uvOffset = Vector2(0, 0)\n"
+        "texturedBox:setMaterial(0, m)\n"), "");
+    EXPECT_FALSE(scene.getComponent<MeshComponent>(box.getEntity()).submeshes[0].material.uvTransform.isSet());
 }
 
 }  // namespace LuaMaterialTexturesTest_cpp

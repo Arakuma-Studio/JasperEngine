@@ -93,6 +93,9 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kLightShading;
     extern const EnumDesc kLightType;
     extern const EnumDesc kAreaLightShape;
+    extern const EnumDesc kLightBakeMode;
+    extern const EnumDesc kLightEffect;
+    extern const EnumDesc kLightPattern;
     extern const EnumDesc kLodFadeMode;
     extern const EnumDesc kMaterialAlphaMode;
     extern const EnumDesc kMaterialBlendMode;

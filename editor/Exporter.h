@@ -8,6 +8,7 @@
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
 #include "cook/BuildReport.h"
+#include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
 #include "players/ModuleUsage.h"
 #include "shader/ShaderBuilder.h"
@@ -365,6 +366,11 @@ namespace jasperengine::editor {
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
+        // assets-relative: the .lightbake files shipped scenes reference (S105 R86), taken while they are
+        // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
+        std::map<std::string, cook::LightBakeShipment> lightBakePlan;
+        std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
+        std::map<std::string, std::pair<std::string, uint64_t>> cookedLightBakeSizes;
         std::shared_ptr<PlayerInfo> player;
         // S34: what the project reaches of the optional modules, found while every scene was
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
@@ -734,6 +740,8 @@ namespace jasperengine::editor {
         bool shipsFluidEffect() const;
         static const char* postFxLicensePath();
         static const char* openEngineLicensePath();
+        // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
+        static const char* dynamicLightingLicensePath();
 
         // the first scene or prefab file with a Video Player playing an http(s) url ("" for none:
         // Android exports then need no INTERNET for videos)

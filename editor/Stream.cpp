@@ -5568,6 +5568,24 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
         sceneNode["waterWakeArea"] = scene->getWaterWakeArea();
     if (scene->getWaterWakeFade() != SceneSettings().waterWakeFade)
         sceneNode["waterWakeFade"] = scene->getWaterWakeFade();
+    // baked lighting (S105 R82, R83): written only away from its defaults (old scenes re-save unchanged)
+    {
+        const SceneSettings defaults;
+        if (scene->getBakedLighting().isSet())
+            encodeAssetRef(sceneNode, "bakedLighting", scene->getBakedLighting());
+        if (scene->getBakeTexelsPerMeter() != defaults.bakeTexelsPerMeter)
+            sceneNode["bakeTexelsPerMeter"] = YamlNumbers::text(scene->getBakeTexelsPerMeter());
+        if (scene->getBakeMaxAtlasSize() != defaults.bakeMaxAtlasSize)
+            sceneNode["bakeMaxAtlasSize"] = scene->getBakeMaxAtlasSize();
+        if (scene->getBakeMaskChannels() != defaults.bakeMaskChannels)
+            sceneNode["bakeMaskChannels"] = scene->getBakeMaskChannels();
+        if (scene->getBakeBounceChannels() != defaults.bakeBounceChannels)
+            sceneNode["bakeBounceChannels"] = scene->getBakeBounceChannels();
+        if (scene->getBakeBounceSamples() != defaults.bakeBounceSamples)
+            sceneNode["bakeBounceSamples"] = scene->getBakeBounceSamples();
+        if (scene->getBakeDepthTileSize() != defaults.bakeDepthTileSize)
+            sceneNode["bakeDepthTileSize"] = scene->getBakeDepthTileSize();
+    }
     sceneNode["lightState"] = lightStateToString(scene->getLightState());
     sceneNode["globalIlluminationIntensity"] = scene->getGlobalIlluminationIntensity();
     sceneNode["globalIlluminationColor"] = encodeVector3(scene->getGlobalIlluminationColor());
@@ -5764,6 +5782,14 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
         ? decodeEnum(node, "waterWakeResolution", StreamSchema::waterWakeResolution()) : planarDefaults.waterWakeResolution);
     scene->setWaterWakeArea(node["waterWakeArea"] ? decodeFinite(node["waterWakeArea"], planarDefaults.waterWakeArea) : planarDefaults.waterWakeArea);
     scene->setWaterWakeFade(node["waterWakeFade"] ? decodeFinite(node["waterWakeFade"], planarDefaults.waterWakeFade) : planarDefaults.waterWakeFade);
+    // baked lighting: absent = no bake and the default settings (a reused scene decodes exactly)
+    scene->setBakedLighting(decodeAssetRef(node, "bakedLighting"));
+    scene->setBakeTexelsPerMeter(decodeFinite(node["bakeTexelsPerMeter"], planarDefaults.bakeTexelsPerMeter));
+    scene->setBakeMaxAtlasSize(node["bakeMaxAtlasSize"] ? YamlNumbers::as<int>(node["bakeMaxAtlasSize"]) : planarDefaults.bakeMaxAtlasSize);
+    scene->setBakeMaskChannels(node["bakeMaskChannels"] ? YamlNumbers::as<int>(node["bakeMaskChannels"]) : planarDefaults.bakeMaskChannels);
+    scene->setBakeBounceChannels(node["bakeBounceChannels"] ? YamlNumbers::as<int>(node["bakeBounceChannels"]) : planarDefaults.bakeBounceChannels);
+    scene->setBakeBounceSamples(node["bakeBounceSamples"] ? YamlNumbers::as<int>(node["bakeBounceSamples"]) : planarDefaults.bakeBounceSamples);
+    scene->setBakeDepthTileSize(node["bakeDepthTileSize"] ? YamlNumbers::as<int>(node["bakeDepthTileSize"]) : planarDefaults.bakeDepthTileSize);
 
     if (node["lightState"]) {
         scene->setLightState(decodeEnum(node, "lightState", StreamSchema::lightState()));
@@ -6549,6 +6575,13 @@ YAML::Node editor::Stream::encodeMaterial(const Material& material, bool embedTe
     if (material.stochasticBlendSharpness != defaults.stochasticBlendSharpness) node["stochasticBlendSharpness"] = YamlNumbers::text(finiteOr(material.stochasticBlendSharpness));
     if (material.stochasticContrast != defaults.stochasticContrast) node["stochasticContrast"] = YamlNumbers::text(finiteOr(material.stochasticContrast));
     if (material.stochasticRotation != defaults.stochasticRotation) node["stochasticRotation"] = YamlNumbers::text(finiteOr(material.stochasticRotation));
+    // Tiling and Offset, the same way
+    if (material.uvTransform != MaterialUvTransform()) {
+        YAML::Node uv;
+        if (material.uvTransform->scale != Vector2(1.0f, 1.0f)) uv["scale"] = encodeVector2(material.uvTransform->scale);
+        if (material.uvTransform->offset != Vector2(0.0f, 0.0f)) uv["offset"] = encodeVector2(material.uvTransform->offset);
+        node["uvTransform"] = uv;
+    }
 
     // Phase 2, the same way: stencil, colour write and the extra pass when set
     encodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
@@ -6720,6 +6753,13 @@ Material editor::Stream::decodeMaterial(const YAML::Node& node, const Material* 
     material.stochasticBlendSharpness = decodeFinite(node["stochasticBlendSharpness"], defaults.stochasticBlendSharpness);
     material.stochasticContrast = decodeFinite(node["stochasticContrast"], defaults.stochasticContrast);
     material.stochasticRotation = decodeFinite(node["stochasticRotation"], defaults.stochasticRotation);
+    material.uvTransform.reset();
+    if (const YAML::Node uv = node["uvTransform"]; uv && uv.IsMap()) {
+        MaterialUvTransform parsed;
+        if (uv["scale"]) parsed.scale = decodeVector2(uv["scale"]);
+        if (uv["offset"]) parsed.offset = decodeVector2(uv["offset"]);
+        if (parsed != MaterialUvTransform()) material.uvTransform = parsed;
+    }
     decodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
     material.extraPass = decodeMaterialPass(node["extraPass"]);
     material.emissiveStrength = std::max(decodeFinite(node["emissiveStrength"], 1.0f), 0.0f);

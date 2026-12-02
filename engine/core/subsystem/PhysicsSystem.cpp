@@ -4330,6 +4330,24 @@ void PhysicsSystem::addBroadPhaseLayer3D(uint8_t index, uint32_t groupsToInclude
 #endif
 
 void PhysicsSystem::load(){
+    // Showing an edit-time scene in the Scene view loads it (Engine::setScene): bodies made
+    // then were whatever colliders existed at that frame, so an edit-time query saw some or
+    // none depending on when the view switched (query_physics' "no collider at edit time")
+    if (editTime){
+        return;
+    }
+    loadBodies();
+}
+
+void PhysicsSystem::setEditTime(bool value){
+    editTime = value;
+}
+
+bool PhysicsSystem::isEditTime() const{
+    return editTime;
+}
+
+void PhysicsSystem::loadBodies(){
     // A newly loaded scene can receive a variable-timestep gameplay update before
     // the fixed-step accumulator has enough time for its first physics update.
     // Materialize physics objects now so Rigidbody2D/Rigidbody APIs are valid from the
@@ -4420,7 +4438,7 @@ void PhysicsSystem::loadForScripts(){
         }
     }
 #endif
-    load();
+    loadBodies();
 }
 
 void PhysicsSystem::restartWorlds(){

@@ -160,8 +160,9 @@ async def test_sprite_lit_from_the_light_side(ed: Editor):
     ed.check(canvas and canvas.get("width") and canvas.get("height"), f"the screenshot names the canvas: {canvas!r}")
     position = [canvas["width"] / 2, canvas["height"] / 2]
     S["sprite_position"] = position
+    # Receive Lights on: a new sprite is unlit (#364)
     sprite = await ed.call("create_entity", scene=sid, type="sprite", name="Dome", position=[position[0], position[1], 0],
-                           values={"mesh": {M + "baseColorTexture": WHITE}, "sprite": {"pivotPreset": "center"},
+                           values={"mesh": {M + "baseColorTexture": WHITE, "receiveLights": True}, "sprite": {"pivotPreset": "center"},
                                    "transform": {"scale": [4, 4, 1]}})
     S["sprite"] = sprite["entity_id"]
     await ed.call("set_properties", scene=sid, entity=S["sprite"], values={"mesh": {M + "normalTexture": DOME}})
