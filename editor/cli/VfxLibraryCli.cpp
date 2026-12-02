@@ -214,6 +214,21 @@ namespace {
         return true;
     }
 
+    // an effect that draws only overlays in a dark ink (manga lines, screentone) vanishes on the dark
+    // background: it shows on the light one, as the manga Starters choose
+    bool vfxCliInkOnly(const vfx::VfxDocument& doc) {
+        bool ink = false;
+        for (const auto& e : doc.layers) {
+            const vfx::Layer& layer = e.value;
+            if (!layer.known() || !layer.enabled || layer.type == vfx::LayerType::Screen) continue;
+            if (layer.type != vfx::LayerType::Overlay) return false;
+            const Vector4 c = vfx::colorOf(layer, "color");
+            if (0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z > 0.3f) return false;
+            ink = true;
+        }
+        return ink;
+    }
+
     // Writes each entry's document into the scratch project; the items that wrote. `thumbnails`:
     // the documents as a thumbnail shows them (their titles made first, the dummy in a worldless one,
     // the times of the still and the strip)
@@ -234,6 +249,7 @@ namespace {
             item.recipe = vfxedit::vfxThumbnailRecipe(*entry, library);
             const std::string& background = doc.preview.background;
             item.background = background == "light" || background == "checker" ? background : std::string("dark");
+            if (thumbnails && item.background == "dark" && vfxCliInkOnly(doc)) item.background = "light";
             vfxCliTitles(doc, item.name, item.titles);
             if (thumbnails) {
                 if (vfxCliWorldless(doc)) doc.preview.figure = true;

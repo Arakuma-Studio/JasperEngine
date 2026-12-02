@@ -141,8 +141,8 @@ namespace jasperengine::editor::vfxedit {
         uint32_t liveLayers = 0;
         double particles = 0.0;
     };
-    // the busiest sample's time: the most live layers, then the most particles, the earliest of
-    // equals; 0 without samples
+    // the busiest sample's time: the most live layers, then the most particles, the middle of
+    // equals (the earlier of the two middles); 0 without samples
     double vfxBusiestTime(const std::vector<VfxBusySample>& samples);
 
     // A capture's frame times: start, start + 1/fps, ... before `end` (at least one frame when

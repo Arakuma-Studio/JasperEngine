@@ -44,7 +44,7 @@ namespace jasperengine::editor::vfxedit {
     inline constexpr int VFX_THUMBNAIL_HOVER_FRAMES = 8;
     inline constexpr const char* VFX_THUMBNAIL_TEXT_KEY = "jasper.vfx.thumb";
     // raise when the preview renderer or the thumbnail framing changes what a thumbnail shows
-    inline constexpr int VFX_THUMBNAIL_RENDERER_VERSION = 2;
+    inline constexpr int VFX_THUMBNAIL_RENDERER_VERSION = 3;
 
     // Starters, Kits and Layer Presets have pre-rendered thumbnails
     bool vfxHasPrerenderedThumbnail(VfxLibraryKind kind);

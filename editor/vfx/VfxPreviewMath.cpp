@@ -302,7 +302,14 @@ double vfxBusiestTime(const std::vector<VfxBusySample>& samples){
         if (s.liveLayers > b.liveLayers || (s.liveLayers == b.liveLayers && s.particles > b.particles))
             best = i;
     }
-    return samples[best].time;
+    // the middle of the equals: the first is where a layer has just started, often at its curves'
+    // zero (a lone blade or shell drew nothing there), the middle is inside its life
+    std::vector<size_t> equals;
+    for (size_t i = 0; i < samples.size(); i++){
+        if (samples[i].liveLayers == samples[best].liveLayers && samples[i].particles == samples[best].particles)
+            equals.push_back(i);
+    }
+    return samples[equals[(equals.size() - 1) / 2]].time;
 }
 
 std::vector<double> vfxCaptureTimes(double fps, double start, double end, int maxFrames){

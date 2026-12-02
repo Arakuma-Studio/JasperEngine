@@ -247,11 +247,13 @@ TEST(VfxPreviewRender, PixelHashFollowsEveryByte){
     EXPECT_EQ(vfxHashText(0x1234u), "0000000000001234");
 }
 
-// R59: the busiest time has the most live layers, then the most particles, the earliest of equals
+// R59: the busiest time has the most live layers, then the most particles, the middle of equals
 TEST(VfxPreviewRender, TheBusiestTimeHasTheMostLayersThenParticles){
     EXPECT_DOUBLE_EQ(vfxBusiestTime({}), 0.0);
     EXPECT_DOUBLE_EQ(vfxBusiestTime({{0.1, 1, 500.0}, {0.2, 3, 10.0}, {0.3, 3, 40.0}, {0.4, 2, 900.0}}), 0.3);
     EXPECT_DOUBLE_EQ(vfxBusiestTime({{0.1, 2, 5.0}, {0.2, 2, 5.0}}), 0.1);
+    // a lone layer is live from its start: the middle of its equal samples, not its first
+    EXPECT_DOUBLE_EQ(vfxBusiestTime({{0.0, 1, 0.0}, {0.1, 1, 0.0}, {0.2, 1, 0.0}, {0.3, 1, 0.0}, {0.4, 1, 0.0}, {0.5, 0, 0.0}}), 0.2);
 }
 
 // R43: frames at a fixed rate over the range, the end left out, at most the cap
