@@ -182,6 +182,12 @@ bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
     if (name.rfind('.', 0) == 0) {
         return true; // hidden files, the S03 atomic-write temporaries among them
     }
+    // EditorSettings at the project's top holds editor libraries (swatches, curves, the Title and
+    // Visual Effect libraries), never assets (S27 R31): a .vfx Starter saved there must not be
+    // given a GUID, indexed or rewritten (VFX R84)
+    if (normal.has_parent_path() && *normal.begin() == "EditorSettings") {
+        return true;
+    }
     // In the project root only: what the editor generates or owns there
     if (normal.has_parent_path() && normal.parent_path() != ".") {
         return false;

@@ -234,7 +234,11 @@ namespace {
         std::vector<fs::path> files;
         AssetIndex& index = project.getAssetIndex();
         if (!index.isReady()) {
-            for (const fs::path& file : ProjectChecks::findProjectFiles(project.getProjectPath(), {".vfx"})) files.push_back(file.lexically_normal());
+            for (const fs::path& file : ProjectChecks::findProjectFiles(project.getProjectPath(), {".vfx"})) {
+                // a library item under EditorSettings is not an asset: nothing rewrites it
+                if (!AssetTypes::find(FileUtils::pathFromUtf8(relativeTo(project, file)), fs::path())) continue;
+                files.push_back(file.lexically_normal());
+            }
             return files;
         }
         const std::string relative = relativeTo(project, from);
