@@ -20895,9 +20895,13 @@ bool RenderSystem::instanceRepeatable(const OpaqueRenderData& entry) const{
         return false;
     const MeshComponent& mesh = *entry.mesh;
     const unsigned int s = (unsigned int)std::countr_zero(entry.submeshMask);
-    if (s >= mesh.numSubmeshes || !mesh.loaded || mesh.needReload || mesh.needVariantReload || mesh.needUpdateBuffer ||
-            mesh.renderOnTop || mesh.spriteInstanced || (mesh.lodEnabled && mesh.numLods > 1) || mesh.vat.variantActive != VatVariant::NONE ||
-            !mesh.propertyOverrides->values.empty())
+    if (s >= mesh.numSubmeshes || !mesh.loaded || mesh.needReload || mesh.needVariantReload)
+        return false;
+    if (mesh.needUpdateBuffer)
+        return false;
+    if (mesh.renderOnTop || mesh.spriteInstanced || mesh.vat.variantActive != VatVariant::NONE)
+        return false;
+    if (!mesh.propertyOverrides->values.empty())
         return false;
 #if JASPERENGINE_VOXEL
     if (mesh.voxelTier != 0)
@@ -20924,13 +20928,28 @@ bool RenderSystem::instanceRepeatable(const OpaqueRenderData& entry) const{
     return true;
 }
 
-bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const{
-    if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass ||
-            !instanceRepeatable(prev) || !instanceRepeatable(cur))
+bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur, const LodView* lodView) const{
+    if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass)
+        return false;
+    if (!instanceRepeatable(prev) || !instanceRepeatable(cur))
         return false;
     const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
     const MeshComponent& a = *prev.mesh;
     const MeshComponent& b = *cur.mesh;
+    // detail levels: the level each draws (selectMeshDraw's, a view that does not fade); a fading
+    // view's plans are the full path's (they keep their state per mesh)
+    const bool levels = (a.lodEnabled && a.numLods > 1) || (b.lodEnabled && b.numLods > 1);
+    if (levels){
+        if (!lodView || lodView->fades)
+            return false;
+        auto levelOf = [this, lodView](const MeshComponent& mesh, const Transform& transform){
+            const float worldScale = std::max(std::abs(transform.worldScale.x), std::max(std::abs(transform.worldScale.y), std::abs(transform.worldScale.z)));
+            const float distance = mesh.worldAABB.isNull() ? 0.0f : mesh.worldAABB.distance(lodView->origin);
+            return selectMeshLod(mesh, lodView, distance, worldScale);
+        };
+        if (levelOf(a, *prev.transform) != levelOf(b, *cur.transform))
+            return false;
+    }
     const Submesh& sa = a.submeshes[s];
     const Submesh& sb = b.submeshes[s];
     // the variant and its buffers (the batch key holds the pipeline, the mesh's buffers and part of
@@ -21978,7 +21997,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED;
 #endif
         for (const OpaqueRenderData& opaque : opaqueRenders){
-            if (fastPath && runEntry && isRepeatDraw(*runEntry, opaque) && drawRepeatInstance(opaque, camera, *runRender))
+            if (fastPath && runEntry && isRepeatDraw(*runEntry, opaque, lodView) && drawRepeatInstance(opaque, camera, *runRender))
                 continue;
             // (a transparent mesh here is split: its opaque submeshes)
             passSubmeshQueue = opaque.mesh->isTransparent() ? SubmeshQueue::OPAQUE : SubmeshQueue::ALL;
