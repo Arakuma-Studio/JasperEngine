@@ -51,14 +51,26 @@ holds the per-layer counts (R50).
 
 ## Results
 
+Desktop: a Namespace cloud instance, AMD EPYC, 8 vCPU / 16 GB (KVM), Linux x64, the core-tests
+build (RelWithDebInfo, GCC), `--count-allocs`, 600 frames at 60 Hz after the warm-up, on
+2026-12-02 at commit `ed204335db` of the Visual Effects branch; three runs, the median shown (the
+range in brackets). It is not the benchmark server of [particles.md](particles.md), which was not
+reachable for these runs. At the steady state the 20 instances hold 1,197 live particles and 43
+live layers.
+
 | Metric | Desktop | Web | Android | Budget |
 |---|---|---|---|---|
-| `vfx_ref_20_update_mean_ms` | not measured yet | not measured yet | not measured yet | the first figures (R54) |
-| `vfx_ref_20_update_p95_ms` | not measured yet | not measured yet | not measured yet | the first figures (R54) |
-| `vfx_ref_20_evaluate_mean_ms` (CPU evaluation) | not measured yet | not measured yet | not measured yet | the first figures (R54) |
-| `vfx_ref_20_prepare_mean_ms` (draw preparation) | not measured yet | not measured yet | not measured yet | the first figures (R54) |
-| `steady_state_allocations` | not measured yet | not measured yet | not measured yet | 0 (AC12) |
-| Draw calls added | not measured yet | not measured yet | not measured yet | information |
+| `vfx_ref_20_update_mean_ms` | 0.196 ms (0.192-0.202) | not measured yet | not measured yet | the first figures (R54) |
+| `vfx_ref_20_update_median_ms` | 0.193 ms (0.187-0.199) | not measured yet | not measured yet | information |
+| `vfx_ref_20_update_p95_ms` | 0.240 ms (0.232-0.255) | not measured yet | not measured yet | the first figures (R54) |
+| `vfx_ref_20_evaluate_mean_ms` (CPU evaluation) | 0.010 ms (0.010-0.011) | not measured yet | not measured yet | the first figures (R54) |
+| `vfx_ref_20_prepare_mean_ms` (draw preparation) | 0.186 ms (0.182-0.192) | not measured yet | not measured yet | the first figures (R54) |
+| `steady_state_allocations` | 0 (all three runs) | not measured yet | not measured yet | 0 (AC12) |
+| Draw calls added | not measured by this bench | not measured yet | not measured yet | information |
+
+These are the first desktop figures. `tools/perf/bench-thresholds.json` still gates only the
+allocations: turning the figures into time budgets is left to a run on the benchmark server, whose
+timings the particle budgets are judged by.
 
 ## Not measured yet
 
