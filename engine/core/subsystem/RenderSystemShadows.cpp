@@ -1784,6 +1784,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
     };
     std::vector<Caster> casterList;
     casterList.reserve(meshes->size());
+    {JE_PROFILE_SCOPE("Render Shadow Caster List");
     for (int i = 0; i < meshes->size(); i++){
         MeshComponent& mesh = meshes->getComponentFromIndex(i);
         Entity entity = meshes->getEntity(i);
@@ -1794,7 +1795,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
             continue;
         casterList.push_back({entity, &mesh, transform, scene->findComponent<InstancedMeshComponent>(entity),
                               scene->findComponent<TerrainComponent>(entity), scene->findComponent<TilemapComponent>(entity)});
-    }
+    }}
 
     // casters: 1 static, 2 dynamic, 3 both; a projective slot has its own culled instance
     // view, point faces draw everything
@@ -1856,6 +1857,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
         const bool batching = SystemRender::isDrawBatching();
         depthQueue.clear();
         const Vector3 eye = shadowCamera.lightViewMatrix.inverse() * Vector3(0, 0, 0);
+        {JE_PROFILE_SCOPE("Render Shadow Slot Queue");
         for (const Caster& caster : casterList){
             MeshComponent& mesh = *caster.mesh;
             if (!(casters & (mesh.staticShadowCaster ? 1 : 2)))
@@ -1871,13 +1873,15 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
                 continue;
             }
             drawCaster(caster.entity, mesh, *caster.transform, caster.instmesh, caster.terrain, caster.tilemap);
-        }
+        }}
         if (batching){
             VisibleFrustum frustum;
             frustum.planes = shadowCamera.frustumPlanes;
             frustum.farClip = shadowCamera.nearFar.y;
             frustum.eye = eye;
-            buildVisibleQueue(depthQueue, frustum, PIP_SHADOW_DEPTH, true);
+            {JE_PROFILE_SCOPE("Render Shadow Visible Queue");
+            buildVisibleQueue(depthQueue, frustum, PIP_SHADOW_DEPTH, true);}
+            JE_PROFILE_SCOPE("Render Shadow Depth Draws");
             SystemRender::beginDrawBatch();
             // the instance fast path (docs/specs/instance-fast-path.md): a repeat of the last caster
             // drawn the full way is one more instance of its batch
