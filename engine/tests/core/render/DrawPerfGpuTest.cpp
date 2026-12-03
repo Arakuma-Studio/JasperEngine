@@ -79,6 +79,7 @@ namespace {
             Engine::setGpuInstancingEnabled(true);
             Engine::setDynamicBatching(true);
             LightingTiers::setLightMode(LightMode::AUTOMATIC);
+            RenderSystem::setObjectScanEnabled(true);
         }
 
         Light& sun(bool shadows){
@@ -125,6 +126,25 @@ namespace {
                 }
             }
             return count ? (float)(sum / count) : 0.0f;
+        }
+
+        // a grid of boxes, as many as update() scans on the jobs
+        void boxGrid(int count, bool lit){
+            for (int i = 0; i < count; i++)
+                box(-10.0f + 0.5f * (float)(i % 40), -6.0f + 0.5f * (float)(i / 40 % 25), -(float)(i / 1000) * 2.0f, lit);
+        }
+
+        const RenderObjectUpdateStats& objectStats(){
+            return scene.getSystem<RenderSystem>()->getObjectUpdateStats();
+        }
+
+        static size_t differingBytes(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b){
+            if (a.size() != b.size())
+                return std::max(a.size(), b.size());
+            size_t differ = 0;
+            for (size_t i = 0; i < a.size(); i++)
+                differ += a[i] != b[i];
+            return differ;
         }
 
         // the last frame's pipelines and bindings applied and draws, every pass
@@ -365,6 +385,88 @@ TEST_F(DrawPerfGpu, StaticSceneUpdateCost){
     GpuEnvironment::drawFrames(FRAMES);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / FRAMES;
     std::printf("[bench] 2,000 static unlit meshes, lights, LOD and terrain off: %.2f ms a frame (update and draw)\n", ms);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #104: update()'s per-object pass checks the meshes' state on the job workers and acts only on the
+// meshes that need it (RenderSystem::meshNeedsObjectUpdate). Still meshes cost the main thread
+// nothing once loaded; with the scan off (the old pass) it visits every one of them
+TEST_F(DrawPerfGpu, StillMeshesCostNothingOnceLoaded){
+    JASPER_REQUIRE_GPU();
+    boxGrid(2000, true);
+    settle();
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(objectStats().scanned);
+    EXPECT_EQ(objectStats().meshesVisited, 0u) << "a still, loaded mesh is not visited";
+    EXPECT_EQ(objectStats().meshesSkipped, 2000u);
+
+    RenderSystem::setObjectScanEnabled(false);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_FALSE(objectStats().scanned);
+    EXPECT_EQ(objectStats().meshesVisited, 2000u) << "the control: without the scan every mesh is visited";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A move shows in the frame it is made: the moved boxes' bounds (culling, the shadow casters' and the
+// receivers' picks), a child's world matrix and the instances' matrices. The frame drawn right after
+// the move is the frame drawn once everything settled, with the scan and without it. A moved mesh
+// whose state is as loaded costs only its move
+TEST_F(DrawPerfGpu, MovedMeshesDrawWhereTheyAreInTheirFrame){
+    JASPER_REQUIRE_GPU();
+    Engine::setGpuInstancingEnabled(true);
+    sun(true);
+    boxGrid(2000, true);
+    Primitive& child = box(0.0f, 0.0f, 0.0f, true);
+    boxes[100]->addChild(&child);
+    child.setPosition(0.0f, 0.8f, 0.0f);
+    settle();
+    for (const bool scan : {true, false}){
+        RenderSystem::setObjectScanEnabled(scan);
+        const char* mode = scan ? "scan" : "no scan";
+        const float shift = scan ? 1.0f : -1.0f;
+        // one box out of the view (culled), one in it, the child's parent, and one under the others' shadow
+        boxes[0]->setPosition(40.0f * shift, 0.0f, 0.0f);
+        boxes[50]->setPosition(1.0f, 1.0f, 3.0f + shift);
+        boxes[100]->setPosition(-2.0f, -1.0f + shift, 4.0f);
+        boxes[1500]->setPosition(2.0f + shift, -2.0f, 2.0f);
+        GpuEnvironment::drawFrames(1);
+        if (scan){
+            EXPECT_TRUE(objectStats().scanned);
+            EXPECT_EQ(objectStats().meshesMoved, 5u) << "the four moved boxes and the moved child: their bounds and matrices";
+            EXPECT_EQ(objectStats().meshesVisited, 0u) << "their state as loaded: not checked on the main thread";
+        }
+        const std::vector<uint8_t> moved = readDrawPerfTarget();
+        const MeshComponent& mesh = scene.getComponent<MeshComponent>(boxes[50]->getEntity());
+        EXPECT_NEAR(mesh.worldAABB.getCenter().z, 3.0f + shift, 1e-4f) << mode << ": the moved box's bounds";
+        const MeshComponent& childMesh = scene.getComponent<MeshComponent>(child.getEntity());
+        EXPECT_NEAR(childMesh.worldAABB.getCenter().y, -1.0f + shift + 0.8f, 1e-4f) << mode << ": the child's bounds";
+        GpuEnvironment::drawFrames(3);
+        const std::vector<uint8_t> settled = readDrawPerfTarget();
+        EXPECT_EQ(differingBytes(moved, settled), 0u) << mode << ": the frame of the move draws what the settled frames draw";
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The scan reads what a script may write without a setter: an alpha mode and a lighting mode
+// written straight into a loaded material reload the mesh, as the full pass does
+TEST_F(DrawPerfGpu, ScannedMeshesSeeADirectMaterialWrite){
+    JASPER_REQUIRE_GPU();
+    sun(false);
+    boxGrid(2000, true);
+    settle();
+    GpuEnvironment::drawFrames(1);
+    ASSERT_EQ(objectStats().meshesVisited, 0u);
+    MeshComponent& masked = scene.getComponent<MeshComponent>(boxes[10]->getEntity());
+    MeshComponent& unlit = scene.getComponent<MeshComponent>(boxes[20]->getEntity());
+    masked.submeshes[0].material.alphaMode = MaterialAlphaMode::MASK;
+    unlit.submeshes[0].material.lighting = MaterialLighting::VERTEX;
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(objectStats().meshesVisited, 2u) << "the two written meshes";
+    settle();
+    EXPECT_NE(masked.submeshes[0].shaderProperties & (1u << 24), 0u) << "the mask variant ('Amk') after the write";
+    EXPECT_EQ(unlit.submeshes[0].loadedLighting, MaterialLighting::VERTEX) << "the vertex-lit variant after the write";
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(objectStats().meshesVisited, 0u) << "reloaded, they are still again";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

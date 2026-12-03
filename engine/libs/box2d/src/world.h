@@ -131,6 +131,10 @@ typedef struct b2World
 	float maxRotation;
 	// JASPER PATCH: contact offset
 	float contactOffset;
+	// JASPER PATCH: chain continuous
+	bool enableChainSweep;
+	// JASPER PATCH: bullets against bullets
+	bool enableBulletSweep;
 	float contactPushSpeed;
 	float contactHertz;
 	float contactDampingRatio;

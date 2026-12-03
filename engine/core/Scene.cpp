@@ -1076,6 +1076,26 @@ bool Scene::isPhysics2DSleep() const{
     return getPhysics2DWorldSettings().sleep;
 }
 
+void Scene::setPhysics2DContinuousChains(bool value){
+    ScenePhysics2DSettings settings = getPhysics2DWorldSettings();
+    settings.continuousChains = value;
+    setPhysics2DWorldSettings(settings);
+}
+
+bool Scene::isPhysics2DContinuousChains() const{
+    return getPhysics2DWorldSettings().continuousChains;
+}
+
+void Scene::setPhysics2DContinuousPairs(bool value){
+    ScenePhysics2DSettings settings = getPhysics2DWorldSettings();
+    settings.continuousPairs = value;
+    setPhysics2DWorldSettings(settings);
+}
+
+bool Scene::isPhysics2DContinuousPairs() const{
+    return getPhysics2DWorldSettings().continuousPairs;
+}
+
 void Scene::setPhysics3DVelocityIterations(int value){
     ScenePhysics3DSettings settings = getPhysics3DWorldSettings();
     settings.velocityIterations = value;
