@@ -8,10 +8,16 @@
 #include "shader/ShaderBuildTypes.h"
 #include "texture/MaterialPbr.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace jasperengine {
+    struct Submesh;
+    enum class VatVariant : uint8_t;
+}
 
 namespace jasperengine::editor {
 
@@ -121,6 +127,14 @@ namespace jasperengine::editor {
         // look, the solver of devices that cannot filter half floats): a scene or prefab with a
         // FluidSimulationComponent, or scripts naming FluidSimulation (Project), ship them
         static void addFluidKeys(std::set<ShaderKey>& keys);
+        // A submesh's depth program as a depth pass draws it (shadows, SSAO), from its geometry and
+        // material: a build lists it for every mesh, a pass on now or not, since a script may turn a
+        // shadow on (Project::collectSceneShaderKeys too). meshProperties: its colour variant, whose
+        // Stochastic Tiling its alpha clip samples as; the flags as it draws (VAT and lattice off
+        // on a terrain)
+        static uint64_t restDepthProperties(const Submesh& submesh, uint64_t meshProperties, bool skinning, bool morphTarget,
+                                            bool morphNormal, bool morphTangent, bool terrain, bool instanced, bool instancedFade,
+                                            bool lattice, VatVariant vat);
 
         // The PostProcessingSettings switches a script may flip (their camelCase names): the
         // effects of the uber pass, the bloom and blur, the grade (monochrome is part of its

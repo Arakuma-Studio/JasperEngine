@@ -26,6 +26,7 @@
 
 namespace jasperengine{
 
+    struct MeshComponent;
     struct TerrainComponent;
     struct Transform;
 
@@ -204,6 +205,11 @@ namespace jasperengine{
         bool isInteractiveEdit() const;
         // false: nothing regenerates until it is true again (the editor's batch edits)
         void setLiveBuilds(bool live);
+
+        // An Extrude chunk of `owner`'s Spline Extrude as applyExtrudeChunks makes it, without its
+        // vertices: its vertex layout and each submesh's look (the build's shader list, which a
+        // scene not drawn yet reaches only from here)
+        static void prepareExtrudeChunkMesh(MeshComponent& chunk, const MeshComponent& owner);
 
         // the milliseconds splines have worked since the start, on every thread: the updates, and
         // the chunk builds and layouts run as jobs (the web's per-frame budget, R17)

@@ -2,7 +2,7 @@
 the same shaders whatever each closed scene's file saved (AC1, AC2, R5), an unchanged project answers
 from the cache by file hash, also after a restart (AC3), work past the budget is a job (R3), and a
 scene that cannot be read is named (R4). An export that starts as the editor opens its scene ships what one of the drawn
-scene does (S103 AC12's export parity)."""
+scene does (S103 AC12's export parity), and one with its scenes closed ships the same."""
 
 from __future__ import annotations
 
@@ -340,3 +340,20 @@ async def test_an_export_as_the_editor_starts_ships_what_its_scene_loads():
             shipped.append(names)
     for attempt, names in enumerate(shipped[1:], 2):
         assert names == shipped[0], f"exports 1 and {attempt} differ: {sorted(names ^ shipped[0])}"
+
+
+async def test_an_export_with_its_scenes_closed_ships_what_one_with_them_open_does():
+    """A closed scene's list comes from its content alone: it missed what only a drawn scene's objects name, the RGBA
+    bitmap font's ui_Tex (pixel-fonts), the extruded spline's chunks (splines: mesh_PucNorTanVc4*) and each mesh's depth
+    program (pixel-art: depth, depth_TexAms), so a game exported with its scene closed lacked them."""
+    for fixture in ("pixel-fonts", "splines", "pixel-art"):
+        async with Editor(project=REPO / "tools" / "fixtures" / fixture, label=f"closed-{fixture}") as ed:
+            drawn, _ = await exported(ed, ed.scratch.root / "open")
+            opened = [s for s in (await ed.call("list_scenes"))["scenes"] if s["opened"]]
+            ed.check(opened, f"{fixture} opens a scene")
+            await ed.call("create_scene", name="Empty", type="2D", in_build=False)
+            for scene in opened:
+                await ed.call("close_scene", scene=scene["id"], unsaved="discard")
+            closed, _ = await exported(ed, ed.scratch.root / "closed")
+            ed.check_eq(sorted(drawn - closed), [], f"{fixture}: the export with its scenes closed lacks")
+            ed.check_eq(sorted(closed - drawn), [], f"{fixture}: the export with its scenes closed adds")

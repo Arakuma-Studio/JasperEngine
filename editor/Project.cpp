@@ -4872,32 +4872,25 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
                     // shadows or SSAO are active (or a depth fork is set), so the
                     // stored value can be a stale 0 for scenes whose shadow lights
                     // arrive at runtime (scripts spawning them). Derive the props
-                    // from the same submesh flags RenderSystem::loadMesh uses, and
-                    // keep the stored key too (identical when it was computed).
+                    // from the same submesh flags RenderSystem::loadMesh uses, as a
+                    // closed scene's list does (ShaderVariantCollector), and keep the
+                    // stored key too (identical when it was computed).
                     bool isTerrain = signature.test(scene->getComponentId<TerrainComponent>());
                     bool isInstanced = signature.test(scene->getComponentId<InstancedMeshComponent>());
                     // From the components, not the stored word, for the same reason.
                     bool instancedFade = isInstanced && scene->getComponent<InstancedMeshComponent>(entity).distanceFade;
-                    const Material& material = mesh.submeshes[s].material;
-                    bool depthAlphaMask = RenderSystem::usesAlphaMask(material, mesh.submeshes[s].textureShadow);
-                    bool depthTexture = depthAlphaMask && mesh.submeshes[s].hasTexCoord1 && !material.baseColorTexture.empty();
-                    // its alpha clip samples as the colour pass's Stochastic Tiling ('Sto', which
-                    // the colour variant has when the material's maps take it); a mesh loaded with
-                    // its lattice variant: its depth one too, with the vertex colour a lattice mask reads
-                    bool depthStochastic = depthTexture && (meshProperties & shaderPropertyBit(5)) != 0;
-                    bool lattice = mesh.lattice.variantActive && !isTerrain;
-                    // and its Vertex Animation variant (the skinning and morph flags of a mesh
-                    // loaded with one are off already)
-                    const VatVariant vat = isTerrain ? VatVariant::NONE : mesh.vat.variantActive;
-                    uint64_t depthProperties = ShaderPool::getDepthMeshProperties(
-                        depthTexture, mesh.submeshes[s].hasSkinning,
-                        mesh.submeshes[s].hasMorphTarget, mesh.submeshes[s].hasMorphNormal,
-                        mesh.submeshes[s].hasMorphTangent, isTerrain, isInstanced, depthAlphaMask,
-                        instancedFade, false, lattice && mesh.submeshes[s].hasVertexColor3,
-                        lattice && mesh.submeshes[s].hasVertexColor4, false, false, depthStochastic, lattice,
-                        vat != VatVariant::NONE, vat == VatVariant::BONES);
+                    // a mesh loaded with its lattice or Vertex Animation variant: its depth one too (the
+                    // skinning and morph flags of a mesh loaded with one are off already)
+                    uint64_t depthProperties = ShaderVariantCollector::restDepthProperties(
+                        mesh.submeshes[s], meshProperties, mesh.submeshes[s].hasSkinning, mesh.submeshes[s].hasMorphTarget,
+                        mesh.submeshes[s].hasMorphNormal, mesh.submeshes[s].hasMorphTangent, isTerrain, isInstanced, instancedFade,
+                        mesh.lattice.variantActive, mesh.vat.variantActive);
                     insertKeys(ShaderType::DEPTH, depthProperties, customDepthShaderId);
-                    insertKeys(ShaderType::DEPTH, mesh.submeshes[s].depthShaderProperties, customDepthShaderId);
+                    // (0 until a depth pass loads one: no program of its own, which a closed scene's list
+                    // would not name; a pass that loads the plain one finds it derived above)
+                    if (mesh.submeshes[s].depthShaderProperties != 0) {
+                        insertKeys(ShaderType::DEPTH, mesh.submeshes[s].depthShaderProperties, customDepthShaderId);
+                    }
                     if (mesh.submeshes[s].gbufferShader) {
                         keys.insert(ShaderPool::getShaderKey(ShaderType::GBUFFER, mesh.submeshes[s].gbufferShaderProperties));
                     }

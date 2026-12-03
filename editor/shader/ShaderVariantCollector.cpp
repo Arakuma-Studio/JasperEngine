@@ -17,6 +17,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/TextComponent.h"
+#include "pixelart/BitmapFont.h"
 #include "component/FogComponent.h"
 #include "component/InstancedMeshComponent.h"
 #include "component/Light2DComponent.h"
@@ -45,6 +46,9 @@
 #include "component/TilemapLayerComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SplineComponent.h"
+#include "component/SplineExtrudeComponent.h"
+#include "subsystem/SplineSystem.h"
 #include "component/TerrainComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "voxel/TransvoxelMesher.h"
@@ -783,6 +787,12 @@ namespace {
                         lentBaseColor = false;
                     }
                 }
+                if (const MeshComponent* owner = registry->findComponent<MeshComponent>(entity)){
+                    if (registry->isComponentRegistered<SplineExtrudeComponent>() && registry->findComponent<SplineExtrudeComponent>(entity) &&
+                            registry->findComponent<SplineComponent>(entity)){
+                        collectSplineExtrude(*owner);
+                    }
+                }
                 if (const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity)){
                     collectFoliage(*terrain);
                 }
@@ -1005,6 +1015,15 @@ namespace {
                     if (variant.depth){
                         insertKeys(ShaderType::DEPTH, variant.depthProperties, depthShaderId);
                     }
+                    // and the one a draw lists whether a depth pass is on or not (as an open scene's list
+                    // does, without the pixel-snapped twins a depth pass would pick)
+                    const uint64_t restDepth = editor::ShaderVariantCollector::restDepthProperties(submesh, variant.properties,
+                        inputs.skinning, inputs.morphTarget, inputs.morphNormal, inputs.morphTangent, terrain != nullptr,
+                        instmesh != nullptr, instmesh && instmesh->distanceFade, inputs.lattice, inputs.vat);
+                    keys.insert(ShaderPool::getShaderKey(ShaderType::DEPTH, restDepth, depthShaderId));
+                    if (depthShaderId != 0){
+                        keys.insert(ShaderPool::getShaderKey(ShaderType::DEPTH, restDepth, 0));
+                    }
                     // its GPU Instancing variants (with the project's setting, RenderSystem::loadMesh)
                     const SubmeshBatchVariant batch = RenderSystem::getSubmeshBatchVariant(mesh, submesh, inputs, variant, meshShader, depthShaderSrc);
                     if (batch.properties){
@@ -1062,6 +1081,18 @@ namespace {
                 // (MeshComponent::voxelTier: High 1, Medium 2, Low 3, the order of the quality enum)
                 chunk->voxelTier = static_cast<uint8_t>(quality);
                 collectSubmesh(*chunk, chunk->submeshes[0], &buffers, nullptr, nullptr, false);
+            }
+        }
+
+        // S18: a Spline Extrude's chunks are GameObjects SplineSystem makes as the scene runs, never
+        // saved: their vertex layout and their owner's materials, as it gives them
+        void collectSplineExtrude(const MeshComponent& owner){
+            auto chunk = std::make_unique<MeshComponent>();
+            SplineSystem::prepareExtrudeChunkMesh(*chunk, owner);
+            const std::vector<const Buffer*> buffers{&chunk->buffer};
+            meshHasLevels = true;
+            for (unsigned int s = 0; s < chunk->numSubmeshes; s++){
+                collectSubmesh(*chunk, chunk->submeshes[s], &buffers, nullptr, nullptr, false);
             }
         }
 
@@ -1271,6 +1302,10 @@ namespace {
             insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, true), id);
             insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false), id);
             if (text){
+                // a bitmap font's RGBA art (a coloured font, which its pixels may decide) draws as a
+                // texture, without a vertex colour unless it has a Text Effect (UISystem::createBitmapText)
+                if (pixelart::isBitmapFontPath(text->font[0].path))
+                    insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, false), id);
                 const bool sdf = (std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled;
                 if (textEffect)
                     insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, true), id);
@@ -1638,6 +1673,22 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
 
 void editor::ShaderVariantCollector::addBuildRequiredKeys(std::set<ShaderKey>& keys){
     keys.insert(ShaderPool::getShaderKey(ShaderType::HTMLUI_POST, ShaderPool::getHtmlUIPostProperties(HtmlUIPostVariant::PASSTHROUGH)));
+}
+
+uint64_t editor::ShaderVariantCollector::restDepthProperties(const Submesh& submesh, uint64_t meshProperties, bool skinning, bool morphTarget,
+                                                             bool morphNormal, bool morphTangent, bool terrain, bool instanced,
+                                                             bool instancedFade, bool lattice, VatVariant vat){
+    const Material& material = submesh.material;
+    const bool alphaMask = RenderSystem::usesAlphaMask(material, submesh.textureShadow);
+    const bool texture = alphaMask && submesh.hasTexCoord1 && !material.baseColorTexture.empty();
+    // its alpha clip samples as the colour pass's Stochastic Tiling ('Sto')
+    const bool stochastic = texture && (meshProperties & shaderPropertyBit(5)) != 0;
+    // a lattice's: with the vertex colour its mask reads
+    const bool deformed = lattice && !terrain;
+    const VatVariant played = terrain ? VatVariant::NONE : vat;
+    return ShaderPool::getDepthMeshProperties(texture, skinning, morphTarget, morphNormal, morphTangent, terrain, instanced, alphaMask,
+                                              instancedFade, false, deformed && submesh.hasVertexColor3, deformed && submesh.hasVertexColor4,
+                                              false, false, stochastic, deformed, played != VatVariant::NONE, played == VatVariant::BONES);
 }
 
 void editor::ShaderVariantCollector::addFluidKeys(std::set<ShaderKey>& keys){
