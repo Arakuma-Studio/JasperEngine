@@ -356,7 +356,8 @@ TEST(PostColorLut, InvertGivesTheCodeOfADisplayColour){
 // S94 F20: a strip laid out with green 0 at the top row (not Unity's) is the identity once its rows
 // are flipped as the LUT is built; read as Unity's it is not. The cache keeps both readings apart.
 TEST(PostColorLut, FlipGreenReadsTopRowFirst){
-    const int n = 16;
+    // static: the lambda reads n without a capture, which Clang (no unused capture) and MSVC accept
+    static constexpr int n = 16;
     PostColorLut::Strip strip;
     strip.size = n;
     strip.width = n * n;
@@ -372,7 +373,7 @@ TEST(PostColorLut, FlipGreenReadsTopRowFirst){
             }
         }
     }
-    auto maxIdentityError = [n](const CubeLut& lut){
+    auto maxIdentityError = [](const CubeLut& lut){
         float worst = 0.0f;
         for (int b = 0; b < n; b++){
             for (int g = 0; g < n; g++){

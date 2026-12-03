@@ -525,6 +525,10 @@ namespace jasperengine{
 
         // How fork files are read: project-relative paths. Default: the game's assets.
         static void setForkReader(SourceReader reader);
+        // A game's assets directory, project-relative ("assets"; "" or "." for the project root):
+        // a fork file the reader does not find at its path is read again below it, so a fork
+        // named relative to the assets directory reads where an export ships it (game.json)
+        static void setForkAssetsDir(const std::string& dir);
         // Reads a fork file (source or include) with that reader: the runtime compiler's too
         static bool readForkFile(const std::string& path, std::string& content);
         // Forgets the fork manifests (their sources changed); library ones stay

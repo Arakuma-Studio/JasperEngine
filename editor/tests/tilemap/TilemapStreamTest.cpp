@@ -11,6 +11,10 @@
 
 #include "Scene.h"
 #include "component/TilemapLayerComponent.h"
+#include "component/MeshComponent.h"
+#include "component/Transform.h"
+#include "Catalog.h"
+#include "Stream.h"
 #include "tilemap/TileCells.h"
 
 #include <gtest/gtest.h>
@@ -110,6 +114,29 @@ TEST(TilemapStream, AMissingTilesetWarnsAndKeepsTheCells) {
     // no tileset at all is no issue
     DecodedScene none = decodeSceneText(tilemapSceneText("        chunks:\n          \"0,0\": \"" + chunk + "\"\n"));
     EXPECT_EQ(issueOn(none.report, "tileset"), nullptr);
+}
+
+// A Tilemap Layer's mesh is made at load from its tiles and its load scans the attribute flags from
+// that geometry: the flags are not written, so a save is the same before the first draw (false) and
+// after it (true) (#730's level-design scene: test_saved_output_determinism)
+TEST(TilemapStream, ALayerMeshSavesNoScannedFlags) {
+    ensureEngine();
+    Scene scene;
+    const Entity layer = scene.createEntity();
+    scene.addComponent<Transform>(layer, {});
+    scene.addComponent<TilemapLayerComponent>(layer, {});
+    MeshComponent mesh;
+    mesh.numSubmeshes = 1;
+    scene.addComponent<MeshComponent>(layer, mesh);
+    const std::string key = Catalog::getComponentName(ComponentType::MeshComponent, true);
+    auto submesh = [&]() { return Stream::encodeComponents(layer, &scene, scene.getSignature(layer))[key]["submeshes"][0]; };
+    const std::string undrawn = YAML::Dump(submesh());
+    Submesh& drawn = scene.getComponent<MeshComponent>(layer).submeshes[0];
+    drawn.hasTexCoord1 = drawn.hasTangent = drawn.hasVertexColor4 = true;
+    EXPECT_EQ(YAML::Dump(submesh()), undrawn) << "the same before and after the flags were scanned";
+    for (const char* flag : {"hasTexCoord1", "hasTangent", "hasVertexColor4", "hasNormalMap", "hasSkinning"}) {
+        EXPECT_FALSE(submesh()[flag]) << flag << " is scanned at load, not saved";
+    }
 }
 
 }  // namespace TilemapStreamTest_cpp
