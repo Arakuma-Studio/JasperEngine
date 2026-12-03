@@ -17,8 +17,9 @@ applies CI's stricter rules:
   or definition did (ASAN_SETTINGS, ci.yml's asan job or env), else nothing: the advisory run on main
   runs it after the merge;
 - macos and ios, on a pull request: only when an Apple-only input changed (APPLE_INPUTS); ios in the
-  merge queue too (the nightly builds it for every change); macos in the queue, a push, full runs and
-  the nightly for every change that builds;
+  merge queue too (the nightly builds it for every change); macos in the queue for what the macOS build
+  compiles or links (MACOS_PATHS, MACOS_BUILD), on a push, full runs and the nightly for every change
+  that builds;
 - MCP runs the planned files that are in the CI suite (run_tests.ci_files()); the rest are listed
   under not_in_ci with their reason. A planned whole suite is the CI suite;
 - windows_parts, the windows lane's matrix: on a pull request, a dispatch, in the merge queue and the advisory
@@ -146,27 +147,30 @@ WORKFLOW = ".github/workflows/ci.yml"
 ASAN_JOB = "asan"
 # the macos and ios lanes on a pull request: what only an Apple build reads. macOS runners are the scarce
 # ones (5 for the organization; jobs waited a median of 2 h, up to 10, on 2026-11-23), and the merge queue
-# is the gate: it, a push to main, full runs and the nightly build both for every change that builds, so
-# nothing reaches main without them. A PR runs them for the Apple platform code, the Xcode project and the
+# is the gate: it builds macos for whatever the macOS build compiles or links, a push to main, full runs
+# and the nightly for every change that builds. A PR runs them for the Apple platform code, the Xcode project and the
 # scripts that sync it (lint checks its source lists: tools/test_xcode_sync_sources.py), the Metal shader
 # stubs, and the lanes' own scripts (tools/ci/macos.sh, its common part, retry.sh, the report action); not
 # for a ci.yml change alone. The merge queue builds ios by the same rule: it is a compile check with the
-# Apple compiler the queue's macos lane runs on every change, and nightly.yml's ios job builds it every night
+# Apple compiler the queue's macos lane runs on every C/C++ change, and nightly.yml's ios job builds it every night
 APPLE_INPUTS = ("engine/platform/apple/*", "engine/platform/mac/*", "engine/workspaces/xcode/*", "tools/xcode_sync_*",
                 "tools/test_xcode_sync_sources.py", "engine/shaders/msl21*", "tools/ci/macos.sh",
                 "tools/ci/platform-common.sh", "tools/ci/retry.sh", ".github/actions/report/*")
 APPLE_LANES = ("macos", "ios")
-# the macos lane in the merge queue: what an Apple build alone reads, more widely than a pull request's
-# rule (APPLE_INPUTS) since the queue is the last gate before main: Objective-C sources, Mac and Apple named
-# sources and resources, the vendored sokol (its Metal backend), and by content (macos_inputs): a C/C++ file
-# whose text names an Apple macro (MACOS_TEXT), a CMake file whose changed lines or their context name an
-# Apple setting (MACOS_CMAKE), ci.yml's macos job or env. macOS caps the queue: 5 hosted runners and je-mac,
-# a macos job a group. A push to main runs the whole lane when the queue left it out (macos_full), the
-# nightly always: a mac-only break shows on main right after the merge
+# the macos lane in the merge queue, the last gate before main: what an Apple build alone reads
+# (MACOS_PATHS: APPLE_INPUTS, Objective-C sources, Mac and Apple named sources and resources, the vendored
+# sokol, the lane's ccache actions), whatever else the macOS build compiles or links (MACOS_BUILD: C/C++
+# sources and headers, CMake, the vendored libraries, the embedded shader library, the Compile build's
+# inputs and fixture), and ci.yml's macos job or env (macos_inputs). Only those: a guard on what an Apple
+# macro or CMake setting named let a Linux-pinned hash in a C++ test (#744) and std::to_chars's
+# availability (#649) reach main. macOS caps the queue (5 hosted runners and je-mac, a macos job a group),
+# so docs, Python tooling, MCP tests and assets leave it out; a push to main then runs the whole lane
+# (macos_full), the nightly always
 MACOS_PATHS = (*APPLE_INPUTS, "*.mm", "*.m", "*/Mac[A-Z]*", "*Mac.cpp", "*Mac.h", "*/Apple*", "editor/resources/macos/*",
                "engine/libs/sokol/*", "tools/ci/macos.sh", ".github/actions/ccache-restore/*", ".github/actions/ccache-save/*")
-MACOS_TEXT = re.compile(r"__APPLE__|TARGET_OS_|SOKOL_METAL|__OBJC__")
-MACOS_CMAKE = re.compile(r"\bAPPLE\b|\bIOS\b|CMAKE_OSX|Darwin|XCODE|macos|metal", re.I)
+MACOS_BUILD = (*(f"*{ext}" for ext in (*cc.CXX, ".inc", ".in")), "*CMakeLists.txt", "*.cmake", "CMakePresets.json",
+               "engine/cmake/*", "libs/*", "engine/libs/*", "editor/libs/*", "engine/shaderlib/*", *cc.COMPILE_PATHS,
+               "tools/ci/compile-smoke.sh", "tools/fixtures/post-processing/*")
 MACOS_JOB = "macos"
 # The lanes a path filter plans (docs/specs/S102-prebuilt-engine-library.md R16, §10): on a pull request, in
 # the merge queue and on a push to main only for their inputs (a push keeps their cache volumes warm, and is
@@ -362,7 +366,7 @@ def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_o
     changed that builds (newer_push). full_selection (the rollback switch, FULL_SELECTION_VARIABLE):
     a pull request, the merge queue or the advisory run runs every lane whole for any change that builds.
     asan_definition: the asan lane's definition changed, and where (definition_change). macos_inputs:
-    the first macOS-only input of the change (macos_inputs; "": none, so the queue leaves macos out; None:
+    the first input the macOS build reads in the change (macos_inputs; "": none, so the queue leaves macos out; None:
     not known, so it runs). enginelib_inputs: the first input of the prebuilt-enginelib-linux lane
     (enginelib_inputs: a path, or an engine/CMakeLists.txt change near the archive's settings; "": none; None:
     not read, so the paths alone, ENGINELIB_PATHS). pr_advisory
@@ -491,14 +495,15 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
             lane("asan", False, lanes["unit"]["why"])
 
     def queue_macos() -> None:
-        """The merge queue's macos lane: only for a macOS-only input (MACOS_PATHS, macos_inputs)."""
+        """The merge queue's macos lane: only for what the macOS build compiles or links (macos_inputs)."""
         why = macos_inputs if macos_inputs is not None else "(the inputs were not read)"
-        why = why or next((f for f in files if cc.match(f, MACOS_PATHS)), "")
+        why = why or macos_path(files)
         if why:
-            lane("macos", True, f"{why} changed (what an Apple build alone reads)")
+            lane("macos", True, f"{why} changed: the merge queue builds and tests macOS for it")
         else:
-            lane("macos", False, "no macOS-only input changed (MACOS_PATHS, Apple macros or CMake settings): the "
-                                 "push to main runs the whole lane, the nightly too")
+            lane("macos", False, "nothing the macOS build compiles or links changed (C/C++, CMake, vendored libraries, "
+                                 "shaders, MACOS_PATHS, ci.yml's macos job): the push to main runs the whole lane, "
+                                 "the nightly too")
             result["queue_off"].append("macos")
 
     def apple_scope(names=APPLE_LANES) -> None:
@@ -509,7 +514,7 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
             if apple:
                 lane(name, True, f"{apple[0]} changed (what only an Apple build reads)")
             elif event == "merge_group":
-                lane(name, False, "no Apple-only input changed (APPLE_INPUTS): the macos lane compiles the change with "
+                lane(name, False, "no Apple-only input changed (APPLE_INPUTS): the macos lane compiles a C/C++ change with "
                                   "the same Apple compiler, and the nightly builds the Xcode project for iOS")
                 result["queue_off"].append(name)
             else:
@@ -572,9 +577,9 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
         lane("ios", False, "push to main: keeps no cache entry, so a build would warm nothing; the merge queue ran it")
         # (their volumes, and R16's record of the lane on main)
         path_lanes("push to main: ")
-        # the queue left macos out without a macOS-only input (queue_macos): the push runs its tests too
+        # the queue left macos out without a macOS build input (queue_macos): the push runs its tests too
         apple = macos_inputs if macos_inputs is not None else "(the inputs were not read)"
-        apple = apple or next((f for f in files if cc.match(f, MACOS_PATHS)), "") if files is not None else "(no diff)"
+        apple = apple or macos_path(files) if files is not None else "(no diff)"
         result["macos_full"] = not apple
         result["unit_run"] = {"core": True, "editor": True}
         result["asan_run"] = {"core": True, "editor": True}
@@ -863,32 +868,20 @@ def definition_change(root: Path, base: str, files: list[str], job: str = ASAN_J
     return ""
 
 
+def macos_path(files: list[str]) -> str:
+    """The first path of files the macOS build reads, said, or "": an Apple-only one (MACOS_PATHS) first,
+    else one it compiles or links (MACOS_BUILD)."""
+    apple = next((f for f in files if cc.match(f, MACOS_PATHS)), "")
+    if apple:
+        return f"{apple} (what an Apple build alone reads)"
+    built = next((f for f in files if cc.match(f, MACOS_BUILD)), "")
+    return f"{built} (the macOS build compiles or links it)" if built else ""
+
+
 def macos_inputs(root: Path, base: str, files: list[str]) -> str:
-    """The first macOS-only input of the diff since base, said, or "": a path (MACOS_PATHS), a C/C++ source
-    whose text, before or after, names an Apple macro (MACOS_TEXT), a CMake file whose changed lines or their
-    context name an Apple setting (MACOS_CMAKE), or ci.yml's macos job or env (definition_change)."""
-    for f in files:
-        if cc.match(f, MACOS_PATHS):
-            return f
-    sources = (*cc.CXX, ".inc", ".c", ".m", ".mm")
-    for f in files:
-        if not f.endswith(sources):
-            continue
-        texts = [git(root, "show", f"{base}:{f}").stdout]
-        try:
-            texts.append((root / f).read_text(errors="replace"))
-        except OSError:
-            pass
-        m = next((MACOS_TEXT.search(t) for t in texts if MACOS_TEXT.search(t)), None)
-        if m:
-            return f"{f} (it names {m.group(0)})"
-    for f in files:
-        if f.endswith(("CMakeLists.txt", ".cmake", "CMakePresets.json")):
-            hunks = git(root, "diff", "-U10", base, "HEAD", "--", f).stdout
-            m = MACOS_CMAKE.search("\n".join(l for l in hunks.splitlines() if not l.startswith(("+++", "---"))))
-            if m:
-                return f"{f} (a change near {m.group(0)})"
-    return definition_change(root, base, files, MACOS_JOB)
+    """The first input of the macOS lane in the diff since base, said, or "": a path its build reads
+    (macos_path), or ci.yml's macos job or env (definition_change)."""
+    return macos_path(files) or definition_change(root, base, files, MACOS_JOB)
 
 
 def cmake_statements(text: str) -> list[str]:
