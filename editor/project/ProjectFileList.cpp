@@ -4,6 +4,7 @@
 #include "project/ProjectFileList.h"
 
 #include "io/watch/FileWatchService.h"
+#include "io/watch/LinkedFolders.h"
 #include "jobs/JobSystem.h"
 #include "util/FileUtils.h"
 
@@ -42,6 +43,29 @@ namespace {
         std::string ext = path.substr(dot);
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return ext;
+    }
+
+    // `relative` is a link, or reached through one
+    bool projectFileListThroughLink(const fs::path& root, const std::string& relative) {
+        fs::path path = root;
+        for (const fs::path& part : FileUtils::pathFromUtf8(relative)) {
+            path /= part;
+            std::error_code ec;
+            if (fs::is_symlink(fs::symlink_status(path, ec))) return true;
+        }
+        return false;
+    }
+
+    // A link among the entries of `folder`. The watcher's index follows a link where a folder was
+    // (a folder renamed and a link to it put in its place, within the coalescing window): it sees
+    // the same names, so nothing is journaled for them, and only the new folder is. The walk does
+    // not enter a link to a folder of the project: such a folder arriving is checked for one beside it
+    bool projectFileListLinkBeside(const fs::path& folder) {
+        std::error_code ec;
+        for (fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            if (watch::isLink(*it)) return true;
+        }
+        return false;
     }
 
     bool projectFileListUnder(const std::string& path, const std::string& folder) {
@@ -244,6 +268,17 @@ bool ProjectFileList::applyJournal(bool barrier) {
         const bool inside = relativeOf(change.path, rel);
         const bool oldInside = change.kind == FileChangeKind::Moved && relativeOf(change.oldPath, oldRel);
         if ((inside && projectFileListDecidesFolders(rel)) || (oldInside && projectFileListDecidesFolders(oldRel))) return false;
+        // a link arriving (a folder moved and a link to it put in its place, a file link): the walk
+        // lists what a link leads to once, by its real path (LinkedDirectoryIterator,
+        // normalizeToProjectRelative), which the journal's names cannot tell: from now on it walks
+        // (the watcher of a linked folder names its files through the link: any part of the path)
+        const bool folderArrived = inside && change.directory && (change.kind == FileChangeKind::Added || change.kind == FileChangeKind::Moved);
+        if (inside && change.kind != FileChangeKind::Removed &&
+            (projectFileListThroughLink(root, rel) || (folderArrived && projectFileListLinkBeside((root / FileUtils::pathFromUtf8(rel)).parent_path())))) {
+            linked = true;
+            valid = false;
+            return false;
+        }
         counters.changesApplied++;
         switch (change.kind) {
             case FileChangeKind::Added:
@@ -299,15 +334,19 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
         sorted.clear();
         return sorted;
     }
-    if (!journalUsable() || linked) {
-        // nothing vouches for what changed: walked as before, every call
+    const bool usable = journalUsable();
+    if (!usable || linked) {
+        // nothing vouches for what changed: walked as before, every call (once the walk meets no
+        // link any more, the journal follows on from it)
         if (pending) {
             pending->task.wait();
             pending.reset();
         }
         walkNow();
-        valid = false;
-        journalVouched = false;
+        if (!usable || linked) {
+            valid = false;
+            journalVouched = false;
+        }
     } else if (!valid) {
         // the walk prime() started (or one now), then what the journal holds since it began
         if (!takePrime()) walkNow();
@@ -315,7 +354,7 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
     } else if (!applyJournal(barrier)) {
         walkNow();
     }
-    if (valid) journalVouched = true;
+    if (valid) journalVouched = !linked;
     walkBlind();
     if (sortedDirty) {
         sorted.clear();
