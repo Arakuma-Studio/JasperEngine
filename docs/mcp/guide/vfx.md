@@ -154,7 +154,7 @@ A placed effect is a GameObject with a Visual Effect component (`add_component`,
 local fx = self.gameObject:getVisualEffect()
 fx:setFloat("power", 1.5)
 fx:setPathEndpoints("flight", muzzle.position, target.position)
-fx:onMarker("impact", function() target:takeHit() end)
+fx:onMarker("impact", function() self:applyHit(target) end)
 fx:play()
 ```
 
