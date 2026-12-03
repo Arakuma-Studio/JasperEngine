@@ -89,6 +89,12 @@ namespace {
             {{AssetType::FogProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".fogprofile"}},
             // a scene's baked lighting (S105 R84): a binary file, its GUID in its .meta
             {{AssetType::LightBake, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".lightbake"}},
+            // Tile Rules (docs/specs/S106-level-design.md R10): the file holds no GUID, its .meta does
+            {{AssetType::TileRules, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".tilerules"}},
+            // the maps the tile import reads (S106 R143): a .meta holds the GUID a linked import
+            // follows and the import's settings; their .ldtkl, .tsj and .tsx files stay untracked
+            // dependencies of the map
+            {{AssetType::MapSource, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".ldtk", ".tmj", ".tmx"}},
         };
         return table;
     }

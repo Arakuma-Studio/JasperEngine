@@ -6,7 +6,8 @@
 // The cooked encodings of the values whose S08 field is Custom (a codec of its own in the
 // editor's reflection tables, editor/reflect/components/*): scripts and their properties, a
 // particle system's exposed values and inline effect, lattice poses, nav-grid tile areas,
-// curves, gradients, Palette Swap bindings, and the OutOfLineValue wrapper. One file for the writer (the editor's SceneCooker) and
+// curves, gradients, Palette Swap bindings, tilemap cells, entries and value tables, and the
+// OutOfLineValue wrapper. One file for the writer (the editor's SceneCooker) and
 // the reader (the player), so the two never disagree (docs/specs/S30-shipping.md R4).
 
 #include "serialization/CookCodecs.h"
@@ -78,6 +79,78 @@ namespace jasperengine::cook {
                     r.fail("tilemap chunk: " + error);
                     return;
                 }
+            }
+        }
+    };
+
+    // a Tilemap Layer's baked or cooked entries (S106 R135, R138): whether the store is set (a
+    // cooked Rule layer's output may be empty), then its chunks' raw bytes in the save order
+    template<>
+    struct Codec<TileEntriesRef> {
+        static void write(Writer& w, const TileEntriesRef& ref) {
+            w.u8(ref.isSet() ? 1 : 0);
+            if (!ref.isSet()) return;
+            const TileEntries& entries = ref.read();
+            const std::vector<ChunkCoord> chunks = entries.sortedChunks();
+            w.varint(chunks.size());
+            for (const ChunkCoord& coord : chunks) {
+                w.varint((uint64_t)(uint32_t)coord.x);
+                w.varint((uint64_t)(uint32_t)coord.y);
+                const std::string bytes = entries.encodeChunkBytes(coord);
+                w.blob(bytes.data(), bytes.size());
+            }
+        }
+        static void read(Reader& r, TileEntriesRef& ref) {
+            ref = TileEntriesRef();
+            if (!r.u8()) return;
+            TileEntries& entries = ref.edit();
+            const uint64_t count = r.varint();
+            for (uint64_t i = 0; i < count && !r.failed(); i++) {
+                ChunkCoord coord;
+                coord.x = (int32_t)(uint32_t)r.varint();
+                coord.y = (int32_t)(uint32_t)r.varint();
+                const std::span<const uint8_t> bytes = r.blob();
+                std::string error;
+                if (!r.failed() && !entries.decodeChunkBytes(coord, std::string_view((const char*)bytes.data(), bytes.size()), error)) {
+                    r.fail("tilemap entries chunk: " + error);
+                    return;
+                }
+            }
+        }
+    };
+
+    // a Values layer's cooked value table (S106 R138): whether it was cooked, then each value
+    template<>
+    struct Codec<TileValueTable> {
+        static void write(Writer& w, const TileValueTable& table) {
+            w.u8(table.cooked ? 1 : 0);
+            w.varint(table.values.size());
+            for (const TileValueDef& def : table.values) {
+                w.varint((uint64_t)(uint32_t)def.value);
+                w.string(def.name);
+                w.string(def.color);
+                w.string(def.group);
+                w.u8((uint8_t)def.collision);
+                w.u8((uint8_t)def.oneWay);
+                w.svarint(def.navArea);
+            }
+        }
+        static void read(Reader& r, TileValueTable& table) {
+            table = TileValueTable();
+            table.cooked = r.u8() != 0;
+            const uint64_t count = r.varint();
+            for (uint64_t i = 0; i < count && !r.failed(); i++) {
+                TileValueDef def;
+                def.value = (int)(uint32_t)r.varint();
+                def.name = r.string();
+                def.color = r.string();
+                def.group = r.string();
+                const uint8_t collision = r.u8();
+                const uint8_t oneWay = r.u8();
+                def.collision = collision <= (uint8_t)TileValueCollision::Sensor ? (TileValueCollision)collision : TileValueCollision::None;
+                def.oneWay = oneWay <= (uint8_t)TileOneWayDirection::Right ? (TileOneWayDirection)oneWay : TileOneWayDirection::Up;
+                def.navArea = (int)r.svarint();
+                table.values.push_back(std::move(def));
             }
         }
     };

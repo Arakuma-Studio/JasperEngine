@@ -23,6 +23,15 @@ namespace jasperengine::editor::prefabinternal {
     // True when a component holds an entity reference pointing outside the prefab instance
     // (defined in ProjectPrefabRefs.cpp)
     bool componentHasExternalEntityRef(EntityRegistry* registry, Entity entity, editor::ComponentType componentType, const std::unordered_set<Entity>& memberLocals);
+    // The same, only for the properties named (either name form of a script property, the
+    // properties inside a compound one); every property for none or "*"
+    bool propertiesHaveExternalEntityRef(EntityRegistry* registry, Entity entity, editor::ComponentType componentType,
+            const std::vector<std::string>& properties, const std::unordered_set<Entity>& memberLocals);
+    // What a reference pointing outside the instance makes an override of: the script
+    // properties holding one, each its own override (class form, S106 R47); "*" for any other
+    // component holding one; nothing when none does
+    std::vector<std::string> externalEntityRefOverrides(EntityRegistry* registry, Entity entity, editor::ComponentType componentType,
+            const std::unordered_set<Entity>& memberLocals);
 
     // Some components of a GameObject copied into a registry of its own
     struct ScratchEntity {

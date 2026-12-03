@@ -153,7 +153,9 @@ void ModelImporterView::refreshRows(bool force){
         return;
     rowsAt = now;
     rowsFamily = (int)shownFamily();
-    ModelUsageIndex::get().refresh(*project);
+    // read on a worker (#515): until it lands the rows say what was known, and are made again next frame
+    if (!ModelUsageIndex::get().refreshInBackground(*project))
+        rowsAt = now - std::chrono::milliseconds(500);
     rows.clear();
     for (const std::string& path : assetPaths)
         rows.push_back(ModelAudit::row(*project, path, shownFamily()));

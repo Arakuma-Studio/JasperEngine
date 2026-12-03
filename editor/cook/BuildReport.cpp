@@ -795,6 +795,7 @@ std::string BuildReport::leftOutReasonText(const std::string& reason){
         {"profile_excluded", "the Build Profile excludes it"},
         {"string_table_cooked", "ships cooked in assets/l10n"},
         {"light_bake_unreferenced", "no shipped scene's Baked Lighting references it"},
+        {"tile_rules_cooked", "no Values layer reading it has Runtime Rules on: the scenes ship its tiles and value table cooked"},
     };
     const auto it = texts.find(reason);
     return it == texts.end() ? reason : it->second;

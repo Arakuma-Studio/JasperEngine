@@ -1,5 +1,5 @@
 """Round-8 regressions (docs/mcp/DESIGN.md, Addressing). The editor's own writers keep working
-under the deny-by-default guard (no guard warning in the console from saving, prefab sources,
+under the deny-by-default guard (no guard warning in the console from saving, the cooked scene and prefabs,
 compiling twice, Play, a settings save), and the remaining agent-reachable gaps stay closed:
 where create_project may put a project, what run_build runs, asset roots in hidden folders, and
 deletes below a hidden folder."""
@@ -38,9 +38,14 @@ async def test_the_editors_own_writers_raise_no_guard_warning(ed: Editor):
     await ed.call("instantiate_prefab", scene=sid, prefab="prefabs/Thing.prefab", name="Other", position=[3, 0, 0])
     await ed.call("create_script", name="Mover", kind="cpp_script", scene=sid, entity="Root")
     await ed.call("save_scene", scene=sid)
-    ed.check_eq(guard_lines(await ed.console_since()), [], "save_scene (prefab sources) raises no guard warning")
+    ed.check_eq(guard_lines(await ed.console_since()), [], "save_scene (cooked scene and prefabs) raises no guard warning")
+    # since S98 the save cooks the scene and its prefabs for the project's build (no generated C++ per scene or prefab)
+    cooked = project / ".jasperengine" / "cooked"
+    ed.check((cooked / "scenes" / f"{sid}.jscn").is_file(), f"the scene is cooked: {sorted(p.name for p in (cooked / 'scenes').glob('*'))}")
+    ed.check(any((cooked / "prefabs").glob("*.jpfb")), f"the prefabs are cooked: {sorted(p.name for p in (cooked / 'prefabs').glob('*'))}")
     gen = project / ".jasperengine" / "generated"
-    ed.check(any(p.name.startswith("prefab_") for p in gen.iterdir()), f"prefab sources written: {sorted(p.name for p in gen.iterdir())}")
+    sources = sorted(p.name for p in gen.glob("*") if p.name.startswith(("scene_", "prefab_")))
+    ed.check_eq(sources, [], "no scene or prefab sources in the generated folder")
 
     for i in range(2):
         r = await ed.call_raw("compile_scripts", {}, timeout=900)

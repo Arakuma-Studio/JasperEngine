@@ -10,6 +10,7 @@
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
 #include "DocumentFile.h"
+#include "util/FileUtils.h"
 #include "Out.h"
 #include "PrefabManager.h"
 #include "ObjectManager.h"
@@ -125,26 +126,67 @@ std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs() const 
 
         const Prefab* prefab = getPrefab(path);
         EntityRegistry* registry = prefab ? prefab->registry.get() : nullptr;
-        Prefab loaded;
-        if (!registry) {
+        if (registry) {
+            auto nested = registry->getComponentArray<PrefabComponent>();
+            for (size_t i = 0; i < nested->size(); i++) {
+                const PrefabComponent& component = nested->getComponentFromIndex(i);
+                add(resolveReference(assetDatabase, getProjectPath(), component.guid, normalizeToProjectRelative(component.path)));
+            }
+            for (const fs::path& referenced : findScriptPrefabReferences(registry)) {
+                add(referenced);
+            }
+            continue;
+        }
+        // a file not loaded: what it references, read once per version of the file (main thread)
+        const std::string key = FileUtils::pathToGenericUtf8(path);
+        std::error_code sizeEc, timeEc;
+        const uint64_t size = fs::file_size(getProjectPath() / path, sizeEc);
+        const int64_t mtime = static_cast<int64_t>(fs::last_write_time(getProjectPath() / path, timeEc).time_since_epoch().count());
+        const bool cacheable = !sizeEc && !timeEc && jobs::isMainThread();
+        const auto cached = cacheable ? prefabRefsCache.find(key) : prefabRefsCache.end();
+        PrefabRefs read;
+        const PrefabRefs* refs = nullptr;
+        if (cached != prefabRefsCache.end() && cached->second.size == size && cached->second.mtime == mtime) {
+            refs = &cached->second;
+        } else {
+            Prefab loaded;
             try {
                 loaded.loadRegistry(DocumentFiles::read(getProjectPath() / path, DocumentKind::Prefab).root, path.stem().string());
-                registry = loaded.registry.get();
             } catch (const std::exception& e) {
                 Out::error("Failed to read prefab %s: %s", path.string().c_str(), e.what());
                 continue;
             }
+            if (!loaded.registry) {
+                continue;
+            }
+            read.size = size;
+            read.mtime = mtime;
+            auto nested = loaded.registry->getComponentArray<PrefabComponent>();
+            for (size_t i = 0; i < nested->size(); i++) {
+                const PrefabComponent& component = nested->getComponentFromIndex(i);
+                read.refs.emplace_back(component.guid, component.path);
+            }
+            // (findScriptPrefabReferences' properties, unresolved; and its C++ scripts)
+            auto scripts = loaded.registry->getComponentArray<ScriptComponent>();
+            for (size_t i = 0; i < scripts->size(); i++) {
+                for (const ScriptEntry& entry : scripts->getComponentFromIndex(i).scripts) {
+                    if (entry.type != ScriptType::LUA && !entry.path.empty()) {
+                        read.cppScripts.push_back({entry.path.str(), entry.headerPath.str(), entry.className});
+                    }
+                    for (const ScriptProperty& property : entry.properties) {
+                        const PrefabAsset* asset = property.type == ScriptPropertyType::Prefab ? std::get_if<PrefabAsset>(&property.value) : nullptr;
+                        if (asset && !asset->isEmpty()) read.refs.emplace_back(asset->getGuid(), asset->getPath());
+                    }
+                }
+            }
+            if (cacheable) {
+                refs = &(prefabRefsCache[key] = std::move(read));
+            } else {
+                refs = &read;
+            }
         }
-        if (!registry) {
-            continue;
-        }
-        auto nested = registry->getComponentArray<PrefabComponent>();
-        for (size_t i = 0; i < nested->size(); i++) {
-            const PrefabComponent& component = nested->getComponentFromIndex(i);
-            add(resolveReference(assetDatabase, getProjectPath(), component.guid, normalizeToProjectRelative(component.path)));
-        }
-        for (const fs::path& referenced : findScriptPrefabReferences(registry)) {
-            add(referenced);
+        for (const auto& [guid, hint] : refs->refs) {
+            add(resolveReference(assetDatabase, getProjectPath(), guid, normalizeToProjectRelative(hint)));
         }
     }
 
@@ -168,37 +210,56 @@ void editor::Project::appendPrefabCppScripts(std::vector<SceneScriptSource>& scr
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
         const Prefab* prefab = getPrefab(info.prefabPath);
         EntityRegistry* registry = prefab ? prefab->registry.get() : nullptr;
-        Prefab loaded;
-        if (!registry) {
-            try {
-                loaded.loadRegistry(DocumentFiles::read(getProjectPath() / info.prefabPath, DocumentKind::Prefab).root, info.prefabPath.stem().string());
-                registry = loaded.registry.get();
-            } catch (const std::exception&) {
-                continue; // collectAllPrefabs reported it
+        // its C++ scripts, disabled ones too: they exist at runtime and can be enabled (Unity)
+        std::vector<std::array<std::string, 3>> entries;
+        if (registry) {
+            auto components = registry->getComponentArray<ScriptComponent>();
+            for (size_t i = 0; i < components->size(); i++) {
+                for (const ScriptEntry& entry : components->getComponentFromIndex(i).scripts) {
+                    if (entry.type != ScriptType::LUA && !entry.path.empty()) entries.push_back({entry.path.str(), entry.headerPath.str(), entry.className});
+                }
             }
-        }
-        if (!registry) {
-            continue;
-        }
-        auto components = registry->getComponentArray<ScriptComponent>();
-        for (size_t i = 0; i < components->size(); i++) {
-            for (const ScriptEntry& entry : components->getComponentFromIndex(i).scripts) {
-                // disabled scripts too: they exist at runtime and can be enabled (Unity)
-                if (entry.type == ScriptType::LUA || entry.path.empty()) {
+        } else {
+            // a file not loaded: what collectAllPrefabs just read of it (unchanged since), else the file
+            const std::string key = FileUtils::pathToGenericUtf8(info.prefabPath);
+            std::error_code sizeEc, timeEc;
+            const uint64_t size = fs::file_size(getProjectPath() / info.prefabPath, sizeEc);
+            const int64_t mtime = static_cast<int64_t>(fs::last_write_time(getProjectPath() / info.prefabPath, timeEc).time_since_epoch().count());
+            const auto cached = jobs::isMainThread() && !sizeEc && !timeEc ? prefabRefsCache.find(key) : prefabRefsCache.end();
+            if (cached != prefabRefsCache.end() && cached->second.size == size && cached->second.mtime == mtime) {
+                entries = cached->second.cppScripts;
+            } else {
+                Prefab loaded;
+                try {
+                    loaded.loadRegistry(DocumentFiles::read(getProjectPath() / info.prefabPath, DocumentKind::Prefab).root, info.prefabPath.stem().string());
+                } catch (const std::exception&) {
+                    continue; // collectAllPrefabs reported it
+                }
+                if (!loaded.registry) {
                     continue;
                 }
-                fs::path sourcePath = entry.path;
+                auto components = loaded.registry->getComponentArray<ScriptComponent>();
+                for (size_t i = 0; i < components->size(); i++) {
+                    for (const ScriptEntry& entry : components->getComponentFromIndex(i).scripts) {
+                        if (entry.type != ScriptType::LUA && !entry.path.empty()) entries.push_back({entry.path.str(), entry.headerPath.str(), entry.className});
+                    }
+                }
+            }
+        }
+        {
+            for (const std::array<std::string, 3>& entry : entries) {
+                fs::path sourcePath = entry[0];
                 if (sourcePath.is_relative()) {
                     sourcePath = getProjectPath() / sourcePath;
                 }
                 std::error_code ec;
-                if (!fs::exists(sourcePath, ec) || !uniquePaths.insert(fs::path(entry.path).lexically_normal().generic_string()).second) {
+                if (!fs::exists(sourcePath, ec) || !uniquePaths.insert(fs::path(entry[0]).lexically_normal().generic_string()).second) {
                     continue;
                 }
                 SceneScriptSource script;
-                script.path = entry.path;
-                script.headerPath = entry.headerPath;
-                script.className = entry.className;
+                script.path = entry[0];
+                script.headerPath = entry[1];
+                script.className = entry[2];
                 fs::path headerPath = script.headerPath;
                 if (headerPath.is_relative()) {
                     headerPath = getProjectPath() / headerPath;

@@ -14,6 +14,7 @@
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
 #include "util/BackgroundRelease.h"
+#include "tilemap/import/LevelImportApply.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -109,6 +110,9 @@ bool editor::DuplicateEntityCmd::execute(){
 
     // bind framebuffers of duplicated camera-linked textures (all of them for a duplicated camera)
     CameraTextureLink::resolve(scene, createdEntities);
+
+    // S106 §9: a copy of an import root would share its source ids: it is no import, the Console says so
+    tilemapimport::unlinkCopies(scene, createdEntities);
 
     // The remap pairs each source root with its copy: a parentless scan cannot, now that
     // transform-less virtual children are copied too.

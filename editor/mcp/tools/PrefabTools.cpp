@@ -37,6 +37,7 @@
 #include "pose/PoseEditSession.h"
 #include "util/FileUtils.h"
 #include "util/ProjectUtils.h"
+#include "util/ScriptOverrideNames.h"
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
 
@@ -385,10 +386,12 @@ Json entryJson(Project* project, SceneProject* scene, const PrefabOverrideEntry&
                     if (name == "*") continue;
                     Json item = Json::object();
                     PropertyData current = Catalog::findProperty(scene->scene, entry.entity, entry.type, name);
-                    if (current.ref) item["value"] = McpValues::toJson(project, name, current);
+                    // (read as the Catalog lists it: a script property by its index)
+                    const std::string listed = ScriptOverrideNames::indexName(scene->scene, entry.entity, entry.type, name);
+                    if (current.ref) item["value"] = McpValues::toJson(project, listed, current);
                     PrefabSourceValue source;
                     if (project->getPrefabSourceValue(sceneId, entry.entity, entry.type, name, source) && source.valid()) {
-                        item["source"] = McpValues::toJson(project, name, source.property);
+                        item["source"] = McpValues::toJson(project, listed, source.property);
                     }
                     valueMap[name] = item;
                 }
@@ -1422,7 +1425,7 @@ bool parseSelector(const CallPtr& call, Project* project, SceneProject* scene, c
     return true;
 }
 
-bool selectorMatches(const Selector& s, const PrefabOverrideEntry& entry) {
+bool selectorMatches(const Selector& s, const PrefabOverrideEntry& entry, Scene* scene) {
     if (s.hasKind && s.kind != entry.kind) return false;
     if (entry.kind == Kind::RemovedGameObject) {
         // removed GameObjects are not in the scene: matched by name / registry id / prefab
@@ -1442,7 +1445,9 @@ bool selectorMatches(const Selector& s, const PrefabOverrideEntry& entry) {
     if (s.state && entry.kind != Kind::State) return false;
     if (!s.properties.empty() && !entry.properties.count("*")) {
         bool any = false;
-        for (const std::string& name : s.properties) any = any || entry.properties.count(name);
+        for (const std::string& name : s.properties) {
+            any = any || !ScriptOverrideNames::findIn(scene, entry.entity, entry.type, entry.properties, name).empty();
+        }
         if (!any) return false;
     }
     if (s.state && !(s.state & entry.state)) return false;
@@ -1613,13 +1618,15 @@ void prefabOverridesTool(const CallPtr& call) {
         uint8_t stateBits = 0;
         bool whole = false;
         for (size_t s = 0; s < selectors.size(); s++) {
-            if (!selectorMatches(selectors[s], entry)) continue;
+            if (!selectorMatches(selectors[s], entry, scene->scene)) continue;
             matched = true;
             used[s] = true;
             if (entry.kind == Kind::Property) {
                 if (selectors[s].properties.empty() || entry.properties.count("*")) whole = true;
+                // (a script property by either name: "scripts[0].speed", "scripts[Enemy].speed")
                 for (const std::string& name : selectors[s].properties) {
-                    if (entry.properties.count(name)) names.insert(name);
+                    const std::string held = ScriptOverrideNames::findIn(scene->scene, entry.entity, entry.type, entry.properties, name);
+                    if (!held.empty()) names.insert(held);
                 }
             }
             if (entry.kind == Kind::State) stateBits |= selectors[s].state ? (selectors[s].state & entry.state) : entry.state;

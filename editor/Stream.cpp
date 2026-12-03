@@ -2450,6 +2450,10 @@ YAML::Node editor::Stream::encodeSceneDisplaySettings(const SceneDisplaySettings
         sceneNode["showStats"] = ds.showStats;
     if (ds.frameChecks)
         sceneNode["frameChecks"] = ds.frameChecks;
+    if (ds.fieldGizmos)
+        sceneNode["fieldGizmos"] = ds.fieldGizmos;
+    if (ds.showValues)
+        sceneNode["showValues"] = ds.showValues;
     // S41: written only when turned off (on by default)
     if (!ds.pixelZoom) sceneNode["pixelZoom"] = false;
     if (!ds.pixelGrid) sceneNode["pixelGrid"] = false;
@@ -2506,6 +2510,8 @@ void editor::Stream::decodeSceneDisplaySettings(const YAML::Node& node, SceneDis
         vertexColorChannelFromKey(node["vertexColorChannel"].as<std::string>(), ds.vertexColorChannel);
     ds.showStats = node["showStats"] ? YamlNumbers::as<bool>(node["showStats"]) : false;
     ds.frameChecks = node["frameChecks"] ? YamlNumbers::as<bool>(node["frameChecks"]) : false;
+    ds.fieldGizmos = node["fieldGizmos"] ? YamlNumbers::as<bool>(node["fieldGizmos"]) : false;
+    ds.showValues = node["showValues"] ? YamlNumbers::as<bool>(node["showValues"]) : false;
     decodeNavOverlaySettings(node["navigation"], ds.navigation);
     decodeTerrainOverlaySettings(node["terrainOverlay"], ds.terrainOverlay);
     if (node["showGrid2D"])           ds.showGrid2D           = YamlNumbers::as<bool>(node["showGrid2D"]);
@@ -6263,6 +6269,7 @@ YAML::Node editor::Stream::encodeScriptProperty(const ScriptProperty& prop) {
             node["defaultValue"] = prop.getDefaultValue<float>();
             break;
         case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum:
             node["value"] = prop.getValue<std::string>();
             node["defaultValue"] = prop.getDefaultValue<std::string>();
             break;
@@ -6356,6 +6363,7 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
                 prop.defaultValue = node["defaultValue"] ? YamlNumbers::as<float>(node["defaultValue"]) : 0.0f;
                 break;
             case ScriptPropertyType::String:
+            case ScriptPropertyType::Enum:
                 prop.value = node["value"].as<std::string>();
                 prop.defaultValue = node["defaultValue"] ? node["defaultValue"].as<std::string>() : std::string("");
                 break;
@@ -6414,7 +6422,8 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
             case ScriptPropertyType::Bool: prop.value = false; prop.defaultValue = false; break;
             case ScriptPropertyType::Int: prop.value = 0; prop.defaultValue = 0; break;
             case ScriptPropertyType::Float: prop.value = 0.0f; prop.defaultValue = 0.0f; break;
-            case ScriptPropertyType::String: prop.value = std::string(""); prop.defaultValue = std::string(""); break;
+            case ScriptPropertyType::String:
+            case ScriptPropertyType::Enum: prop.value = std::string(""); prop.defaultValue = std::string(""); break;
             case ScriptPropertyType::Vector2: prop.value = Vector2(); prop.defaultValue = Vector2(); break;
             case ScriptPropertyType::Vector3:
             case ScriptPropertyType::Color3: prop.value = Vector3(); prop.defaultValue = Vector3(); break;

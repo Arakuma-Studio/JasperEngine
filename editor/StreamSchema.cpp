@@ -96,7 +96,7 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // S103 R21: the drop-in native plugins' per-project values
             "nativePlugins"}},
         {RootKind::Material, {}},
-        {RootKind::PrefabHeader, {"type", "version", "guid", "formerGuids", "labels", "nextEntity", "root", "members", "stripped", "followMaterialFiles"}},
+        {RootKind::PrefabHeader, {"type", "version", "guid", "formerGuids", "labels", "nextEntity", "root", "members", "stripped", "followMaterialFiles", "placement"}},
     };
     if (kind == RootKind::Material) {
         // a .material file is one encoded Material
@@ -733,6 +733,7 @@ const EnumTable<ScriptPropertyType>& StreamSchema::scriptPropertyType() {
         {ScriptPropertyType::Prefab, "Prefab"},
         {ScriptPropertyType::Asset, "Asset"},
         {ScriptPropertyType::List, "List"},
+        {ScriptPropertyType::Enum, "Enum"},
     }, ScriptPropertyType::Bool);
     return table;
 }

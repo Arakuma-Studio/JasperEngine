@@ -208,10 +208,13 @@ struct SceneViewSettings {
     bool altAlternates = false;
     // a trackpad's two-finger drag zooms the views as a wheel does, instead of panning them (widget/CanvasNavigation.h)
     bool twoFingerZoom = false;
+    // S106 R98: with a tile tool up in a 2D view, a right drag erases (a right click keeps the menus)
+    bool rightDragErases = true;
 
     bool operator==(const SceneViewSettings& other) const {
         return exactPick == other.exactPick && alignToSurface == other.alignToSurface && rulers == other.rulers &&
                previewParticles == other.previewParticles && altAlternates == other.altAlternates &&
+               rightDragErases == other.rightDragErases &&
                twoFingerZoom == other.twoFingerZoom;
     }
     bool operator!=(const SceneViewSettings& other) const { return !(*this == other); }

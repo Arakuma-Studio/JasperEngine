@@ -1,5 +1,6 @@
 {
   "__header__": {"fileType": "LDtk Project JSON", "app": "LDtk", "appVersion": "1.5.3"},
+  "jsonVersion": "1.5.3",
   "defaultGridSize": 16,
   "externalLevels": true,
   "defs": {

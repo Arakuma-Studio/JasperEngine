@@ -272,12 +272,18 @@ namespace jasperengine::editor{
         DecalProjectorComponent,
         // Unity's Audio Listener and Audio Reverb Zone (docs/specs/S104-audio-listener-occlusion-reverb.md)
         AudioListenerComponent,
-        AudioReverbZoneComponent
+        AudioReverbZoneComponent,
+        // S106 levels: a rectangle of the world with content, the parent laying Levels out and
+        // streaming them, where placed objects live, and where an imported map came from
+        LevelComponent,
+        LevelWorldComponent,
+        ObjectLayerComponent,
+        MapImportComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::AudioReverbZoneComponent;
+    constexpr ComponentType LastComponentType = ComponentType::MapImportComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

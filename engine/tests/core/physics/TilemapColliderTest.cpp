@@ -4,6 +4,9 @@
 // The generated tilemap colliders in real Box2D (docs/specs/S50-grid-tilemap.md AC7): a box slides
 // over a floor of 64 chunks without catching at their borders, one-way platforms and sensors
 // behave. Only the builder and Box2D: TilemapColliderSceneTest.cpp covers the PhysicsSystem side.
+// S106 AC7 (R6): source Values builds the same from a Values layer's cells by their value's
+// collision: the union of the solid cells, one-way cells passing from below and blocking from
+// above, sensor cells raising events.
 
 #include <gtest/gtest.h>
 
@@ -14,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace TilemapColliderTest_cpp {
@@ -432,6 +436,143 @@ TEST(TilemapColliderSensors, FireEventsOnABodyPassingThrough) {
     }
     EXPECT_GT(begun, 0);
     (void)box;
+}
+
+namespace {
+
+    // S106: values 1 solid, 2 one way (up), 3 sensor, 4 no collision
+    std::vector<TileValueDef> colliderValues() {
+        std::vector<TileValueDef> values(4);
+        const TileValueCollision kinds[] = {TileValueCollision::Solid, TileValueCollision::OneWay, TileValueCollision::Sensor, TileValueCollision::None};
+        for (int i = 0; i < 4; i++) {
+            values[(size_t)i].value = i + 1;
+            values[(size_t)i].name = "V" + std::to_string(i + 1);
+            values[(size_t)i].collision = kinds[i];
+        }
+        return values;
+    }
+
+    TileColliderSettings valuesSettings(const TileCells& cells, const std::vector<TileValueDef>& values) {
+        TileColliderSettings settings;
+        settings.cells = &cells;
+        settings.source = TileColliderSource::Values;
+        settings.values = &values;
+        settings.grid.cellWidth = TILEMAP_COLLIDER_CELL;
+        settings.grid.cellHeight = TILEMAP_COLLIDER_CELL;
+        return settings;
+    }
+
+    // the area a set of closed loops encloses (shoelace, holes negative)
+    double loopsArea(const std::vector<TileColliderChain>& loops) {
+        double area = 0.0;
+        for (const TileColliderChain& loop : loops) {
+            for (size_t i = 0; i < loop.points.size(); i++) {
+                const TilePoint& a = loop.points[i];
+                const TilePoint& b = loop.points[(i + 1) % loop.points.size()];
+                area += a.x * b.y - b.x * a.y;
+            }
+        }
+        return area * 0.5;
+    }
+
+}
+
+// R6: the solid cells' union, one closed outline per island inside a chunk; values without a
+// collision kind and empty cells add nothing; a value the table lacks collides with nothing
+TEST(TilemapColliderValues, SolidValuesGiveTheUnionOfTheirCells) {
+    const std::vector<TileValueDef> values = colliderValues();
+    TileCells cells(CHUNK_CELLS);
+    // an L of solid cells, a no-collision value beside it, and a number the table lacks
+    for (int x = 1; x <= 4; x++) cells.setTerrainValue(CellCoord{x, 1}, 1);
+    cells.setTerrainValue(CellCoord{1, 2}, 1);
+    cells.setTerrainValue(CellCoord{1, 3}, 1);
+    cells.setTerrainValue(CellCoord{6, 1}, 4);
+    cells.setTerrainValue(CellCoord{6, 3}, 9);
+    const TileColliderChunk chunk = TileColliderBuilder(valuesSettings(cells, values)).build(ChunkCoord{0, 0});
+    ASSERT_EQ(chunk.loops.size(), 1u) << "one outline for the L";
+    EXPECT_TRUE(chunk.chains.empty());
+    EXPECT_TRUE(chunk.oneWay.empty());
+    EXPECT_TRUE(chunk.sensors.empty());
+    EXPECT_NEAR(loopsArea(chunk.loops), 6.0 * TILEMAP_COLLIDER_CELL * TILEMAP_COLLIDER_CELL, 1e-6) << "six cells, merged";
+
+    // polygons: convex pieces covering the same cells
+    TileColliderSettings polygons = valuesSettings(cells, values);
+    polygons.geometry = TileColliderGeometry::Polygons;
+    const TileColliderChunk pieces = TileColliderBuilder(polygons).build(ChunkCoord{0, 0});
+    EXPECT_FALSE(pieces.polygons.empty());
+
+    // the same cells as terrain-plane values read by the Tiles source make nothing (R41: cells only)
+    TileColliderSettings tiles = valuesSettings(cells, values);
+    tiles.source = TileColliderSource::Tiles;
+    EXPECT_TRUE(TileColliderBuilder(tiles).build(ChunkCoord{0, 0}).empty());
+
+    // no table (a missing .tilerules, R136): no shapes
+    TileColliderSettings unknown = valuesSettings(cells, values);
+    unknown.values = nullptr;
+    EXPECT_TRUE(TileColliderBuilder(unknown).build(ChunkCoord{0, 0}).empty());
+}
+
+// R6: a floor of solid values across many chunks is as smooth as one of solid tiles
+TEST(TilemapColliderValues, BoxSlidesOverASolidValueFloor) {
+    const std::vector<TileValueDef> values = colliderValues();
+    TileCells cells(CHUNK_CELLS);
+    for (int x = 0; x < CHUNK_CELLS * CHUNKS; x++) {
+        cells.setTerrainValue(CellCoord{x, 0}, 1);
+        cells.setTerrainValue(CellCoord{x, 1}, 1);
+    }
+    const TileColliderBuilder builder(valuesSettings(cells, values));
+    TilemapColliderWorld world;
+    for (int x = -1; x <= CHUNKS; x++) world.addChunk(builder.build(ChunkCoord{x, 0}));
+    double lowest = 1e9;
+    EXPECT_LT(worstSpeedLoss(world, 640.0, &lowest), 0.01);
+    EXPECT_GT(lowest, 32.0);
+}
+
+// R6: one-way values pass a body from below and hold it from above, across a chunk border
+TEST(TilemapColliderValues, OneWayValuesPassFromBelowAndBlockFromAbove) {
+    const std::vector<TileValueDef> values = colliderValues();
+    TileCells cells(CHUNK_CELLS);
+    for (int x = 0; x < 32; x++) cells.setTerrainValue(CellCoord{x, 8}, 2);
+    const TileColliderBuilder builder(valuesSettings(cells, values));
+    {
+        TilemapColliderWorld world;
+        for (int c = 0; c < 4; c++) world.addChunk(builder.build(ChunkCoord{c, 1}));
+        const b2BodyId box = world.addBox(100.0f, 100.0f, 20.0f);
+        b2Body_SetLinearVelocity(box, {0.0f, 10.0f});
+        bool above = false;
+        for (int i = 0; i < 60 && !above; i++) {
+            world.step();
+            above = b2Body_GetPosition(box).y * TilemapColliderM > 160.0f;
+        }
+        EXPECT_TRUE(above) << "a one-way value stopped a box coming from below";
+    }
+    for (float xPx : {100.0f, 136.0f}) {
+        TilemapColliderWorld world;
+        for (int c = 0; c < 4; c++) world.addChunk(builder.build(ChunkCoord{c, 1}));
+        const b2BodyId box = world.addBox(xPx, 200.0f, 20.0f);
+        for (int i = 0; i < 120; i++) world.step();
+        EXPECT_NEAR(b2Body_GetPosition(box).y * TilemapColliderM, 144.0f + 10.0f, 1.0f) << "x " << xPx;
+    }
+}
+
+// R6: sensor values become sensor polygons that raise events
+TEST(TilemapColliderValues, SensorValuesRaiseEvents) {
+    const std::vector<TileValueDef> values = colliderValues();
+    TileCells cells(CHUNK_CELLS);
+    for (int x = 2; x < 6; x++) cells.setTerrainValue(CellCoord{x, 1}, 3);
+    const TileColliderChunk chunk = TileColliderBuilder(valuesSettings(cells, values)).build(ChunkCoord{0, 0});
+    ASSERT_EQ(chunk.sensors.size(), 4u);
+    EXPECT_TRUE(chunk.loops.empty());
+    EXPECT_TRUE(chunk.chains.empty());
+    TilemapColliderWorld world;
+    world.addChunk(chunk);
+    world.addBox(56.0f, 100.0f, 10.0f);
+    int begun = 0;
+    for (int i = 0; i < 120; i++) {
+        world.step();
+        begun += b2World_GetSensorEvents(world.id).beginCount;
+    }
+    EXPECT_GT(begun, 0);
 }
 
 }  // namespace TilemapColliderTest_cpp

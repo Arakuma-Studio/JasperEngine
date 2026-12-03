@@ -225,7 +225,9 @@ takes about a second. So an MCP test compiles only when the compile path is what
   every test and `-j` worker shares it (`tools/mcp/build_cache.py`). A file declares the runtimes
   its tests use (`PREBUILT_PLAYERS = ["glcore-release"]`). With `JASPER_SLOW_BUILD=1` and no
   `-k`, the runner starts building them as the run starts. It starts a file that needs one only
-once that runtime is built, and runs the other files meanwhile, so no worker waits for a build. A test gets one
+once that runtime is built, and runs the other files meanwhile; when only such files are left, the workers wait
+  for it outside them, so no test's time or `TIMEOUT` holds the wait. A file whose tests name a runtime its
+  `PREBUILT_PLAYERS` leaves out stops the CI suite. A test gets one
   with `await build_cache.player_runtime(ed, "glcore", "release")` (it waits under `ed.busy()`
   while another worker builds it) and points its editor at it with
   `env=build_cache.player_env("glcore", "release")` (`JASPER_PLAYERS_DIR`; set it for the editors
@@ -274,7 +276,8 @@ The cache cannot hide a bug:
   release of the same commit (this run's, or the published one when main did not move), the shards'
   editor is stamped with its version (`JASPERENGINE_VERSION`). `tools/ci/mcp_shard.sh` with
   `MCP_RELEASE_PLAYERS` then fetches that release's `linux-x64-glcore-release` archive in the background
-  (`tools/ci/nightly-mcp-players.sh`, which waits for build-release.yml's players-linux artifact). With
+  (`tools/ci/nightly-mcp-players.sh`, which waits for build-release.yml's players-linux job to upload it: that
+  job builds and uploads the full release runtime alone first, about 20 min in, then its other runtimes). With
   `JASPER_MCP_RELEASE_PLAYERS=<dir>`, `build_cache.py` waits for it, installs it with the editor's
   `players install`, and uses it in place of a build, but only when its `engineVersion` is the
   editor's. Such a runtime is linked with LTO, as shipped. A runtime the release lacks (a development

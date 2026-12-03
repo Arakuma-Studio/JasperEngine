@@ -133,9 +133,19 @@ async def test_create_from_templates(ed: Editor):
                               build_jobs=3, wait=False)
             job = r
             deadline = time.monotonic() + 3600
-            while job.get("status") == "running" and time.monotonic() < deadline:
-                await asyncio.sleep(5)
-                job = await ed.call("get_job", job_id=r["job_id"])
+            try:
+                while job.get("status") == "running" and time.monotonic() < deadline:
+                    await asyncio.sleep(5)
+                    job = await ed.call("get_job", job_id=r["job_id"])
+            finally:
+                # a build past the deadline (or a poll that failed) is stopped: the file's later tests
+                # switch projects, which the editor refuses while a build runs
+                if job.get("status") == "running":
+                    await ed.call("cancel_job", job_id=r["job_id"])
+                    stop = time.monotonic() + 300
+                    while job.get("status") == "running" and time.monotonic() < stop:
+                        await asyncio.sleep(2)
+                        job = await ed.call("get_job", job_id=r["job_id"])
             ed.check(job.get("status") == "succeeded" and not job.get("result", {}).get("errors"),
                      f"3d desktop build: {json.dumps(job)[:600]}")
     await ed.check_error("create_project", {"path": str(root / "Bad"), "template": "nope"}, contains="list_project_templates")

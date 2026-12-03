@@ -17,8 +17,9 @@ namespace jasperengine{
     struct TileColliderState;
 
     // tiles: the tiles' collision shapes; terrain: full logical cells of the solid terrains (dual
-    // grid and LDtk IntGrid layers)
-    enum class TileColliderSource { Tiles, Terrain };
+    // grid and LDtk IntGrid layers); values: a Values layer's cells by their value's collision
+    // (docs/specs/S106-level-design.md R6: solid cells merged, one-way facing edges, sensors)
+    enum class TileColliderSource { Tiles, Terrain, Values };
     // outlines: chains (no area); polygons: convex pieces
     enum class TileColliderGeometry { Outlines, Polygons };
 
@@ -28,7 +29,7 @@ namespace jasperengine{
     struct JASPERENGINE_API TilemapCollider2DComponent{
         bool enabled = true;
         TileColliderSource source = TileColliderSource::Tiles;
-        // source terrain: the terrain names that collide
+        // source terrain: the terrain names that collide (unused by source values)
         std::vector<std::string> solidTerrains;
         TileColliderGeometry geometry = TileColliderGeometry::Outlines;
         // union the shapes of neighbouring cells into one outline (off: one shape per cell)

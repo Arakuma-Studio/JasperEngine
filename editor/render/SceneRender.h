@@ -330,6 +330,8 @@ namespace jasperengine::editor{
         void redirectDrivenFollowers(Scene* target, std::vector<Entity>& entities);
 
     protected:
+        uint32_t renderSystemUpdates = 0;
+
         // selection outline of boxes: their near face (2D views), or all twelve edges
         static void fillSelectionLines(LineRenderer* lines, const std::vector<OBB>& obbs, bool boxes);
 
@@ -499,6 +501,8 @@ namespace jasperengine::editor{
         virtual void updateSelLines(std::vector<OBB> obbs) = 0;
 
         void updateRenderSystem();
+        // how many times updateRenderSystem ran: 0 until the editor first draws the scene
+        uint32_t getRenderSystemUpdates() const { return renderSystemUpdates; }
 
         virtual void update(std::vector<Entity> selEntities, std::vector<Entity> entities, Entity mainCamera, const SceneDisplaySettings& settings = SceneDisplaySettings{});
         virtual void mouseHoverEvent(float x, float y);

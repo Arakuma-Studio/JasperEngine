@@ -599,9 +599,12 @@ def run_game(build: Build) -> Path | None:
         if apk is None:
             raise Failure(f"{build.mode}: the build made no APK")
         # (its --out is a path under build/ of the checkout; screen.png is the frame before the relaunch)
+        # (JASPER_DOCKER_IMAGE is the Android build image CI's image action sets, which the emulator check would take
+        # as its emulator image: it builds its own instead)
         emulator = build.root / "emulator"
+        env = {k: v for k, v in os.environ.items() if k != "JASPER_DOCKER_IMAGE"}
         run([REPO / "tools/android-emulator-test.sh", apk, "--relaunch", "--forbid", "E/JasperEngine", "--out",
-             emulator.relative_to(REPO)], cwd=REPO, timeout=1800, log=build.root / "run.log")
+             emulator.relative_to(REPO)], cwd=REPO, env=env, timeout=1800, log=build.root / "run.log")
         if (emulator / "screen.png").is_file():
             shutil.copy(emulator / "screen.png", shot)
     elif ns.platform == "ios":

@@ -1311,6 +1311,7 @@ void LuaBinding::registerClasses(lua_State *L){
     // after the Transition classes: PixelFX (with glitch) reopened for play and set
     registerPixelFxClasses(L);
     registerTilemapClasses(L);
+    registerLevelClasses(L);
     registerCrashClasses(L);
     registerDataAssetClasses(L);
     registerInputRecordingClasses(L);

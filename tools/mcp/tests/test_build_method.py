@@ -246,7 +246,8 @@ async def test_native_code_compiles(ed: Editor):
 
 async def test_engine_library_reasons(ed: Editor):
     """S102 AC8 through MCP: a compiled build that must link a prebuilt engine library (player.engine_library
-    prebuilt) fails before compiling and lists every R5 reason; this development editor has no archives."""
+    prebuilt) fails before compiling and lists every R5 reason; the editor has no archives: a development one, or
+    one stamped with a release's version without its table (the nightly's shards: nightly.yml mcp-editor)."""
     (ed.project / "cpp").mkdir(exist_ok=True)
     (ed.project / "cpp" / "Mover.cpp").write_text("int mover() { return 1; }\n")
     (ed.project / "ProjectBuild.cmake").write_text("# the user's build file\n")
@@ -257,7 +258,9 @@ async def test_engine_library_reasons(ed: Editor):
         msg = await ed.call("build_project", mode="player", platform="linux", output_dir=str(ed.scratch.root / "never-enginelib"),
                             timeout_seconds=600, expect_error=True)
         ed.check_in("cannot use a prebuilt engine library", msg)
-        ed.check_in("development editor", msg)
+        version = (await ed.call("get_build_info"))["editor_version"]
+        ed.check(f"this development editor ({version}) has no prebuilt engine libraries" in msg
+                 or f"editor {version} lists no prebuilt engine libraries" in msg, f"R5(a), editor {version}: {msg}")
         ed.check_in("ProjectBuild.cmake (it can change how anything compiles)", msg)
         msg = await ed.call("build_project", mode="desktop", build_type="Debug", output_dir=str(ed.scratch.root / "never-enginelib-debug"),
                             timeout_seconds=600, expect_error=True)

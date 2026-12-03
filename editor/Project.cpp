@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "tilemap/import/LevelImportApply.h"
 #include "util/CppIdentifier.h"
 #include "window/TerrainQualityPanel.h"
 #include "pixelart/PixelArtMode.h"
@@ -32,6 +33,7 @@
 #include "camera/CameraShake.h"
 #include "subsystem/TitleArtSystem.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/LevelWorldSystem.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
@@ -223,6 +225,7 @@
 #include "ObjectManager.h"
 #include "script/ScriptRuntime.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectFileList.h"
 #include "io/watch/FileWatchService.h"
 #include "mcp/McpAutoSync.h"
 
@@ -275,7 +278,8 @@ static bool scriptPropertyValuesEqual(ScriptPropertyType type, const ScriptPrope
             const float* b = std::get_if<float>(&rhs);
             return a && b && scriptPropertyFloatEqual(*a, *b, false);
         }
-        case ScriptPropertyType::String: {
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: {
             const std::string* a = std::get_if<std::string>(&lhs);
             const std::string* b = std::get_if<std::string>(&rhs);
             return a && b && *a == *b;
@@ -374,6 +378,9 @@ static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const
         merged.assetType = parsedProp.assetType;
         merged.elementType = parsedProp.elementType;
         merged.defaultValue = parsedProp.defaultValue;
+        // read from the script each time, never stored (S106 R137): no change of the scene; an enum
+        // whose names changed keeps the stored one (R44), flagged when the list lost it
+        merged.attributes = parsedProp.attributes;
 
         if (updateValue) {
             merged.value = parsedProp.defaultValue;
@@ -1780,6 +1787,9 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     scene->getSystem<PhysicsSystem>()->setEditTime(true);
     // a scene being edited holds its light effects at time 0 (S105 R4) until Play
     scene->setLightEffectsEditMode(true);
+    // an edited scene's Rule layers re-solve on every change of what they read (S106 R33); a Play
+    // copy is a game's
+    if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(true);
 
     SceneRender* sceneRender = nullptr;
     switch (type) {
@@ -5014,50 +5024,96 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
     }
 }
 
-void editor::Project::collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys) const {
+void editor::Project::collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const ShaderKeyPrefabs* prefabs) const {
     // What the content needs (derived from it without drawing: ShaderVariantCollector) and the
     // keys the scene had: its file's (an older editor's Stop added what Play loaded; Play's keys go
     // to the warm-up list now, S98 REQ-27). Never the variants its objects were loaded with in the
     // editor: those depend on what has drawn and when (a depth variant only while shadows or SSAO
     // ran), so the same scene would save a different list. An export adds them where they are
     // loaded (Exporter::resolveShaderKeys, collectSceneShaderKeys).
-    collectRequiredShaderKeys(sceneProject, keys);
+    if (prefabs) {
+        collectRequiredShaderKeys(sceneProject, keys, *prefabs);
+    } else {
+        collectRequiredShaderKeys(sceneProject, keys);
+    }
     if (sceneProject)
         keys.insert(sceneProject->shaderKeys.begin(), sceneProject->shaderKeys.end());
 }
 
-void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys) const {
-    if (!sceneProject || !sceneProject->scene) {
-        return;
-    }
-
-    ShaderVariantContent sceneContent;
-    sceneContent.registry = sceneProject->scene;
-    sceneContent.entities = sceneProject->entities;
-
-    // The prefabs the build registers (Generator, registerPrefabManager): a script can spawn
-    // any of them into this scene. One not loaded here is read from its file.
+// The build's prefabs as the shader keys read them: the same for every scene (collectAllPrefabs
+// reads every scene's list), so a pass over many scenes gathers them once
+struct editor::Project::ShaderKeyPrefabs {
+    const Project* project = nullptr;
     std::vector<ShaderVariantContent> prefabContents;
     std::vector<std::unique_ptr<EntityRegistry>> fileRegistries;
     std::vector<std::unique_ptr<Scene>> previewScenes;
     std::set<fs::path> loadedBefore;
+    // the cached files read (kept alive while their registries are read)
+    std::vector<std::shared_ptr<ShaderKeyPrefabFile>> files;
+
+    ShaderKeyPrefabs() = default;
+    ShaderKeyPrefabs(const ShaderKeyPrefabs&) = delete;
+    ShaderKeyPrefabs& operator=(const ShaderKeyPrefabs&) = delete;
+    ~ShaderKeyPrefabs() {
+        // what the gathering loaded goes (before the registries and previews it read)
+        if (project) const_cast<Project*>(project)->forgetPrefabsLoadedSince(loadedBefore);
+    }
+};
+
+uint64_t editor::Project::materialFilesKey() const {
+    // (main thread, usesProjectFileList) the serials of every .material file: one changes, the key does
+    uint64_t key = 1469598103934665603ull;
+    for (const fs::path& file : findProjectFiles([](const std::string& path) { return Util::isMaterialFile(path); })) {
+        key = (key ^ projectFileList->serialOf(FileUtils::pathToGenericUtf8(file))) * 1099511628211ull;
+        for (const char c : FileUtils::pathToGenericUtf8(file)) key = (key ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    }
+    return key;
+}
+
+std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::ShaderKeyPrefabs*)> editor::Project::gatherShaderKeyPrefabs() const {
+    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> gathered(new ShaderKeyPrefabs(), [](ShaderKeyPrefabs* p) { delete p; });
+    gathered->project = this;
+    std::vector<ShaderVariantContent>& prefabContents = gathered->prefabContents;
+    std::vector<std::unique_ptr<EntityRegistry>>& fileRegistries = gathered->fileRegistries;
+    std::vector<std::unique_ptr<Scene>>& previewScenes = gathered->previewScenes;
+    std::set<fs::path>& loadedBefore = gathered->loadedBefore;
+    // The prefabs the build registers (Generator, registerPrefabManager): a script can spawn
+    // any of them into this scene. One not loaded here is read from its file.
     for (const auto& [path, asset] : prefabAssets) {
         loadedBefore.insert(path);
     }
+    // a file read before, unchanged with every .material file, is not read again (the file list's
+    // serials say so: main thread, with the watcher's journal)
+    const bool cacheFiles = usesProjectFileList();
+    const uint64_t materials = cacheFiles ? materialFilesKey() : 0;
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
         ShaderVariantContent content;
         const Prefab* loadedPrefab = getPrefab(info.prefabPath);
         Prefab fromFile;
         if (!loadedPrefab || !loadedPrefab->registry) {
-            try {
-                fromFile.loadRegistry(DocumentFiles::read(getProjectPath() / info.prefabPath, DocumentKind::Prefab).root);
-                // the variants its linked .material files make, as the build reads it (S98 REQ-29)
-                if (fromFile.followMaterialFiles) applyLinkedMaterialFiles(fromFile.registry.get());
-            } catch (const std::exception& e) {
-                Out::error("Failed to read prefab %s for its shaders: %s", info.prefabPath.string().c_str(), e.what());
-                continue;
+            const std::string key = FileUtils::pathToGenericUtf8(info.prefabPath);
+            const uint64_t serial = cacheFiles ? projectFileList->serialOf(key) : 0;
+            const auto cached = serial != 0 ? shaderKeyPrefabFiles.find(key) : shaderKeyPrefabFiles.end();
+            if (cached != shaderKeyPrefabFiles.end() && cached->second->serial == serial && cached->second->materials == materials) {
+                gathered->files.push_back(cached->second);
+                loadedPrefab = &cached->second->prefab;
+            } else {
+                try {
+                    fromFile.loadRegistry(DocumentFiles::read(getProjectPath() / info.prefabPath, DocumentKind::Prefab).root);
+                    // the variants its linked .material files make, as the build reads it (S98 REQ-29)
+                    if (fromFile.followMaterialFiles) applyLinkedMaterialFiles(fromFile.registry.get());
+                } catch (const std::exception& e) {
+                    Out::error("Failed to read prefab %s for its shaders: %s", info.prefabPath.string().c_str(), e.what());
+                    continue;
+                }
+                loadedPrefab = nullptr;
+                if (serial != 0) {
+                    auto file = std::make_shared<ShaderKeyPrefabFile>(ShaderKeyPrefabFile{serial, materials, std::move(fromFile)});
+                    shaderKeyPrefabFiles[key] = file;
+                    gathered->files.push_back(file);
+                    loadedPrefab = &file->prefab;
+                }
             }
-            loadedPrefab = nullptr;
         }
         // A Prefab Variant, or a prefab holding instances of others: most of what an instance
         // draws is in the other prefabs and in what each level overrides of them, so its
@@ -5092,7 +5148,25 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
         }
         prefabContents.push_back(std::move(content));
     }
-    const_cast<Project*>(this)->forgetPrefabsLoadedSince(loadedBefore);
+    return gathered;
+}
+
+void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys) const {
+    if (!sceneProject || !sceneProject->scene) {
+        return;
+    }
+    collectRequiredShaderKeys(sceneProject, keys, *gatherShaderKeyPrefabs());
+}
+
+void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const ShaderKeyPrefabs& prefabs) const {
+    if (!sceneProject || !sceneProject->scene) {
+        return;
+    }
+
+    ShaderVariantContent sceneContent;
+    sceneContent.registry = sceneProject->scene;
+    sceneContent.entities = sceneProject->entities;
+    const std::vector<ShaderVariantContent>& prefabContents = prefabs.prefabContents;
 
     const bool scriptsPost = scriptsSetPostProcessing();
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, getProjectPath(), scriptsSetLightCapacity(),
@@ -5108,17 +5182,26 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
 }
 
 bool editor::Project::scriptsMention(const char* text) const {
-    for (const fs::path& script : findProjectFiles([](const std::string& path) { return Util::isScriptFile(path); })) {
-        std::ifstream file(getProjectPath() / script, std::ios::binary);
-        if (!file) {
-            continue;
+    if (!usesProjectFileList()) {
+        for (const std::string& content : readProjectScripts()) {
+            if (content.find(text) != std::string::npos) return true;
         }
-        const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        if (content.find(text) != std::string::npos) {
-            return true;
+        return false;
+    }
+    const std::map<std::string, std::pair<uint64_t, std::string>>& texts = projectScriptTexts();
+    // the same scripts, the same answer (the shader keys ask a dozen of them per scene)
+    if (const auto known = scriptTexts.mentions.find(text); known != scriptTexts.mentions.end()) {
+        return known->second;
+    }
+    bool found = false;
+    for (const auto& entry : texts) {
+        if (entry.second.second.find(text) != std::string::npos) {
+            found = true;
+            break;
         }
     }
-    return false;
+    scriptTexts.mentions.emplace(text, found);
+    return found;
 }
 
 bool editor::Project::scriptsSetLightCapacity() const {
@@ -5148,17 +5231,19 @@ bool editor::Project::scriptsSetPostProcessing() const {
 
 std::vector<std::string> editor::Project::scriptsPostProcessingFields() const {
     std::vector<std::string> named;
-    std::vector<std::string> contents;
-    for (const fs::path& script : findProjectFiles([](const std::string& path) { return Util::isScriptFile(path); })) {
-        std::ifstream file(getProjectPath() / script, std::ios::binary);
-        if (file)
-            contents.emplace_back((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::vector<const std::string*> contents;
+    std::vector<std::string> read;
+    if (usesProjectFileList()) {
+        for (const auto& entry : projectScriptTexts()) contents.push_back(&entry.second.second);
+    } else {
+        read = readProjectScripts();
+        for (const std::string& content : read) contents.push_back(&content);
     }
     for (const std::vector<std::string>* fields : {&ShaderVariantCollector::getScriptableEffectFields(),
                                                    &ShaderVariantCollector::getScriptableCavityFields()}) {
         for (const std::string& field : *fields) {
-            for (const std::string& content : contents) {
-                if (content.find(field) != std::string::npos) {
+            for (const std::string* content : contents) {
+                if (content->find(field) != std::string::npos) {
                     named.push_back(field);
                     break;
                 }
@@ -5329,6 +5414,10 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
     }
 
     restartFluids(runtime->scene);
+
+    // S106 R9, R138: the game's rules: a Rule layer re-solves value writes only with its Values
+    // layer's Runtime Rules (play reuses the edit-time Scene, whose Tilemap system is in Edit mode)
+    if (auto tilemaps = runtime->scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(false);
 
     // T1 R77, R78: a terrain the game may edit draws from copies of its maps from the start, so
     // the edit scene's terrain and the files keep what was authored
@@ -5583,6 +5672,16 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
 
         if (opened && !isNewScene) {
             removeMissingChildSceneReferences(*targetScene);
+        }
+
+        // S106 R80: a linked map that changed while the scene was closed re-imports now; after the
+        // load, as one undo step of the scene (none when nothing changed)
+        if (opened && !isNewScene) {
+            const uint32_t openedId = targetScene->id;
+            editor::getEditorHost().enqueueMainThreadTask([this, openedId]() {
+                SceneProject* openedScene = getScene(openedId);
+                if (openedScene && openedScene->scene && !isAnyScenePlaying()) tilemapimport::reimportLinkedOnOpen(*this, openedId);
+            });
         }
 
         // The path answers again, so it is no longer one the project only knows by
@@ -7092,6 +7191,11 @@ void editor::Project::deleteScenes() {
 }
 
 void editor::Project::resetConfigs() {
+    if (projectFileList) projectFileList->setProject({}, {}, {});
+    scriptTexts = ScriptTexts();
+    prefabRefsCache.clear();
+    shaderKeyPrefabFiles.clear();
+    cookPass = CookPass();
     // the next project's Excluded Folders come with it (none until then)
     excludedFolders.clear();
     if (!settingsSnapshot) {
@@ -7388,6 +7492,8 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     // only the tile animation clock (S50 R73): the layers keep drawing; a stopped scene's moves
     // while the Scene view's Always Refresh is on (updateSceneRender)
     if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setPaused(pause);
+    // Level Worlds stream in Play only: in edit mode every Level stays as authored (S106 R60)
+    if (auto levels = scene->findSystem<LevelWorldSystem>()) levels->setPaused(pause);
 }
 
 void editor::Project::stopCameraShakePreviews() {
@@ -7759,6 +7865,8 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         }
 
         pauseEngineScene(sceneProject->scene, true);
+        // back to editing: Rule layers re-solve on every change again (S106 R33)
+        if (auto tilemaps = sceneProject->scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(true);
         // the wakes the game left go with it (paused, the system would hold them in edit mode)
         if (auto water = sceneProject->scene->findSystem<WaterInteractionSystem>()) water->clearWakes();
         applyEditCanvasScale(sceneProject->scene, sceneProject->sceneType, sceneProject->sceneRender);
@@ -8060,6 +8168,7 @@ bool editor::Project::createProjectInDirectory(const std::filesystem::path& path
             }
             openAssetDatabase();
             if (watchFiles) HotReloadService::get().startWatching(*this);
+            startProjectFileList();
         // the project's editor menus (a text scan of its Editor folders: no project code runs)
         EditorScripts::get().scan(this);
             saveProject();
@@ -8425,6 +8534,7 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         // The asset files (and their GUIDs) are under the new root now
         openAssetDatabase();
         if (watchFiles) HotReloadService::get().startWatching(*this);
+        startProjectFileList();
         if (watchFiles) startVersionControl();
         // the project's editor menus (a text scan of its Editor folders: no project code runs)
         EditorScripts::get().scan(this);
@@ -8522,6 +8632,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         openAssetDatabase();
         // what changes on disk from now on reloads (S05)
         if (watchFiles) HotReloadService::get().startWatching(*this);
+        startProjectFileList();
         // the project's editor menus (a text scan of its Editor folders: no project code runs)
         EditorScripts::get().scan(this);
         // the temps of saves a crash interrupted, found by that walk (R12)
@@ -9046,7 +9157,7 @@ fs::path editor::Project::getCookedCacheDir() const {
 
 // The project's own CMake build reads what a game reads (REQ-2): each scene and the build's
 // prefabs cooked into the editor's cache, as a build cooks them from what the editor holds
-void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t sceneId) {
+void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t sceneId, bool withPrefabs) {
     if (!sceneProject || !sceneProject->scene) return;
     safewrite::EditorInternal ownInternal(getProjectInternalPath());
     const uint32_t id = sceneId != 0 ? sceneId : sceneProject->id;
@@ -9063,7 +9174,7 @@ void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t scen
     const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(id) + ".jscn");
     FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     // prefabs only scripts reference or other prefabs nest are cooked too
-    writeCookedPrefabs();
+    if (withPrefabs) writeCookedPrefabs();
 }
 
 bool editor::Project::withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error) {
@@ -9142,31 +9253,117 @@ bool editor::Project::hasMissingCookedScenes() const {
     });
 }
 
-// Scenes the editor never saved or played, like one created outside it
+bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
+    if (sceneProject.scene) {
+        writeCookedScene(&sceneProject, 0, false);
+        return true;
+    }
+    std::unique_ptr<SceneProject> probe;
+    bool cooked = false;
+    try {
+        probe.reset(createRuntimeCloneFromSource(&sceneProject));
+        writeCookedScene(probe.get(), sceneProject.id, false);
+        cooked = true;
+    } catch (const std::exception& e) {
+        Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
+    }
+    if (probe) {
+        deleteSceneProject(probe.get());
+    }
+    // forget the prefab instances the probe registered
+    cleanupPrefabsForScene(sceneProject.id);
+    return cooked;
+}
+
+// Scenes the editor never saved or played, like one created outside it; the build's prefabs once
+// after them (each scene cooked them all again before #515: the same files, as many times)
 void editor::Project::writeMissingCookedScenes() {
+    bool cookedAny = cookPass.active && cookPass.cookedAny;
+    if (cookPass.active && cookPass.next < cookPass.queue.size()) {
+        Out::info("Cooking the %zu scene(s) left for the project's CMake build now: the script build needs them",
+                  cookPass.queue.size() - cookPass.next);
+    }
+    cookPass.active = false;
     for (SceneProject& sceneProject : scenes) {
         if (hasCookedScene(sceneProject.id)) {
             continue;
         }
-
-        if (sceneProject.scene) {
-            writeCookedScene(&sceneProject);
-            continue;
-        }
-
-        std::unique_ptr<SceneProject> probe;
-        try {
-            probe.reset(createRuntimeCloneFromSource(&sceneProject));
-            writeCookedScene(probe.get(), sceneProject.id);
-        } catch (const std::exception& e) {
-            Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
-        }
-        if (probe) {
-            deleteSceneProject(probe.get());
-        }
-        // forget the prefab instances the probe registered
-        cleanupPrefabsForScene(sceneProject.id);
+        cookedAny = cookMissingScene(sceneProject) || cookedAny;
     }
+    if (cookedAny) writeCookedPrefabs();
+}
+
+void editor::Project::startCookPass() {
+    // by need: the selected scene and the open ones (what the editor shows), then the build's in
+    // its order, then the rest
+    std::vector<uint32_t> queue;
+    const auto add = [&](const SceneProject& sceneProject) {
+        if (std::find(queue.begin(), queue.end(), sceneProject.id) == queue.end() && !hasCookedScene(sceneProject.id)) {
+            queue.push_back(sceneProject.id);
+        }
+    };
+    if (const SceneProject* selected = getScene(getSceneBehindPrefabStage(selectedScene))) add(*selected);
+    for (const SceneProject& sceneProject : scenes) {
+        if (sceneProject.scene) add(sceneProject);
+    }
+    for (const SceneProject& sceneProject : scenes) {
+        if (sceneProject.inBuild) add(sceneProject);
+    }
+    for (const SceneProject& sceneProject : scenes) add(sceneProject);
+    cookPass = CookPass();
+    cookPass.id = ++cookPassCounter;
+    cookPass.queue = std::move(queue);
+    cookPass.active = true;
+}
+
+void editor::Project::stepCookPass(double budgetMs) {
+    const auto start = std::chrono::steady_clock::now();
+    // a scene a step at least, more while the frame's budget lasts
+    while (cookPass.next < cookPass.queue.size()) {
+        const uint32_t id = cookPass.queue[cookPass.next++];
+        SceneProject* sceneProject = getScene(id);
+        // (gone since, or cooked by a save meanwhile)
+        if (sceneProject && !hasCookedScene(id)) {
+            cookPass.cookedAny = cookMissingScene(*sceneProject) || cookPass.cookedAny;
+        }
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+            return;
+        }
+    }
+    // every scene done: the build's prefabs loaded a few a frame (the cook below loads what is not
+    // loaded any more), then cooked once, then game.json and the build files
+    if (cookPass.cookedAny) {
+        if (!cookPass.prefabsListed) {
+            for (const PrefabSceneInfo& info : collectAllPrefabs()) cookPass.prefabs.push_back(info.prefabPath);
+            cookPass.prefabsListed = true;
+        }
+        while (cookPass.nextPrefab < cookPass.prefabs.size()) {
+            loadPrefabAsset(cookPass.prefabs[cookPass.nextPrefab++]);
+            if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+                return;
+            }
+        }
+    }
+    cookPass.active = false;
+    if (cookPass.cookedAny) {
+        writeCookedPrefabs();
+    }
+    configureGenerator();
+}
+
+editor::Project::CookProgress editor::Project::getCookProgress() const {
+    CookProgress progress;
+    progress.pass = cookPass.id;
+    progress.active = cookPass.active;
+    progress.total = cookPass.queue.size();
+    progress.done = std::min(cookPass.next, cookPass.queue.size());
+    return progress;
+}
+
+void editor::Project::cancelCookPass() {
+    if (!cookPass.active) return;
+    // what it cooked stays, the rest waits for the next pass (or a script build)
+    cookPass.queue.resize(cookPass.next);
 }
 
 // The editor's cache held one generated C++ file per scene and prefab before S98: a build
@@ -9224,8 +9421,13 @@ std::vector<editor::SceneScriptSource> editor::Project::prepareScriptBuild() {
     return collectAllSceneCppScripts();
 }
 
+namespace {
+    // what a frame spends on the cook pass beyond its first scene
+    constexpr double COOK_PASS_FRAME_MS = 20.0;
+}
+
 void editor::Project::updateGeneratedSources() {
-    if (!generatedSourcesDirty.load() || isAnyScenePlaying()) {
+    if ((!generatedSourcesDirty.load() && !cookPass.active) || isAnyScenePlaying()) {
         return;
     }
     // An export clears, rewrites and copies the folder from its own thread: the flag stays set
@@ -9234,18 +9436,22 @@ void editor::Project::updateGeneratedSources() {
     if (generatedExports > 0) {
         return;
     }
-    generatedSourcesDirty.store(false);
+    if (!cookPass.active) {
+        generatedSourcesDirty.store(false);
 
-    // nothing to update until a save or play creates the build
-    std::error_code ec;
-    if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
-        return;
+        // nothing to update until a save or play creates the build
+        std::error_code ec;
+        if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
+            return;
+        }
+        startCookPass();
     }
 
+    // a scene a frame (the editor stays responsive while a big project's scenes cook)
     try {
-        writeMissingCookedScenes();
-        configureGenerator();
+        stepCookPass(COOK_PASS_FRAME_MS);
     } catch (const std::exception& e) {
+        cookPass.active = false;
         Out::error("Failed to update generated sources: %s", e.what());
     }
 }
@@ -11115,40 +11321,159 @@ bool editor::Project::refreshScriptEntries(const std::string& owner, std::vector
     return hasChanges;
 }
 
+namespace {
+
+    // The project walk findProjectFiles makes, of `folder` ("" = the project): every regular file it
+    // keeps, project-relative. Folders the file watcher leaves out by name that the walk enters
+    // (node_modules, Trash, a "Build") are not entered but listed, walked on their own (no journal
+    // there); a link met is said (its events come under another path)
+    editor::ProjectFileList::Walked projectWalk(const editor::Project& project, const fs::path& projectPath, const std::string& folder, bool inBlind) {
+        editor::ProjectFileList::Walked walked;
+        std::error_code ec;
+        const fs::path start = folder.empty() ? projectPath : projectPath / editor::FileUtils::pathFromUtf8(folder);
+        for (watch::LinkedDirectoryIterator it(start, fs::directory_options::skip_permission_denied, ec), end;
+             it != end && !ec; it.increment(ec)) {
+            const fs::directory_entry& entry = *it;
+
+            // '.jasperengine' holds the engine copy and the generated resources, 'build' the artifacts,
+            // Recordings and EditorSettings no assets either (S27 R31)
+            const std::string filename = entry.path().filename().string();
+            const bool directory = entry.is_directory(ec);
+            if (filename.rfind('.', 0) == 0 || filename == "build" || (directory && project.isNonAssetDir(entry.path()))) {
+                if (directory) it.disable_recursion_pending();
+                // (ProjectChecks' walk leaves out only hidden, build and Excluded folders)
+                if (directory && filename.rfind('.', 0) != 0 && filename != "build" && !editor::ExcludedFolders::isExcluded(entry.path())) {
+                    walked.checksOnlyFolders.push_back(editor::FileUtils::pathToGenericUtf8(entry.path().lexically_relative(projectPath)));
+                }
+                continue;
+            }
+            std::error_code linkEc;
+            if (entry.is_symlink(linkEc)) walked.linked = true;
+            if (directory && !inBlind && watch::isExcludedName(filename)) {
+                const fs::path relative = project.normalizeToProjectRelative(entry.path());
+                if (!relative.empty() && !relative.is_absolute()) walked.blindFolders.push_back(editor::FileUtils::pathToGenericUtf8(relative));
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (!entry.is_regular_file(ec)) {
+                continue;
+            }
+            const fs::path relativePath = project.normalizeToProjectRelative(entry.path());
+            if (!relativePath.empty() && !relativePath.is_absolute()) {
+                walked.files.push_back(editor::FileUtils::pathToGenericUtf8(relativePath));
+            }
+        }
+        return walked;
+    }
+
+    // inside a folder the file watcher leaves out by name (its events never come)
+    bool projectWalkBlind(const std::string& folder) {
+        for (const fs::path& part : editor::FileUtils::pathFromUtf8(folder)) {
+            if (watch::isExcludedName(editor::FileUtils::pathToUtf8(part))) return true;
+        }
+        return false;
+    }
+
+    void projectWalkSorted(std::vector<fs::path>& files) {
+        std::sort(files.begin(), files.end());
+        // a file link to a project file is that file (normalizeToProjectRelative resolves it)
+        files.erase(std::unique(files.begin(), files.end()), files.end());
+    }
+
+}
+
+void editor::Project::startProjectFileList() {
+    if (settingsSnapshot) return;
+    if (!projectFileList) projectFileList = std::make_unique<ProjectFileList>();
+    const fs::path root = projectPath;
+    projectFileList->setProject(root,
+        [this, root](const std::string& folder) { return projectWalk(*this, root, folder, !folder.empty() && projectWalkBlind(folder)); },
+        [this, root](const std::string& relative) {
+            // the walk's rules, for one path the journal names
+            // (MSVC's path iterator is not bidirectional: the parts in a vector)
+            const fs::path rel = FileUtils::pathFromUtf8(relative);
+            const std::vector<fs::path> parts(rel.begin(), rel.end());
+            fs::path dir = root;
+            for (size_t i = 0; i < parts.size(); i++) {
+                const std::string name = FileUtils::pathToUtf8(parts[i]);
+                if (name.empty() || name[0] == '.' || name == "build") return false;
+                if (i + 1 == parts.size()) break;
+                dir /= parts[i];
+                if (isNonAssetDir(dir)) return false;
+            }
+            return true;
+        });
+    projectFileList->setRulesVersion(ExcludedFolders::version());
+    projectFileList->prime();
+}
+
+bool editor::Project::usesProjectFileList() const {
+    return projectFileList && jobs::isMainThread();
+}
+
+std::vector<std::string> editor::Project::readProjectScripts() const {
+    std::vector<std::string> contents;
+    for (const fs::path& script : findProjectFiles([](const std::string& path) { return Util::isScriptFile(path); })) {
+        std::ifstream file(getProjectPath() / script, std::ios::binary);
+        if (file) contents.emplace_back((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    }
+    return contents;
+}
+
+const std::map<std::string, std::pair<uint64_t, std::string>>& editor::Project::projectScriptTexts() const {
+    // (main thread, usesProjectFileList)
+    const std::vector<fs::path> scripts = findProjectFiles([](const std::string& path) { return Util::isScriptFile(path); });
+    const uint64_t listVersion = projectFileList->version();
+    if (scriptTexts.valid && listVersion == scriptTexts.listVersion) {
+        return scriptTexts.texts;
+    }
+    // a file whose serial is the one it was read at is unchanged (the journal says so)
+    std::map<std::string, std::pair<uint64_t, std::string>> texts;
+    for (const fs::path& script : scripts) {
+        const std::string key = FileUtils::pathToGenericUtf8(script);
+        const uint64_t serial = projectFileList->serialOf(key);
+        auto known = scriptTexts.texts.find(key);
+        if (serial != 0 && known != scriptTexts.texts.end() && known->second.first == serial) {
+            texts.emplace(key, std::move(known->second));
+            continue;
+        }
+        std::ifstream file(getProjectPath() / script, std::ios::binary);
+        if (!file) {
+            continue;
+        }
+        texts.emplace(key, std::make_pair(serial, std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>())));
+    }
+    scriptTexts.texts = std::move(texts);
+    scriptTexts.mentions.clear();
+    scriptTexts.valid = true;
+    scriptTexts.listVersion = listVersion;
+    return scriptTexts.texts;
+}
+
 std::vector<std::filesystem::path> editor::Project::findProjectFiles(const std::function<bool(const std::string&)>& matches) const {
     std::vector<fs::path> files;
     if (projectPath.empty()) {
         return files;
     }
-
-    std::error_code ec;
-
-    for (watch::LinkedDirectoryIterator it(projectPath, fs::directory_options::skip_permission_denied, ec), end;
-         it != end && !ec; it.increment(ec)) {
-        const fs::directory_entry& entry = *it;
-
-        // '.jasperengine' holds the engine copy and the generated resources, 'build' the artifacts,
-        // Recordings and EditorSettings no assets either (S27 R31)
-        const std::string filename = entry.path().filename().string();
-        if (filename.rfind('.', 0) == 0 || filename == "build" || (entry.is_directory(ec) && isNonAssetDir(entry.path()))) {
-            if (entry.is_directory(ec)) it.disable_recursion_pending();
-            continue;
+    if (projectFileList && jobs::isMainThread()) {
+        projectFileList->setRulesVersion(ExcludedFolders::version());
+        for (const std::string& file : projectFileList->files()) {
+            if (matches((projectPath / FileUtils::pathFromUtf8(file)).string())) files.push_back(FileUtils::pathFromUtf8(file));
         }
-
-        if (!entry.is_regular_file(ec) || !matches(entry.path().string())) {
-            continue;
-        }
-
-        fs::path relativePath = normalizeToProjectRelative(entry.path());
-        if (!relativePath.empty() && !relativePath.is_absolute()) {
-            files.push_back(std::move(relativePath));
-        }
+        // the order the walk gives (paths compare by component, not as text)
+        projectWalkSorted(files);
+        return files;
     }
-
-    std::sort(files.begin(), files.end());
-    // a file link to a project file is that file (normalizeToProjectRelative resolves it)
-    files.erase(std::unique(files.begin(), files.end()), files.end());
-
+    // another thread, or no project list: the walk itself
+    ProjectFileList::Walked walked = projectWalk(*this, projectPath, "", false);
+    for (const std::string& folder : walked.blindFolders) {
+        const ProjectFileList::Walked inner = projectWalk(*this, projectPath, folder, true);
+        walked.files.insert(walked.files.end(), inner.files.begin(), inner.files.end());
+    }
+    for (const std::string& file : walked.files) {
+        if (matches((projectPath / FileUtils::pathFromUtf8(file)).string())) files.push_back(FileUtils::pathFromUtf8(file));
+    }
+    projectWalkSorted(files);
     return files;
 }
 
