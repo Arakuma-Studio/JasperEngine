@@ -6,7 +6,8 @@
 // its own undo step. The list of running decompositions is the main thread's; a job that read it
 // (to find itself) raced the next start's push_back, which ThreadSanitizer reports
 // (SANITIZE=thread, the nightly's TSan lane). Slow: three V-HACD runs at once (six took 6 s on a CI
-// runner, 31 s under ASan).
+// runner, 31 s under ASan; three landed after about 215 s in the TSan lane, six test processes on
+// one runner), so the waits below are hang guards of HANG_GUARD, far past any of those.
 
 #include "EditorHost.h"
 #include "Project.h"
@@ -34,6 +35,9 @@ using namespace jasperengine;
 using namespace jasperengine::editor;
 
 namespace {
+
+    // only a hang guard: the decompositions are waited for, never timed
+    constexpr std::chrono::seconds HANG_GUARD{600};
 
     // The App's side of enqueueMainThreadTask: tasks wait for the next editor frame
     struct DecomposeLoopHost : EditorHost {
@@ -116,7 +120,7 @@ namespace {
 
         void TearDown() override {
             // what still runs (a failed test) lands on a live project
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
             while (scene && anyRunning() && std::chrono::steady_clock::now() < deadline) {
                 host.processMainThreadTasks();
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -186,7 +190,7 @@ TEST_F(DecomposeColliderSlow, DecompositionsStartedTogetherEachLandAsOneStep) {
     EXPECT_EQ(ColliderDecomposition::start(project.get(), again, nullptr, error), nullptr);
     EXPECT_NE(error.find("being decomposed already"), std::string::npos) << error;
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
     auto allLanded = [this]() {
         for (bool done : landed) if (!done) return false;
         return true;
@@ -195,7 +199,7 @@ TEST_F(DecomposeColliderSlow, DecompositionsStartedTogetherEachLandAsOneStep) {
         host.processMainThreadTasks();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    ASSERT_TRUE(allLanded()) << "every decomposition lands within 120 s";
+    ASSERT_TRUE(allLanded()) << "every decomposition lands within " << HANG_GUARD.count() << " s";
 
     for (int n = 0; n < RINGS; n++) {
         EXPECT_EQ(outcomes[n].error, "") << "ring " << n;

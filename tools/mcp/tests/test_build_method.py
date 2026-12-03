@@ -33,6 +33,9 @@ CI = True
 EDITOR = {"create": True, "name": "Build Method Test"}
 RUNTIME = "linux-x64-glcore-release"
 REPO = Path(__file__).resolve().parents[3]
+# PlayerRuntimes::isReleaseVersion: a stable or nightly stamp (the nightly's MCP shards run a nightly-stamped
+# editor: nightly.yml mcp-editor) downloads its player runtimes; any other editor is a development one
+RELEASE_VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+|nightly-[0-9]{8}")
 
 
 def content_format() -> str:
@@ -83,10 +86,14 @@ async def test_build_info_platforms(ed: Editor):
     ed.check(info["platforms"]["ios"]["tools_missing"], "iOS needs a Mac with Xcode here")
     ed.check_eq(info["build_method"], "auto")
     if sys.platform.startswith("linux"):
-        # #469: a development editor's missing Apple runtime names the Mac that builds it and the export
-        # that works here, as build_project's error does (not tools/build.sh players)
         ios = " ".join(info["platforms"]["ios"]["tools_missing"])
-        ed.check("built on a Mac with Xcode: tools/ci/players-apple.sh ios" in ios and "export --platform ios" in ios, ios)
+        if RELEASE_VERSION.fullmatch(info["editor_version"]):
+            # a released editor downloads its runtimes: it lists no development editor's way to build one
+            ed.check("player runtime" not in ios and "players-apple.sh" not in ios, ios)
+        else:
+            # #469: a development editor's missing Apple runtime names the Mac that builds it and the export
+            # that works here, as build_project's error does (not tools/build.sh players)
+            ed.check("built on a Mac with Xcode: tools/ci/players-apple.sh ios" in ios and "export --platform ios" in ios, ios)
 
 
 async def test_prebuilt_linux_build(ed: Editor):
@@ -109,9 +116,16 @@ async def test_prebuilt_linux_build(ed: Editor):
     r = await ed.call("build_project", mode="player", platform="linux", output_dir=str(out), timeout_seconds=600)
     ed.check_eq(r["status"], "succeeded", f"{r}")
     if sys.platform.startswith("linux"):
-        # #469: the error of a missing iOS runtime names the Mac that builds it, not tools/build.sh players
         msg = await ed.call("build_project", mode="player", platform="ios", method="prebuilt", timeout_seconds=600, expect_error=True)
-        ed.check("built on a Mac with Xcode" in msg and "tools/build.sh players" not in msg, msg)
+        version = info["editor_version"]
+        ed.check("tools/build.sh players" not in msg, msg)
+        if RELEASE_VERSION.fullmatch(version):
+            # a released editor's missing iOS runtime is its own version's download
+            ed.check(f"no player runtime ios-arm64-metal-release for editor {version}" in msg and "Build Settings > Download" in msg
+                     and "players download ios-arm64-metal-release" in msg, msg)
+        else:
+            # #469: a development editor's names the Mac that builds it
+            ed.check("built on a Mac with Xcode" in msg, msg)
     result = r["result"]
     # S99 R13, R14: an estimate at submit; the report's fallbacks are the downgrades the build took:
     # here at most the bigger player variant, exactly when the build warned W-PLAYER-VARIANT
