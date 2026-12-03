@@ -4162,15 +4162,13 @@ void RenderSystem::setObjectScanEnabled(bool enabled){
     objectScanEnabled() = enabled;
 }
 
-// The conditions of update()'s mesh branch, read-only: true when it would act on the mesh (a
-// terrain or an instanced mesh always goes to it: the caller). A mesh that moved, loads, waits for
-// a load, a variant or its detail levels, or has a texture update ahead goes to the branch
-// whatever its material says; else the checks a script's direct write to a material can fail
-// (its queue, alpha mode, shadow cutout, lighting, a texture stand-in that became ready, an
-// Order Independent variant still building)
-bool RenderSystem::meshNeedsObjectUpdate(const MeshComponent& mesh, const Transform& transform, uint32_t readyEpoch) const{
-    if (transform.needUpdate || transform.needUpdateChildVisibility || mesh.needUpdateAABB)
-        return true;
+// The state conditions of update()'s mesh branch, read-only: true when it would act on the mesh
+// for anything but a move (a terrain or an instanced mesh always goes to it: the caller). A mesh
+// that loads, waits for a load, a variant or its detail levels, or has a texture update ahead
+// goes to the branch whatever its material says; else the checks a script's direct write to a
+// material can fail (its queue, alpha mode, shadow cutout, lighting, a texture stand-in that
+// became ready, an Order Independent variant still building)
+bool RenderSystem::meshStateNeedsUpdate(const MeshComponent& mesh, uint32_t readyEpoch) const{
     if (!mesh.loadCalled || !mesh.loaded || mesh.needReload || mesh.needVariantReload || mesh.loadFailed || mesh.loadMissingBuffer)
         return true;
     bool expectedTransparent = false;
@@ -20190,14 +20188,24 @@ void RenderSystem::update(double dt){
             const Entity entity = transforms->getEntity(i);
             const Signature signature = scene->getSignature(entity);
             const Transform& transform = transforms->getComponentFromIndex(i);
-            objectNeedsUpdate[i] = !signature.test(meshComponentId) || signature.test(terrainId) || signature.test(instancedId) ||
-                                   meshNeedsObjectUpdate(scene->getComponent<MeshComponent>(entity), transform, readyEpoch);
+            if (!signature.test(meshComponentId) || signature.test(terrainId) || signature.test(instancedId)){
+                objectNeedsUpdate[i] = OBJECT_UPDATE_ALL;
+                return;
+            }
+            const MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+            if (meshStateNeedsUpdate(mesh, readyEpoch))
+                objectNeedsUpdate[i] = OBJECT_UPDATE_ALL;
+            else if (transform.needUpdate || transform.needUpdateChildVisibility || mesh.needUpdateAABB)
+                objectNeedsUpdate[i] = OBJECT_UPDATE_MOVED;
+            else
+                objectNeedsUpdate[i] = OBJECT_UPDATE_NONE;
         }, options);
     }
     for (int i = 0; i < transforms->size(); i++){
         Transform& transform = transforms->getComponentFromIndex(i);
 
-        if (objectUpdateStats.scanned && !objectNeedsUpdate[(size_t)i]){
+        const uint8_t needs = objectUpdateStats.scanned ? objectNeedsUpdate[(size_t)i] : OBJECT_UPDATE_ALL;
+        if (needs == OBJECT_UPDATE_NONE){
             // a mesh with nothing to do: not moved, so only a moved view asks it for anything
             objectUpdateStats.meshesSkipped++;
             if (mainCamera.needUpdate){
@@ -20210,7 +20218,13 @@ void RenderSystem::update(double dt){
         Entity entity = transforms->getEntity(i);
         Signature signature = scene->getSignature(entity);
 
-        if (signature.test(meshComponentId)){
+        if (needs == OBJECT_UPDATE_MOVED){
+            // moved, its state as loaded: its bounds, then what every moved object updates (below)
+            objectUpdateStats.meshesMoved++;
+            MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+            if (mesh.needUpdateAABB || transform.needUpdate)
+                updateMeshWorldBounds(entity, signature, mesh, transform, nullptr);
+        }else if (signature.test(meshComponentId)){
             objectUpdateStats.meshesVisited++;
             MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
 

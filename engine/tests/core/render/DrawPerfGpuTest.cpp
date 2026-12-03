@@ -409,7 +409,8 @@ TEST_F(DrawPerfGpu, StillMeshesCostNothingOnceLoaded){
 
 // A move shows in the frame it is made: the moved boxes' bounds (culling, the shadow casters' and the
 // receivers' picks), a child's world matrix and the instances' matrices. The frame drawn right after
-// the move is the frame drawn once everything settled, with the scan and without it
+// the move is the frame drawn once everything settled, with the scan and without it. A moved mesh
+// whose state is as loaded costs only its move
 TEST_F(DrawPerfGpu, MovedMeshesDrawWhereTheyAreInTheirFrame){
     JASPER_REQUIRE_GPU();
     Engine::setGpuInstancingEnabled(true);
@@ -431,7 +432,8 @@ TEST_F(DrawPerfGpu, MovedMeshesDrawWhereTheyAreInTheirFrame){
         GpuEnvironment::drawFrames(1);
         if (scan){
             EXPECT_TRUE(objectStats().scanned);
-            EXPECT_EQ(objectStats().meshesVisited, 5u) << "the four moved boxes and the moved child";
+            EXPECT_EQ(objectStats().meshesMoved, 5u) << "the four moved boxes and the moved child: their bounds and matrices";
+            EXPECT_EQ(objectStats().meshesVisited, 0u) << "their state as loaded: not checked on the main thread";
         }
         const std::vector<uint8_t> moved = readDrawPerfTarget();
         const MeshComponent& mesh = scene.getComponent<MeshComponent>(boxes[50]->getEntity());

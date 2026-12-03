@@ -830,10 +830,12 @@ namespace jasperengine{
 	};
 
 	// The per-object update of RenderSystem::update() ("Render Objects"): the objects of the last
-	// update, the meshes it checked and acted on, and those the job scan found with nothing to do
+	// update, the meshes it checked and acted on, those it only moved (their state as loaded), and
+	// those the job scan found with nothing to do
 	struct RenderObjectUpdateStats {
 		uint32_t objects = 0;
 		uint32_t meshesVisited = 0;
+		uint32_t meshesMoved = 0;
 		uint32_t meshesSkipped = 0;
 		bool scanned = false;
 	};
@@ -1136,11 +1138,12 @@ namespace jasperengine{
 		// the variant checks a texture edit ran (getTextureVariantChecks)
 		static uint64_t textureVariantChecks;
 		RenderObjectUpdateStats objectUpdateStats;
-		// per Transform slot, from the scan: the update has work for it (1) or none (0)
+		// per Transform slot, from the scan: what the update does for it
+		enum : uint8_t { OBJECT_UPDATE_NONE, OBJECT_UPDATE_MOVED, OBJECT_UPDATE_ALL };
 		std::vector<uint8_t> objectNeedsUpdate;
-		// what the update's mesh branch would act on for this mesh (its state polled every update:
-		// a script may write a material's fields), read-only, safe on a job worker
-		bool meshNeedsObjectUpdate(const MeshComponent& mesh, const Transform& transform, uint32_t readyEpoch) const;
+		// whether the update's mesh branch would act on this mesh's state (polled every update: a
+		// script may write a material's fields), read-only, safe on a job worker
+		bool meshStateNeedsUpdate(const MeshComponent& mesh, uint32_t readyEpoch) const;
 		// the scenes from this many objects scan on the jobs (fewer: the loop checks them itself)
 		static constexpr int OBJECT_SCAN_MIN = 512;
 		bool usesEmptyTextures = false;
