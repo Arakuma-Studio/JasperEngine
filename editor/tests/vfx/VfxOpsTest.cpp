@@ -261,15 +261,16 @@ TEST(VfxOps, LetteringFromTextAsksForATitleNextToTheEffect){
     EXPECT_EQ(request.title, "Effects/slash.zan.titleart");
     EXPECT_EQ(request.templateRef, "sfx/impact");
     EXPECT_EQ(request.text, "Zan!");
-    const vfx::Layer& layer = vfxOpsLayer(doc, request.layer);
-    EXPECT_EQ(vfx::tokenOf(layer, "title"), request.title);
+    // (by id: the second run below adds a layer, which moves the document's layers)
+    const std::string layerId = request.layer;
+    EXPECT_EQ(vfx::tokenOf(vfxOpsLayer(doc, layerId), "title"), request.title);
     // a second title from the same text takes the next free name
     ASSERT_TRUE(vfxOpsRun(doc, R"([{"op": "add_layer", "type": "lettering", "text": "Zan!", "template": "impact"}])", r, ctx))
         << ev::vfxOpErrorText(r.error);
     ASSERT_EQ(r.titleRequests.size(), 1u);
     EXPECT_EQ(r.titleRequests[0].path, "assets/Effects/slash.zan_2.titleart");
     EXPECT_EQ(r.titleRequests[0].title, "Effects/slash.zan_2.titleart");
-    EXPECT_EQ(vfx::tokenOf(layer, "animation"), "SFX");
+    EXPECT_EQ(vfx::tokenOf(vfxOpsLayer(doc, layerId), "animation"), "SFX");
 
     EXPECT_FALSE(vfxOpsRun(doc, R"([{"op": "add_layer", "type": "lettering", "text": "Zan!"}])", r, ctx));
     EXPECT_EQ(r.error.field, "template");

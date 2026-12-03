@@ -69,6 +69,7 @@
 #include "component/SpriteComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/UIComponent.h"
+#include "component/VisualEffectComponent.h"
 #include "util/Color.h"
 #include "window/InspectorWindow.h"
 
@@ -2046,6 +2047,8 @@ TEST(PropertyRegistryCatalog, EveryRowIsACatalogPropertyOfACompatibleType){
     scene.addComponent<TitleArtRendererComponent>(e, {});
     // S94 F22's rows: the Outline's colour and width
     scene.addComponent<OutlineComponent>(e, {});
+    // the Visual Effect's rows (VFX): its time, the field a clip scrubs
+    scene.addComponent<VisualEffectComponent>(e, {});
     size_t checked = 0;
     for (const anim::AnimatableProperty& row : anim::animatableProperties()){
         const std::string component = row.component;
