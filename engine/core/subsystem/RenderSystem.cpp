@@ -20204,7 +20204,7 @@ void RenderSystem::update(double dt){
     for (int i = 0; i < transforms->size(); i++){
         Transform& transform = transforms->getComponentFromIndex(i);
 
-        const uint8_t needs = objectUpdateStats.scanned ? objectNeedsUpdate[(size_t)i] : OBJECT_UPDATE_ALL;
+        const uint8_t needs = objectUpdateStats.scanned ? objectNeedsUpdate[(size_t)i] : (uint8_t)OBJECT_UPDATE_ALL;
         if (needs == OBJECT_UPDATE_NONE){
             // a mesh with nothing to do: not moved, so only a moved view asks it for anything
             objectUpdateStats.meshesSkipped++;
