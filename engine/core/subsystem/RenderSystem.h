@@ -829,6 +829,15 @@ namespace jasperengine{
 		bool viewMoved = false;  // the main camera's view among them
 	};
 
+	// The per-object update of RenderSystem::update() ("Render Objects"): the objects of the last
+	// update, the meshes it checked and acted on, and those the job scan found with nothing to do
+	struct RenderObjectUpdateStats {
+		uint32_t objects = 0;
+		uint32_t meshesVisited = 0;
+		uint32_t meshesSkipped = 0;
+		bool scanned = false;
+	};
+
 	class JASPERENGINE_API RenderSystem : public SubSystem {
 		// the scene's fluids, whose MATERIAL outputs the draws show (set by drawFramePasses;
 		// null until then or without one)
@@ -1126,6 +1135,14 @@ namespace jasperengine{
 		static int emptyTextureUsers;
 		// the variant checks a texture edit ran (getTextureVariantChecks)
 		static uint64_t textureVariantChecks;
+		RenderObjectUpdateStats objectUpdateStats;
+		// per Transform slot, from the scan: the update has work for it (1) or none (0)
+		std::vector<uint8_t> objectNeedsUpdate;
+		// what the update's mesh branch would act on for this mesh (its state polled every update:
+		// a script may write a material's fields), read-only, safe on a job worker
+		bool meshNeedsObjectUpdate(const MeshComponent& mesh, const Transform& transform, uint32_t readyEpoch) const;
+		// the scenes from this many objects scan on the jobs (fewer: the loop checks them itself)
+		static constexpr int OBJECT_SCAN_MIN = 512;
 		bool usesEmptyTextures = false;
 		
 		// what LatticeRender::prepare keeps between frames
@@ -4686,6 +4703,11 @@ namespace jasperengine{
 		// how many times a submesh's texture edit resolved its variant again (tests: a rebind of
 		// the same images runs none)
 		static uint64_t getTextureVariantChecks();
+		const RenderObjectUpdateStats& getObjectUpdateStats() const { return objectUpdateStats; }
+		// the job scan of the meshes' state (on by default; JASPER_RENDER_OBJECT_SCAN=0 off: every
+		// mesh checked on the main thread, a benchmark's comparison)
+		static bool isObjectScanEnabled();
+		static void setObjectScanEnabled(bool enabled);
 		void needReloadPostProcess();
 		void needUpdatePostProcessUniforms();
 		// the scene's values for a default shader changed: the components drawing with it

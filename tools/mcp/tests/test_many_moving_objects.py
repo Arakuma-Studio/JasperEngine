@@ -30,7 +30,7 @@ COUNT = int(os.environ.get("JASPER_BENCH_OBJECTS", "10000"))
 FRAMES = int(os.environ.get("JASPER_BENCH_FRAMES", "300"))
 WARMUP = int(os.environ.get("JASPER_BENCH_WARMUP", "120"))
 # the stages reported (the main thread's time per frame, scopes included in their parents)
-STAGES = ("Engine onUpdate", "Lua", "Render Transforms", "Render Objects", "Render Frame Lights", "Render Shadow Casters",
+STAGES = ("Engine onUpdate", "Lua", "Render Transforms", "Render Objects", "Render Object Scan", "Render Frame Lights", "Render Shadow Casters",
           "Render Instance Views", "Render Instance Buffers", "Render Shadow Maps", "Render Shadow Caster List",
           "Render Shadow Slot Queue", "Render Shadow Visible Queue", "Render Shadow Depth Draws", "Render Frame Passes",
           "Render Cameras", "Render Pass Queue", "Render Opaque Draws")
