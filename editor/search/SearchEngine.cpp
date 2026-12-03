@@ -209,7 +209,10 @@ std::vector<SearchResult> SearchEngine::query(const SearchSnapshot& snapshot, st
         if (recentsFirst && a.recent && b.recent) return recentRank[ea.key] < recentRank[eb.key];
         if (a.score != b.score) return a.score > b.score;
         if (ea.kind != eb.kind) return searchKindPriority(ea.kind) > searchKindPriority(eb.kind);
-        return ea.normalizedLabel < eb.normalizedLabel;
+        if (ea.normalizedLabel != eb.normalizedLabel) return ea.normalizedLabel < eb.normalizedLabel;
+        // equal matches in the order they were gathered (the menus' order, then the catalog's), not
+        // the order an unstable sort leaves them in, which changes with the number of entries
+        return a.entry < b.entry;
     });
 
     std::vector<SearchResult> results;
