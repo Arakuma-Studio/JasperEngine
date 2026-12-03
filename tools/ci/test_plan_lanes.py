@@ -471,10 +471,11 @@ class Rules(unittest.TestCase):
                 self.assertTrue(decide("pull_request", plan(files), full_selection=True)["lanes"][name]["run"], (files, name))
         self.assertTrue(decide("push", plan(["editor/App.cpp"]))["lanes"]["macos"]["run"])
 
-    def test_the_queue_builds_macos_only_for_a_macos_only_input(self):
-        # macOS caps the queue (5 hosted runners and je-mac, a macos job a group)
+    def test_the_queue_builds_macos_for_what_its_build_compiles_or_links(self):
+        # macOS caps the queue (5 hosted runners and je-mac, a macos job a group): a change the macOS build
+        # does not read leaves it out
         for mac in ("", None):
-            r = decide("merge_group", plan(["editor/App.cpp"], unit="all"), macos_inputs=mac)
+            r = decide("merge_group", plan(["tools/mcp/tests/test_a.py"], unit="all"), macos_inputs=mac)
             self.assertEqual(r["lanes"]["macos"]["run"], mac is None, mac)           # (None: not read: it runs)
             self.assertEqual("macos" in r["queue_off"], mac == "")
         for f in ("editor/util/ClipboardMac.mm", "engine/platform/mac/MacViewMetal.mm", "editor/platform/MacBundle.cpp",
@@ -484,16 +485,32 @@ class Rules(unittest.TestCase):
             r = decide("merge_group", plan([f, "editor/App.cpp"]), macos_inputs="")
             self.assertTrue(r["lanes"]["macos"]["run"], f)
             self.assertNotIn("macos", r["queue_off"])
-        for f in ("editor/StateMachine.cpp", "engine/core/Foo.cpp", "editor/App.cpp"):
-            self.assertFalse(decide("merge_group", plan([f]), macos_inputs="")["lanes"]["macos"]["run"], f)
-        r = decide("merge_group", plan(["engine/core/Engine.cpp"]), macos_inputs="engine/core/Engine.cpp (it names __APPLE__)")
-        self.assertIn("__APPLE__", r["lanes"]["macos"]["why"])
+        # anything else the macOS build compiles or links: a mac-only break in plain C++ reached main while
+        # the queue left those out (#744: a Linux-pinned hash in a test; #649: std::to_chars's availability)
+        for f in ("editor/App.cpp", "engine/core/Foo.h", "engine/tests/core/physics/TilemapColliderLanding.cpp",
+                  "engine/core/Foo.inc", "libs/lua/lua.c", "engine/libs/dav1d/src/x86/mc.asm", "CMakeLists.txt",
+                  "engine/cmake/JasperSanitizers.cmake", "CMakePresets.json", "engine/shaderlib/lit.glsl",
+                  "engine/project/main.cpp.in", "tools/fixtures/post-processing/Main Scene.scene"):
+            r = decide("merge_group", plan([f]), macos_inputs="")
+            self.assertTrue(r["lanes"]["macos"]["run"], f)
+            self.assertIn(f, r["lanes"]["macos"]["why"])
+            self.assertNotIn("macos", r["queue_off"])
+        self.assertIn("compiles or links", decide("merge_group", plan(["editor/App.cpp"]), macos_inputs="")["lanes"]["macos"]["why"])
+        # what it does not read: docs, Python tooling, MCP tests, another fixture's assets
+        for files in (["docs/specs/S1.md"], ["docs/testing.md", "tools/ci/report.py", "tools/mcp/tests/test_a.py"],
+                      ["tools/fixtures/pixel-fonts/assets/font.png"]):
+            r = decide("merge_group", plan(files), macos_inputs="")
+            self.assertFalse(r["lanes"]["macos"]["run"], files)
+            if r["lanes"]["linux"]["run"]:
+                self.assertIn("nothing the macOS build compiles or links", r["lanes"]["macos"]["why"])
+                self.assertIn("macos", r["queue_off"])
         # a push: the whole lane when the queue left it out; its build only when the queue ran it
-        self.assertTrue(decide("push", plan(["editor/App.cpp"]), macos_inputs="")["macos_full"])
+        self.assertTrue(decide("push", plan(["tools/mcp/tests/test_a.py"]), macos_inputs="")["macos_full"])
         self.assertFalse(decide("push", plan(["editor/Mac.mm"]), macos_inputs="")["macos_full"])
-        self.assertFalse(decide("push", plan(["editor/App.cpp"]), macos_inputs="editor/App.cpp (it names __APPLE__)")["macos_full"])
-        # a pull request keeps its own rule, full runs and the nightly build it
-        self.assertFalse(decide("pull_request", plan(["engine/core/Engine.cpp"]), macos_inputs="x")["lanes"]["macos"]["run"])
+        self.assertFalse(decide("push", plan(["editor/App.cpp"]), macos_inputs="")["macos_full"])
+        # a pull request keeps its own rule (APPLE_INPUTS), full runs and the nightly build it
+        for f in ("engine/core/Engine.cpp", "CMakeLists.txt"):
+            self.assertFalse(decide("pull_request", plan([f]), macos_inputs="x")["lanes"]["macos"]["run"], f)
         for event in ("full", "nightly"):
             self.assertTrue(decide(event, None)["lanes"]["macos"]["run"])
         # ci.yml runs the push's tests and the call CLI then (its Compile build on every push: the macos
@@ -520,27 +537,11 @@ class Rules(unittest.TestCase):
             self.assertIn('if [[ "$EXTRA_GATES" == true ]]; then', step[:step.index(f"web-{project}-gate")], project)
 
     def test_the_macos_inputs_are_read_from_the_change(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
-            def commit(path, text):
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).write_text(text)
-                subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-                subprocess.run(["git", "-C", str(root), "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", path], check=True)
-                return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-            cm = "cmake_minimum_required(VERSION 3.20)\n" + "".join(f"set(A{i} {i})\n" for i in range(40)) + \
-                 "if(APPLE)\n  set(MAC 1)\nendif()\n" + "".join(f"set(B{i} {i})\n" for i in range(40))
-            base = commit("CMakeLists.txt", cm)
-            commit("engine/core/Plain.cpp", "int a;\n")
-            commit("engine/core/Thread.cpp", "#if defined(__APPLE__)\nint b;\n#endif\n")
-            self.assertEqual(pl.macos_inputs(root, base, ["engine/core/Plain.cpp"]), "")
-            self.assertIn("names __APPLE__", pl.macos_inputs(root, base, ["engine/core/Thread.cpp"]))
-            # a CMake change near an Apple setting counts, one far from it does not
-            far = commit("CMakeLists.txt", cm.replace("set(A2 2)", "set(A2 3)"))
-            self.assertEqual(pl.macos_inputs(root, base, ["CMakeLists.txt"]), "")
-            near = commit("CMakeLists.txt", cm.replace("set(MAC 1)", "set(MAC 2)"))
-            self.assertIn("a change near APPLE", pl.macos_inputs(root, far, ["CMakeLists.txt"]))
+        root = Path(tempfile.gettempdir())     # (no ci.yml in the change: definition_change reads nothing)
+        self.assertIn("compiles or links", pl.macos_inputs(root, "base", ["docs/a.md", "engine/core/Plain.cpp"]))
+        self.assertIn("compiles or links", pl.macos_inputs(root, "base", ["CMakeLists.txt"]))
+        self.assertIn("Apple build alone", pl.macos_inputs(root, "base", ["engine/core/Plain.cpp", "editor/Mac.mm"]))
+        self.assertEqual(pl.macos_inputs(root, "base", ["tools/ci/report.py", "tools/mcp/tests/test_a.py"]), "")
 
     def test_the_queue_builds_ios_only_for_an_apple_only_input(self):
         # a compile check with the Apple compiler the queue's macos lane runs on every change; macOS runners
@@ -1628,7 +1629,7 @@ class Runs(unittest.TestCase):
                   "--runner-state", str(st), "--repo", REPO, "--head-repo", REPO)
         # the runner state as ci.yml fetches it, fresh: macOS saturated, je-mac idle
         st.write_text(json.dumps(dict(state(saturated=("macos",)), t=time.time() - 30)))
-        # (the merge queue without a macOS-only input runs neither macOS lane)
+        # (the merge queue with no input of the macOS build runs neither macOS lane)
         code, doc, out = self.run_main("--event", "merge_group", "--trigger", "merge_group", *common)
         self.assertEqual(code, 0, out)
         self.assertEqual(overflowed(doc["runs_on"]), {}, doc["routing"])

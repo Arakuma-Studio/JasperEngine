@@ -266,11 +266,67 @@ TEST(TilemapColliderLanding, FastCapsuleStopsAtTheSurface) {
 
 namespace {
 
+    constexpr int PINNED_LEVEL_STEPS = 60;
+    // Measured (3 December 2026) over these 60 steps: Linux GCC and macOS arm64 Apple Clang both 0 m
+    // from the reference; their whole 240-step runs differ in the last bits (the old hash of every
+    // position and velocity: 29febd90a128b35f on Linux and Windows MSVC, 5be2e075ac4f35c5 on macOS). The
+    // sweeps move the level 0.10 m (bullets) and 0.16 m (chains): 1e-4 m sits three orders below that.
+    constexpr float PINNED_LEVEL_TOLERANCE = 1e-4f;
+
+    // The pinned level's positions after every second step (steps 2, 4, ... 60; runner, follower,
+    // slammer, resting, ball, x then y) as Box2D 3.1 steps them, without the sweeps: 3f86234104's
+    // Box2D and this one with both sweeps off give these, built for Linux (GCC), Windows (MSVC) and
+    // macOS arm64 (Apple Clang, the bodies alone).
+    const float PINNED_LEVEL_REFERENCE[PINNED_LEVEL_STEPS / 2][10] = {
+        {1.0999999f, 1.99374998f, 2.5666666f, 1.19375002f, 7.0f, 3.99374986f, 13.0f, 2.0537498f, 13.0f, 3.94999981f},
+        {1.19999981f, 1.97638881f, 2.63333321f, 1.17638886f, 7.0f, 3.97638893f, 13.0f, 2.04997468f, 13.0f, 3.94999981f},
+        {1.29999971f, 1.94791663f, 2.69999981f, 1.14791667f, 7.0f, 3.94791675f, 13.0f, 2.04995465f, 13.0f, 3.94999981f},
+        {1.39999962f, 1.9083333f, 2.76666641f, 1.10833335f, 7.0f, 3.9083333f, 13.0f, 2.04994345f, 13.0f, 3.94999981f},
+        {1.49999952f, 1.85763884f, 2.83333302f, 1.05763888f, 7.0f, 3.85763884f, 13.0f, 2.04993725f, 13.0f, 3.94999981f},
+        {1.59999943f, 1.79583335f, 2.89999962f, 1.0499717f, 7.03333378f, 3.38472199f, 13.0f, 2.04993391f, 13.0f, 3.94999981f},
+        {1.69999933f, 1.72291672f, 2.96666622f, 1.04995298f, 7.06666756f, 2.90069389f, 13.0f, 2.049932f, 13.0f, 3.94999981f},
+        {1.79999924f, 1.63888896f, 3.03333282f, 1.04994261f, 7.10000134f, 2.40555477f, 13.0f, 2.04993081f, 13.0f, 3.94999981f},
+        {1.89999914f, 1.54375005f, 3.09999943f, 1.04993677f, 7.13333511f, 1.89930451f, 13.0f, 2.04993033f, 13.0f, 3.94999981f},
+        {1.99999905f, 1.4375f, 3.16666603f, 1.04993355f, 7.16666889f, 1.38194299f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.09999895f, 1.66458344f, 3.23333263f, 1.04993188f, 7.20000267f, 1.45539868f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.19999886f, 1.88055575f, 3.29999924f, 1.04993081f, 7.23333645f, 1.4973644f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.29999876f, 2.08541703f, 3.36666584f, 1.04993021f, 7.26667023f, 1.52069998f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.39999866f, 2.27916718f, 3.43333244f, 1.04992998f, 7.30000401f, 1.53367603f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.49999857f, 2.4618063f, 3.49999905f, 1.04992974f, 7.33333778f, 1.54089153f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.59999847f, 2.6333344f, 3.56666565f, 1.04992974f, 7.36667156f, 1.54490387f, 13.0f, 2.04992986f, 13.0f, 3.61666632f},
+        {2.69999838f, 2.79375124f, 3.63333225f, 1.04992974f, 7.40000534f, 1.547135f, 13.0f, 2.04992986f, 13.0f, 3.28333282f},
+        {2.79999828f, 2.9430573f, 3.69999886f, 1.04992974f, 7.43333912f, 1.54837561f, 13.0f, 2.04992986f, 13.0f, 2.94999933f},
+        {2.89999819f, 3.0812521f, 3.76666546f, 1.04992974f, 7.4666729f, 1.54906547f, 13.0f, 2.0493598f, 13.0f, 2.7948513f},
+        {2.99999809f, 3.20833564f, 3.83333206f, 1.04992974f, 7.50000668f, 1.54944909f, 13.0f, 2.04961276f, 13.0f, 2.82765675f},
+        {3.099998f, 3.3243084f, 3.89999866f, 1.04992974f, 7.53334045f, 1.54966235f, 13.0f, 2.04975343f, 13.0f, 2.86046219f},
+        {3.1999979f, 3.42916989f, 3.96666527f, 1.04992974f, 7.56667423f, 1.54978096f, 13.0f, 2.04983163f, 13.0f, 2.89326763f},
+        {3.29999781f, 3.52292013f, 4.03333187f, 1.04992974f, 7.60000801f, 1.54984689f, 13.0f, 2.04987526f, 13.0f, 2.92607307f},
+        {3.39999771f, 3.60555911f, 4.09999847f, 1.04992974f, 7.63334179f, 1.5498836f, 13.0f, 2.04989934f, 13.0f, 2.95887852f},
+        {3.49999762f, 3.67708731f, 4.16666508f, 1.04992974f, 7.66667557f, 1.54990399f, 13.0f, 2.04991269f, 13.0f, 2.99168396f},
+        {3.59999752f, 3.73750424f, 4.23333168f, 1.27701306f, 7.70000935f, 1.54991543f, 13.0f, 2.04992008f, 13.0f, 3.0244894f},
+        {3.69999743f, 3.78680992f, 4.29999828f, 1.49298537f, 7.73334312f, 1.54992175f, 13.0f, 2.04992437f, 13.0f, 3.05729485f},
+        {3.79999733f, 3.82500482f, 4.36666489f, 1.69784665f, 7.7666769f, 1.54992521f, 13.0f, 2.04992676f, 13.0f, 3.09010029f},
+        {3.89999723f, 3.85208845f, 4.43333149f, 1.89159679f, 7.80001068f, 1.54992712f, 13.0f, 2.04992795f, 13.0f, 3.12290573f},
+        {3.99999714f, 3.86806083f, 4.49999809f, 2.07423592f, 7.83334446f, 1.54992819f, 13.0f, 2.04992867f, 13.0f, 3.15571117f},
+    };
+
+    // largest distance (m) of a trace from the reference, over every position
+    float pinnedLevelDeviation(const std::vector<float>& trace) {
+        float worst = 0.0f;
+        for (int row = 0; row < PINNED_LEVEL_STEPS / 2; row++) {
+            for (int i = 0; i < 10; i++) {
+                worst = std::max(worst, std::fabs(trace[(size_t)(row * 2 + 1) * 10 + i] - PINNED_LEVEL_REFERENCE[row][i]));
+            }
+        }
+        return worst;
+    }
+
     // The pinned level: tile-outline chains (a floor with two stairs, as a Tilemap Collider 2D's Outlines
     // make them), two Continuous capsules running and jumping on them, a third Discrete one slammed onto
-    // them, and a Continuous ball dropped fast onto a Continuous capsule. Returns FNV-1a 64 of every
-    // body's position and velocity bits after each of 240 steps at 1/60 s, 4 sub-steps.
-    uint64_t pinnedLevelTrace(void (*configure)(b2WorldId)) {
+    // them, and a Continuous ball dropped fast onto a Continuous capsule. Returns the five bodies'
+    // positions (metres, x and y) after each of 60 steps at 1/60 s, 4 sub-steps: the landings the
+    // sweeps change happen in them (the chain sweep's from step 19, the bullet sweep's from step 36).
+    std::vector<float> pinnedLevelTrace(void (*configure)(b2WorldId)) {
         b2WorldDef worldDef = b2DefaultWorldDef();
         worldDef.gravity = {0.0f, -10.0f};
         const b2WorldId world = b2CreateWorld(&worldDef);
@@ -317,14 +373,8 @@ namespace {
         b2CreateCircleShape(ball, &ballShape, &circle);
 
         const b2BodyId bodies[] = {runner, follower, slammer, resting, ball};
-        uint64_t hash = 14695981039346656037ull;
-        auto fold = [&](const void* data, size_t size) {
-            const unsigned char* bytes = static_cast<const unsigned char*>(data);
-            for (size_t i = 0; i < size; i++) {
-                hash = (hash ^ bytes[i]) * 1099511628211ull;
-            }
-        };
-        for (int step = 0; step < 240; step++) {
+        std::vector<float> trace;
+        for (int step = 0; step < PINNED_LEVEL_STEPS; step++) {
             auto run = [&](b2BodyId body, float speed, bool jump) {
                 b2Vec2 velocity = b2Body_GetLinearVelocity(body);
                 velocity.x = speed;
@@ -342,32 +392,42 @@ namespace {
             b2World_Step(world, 1.0f / 60.0f, 4);
             for (b2BodyId body : bodies) {
                 const b2Vec2 position = b2Body_GetPosition(body);
-                const b2Vec2 velocity = b2Body_GetLinearVelocity(body);
-                fold(&position, sizeof(position));
-                fold(&velocity, sizeof(velocity));
+                trace.push_back(position.x);
+                trace.push_back(position.y);
             }
         }
         b2DestroyWorld(world);
-        return hash;
+        return trace;
     }
 
     void enableChainSweep(b2WorldId world) { b2World_EnableChainSweep(world, true); }
     void enableBulletSweep(b2WorldId world) { b2World_EnableBulletSweep(world, true); }
+    // what every world did before the settings (main before #744): the red run, in process
+    void enableBothSweeps(b2WorldId world) { enableChainSweep(world); enableBulletSweep(world); }
 
 }
 
-// A level made before the chain and bullet sweeps steps bit for bit as it did: with both off (Box2D's
-// defaults and the scene settings') its trace is the one the engine before those patches gave
-// (3f86234104, the same level built against that commit's Box2D: 29febd90a128b35f; Box2D is
-// deterministic across platforms by design and pins its own trace hash the same way). Each sweep
-// alone changes it, so the level exercises both. Red: the sweeps always on (main before the settings).
+// A level made before the chain and bullet sweeps steps as it did: with both off (Box2D's defaults and
+// the scene settings') its positions are the ones 3f86234104's Box2D gives, and each sweep alone moves
+// them by a tenth of a metre or more (the chain sweep stops a landing on the outline, the bullet sweep a
+// ball on a capsule). The engine promises the same result from the same binary, not the same bits on
+// every compiler and CPU, so the reference allows PINNED_LEVEL_TOLERANCE: far above the drift measured
+// between platforms, far below the sweeps' effect. Red: the sweeps always on (main before the settings): `both` below,
+// and main's Box2D from before #744, built alone with this level, deviates 0.163 m.
 TEST(TilemapColliderLanding, ALevelStepsAsBeforeTheSweeps) {
-    const uint64_t before = pinnedLevelTrace(nullptr);
-    std::printf("[pinned level] default %016llx\n", (unsigned long long)before);
-    EXPECT_EQ(before, 0x29febd90a128b35full) << "an old level's 2D physics trace changed";
-    EXPECT_EQ(pinnedLevelTrace(nullptr), before) << "the same level twice";
-    EXPECT_NE(pinnedLevelTrace(enableChainSweep), before) << "the level lands on its outline fast enough for the chain sweep";
-    EXPECT_NE(pinnedLevelTrace(enableBulletSweep), before) << "the level drops a Continuous body on another";
+    const std::vector<float> before = pinnedLevelTrace(nullptr);
+    ASSERT_EQ(before.size(), (size_t)PINNED_LEVEL_STEPS * 10);
+    const float off = pinnedLevelDeviation(before);
+    const float chain = pinnedLevelDeviation(pinnedLevelTrace(enableChainSweep));
+    const float bullets = pinnedLevelDeviation(pinnedLevelTrace(enableBulletSweep));
+    const float both = pinnedLevelDeviation(pinnedLevelTrace(enableBothSweeps));
+    std::printf("[pinned level] from the reference: off %.3g m, chain sweep %.3g m, bullet sweep %.3g m, both %.3g m\n",
+                off, chain, bullets, both);
+    EXPECT_LE(off, PINNED_LEVEL_TOLERANCE) << "an old level's 2D physics moved this far (m) from how it stepped";
+    EXPECT_EQ(pinnedLevelTrace(nullptr), before) << "the same level twice in one process: the same bits";
+    EXPECT_GE(chain, 0.05f) << "the level lands on its outline fast enough for the chain sweep";
+    EXPECT_GE(bullets, 0.05f) << "the level drops a Continuous body on another fast enough for the bullet sweep";
+    EXPECT_GE(both, 0.05f) << "both sweeps, as every world stepped before the settings, fail the comparison";
 }
 
 TEST(TilemapColliderOneWay, PassesFromBelowAndBlocksFromAbove) {

@@ -143,6 +143,7 @@ json PlayerConfig::toJson() const {
     if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime)
         out["time"] = {{"fixedTimestep", fixedTimestep}, {"maximumDeltaTime", maximumDeltaTime}};
     if (!localization.empty()) out["localization"] = localization;
+    if (!shaderForkAssetsDir.empty()) out["shaderForkAssetsDir"] = shaderForkAssetsDir;
     if (gamepadCursor != GamepadCursorSettings()){
         out["input"]["gamepadCursor"] = {{"speed", gamepadCursor.speed}, {"accelerationTime", gamepadCursor.accelerationTime},
                                          {"slowOverControls", gamepadCursor.slowOverControls}, {"scrollSpeed", gamepadCursor.scrollSpeed},
@@ -282,6 +283,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         config.version = in.value("version", "");
         config.startScene = in.value("startScene", 0u);
         config.localization = in.value("localization", std::string());
+        config.shaderForkAssetsDir = in.value("shaderForkAssetsDir", std::string());
         for (const json& scene : in.value("scenes", json::array())) {
             GameScene item;
             item.id = scene.at("id").get<uint32_t>();
