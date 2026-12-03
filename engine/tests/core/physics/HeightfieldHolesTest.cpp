@@ -41,6 +41,17 @@ namespace {
         std::vector<std::vector<uint8_t>> maps;
         int counter = 0;
 
+        // the maps' pool entries outlive the scene and point into `heights` and `maps`, freed
+        // with this fixture: the next test of the same name (--gtest_repeat) would get them back
+        // from setData and read freed pixels
+        void TearDown() override{
+            if (entity != NULL_ENTITY){
+                TerrainComponent& terrain = scene.getComponent<TerrainComponent>(entity);
+                terrain.heightMap.destroy();
+                terrain.holeMap.destroy();
+            }
+        }
+
         void makeTerrain(int mapSize, float size, float level){
             heights.assign(static_cast<size_t>(mapSize) * mapSize, static_cast<uint8_t>(level * 255.0f));
             entity = scene.createEntity();
