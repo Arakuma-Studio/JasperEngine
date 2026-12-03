@@ -229,7 +229,7 @@ TEST_F(Physics2DWorldSettingsTest, DefaultsAreBitIdentical){
     changed.maxLinearSpeed = 50.0f;
     changed.warmStarting = false;
     changed.continuous = false;
-    changed.continuousChainLandings = true;
+    changed.continuousChains = true;
     changed.continuousPairs = true;
     physics->setWorldSettings2D(changed);
     physics->setWorldSettings2D(ScenePhysics2DSettings());
@@ -357,14 +357,14 @@ TEST_F(Physics2DWorldSettingsTest, WorldTuning){
     settings.sleep = false;
     settings.continuous = false;
     settings.maxRotation = Angle::degToDefault(90.0f);
-    settings.continuousChainLandings = true;
+    settings.continuousChains = true;
     scene->setPhysics2DWorldSettings(settings);
     box(Vector2(0.0f, 0.0f), Vector2(M, M), BodyType::DYNAMIC);
     steps(1);
     const b2WorldId world = physics->getWorld2D();
     ASSERT_TRUE(b2World_IsValid(world));
-    EXPECT_TRUE(b2World_IsChainSweepEnabled(world)) << "Continuous Chain Landings made the world with it";
-    EXPECT_FALSE(b2World_IsBulletSweepEnabled(world)) << "Continuous Against Continuous off by default";
+    EXPECT_TRUE(b2World_IsChainSweepEnabled(world)) << "Continuous Chains made the world with it";
+    EXPECT_FALSE(b2World_IsBulletSweepEnabled(world)) << "Continuous Pairs off by default";
     EXPECT_FLOAT_EQ(b2World_GetMaximumLinearSpeed(world), 50.0f);
     EXPECT_FALSE(b2World_IsWarmStartingEnabled(world));
     EXPECT_FALSE(b2World_IsSleepingEnabled(world));
@@ -374,7 +374,7 @@ TEST_F(Physics2DWorldSettingsTest, WorldTuning){
     scene->setPhysics2DMaxLinearSpeed(80.0f);
     scene->setPhysics2DSleep(true);
     scene->setPhysics2DMaxRotation(ScenePhysics2DSettings::defaultMaxRotation());
-    scene->setPhysics2DContinuousChainLandings(false);
+    scene->setPhysics2DContinuousChains(false);
     scene->setPhysics2DContinuousPairs(true);
     steps(1);
     EXPECT_FALSE(b2World_IsChainSweepEnabled(world));

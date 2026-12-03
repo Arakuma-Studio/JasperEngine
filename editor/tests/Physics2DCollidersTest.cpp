@@ -224,7 +224,7 @@ TEST(Physics2DColliders, ContinuousBodiesDoNotTunnel) {
 
 // #444: Continuous is a Box2D bullet, and Box2D 3.1 never swept a bullet against another bullet
 // (Box2D v2 and Unity did), so a Continuous ball landing at 10 m/s on a resting Continuous box sank
-// into it for a step. With the scene's Continuous Against Continuous on it is swept against the box;
+// into it for a step. With the scene's Continuous Pairs on it is swept against the box;
 // off (the default, how scenes stepped before it) it still sinks in. With the box Discrete it is swept
 // against the box either way: the control. The step before the landing leaves 5 cm, past the
 // speculative reach.

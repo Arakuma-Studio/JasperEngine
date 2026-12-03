@@ -472,7 +472,7 @@ TEST(StreamScene, PhysicsWorldSettingsRoundTrip){
     EXPECT_TRUE(read.getPhysics3DWorldSettings() == defaults.physics3DWorld);
     EXPECT_FLOAT_EQ(read.getPhysics2DPointsPerMeter(), 64.0f);
     // the Box2D sweeps that change how a level plays stay off in a scene saved before them
-    EXPECT_FALSE(read.isPhysics2DContinuousChainLandings());
+    EXPECT_FALSE(read.isPhysics2DContinuousChains());
     EXPECT_FALSE(read.isPhysics2DContinuousPairs());
 
     // the keys are known: loading them reports no unknown data

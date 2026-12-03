@@ -47,7 +47,7 @@ namespace jasperengine {
         // fast bodies swept into the Edge, Chain and Tilemap outline segments they land on, and
         // Continuous bodies against each other (Box2D patches, README.jasper.md): off, as scenes
         // stepped before them, until a scene turns them on
-        bool continuousChainLandings = false;
+        bool continuousChains = false;
         bool continuousPairs = false;
 
         bool operator==(const ScenePhysics2DSettings&) const = default;

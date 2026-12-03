@@ -69,7 +69,7 @@ skips it only when the centroid finishes more than a quarter of the body's small
 and came closer by less than that (sliding along the chain, where a time of impact would pause it at
 junctions); a centroid that started behind is still skipped (one-sided chains). Segments shorter than
 `B2_LINEAR_SLOP` keep the upstream test. It changes how existing levels play, so a world runs it only
-when enabled (the scene setting `physics2DContinuousChainLandings`, off by default):
+when enabled (the scene setting `physics2DContinuousChains`, off by default):
 
 - `types.h` / `types.c`: `bool enableChainSweep` in `b2WorldDef`, default false.
 - `world.h` / `world.c`: the world's `enableChainSweep`, `b2World_EnableChainSweep`,

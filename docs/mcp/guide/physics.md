@@ -267,7 +267,7 @@ applies before the next step.
 | World > Joint Hertz, Joint Damping Ratio (2D) | `physics_2d_joint_hertz` (60), `physics_2d_joint_damping_ratio` (2) | | joint stiffness |
 | World > Bounce Threshold (2D) | `physics_2d_bounce_threshold` / `physics2DBounceThreshold` | 1 m/s | slower collisions do not bounce (Unity Velocity Threshold) |
 | World > Max Linear Speed, Warm Starting, Continuous, Sleeping (2D) | `physics_2d_max_linear_speed` (400 m/s), `physics_2d_warm_starting`, `physics_2d_continuous`, `physics_2d_sleep` (true) | | |
-| World > Continuous Chain Landings, Continuous Against Continuous (2D) | `physics_2d_continuous_chain_landings` / `physics2DContinuousChainLandings`, `physics_2d_continuous_pairs` / `physics2DContinuousPairs` | false | on: a fast body landing on an Edge, Chain or Tilemap Collider 2D outline stops at its surface, and two `continuous` bodies are swept against each other; off, each sinks in for a step. Off keeps a scene's recorded runs and tuned levels as they were: turn them on in a new scene |
+| World > Continuous Chains, Continuous Pairs (2D) | `physics_2d_continuous_chains` / `physics2DContinuousChains`, `physics_2d_continuous_pairs` / `physics2DContinuousPairs` | false | on: a fast body landing on an Edge, Chain or Tilemap Collider 2D outline stops at its surface, and two `continuous` bodies are swept against each other; off, each sinks in for a step. Off keeps a scene's recorded runs and tuned levels as they were: turn them on in a new scene |
 | World > Velocity Iterations, Position Iterations (3D) | `physics_3d_velocity_iterations` (10, 1-64), `physics_3d_position_iterations` (2) | | Jolt's solver iterations (Unity Default Solver Velocity Iterations / Solver Iterations) |
 | World > Bounce Threshold, Sleep Threshold, Speculative Distance (3D) | `physics_3d_bounce_threshold` (1 m/s), `physics_3d_sleep_threshold` (0.03 m/s), `physics_3d_speculative_distance` (0.02 m) | | |
 | World > Collision Steps (3D) | `physics_3d_collision_steps` / `physics3DCollisionSteps` | 1 | collision passes per fixed step, 1-4: more for very fast bodies |
@@ -302,7 +302,7 @@ Called inside the physics step or its contact callbacks, it runs when the step e
 | `linearDamping`, `angularDamping` | 0, 0 | Unity Linear / Angular Drag |
 | `fixedRotation` | false | never turns (Unity Freeze Rotation) |
 | `allowFastRotation` | false | not capped by the scene's Max Rotation Per Step (wheels; "World settings") |
-| `collisionDetection` | `discrete` | `continuous`: a Box2D bullet, swept against every body, other `continuous` ones only with the scene's Continuous Against Continuous (a `discrete` dynamic body is swept against static ones only); a body entering a one-sided chain from behind is not swept |
+| `collisionDetection` | `discrete` | `continuous`: a Box2D bullet, swept against every body, other `continuous` ones only with the scene's Continuous Pairs (a `discrete` dynamic body is swept against static ones only); a body entering a one-sided chain from behind is not swept |
 | `sleepingMode` | `start_awake` | `never_sleep`, `start_asleep` |
 | `useAutoMass`, `mass` | true, 1 | false: `mass` kg instead of area x density (setting Lua `body.mass` turns it off) |
 | `autoCenterOfMass`, `centerOfMass` | true, (0,0) | body-local, in collider units (points) |

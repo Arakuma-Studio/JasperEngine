@@ -1076,14 +1076,14 @@ bool Scene::isPhysics2DSleep() const{
     return getPhysics2DWorldSettings().sleep;
 }
 
-void Scene::setPhysics2DContinuousChainLandings(bool value){
+void Scene::setPhysics2DContinuousChains(bool value){
     ScenePhysics2DSettings settings = getPhysics2DWorldSettings();
-    settings.continuousChainLandings = value;
+    settings.continuousChains = value;
     setPhysics2DWorldSettings(settings);
 }
 
-bool Scene::isPhysics2DContinuousChainLandings() const{
-    return getPhysics2DWorldSettings().continuousChainLandings;
+bool Scene::isPhysics2DContinuousChains() const{
+    return getPhysics2DWorldSettings().continuousChains;
 }
 
 void Scene::setPhysics2DContinuousPairs(bool value){
