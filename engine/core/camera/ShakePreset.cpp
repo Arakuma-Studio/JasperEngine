@@ -4,6 +4,7 @@
 #include "ShakePreset.h"
 
 #include "animation/AnimationClipIO.h"
+#include "math/CurveJson.h"
 #include "json.hpp"
 
 #include <algorithm>
@@ -21,7 +22,7 @@ namespace{
     using OJson = nlohmann::ordered_json;
 
     const char* const knownKeys[] = {"format", "version", "guid", "type", "strength", "roughness", "fade_in",
-                                     "fade_out", "position_influence", "rotation_influence", "units", "tick"};
+                                     "fade_out", "position_influence", "rotation_influence", "units", "tick", "envelope"};
 
     bool isKnownKey(const std::string& name){
         for (const char* key : knownKeys){
@@ -181,6 +182,22 @@ namespace{
                 }
             }else if (name == "tick"){
                 readFloat(name, value, preset.tick, defaults.tick);
+            }else if (name == "envelope"){
+                std::vector<curvejson::Issue> issues;
+                Curve envelope;
+                if (!curvejson::curveFromJson(value, envelope, issues)){
+                    // "envelope[2]: ..." (the issue's path extends the key)
+                    std::string why = ": not a curve";
+                    for (const curvejson::Issue& issue : issues){
+                        if (issue.error){
+                            why = issue.path + ": " + issue.message;
+                            break;
+                        }
+                    }
+                    warnings.push_back("envelope" + why + ", using none (the linear fades)");
+                }else{
+                    preset.envelope = std::move(envelope);
+                }
             }else{
                 file.unknownKeys.push_back({name, value.dump(-1, ' ', false, OJson::error_handler_t::replace)});
                 unknownNames += (unknownNames.empty() ? "" : ", ") + name;
@@ -201,7 +218,7 @@ bool ShakePreset::operator==(const ShakePreset& other) const{
     return type == other.type && strength == other.strength && roughness == other.roughness &&
            fadeIn == other.fadeIn && fadeOut == other.fadeOut &&
            positionInfluence == other.positionInfluence && rotationInfluence == other.rotationInfluence &&
-           units == other.units && tick == other.tick;
+           units == other.units && tick == other.tick && envelope == other.envelope;
 }
 
 std::string ShakeParseResult::errorText() const{
@@ -242,6 +259,10 @@ std::string writeShakePreset(const ShakePresetFile& file){
     // S48's keys only when set: a file without them re-saves byte for byte
     if (preset.units != ShakeUnits::View) text += std::string("  \"units\": ") + quote(shakeUnitsName(preset.units)) + ",\n";
     if (preset.tick > 0.0f) text += "  \"tick\": " + number(preset.tick) + ",\n";
+    // VFX R34's curve only when set: one line, the shared curve encoding
+    if (!preset.envelope.empty()){
+        text += "  \"envelope\": " + curvejson::curveToJson(preset.envelope).dump(-1, ' ', false, OJson::error_handler_t::replace) + ",\n";
+    }
     // unknown keys in file order (the last of a repeated name), verbatim
     for (size_t i = 0; i < file.unknownKeys.size(); i++){
         const auto& entry = file.unknownKeys[i];
@@ -297,6 +318,20 @@ ShakePreset makeKickPreset(float amplitudePx, float seconds){
     return preset;
 }
 
+ShakePreset makeEnvelopeShakePreset(float amplitude, float frequency, float duration, const Curve& envelope){
+    ShakePreset preset;
+    preset.type = ShakeType::OneShot;
+    preset.strength = amplitude;
+    preset.roughness = frequency;
+    preset.fadeIn = 0.0f;
+    preset.fadeOut = duration;
+    preset.positionInfluence = Vector3(1, 1, 0);
+    preset.rotationInfluence = Vector3(0, 0, 0);
+    preset.envelope = envelope;
+    sanitizeShakePreset(preset);
+    return preset;
+}
+
 bool shakeTypeFromName(const std::string& name, ShakeType& out){
     if (name == "one_shot"){
         out = ShakeType::OneShot;
@@ -337,6 +372,17 @@ void sanitizeShakePreset(ShakePreset& preset, std::vector<std::string>* warnings
     };
     finiteVector("position_influence", preset.positionInfluence, defaults.positionInfluence);
     finiteVector("rotation_influence", preset.rotationInfluence, defaults.rotationInfluence);
+    // an envelope is evaluated as keys in time order with finite values (Curve's contract)
+    bool envelopeClean = true;
+    for (size_t i = 0; i < preset.envelope.keys.size() && envelopeClean; i++){
+        const CurveKey& key = preset.envelope.keys[i];
+        envelopeClean = std::isfinite(key.time) && std::isfinite(key.value) && !std::isnan(key.inTangent) &&
+                        !std::isnan(key.outTangent) && (i == 0 || key.time > preset.envelope.keys[i - 1].time);
+    }
+    if (!envelopeClean){
+        preset.envelope.normalize();
+        if (warnings) warnings->push_back("envelope: keys not finite or not in time order, sorted and the bad ones dropped");
+    }
 }
 
 float shakePreviewDuration(const ShakePreset& preset){

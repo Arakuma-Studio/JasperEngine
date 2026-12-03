@@ -38,7 +38,8 @@ namespace jasperengine::editor {
         Tileset,        // a .tileset (S50; the main menu's Create > 2D)
         DataAsset,      // a .dataasset of a data class (S95): a submenu of the project's data classes
         FogProfile,     // a .fogprofile (docs/specs/S101-vapor.md R26)
-        TileRules       // a .tilerules (S106 R117; the main menu's Create > 2D)
+        TileRules,      // a .tilerules (S106 R117; the main menu's Create > 2D)
+        VisualEffect    // a .vfx (docs/specs/VFX-visual-effects.md R59)
     };
 
     struct AssetCreateItem {

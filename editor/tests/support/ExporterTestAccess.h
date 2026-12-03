@@ -9,6 +9,7 @@
 #include "Exporter.h"
 
 #include <filesystem>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -66,6 +67,17 @@ namespace jasperengine::editor {
             error = exporter.getProgress().errorMessage;
             return ok;
         }
+
+        // VFX AC44: the Visual Effect shaders' notice of a build of `shaderKeys` into targetDir
+        // (its shaderlib/ there); the export's error on failure
+        static bool writeVfxLicense(Exporter& exporter, const std::set<ShaderKey>& shaderKeys, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.config.selectedShaderKeys = shaderKeys;
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.writeVfxLicense();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+        static const char* vfxLicensePath() { return Exporter::vfxLicensePath(); }
 
         // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
         static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {

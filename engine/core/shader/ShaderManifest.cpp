@@ -1328,8 +1328,9 @@ void ShaderManifest::checkComplete(const std::string& file, bool library){
                 break;
             }
         }
-        if (hasType && type != ShaderType::MESH && type != ShaderType::POINTS && type != ShaderType::PARTICLES)
-            report(line, "@require scenedepth / scenecolor needs @shader mesh, points or particles");
+        // (lines: a ribbon drawn in the transparent queue, a Visual Effect's)
+        if (hasType && type != ShaderType::MESH && type != ShaderType::POINTS && type != ShaderType::PARTICLES && type != ShaderType::LINES)
+            report(line, "@require scenedepth / scenecolor needs @shader mesh, points, particles or lines");
     }
     for (const ShaderManifestTexture& texture : textures){
         if (texture.uniform == "u_sceneDepthTexture" || texture.uniform == "u_sceneColorTexture")

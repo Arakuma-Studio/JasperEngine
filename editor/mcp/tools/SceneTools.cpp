@@ -2049,16 +2049,29 @@ void listPostProcessingPresetsTool(const CallPtr& call) {
     std::string text = std::to_string(getPostProcessingPresets().size()) + " post-processing preset(s); "
                        "apply_post_processing_preset applies one (estimated cost after the scene, alone):";
     for (const PostProcessingPreset& preset : getPostProcessingPresets()) {
-        const PostProcessingCost cost = estimatePostProcessingCost(preset.settings, {}, false);
-        presets.push_back({{"id", preset.id}, {"name", preset.name}, {"description", preset.description},
-                           {"settings", postProcessingToJson(preset.settings, project)},
-                           {"cost", {{"passes", cost.engine.passCount}, {"screens", McpValues::number(cost.engine.fullscreen)},
-                                     {"unity_urp_passes", cost.urp.passCount},
-                                     {"unity_urp_screens", McpValues::number(cost.urp.fullscreen)}}}});
+        const PostProcessingCost cost = estimatePostProcessingCost(preset.settings, preset.passes, false);
+        Json entry = {{"id", preset.id}, {"name", preset.name}, {"description", preset.description},
+                      {"settings", postProcessingToJson(preset.settings, project)},
+                      {"cost", {{"passes", cost.engine.passCount}, {"screens", McpValues::number(cost.engine.fullscreen)},
+                                {"unity_urp_passes", cost.urp.passCount},
+                                {"unity_urp_screens", McpValues::number(cost.urp.fullscreen)}}}};
+        // a data preset (VFX R39, R41): the pass list it writes with the settings, its cost class
+        // per device tier, a Look's other names and tags
+        if (preset.hasPasses) entry["post_process"] = postProcessToJson(preset.passes, project);
+        if (preset.isLook()) {
+            entry["look"] = true;
+            Json costClass = Json::object();
+            for (int tier = 0; tier < DEVICE_TIER_COUNT; tier++)
+                costClass[DeviceNames::tier((DeviceTier)tier)] = getPostProcessingCostClassName(preset.cost[(size_t)tier]);
+            entry["cost_class"] = costClass;
+            if (!preset.nameJa.empty()) entry["name_ja"] = preset.nameJa;
+            entry["tags"] = preset.tags;
+        }
+        presets.push_back(entry);
         text += "\n" + preset.id + " (" + preset.name + "): " + preset.description + " [" + costText(cost) + "]";
     }
     const PostProcessingSettings settings = scene->scene->getPostProcessing();
-    const PostProcessingPreset* matched = matchPostProcessingPreset(settings, project);
+    const PostProcessingPreset* matched = matchPostProcessingPreset(settings, project, &scene->scene->getPostProcessPasses());
     const PostProcessingCost cost = sceneCost(scene->scene, settings);
     Json current = {{"scene_id", scene->id}, {"preset", matched ? Json(matched->id) : Json(nullptr)},
                     {"settings", postProcessingToJson(settings, project)}, {"cost", postProcessingCostToJson(cost)}};
@@ -2098,17 +2111,20 @@ void applyPostProcessingPresetTool(const CallPtr& call) {
         call->fail("The " + preset->name + " preset's palette: " + error);
         return;
     }
-    if (!runSceneCommand(sceneId, makePostProcessingCommand(project, sceneId, settings, "Apply " + preset->name + " Preset"), error)) {
+    // a data preset's pass list goes in the same step as the settings (VFX R41)
+    if (!runSceneCommand(sceneId, makePostProcessingPresetCommand(project, sceneId, *preset, settings, "Apply " + preset->name + " Preset"),
+                         error)) {
         call->fail(error);
         return;
     }
     SceneProject* updated = project->getScene(sceneId);
     const PostProcessingCost cost = sceneCost(updated->scene, updated->scene->getPostProcessing());
+    Json result{{"scene_id", sceneId}, {"preset", preset->id},
+                {"settings", postProcessingToJson(updated->scene->getPostProcessing(), project)},
+                {"cost", postProcessingCostToJson(cost)}};
+    if (preset->hasPasses) result["post_process"] = postProcessToJson(updated->scene->getPostProcessPasses(), project);
     call->ok("Applied the " + preset->name + " post-processing preset to \"" + updated->name + "\" (one undo step): estimated " +
-             costText(cost) + ".",
-             Json{{"scene_id", sceneId}, {"preset", preset->id},
-                  {"settings", postProcessingToJson(updated->scene->getPostProcessing(), project)},
-                  {"cost", postProcessingCostToJson(cost)}});
+             costText(cost) + ".", result);
 }
 
 // ------------------------------------------------------------------ S13: LUTs, status, debug

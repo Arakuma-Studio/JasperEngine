@@ -62,6 +62,11 @@ scene_shading, notes}`; while playing also `applied` (what the renderer runs: `i
 time (`tail_color`, `uber`, `uber_features`, `render_scale_applied`, the estimated `passes` and
 `dynamic_resolution`). Presets apply as one named undo step ("Apply Film Preset").
 
+Looks are sixteen more presets, `look/<slug>` (`look/anime_glow` ... `look/blueprint`), found by
+id, name or slug. Each also sets `post_process`, its pass list (an empty one clears the last
+Look's), in the same undo step. Their entries add `look`, `post_process`, `cost_class` per device
+tier, `name_ja` and `tags`. They ship as files in `editor/resources/vfx/looks/`.
+
 ## Porting a Unity look
 
 - Vignette: `vignette_falloff` radii darkens from `vignette_start` to `vignette_end` (a smoothstep
@@ -260,7 +265,8 @@ Stop (or Pause) releases the scale and the GPU time.
 
 `post_process` (a scene setting, a list) runs fullscreen passes on the scene image before the
 uber pass, in order. A pass is a library post shader (`library:crt`, `pixelate`, `posterize`,
-`edge_neon`, `gameboy`, `blur`, `underwater`: `list_shaders type=postprocess`) or a fork
+`edge_neon`, `gameboy`, `blur`, `underwater`, `halftone`, `duotone`: `list_shaders
+type=postprocess`) or a fork
 (`fork_shader target=post_process`). Each item: `shader`, `enabled`, `uniforms` (the
 manifest's `@property` names; unset ones take its defaults), `textures` ({uniform: path}),
 `scale` (0.1-1: the pass's output resolution). A shader may also declare

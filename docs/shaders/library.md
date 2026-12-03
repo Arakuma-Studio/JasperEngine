@@ -99,6 +99,7 @@ alpha blended, Decal's Multiply makes it multiply. A material value always wins.
 | [Depth fade](#librarydepth_fade) `library:depth_fade` | mesh | Effects | none | alpha |
 | [Directional Tint](#librarydirectional_tint) `library:directional_tint` | mesh | Stylized | none | opaque |
 | [Dissolve](#librarydissolve) `library:dissolve` | mesh | Effects | none, pixel | opaque |
+| [Duotone](#libraryduotone) `library:duotone` | postprocess | Post-processing | none | - |
 | [Edge Neon](#libraryedge_neon) `library:edge_neon` | postprocess | Post-processing | none | - |
 | [Fake Lit](#libraryfake_lit) `library:fake_lit` | mesh | Stylized | none, vertex | opaque |
 | [Flipbook](#libraryflipbook) `library:flipbook` | mesh | Effects | none | alpha |
@@ -107,6 +108,7 @@ alpha blended, Decal's Multiply makes it multiply. A material value always wins.
 | [Game Boy](#librarygameboy) `library:gameboy` | postprocess | Post-processing | none | - |
 | [Glass](#libraryglass) `library:glass` | mesh | Effects | none, pixel | alpha |
 | [Gradient Sky](#librarygradient_sky) `library:gradient_sky` | sky | Sky | none | - |
+| [Halftone](#libraryhalftone) `library:halftone` | postprocess | Post-processing | none | - |
 | [Heat Haze](#libraryheat_haze) `library:heat_haze` | mesh | Effects | none | alpha |
 | [Hologram](#libraryhologram) `library:hologram` | mesh | Effects | none | additive |
 | [Tree Impostor](#libraryimpostor) `library:impostor` | mesh | Nature | pixel, vertex, none | opaque |
@@ -141,6 +143,9 @@ alpha blended, Decal's Multiply makes it multiply. A material value always wins.
 | [Vertex Blend](#libraryvertex_blend) `library:vertex_blend` | mesh | Lit | pixel, vertex, mixed, none | opaque |
 | [Vertex Color](#libraryvertex_color) `library:vertex_color` | mesh | Stylized | none, vertex, pixel | opaque |
 | [Vertex Lit](#libraryvertex_lit) `library:vertex_lit` | mesh | Lit | vertex | opaque |
+| [Visual Effect Card](#libraryvfx_card) `library:vfx_card` | mesh | Effects | none | premultiplied |
+| [Visual Effect Ribbon](#libraryvfx_ribbon) `library:vfx_ribbon` | lines | Effects | none | premultiplied |
+| [Visual Effect Surface](#libraryvfx_surface) `library:vfx_surface` | mesh | Effects | none | premultiplied |
 | [Water](#librarywater) `library:water` | mesh | Nature | none, pixel | alpha |
 
 ## Basic
@@ -935,6 +940,151 @@ Force field and fresnel glow: bright where the surface turns away from the view,
 | `TEXTURE` | off | Scrolling pattern |
 | `INTERSECTION` | off | Intersection highlight (reads the scene depth) |
 
+<a id="libraryvfx_card"></a>
+### Visual Effect Card (`library:vfx_card`)
+
+The quad of a Visual Effect's Media and Lettering layers: an image or video frame (a rectangle of the texture: a sheet's frame) times opacity and brightness, cut out by a luma or chroma key, in one premultiplied blend whose Additive slides from over (0) to pure add (1). Cutout is Hides Effects Behind It: alpha tested at one half and writing depth. Drawn by Visual Effect layers; not meant for a material.
+
+- **Type**: mesh (a material's shader); category Effects.
+- **Lighting**: none (default).
+- **Inputs**: `uv1`.
+- **Default state**: blend premultiplied, cull off (both faces), depth write off, shadows off; with `CUTOUT`: depth write on.
+- **Depth program**: no (the built-in one).
+
+| Property | Kind | Default | Description |
+|---|---|---|---|
+| `uvRect` | vector4 | (0, 0, 1, 1) | Texture rectangle (xy offset, zw size) |
+| `keyColor` | colour | (0, 1, 0, 1) | Key Color (with `CHROMA_KEY`) |
+| `uvRect2` | vector4 | (0, 0, 1, 1) | Next frame's texture rectangle (with `FRAME_BLEND`) |
+| `opacity` | range 0 to 1 | 1 | Opacity |
+| `brightness` | range 0 to 10 | 1 | Brightness |
+| `additive` | range 0 to 1 | 0 | Additive |
+| `keyThreshold` | range 0 to 1 | 0.4 | Key Threshold |
+| `keySoftness` | range 0 to 1 | 0.08 | Key Softness |
+| `keyInvert` | range 0 to 1 | 0 | Key Invert (1: keep the other side) |
+| `frameBlend` | range 0 to 1 | 0 | Next frame's share (with `FRAME_BLEND`) |
+
+| Texture | Default | Description |
+|---|---|---|
+| `u_cardTexture` | white | Image |
+
+| Feature | Default | Description |
+|---|---|---|
+| `LUMA_KEY` | off | Luma key |
+| `CHROMA_KEY` | off | Chroma key |
+| `CUTOUT` | off | Hides Effects Behind It (alpha test, writes depth) |
+| `FRAME_BLEND` | off | Frame blending (two cells of a sheet mixed) |
+
+<a id="libraryvfx_ribbon"></a>
+### Visual Effect Ribbon (`library:vfx_ribbon`)
+
+The surface of a Visual Effect's Ribbon layer (slashes, beams, lightning, helix threads): the Visual Effect Surface's pattern, erosion and gradient across a strip whose cross-section and tail erosion shape it, in one premultiplied blend whose Additive slides from over (0) to pure add (1). Drawn by Visual Effect layers on a strip they build each frame; not meant for a Line or Trail Renderer. Pattern, Distortion and Soft Intersection are features.
+
+- **Type**: lines (a Line Renderer's custom shader); category Effects.
+- **Reads the scene**: the scene depth (a depth pre-pass, unless SSAO, SSR or a depth-reading post pass already runs one), in the camera passes that draw it.
+- **Default state**: blend premultiplied, depth write off.
+
+| Property | Kind | Default | Description |
+|---|---|---|---|
+| `tiling` | vector2 | (2, 1) | Tiling |
+| `scroll` | vector2 | (0, 0) | Scroll offset (layer time x Scroll) |
+| `distortionTiling` | vector2 | (1, 1) | Distortion Tiling (with `DISTORTION`) |
+| `distortionScroll` | vector2 | (0, 0) | Distortion Scroll offset (layer time x Distortion Scroll) (with `DISTORTION`) |
+| `contrast` | range 0.2 to 8 | 1.4 | Contrast |
+| `skew` | range -10 to 10 | 0 | Skew |
+| `distortion` | range 0 to 4 | 0 | Distortion (with `DISTORTION`) |
+| `cutoff` | range 0 to 1 | 0.2 | Cutoff |
+| `fill` | range 0 to 1 | 0.3 | Fill |
+| `softness` | range 0 to 1 | 0.03 | Softness |
+| `edgeBoost` | range 0 to 10 | 0.8 | Edge Boost |
+| `edgeWidth` | range 0 to 1 | 0.1 | Edge Width |
+| `core` | range 0 to 1 | 0.6 | Core |
+| `coreThreshold` | range 0 to 1 | 0.7 | Core Threshold |
+| `bands` | range 0 to 16 | 0 | Bands |
+| `gradientSource` | range 0 to 2 | 1 | Gradient Source (0 Life, 1 Pattern, 2 V) |
+| `additive` | range 0 to 1 | 1 | Additive |
+| `intensity` | range 0 to 50 | 2.2 | Intensity |
+| `opacity` | range 0 to 1 | 1 | Opacity |
+| `visibility` | range 0 to 1 | 1 | Visibility (the Visibility Curve now) |
+| `life` | range 0 to 1 | 0 | Life (the layer's u) |
+| `rampRow` | range 0 to 1 | 0.5 | Ramp atlas row (v) |
+| `edgePower` | range 0.2 to 8 | 2 | Edge Power |
+| `edgeBias` | range -1 to 1 | 0 | Edge Bias |
+| `tailErode` | range 0 to 1 | 0.5 | Tail Erode |
+| `softIntersection` | range 0 to 10 | 0 | Soft Intersection (with `SOFT`) |
+
+| Texture | Default | Description |
+|---|---|---|
+| `u_vfxRamp` | white | Ramp atlas (the layer's gradient row) |
+| `u_pattern` | gray | Pattern (red, tileable) (with `PATTERN`) |
+| `u_distortionPattern` | gray | Distortion pattern (red, tileable) (with `DISTORTION`) |
+
+| Feature | Default | Description |
+|---|---|---|
+| `PATTERN` | off | Pattern |
+| `DISTORTION` | off | Distortion |
+| `SOFT` | off | Soft Intersection (reads the scene depth) |
+
+<a id="libraryvfx_surface"></a>
+### Visual Effect Surface (`library:vfx_surface`)
+
+The surface of a Visual Effect's Mesh layer (rings, shells, spikes): a scrolling pattern eroded by a cutoff and mapped through the layer's gradient, with an edge boost, a white core, bands, a fresnel rim and fades along v, in one premultiplied blend whose Additive slides from over (0) to pure add (1). Drawn by Visual Effect layers, which write every parameter each frame from the layer's fields and curves; not meant for a material. Pattern, Distortion, Soft Intersection and Wobble are features (a layer without them pays nothing for them); Occluder is its depth-only draw.
+
+- **Type**: mesh (a material's shader); category Effects.
+- **Lighting**: none (default).
+- **Inputs**: `position`, `normals`, `uv1` without `OCCLUDER`; `scenedepth` with `SOFT`.
+- **Reads the scene**: the scene depth (a depth pre-pass, unless SSAO, SSR or a depth-reading post pass already runs one), in the camera passes that draw it.
+- **Default state**: blend premultiplied, cull off (both faces), depth write off, shadows off; with `OCCLUDER`: blend opaque, depth write on, colour write none.
+- **Depth program**: no (the built-in one).
+
+| Property | Kind | Default | Description |
+|---|---|---|---|
+| `tiling` | vector2 | (8, 1) | Tiling |
+| `scroll` | vector2 | (0, 0) | Scroll offset (layer time x Scroll) |
+| `distortionTiling` | vector2 | (1, 1) | Distortion Tiling (with `DISTORTION`) |
+| `distortionScroll` | vector2 | (0, 0) | Distortion Scroll offset (layer time x Distortion Scroll) (with `DISTORTION`) |
+| `contrast` | range 0.2 to 8 | 1.4 | Contrast |
+| `skew` | range -10 to 10 | 0 | Skew |
+| `distortion` | range 0 to 4 | 0 | Distortion (with `DISTORTION`) |
+| `cutoff` | range 0 to 1 | 0.2 | Cutoff |
+| `fill` | range 0 to 1 | 0.4 | Fill |
+| `softness` | range 0 to 1 | 0.03 | Softness |
+| `edgeBoost` | range 0 to 10 | 1 | Edge Boost |
+| `edgeWidth` | range 0 to 1 | 0.1 | Edge Width |
+| `core` | range 0 to 1 | 0.4 | Core |
+| `coreThreshold` | range 0 to 1 | 0.7 | Core Threshold |
+| `bands` | range 0 to 16 | 0 | Bands |
+| `gradientSource` | range 0 to 2 | 1 | Gradient Source (0 Life, 1 Pattern, 2 V) |
+| `additive` | range 0 to 1 | 1 | Additive |
+| `intensity` | range 0 to 50 | 2.4 | Intensity |
+| `opacity` | range 0 to 1 | 1 | Opacity |
+| `visibility` | range 0 to 1 | 1 | Visibility (the Visibility Curve now) |
+| `life` | range 0 to 1 | 0 | Life (the layer's u) |
+| `rampRow` | range 0 to 1 | 0.5 | Ramp atlas row (v) |
+| `fresnel` | range -1 to 1 | 0 | Fresnel |
+| `fresnelPower` | range 0.3 to 6 | 2 | Fresnel Power |
+| `fadeStart` | range 0 to 1 | 0.12 | Fade Start |
+| `fadeEnd` | range 0 to 1 | 0.3 | Fade End |
+| `softIntersection` | range 0 to 10 | 0 | Soft Intersection (with `SOFT`) |
+| `twist` | range -50 to 50 | 0 | Twist |
+| `wobble` | range 0 to 4 | 0 | Wobble (with `WOBBLE`) |
+| `wobbleTiling` | range 1 to 32 | 3 | Wobble Tiling (with `WOBBLE`) |
+| `wobbleSpeed` | float | 0 | Wobble offset (layer time x Wobble Speed) (with `WOBBLE`) |
+
+| Texture | Default | Description |
+|---|---|---|
+| `u_vfxRamp` | white | Ramp atlas (the layer's gradient row) |
+| `u_pattern` | gray | Pattern (red, tileable) (with `PATTERN`) |
+| `u_distortionPattern` | gray | Distortion pattern (red, tileable) (with `DISTORTION`) |
+
+| Feature | Default | Description |
+|---|---|---|
+| `PATTERN` | off | Pattern |
+| `DISTORTION` | off | Distortion |
+| `SOFT` | off | Soft Intersection (reads the scene depth) |
+| `WOBBLE` | off | Wobble |
+| `OCCLUDER` | off | Occluder (depth only, no colour) |
+
 ## Nature
 
 <a id="libraryfoliage"></a>
@@ -1516,6 +1666,22 @@ An old tube screen: barrel curvature, scanlines, an aperture grille, colour frin
 | `fringe` | range 0 to 4 | 1 | Colour fringing (pixels) |
 | `vignette` | range 0 to 1 | 0.4 | Dark corners |
 
+<a id="libraryduotone"></a>
+### Duotone (`library:duotone`)
+
+Two colours: the picture's brightness mapped from a dark colour to a light one (a gradient map), mixed over the picture by the amount. Swap the colours for a negative.
+
+- **Type**: post-process (a pass of the scene's post-process chain); category Post-processing.
+- **Inputs**: the previous pass's colour (`u_sceneColorTexture`) (the engine also binds `u_originalSceneTexture`, `u_depthTexture`, `u_gbufferTexture`, `u_ssaoTexture` to a pass declaring them).
+
+| Property | Kind | Default | Description |
+|---|---|---|---|
+| `amount` | range 0 to 1 | 1 | Amount |
+| `contrast` | range 0.5 to 2 | 1 | Contrast |
+| `saturation` | range 0 to 2 | 1 | Saturation |
+| `darkColor` | colour | (0, 0, 0, 1) | Dark colour |
+| `lightColor` | colour | (1, 1, 1, 1) | Light colour |
+
 <a id="libraryedge_neon"></a>
 ### Edge Neon (`library:edge_neon`)
 
@@ -1549,6 +1715,22 @@ A four-shade handheld screen: big pixels, the brightness mapped to four greens w
 | `shade1` | colour | (0.19, 0.38, 0.19, 1) | Dark |
 | `shade2` | colour | (0.55, 0.67, 0.06, 1) | Light |
 | `shade3` | colour | (0.61, 0.74, 0.06, 1) | Lightest |
+
+<a id="libraryhalftone"></a>
+### Halftone (`library:halftone`)
+
+Printed dots: round dots on a 45-degree grid, bigger where the picture is brighter, in the picture's own colour or one ink colour, over a paper colour. The grid follows the screen's height, so it reads the same at any resolution.
+
+- **Type**: post-process (a pass of the scene's post-process chain); category Post-processing.
+- **Inputs**: the previous pass's colour (`u_sceneColorTexture`) (the engine also binds `u_originalSceneTexture`, `u_depthTexture`, `u_gbufferTexture`, `u_ssaoTexture` to a pass declaring them).
+
+| Property | Kind | Default | Description |
+|---|---|---|---|
+| `amount` | range 0 to 1 | 1 | Amount |
+| `size` | range 0.25 to 4 | 1 | Dot size |
+| `sourceColor` | range 0 to 1 | 1 | Dots in the picture's colour |
+| `ink` | colour | (1, 1, 1, 1) | Ink |
+| `paper` | colour | (0, 0, 0, 1) | Paper |
 
 <a id="librarypixelate"></a>
 ### Pixelate (`library:pixelate`)

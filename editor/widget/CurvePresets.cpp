@@ -9,6 +9,7 @@
 
 #include "io/AtomicFile.h"
 #include "math/CurveJson.h"
+#include "vfx/VfxLayerFields.h"
 
 #include "json.hpp"
 
@@ -46,6 +47,37 @@ const CurvePresetLibrary& curvepresets::builtIn() {
             preset("Ease In Out", {{0.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f}}),
             preset("Ease In Out Down", {{0.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}}),
             preset("Bell", {{0.0f, 0.0f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}}),
+        };
+        return l;
+    }();
+    return library;
+}
+
+const CurvePresetLibrary& curvepresets::visualEffects() {
+    // The curve shapes of VFX.LAB's presets and named curves, ported from VFX.LAB js/presets.js
+    // (CURVES and the most repeated inline curves), MIT, (c) 2026 Spellbound Labs. Monotone
+    // tangents as its curves have (vfx::curveThroughPoints), so a chip draws as it plays.
+    static const CurvePresetLibrary library = [] {
+        CurvePresetLibrary l;
+        l.name = "Visual Effects";
+        l.scope = CurveLibraryScope::BuiltIn;
+        l.readOnly = true;
+        auto shape = [](const char* name, std::vector<std::pair<float, float>> points) {
+            return CurvePreset{name, vfx::curveThroughPoints(points)};
+        };
+        l.presets = {
+            shape("Flat", {{0.0f, 1.0f}, {1.0f, 1.0f}}),
+            shape("Rise", {{0.0f, 0.0f}, {1.0f, 1.0f}}),
+            shape("Fall", {{0.0f, 1.0f}, {1.0f, 0.0f}}),
+            shape("Bell", {{0.0f, 0.0f}, {0.3f, 1.0f}, {1.0f, 0.0f}}),
+            shape("Fade", {{0.0f, 1.0f}, {0.55f, 1.0f}, {1.0f, 0.0f}}),
+            shape("Sustain", {{0.0f, 0.0f}, {0.12f, 1.0f}, {0.85f, 1.0f}, {1.0f, 0.0f}}),
+            shape("Flash Out", {{0.0f, 1.0f}, {0.3f, 1.0f}, {1.0f, 0.0f}}),
+            shape("Expand", {{0.0f, 0.05f}, {0.25f, 0.7f}, {1.0f, 1.0f}}),
+            shape("Pop", {{0.0f, 0.0f}, {0.12f, 1.0f}, {1.0f, 0.85f}}),
+            shape("Contract", {{0.0f, 1.0f}, {1.0f, 0.08f}}),
+            shape("Pulse", {{0.0f, 0.0f}, {0.06f, 1.0f}, {0.2f, 0.78f}, {0.32f, 1.0f}, {0.46f, 0.78f}, {0.58f, 1.0f},
+                            {0.72f, 0.78f}, {0.86f, 1.0f}, {1.0f, 0.0f}}),
         };
         return l;
     }();
@@ -145,7 +177,7 @@ bool curvepresets::write(const CurvePresetLibrary& library, std::string& error) 
 }
 
 std::vector<CurvePresetLibrary> curvepresets::loadAll(const fs::path& userDir, const fs::path& projectDir, std::vector<std::string>* errors) {
-    std::vector<CurvePresetLibrary> libraries{builtIn()};
+    std::vector<CurvePresetLibrary> libraries{builtIn(), visualEffects()};
     auto scan = [&](const fs::path& dir, CurveLibraryScope scope) {
         std::vector<CurvePresetLibrary> found;
         std::error_code ec;

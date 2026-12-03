@@ -261,7 +261,9 @@ TEST(ParticleEase, AnExposedValueWithoutAMemberMovesItsEnd){
 }
 
 TEST(ParticleEase, EveryEffectOfTheRepositoryStillLoads){
-    // AC6: the committed .particles files read as before (no error), and write back unchanged
+    // AC6: the committed .particles files read as before (no error), and write back unchanged.
+    // VFX R103 (AC10): the Path shape and Follow Path are appended, so a file of before reads as
+    // neither, writes no key of them and compiles to the program it did (no path, no new channel)
     const std::filesystem::path root = std::filesystem::path(JASPER_TEST_REPO_DIR) / "tools";
     int files = 0;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)){
@@ -276,6 +278,14 @@ TEST(ParticleEase, EveryEffectOfTheRepositoryStillLoads){
         diagnostics.clear();
         ASSERT_TRUE(ParticleEffectCodec::read(ParticleEffectCodec::write(d), again, diagnostics)) << entry.path();
         EXPECT_EQ(ParticleEffectCodec::write(again), ParticleEffectCodec::write(d)) << entry.path();
+        EXPECT_NE(d.shape.shape, ShapeType::Path) << entry.path();
+        EXPECT_FALSE(d.followPath.present) << entry.path();
+        EXPECT_EQ(ParticleEffectCodec::write(d).find("followPath"), std::string::npos) << entry.path();
+        const std::shared_ptr<CompiledEffect> effect = ParticleCompiler::compile(d);
+        if (effect->valid){
+            EXPECT_FALSE(effect->program.pathShape || effect->program.followPath) << entry.path();
+            EXPECT_FALSE(effect->program.has(ChPathU)) << entry.path();
+        }
     }
     EXPECT_GT(files, 0) << "no .particles under " << root;
 }

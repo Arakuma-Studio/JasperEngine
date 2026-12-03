@@ -137,6 +137,7 @@ namespace {
         &kLevelWorldDesc,
         &kObjectLayerDesc,
         &kMapImportDesc,
+        &kVisualEffectDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -262,6 +263,7 @@ namespace {
         &kLevelWorldDesc,
         &kObjectLayerDesc,
         &kMapImportDesc,
+        &kVisualEffectDesc,
     };
 
     // the order a GameObject lists its components in (Catalog::findComponents: the exported code)
@@ -385,6 +387,7 @@ namespace {
         &kLevelWorldDesc,
         &kObjectLayerDesc,
         &kMapImportDesc,
+        &kVisualEffectDesc,
     };
 
     constexpr const EnumDesc* kEnums[] = {

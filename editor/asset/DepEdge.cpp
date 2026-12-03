@@ -32,6 +32,7 @@ namespace {
         {editor::DepEdgeKind::ModelUri, "model_uri"},
         {editor::DepEdgeKind::TitleArtAsset, "title_art_asset"},
         {editor::DepEdgeKind::TitleArtOutput, "title_art_output"},
+        {editor::DepEdgeKind::VisualEffectAsset, "visual_effect_asset"},
     };
 
 }

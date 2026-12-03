@@ -52,6 +52,12 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/GamepadCursor.h"
 #include "subsystem/TitleArtSystem.h"
+#include "vfx/VfxSwitch.h"
+#if JASPERENGINE_VFX_ENABLED
+#include "subsystem/VfxSystem.h"
+#include "vfx/VfxInstance.h"
+#include "vfx/VfxRender.h"
+#endif
 #if JASPERENGINE_TERRAIN_WORLD
 #include "subsystem/TerrainWorldSystem.h"
 #endif
@@ -1847,6 +1853,10 @@ void Engine::endCompositeFramebuffer(){
 }
 
 void Engine::clearPools(){
+#if JASPERENGINE_VFX_ENABLED
+    // first: cached Visual Effects hold pattern, media and ramp textures and their GPU buffers
+    vfx::VfxEffectAsset::collect(true);
+#endif
     // first: its assets' payload textures go back to the texture pools cleared next
     VertexAnimationPool::clear();
     // the global shader textures (Shader.setGlobalTexture) hold pool entries too
@@ -1871,6 +1881,10 @@ void Engine::clearPools(){
 }
 
 void Engine::clearUnusedPools(){
+#if JASPERENGINE_VFX_ENABLED
+    // effects no instance plays any more, before the textures they held
+    vfx::VfxEffectAsset::collect(false);
+#endif
     VertexAnimationPool::clearUnused();
     TexturePool::clearUnused();
     SoundPool::clearUnused();
@@ -2048,6 +2062,9 @@ void Engine::clearComponentSubscriptions(Scene* scene) {
     scene->getSystem<TitleArtSystem>()->clearSubscriptions();
     scene->getSystem<CullingSystem>()->clearSubscriptions();
     scene->getSystem<LevelWorldSystem>()->clearSubscriptions();
+#if JASPERENGINE_VFX_ENABLED
+    scene->getSystem<VfxSystem>()->clearSubscriptions();
+#endif
 }
 
 void Engine::computeViewLayout(int screenWidth, int screenHeight, int preferredWidth, int preferredHeight, Scaling scalingMode,
@@ -2855,6 +2872,11 @@ void Engine::runFrame(bool draw){
 
     // avoid increment updateTimeCount after resume; a held simulation only draws
     if (!paused && !simulationHeld) {
+#if JASPERENGINE_VFX_ENABLED
+        // the screen requests are this update's: a frame that only draws (paused, held) keeps
+        // the last update's, so it shows the picture it holds (R34, R53)
+        vfx::ScreenCollector::instance().clear();
+#endif
         // input scripts apply what is due into the pending window this frame latches, as the
         // recorded run's events arrived before it
         if (input::ScriptRunner::isActive())

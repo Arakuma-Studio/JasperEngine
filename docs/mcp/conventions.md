@@ -125,6 +125,7 @@ misses `notifications/tools/list_changed` can still call a group tool by name.
 | `shipping` | S30, build-size-tools (`get_build_report`), upstream's native-bridge `native_plugins` (out of core to fit the budget) |
 | `pixel_art` | S43 (`edit_palette`, `apply_palette`), S42 (`check_pixel_art`); S46 and S48 add theirs |
 | `localization` | game-ui-localization.md (`edit_string_table`) |
+| `vfx` | VFX-visual-effects (`list_vfx_library`, `get_vfx`, `edit_vfx`, `preview_vfx`, `bake_vfx`) |
 
 A spec may add a group: one row in `McpToolGroups.cpp` (name, one-line description), and a
 `budget.json` `groups` entry only if it needs other limits than the defaults. Registering a tool

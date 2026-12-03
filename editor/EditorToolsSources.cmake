@@ -22,6 +22,11 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/widget/DocRow.cpp
     # trackpad and wheel navigation of the pannable views
     ${EDITOR_DIR}/widget/CanvasNavigation.cpp
+    # the shared bar timeline and thumbnail grid (docs/specs/VFX-visual-effects.md D13)
+    ${EDITOR_DIR}/widget/TimelineBarsOps.cpp
+    ${EDITOR_DIR}/widget/TimelineBars.cpp
+    ${EDITOR_DIR}/widget/ThumbnailQueue.cpp
+    ${EDITOR_DIR}/widget/ThumbnailGrid.cpp
 )
 
 # the eyedropper's screen reads (editor/platform/ScreenColor.h)

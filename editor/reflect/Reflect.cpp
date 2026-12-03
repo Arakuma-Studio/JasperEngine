@@ -148,6 +148,7 @@ const char* reflect::assetKindName(AssetKind kind) {
         case AssetKind::LightBake: return "light_bake";
         case AssetKind::TileRules: return "tile_rules";
         case AssetKind::MapSource: return "map_source";
+        case AssetKind::VisualEffect: return "visual_effect";
     }
     return "";
 }

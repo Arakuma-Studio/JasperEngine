@@ -19,6 +19,7 @@
 #include "math/simd/SimdFloat4.h"
 #include "particles/ParticleKernelContext.h"
 #include "particles/ParticleModules.h"
+#include "particles/ParticlePath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -387,6 +388,37 @@ namespace jasperengine { namespace particles {
             return v;
         }
 
+        // the bound path's frame at four path positions: ParticlePath.h's pathFrame per lane, the
+        // scalar code both back ends run (the same bits)
+        static void pathFrames(const KernelContext& ctx, f4 u, f4 positions[3], f4 tangents[3], f4 normals[3]){
+            const ParticlePath& path = ctx.path ? *ctx.path : defaultParticlePath();
+            alignas(16) float at[4];
+            alignas(16) float out[9][4];
+            B::storeu(at, u);
+            for (int l = 0; l < 4; l++){
+                Vector3 position, tangent, normal;
+                pathFrame(path.samples, path.info, at[l], position, tangent, normal);
+                for (int c = 0; c < 3; c++){
+                    out[c][l] = position[(unsigned)c];
+                    out[3 + c][l] = tangent[(unsigned)c];
+                    out[6 + c][l] = normal[(unsigned)c];
+                }
+            }
+            for (int c = 0; c < 3; c++){
+                positions[c] = B::loadu(out[c]);
+                tangents[c] = B::loadu(out[3 + c]);
+                normals[c] = B::loadu(out[6 + c]);
+            }
+        }
+
+        // the Path shape's ring around the path from the spawn index (the shape's streams 2 and 3):
+        // the angle, and the distance uniform over the annulus of the radius and its thickness
+        static void pathRing(uint32_t key, u4 spawn, float radius, float innerRatio, f4& angle, f4& distance){
+            angle = B::mul(rand01(key ^ (2u * 0x27d4eb2fu), spawn), k(6.28318530717958647692f));
+            const float inner2 = innerRatio * innerRatio;
+            distance = B::mul(B::sqrt(B::madd(k(1.0f - inner2), rand01(key ^ (3u * 0x27d4eb2fu), spawn), k(inner2))), k(radius));
+        }
+
         static void spawnShape(const KernelContext& ctx, const ShapeParams& p, uint32_t begin, uint32_t end){
             const uint32_t key = ctx.seed ^ randomSalt((uint32_t)ModuleId::Shape, 0);
             const bool arcModed = p.arcMode != ShapeMultiMode::Random || p.arcSpread > 0.0f;
@@ -396,6 +428,8 @@ namespace jasperengine { namespace particles {
                 auto rnd = [&](uint32_t stream){ return rand01(key ^ (stream * 0x27d4eb2fu), spawn); };
                 f4 px = B::zero(), py = B::zero(), pz = B::zero();
                 f4 dx = B::zero(), dy = k(1.0f), dz = B::zero();
+                // the Path shape's place along the path (Follow Path's start; 0 for another shape)
+                f4 pathU = B::zero();
                 // the arc's and the radius's 0..1 picks (where in the tick it spawns moves the phases)
                 f4 arcPick = rnd(1);
                 if (arcModed){
@@ -545,7 +579,38 @@ namespace jasperengine { namespace particles {
                         meshSample(ctx, p, spawn, key, px, py, pz, dx, dy, dz);
                         break;
                     }
+                    case SpawnShapeKind::Path: {
+                        // along the bound path (VFX R11): the arc's mode picks where, a Loop or
+                        // Ping-Pong phase being that of the birth in the emitter's cycle (path lengths
+                        // per second), so a loop repeats; then a ring of the radius around the path,
+                        // leaving outward
+                        f4 phase = B::zero();
+                        if (p.arcMode == ShapeMultiMode::Loop || p.arcMode == ShapeMultiMode::PingPong){
+                            const f4 at = B::mul(ld(ctx.spawnFraction, i), k(ctx.dt));
+                            phase = B::mul(B::add(k(ctx.cycleTime), at), k(ctx.arcRate * (1.0f / 360.0f)));
+                        }
+                        pathU = multiMode(p.arcMode, p.arcSpread, rnd(1), phase, ctx, i);
+                        f4 around, distance;
+                        pathRing(key, spawn, p.radius, p.innerRatio, around, distance);
+                        f4 centre[3], tangent[3], normal[3];
+                        pathFrames(ctx, pathU, centre, tangent, normal);
+                        f4 sn, cs;
+                        M::sincos(around, sn, cs);
+                        // the binormal tangent x normal
+                        const f4 bx = B::sub(B::mul(tangent[1], normal[2]), B::mul(tangent[2], normal[1]));
+                        const f4 by = B::sub(B::mul(tangent[2], normal[0]), B::mul(tangent[0], normal[2]));
+                        const f4 bz = B::sub(B::mul(tangent[0], normal[1]), B::mul(tangent[1], normal[0]));
+                        dx = B::add(B::mul(normal[0], cs), B::mul(bx, sn));
+                        dy = B::add(B::mul(normal[1], cs), B::mul(by, sn));
+                        dz = B::add(B::mul(normal[2], cs), B::mul(bz, sn));
+                        px = B::madd(dx, distance, centre[0]);
+                        py = B::madd(dy, distance, centre[1]);
+                        pz = B::madd(dz, distance, centre[2]);
+                        break;
+                    }
                 }
+                if (ctx.ch[ChPathU])
+                    st(ctx.ch[ChPathU], i, pathU);
                 if (p.randomizePosition > 0.0f){
                     f4 rx, ry, rz;
                     unitSphere(rnd(10), rnd(11), rx, ry, rz);
@@ -1752,6 +1817,69 @@ namespace jasperengine { namespace particles {
             respond(ctx, p, L, i, hit, cx, cy, cz, nx, ny, nz, radius);
         }
 
+        // ------------------------------------------------------------ update: follow path
+
+        // Follow Path (VFX R11): the particle's place in the path's frame at an age (the shape's
+        // space): the path at its start position plus Travel, the ring's distance plus Radius at
+        // its angle plus Orbit. AnalyticParticles' followRider is its twin
+        static void followRider(const KernelContext& ctx, const FollowPathParams& p, const Lane& lane, f4 age, f4 u0, f4 around, f4 r0, f4 out[3]){
+            Lane at(lane);
+            at.age = age;
+            at.normAge = B::mul(age, lane.invLife);
+            const f4 travel = curve(p.travel, at);
+            const f4 distance = B::add(r0, curve(p.distance, at));
+            f4 pos[3], tangent[3], normal[3];
+            pathFrames(ctx, B::add(u0, travel), pos, tangent, normal);
+            f4 sn, cs;
+            M::sincos(B::madd(at.normAge, k(p.orbit), around), sn, cs);
+            const f4 b[3] = {B::sub(B::mul(tangent[1], normal[2]), B::mul(tangent[2], normal[1])),
+                             B::sub(B::mul(tangent[2], normal[0]), B::mul(tangent[0], normal[2])),
+                             B::sub(B::mul(tangent[0], normal[1]), B::mul(tangent[1], normal[0]))};
+            for (int c = 0; c < 3; c++)
+                out[c] = B::madd(B::add(B::mul(normal[c], cs), B::mul(b[c], sn)), distance, pos[c]);
+        }
+
+        // the step's move along the path as a velocity over it (an animated velocity: stretched
+        // particles follow it, drag does not slow it); the ticks' moves add up to the closed form
+        static void followPath(const KernelContext& ctx, const FollowPathParams& p, uint32_t begin, uint32_t end){
+            ChunkScratch& s = *ctx.scratch;
+            const uint32_t shapeKey = ctx.seed ^ randomSalt((uint32_t)ModuleId::Shape, 0);
+            const uint32_t angleKey = ctx.seed ^ randomSalt((uint32_t)ModuleId::FollowPath, 10);
+            for (uint32_t i = begin; i < end; i += 4){
+                Lane L(ctx, i);
+                const uint32_t j = i - begin;
+                const f4 dt = dtAt(ctx, i);
+                f4 around, r0;
+                if (p.pathShape){
+                    pathRing(shapeKey, L.spawn, p.radius, p.innerRatio, around, r0);
+                }else{
+                    // another shape: a random start angle, on the path itself
+                    around = B::mul(rand01(angleKey, L.spawn), k(6.28318530717958647692f));
+                    r0 = B::zero();
+                }
+                const f4 u0 = ld(ctx.ch[ChPathU], i);
+                f4 from[3], to[3];
+                followRider(ctx, p, L, L.age, u0, around, r0, from);
+                // the age Integrate gives it
+                followRider(ctx, p, L, B::add(L.age, dt), u0, around, r0, to);
+                f4 ex, ey, ez, vx, vy, vz;
+                xformDir(p.shapeLinear, B::sub(to[0], from[0]), B::sub(to[1], from[1]), B::sub(to[2], from[2]), ex, ey, ez);
+                // the emitter's space to the simulation's (its linear part)
+                xformDir(ctx.emitterToSim, ex, ey, ez, vx, vy, vz);
+                vx = safeDiv(vx, dt);
+                vy = safeDiv(vy, dt);
+                vz = safeDiv(vz, dt);
+                if (s.hasAnimated){
+                    vx = B::add(vx, ld(s.vx, j));
+                    vy = B::add(vy, ld(s.vy, j));
+                    vz = B::add(vz, ld(s.vz, j));
+                }
+                st(s.vx, j, vx);
+                st(s.vy, j, vy);
+                st(s.vz, j, vz);
+            }
+        }
+
         // ------------------------------------------------------------ update: kill and bounds
 
         static void kill(const KernelContext& ctx, uint32_t begin, uint32_t end){
@@ -1817,6 +1945,10 @@ namespace jasperengine { namespace particles {
                     break;
                 case OpCode::Noise:
                     noiseOp(ctx, param<NoiseParams>(ctx, op), begin, end);
+                    ctx.scratch->hasAnimated = true;
+                    break;
+                case OpCode::FollowPath:
+                    followPath(ctx, param<FollowPathParams>(ctx, op), begin, end);
                     ctx.scratch->hasAnimated = true;
                     break;
                 case OpCode::Integrate: {

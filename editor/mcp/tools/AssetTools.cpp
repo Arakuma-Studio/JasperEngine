@@ -13,6 +13,7 @@
 #include "asset/AssetTypes.h"
 #include "camera/ShakePreset.h"
 #include "camera/ShakeInstance.h"
+#include "stream/CurveCodec.h"
 #include "graph/Graph.h"
 #include "graph/GraphRegistry.h"
 #include "particles/ParticleEffectCodec.h"
@@ -1215,6 +1216,8 @@ void getAssetInfoTool(const CallPtr& call) {
                              {"position_influence", McpValues::toJson(preset.positionInfluence)},
                              {"rotation_influence", McpValues::toJson(preset.rotationInfluence)},
                              {"units", camera::shakeUnitsName(preset.units)}, {"tick", McpValues::number(preset.tick)}};
+            // VFX R34: only when set, as in the file
+            if (!preset.envelope.empty()) data["shake"]["envelope"] = curvecodec::curveToJson(preset.envelope);
             data["peak"] = {{"position", McpValues::toJson(peaks.position)}, {"rotation", McpValues::toJson(peaks.rotation)},
                             {"duration", McpValues::number(duration)}};
             // a preset in art pixels peaks in pixels (S48)

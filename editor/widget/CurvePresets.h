@@ -41,6 +41,10 @@ namespace jasperengine::editor {
 
         // Constant, Linear, Linear Down, Ease In, Ease Out, Ease In Out, Ease In Out Down, Bell
         const CurvePresetLibrary& builtIn();
+        // "Visual Effects" (docs/specs/VFX-visual-effects.md R69): the shapes of a layer's curves
+        // over its life, the Visual Effect Designer's shape chips: Flat, Rise, Fall, Bell, Fade,
+        // Sustain, Flash Out, Expand, Pop, Contract, Pulse
+        const CurvePresetLibrary& visualEffects();
 
         std::filesystem::path userDirectory(const std::filesystem::path& settingsDirectory);
         std::filesystem::path projectDirectory(const std::filesystem::path& projectPath);
@@ -50,7 +54,8 @@ namespace jasperengine::editor {
         bool read(const std::filesystem::path& file, CurveLibraryScope scope, CurvePresetLibrary& library, std::string& error);
         bool write(const CurvePresetLibrary& library, std::string& error);
 
-        // built-in first, then the user libraries, then the project's (each sorted by name); when
+        // the built-in ones first (builtIn, visualEffects), then the user libraries, then the
+        // project's (each sorted by name); when
         // the user directory has none, an empty "My Presets" is made there
         std::vector<CurvePresetLibrary> loadAll(const std::filesystem::path& userDir, const std::filesystem::path& projectDir,
                                                 std::vector<std::string>* errors = nullptr);

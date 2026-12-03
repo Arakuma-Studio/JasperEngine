@@ -16,6 +16,7 @@ set(JASPERENGINE_PARTICLE_SRCS
     core/particles/ParticleMeshes.cpp
     core/particles/AnalyticParticles.cpp
     core/particles/ParticleModules.cpp
+    core/particles/ParticlePath.cpp
     core/particles/ParticlePixel.cpp
     core/particles/ParticlePreview.cpp
     core/particles/ParticleRender.cpp

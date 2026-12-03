@@ -19,7 +19,8 @@ EDITOR = {"create": True, "name": "Post Process Passes"}
 TIMEOUT = 600
 
 SCENE = "scenes/PostPasses.scene"
-LIBRARY_POST = {"library:blur", "library:crt", "library:edge_neon", "library:gameboy", "library:pixelate", "library:posterize"}
+LIBRARY_POST = {"library:blur", "library:crt", "library:duotone", "library:edge_neon", "library:gameboy", "library:halftone",
+                "library:pixelate", "library:posterize"}
 
 
 def write_png(path, size=4):

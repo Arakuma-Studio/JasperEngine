@@ -257,5 +257,9 @@
     "late_idle_follow_us": {"max": 1.0, "spec": "REQ-33 a follow camera's scene, its target not moved after the update"},
     "late_follow_allocations": {"max": 0, "spec": "a follower stepped again in the late pass (--count-allocs)"},
     "world_pose_allocations": {"max": 0, "spec": "REQ-35 getWorldPosition's pose, clean and under a moved parent (--count-allocs)"}
+  },
+  "je-bench-vfx": {
+    "_comment": "VFX R54, AC13 (docs/perf/vfx.md): vfx_ref_20's first desktop figures become its budgets; until they are recorded every metric is information",
+    "steady_state_allocations": {"max": 0, "spec": "VFX AC12 the steady-state frames of vfx_ref_20 (--count-allocs)"}
   }
 }

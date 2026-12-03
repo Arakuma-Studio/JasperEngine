@@ -53,4 +53,23 @@ TEST(UberVariants, BackgroundCompilesForEveryBackend) {
     }
 }
 
+// VFX R34, R47: the Visual Effects' screen pass, each combination of its parts, on every backend (no
+// derivative, no texture fetch in its loop, the frame read only with the Impact Frame)
+TEST(UberVariants, VfxScreenCompilesForEveryBackend) {
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    for (ShaderBackend backend : ShaderPool::getShaderBackends()) {
+        for (uint32_t parts = 1; parts < 16u; parts++) {
+            ShaderData data;
+            std::string error, log;
+            const std::string name = ShaderPool::getShaderStr(ShaderType::VFX_SCREEN, parts, 0) + " (" + ShaderPool::getShaderLangStr(backend) + ")";
+            EXPECT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::VFX_SCREEN, parts), backend, nullptr, data, &error, &log))
+                << name << ": " << error << "\n" << log;
+            EXPECT_NE(data.getUniformBlockIndexByName("u_fs_vfxScreen"), -1) << name;
+            // the Impact Frame bit alone samples the frame
+            EXPECT_EQ(data.getTextureIndexByName("u_vfxFrame").first != -1, (parts & 2u) != 0) << name;
+            EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "") << name;
+        }
+    }
+}
+
 }  // namespace UberVariantsTest_cpp

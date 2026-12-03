@@ -33,6 +33,11 @@
 // no-op makes none, and Esc during a drag puts the file back with no step (App's interactive
 // edits). The window's own settings (the eye, the clock, the stage) are not undo steps.
 //
+// An inline emitter of a Visual Effect's Particles layer (docs/specs/VFX-visual-effects.md R71,
+// AC57) opens as a sub-document: the window shows that layer's `inline` emitter as one system, and
+// an edit writes it back through the Visual Effect's document (VisualEffectDocument::commit), one
+// undo step per gesture of the rows, as an edit of the effect.
+//
 // Filmstrip and Checks (R24, AC15): the window hosts ParticleChecksPanel in a section under the
 // Exposed Parameters, on what it shows (the file or the subtree) and with its seed, so its rows are
 // preview_particle_effect's; its Fix applies a single-edit fix_hint as one ParticleEffectAssetCmd
@@ -44,6 +49,7 @@
 #include "util/ParticleEffectTiming.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <set>
@@ -92,6 +98,11 @@ namespace jasperengine::editor {
         void openEffect(const std::string& assetPath);
         // the window on a GameObject's subtree (every Particle System at or below it)
         void openSubtree(uint32_t sceneId, Entity root);
+        // the window on the inline emitter of a Visual Effect's Particles layer (the .vfx absolute)
+        void openVfxInlineEmitter(const std::filesystem::path& vfxPath, const std::string& layerId);
+        // the Visual Effect and layer it shows ("" when it shows a file or a subtree)
+        const std::string& getVfxPath() const { return vfxPath; }
+        const std::string& getVfxLayer() const { return vfxLayer; }
         // what it shows: the file, or "" for a subtree (then getSubtreeRoot)
         const std::string& getEffectPath() const { return effectPath; }
         Entity getSubtreeRoot() const { return subtreeRoot; }
@@ -183,6 +194,8 @@ namespace jasperengine::editor {
             bool focused = false;
             std::string effect;
             std::string subtreeRoot;
+            std::string vfx;              // a Visual Effect's inline emitter: the .vfx (project-relative)
+            std::string vfxLayer;         // and its layer id
             double time = 0.0;
             uint32_t seed = 0;
             bool playing = false;
@@ -205,6 +218,14 @@ namespace jasperengine::editor {
         std::string effectPath;
         uint32_t subtreeScene = 0;
         Entity subtreeRoot = NULL_ENTITY;
+        // a Visual Effect's inline emitter: the .vfx (project-relative), its layer, the emitter as
+        // read from it (re-read when the layer's JSON changes), and the merge serial of a gesture
+        std::string vfxPath;
+        std::string vfxLayer;
+        std::string vfxEmitterText;
+        particles::ParticleEffectDocument vfxEmitter;
+        bool vfxEmitterRead = false;
+        uint32_t vfxEditSerial = 1;
 
         std::vector<Node> nodes;
         std::vector<ParticleTimingRow> rows;
@@ -246,6 +267,10 @@ namespace jasperengine::editor {
         CommandHistory* editHistory = nullptr;
         std::set<std::string> expanded;
 
+        // the inline emitter re-read from its Visual Effect; false when it is gone or does not read
+        bool refreshVfxEmitter();
+        // an edit of the inline emitter written into its Visual Effect (one undo step per gesture)
+        bool commitVfxEmitter(const particles::ParticleEffectDocument& edited, bool commit);
         std::string nodeKey(int node) const;
         std::string stageKey(int node) const;
         // the nodes of what is opened, and their timing; false when nothing can be shown

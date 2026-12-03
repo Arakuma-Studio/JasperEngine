@@ -71,6 +71,17 @@ namespace {
             registerPachislopImport();
         }
 
+        // the staged pack again for the suites after this one (TitleSfx reads its fonts)
+        static void TearDownTestSuite() {
+#if defined(_WIN32)
+            _putenv_s("JASPERENGINE_TITLEART_LIBRARY_DIR", "");
+#else
+            unsetenv("JASPERENGINE_TITLEART_LIBRARY_DIR");
+#endif
+            std::error_code ec;
+            fs::remove_all(library, ec);
+        }
+
         void SetUp() override {
             project = fs::temp_directory_path() / ("je_pachislop_import_" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
             fs::remove_all(project);

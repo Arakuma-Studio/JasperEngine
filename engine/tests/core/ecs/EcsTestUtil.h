@@ -5,6 +5,7 @@
 #define ECS_TEST_UTIL_H
 
 #include "Scene.h"
+#include "vfx/VfxSwitch.h"
 
 #include <string>
 #include <vector>
@@ -23,7 +24,11 @@ namespace jasperengine::test {
             "TerrainWorldSystem",
 #endif
             "LatticeSystem", "VertexAnimatorSystem", "CameraControlSystem", "UISystem", "UIDocumentSystem", "FluidSystem", "TitleArtSystem", "VideoPlayerSystem", "RenderSystem", "TrailSystem", "WaterInteractionSystem",
-            "LevelWorldSystem", "NavigationSystem", "TilemapSystem", "PhysicsSystem", "CullingSystem", "ParticleSubsystem", "AudioSystem"
+            "LevelWorldSystem", "NavigationSystem", "TilemapSystem", "PhysicsSystem", "CullingSystem", "ParticleSubsystem",
+#if JASPERENGINE_VFX_ENABLED
+            "VfxSystem",
+#endif
+            "AudioSystem"
         };
         return names;
     }

@@ -190,7 +190,9 @@ namespace jasperengine::editor {
         GenerateLighting,             // the Lighting window's Generate Lighting, from the palette (S105 R66)
         RunCatalogCommand,            // a catalog command with no menu command of its own (payload: its id)
         AssetsCreateTileRules,        // Assets > Create > 2D > Tile Rules (S106 R117)
-        ToggleTileRules               // Window > 2D > Tile Rules (S106 R105; payload: a .tilerules to open)
+        ToggleTileRules,              // Window > 2D > Tile Rules (S106 R105; payload: a .tilerules to open)
+        AssetsCreateVisualEffect,     // Assets > Create > Visual Effect (docs/specs/VFX-visual-effects.md R59)
+        ToggleVisualEffectDesigner    // Window > Visual Effects > Visual Effect Designer (VFX R78)
     };
 
 }

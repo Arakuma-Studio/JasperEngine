@@ -106,6 +106,12 @@ namespace jasperengine{
         void addCollisionPlane(Entity plane);
         void clearCollisionPlanes();
 
+        // the path the effect's Path shape and Follow Path read (docs/specs/VFX-visual-effects.md
+        // R11): the spline sampled now (`samples` 2 to 32) into the system's runtime, which keeps
+        // it (EmitterRuntime::setPath); clearPath goes back to the unit segment along +X
+        void setPath(const spline::SplineData& path, unsigned int samples = particles::kPathDefaultSamples);
+        void clearPath();
+
         // ---- deprecated (the old Action and its setters)
         void start();
         void reset();

@@ -738,6 +738,9 @@ namespace jasperengine::editor {
         bool writeLocalization();
         // assets/je-dialogue.json: Project Settings > Dialogue's variable defaults (nothing without any)
         bool writeDialogueSettings();
+        // VFX R105, AC53: each shipped .vfx rewritten without its `preview` and `library` members,
+        // with its bake files beside it when the project has them (nothing without a .vfx)
+        bool writeVisualEffects();
         bool localizationShipped = false;
         // the paths the export writes the notices to, relative to its root
         static const char* effectLicensePath();
@@ -752,6 +755,15 @@ namespace jasperengine::editor {
         static const char* openEngineLicensePath();
         // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
         static const char* dynamicLightingLicensePath();
+        // licenses/vfx-lab-LICENSE.txt when the export holds material ported from VFX.LAB (VFX
+        // AC44): a Visual Effect program (a library:vfx_* custom shader or the vfx_screen pass) or
+        // the library:halftone pass among the shaders, or a built-in pattern or sprite image
+        // (assets/vfx/patterns, assets/vfx/sprites) among the copied assets
+        static const char* vfxLicensePath();
+        bool shipsVfxShaders() const;
+        bool shipsVfxBuiltinImages() const;
+        // that notice written or removed (writeEffectLicense's part for it)
+        bool writeVfxLicense();
 
         // the first scene or prefab file with a Video Player playing an http(s) url ("" for none:
         // Android exports then need no INTERNET for videos)

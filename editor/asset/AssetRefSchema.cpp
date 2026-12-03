@@ -131,6 +131,7 @@ namespace {
             case K::LightBake: return AssetType::LightBake;
             case K::TileRules: return AssetType::TileRules;
             case K::MapSource: return AssetType::MapSource;
+            case K::VisualEffect: return AssetType::VisualEffect;
             case K::None: case K::Any: case K::ModelOrPrefab: break;
         }
         return AssetType::Unknown;
