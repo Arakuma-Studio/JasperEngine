@@ -182,6 +182,10 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 	world->maxRotation = def->maximumRotation;
 	// JASPER PATCH: contact offset
 	world->contactOffset = b2ClampFloat( def->contactOffset, 0.0f, 2.0f * B2_SPECULATIVE_DISTANCE );
+	// JASPER PATCH: chain continuous
+	world->enableChainSweep = def->enableChainSweep;
+	// JASPER PATCH: bullets against bullets
+	world->enableBulletSweep = def->enableBulletSweep;
 	world->contactPushSpeed = def->contactPushSpeed;
 	world->contactHertz = def->contactHertz;
 	world->contactDampingRatio = def->contactDampingRatio;
@@ -1808,6 +1812,46 @@ float b2World_GetContactOffset( b2WorldId worldId )
 {
 	b2World* world = b2GetWorldFromId( worldId );
 	return world->contactOffset;
+}
+
+// JASPER PATCH: chain continuous
+void b2World_EnableChainSweep( b2WorldId worldId, bool flag )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	world->enableChainSweep = flag;
+}
+
+// JASPER PATCH: chain continuous
+bool b2World_IsChainSweepEnabled( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	return world->enableChainSweep;
+}
+
+// JASPER PATCH: bullets against bullets
+void b2World_EnableBulletSweep( b2WorldId worldId, bool flag )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	world->enableBulletSweep = flag;
+}
+
+// JASPER PATCH: bullets against bullets
+bool b2World_IsBulletSweepEnabled( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	return world->enableBulletSweep;
 }
 
 b2Profile b2World_GetProfile( b2WorldId worldId )

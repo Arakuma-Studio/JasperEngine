@@ -69,6 +69,14 @@ namespace {
             {"physics2DSleep", "physics_2d_sleep", "Sleeping",
              "Bodies at rest sleep until touched (default on).",
              false, true, PhysicsWorldSettingField::Type::Bool, 0.0f, 1.0f, offsetof(ScenePhysics2DSettings, sleep)},
+            {"physics2DContinuousChains", "physics_2d_continuous_chains", "Continuous Chains",
+             "Fast bodies landing on an Edge Collider 2D, a Chain or a Tilemap Collider 2D outline stop at its surface "
+             "instead of sinking in for a step (default off: scenes step as they did before it; on for new work).",
+             false, true, PhysicsWorldSettingField::Type::Bool, 0.0f, 1.0f, offsetof(ScenePhysics2DSettings, continuousChains)},
+            {"physics2DContinuousPairs", "physics_2d_continuous_pairs", "Continuous Pairs",
+             "Two Continuous bodies are swept against each other, so a fast one does not sink into the other for a step "
+             "(default off: scenes step as they did before it; on for new work).",
+             false, true, PhysicsWorldSettingField::Type::Bool, 0.0f, 1.0f, offsetof(ScenePhysics2DSettings, continuousPairs)},
             {"physics3DVelocityIterations", "physics_3d_velocity_iterations", "Velocity Iterations",
              "Solver velocity iterations of each step (default 10; Unity's Default Solver Velocity Iterations). "
              "Friction needs 2 or more.",
@@ -194,6 +202,8 @@ void jasperengine::applyPhysicsWorldSettings(const ScenePhysics2DSettings& setti
     def.maximumLinearSpeed = settings.maxLinearSpeed;
     def.enableContinuous = settings.continuous;
     def.enableSleep = settings.sleep;
+    def.enableChainSweep = settings.continuousChains;
+    def.enableBulletSweep = settings.continuousPairs;
     // warm starting has no def field: a world starts with it on
 }
 
@@ -210,6 +220,8 @@ void jasperengine::applyPhysicsWorldSettings(const ScenePhysics2DSettings& setti
     if (b2World_IsContinuousEnabled(world) != settings.continuous){
         b2World_EnableContinuous(world, settings.continuous);
     }
+    b2World_EnableChainSweep(world, settings.continuousChains);
+    b2World_EnableBulletSweep(world, settings.continuousPairs);
     // turning sleep off wakes every body: only on a change
     if (b2World_IsSleepingEnabled(world) != settings.sleep){
         b2World_EnableSleeping(world, settings.sleep);

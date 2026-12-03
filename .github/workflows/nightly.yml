@@ -1602,7 +1602,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/free-disk
         with:
-          need: 45
+          need: 60
+      # the Android image first (JASPER_IMAGE_ANDROID: the emulator image builds FROM it), the runtime image last
+      # (JASPER_DOCKER_IMAGE, which the builds run in)
+      - uses: ./.github/actions/image
+        with:
+          target: android
       - uses: ./.github/actions/image
         with:
           target: runtime

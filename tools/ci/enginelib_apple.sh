@@ -58,9 +58,11 @@ python3 -c "import sys; v=lambda s: tuple(int(x) for x in s.split('.')[:3]); sys
     || fail "the Command Line Tools are $clt_version, below the 26.1.1 floor (R8)"
 hidden=/Applications/.enginelib-hidden-xcode
 sudo mkdir -p "$hidden"
-restore() { for app in "$hidden"/Xcode*.app; do [[ -d "$app" ]] && sudo mv "$app" /Applications/; done; sudo rmdir "$hidden" 2>/dev/null || true; }
+# (the links too: an image's Xcode.app or Xcode_26.app is a symlink to a versioned Xcode, and one whose target moved first
+# dangles, which -d does not see)
+restore() { for app in "$hidden"/Xcode*.app; do [[ -e "$app" || -L "$app" ]] && sudo mv "$app" /Applications/; done; sudo rmdir "$hidden" 2>/dev/null || true; }
 trap restore EXIT
-for app in /Applications/Xcode*.app; do [[ -d "$app" ]] && sudo mv "$app" "$hidden/"; done
+for app in /Applications/Xcode*.app; do [[ -e "$app" || -L "$app" ]] && sudo mv "$app" "$hidden/"; done
 if ls -d /Applications/Xcode*.app >/dev/null 2>&1; then fail "an Xcode is still in /Applications"; fi
 DEVELOPER_DIR="$clt" python3 tools/ci/enginelib_link.py --platform macos --editor "$EDITOR" \
     --archives "$ARCHIVES" --out "$ROOT/build/enginelib-link/command-line-tools"

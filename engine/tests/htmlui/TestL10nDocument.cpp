@@ -229,5 +229,8 @@ TEST_F(HtmlL10nTest, EveryDataModelOfAContextUsesTheTransform){
     doc = documentSystem(scene).getDocument(document.getEntity());
     ASSERT_NE(doc, nullptr);
     EXPECT_EQ(textOf(doc->GetElementById("second")), "3 coins");
+    // the document loads before its models exist, on placeholders that need the transform too; a failed
+    // call is a warning, which a Debug RmlUi (the sanitizer builds) also logs as an RMLUI_ERROR
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "Failed to execute transform function"), 0u);
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }

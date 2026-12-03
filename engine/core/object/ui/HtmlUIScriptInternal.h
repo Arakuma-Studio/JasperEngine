@@ -131,6 +131,8 @@ namespace jasperengine{
         void markWritten(const std::string& topLevel);   // HtmlUIValueDefinition::Set
         // RmlUi side: creates the model in context and binds every variable and event
         bool attach(Rml::Context* context);
+        // the l10n transform in the register of constructor's context, once (game-ui-localization.md R15)
+        static void addL10nTransform(Rml::DataModelConstructor& constructor);
         void bindEventName(const std::string& eventName);
         void detach();   // Context::RemoveDataModel
 

@@ -24,6 +24,10 @@ b2WorldDef b2DefaultWorldDef( void )
 	def.maximumRotation = B2_MAX_ROTATION;
 	// JASPER PATCH: contact offset
 	def.contactOffset = 0.0f;
+	// JASPER PATCH: chain continuous
+	def.enableChainSweep = false;
+	// JASPER PATCH: bullets against bullets
+	def.enableBulletSweep = false;
 	def.frictionMixingRule = b2_mixGeometricMean;
 	def.restitutionMixingRule = b2_mixMaximum;
 	def.enableSleep = true;

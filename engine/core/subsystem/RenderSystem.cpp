@@ -4151,6 +4151,62 @@ uint64_t RenderSystem::getTextureVariantChecks(){
     return textureVariantChecks;
 }
 
+namespace {
+    // JASPER_RENDER_OBJECT_SCAN=0 turns the job scan of update()'s meshes off (a benchmark's comparison)
+    bool& objectScanEnabled(){
+        static bool enabled = [](){
+            const char* value = std::getenv("JASPER_RENDER_OBJECT_SCAN");
+            return !(value && value[0] == '0');
+        }();
+        return enabled;
+    }
+}
+
+bool RenderSystem::isObjectScanEnabled(){
+    return objectScanEnabled();
+}
+
+void RenderSystem::setObjectScanEnabled(bool enabled){
+    objectScanEnabled() = enabled;
+}
+
+// The state conditions of update()'s mesh branch, read-only: true when it would act on the mesh
+// for anything but a move (a terrain or an instanced mesh always goes to it: the caller). A mesh
+// that loads, waits for a load, a variant or its detail levels, or has a texture update ahead
+// goes to the branch whatever its material says; else the checks a script's direct write to a
+// material can fail (its queue, alpha mode, shadow cutout, lighting, a texture stand-in that
+// became ready, an Order Independent variant still building)
+bool RenderSystem::meshStateNeedsUpdate(const MeshComponent& mesh, uint32_t readyEpoch) const{
+    if (!mesh.loadCalled || !mesh.loaded || mesh.needReload || mesh.needVariantReload || mesh.loadFailed || mesh.loadMissingBuffer)
+        return true;
+    bool expectedTransparent = false;
+    for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+        const Submesh& submesh = mesh.submeshes[s];
+        if (submesh.needUpdateTexture || (submesh.oit && !submesh.oit->loaded))
+            return true;
+        if (lastMeshLodEnabled && isMeshLodPending(const_cast<Submesh&>(submesh)))
+            return true;
+        bool blended = false;
+        bool alphaBlend = false;
+        resolveSubmeshRenderState(mesh, submesh, submesh.manifest ? &submesh.manifestState : nullptr, blended, alphaBlend);
+        expectedTransparent = expectedTransparent || alphaBlend;
+        if (submesh.alphaBlend != alphaBlend)
+            return true;
+        const MaterialAlphaMode alphaMode = submesh.material.alphaMode;
+        if (alphaMode != MaterialAlphaMode::AUTO && submesh.textureShadow != (alphaMode == MaterialAlphaMode::MASK))
+            return true;
+        const bool shaderAlphaMask = (submesh.shaderProperties & (1u << 24)) != 0;
+        const bool shaderAlphaOpaque = (submesh.shaderProperties & (1u << 25)) != 0;
+        if (shaderAlphaMask != (alphaMode == MaterialAlphaMode::MASK) || shaderAlphaOpaque != (alphaMode == MaterialAlphaMode::ALPHA_OPAQUE))
+            return true;
+        if (submesh.loadedLighting != submesh.material.lighting)
+            return true;
+        if (submesh.textureStandInEpoch != 0 && submesh.textureStandInEpoch != readyEpoch)
+            return true;
+    }
+    return mesh.autoTransparency && mesh.derivedTransparent != expectedTransparent;
+}
+
 bool RenderSystem::loadedVariantMatches(const Submesh& submesh, const SubmeshShaderVariant& variant, const SubmeshShaderVariant* extraPass){
     if (variant.properties != submesh.shaderProperties)
         return false;
@@ -20181,13 +20237,65 @@ void RenderSystem::update(double dt){
     }
 
     JE_PROFILE_SCOPE("Render Objects");
+    // The meshes' state is polled every update (a script may write a material's fields): with many
+    // objects the job workers check them, and the loop below acts only on the meshes that changed,
+    // moved, load or wait for something. A frame that may touch every mesh (detail levels toggled,
+    // a texture made again, a lent texture) and a small scene check them all here, as before
+    const uint32_t meshComponentId = scene->getComponentId<MeshComponent>();
+    objectUpdateStats = RenderObjectUpdateStats();
+    objectUpdateStats.objects = (uint32_t)transforms->size();
+    objectUpdateStats.scanned = isObjectScanEnabled() && transforms->size() >= OBJECT_SCAN_MIN && !meshLodToggled && !rendersMayBeOutdated &&
+                                !hasLentTextures();
+    if (objectUpdateStats.scanned){
+        JE_PROFILE_SCOPE("Render Object Scan");
+        objectNeedsUpdate.resize((size_t)transforms->size());
+        const uint32_t readyEpoch = TexturePool::getReadyEpoch();
+        const uint32_t terrainId = scene->getComponentId<TerrainComponent>();
+        const uint32_t instancedId = scene->getComponentId<InstancedMeshComponent>();
+        jobs::ParallelForOptions options;
+        options.grain = 128;
+        jobs::parallelFor((size_t)transforms->size(), [&](size_t i){
+            const Entity entity = transforms->getEntity(i);
+            const Signature signature = scene->getSignature(entity);
+            const Transform& transform = transforms->getComponentFromIndex(i);
+            if (!signature.test(meshComponentId) || signature.test(terrainId) || signature.test(instancedId)){
+                objectNeedsUpdate[i] = OBJECT_UPDATE_ALL;
+                return;
+            }
+            const MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+            if (meshStateNeedsUpdate(mesh, readyEpoch))
+                objectNeedsUpdate[i] = OBJECT_UPDATE_ALL;
+            else if (transform.needUpdate || transform.needUpdateChildVisibility || mesh.needUpdateAABB)
+                objectNeedsUpdate[i] = OBJECT_UPDATE_MOVED;
+            else
+                objectNeedsUpdate[i] = OBJECT_UPDATE_NONE;
+        }, options);
+    }
     for (int i = 0; i < transforms->size(); i++){
         Transform& transform = transforms->getComponentFromIndex(i);
+
+        const uint8_t needs = objectUpdateStats.scanned ? objectNeedsUpdate[(size_t)i] : (uint8_t)OBJECT_UPDATE_ALL;
+        if (needs == OBJECT_UPDATE_NONE){
+            // a mesh with nothing to do: not moved, so only a moved view asks it for anything
+            objectUpdateStats.meshesSkipped++;
+            if (mainCamera.needUpdate){
+                const Entity entity = transforms->getEntity(i);
+                updateViewDependents(i, entity, scene->getSignature(entity), transform, mainCamera, mainCameraTransform);
+            }
+            continue;
+        }
 
         Entity entity = transforms->getEntity(i);
         Signature signature = scene->getSignature(entity);
 
-        if (signature.test(scene->getComponentId<MeshComponent>())){
+        if (needs == OBJECT_UPDATE_MOVED){
+            // moved, its state as loaded: its bounds, then what every moved object updates (below)
+            objectUpdateStats.meshesMoved++;
+            MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+            if (mesh.needUpdateAABB || transform.needUpdate)
+                updateMeshWorldBounds(entity, signature, mesh, transform, nullptr);
+        }else if (signature.test(meshComponentId)){
+            objectUpdateStats.meshesVisited++;
             MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
 
             TerrainComponent* terrain = scene->findComponent<TerrainComponent>(entity);
