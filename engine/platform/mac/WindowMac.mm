@@ -17,6 +17,8 @@ namespace {
     std::function<void(int, int)> gResizeCallback;
     int gDrawableWidth = 0;
     int gDrawableHeight = 0;
+    // the content size create() asked for, which AppKit may have cut to the screen
+    NSSize gAskedContentSize{};
 
     bool gCursorHidden = false;
     bool gCursorCaptured = false;
@@ -79,11 +81,13 @@ void WindowMac::showHeadless() {
     [gWindow setHasShadow:NO];
     [gWindow orderBack:nil];
     // nobody sees this window, so its size is in backing pixels: the frames, input shots and
-    // --screenshot are the asked size (--resolution), not twice it on a Retina screen
-    const CGFloat scale = gWindow.backingScaleFactor;
-    if (gContentView && scale > 0.0 && scale != 1.0) {
-        const NSSize points = gContentView.bounds.size;
-        [gWindow setContentSize:NSMakeSize(points.width / scale, points.height / scale)];
+    // --screenshot are the asked size (--resolution), not twice it on a Retina screen. From the
+    // asked size, not the content's: AppKit fits a resizable window to the screen's visible area
+    // when it is made (1280x720 became 1280x663 points under a 1280x800 screen's menu bar and Dock),
+    // and setContentSize does not fit it again
+    const CGFloat scale = gWindow.backingScaleFactor > 0.0 ? gWindow.backingScaleFactor : 1.0;
+    if (gContentView) {
+        [gWindow setContentSize:NSMakeSize(gAskedContentSize.width / scale, gAskedContentSize.height / scale)];
         refreshDrawableSize();
     }
 }
@@ -110,6 +114,7 @@ void WindowMac::create(const WindowMacConfig& config) {
 
     const NSRect contentRect = NSMakeRect(0, 0, std::max(config.width, 1),
                                           std::max(config.height, 1));
+    gAskedContentSize = contentRect.size;
     gWindow = [[NSWindow alloc] initWithContentRect:contentRect
                                           styleMask:style
                                             backing:NSBackingStoreBuffered
