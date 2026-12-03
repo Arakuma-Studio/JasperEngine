@@ -144,6 +144,8 @@ namespace jasperengine{
             uint32_t splitUniformSlots = 0; // the slots whose bytes differed (bit 31: other blocks)
             uint32_t splitBindingParts = 0; // 1 vertex buffers, 2 their offsets, 4 index buffer, 8 views, 16 samplers
             uint32_t appendedInstances = 0; // instances appended without a draw of their own (appendInstance)
+            uint32_t predictedRepeats = 0;  // draws the instance fast path's verify mode predicted to join
+            uint32_t mispredictedRepeats = 0; // of those, the ones that did not join (a per-object input missed)
         };
 
         static void setEnabled(bool enabled);
@@ -182,6 +184,11 @@ namespace jasperengine{
         // `last`'s last held draw in all but its object block would have added. False (nothing appended)
         // when no batch is held, its last draw was not `last`'s, or the block is not an object block
         static bool appendInstance(SokolObject* last, const void* objectBlock, unsigned int size);
+        // (the instance fast path's verify mode) the next held draw is one the fast path would have
+        // appended after `last`'s: it must join the held batch, else it is counted and logged
+        static void predictRepeat(SokolObject* last);
+        // whether appendInstance after `last` would append (a held batch whose last draw is its)
+        static bool canAppend(SokolObject* last);
     };
 
     class SokolObject{
@@ -458,6 +465,8 @@ namespace jasperengine{
         void setNextDrawBatch(SokolObject* variant, int objectSlot, float lodFade);
         // SokolDrawBatch::appendInstance after this object's held draw
         bool appendBatchInstance(const void* objectBlock, unsigned int size);
+        void predictBatchRepeat(bool predict);
+        bool canAppendBatchInstance();
         // per-instance data of this draw in the frame's stream buffer instead of the vertex buffer
         // fromBufferId (the same layout): false when it does not fit this frame
         bool bindStreamVertexBuffer(uint32_t fromBufferId, const void* data, size_t bytes);
