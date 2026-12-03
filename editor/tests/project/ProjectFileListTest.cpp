@@ -268,6 +268,7 @@ TEST_F(ProjectFileListTest, LinksAnswerAsAColdWalkDoes) {
     fs::create_directory_symlink("levels_real", dir.path() / "levels", ec);
     ASSERT_FALSE(ec) << ec.message();
     expectTheSame("a folder moved behind a link", false);
+    EXPECT_NE(listed("levels/Models.scene"), listed("levels_real/Models.scene")) << "what a link leads to is listed once";
 
     // the link retargeted to another folder
     fs::create_directories(dir.path() / "levels_other");

@@ -44,6 +44,17 @@ namespace {
         return ext;
     }
 
+    // `relative` is a link, or reached through one
+    bool projectFileListThroughLink(const fs::path& root, const std::string& relative) {
+        fs::path path = root;
+        for (const fs::path& part : FileUtils::pathFromUtf8(relative)) {
+            path /= part;
+            std::error_code ec;
+            if (fs::is_symlink(fs::symlink_status(path, ec))) return true;
+        }
+        return false;
+    }
+
     bool projectFileListUnder(const std::string& path, const std::string& folder) {
         return folder.empty() || (path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && path[folder.size()] == '/');
     }
@@ -247,13 +258,11 @@ bool ProjectFileList::applyJournal(bool barrier) {
         // a link arriving (a folder moved and a link to it put in its place, a file link): the walk
         // lists what a link leads to once, by its real path (LinkedDirectoryIterator,
         // normalizeToProjectRelative), which the journal's names cannot tell: from now on it walks
-        if (inside && change.kind != FileChangeKind::Removed) {
-            std::error_code linkEc;
-            if (fs::is_symlink(fs::symlink_status(root / FileUtils::pathFromUtf8(rel), linkEc))) {
-                linked = true;
-                valid = false;
-                return false;
-            }
+        // (the watcher of a linked folder names its files through the link: any part of the path)
+        if (inside && change.kind != FileChangeKind::Removed && projectFileListThroughLink(root, rel)) {
+            linked = true;
+            valid = false;
+            return false;
         }
         counters.changesApplied++;
         switch (change.kind) {
