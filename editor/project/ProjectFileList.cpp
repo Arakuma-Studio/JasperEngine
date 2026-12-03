@@ -244,6 +244,17 @@ bool ProjectFileList::applyJournal(bool barrier) {
         const bool inside = relativeOf(change.path, rel);
         const bool oldInside = change.kind == FileChangeKind::Moved && relativeOf(change.oldPath, oldRel);
         if ((inside && projectFileListDecidesFolders(rel)) || (oldInside && projectFileListDecidesFolders(oldRel))) return false;
+        // a link arriving (a folder moved and a link to it put in its place, a file link): the walk
+        // lists what a link leads to once, by its real path (LinkedDirectoryIterator,
+        // normalizeToProjectRelative), which the journal's names cannot tell: from now on it walks
+        if (inside && change.kind != FileChangeKind::Removed) {
+            std::error_code linkEc;
+            if (fs::is_symlink(fs::symlink_status(root / FileUtils::pathFromUtf8(rel), linkEc))) {
+                linked = true;
+                valid = false;
+                return false;
+            }
+        }
         counters.changesApplied++;
         switch (change.kind) {
             case FileChangeKind::Added:
@@ -299,15 +310,19 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
         sorted.clear();
         return sorted;
     }
-    if (!journalUsable() || linked) {
-        // nothing vouches for what changed: walked as before, every call
+    const bool usable = journalUsable();
+    if (!usable || linked) {
+        // nothing vouches for what changed: walked as before, every call (once the walk meets no
+        // link any more, the journal follows on from it)
         if (pending) {
             pending->task.wait();
             pending.reset();
         }
         walkNow();
-        valid = false;
-        journalVouched = false;
+        if (!usable || linked) {
+            valid = false;
+            journalVouched = false;
+        }
     } else if (!valid) {
         // the walk prime() started (or one now), then what the journal holds since it began
         if (!takePrime()) walkNow();
@@ -315,7 +330,7 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
     } else if (!applyJournal(barrier)) {
         walkNow();
     }
-    if (valid) journalVouched = true;
+    if (valid) journalVouched = !linked;
     walkBlind();
     if (sortedDirty) {
         sorted.clear();

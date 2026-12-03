@@ -160,14 +160,18 @@ namespace {
         }
         // the journal's answers, then a cold walk's (the watcher stopped: every file listed and read
         // again, an index that has read nothing)
-        void expectTheSame(const std::string& after) {
+        // `fromTheJournal` false: a link is in the project, the list walks (what a link leads to is
+        // listed once, by its real path, which the journal's names cannot tell)
+        void expectTheSame(const std::string& after, bool fromTheJournal = true) {
             ProjectFileList& list = *project->getProjectFileList();
             // a frame of the editor (FSEvents' barrier is taken once per frame)
             FileWatchService::get().pump(0.0);
             const size_t walksBefore = list.stats().walks;
             const Answers journal = answers(ModelUsageIndex::get());
-            EXPECT_EQ(list.stats().walks, walksBefore) << after << ": the journal answered without a walk";
-            EXPECT_TRUE(list.vouched()) << after;
+            if (fromTheJournal) {
+                EXPECT_EQ(list.stats().walks, walksBefore) << after << ": the journal answered without a walk";
+                EXPECT_TRUE(list.vouched()) << after;
+            }
 
             service.stopWatching();
             ModelUsageIndex cold;
@@ -236,6 +240,51 @@ TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
     EXPECT_TRUE(listed("node_modules/lib/fade.lua"));
     EXPECT_FALSE(listed("docs/more.lua"));
     EXPECT_GT(project->getProjectFileList()->stats().changesApplied, 0u);
+}
+
+// Links (the nightly of 12-03: a folder moved and a link put in its place was listed under both
+// names): the walk lists what a link leads to once, by its real path; a link arriving makes the list
+// walk, a hard link is a file of its own, and once the links are gone the journal answers again
+TEST_F(ProjectFileListTest, LinksAnswerAsAColdWalkDoes) {
+    (void)project->getProjectFileList()->files();
+    // a hard link: a second name of a file, listed as a file of its own by both
+    std::error_code ec;
+    fs::create_hard_link(dir.path() / "prefabs" / "Wheel.prefab", dir.path() / "prefabs" / "WheelHard.prefab", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    expectTheSame("a hard link");
+    EXPECT_TRUE(listed("prefabs/WheelHard.prefab"));
+
+    // links: where this process may make them (Windows without the privilege may not)
+    fs::create_symlink("Bullet.prefab", dir.path() / "prefabs" / "BulletLink.prefab", ec);
+    if (ec) {
+        std::fprintf(stderr, "no symbolic links here (%s): the hard link case only\n", ec.message().c_str());
+        return;
+    }
+    expectTheSame("a file link", false);
+    EXPECT_FALSE(listed("prefabs/BulletLink.prefab")) << "a file link is the file it leads to";
+
+    // a folder moved and a link to it put in its place
+    fs::rename(dir.path() / "levels", dir.path() / "levels_real");
+    fs::create_directory_symlink("levels_real", dir.path() / "levels", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    expectTheSame("a folder moved behind a link", false);
+
+    // the link retargeted to another folder
+    fs::create_directories(dir.path() / "levels_other");
+    fs::copy_file(dir.path() / "levels_real" / "Models.scene", dir.path() / "levels_other" / "Other.scene");
+    fs::remove(dir.path() / "levels");
+    fs::create_directory_symlink("levels_other", dir.path() / "levels", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    expectTheSame("the link retargeted", false);
+
+    // the links removed: the journal answers again
+    fs::remove(dir.path() / "levels");
+    fs::remove(dir.path() / "prefabs" / "BulletLink.prefab");
+    // (the first call walks, meets no link, and the journal follows on from that walk)
+    FileWatchService::get().pump(0.0);
+    (void)project->getProjectFileList()->files();
+    expectTheSame("the links removed");
+    EXPECT_TRUE(listed("levels_real/Models.scene"));
 }
 
 // A watcher overflow (inotify's queue, ReadDirectoryChangesW's buffer, FSEvents' MustScanSubDirs,
