@@ -196,9 +196,8 @@ async def test_a_2d_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
 POSES_2D = """local out = {}
 for i = 0, 7 do
   local rb = object('Crate' .. i):getRigidbody2D()
-  local x, y = rb:getPositionXY()
-  local vx, vy = rb:getLinearVelocityXY()
-  out[#out + 1] = string.format('%.9g %.9g %.9g %.9g %.9g', x, y, rb.angle or 0, vx, vy)
+  local p, v = rb.position, rb.linearVelocity
+  out[#out + 1] = string.format('%.9g %.9g %.9g %.9g %.9g', p.x, p.y, rb.angle or 0, v.x, v.y)
 end
 return table.concat(out, ';')"""
 
