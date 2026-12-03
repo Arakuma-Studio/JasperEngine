@@ -325,15 +325,15 @@ namespace {
         std::vector<tinyobj::shape_t> shapes;
         std::vector<tinyobj::material_t> materials;
         std::string warn, err;
-        tinyobj::FileReader::externalFunc = readFileToString;
         const std::string text = readFileToString(path.c_str());
         if (text.empty()){
             if (error) *error = "cannot read " + path;
             return false;
         }
         std::istringstream stream(text);
-        tinyobj::MaterialFileReader materialReader(FileData::getBaseDir(path));
-        if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, &stream, &materialReader)){
+        // no material reader: a particle mesh uses nothing of the .mtl, and tinyobj reads one
+        // through a process-wide hook that only MeshSystem sets, once (a write here raced its loads)
+        if (!tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, &stream, nullptr)){
             if (error) *error = err;
             return false;
         }
