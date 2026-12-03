@@ -202,6 +202,22 @@ B2_API void b2World_SetContactOffset( b2WorldId worldId, float contactOffset );
 /// Get the gap kept between touching shapes.
 B2_API float b2World_GetContactOffset( b2WorldId worldId );
 
+// JASPER PATCH: chain continuous
+/// Enable/disable sweeping fast shapes against the chain segments they enter. @see b2WorldDef::enableChainSweep
+B2_API void b2World_EnableChainSweep( b2WorldId worldId, bool flag );
+
+// JASPER PATCH: chain continuous
+/// Is the chain sweep enabled?
+B2_API bool b2World_IsChainSweepEnabled( b2WorldId worldId );
+
+// JASPER PATCH: bullets against bullets
+/// Enable/disable sweeping bullets against other bullets. @see b2WorldDef::enableBulletSweep
+B2_API void b2World_EnableBulletSweep( b2WorldId worldId, bool flag );
+
+// JASPER PATCH: bullets against bullets
+/// Is the bullet sweep enabled?
+B2_API bool b2World_IsBulletSweepEnabled( b2WorldId worldId );
+
 /// Enable/disable constraint warm starting. Advanced feature for testing. Disabling
 /// sleeping greatly reduces stability and provides no performance gain.
 B2_API void b2World_EnableWarmStarting( b2WorldId worldId, bool flag );

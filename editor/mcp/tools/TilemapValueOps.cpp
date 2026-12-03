@@ -29,7 +29,6 @@ namespace {
 namespace tm = jasperengine::editor::tilemap;
 
 constexpr const char* kValueGridChars = "#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@$%&*+=?!";
-constexpr const char* kValuesDoc = "jasper://docs/tilemaps";
 
 Problem valueProblem(const std::string& kind, const std::string& field, const std::string& message, const std::string& fix) {
     Problem p;

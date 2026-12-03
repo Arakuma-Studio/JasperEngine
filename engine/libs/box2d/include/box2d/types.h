@@ -118,6 +118,16 @@ typedef struct b2WorldDef
 	/// 0 .. 2 * B2_SPECULATIVE_DISTANCE, the reach of the broad-phase margins.
 	float contactOffset;
 
+	// JASPER PATCH: chain continuous
+	/// Sweep a fast shape against a chain segment it enters although its centroid finishes in front of
+	/// the segment's line (false by default: Box2D 3.1's test, which lets it sink in for a step).
+	bool enableChainSweep;
+
+	// JASPER PATCH: bullets against bullets
+	/// Sweep a bullet against other bullets in a single-threaded world (false by default: Box2D 3.1
+	/// skips them, so two bullets can sink into each other for a step).
+	bool enableBulletSweep;
+
 	/// Mixing rule for friction. Default is b2_mixGeometricMean.
 	b2MixingRule frictionMixingRule;
 
