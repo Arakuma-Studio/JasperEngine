@@ -851,11 +851,18 @@ namespace {
         // one stretch of emitter time: a seek runs whole ticks as a seek does (no events), a
         // frame advances as a particle system does (at most four ticks)
         void runEmitter(VfxiEmitter& e, const particles::EmitterInput& input, double seconds, bool exact){
-            if (!(seconds > 0.0))
-                return;
             particles::EmitterRuntime& runtime = e.state.runtime;
             const particles::ParticleProgram* program = runtime.program();
             if (!program)
+                return;
+            if (seconds == 0.0 && runtime.isAnalytic()){
+                // an Analytic emitter takes the frame's transform when it advances: at exactly its
+                // start (nothing to run) its age-0 particles would draw where the runtime last was,
+                // the origin on a fresh one (surge_cannon's determinism finding)
+                runtime.advance(input, 0.0);
+                return;
+            }
+            if (!(seconds > 0.0))
                 return;
             if (!exact || runtime.isAnalytic()){
                 // an Analytic emitter's time is its state: advancing is exact

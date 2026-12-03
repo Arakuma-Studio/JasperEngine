@@ -452,6 +452,33 @@ TEST(VfxInstance, PathBindingsLandOnTheirPoints){
     expectNear(positionOf(instance->frame().layers[1].world), Vector3(1.0f, 1.0f, 7.0f), 1e-3f, "the authored path again");
 }
 
+// R7, R10: an Analytic emitter shown at exactly its layer's start (a seek to a marker) is at its
+// placement from that first frame: its particles' box is around the path's end, not around the
+// origin a fresh emitter starts from (surge_cannon's age-0 spray drew there on its first preview)
+TEST(VfxInstance, AnalyticEmitterAtItsStartIsAtItsPlace){
+    VfxDocument doc;
+    doc.duration = 1.0f;
+    doc.paths.set("p", linePath(Vector3(0.0f, 0.0f, 0.0f), Vector3(4.0f, 0.0f, 0.0f)));
+    Layer spray = makeLayer("s", LayerType::Particles, 0);
+    spray.start.seconds = 0.5f;
+    spray.hasDuration = true;
+    spray.duration = 0.3f;
+    spray.hasPlacement = true;
+    spray.placement.path = "p";
+    spray.placement.pinned = true;
+    spray.placement.at = 1.0f;
+    spray.inlineEmitter = burstEmitter(8, 0.4f);
+    doc.layers.set("s", spray);
+    std::unique_ptr<VfxInstance> instance = VfxInstance::create();
+    instance->setEffect(VfxEffectAsset::fromDocument(doc));
+    instance->setTime(0.5);
+    instance->update(frameStep(0.0));
+    const VfxBounds box = instance->bounds();
+    ASSERT_FALSE(box.empty) << "the emitter is live at its start";
+    EXPECT_GT(box.max.x - box.min.x, 0.05f) << "the emitter's own box, not only its place";
+    expectNear((box.min + box.max) * 0.5f, Vector3(4.0f, 0.0f, 0.0f), 0.05f, "around the path's end");
+}
+
 // R44: the bake recipe is the same for the same document, ignores the preview and library
 // members (an export strips them) and changes with anything a bake would draw
 TEST(VfxInstance, RecipeHashIsStable){
