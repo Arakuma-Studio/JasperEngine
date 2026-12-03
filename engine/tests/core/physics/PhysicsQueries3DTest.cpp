@@ -21,6 +21,7 @@
 #include "math/Ray.h"
 #include "object/Model.h"
 #include "physics/PhysicsQueries3D.h"
+#include "pool/TextureDataPool.h"
 #include "registry/PhysicsLayers.h"
 #include "script/ScriptRuntime.h"
 #include "subsystem/MeshSystem.h"
@@ -53,6 +54,7 @@ namespace {
         std::unique_ptr<Scene> scene;
         float updateTime = 0.0f;
         std::vector<uint8_t> heights;
+        std::string heightMapId;
         bool hitTriggers = true;
         bool hitBackfaces = false;
 
@@ -69,6 +71,11 @@ namespace {
 
         void TearDown() override{
             scene.reset();
+            // the pool's entry outlives the scene and points into `heights`, freed with this
+            // fixture: the next test of the same name (--gtest_repeat) would get it back from
+            // setData and read freed pixels
+            if (!heightMapId.empty())
+                TextureDataPool::remove(heightMapId);
             Engine::setUpdateTime(updateTime);
             Physics::setQueriesHitTriggers(hitTriggers);
             Physics::setQueriesHitBackfaces(hitBackfaces);
@@ -128,8 +135,8 @@ namespace {
             TerrainComponent component;
             component.terrainSize = 8.0f;
             component.maxHeight = 255.0f / 128.0f;  // the level byte 128: 1 m
-            component.heightMap.setData(std::string("physics-queries-") + ::testing::UnitTest::GetInstance()->current_test_info()->name(),
-                                        TextureData(MAP, MAP, (unsigned int)heights.size(), ColorFormat::RED, 1, heights.data()));
+            heightMapId = std::string("physics-queries-") + ::testing::UnitTest::GetInstance()->current_test_info()->name();
+            component.heightMap.setData(heightMapId, TextureData(MAP, MAP, (unsigned int)heights.size(), ColorFormat::RED, 1, heights.data()));
             // built: the collider reads the map, not a node tree this scene has no system to make
             component.needUpdateTerrain = false;
             component.heightMapLoaded = true;
