@@ -3493,3 +3493,39 @@ entities:
         ids:
           - id: a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3
             entity: 1116
+  - type: Entity
+    entity: 1120
+    name: VisualEffectComponent
+    components:
+      transform:
+        position: [119, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      visualeffect:
+        enabled: false
+        effect: ""
+        playOnAwake: false
+        loop: off
+        speed: 2.5
+        time: 0.4
+        driveTime: true
+        useUnscaledTime: true
+        autoRandomSeed: false
+        seed: 7
+        stopAction: callback
+        screenEffects: false
+        renderMode: auto
+        paths:
+          - path: flight
+            mode: endpoints
+            from: [1, 2, 3]
+            to: [4, 5, 6]
+        overrides:
+          - name: power
+            type: float
+            value: 1.5
