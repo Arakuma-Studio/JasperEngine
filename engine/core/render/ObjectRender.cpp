@@ -191,6 +191,14 @@ const char* ObjectRender::getBatchLinkFailure() const{
     return backend.getBatchLinkFailure();
 }
 
+bool ObjectRender::canAppendBatchInstance(){
+    return backend.canAppendBatchInstance();
+}
+
+void ObjectRender::predictBatchRepeat(bool predict){
+    backend.predictBatchRepeat(predict);
+}
+
 bool ObjectRender::appendBatchInstance(const void* objectBlock, unsigned int size){
     return backend.appendBatchInstance(objectBlock, size);
 }

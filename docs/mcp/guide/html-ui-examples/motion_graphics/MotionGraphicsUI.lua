@@ -50,7 +50,8 @@ function MotionGraphicsUI:onDocumentLoad()
 
     local logo = byId(doc, "logo")
     local drawable = anime.createDrawable(logo)
-    local motion = anime.createMotionPath(byId(doc, "orbit"))
+    -- (nil when the document has no #orbit path)
+    local motion = assert(anime.createMotionPath(byId(doc, "orbit")), "MotionGraphicsUI: no #orbit path")
     local timeline = anime.createTimeline({
         defaults = { ease = "outCubic" },
         onRender = function(animation)

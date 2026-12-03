@@ -95,6 +95,7 @@ namespace jasperengine::editor{
     class ScriptPropertyCache;  // editor/util/ScriptPropertyCache.h
     class ScriptAttach;         // editor/util/ScriptAttach.h
     class FbxImportQueue;       // editor/model/FbxImportQueue.h
+    class ProjectFileList;      // editor/project/ProjectFileList.h
     struct BakedPrefab;
     namespace vcs {
         class VcsService;
@@ -1415,6 +1416,7 @@ namespace jasperengine::editor{
         // and the modules a build needs, what the build ships (S34)
         friend class ModuleUsageDetector;
         friend class ScriptAttach;
+        friend class ModelUsageIndex;
         std::shared_ptr<PlaySession> buildRuntimeSceneStack(uint32_t sceneId, std::vector<size_t>& stackIndices);
         Entity getSceneCamera(const SceneProject* sceneProject) const;
         void cleanupPlaySession(const std::shared_ptr<PlaySession>& session);
@@ -1712,7 +1714,8 @@ namespace jasperengine::editor{
         void applyFirstDrawSettings(SceneProject* sceneProject) const;
         // The project's own CMake build's content (<internal>/cooked): the scene (as `sceneId` when
         // not 0: a Play copy of it) and the build's prefabs, cooked as a build cooks them
-        void writeCookedScene(SceneProject* sceneProject, uint32_t sceneId = 0);
+        // `withPrefabs` false: the scene alone (a pass over many scenes cooks the prefabs once, after them)
+        void writeCookedScene(SceneProject* sceneProject, uint32_t sceneId = 0, bool withPrefabs = true);
         // `body` with the scene as its file would hold it now (unsaved edits included), decoded into
         // a scratch scene: what a build cooks, nothing the editor's drawing or loading made in it.
         // False (with why) when it cannot be written: a save that would lose a GameObject.
@@ -1721,7 +1724,27 @@ namespace jasperengine::editor{
         void clearCookedScene(uint32_t sceneId);
         bool hasCookedScene(uint32_t sceneId) const;
         bool hasMissingCookedScenes() const;
+        // Every scene without its cooked file, now (the script build's need); the pass a frame runs
+        // (updateGeneratedSources) ends here first
         void writeMissingCookedScenes();
+        // One scene without its cooked file (it could not be cooked: false)
+        bool cookMissingScene(SceneProject& sceneProject);
+        // The cook pass updateGeneratedSources runs a scene a frame (#515: one frame cooked every
+        // scene and, after each, every prefab), the open and selected scenes first, then the build's
+        struct CookPass {
+            uint64_t id = 0;
+            std::vector<uint32_t> queue;
+            size_t next = 0;
+            bool cookedAny = false;
+            bool active = false;
+            std::vector<std::filesystem::path> prefabs;   // the build's, loaded ahead of their cook
+            size_t nextPrefab = 0;
+            bool prefabsListed = false;
+        };
+        CookPass cookPass;
+        uint64_t cookPassCounter = 0;
+        void startCookPass();
+        void stepCookPass(double budgetMs);
         // main.cpp, CMakeLists.txt, scene_scripts.cpp and the cache's game.json
         void configureGenerator();
         void saveModifiedChildScenes(uint32_t sceneId, std::function<void(bool)> callback = nullptr);
@@ -1760,6 +1783,41 @@ namespace jasperengine::editor{
         bool clearEntityReferencesInScene(SceneProject& sceneProject, uint32_t sceneId);
         void purgeReferencesToScene(uint32_t sceneId);
         std::vector<std::filesystem::path> findProjectFiles(const std::function<bool(const std::string&)>& matches) const;
+        // The project's files as findProjectFiles walks them, kept from the file watcher's journal
+        // (main thread; another thread walks)
+        std::unique_ptr<ProjectFileList> projectFileList;
+        void startProjectFileList();
+        // The project scripts' text, read again only when the journal says a file changed
+        struct ScriptTexts {
+            uint64_t listVersion = 0;
+            bool valid = false;
+            std::map<std::string, std::pair<uint64_t, std::string>> texts;   // relative -> {serial, text}
+            std::map<std::string, bool> mentions;                            // scriptsMention's answers
+        };
+        mutable ScriptTexts scriptTexts;
+        // What collectAllPrefabs reads of a prefab file it has not loaded (its nested prefabs and its
+        // scripts' prefab properties, {guid, path} as written), by the file's size and time
+        struct PrefabRefs {
+            uint64_t size = 0;
+            int64_t mtime = 0;
+            std::vector<std::pair<std::string, std::string>> refs;
+            // its C++ scripts {path, header, class} (appendPrefabCppScripts)
+            std::vector<std::array<std::string, 3>> cppScripts;
+        };
+        mutable std::map<std::string, PrefabRefs> prefabRefsCache;
+        // A prefab file as the shader keys read it (its linked .material files applied), kept while
+        // the file and every .material file are unchanged (the file list's serials)
+        struct ShaderKeyPrefabFile {
+            uint64_t serial = 0;
+            uint64_t materials = 0;
+            Prefab prefab;
+        };
+        mutable std::map<std::string, std::shared_ptr<ShaderKeyPrefabFile>> shaderKeyPrefabFiles;
+        uint64_t materialFilesKey() const;
+        const std::map<std::string, std::pair<uint64_t, std::string>>& projectScriptTexts() const;
+        // the list answers on the main thread; another thread (an export's) walks and reads
+        bool usesProjectFileList() const;
+        std::vector<std::string> readProjectScripts() const;
         void openSceneInternal(fs::path filepath, uint32_t sceneToClose);
 
         // The standalone build reads shaders from the editor cache (JASPERENGINE_SHADER_PATH)
@@ -1777,7 +1835,10 @@ namespace jasperengine::editor{
         // What a closed scene needs, computed from its file: its keys (the file's, what its content
         // needs) and the prefabs it lists, which become sceneProject's. False with error when
         // the file cannot be read as a scene.
-        bool readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error);
+        // the build's prefabs as the shader keys read them (Project.cpp)
+        struct ShaderKeyPrefabs;
+        bool readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error,
+                                       const ShaderKeyPrefabs* prefabs = nullptr);
         // After a save: the file holds these keys, so closing it reads nothing
         void rememberSavedShaderKeys(const SceneProject& sceneProject, const std::string& sha1);
         // Forgets the prefab assets a read brought in, which no scene has an instance of
@@ -1940,10 +2001,14 @@ namespace jasperengine::editor{
         // its GameObjects and every prefab of the build (one a script spawns into it), in every
         // lighting setup they can make (see ShaderVariantCollector)
         void collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys) const;
+        // The build's prefabs as those keys read them (every scene's the same): gathered once for a
+        // pass over many scenes, and what the gathering loaded goes with it
+        std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> gatherShaderKeyPrefabs() const;
+        void collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const ShaderKeyPrefabs& prefabs) const;
         // The shader keys a save writes into the scene file (shaderKeys): what the content needs
         // (collectRequiredShaderKeys) and the keys it had (its file's), never what
         // has drawn, so the same scene saves the same list whatever rendered before
-        void collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys) const;
+        void collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const ShaderKeyPrefabs* prefabs = nullptr) const;
 
         // <internal>/cooked: the project's own CMake build's game.json, scenes and prefabs
         std::filesystem::path getCookedCacheDir() const;
@@ -2770,6 +2835,16 @@ namespace jasperengine::editor{
 
         void updateGeneratedSources();
         void markGeneratedSourcesDirty();
+        // The cook pass of the scenes without their cooked file (the editor_status job "cook_scenes")
+        struct CookProgress {
+            uint64_t pass = 0;
+            size_t done = 0;
+            size_t total = 0;
+            bool active = false;
+        };
+        CookProgress getCookProgress() const;
+        // cancel_job: the pass stops; what it left is cooked by the next one, or when a script build needs it
+        void cancelCookPass();
         // Exporter::runExport, around its whole run (any thread): updateGeneratedSources waits until
         // the export has finished, keeping the dirty flag, so what changed meanwhile is regenerated
         // after it. Waits for a regeneration in progress.
@@ -3157,6 +3232,8 @@ namespace jasperengine::editor{
         const Organisation& getOrganisation() const { return organisation; }
         // Brought up to date first (the database and the labels may have changed)
         AssetSearchIndex& getAssetSearchIndex();
+        // The project's file list (findProjectFiles' walk, kept from the watcher's journal); null before a project opens
+        ProjectFileList* getProjectFileList() const { return projectFileList.get(); }
         // The Missing Assets lists, brought up to date with the database and the index
         MissingAssetTracker& getMissingAssets();
         // The roots reference hints are relative to (assets and Lua directories), project-relative

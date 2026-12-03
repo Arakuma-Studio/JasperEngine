@@ -2161,8 +2161,8 @@ bool editor::Exporter::configureBuild() {
     bool ok = commandRunner.run(argv, config.targetDir, onConfigure, toolEnv.empty() ? nullptr : &toolEnv);
 
     if (!ok && !isCancelled() && !prebuiltRefusal.empty()) {
-        // R7: the archive is not this engine tree's: the shared tree builds it, as before S102
-        fallBackFromPrebuiltEngine(EngineLibrary::fingerprintMismatch(prebuiltRefusal));
+        // R7: the archive is not this engine tree's: the shared tree builds it, as before S102, unless prebuilt was forced
+        if (!fallBackFromPrebuiltEngine(EngineLibrary::fingerprintMismatch(prebuiltRefusal))) return false;
         return configureBuild();
     }
     if (!ok) {

@@ -19,7 +19,11 @@
 # of this commit and the editor is stamped <version>): tools/ci/nightly-mcp-players.sh fetches that
 # release's linux-x64-glcore-release archive into build/mcp-release-players in the background while the
 # shard runs, and tools/mcp/build_cache.py installs and uses it instead of compiling the runtime (a runtime
-# the release lacks, or one that did not come, is built as before).
+# the release lacks, or one that did not come, is built as before). Its engine library archive comes with it,
+# into build/mcp-release-players/engine-libs, the editor's JASPER_ENGINE_LIBS_DIR: the compile tests link it
+# instead of compiling the engine (S102 AC8; their editors wait for it, tools/mcp/harness.py).
+# With engine library archives (those, or ci.yml's R17 override), JASPER_LINUX_TOOLCHAIN_DIR names the image's
+# pinned Linux toolchain (docker/linux.Dockerfile): the toolchain a prebuilt Linux link needs (S102 R8, R18).
 # Exit 1 when the shard fails its gate (or has no plan), 2 on usage.
 set -euo pipefail
 [[ $# -eq 2 ]] || { echo "usage: tools/ci/mcp_shard.sh <shard-id> <plan-dir>" >&2; exit 2; }
@@ -44,11 +48,18 @@ FETCH=""
 if [[ -n "${MCP_RELEASE_PLAYERS:-}" ]]; then
     read -r -a players_from <<< "$MCP_RELEASE_PLAYERS"
     export JASPER_MCP_RELEASE_PLAYERS=build/mcp-release-players
+    # (the image's path of it: tools/build.sh exec mounts the checkout at /src)
+    export JASPER_ENGINE_LIBS_DIR="${JASPER_ENGINE_LIBS_DIR:-/src/$JASPER_MCP_RELEASE_PLAYERS/engine-libs}"
     # (from here: the web build and the tests run meanwhile; a file that needs the runtime waits for it)
     tools/ci/nightly-mcp-players.sh "${players_from[@]}" "$JASPER_MCP_RELEASE_PLAYERS" &
     FETCH=$!
-    # a shard that never needed the runtime does not wait for it
-    trap '[[ -n "$FETCH" ]] && kill "$FETCH" 2> /dev/null; true' EXIT
+    # a shard that never needed the runtime does not wait for it. (`|| true`: under set -e a failed kill, the
+    # fetcher having ended already, made the trap exit 1, so a shard that had passed its gate failed)
+    trap 'kill "$FETCH" 2> /dev/null || true' EXIT
+fi
+if [[ -n "${JASPER_ENGINE_LIBS_DIR:-}" && -z "${JASPER_LINUX_TOOLCHAIN_DIR:-}" ]]; then
+    toolchain="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' tools/toolchains/linux-clang.json)"
+    export JASPER_LINUX_TOOLCHAIN_DIR="/opt/jasper-toolchains/$toolchain"
 fi
 if [[ "${MCP_WEB_BUILD:-0}" == 1 ]]; then
     LANE=nightly

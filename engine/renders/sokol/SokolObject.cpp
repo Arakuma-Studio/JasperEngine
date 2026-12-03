@@ -1665,6 +1665,9 @@ namespace {
         bool headOpen = false;
         // the object whose draw last opened or joined the held batch (appendInstance)
         SokolObject* lastHeld = nullptr;
+        // predictRepeat: the run object the next held draw is predicted to join after
+        SokolObject* predictedAfter = nullptr;
+        bool predicted = false;
         uint32_t heldInstances = 0;
         std::vector<float> instanceData;
         std::vector<uint8_t> objectBlocks;
@@ -1963,7 +1966,23 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
     const size_t instanceFirst = state.instanceData.size();
     if (batchable)
         state.frame.offeredDraws++;
-    if (batchable && state.headOpen && batchesWith(state.head, draw, state.frame)){
+    // the verify mode's prediction: this draw joins the batch the run object's draw is held in
+    const bool predicted = state.predicted;
+    state.predicted = false;
+    const bool joins = batchable && state.headOpen && batchesWith(state.head, draw, state.frame);
+    if (predicted){
+        state.frame.predictedRepeats++;
+        if (!joins || state.lastHeld != state.predictedAfter){
+            state.frame.mispredictedRepeats++;
+            static bool reported = false;
+            if (!reported){
+                reported = true;
+                Log::error("Instance fast path (verify): a draw it would have appended does not join its batch (a per-object input "
+                           "the repeat check misses; docs/specs/instance-fast-path.md)");
+            }
+        }
+    }
+    if (joins){
         if (packInstance(draw.variant->batchLayout, block, draw.lodFade, state.instanceData)){
             state.objectBlocks.insert(state.objectBlocks.end(), block, block + OBJECT_BLOCK_BYTES);
             state.heldInstances++;
@@ -2250,6 +2269,26 @@ bool SokolDrawBatch::appendInstance(SokolObject* last, const void* objectBlock, 
     state.heldInstances++;
     state.frame.appendedInstances++;
     return true;
+}
+
+void SokolDrawBatch::predictRepeat(SokolObject* last){
+    BatchState& state = batchState();
+    // (null: no prediction for the next draw)
+    state.predicted = state.recording && last != nullptr;
+    state.predictedAfter = last;
+}
+
+bool SokolDrawBatch::canAppend(SokolObject* last){
+    BatchState& state = batchState();
+    return state.recording && state.headOpen && !state.currentOpen && last && state.lastHeld == last && state.head.variant;
+}
+
+bool SokolObject::canAppendBatchInstance(){
+    return SokolDrawBatch::canAppend(this);
+}
+
+void SokolObject::predictBatchRepeat(bool predict){
+    SokolDrawBatch::predictRepeat(predict ? this : nullptr);
 }
 
 bool SokolObject::appendBatchInstance(const void* objectBlock, unsigned int size){

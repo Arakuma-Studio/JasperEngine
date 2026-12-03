@@ -669,6 +669,45 @@ TEST(ToolchainInstall, ThePinnedLinuxToolchainIsTheBuildsCompiler) {
     EXPECT_EQ(withIt.find("C++ compiler"), std::string::npos) << withIt;
     EXPECT_NE(without.find("C++ compiler"), std::string::npos) << without;
 }
+
+// The build image's toolchain (/opt/jasper-toolchains/<name>, no editor install marker) is the pinned one when
+// JASPER_LINUX_TOOLCHAIN_DIR names it, so a prebuilt Linux link in that image is not blocked as "not installed"
+// (red before: the nightly's MCP editor saw linux-clang missing, S102 AC8); one of another revision there is not
+TEST(ToolchainInstall, TheLinuxToolchainDirVariableNamesAnUnpackedToolchain) {
+    TestTempDir dir("toolchain-linux-dir");
+    ToolPreference pinnedCompiler("linuxCompiler", "");
+    const std::string name = tc::pins::LINUX_TOOLCHAIN_NAME;
+    const std::string stamp = "{\"name\": \"" + name + "\", \"llvm_version\": \"" + tc::pins::LINUX_LLVM_VERSION + "\", \"revision\": \"" +
+                              tc::pins::LINUX_TOOLCHAIN_REVISION + "\"}";
+    const fs::path image = dir / "opt" / name;
+    TestTempDir::write(image / "jasper-toolchain.json", stamp);
+    TestTempDir::write(image / "sysroot" / "jasper-sysroot.json", stamp);
+    TestTempDir::write(image / "bin" / "clang++", "#!/bin/sh\n");
+    fs::create_directories(dir / "root");
+    const char* savedRoot = std::getenv("JASPER_TOOLCHAINS_DIR");
+    const char* savedDir = std::getenv("JASPER_LINUX_TOOLCHAIN_DIR");
+    const std::string rootBefore = savedRoot ? savedRoot : "", dirBefore = savedDir ? savedDir : "";
+    const bool hadRoot = savedRoot != nullptr, hadDir = savedDir != nullptr;
+    ::setenv("JASPER_TOOLCHAINS_DIR", (dir / "root").string().c_str(), 1);
+    ::setenv("JASPER_LINUX_TOOLCHAIN_DIR", image.string().c_str(), 1);
+    const tc::Probe found = tc::probe(tc::LINUX_CLANG);
+    const tc::LinuxToolchain toolchain = tc::linuxToolchain({});
+    TestTempDir::write(image / "sysroot" / "jasper-sysroot.json", "{\"name\": \"x\", \"llvm_version\": \"23.1.6\", \"revision\": \"r9\"}");
+    const tc::Probe other = tc::probe(tc::LINUX_CLANG);
+    if (hadRoot) ::setenv("JASPER_TOOLCHAINS_DIR", rootBefore.c_str(), 1);
+    else ::unsetenv("JASPER_TOOLCHAINS_DIR");
+    if (hadDir) ::setenv("JASPER_LINUX_TOOLCHAIN_DIR", dirBefore.c_str(), 1);
+    else ::unsetenv("JASPER_LINUX_TOOLCHAIN_DIR");
+    EXPECT_EQ(found.status, tc::Status::Ready) << found.message;
+    EXPECT_TRUE(found.pinned);
+    EXPECT_EQ(found.path, image);
+    EXPECT_FALSE(toolchain.problem.has_value());
+    EXPECT_FALSE(toolchain.system);
+    EXPECT_EQ(toolchain.root, image);
+    EXPECT_EQ(toolchain.sysroot, image / "sysroot");
+    EXPECT_FALSE(other.ok());
+    EXPECT_NE(other.message.find("JASPER_LINUX_TOOLCHAIN_DIR"), std::string::npos) << other.message;
+}
 #endif
 
 TEST(ToolchainInstall, AToolOfTheUsersOwnIsUsedUnpinnedOnlyWhenChosen) {

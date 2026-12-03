@@ -461,9 +461,10 @@ jobs:
           status: ${{ job.status }}
 
   # each shard's export tests run their games on the release's Linux runtimes when decide names a release
-  # of this commit (MCP_RELEASE_PLAYERS): fetched in the background while the shard runs (this run's are
-  # waited for while the release builds them; nothing here waits for the release job), a runtime that does
-  # not come built as before (tools/ci/nightly-mcp-players.sh, tools/mcp/build_cache.py)
+  # of this commit (MCP_RELEASE_PLAYERS), and its compile tests link that release's engine library (S102 AC8):
+  # fetched in the background while the shard runs (this run's are waited for while the release builds them;
+  # nothing here waits for the release job), a runtime that does not come built as before, an engine library
+  # that does not come compiled (tools/ci/nightly-mcp-players.sh, tools/mcp/build_cache.py)
   mcp:
     name: MCP shard ${{ matrix.shard }}
     needs: [plan, mcp-editor, decide]

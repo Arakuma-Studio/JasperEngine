@@ -379,6 +379,22 @@ editor::App::App(){
     undoHistoryWindow = new UndoHistoryWindow(&project);
     vcsUi = new vcs::VcsUi(&project);
     StatusBar::setVersionControlSegment([this]() { vcsUi->drawStatusBarSegment(); });
+    // the scenes cooking for the project's CMake build, a scene a frame (Project::updateGeneratedSources)
+    StatusBar::setProjectWorkSegment([this]() {
+        const Project::CookProgress cooks = project.getCookProgress();
+        if (!cooks.active || cooks.total < 2) return;
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Cooking scenes %zu/%zu", cooks.done, cooks.total);
+        if (ImGui::BeginItemTooltip()) {
+            ImGui::TextUnformatted("For the project's own CMake build: the open scene first. A script build cooks what is left at once.");
+            ImGui::EndTooltip();
+        }
+        ImGui::SameLine();
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
+        if (ImGui::SmallButton("Cancel##scene_cooks")) project.cancelCookPass();
+        ImGui::PopStyleVar();
+        ImGui::SameLine();
+    });
     inputActionsWindow = new InputActionsWindow(&project);
     navigationWindow = new NavigationWindow(&project);
     lightingWindow = new LightingWindow(&project);

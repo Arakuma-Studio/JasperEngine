@@ -80,12 +80,16 @@ Out of scope:
 
 ## Deviations
 
-- The depth pre-pass and the shadow passes keep the full path in this change. They walk
-  `drawMeshDepth` through their own batched depth queue. Render Shadow Maps is still 19 to 21 ms a
-  frame when the 10,000 coins move: the next stage, with the same repeat key over
-  `drawMeshDepth`'s inputs.
-- There is no verification mode (R4). `InstancingGoldenGpu.FastPathFrameMatchesTheFullPath` compares
-  the frames, instanced draws, instances, draw calls and triangles with the fast path on and off.
+- The shadow passes (cascades, atlas slots, point faces) take repeats in a second change, with a key over
+  `drawMeshDepth`'s inputs (`isRepeatDepthDraw`): the buffers and the index buffer the draw binds (the
+  shadow indices, shared by geometry), the depth variant, the alpha-cutoff material block, the level and
+  the mirroring. A billboard caster, alpha-clip or depth library textures, custom, sprite or fade blocks,
+  skinning, morphs, a lattice or Vertex Animation take the full path. The camera's depth pre-pass keeps
+  the full path: its draws carry the colour draw's MVP (invariant `gl_Position`).
+- The verification mode is a switch of the fast path (`JASPER_INSTANCE_FAST_PATH=verify`,
+  `RenderSystem::setInstanceFastPathVerifying`), not a byte comparison: every repeat is predicted, drawn
+  the full way, and counted as mispredicted when the held draw does not join the open batch, or joins
+  after another draw (`DrawBatchStats::mispredictedRepeats`, logged once). The tests require 0.
 
 ## Results
 
@@ -99,3 +103,15 @@ the same run (ms):
 | main-thread CPU, per-object scripts + shadows | 125.9 | 112.9 |
 | main-thread CPU, bulk + shadows | 80.3 | 70.2 |
 | main-thread CPU, static, no shadows | 40.1 | 31.9 |
+
+The shadow passes' repeats, the same benchmark (per-object scripts + shadows; the median frame redraws
+one to four of the sun's cascade slots, so the scopes are per slot drawn):
+
+| | off | on |
+|---|---:|---:|
+| Render Shadow Depth Draws, per slot | 11.1 | 1.5 |
+| Render Shadow Visible Queue (culling and sort), per slot | 6.7 | 4.2 |
+
+The whole frame's CPU time moved within the shared machine's run-to-run noise (147 and 149 ms, bulk 105
+and 104 ms): culling and sorting each slot's casters (Render Shadow Visible Queue) and the per-object
+update (Render Objects) are now the larger costs.

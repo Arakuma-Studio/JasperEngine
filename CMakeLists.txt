@@ -961,6 +961,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/project/ProjectAssets.cpp
     ${EDITOR_DIR}/project/SceneFileIdentity.cpp
     ${EDITOR_DIR}/project/ProjectShaderLists.cpp
+    ${EDITOR_DIR}/project/ProjectFileList.cpp
     ${EDITOR_DIR}/project/ProjectDataSafety.cpp
     ${EDITOR_DIR}/project/ProjectPrefabVariant.cpp
     ${EDITOR_DIR}/project/ProjectPrefabRefs.cpp

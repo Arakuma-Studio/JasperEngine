@@ -404,6 +404,28 @@ TEST(EngineLibrary, PrebuiltListsEveryReason) {
     EXPECT_NE(selection.reasons[3].find("the Linux toolchain is not installed"), std::string::npos) << selection.reasons[3];
 }
 
+// R12: a build that must link the archive (prebuilt) fails when configure refuses its fingerprint (R7), naming
+// the reason, instead of compiling the engine; Auto falls back to the shared tree and says why (red before: the
+// Desktop build fell back under prebuilt too, so the nightly's AC8 compile tests could pass by compiling)
+TEST(EngineLibrary, AFingerprintRefusalFailsAForcedPrebuiltBuildAndFallsBackInAuto) {
+    const std::string id = "linux-x64-glcore-release", reason = "fingerprint mismatch: this build has 'a' where the archive has 'b'";
+    Exporter forced;
+    ExporterTestAccess::refusePrebuiltEngine(forced, EngineLibraryMode::Prebuilt, id, reason);
+    EXPECT_TRUE(forced.getProgress().failed);
+    EXPECT_EQ(forced.getProgress().errorMessage, "the prebuilt engine library " + id + " was refused: " + reason);
+    EXPECT_EQ(forced.getResult().engineLibrary, "prebuilt");
+    EXPECT_EQ(forced.getResult().engineLibraryReasons, std::vector<std::string>{reason});
+    EXPECT_TRUE(forced.getResult().fallbacks.empty());
+
+    Exporter automatic;
+    ExporterTestAccess::refusePrebuiltEngine(automatic, EngineLibraryMode::Auto, id, reason);
+    EXPECT_FALSE(automatic.getProgress().failed) << automatic.getProgress().errorMessage;
+    EXPECT_EQ(automatic.getResult().engineLibrary, "local");
+    EXPECT_EQ(automatic.getResult().engineLibraryReasons, std::vector<std::string>{reason});
+    ASSERT_EQ(automatic.getResult().fallbacks.size(), 1u);
+    EXPECT_EQ(automatic.getResult().fallbacks[0].reason, reason);
+}
+
 // ---------------------------------------------------------------- libs dir and the R17 flag
 
 TEST(EngineLibrary, ALibsDirServesADevelopmentEditorOfItsVersion) {

@@ -124,10 +124,33 @@ jobs:
           lane: linux
           max-size: 2G
           toolchain: ${{ steps.image.outputs.tag }}
-      - name: Build the runtimes
+      # the full release runtime first, uploaded alone: the nightly's MCP shards wait for it (tools/ci/nightly-mcp-players.sh),
+      # and the job's other runtimes take another hour (nightly 46746928762: the archive was made 10 min into the job,
+      # the job's artifacts came at 70 min, and the shards' export tests waited 57 min for them)
+      - name: Build the full release runtime
         run: >-
-          tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-build" "JASPERENGINE_VERSION=$JASPERENGINE_VERSION
-          PLAYER_FLAVOURS='$PLAYER_FLAVOURS' PLAYER_BACKENDS=$PLAYER_BACKENDS PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players"
+          tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-full-release" "JASPERENGINE_VERSION=$JASPERENGINE_VERSION
+          PLAYER_FLAVOURS=release PLAYER_VARIANTS=full PLAYER_BACKENDS=$PLAYER_BACKENDS PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: player-full-release-linux-${{ matrix.backend }}
+          path: build/players/archives/jasperengine-player-linux-x64-${{ matrix.backend }}-release-${{ inputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 14
+      # its engine library archive too: the shards' compile tests link it instead of compiling the engine (S102 AC8)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: enginelib-full-release-linux-${{ matrix.backend }}
+          path: build/enginelibs/archives/jasperengine-enginelib-linux-x64-${{ matrix.backend }}-release-${{ inputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 14
+      # the other release variants, and the development flavour's full runtime (build.sh builds development as full only)
+      - name: Build the other runtimes
+        run: |
+          others="$(python3 -I -c "import json; print(' '.join(v['name'] for v in json.load(open('engine/player/variants.json'))['variants'] if v['name'] != 'full'))")"
+          [[ -n "$others" ]] || { echo "::error::engine/player/variants.json lists no variant besides full"; exit 1; }
+          command="JASPERENGINE_VERSION=$JASPERENGINE_VERSION PLAYER_FLAVOURS='$PLAYER_FLAVOURS' PLAYER_VARIANTS='$others'"
+          tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-build" "$command PLAYER_BACKENDS=$PLAYER_BACKENDS PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players"
       - name: The engine library archives' checks (S102 AC2)
         run: tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP

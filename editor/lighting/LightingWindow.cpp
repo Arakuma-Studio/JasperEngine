@@ -17,6 +17,7 @@
 #include "lighting/LightingTransforms.h"
 #include "mcp/JobEstimate.h"
 #include "util/FileUtils.h"
+#include "window/EditorModal.h"
 #include "window/SceneWindow.h"
 
 #include <algorithm>
@@ -180,16 +181,17 @@ void LightingWindow::drawBakeBar(SceneProject& sceneProject) {
         ImGui::EndPopup();
     }
     if (askClear) ImGui::OpenPopup("Clear Baked Data?##lighting");
-    if (ImGui::BeginPopupModal("Clear Baked Data?##lighting", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (EditorModal::begin("Clear Baked Data?##lighting", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Delete the scene's .lightbake and its reference?");
         ImGui::TextDisabled("Its Mixed lights draw as Realtime lights until the next bake.");
-        if (ImGui::Button("Clear")) {
+        EditorModal::message("Delete the scene's .lightbake and its reference? Its Mixed lights draw as Realtime lights until the next bake.");
+        if (EditorModal::button("Clear", "yes")) {
             lightingui::startBake(project, sceneId, LightBakeRunMode::CLEAR);
             refresh(sceneProject, true);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (EditorModal::button("Cancel", "cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 

@@ -686,6 +686,8 @@ void reportEditorStatus(const CallPtr& call) {
     // the FBX imports (S98 REQ-33): models still converting, with done/total
     const JobPtr importJob = syncModelImportJob(ctx);
     const Project::ModelImportProgress imports = project->getModelImportProgress();
+    const JobPtr cookJob = syncCookScenesJob(ctx);
+    const Project::CookProgress cooks = project->getCookProgress();
     Json jobs = Json::array();
     for (const JobPtr& job : ctx.jobs().list()) {
         if (job->finished()) continue;
@@ -693,6 +695,10 @@ void reportEditorStatus(const CallPtr& call) {
         if (job == importJob) {
             item["done"] = imports.done;
             item["total"] = imports.total;
+        }
+        if (job == cookJob) {
+            item["done"] = cooks.done;
+            item["total"] = cooks.total;
         }
         jobs.push_back(item);
     }

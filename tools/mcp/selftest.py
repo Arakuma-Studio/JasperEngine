@@ -159,6 +159,32 @@ async def test_parallel():
         r = subprocess.run(runner + ["-j", "2", *map(str, files)], capture_output=True, text=True)
         ok(r.returncode == 0 and "2 passed, 0 failed, 0 skipped" in r.stdout,
            "runner: -j 2 runs two files concurrently")
+        # a file that declares a runtime starts once the run has it, even when it is all that is left: its
+        # tests' time and TIMEOUT do not hold the wait (here a release's runtime that comes after 2 s:
+        # tools/mcp/build_cache.py JASPER_MCP_RELEASE_PLAYERS, its installed copy made ahead)
+        waits = Path(root) / "waits"
+        release = waits / "release"
+        rid = "linux-x64-glcore-release"
+        (release / "installed" / rid / rid).mkdir(parents=True)
+        (release / "installed" / rid / rid / "player-info.json").write_text('{"engineVersion": "selftest"}')
+        (release / "pending").write_text(rid + "\n")
+        editor = waits / "editor"
+        editor.write_text("#!/bin/sh\necho '{\"editor_version\": \"selftest\"}'\n")
+        editor.chmod(0o755)
+        status = {"version": "selftest", "from": "selftest", "archives": {rid: "archives/x.zip"}, "why": ""}
+        (waits / "test_needs_runtime.py").write_text(
+            f'from pathlib import Path\nPREBUILT_PLAYERS = ["glcore-release"]\nTIMEOUT = 30\n\nasync def test_started_with_it():\n'
+            f'    assert Path({str(release / "status.json")!r}).is_file(), "started before the runtime came"\n')
+        (waits / "test_brings_it.py").write_text(
+            f'import asyncio, json\nfrom pathlib import Path\n\nasync def test_release_comes():\n    await asyncio.sleep(2)\n'
+            f'    Path({str(release / "status.json")!r}).write_text({json.dumps(status)!r})\n')
+        env = dict(os.environ, JASPER_SLOW_BUILD="1", JASPER_MCP_RELEASE_PLAYERS=str(release), JASPER_EDITOR=str(editor),
+                   JASPER_MCP_BUILD_CACHE=str(waits / "cache"), JASPER_MCP_FILE_SECONDS=str(waits / "file-seconds.json"),
+                   JASPER_MCP_TEST_SECONDS=str(waits / "test-seconds.json"))
+        r = subprocess.run([sys.executable, str(HERE / "run_tests.py"), "-j", "2", str(waits / "test_needs_runtime.py"),
+                            str(waits / "test_brings_it.py")], capture_output=True, text=True, env=env, timeout=120)
+        ok(r.returncode == 0 and "2 passed, 0 failed, 0 skipped" in r.stdout,
+           f"runner: -j 2 starts a file that needs a runtime once the run has it: {r.stdout[-600:]}{r.stderr[-300:]}")
         # the CI suite: CI = True files only; one that needs the default fixture stops the run (exit 2)
         tests = Path(root) / "ci"
         tests.mkdir()

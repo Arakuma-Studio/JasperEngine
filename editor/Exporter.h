@@ -571,8 +571,9 @@ namespace jasperengine::editor {
         bool installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error);
         // R9: a source export's iOS Xcode project links the archive when the Xcode rule holds
         bool applyIosEngineLibrary(std::string& xcodeProject, const fs::path& xcodeDir);
-        // R7: the prebuilt configure refused the archive: the reason, and the build continues in the shared tree
-        void fallBackFromPrebuiltEngine(const std::string& reason);
+        // R7: the prebuilt configure refused the archive: the reason, and the build continues in the shared tree;
+        // false when the build must link it (R12: engine library prebuilt), which then fails with the reason
+        bool fallBackFromPrebuiltEngine(const std::string& reason);
         // the pinned Linux toolchain's CMake arguments (R18, R20) for a Desktop build on Linux, unless
         // Preferences chose a compiler; none before engine/cmake/JasperLinuxClang.cmake exists
         std::vector<std::string> linuxToolchainArgs() const;

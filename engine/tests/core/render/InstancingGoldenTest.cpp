@@ -37,6 +37,7 @@
 #include <cstring>
 #include <string>
 #include <memory>
+#include <functional>
 #include <vector>
 
 namespace InstancingGoldenTest_cpp {
@@ -73,6 +74,7 @@ namespace {
             Engine::removeScene(&scene);
             Engine::setGpuInstancingEnabled(true);
             RenderSystem::setInstanceFastPathEnabled(true);
+            RenderSystem::setInstanceFastPathVerifying(false);
             LightingTiers::setLightMode(LightMode::AUTOMATIC);
             Engine::setFixedDeltatime(0.0);
         }
@@ -80,6 +82,80 @@ namespace {
         Primitive& add(){
             objects.push_back(std::make_unique<Primitive>(&scene));
             return *objects.back();
+        }
+
+        // the instance fast path's scene (#104): 2,000 spheres of one material over the fixture's grid
+        std::vector<Primitive*> addSpheres(){
+            std::vector<Primitive*> balls;
+            for (int z = 0; z < 40; z++){
+                for (int x = 0; x < 50; x++){
+                    Primitive& ball = add();
+                    ball.createSphere(0.1f, 12, 8);
+                    ball.setColor(0.3f, 0.8f, 0.4f);
+                    ball.setPosition(-6.5f + 0.26f * (float)x, 2.5f + 0.05f * (float)(x % 3), -6.5f + 0.32f * (float)z);
+                    balls.push_back(&ball);
+                }
+            }
+            return balls;
+        }
+
+        // a frame with the fast path off, then on, then in its verify mode: the same pixels, batches
+        // and draws, and every repeat the verify mode predicts joins its batch. With a nudge, each
+        // mode's last frame puts the casters back where the frame before had moved them from: the
+        // shadow maps, cached while nothing moves, are drawn again in that frame
+        void compareFastPath(const std::string& when, uint32_t minAppended, const std::function<void(bool)>& nudge = {}){
+            auto frames = [&]() -> bool{
+                if (!render())
+                    return false;
+                // (render() draws no frame once the scene is loaded)
+                if (nudge){
+                    nudge(true);
+                    GpuEnvironment::drawFrames(1);
+                    nudge(false);
+                }
+                GpuEnvironment::drawFrames(1);
+                return true;
+            };
+            RenderSystem::setInstanceFastPathEnabled(false);
+            ASSERT_TRUE(render()) << when << ": the scene never finished loading";
+            ASSERT_TRUE(frames());
+            const std::vector<uint8_t> full = readInstancingTarget();
+            const DrawBatchStats fullStats = SystemRender::getDrawBatchStats();
+            const RenderStats fullFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
+
+            RenderSystem::setInstanceFastPathEnabled(true);
+            ASSERT_TRUE(frames());
+            const std::vector<uint8_t> fast = readInstancingTarget();
+            const DrawBatchStats fastStats = SystemRender::getDrawBatchStats();
+            const RenderStats fastFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
+
+            RenderSystem::setInstanceFastPathVerifying(true);
+            ASSERT_TRUE(frames());
+            const DrawBatchStats verifyStats = SystemRender::getDrawBatchStats();
+            RenderSystem::setInstanceFastPathVerifying(false);
+            const PassCounts shadow = passCounts("shadow");
+            std::printf("[instancing] %s, fast path: %u of %u batched instances appended; %u instanced draws (full path %u); "
+                        "verify: %u predicted, %u mispredicted; shadow passes: %u draws, %u instances\n", when.c_str(),
+                        fastStats.appendedInstances, fastStats.batchedInstances, fastStats.instancedDraws, fullStats.instancedDraws,
+                        verifyStats.predictedRepeats, verifyStats.mispredictedRepeats, shadow.draws, shadow.instances);
+
+            EXPECT_EQ(fullStats.appendedInstances, 0u) << when << ": the full path appends nothing";
+            EXPECT_GE(fastStats.appendedInstances, minAppended) << when << ": the repeats took the fast path";
+            EXPECT_EQ(fastStats.instancedDraws, fullStats.instancedDraws) << when;
+            EXPECT_EQ(fastStats.batchedInstances, fullStats.batchedInstances) << when;
+            EXPECT_EQ(fastFrame.drawCalls, fullFrame.drawCalls) << when;
+            EXPECT_EQ(fastFrame.triangles, fullFrame.triangles) << when;
+            EXPECT_EQ(verifyStats.appendedInstances, 0u) << when << ": the verify mode draws every repeat the full way";
+            EXPECT_GE(verifyStats.predictedRepeats, minAppended) << when;
+            EXPECT_EQ(verifyStats.mispredictedRepeats, 0u) << when << ": a draw the fast path takes for a repeat does not join its batch";
+            ASSERT_EQ(fast.size(), full.size());
+            if (differentPixels(fast, full) > 0){
+                const int width = (int)GpuEnvironment::target().getWidth();
+                const int height = (int)GpuEnvironment::target().getHeight();
+                writePng(getOutputDirectory() + "/fast_path_off_" + when + ".png", full, width, height);
+                writePng(getOutputDirectory() + "/fast_path_on_" + when + ".png", fast, width, height);
+            }
+            expectSameFrame(full, fast, ("pixels that differ with the instance fast path, " + when).c_str());
         }
 
         // a 6 x 6 grid of glTF boxes and spheres (one vertex buffer per file, shared by its Models:
@@ -293,54 +369,60 @@ TEST_F(InstancingGoldenGpu, BatchedFrameMatchesUnbatched){
 TEST_F(InstancingGoldenGpu, FastPathFrameMatchesTheFullPath){
     JASPER_REQUIRE_GPU();
     buildScene();
-    std::vector<Primitive*> balls;
-    for (int z = 0; z < 40; z++){
-        for (int x = 0; x < 50; x++){
-            Primitive& ball = add();
-            ball.createSphere(0.1f, 12, 8);
-            ball.setColor(0.3f, 0.8f, 0.4f);
-            ball.setPosition(-6.5f + 0.26f * (float)x, 2.5f + 0.05f * (float)(x % 3), -6.5f + 0.32f * (float)z);
-            balls.push_back(&ball);
-        }
-    }
-
-    // a frame with the fast path off, then on: the same pixels and batches
-    auto compare = [&](const char* when){
-        RenderSystem::setInstanceFastPathEnabled(false);
-        ASSERT_TRUE(render()) << when << ": the scene never finished loading";
-        ASSERT_TRUE(render());
-        const std::vector<uint8_t> full = readInstancingTarget();
-        const DrawBatchStats fullStats = SystemRender::getDrawBatchStats();
-        const RenderStats fullFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
-
-        RenderSystem::setInstanceFastPathEnabled(true);
-        ASSERT_TRUE(render());
-        ASSERT_TRUE(render());
-        const std::vector<uint8_t> fast = readInstancingTarget();
-        const DrawBatchStats fastStats = SystemRender::getDrawBatchStats();
-        const RenderStats fastFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
-        std::printf("[instancing] %s, fast path: %u of %u batched instances appended; %u instanced draws (full path %u)\n",
-                    when, fastStats.appendedInstances, fastStats.batchedInstances, fastStats.instancedDraws, fullStats.instancedDraws);
-
-        EXPECT_EQ(fullStats.appendedInstances, 0u) << when << ": the full path appends nothing";
-        EXPECT_GE(fastStats.appendedInstances, 1500u) << when << ": the spheres' repeats took the fast path";
-        EXPECT_EQ(fastStats.instancedDraws, fullStats.instancedDraws) << when;
-        EXPECT_EQ(fastStats.batchedInstances, fullStats.batchedInstances) << when;
-        EXPECT_EQ(fastFrame.drawCalls, fullFrame.drawCalls) << when;
-        EXPECT_EQ(fastFrame.triangles, fullFrame.triangles) << when;
-        ASSERT_EQ(fast.size(), full.size());
-        if (differentPixels(fast, full) > 0){
-            const int width = (int)GpuEnvironment::target().getWidth();
-            const int height = (int)GpuEnvironment::target().getHeight();
-            writePng(getOutputDirectory() + "/fast_path_off_" + when + ".png", full, width, height);
-            writePng(getOutputDirectory() + "/fast_path_on_" + when + ".png", fast, width, height);
-        }
-        expectSameFrame(full, fast, (std::string("pixels that differ with the instance fast path, ") + when).c_str());
-    };
-    compare("still");
+    std::vector<Primitive*> balls = addSpheres();
+    compareFastPath("still", 1500);
     for (size_t i = 0; i < balls.size(); i++)
         balls[i]->setPosition(balls[i]->getPosition() + Vector3(0.05f, 0.3f * (float)(i % 5) / 5.0f, -0.04f));
-    compare("moved");
+    compareFastPath("moved", 1500);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// the shadow passes' repeats (the casters' depth draws): the lit frame, which samples every shadow
+// map, is the full path's under a directional light (its cascades), a spot light and a point light
+// (its faces), with the spheres still and moved (their shadows drawn again)
+TEST_F(InstancingGoldenGpu, FastPathShadowsMatchTheFullPath){
+    JASPER_REQUIRE_GPU();
+    buildScene();
+    std::vector<Primitive*> balls = addSpheres();
+    // the casters move in the frame before the compared one and back in it (as the coins of #104
+    // move every frame): its shadow maps are drawn again, with their depth repeats
+    auto nudge = [&](bool away){
+        const Vector3 step = away ? Vector3(0.03f, 0.0f, -0.02f) : Vector3(-0.03f, 0.0f, 0.02f);
+        for (Primitive* ball : balls)
+            ball->setPosition(ball->getPosition() + step);
+    };
+    // (the least a redrawn frame appends: the colour pass's repeats and most of the casters' in
+    // the cascades, the spot's cone, the point light's faces)
+    struct Case { const char* name; LightType type; uint32_t minRedrawn; };
+    const Case cases[] = {{"directional", LightType::DIRECTIONAL, 8000}, {"spot", LightType::SPOT, 1900},
+                          {"point", LightType::POINT, 4000}};
+    for (const Case& c : cases){
+        sun.setType(c.type);
+        if (c.type != LightType::DIRECTIONAL){
+            sun.setPosition(0.0f, 7.0f, 2.0f);
+            sun.setRange(30.0f);
+            sun.setIntensity(60.0f);
+        }
+        if (c.type == LightType::SPOT){
+            sun.setDirection(0.0f, -1.0f, -0.2f);
+            sun.setConeAngle(50.0f, 70.0f);
+        }
+        // still: the cached shadow maps, the colour pass's repeats only; moving: the casters'
+        // depth draws take the fast path too
+        compareFastPath(std::string(c.name) + "_still", 1400);
+        compareFastPath(std::string(c.name) + "_moving", c.minRedrawn, nudge);
+        sun.setShadowUpdateMode(ShadowUpdateMode::EVERY_FRAME);
+        compareFastPath(std::string(c.name) + "_every_frame", c.minRedrawn);
+        sun.setShadowUpdateMode(ShadowUpdateMode::AUTO);
+    }
+    // static casters (the cached static layer, drawn again when they move)
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(-0.4f, -1.0f, -0.5f);
+    sun.setIntensity(1.5f);
+    for (Primitive* ball : balls)
+        scene.getComponent<MeshComponent>(ball->getEntity()).staticShadowCaster = true;
+    compareFastPath("static_still", 1400);
+    compareFastPath("static_moving", 8000, nudge);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

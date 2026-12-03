@@ -55,7 +55,10 @@ The cache cannot hide a bug:
   when its engineVersion is the editor's: the editor is stamped with that release's version
   (JASPERENGINE_VERSION), a version only that release's commit builds. A runtime it does not list (a
   development flavour: a nightly release has none), or one that did not come, is built as above. Release
-  runtimes are linked with LTO, as shipped.
+  runtimes are linked with LTO, as shipped. The release's engine library archives of the same ids come with
+  them (<dir>/engine-libs, the editor's JASPER_ENGINE_LIBS_DIR, S102 AC8): a compile test's editor
+  (harness.compile_env) waits for them as it starts (release_engine_library_env), and links them; one that did
+  not come leaves its editor to compile the engine.
 
     python3 tools/mcp/build_cache.py key glcore release      # the key and what it covers
     python3 tools/mcp/build_cache.py ensure glcore release   # build it now (inside the linux image)
@@ -158,6 +161,40 @@ def engine_library_env(local: bool, environ: dict[str, str] | None = None) -> di
     if not environ.get(ENGINE_LIBS_DIR):
         return {}
     return {ENGINE_LIBRARY: "auto" if environ.get(ENGINE_LIBS_ANY_VERSION) == "1" else "prebuilt"}
+
+
+# what this process said of the release's engine libraries (each once)
+_engine_libs_said: set[str] = set()
+
+
+def release_engine_library_env(env: dict[str, str], backend: str = "glcore", flavour: str = "release") -> dict[str, str]:
+    """A compile test's editor environment (engine_library_env) once the release's engine library of the runtime id
+    is there (JASPER_MCP_RELEASE_PLAYERS: tools/ci/nightly-mcp-players.sh unpacks it into the editor's
+    JASPER_ENGINE_LIBS_DIR while the shard runs): an editor that would link it waits for it. One that did not come
+    leaves the choice to the editor (auto: it compiles the engine, and says why), as a missing runtime is built."""
+    root = release_root()
+    if root is None or env.get(ENGINE_LIBRARY) not in ("prebuilt", "auto"):
+        return env
+    rid = runtime_id(backend, flavour)
+    item = f"enginelib-{rid}"
+    status = _release_file(root, time.monotonic() + RELEASE_PENDING_SECONDS, pending=True)
+    if isinstance(status, list) and item in status:
+        if item not in _engine_libs_said:
+            _log(f"{item}: waiting for the release's engine library (tools/ci/nightly-mcp-players.sh, {root})")
+        t0 = time.monotonic()
+        status = _release_file(root, time.monotonic() + RELEASE_WAIT_SECONDS, pending=False)
+        if time.monotonic() - t0 >= 1:
+            _log(f"{item}: waited {time.monotonic() - t0:.0f}s")
+    have = isinstance(status, dict) and rid in status.get("engine_libs", {})
+    if item not in _engine_libs_said:
+        _engine_libs_said.add(item)
+        if have:
+            _log(f"{item}: the release's engine library ({status['version']}, {status.get('from', '?')}: "
+                 f"{status['engine_libs'][rid]}), linked by the compile tests")
+        else:
+            why = status.get("why") if isinstance(status, dict) else f"nothing in {root} says what the release brings"
+            _log(f"{item}: not from the release ({why or 'no word of it'}): the compile tests' editors compile the engine")
+    return env if have else {**env, ENGINE_LIBRARY: "auto"}
 
 
 def player_env(backend: str = "glcore", flavour: str = "release") -> dict[str, str]:

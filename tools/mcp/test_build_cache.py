@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -233,6 +234,38 @@ def main() -> int:
            "with the last nightly's archives (R17) a fingerprint mismatch falls back to compiling")
         ok(env_of(False, {}) == {} and env_of(False, {"JASPER_ENGINE_LIBS_DIR": ""}) == {},
            "without archives the editor chooses")
+        # the release's engine library (tools/ci/nightly-mcp-players.sh's engine_libs): a compile test's editor
+        # waits for it, and links it; one that did not come leaves the editor to compile the engine (auto)
+        lib_id = "linux-x64-glcore-release"
+
+        def libs_status(directory: Path, brought: bool) -> None:
+            if brought:
+                (directory / "engine-libs" / lib_id).mkdir(parents=True)
+                (directory / "engine-libs" / lib_id / "enginelib-info.json").write_text("{}")
+            (directory / "status.json").write_text(json.dumps({
+                "version": "nightly-1", "from": "run 1", "archives": {}, "why": "" if brought else "not in run 1",
+                "engine_libs": {lib_id: f"engine-libs/{lib_id}"} if brought else {}}))
+
+        strict, chosen = {"JASPER_ENGINE_LIBRARY": "prebuilt"}, {"JASPER_ENGINE_LIBRARY": "local"}
+        for name, brought in (("libs-brought", True), ("libs-none", False)):
+            (root / name).mkdir()
+            libs_status(root / name, brought)
+            os.environ["JASPER_MCP_RELEASE_PLAYERS"] = str(root / name)
+            got = build_cache.release_engine_library_env(strict)
+            ok(got == (strict if brought else {"JASPER_ENGINE_LIBRARY": "auto"}) and strict["JASPER_ENGINE_LIBRARY"] == "prebuilt",
+               f"the release's engine library {'brought: linked' if brought else 'missing: the editor compiles'} ({got})")
+            ok(build_cache.release_engine_library_env(chosen) is chosen, "a compile-path file's editor does not wait for it")
+        coming = root / "libs-coming"
+        coming.mkdir()
+        (coming / "pending").write_text(f"{lib_id}\nenginelib-{lib_id}\n")
+        os.environ["JASPER_MCP_RELEASE_PLAYERS"] = str(coming)
+        later = threading.Timer(3, libs_status, args=(coming, True))
+        later.start()
+        t0 = time.monotonic()
+        got = build_cache.release_engine_library_env(strict)
+        later.join()
+        ok(got == strict and time.monotonic() - t0 >= 3, f"an editor waits while the release's engine library is on its way ({got})")
+        os.environ.pop("JASPER_MCP_RELEASE_PLAYERS")
         # a release's runtimes (tools/ci/nightly-mcp-players.sh's pending and status.json)
         def release(name: str, archives: dict[str, str], pending: list[str] | None = None, why: str = "") -> Path:
             directory = root / name

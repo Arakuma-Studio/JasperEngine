@@ -75,6 +75,17 @@ namespace jasperengine::editor {
             exporter.prebuiltModules = modules;
             return exporter.getSharedBuildCacheDir();
         }
+
+        // a Desktop build linking the prebuilt engine library `id` whose configure refused it (S102 R7) for `reason`,
+        // under that engine library choice
+        static void refusePrebuiltEngine(Exporter& exporter, EngineLibraryMode mode, const std::string& id, const std::string& reason) {
+            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.engineLibrary = mode;
+            exporter.prebuiltEngine = true;
+            exporter.result.engineLibrary = "prebuilt";
+            exporter.result.engineLibraryId = id;
+            exporter.fallBackFromPrebuiltEngine(reason);
+        }
     };
 
 }
