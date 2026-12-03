@@ -2953,19 +2953,20 @@ void registerViewTools(McpRegistry& registry) {
         // are in jasper://docs/title-art and an unknown key fails listing them, which pays for its schema;
         // its words were cut again when the wave-2 merges took core 16 characters over its limit, and the
         // parameter notes once more to pay for skinning_editor (S94 F49). vfx_designer (VFX R78) paid with
-        // the systems note, a result field the result itself shows.
+        // the systems note, a result field the result itself shows; the merge with main's lighting window
+        // took core 17 characters over, paid by shorter console and scene notes.
         tool.description =
             "Fronts a panel (screenshot needs none). console: "
-            "its rows, categories, selection; "
+            "rows, categories, selection; "
             "pose_animation: pose {entity, path, index, play, tab}.";
         tool.inputSchema = object({
             {"window", stringEnum("", {"scene", "game", "console", "hierarchy", "inspector", "project", "animation", "animator", "particle_effect", "pose_animation",
                                        "terrain", "mcp", "systems", "jobs_memory", "crash_reports", "profiler", "frame_debugger", "preferences",
                                        "undo_history", "play_mode_changes", "texture_synthesis", "vertex_animation_baker", "sprite_normals",
                                        "pixel_art_cleanup", "skinning_editor", "title_designer", "vfx_designer", "graph_editor", "lighting"})},
-            {"scene", sceneRef("window scene's tab.")},
+            {"scene", sceneRef("scene's tab.")},
             {"console", object({
-                {"hidden_categories", array(string(""), "Categories the filter hides.")},
+                {"hidden_categories", array(string(""), "Categories to hide.")},
                 {"collapse", boolean("")},
                 {"select", integer("Clicks message id's row.")}
             })},
