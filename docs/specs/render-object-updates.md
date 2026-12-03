@@ -72,3 +72,30 @@ Why these numbers:
   off, still), on then off then on again in one session.
 
 ## Deviations
+
+- Not a dirty list. A material's fields are written without a setter (the branch's own comment: "Alpha mode
+  can be changed directly by scripts/generated code"), so no event says a mesh's state changed. The state
+  is still read every update, by the job workers. Making it event-driven needs a setter on every polled
+  field, an API change for C++ scripts and the owner's sign-off.
+- Render Frame Lights stays outside this change: the objects' light picks (`updateObjectLights`) and the
+  shadow casters' states (`updateShadowCasters`) walk every mesh each update, 3 to 8 ms with 10,000 meshes.
+  It is the next part of the per-object cost.
+- In the editor's Play, `update` still runs twice a frame (`SceneRender::updateRenderSystem`, kept for the
+  gizmos). Each run costs the scan and Frame Lights.
+
+## Results
+
+`tools/mcp/tests/test_many_moving_objects.py`, RTX 3080 Ti machine, editor Play at a fixed step with vsync
+off and shadows redrawn every frame, the mean of 300 frames. The scan on, off (`JASPER_RENDER_OBJECT_SCAN=0`)
+and on again, in one session (load 3 to 5, nothing else building):
+
+| main-thread ms per frame | on | off | on again |
+|---|---:|---:|---:|
+| Render Objects, per-object scripts + shadows | 15.3 | 21.1 | 15.4 |
+| Render Objects, per-object scripts | 11.8 | 17.5 | 12.8 |
+| Render Objects, bulk + shadows | 17.2 | 23.4 | 17.2 |
+| Render Objects, bulk | 13.4 | 21.6 | 13.1 |
+| Render Objects, still + shadows | 7.2 | 14.1 | 7.7 |
+| frame, per-object scripts + shadows (FPS) | 88.4 (11.3) | 94.2 (10.6) | 89.7 (11.1) |
+| frame, bulk (FPS) | 42.4 (23.6) | 51.2 (19.5) | 40.6 (24.6) |
+| frame, still + shadows (FPS) | 44.7 (22.4) | 51.6 (19.4) | 46.1 (21.7) |
