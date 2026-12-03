@@ -5,7 +5,9 @@ negative one refused naming the field; body attach_to_parent_body makes a child'
 its parent's body (query_physics names the child, its body the parent).
 
 #44: two Plays of the same physics scene (a pile of boxes and convex hulls) run the same, bit for
-bit: each Play makes its bodies again in new worlds, not in the worlds the last Play left."""
+bit: each Play makes its bodies again in new worlds, not in the worlds the last Play left. A Play after
+another whose script destroyed bodies runs as the session's first (2D and 3D), as a game's run in a
+fresh process does."""
 
 from harness import Editor
 
@@ -143,3 +145,70 @@ async def test_two_plays_of_a_pile_are_identical(ed: Editor):
     second = await play_poses(ed, sid)
     ed.check(first[0] != first[2], f"the pile moved: {first[0][:120]}")
     ed.check_eq(second, first, "a second Play of the pile runs as the first, bit for bit")
+
+
+async def other_level(ed: Editor, sid: int, prefix: str) -> None:
+    # another level in the same editor session: a Play whose script tears half the pile down (the
+    # Stop brings those pieces back, decoded after the others) and runs a while
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=5)
+        await ed.call("eval_lua", code=f"for i = 0, 3 do GameObject.destroy(object('{prefix}' .. i)) end; return true")
+        await ed.call("wait", frames=30)
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+async def test_a_3d_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
+    # #463: a level's result depended on what the same editor session played before (the arcade
+    # port's level 37 failed after levels 1..36 and completed after 1, 2, 3, 12): a Play after one
+    # whose script destroyed bodies runs as the first Play of the session, bit for bit (3D here)
+    sid = await scene3d(ed, "PileAfterLevel")
+    for i in range(8):
+        name = f"Piece{i}"
+        position = [(i % 3) * 0.7 - 0.7 + 0.05 * i, 1 + i * 0.9, (i % 2) * 0.3]
+        await ed.call("create_entity", scene=sid, name=name, type="box", position=position, rotation={"euler": [10 * i, 20 * i, 0]})
+        await ed.call("edit_colliders", scene=sid, entity=name, body_type="dynamic", add=[{"shape": "box"}])
+    await ed.call("save_scene", scene=sid)
+    fresh = await play_poses(ed, sid)
+    await other_level(ed, sid, "Piece")
+    again = await play_poses(ed, sid)
+    ed.check(fresh[0] != fresh[2], f"the pile moved: {fresh[0][:120]}")
+    ed.check_eq(again, fresh, "3D: the Play after another level runs as the session's first, bit for bit")
+
+
+async def test_a_2d_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
+    # the same in 2D (Box2D): crates on a ground, half of them destroyed by the other level's script
+    sid2 = (await ed.call("create_scene", name="Pile2DAfterLevel", type="2d", path="scenes/Pile2DAfterLevel"))["scene"]["id"]
+    await ed.call("create_entity", scene=sid2, name="Ground", type="rigidbody2d", position=[0, -200, 0])
+    await ed.call("edit_colliders", scene=sid2, entity="Ground", body_type="static", add=[{"shape": "box", "size": [2000, 40], "fit": False}])
+    for i in range(8):
+        await ed.call("create_entity", scene=sid2, name=f"Crate{i}", type="rigidbody2d", position=[(i % 3) * 30 - 30 + 3 * i, -150 + i * 45, 0])
+        await ed.call("edit_colliders", scene=sid2, entity=f"Crate{i}", body_type="dynamic", add=[{"shape": "box", "size": [40, 40], "fit": False}])
+    await ed.call("save_scene", scene=sid2)
+    fresh2 = await play_poses_2d(ed, sid2)
+    await other_level(ed, sid2, "Crate")
+    again2 = await play_poses_2d(ed, sid2)
+    ed.check(fresh2[0] != fresh2[2], f"the crates moved: {fresh2[0][:120]}")
+    ed.check_eq(again2, fresh2, "2D: the Play after another level runs as the session's first, bit for bit")
+
+
+POSES_2D = """local out = {}
+for i = 0, 7 do
+  local rb = object('Crate' .. i):getRigidbody2D()
+  local p, v = rb.position, rb.linearVelocity
+  out[#out + 1] = string.format('%.9g %.9g %.9g %.9g %.9g', p.x, p.y, rb.angle or 0, v.x, v.y)
+end
+return table.concat(out, ';')"""
+
+
+async def play_poses_2d(ed: Editor, sid: int) -> list:
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    try:
+        poses = []
+        for _ in range(3):
+            await ed.call("wait", frames=40)
+            poses.append((await ed.call("eval_lua", code=POSES_2D))["values"][0])
+        return poses
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
