@@ -46,6 +46,18 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
+        static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.copyAssets();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons
         static bool writeAppleAppIcon(Exporter& exporter, Project* project, const std::filesystem::path& appIconSetDir, std::string& error) {
             exporter.project = project;

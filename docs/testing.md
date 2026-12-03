@@ -1704,7 +1704,9 @@ it; the next run's `changes` reads it.
   with a prebuilt player in the no-compiler image. It builds no editor or player: it waits for the nightly's release
   and installs that release's Linux editor and players (`tools/ci/nightly-smoke-players.sh run`); when no release was
   built, the newest published nightly's if it is of the same commit (`published`, checked against its `SHA256SUMS`),
-  else it skips and says why. Fixtures with C++ scripts or `ProjectBuild.cmake` need Compile and are left out.
+  else it skips and says why. Fixtures with C++ scripts or `ProjectBuild.cmake` need Compile and are left out, and so is
+  `reflection-parity` (here and in `tools/ci/parity.sh`): it holds every component's values and names assets it does not
+  have, so it is no game (`tools/ci/test_player_cli.py` runs it through a release player with `--allow-missing-assets`).
 - **Stable** (`release.yml`, dispatched with a `vX.Y.Z` version, an optional commit that defaults to
   the newest nightly's, and `dry_run`): tags the commit, checks the tag
   (`tools/ci/check-release-tag.sh`) and builds it.
