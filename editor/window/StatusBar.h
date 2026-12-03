@@ -24,15 +24,12 @@ namespace jasperengine::editor {
         // S29: the version control segment (branch, ahead/behind, provider, last error), drawn
         // before the file watcher's label
         static void setVersionControlSegment(std::function<void()> draw);
-        // The open project's background work on the bar's left ("Cooking scenes 3/41" with Cancel)
-        static void setProjectWorkSegment(std::function<void()> draw);
 
     private:
         std::function<void()> openAssetPipeline;
         static std::string transientText;
         static double transientUntil;
         static std::function<void()> versionControlSegment;
-        static std::function<void()> projectWorkSegment;
     };
 
 }

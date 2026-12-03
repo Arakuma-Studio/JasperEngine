@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 #include "ProjectChecks.h"
-#include "project/ProjectFileList.h"
-#include "jobs/JobSystem.h"
 #include "component/ScriptComponent.h"
 #include "io/AtomicFile.h"
 #include "io/watch/LinkedFolders.h"
@@ -213,29 +211,7 @@ bool editor::ProjectChecks::readFile(const fs::path& path, std::string& content)
     return true;
 }
 
-namespace {
-
-    std::vector<fs::path> projectChecksWalk(const fs::path& projectRoot, const std::vector<std::string>& extensions);
-
-}
-
 std::vector<fs::path> editor::ProjectChecks::findProjectFiles(const fs::path& projectRoot, const std::vector<std::string>& extensions) {
-    // the open project's file list, kept from the watcher's journal (#515: the shader keys walked the
-    // project for its Lua and HTML UI files once per scene), where it can answer
-    if (jobs::isMainThread()) {
-        if (ProjectFileList* list = ProjectFileList::forRoot(projectRoot)) {
-            std::vector<fs::path> listed;
-            if (list->checksFiles(projectRoot, extensions, listed, [&](const fs::path& folder) { return projectChecksWalk(folder, extensions); })) {
-                return listed;
-            }
-        }
-    }
-    return projectChecksWalk(projectRoot, extensions);
-}
-
-namespace {
-
-std::vector<fs::path> projectChecksWalk(const fs::path& projectRoot, const std::vector<std::string>& extensions) {
     std::vector<fs::path> files;
     std::error_code ec;
     for (watch::LinkedDirectoryIterator it(projectRoot, fs::directory_options::skip_permission_denied, ec), end; it != end && !ec;
@@ -243,7 +219,7 @@ std::vector<fs::path> projectChecksWalk(const fs::path& projectRoot, const std::
         const fs::path& path = it->path();
         const std::string name = editor::FileUtils::pathToUtf8(path.filename());
         if (it->is_directory(ec)) {
-            if (editor::ProjectChecks::isSkippedDir(path)) it.disable_recursion_pending();
+            if (isSkippedDir(path)) it.disable_recursion_pending();
             continue;
         }
         if (name.empty() || name[0] == '.' || !it->is_regular_file(ec)) continue;
@@ -251,8 +227,6 @@ std::vector<fs::path> projectChecksWalk(const fs::path& projectRoot, const std::
     }
     std::sort(files.begin(), files.end());
     return files;
-}
-
 }
 
 fs::path editor::ProjectChecks::luaRootFromProjectFile(const fs::path& projectRoot) {

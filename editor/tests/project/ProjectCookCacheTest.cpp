@@ -16,7 +16,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -87,81 +86,6 @@ TEST_F(ProjectCookCacheTest, WritesCookedSceneOnSave) {
     EXPECT_TRUE(fs::exists(abs(".jasperengine/cooked/" + listed->file)));
     ASSERT_FALSE(game.prefabs.empty());
     for (const player::GamePrefab& prefab : game.prefabs) EXPECT_TRUE(fs::exists(abs(".jasperengine/cooked/" + prefab.file))) << prefab.name;
-}
-
-namespace {
-
-    // the fixture with two more scenes (closed: only the first opens) and the build's CMakeLists
-    class ProjectCookPassTest : public FileOpsProjectTest {
-    protected:
-        void prepare() override {
-            const std::string main = dir.read("Main Scene.scene");
-            const std::string head = "id: 1\nname: Main Scene\n";
-            ASSERT_EQ(main.rfind(head, 0), 0u);
-            for (int level : {2, 3}) {
-                std::string copy = main;
-                copy.replace(0, head.size(), "id: " + std::to_string(level) + "\nname: Level" + std::to_string(level) + "\n");
-                dir.write("Level" + std::to_string(level) + ".scene", copy);
-            }
-            dir.write("project.yaml", dir.read("project.yaml") + "  - filepath: Level2.scene\n  - filepath: Level3.scene\n");
-            dir.write("CMakeLists.txt", "# the project's build\n");
-        }
-
-        // <internal>/cooked, file -> bytes
-        std::map<std::string, std::string> cooked() const {
-            std::map<std::string, std::string> files;
-            std::error_code ec;
-            const fs::path root = abs(".jasperengine/cooked");
-            for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-                if (it->is_regular_file()) files[it->path().lexically_relative(root).generic_string()] = dir.read(".jasperengine/cooked/" + it->path().lexically_relative(root).generic_string());
-            }
-            return files;
-        }
-    };
-
-}
-
-// #515: one frame cooked every scene without its cooked file, and every prefab again after each.
-// The pass cooks them a scene a frame (the selected one first, a job with done/total), the
-// prefabs once after them: the same files as the script build's cook of them all at once
-TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
-    std::error_code ec;
-    fs::remove_all(abs(".jasperengine/cooked"), ec);
-    ASSERT_GE(project->getScenes().size(), 3u);
-    const uint32_t selected = project->getSelectedSceneId();
-    project->markGeneratedSourcesDirty();
-    project->updateGeneratedSources();
-    Project::CookProgress progress = project->getCookProgress();
-    EXPECT_EQ(progress.total, project->getScenes().size()) << "every scene was without its cooked file";
-    EXPECT_GE(progress.done, 1u);
-    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(selected) + ".jscn")) << "the selected scene first";
-    int frames = 1;
-    while (project->getCookProgress().active && frames < 100) {
-        project->updateGeneratedSources();
-        frames++;
-    }
-    progress = project->getCookProgress();
-    EXPECT_FALSE(progress.active);
-    EXPECT_EQ(progress.done, progress.total);
-    const std::map<std::string, std::string> passed = cooked();
-    for (const SceneProject& scene : project->getScenes()) {
-        EXPECT_TRUE(passed.count("scenes/" + std::to_string(scene.id) + ".jscn")) << scene.name;
-    }
-    EXPECT_TRUE(passed.count("game.json"));
-
-    fs::remove_all(abs(".jasperengine/cooked"), ec);
-    project->prepareScriptBuild();
-    EXPECT_EQ(cooked(), passed) << "the same files as one cook of them all";
-
-    // a pass stopped half-way (cancel_job) leaves the rest, which a script build cooks at once
-    fs::remove_all(abs(".jasperengine/cooked"), ec);
-    project->markGeneratedSourcesDirty();
-    project->updateGeneratedSources();
-    project->cancelCookPass();
-    for (int i = 0; i < 10; i++) project->updateGeneratedSources();
-    EXPECT_FALSE(project->getCookProgress().active);
-    project->prepareScriptBuild();
-    EXPECT_EQ(cooked(), passed);
 }
 
 }  // namespace ProjectCookCacheTest_cpp

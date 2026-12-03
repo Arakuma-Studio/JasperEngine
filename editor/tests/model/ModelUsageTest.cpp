@@ -16,8 +16,6 @@
 #include <algorithm>
 #include <fstream>
 #include <memory>
-#include <thread>
-#include <chrono>
 
 namespace ModelUsageTest_cpp {
 
@@ -89,42 +87,6 @@ TEST(ModelUsage, ScenesMarkBlendedSubmeshesAndReaders){
     EXPECT_FALSE(index.decideReadWrite("models/panel.gltf", ModelReadWrite::Automatic, ScriptMeshData::Release, false, true).keep);
     EXPECT_TRUE(index.decideReadWrite("models/panel.gltf", ModelReadWrite::Automatic, ScriptMeshData::Keep, false, true).keep);
     index.clear();
-    closeProject(*project);
-}
-
-// #515: the cook queue and the Inspector read the documents on a worker; once it lands, the index
-// is the one a refresh on the main thread builds
-TEST(ModelUsage, AReadOnAWorkerGivesTheSameIndex){
-    jasperengine::test::TestTempDir dir{"model-usage-background"};
-    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/textures", dir.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-    modelUsageWriteText(dir.path() / "Readers.scene", kReaderScene);
-    modelUsageWriteText(dir.path() / "scripts" / "Spawner.lua", "local Spawner = {}\nfunction Spawner:init() self.body:createMeshCollider() end\nreturn Spawner\n");
-    auto project = std::make_unique<Project>();
-    project->setSkipProjectLock(true);
-    ASSERT_TRUE(project->loadProject(dir.path(), false));
-
-    ModelUsageIndex background;
-    EXPECT_FALSE(background.refreshInBackground(*project)) << "the first read runs on a worker";
-    bool current = false;
-    for (int i = 0; i < 1000 && !current; i++){
-        current = background.refreshInBackground(*project);
-        if (!current) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    ASSERT_TRUE(current);
-    EXPECT_TRUE(background.refreshInBackground(*project)) << "nothing changed: current at once";
-
-    ModelUsageIndex onTheMainThread;
-    onTheMainThread.refresh(*project);
-    const ModelUsage a = background.usageOf("models/panel.gltf");
-    const ModelUsage b = onTheMainThread.usageOf("models/panel.gltf");
-    EXPECT_EQ(a.objects(), 2);
-    EXPECT_EQ(a.objects(), b.objects());
-    EXPECT_EQ(a.blended(), b.blended());
-    EXPECT_EQ(a.painted(), b.painted());
-    EXPECT_EQ(a.readers, b.readers);
-    EXPECT_EQ(a.documents.size(), b.documents.size());
-    EXPECT_EQ(background.scriptReaders(), onTheMainThread.scriptReaders());
-    ASSERT_EQ(background.scriptReaders().size(), 1u);
     closeProject(*project);
 }
 

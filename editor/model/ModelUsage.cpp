@@ -7,11 +7,9 @@
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "util/Util.h"
-#include "util/FileUtils.h"
 
 #include "yaml-cpp/yaml.h"
-#include "project/ProjectFileList.h"
-#include "jobs/JobSystem.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <fstream>
@@ -60,7 +58,7 @@ namespace {
 
     // a model filename as the document stores it ("models/a.glb", "asset://models/a.glb") ->
     // asset-relative
-    std::string modelAssetPathUncached(Project& project, const std::string& filename){
+    std::string modelAssetPath(Project& project, const std::string& filename){
         if (filename.empty())
             return {};
         const fs::path absolute = project.resolveAssetPath(filename).lexically_normal();
@@ -97,26 +95,6 @@ bool ModelUsage::anyLod() const{
     return std::any_of(documents.begin(), documents.end(), [](const ModelDocumentUse& use){ return use.lodEnabled; });
 }
 
-// a model filename's asset path, once per refresh (both resolutions ask the file system)
-std::string ModelUsageIndex::modelAssetPath(Project& project, const std::string& filename, std::map<std::string, std::string>& modelPaths){
-    if (const auto known = modelPaths.find(filename); known != modelPaths.end())
-        return known->second;
-    return modelPaths.emplace(filename, modelAssetPathUncached(project, filename)).first->second;
-}
-
-struct ModelUsageIndex::Pending {
-    jobs::Task<void> task;
-    Plan plan;
-    fs::path root;
-};
-
-ModelUsageIndex::ModelUsageIndex() = default;
-
-ModelUsageIndex::~ModelUsageIndex(){
-    if (pending)
-        pending->task.wait();
-}
-
 ModelUsageIndex& ModelUsageIndex::get(){
     static ModelUsageIndex* index = new ModelUsageIndex();
     return *index;
@@ -125,13 +103,11 @@ ModelUsageIndex& ModelUsageIndex::get(){
 void ModelUsageIndex::clear(){
     docs.clear();
     scriptFiles.clear();
-    if (pending) finishPending(nullptr, true);
     scripts.clear();
     root.clear();
 }
 
-void ModelUsageIndex::readDocument(Project& project, const fs::path& absolute, const std::string& relative, Document& out,
-                                   std::map<std::string, std::string>& modelPaths){
+void ModelUsageIndex::readDocument(Project& project, const fs::path& absolute, const std::string& relative, Document& out){
     out.models.clear();
     out.readers.clear();
     out.lodEnabled = false;
@@ -161,7 +137,7 @@ void ModelUsageIndex::readDocument(Project& project, const fs::path& absolute, c
         const YAML::Node model = item["components"]["model"];
         if (!model || !model.IsMap())
             continue;
-        const std::string path = modelAssetPath(project, scalar(model["filename"]), modelPaths);
+        const std::string path = modelAssetPath(project, scalar(model["filename"]));
         if (path.empty())
             continue;
         ModelDocumentUse& use = out.models[path];
@@ -247,98 +223,59 @@ void ModelUsageIndex::readDocument(Project& project, const fs::path& absolute, c
     }
 }
 
-ModelUsageIndex::Plan ModelUsageIndex::plan(Project& project, bool barrier){
-    Plan out;
-    // the project's file list (what findProjectFiles walks, kept from the watcher's journal): a file
-    // whose serial is the one it was read at is unchanged, without a stat (#515: this walked and
-    // stated the whole project every two seconds while models waited to cook). A background refresh
-    // reads it without the watcher's barrier (FSEvents': a marker's trip through fseventsd): what is
-    // still on its way is read by the next refresh
-    const auto reads = [](const std::string& path){
-        return Util::isSceneFile(path) || Util::isPrefabFile(path) || Util::isScriptFile(path) ||
-               fs::path(path).extension() == ".cpp" || fs::path(path).extension() == ".h";
-    };
-    ProjectFileList* list = project.getProjectFileList();
-    std::vector<fs::path> files;
-    if (!barrier && list && jobs::isMainThread()){
-        for (const std::string& file : list->files(false))
-            if (reads(file))
-                files.push_back(FileUtils::pathFromUtf8(file));
-    }else{
-        files = project.findProjectFiles(reads);
+void ModelUsageIndex::refresh(Project& project){
+    const fs::path projectRoot = project.getProjectPath().lexically_normal();
+    if (projectRoot != root){
+        clear();
+        root = projectRoot;
     }
-    const bool vouched = list && list->vouched() && jobs::isMainThread();
-    for (const fs::path& relativePath : files){
-        const std::string relative = relativePath.generic_string();
-        const fs::path path = root / relativePath;
-        const std::string text = path.generic_string();
-        const uint64_t serial = vouched ? list->serialOf(relative) : 0;
-        const bool document = Util::isSceneFile(text) || Util::isPrefabFile(text);
-        (document ? out.seenDocs : out.seenScripts).insert(relative);
-        int64_t stamp = 0;
-        uint64_t size = 0;
-        if (document){
-            const auto known = docs.find(relative);
-            if (known != docs.end() && serial != 0 && known->second.serial == serial)
-                continue;
-            stamp = stampOf(path, size);
-            if (known != docs.end() && known->second.stamp == stamp && known->second.size == size){
-                known->second.serial = serial;
-                continue;
-            }
-        }else{
-            const auto known = scriptFiles.find(relative);
-            if (known != scriptFiles.end() && serial != 0 && known->second.serial == serial)
-                continue;
-            stamp = stampOf(path, size);
-            if (known != scriptFiles.end() && known->second.stamp == stamp && known->second.size == size){
-                known->second.serial = serial;
-                continue;
-            }
-        }
-        Read read;
-        read.relative = relative;
-        read.path = path;
-        read.serial = serial;
-        read.document = document;
-        read.doc.stamp = read.script.stamp = stamp;
-        read.doc.size = read.script.size = size;
-        out.reads.push_back(std::move(read));
-    }
-    return out;
-}
-
-void ModelUsageIndex::read(Project& project, Plan& plan){
-    std::map<std::string, std::string> modelPaths;
-    for (Read& item : plan.reads){
-        if (item.document){
-            item.doc.scene = Util::isSceneFile(item.relative);
-            readDocument(project, item.path, item.relative, item.doc, modelPaths);
-        }else{
-            const std::string source = readText(item.path);
-            for (const char* call : SCRIPT_READERS)
-                if (source.find(call) != std::string::npos)
-                    item.script.calls.push_back(call);
-        }
-    }
-}
-
-void ModelUsageIndex::apply(Project& project, Plan& plan){
+    if (root.empty())
+        return;
+    std::set<std::string> seenDocs, seenScripts;
     bool scriptsChanged = false;
-    for (Read& item : plan.reads){
-        if (item.document){
-            item.doc.serial = item.serial;
-            docs[item.relative] = std::move(item.doc);
-        }else{
-            item.script.serial = item.serial;
-            scriptFiles[item.relative] = std::move(item.script);
-            scriptsChanged = true;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)){
+        const fs::path& path = it->path();
+        const fs::path relativePath = path.lexically_relative(root);
+        const std::string first = relativePath.begin() != relativePath.end() ? relativePath.begin()->string() : std::string();
+        if (it->is_directory(ec)){
+            if (!first.empty() && (first[0] == '.' || Project::isNonAssetTopLevelDir(first) || first == "build" || ExcludedFolders::isExcluded(path)))
+                it.disable_recursion_pending();
+            continue;
+        }
+        const std::string relative = relativePath.generic_string();
+        const std::string text = path.generic_string();
+        uint64_t size = 0;
+        if (Util::isSceneFile(text) || Util::isPrefabFile(text)){
+            const int64_t stamp = stampOf(path, size);
+            seenDocs.insert(relative);
+            Document& doc = docs[relative];
+            if (doc.stamp != stamp || doc.size != size){
+                doc.stamp = stamp;
+                doc.size = size;
+                doc.scene = Util::isSceneFile(text);
+                readDocument(project, path, relative, doc);
+            }
+        }else if (Util::isScriptFile(text) || path.extension() == ".cpp" || path.extension() == ".h"){
+            const int64_t stamp = stampOf(path, size);
+            seenScripts.insert(relative);
+            Script& script = scriptFiles[relative];
+            if (script.stamp != stamp || script.size != size){
+                script.stamp = stamp;
+                script.size = size;
+                script.calls.clear();
+                const std::string source = readText(path);
+                for (const char* call : SCRIPT_READERS)
+                    if (source.find(call) != std::string::npos)
+                        script.calls.push_back(call);
+                scriptsChanged = true;
+            }
         }
     }
     for (auto it = docs.begin(); it != docs.end();)
-        it = plan.seenDocs.count(it->first) ? std::next(it) : docs.erase(it);
+        it = seenDocs.count(it->first) ? std::next(it) : docs.erase(it);
     for (auto it = scriptFiles.begin(); it != scriptFiles.end();){
-        if (plan.seenScripts.count(it->first)){
+        if (seenScripts.count(it->first)){
             ++it;
         }else{
             it = scriptFiles.erase(it);
@@ -351,7 +288,6 @@ void ModelUsageIndex::apply(Project& project, Plan& plan){
             for (const std::string& call : script.calls)
                 scripts.push_back(path + " calls " + call);
     }
-    std::map<std::string, std::string> modelPaths;
     // the open scenes as they are now (an override not saved yet)
     for (SceneProject* sceneProject : project.getScenesAndPrefabStages()){
         Scene* scene = sceneProject->scene;
@@ -362,7 +298,7 @@ void ModelUsageIndex::apply(Project& project, Plan& plan){
         auto models = scene->getComponentArray<ModelComponent>();
         for (size_t i = 0; i < models->size(); i++){
             const ModelComponent& model = models->getComponentFromIndex(i);
-            const std::string path = modelAssetPath(project, model.filename, modelPaths);
+            const std::string path = modelAssetPath(project, model.filename);
             if (path.empty())
                 continue;
             ModelDocumentUse& use = doc.models[path];
@@ -389,67 +325,6 @@ void ModelUsageIndex::apply(Project& project, Plan& plan){
             }
         }
     }
-}
-
-
-void ModelUsageIndex::finishPending(Project* project, bool wait){
-    if (!pending)
-        return;
-    if (!wait && !pending->task.isReady())
-        return;
-    std::shared_ptr<Pending> done = std::move(pending);
-    pending.reset();
-    done->task.wait();
-    // (clear(): dropped) a project switched since: read again
-    if (!project || done->root != root || done->task.status() != jobs::TaskStatus::Completed)
-        return;
-    apply(*project, done->plan);
-}
-
-bool ModelUsageIndex::refreshInBackground(Project& project){
-    const fs::path projectRoot = project.getProjectPath().lexically_normal();
-    if (projectRoot != root){
-        clear();
-        root = projectRoot;
-    }
-    if (root.empty())
-        return true;
-    if (pending){
-        finishPending(&project, false);
-        if (pending)
-            return false;
-    }
-    Plan next = plan(project, false);
-    if (next.reads.empty()){
-        apply(project, next);
-        return true;
-    }
-    auto job = std::make_shared<Pending>();
-    job->plan = std::move(next);
-    job->root = root;
-    jobs::SubmitOptions options;
-    options.name = "model-usage";
-    options.lane = jobs::Lane::Background;
-    // (the task is waited for before the plan goes: finishPending, clear, the destructor)
-    Project* reader = &project;
-    Plan* plan = &job->plan;
-    job->task = jobs::submit([plan, reader](){ read(*reader, *plan); }, options);
-    pending = std::move(job);
-    return false;
-}
-
-void ModelUsageIndex::refresh(Project& project){
-    const fs::path projectRoot = project.getProjectPath().lexically_normal();
-    if (projectRoot != root){
-        clear();
-        root = projectRoot;
-    }
-    if (root.empty())
-        return;
-    finishPending(&project, true);
-    Plan next = plan(project, true);
-    read(project, next);
-    apply(project, next);
 }
 
 ModelUsage ModelUsageIndex::usageOf(const std::string& assetPath) const{

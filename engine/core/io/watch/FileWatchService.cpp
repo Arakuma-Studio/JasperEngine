@@ -1063,7 +1063,6 @@ bool FileWatchService::deliverMain(double budgetMs) {
 }
 
 bool FileWatchService::pump(double budgetMs) {
-    pumps.fetch_add(1, std::memory_order_relaxed);
     if (!shared) return false;
     if (shared->mainThread.load() == std::thread::id()) shared->mainThread = std::this_thread::get_id();
     if (!shared->mainPending) return false;   // idle: nothing to do, nothing locked (S05 R21)
@@ -1293,15 +1292,13 @@ void FileWatchService::reportEditorMove(const fs::path& fromIn, const fs::path& 
 
 // ------------------------------------------------------------------ journal and stats
 
-std::vector<FileChange> FileWatchService::journalSince(uint64_t& cursor, size_t max, bool* fellBehind) const {
+std::vector<FileChange> FileWatchService::journalSince(uint64_t& cursor, size_t max) const {
     std::vector<FileChange> out;
-    if (fellBehind) *fellBehind = false;
     if (!shared) return out;
     std::lock_guard<std::mutex> lock(shared->stateMutex);
     const Shared& s = *shared;
     if (cursor < s.oldestSequence) {
         // fell behind the ring (or the project changed): everything may have changed
-        if (fellBehind) *fellBehind = true;
         FileChange rescan;
         rescan.kind = FileChangeKind::Rescan;
         rescan.path = s.root;

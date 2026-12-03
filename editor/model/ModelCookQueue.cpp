@@ -157,7 +157,6 @@ void ModelCookQueue::attach(Project* newProject){
         SetAssetMetaCmd::removeWriteListener(this);
         cache.close();
         ModelUsageIndex::get().clear();
-        usageReading = false;
         std::lock_guard<std::mutex> lock(mutex);
         entries.clear();
         reloads.clear();
@@ -452,16 +451,12 @@ void ModelCookQueue::startJobs(){
     }
     if (candidates.empty())
         return;
-    // the scenes' blend overrides (cook inputs), read again at most every two seconds, on a worker
-    // (#515): no cook starts before what it reads is current
+    // the scenes' blend overrides (cook inputs), read again at most every two seconds
     const auto now = std::chrono::steady_clock::now();
-    if (usageReading || now - lastUsageRefresh > std::chrono::seconds(2)){
-        usageReading = !ModelUsageIndex::get().refreshInBackground(*project);
-        if (!usageReading)
-            lastUsageRefresh = now;
+    if (now - lastUsageRefresh > std::chrono::seconds(2)){
+        ModelUsageIndex::get().refresh(*project);
+        lastUsageRefresh = now;
     }
-    if (usageReading)
-        return;
     for (const auto& key : candidates){
         // an FBX whose import runs stays queued: it cooks once the import lands
         const fs::path source = (project->getAssetsPath() / FileUtils::pathFromUtf8(key.first)).lexically_normal();
