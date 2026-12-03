@@ -35,6 +35,7 @@
 #include "script/LuaBinding.h"
 #include "serialization/CookedScene.h"
 #include "shader/ShaderGlobals.h"
+#include "shader/ShaderManifest.h"
 #include "subsystem/GamepadCursor.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/UIDocumentSystem.h"
@@ -322,6 +323,8 @@ void applySettings(const PlayerConfig& game) {
     if (!game.buildProfile.empty()) System::setBuildInfo(game.buildProfile, game.defines);
     // declared with their defaults before any scene draws
     if (!game.shaderGlobals.empty()) ShaderGlobals::declare(game.shaderGlobals);
+    // before any material reads a fork's manifest (an older game.json: the project root)
+    ShaderManifests::setForkAssetsDir(game.shaderForkAssetsDir);
     // Project Settings > Debug, before the first scene (its scripts may read DebugOverlay)
 #if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
     Engine::setDevelopmentBuild(true);

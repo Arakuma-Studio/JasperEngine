@@ -4446,16 +4446,17 @@ bool editor::Exporter::copyAssets() {
     const fs::path assetsSrc = getAssetsSourceDir();
 
     std::error_code ec;
-    if (!fs::exists(assetsSrc, ec)) {
-        setError("Assets directory does not exist: " + assetsSrc.string());
-        return false;
-    }
-
     fs::path assetsDst = getExportProjectRoot() / "assets";
     fs::create_directories(assetsDst, ec);
     if (ec) {
         setError("Failed to create " + FileUtils::pathToGenericUtf8(assetsDst) + ": " + ec.message());
         return false;
+    }
+    // Git keeps no empty folder, so a clone of a project whose assets folder held nothing has none:
+    // it ships no assets, as an empty one would (a reference into it failed checkMissingAssets)
+    if (!fs::exists(assetsSrc, ec)) {
+        Out::info("The assets folder %s does not exist: the build ships no assets", FileUtils::pathToGenericUtf8(assetsSrc).c_str());
+        return copyImportedAssets(assetsDst);
     }
     const fs::path nativePluginsRoot = NativePlugins::root(project->getProjectPath()).lexically_normal();
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(assetsSrc);

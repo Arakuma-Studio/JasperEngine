@@ -292,7 +292,11 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
         await refused("Ctrl+S", errors or "(no error in the console)")
         status = await ed.call("editor_status")
         if status.get("dialog"):
-            await ed.call("respond_dialog", choice="cancel")
+            # the where-to-save prompt of a project in the temp folder (cancel), or the refused
+            # save's own alert when it came first (ok only): whichever the editor shows
+            dialog = status["dialog"] if isinstance(status["dialog"], dict) else {}
+            choices = dialog.get("choices", [])
+            await ed.call("respond_dialog", choice="cancel" if "cancel" in choices or not choices else choices[0])
         scene_file.write_bytes(good)
 
         r = await ed.call("eval_lua", code=MEND_LUA, allow_edit_mode=True)

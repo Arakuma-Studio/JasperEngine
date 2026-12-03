@@ -1276,7 +1276,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 | `lint` | unless every path is one nothing reads | same | no | no | yes |
 | `linux`, `web`, `android`, `windows` | when anything that builds changed | yes | yes, to warm the caches (`windows`: the editor leg's build only) | `linux` when `mcp` or `smoke` runs (their editor install); `windows` for `windows-editor-tests` (the editor leg only) | yes |
 | `windows (engine-d3d11)`, `windows (engine-vulkan)` | with `windows`, when one of their inputs changed (below) | the same; the nightly builds both every night | yes (no build; `engine-vulkan` saves the Vulkan SDK's cache) | the same as the queue | yes |
-| `macos` | when an Apple-only input changed (below) | yes | yes, to warm its cache | no | yes |
+| `macos` | when an Apple-only input changed (below) | when the macOS build compiles or links the change (below) | yes, to warm its cache | no | yes |
 | `ios` | when an Apple-only input changed (below) | the same; the nightly builds it every night | no (no cache) | no | yes |
 | `unit`, `htmlui` | the suites the plan selects | all, unfiltered; not while advisory | build only (the caches, the deps dumps) | while advisory all, unfiltered | all |
 | `asan` | the unit lane's suites when a path the sanitizers see changed; every test when the lane's settings did; else no (below) | all, unfiltered; not while advisory | build only (each binary's cache) | while advisory all | all |
@@ -1317,9 +1317,9 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   (`engine/shaders/msl21*`), and what the lanes run (`tools/ci/macos.sh`, `platform-common.sh`,
   `retry.sh`, the report action). A `ci.yml` change alone does not count, even one to their own jobs.
   The reason is capacity: the organization has 5 macOS runners, and on 2026-11-23 macOS jobs waited a
-  median of 2 h (up to 10) while the merge queue stalled behind them. The queue is the gate: it, a push
-  to `main`, full runs and the nightly build `macos` for every change that builds, so a macOS break
-  still stops the merge, one queue run later than a PR would have shown it.
+  median of 2 h (up to 10) while the merge queue stalled behind them. The queue is the gate: it builds
+  `macos` for any change the macOS build compiles or links (below), so a macOS break still stops the
+  merge, one queue run later than a PR would have shown it.
 - **The path lanes** (`tools/ci/plan_lanes.py` `PATH_LANES`, S102 R16 and §10) run on a pull request, in the
   merge queue and on a push to `main` only for their own inputs, and in every run that runs everything (a
   `.github/` change, no plan, full runs, the nightly). `linux-clang` for `LINUX_CLANG_INPUTS`: the engine, the
@@ -1340,27 +1340,28 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   558 of the step's 3,957 build steps, about a quarter of its 110 min (run 45291112468). A pull
   request, a push to `main`, the advisory run and full runs build it. An MSVC-only compile error in an
   editor test therefore shows on `main` after the merge, in the advisory run, not in the queue.
-- **macOS in the merge queue** builds only for a macOS-only input. macOS is what caps the queue: 5
-  hosted runners and `je-mac`, a `macos` job a group. Its inputs, wider than a pull request's (the queue
-  is the last gate), are:
-  - `APPLE_INPUTS`, plus Objective-C sources (`*.mm`, `*.m`), Mac and Apple named sources and
-    resources (`*/Mac[A-Z]*`, `*Mac.cpp`, `*/Apple*`, `editor/resources/macos/`), the vendored sokol
-    (its Metal backend), `tools/ci/macos.sh` and the ccache actions it runs;
-  - a C/C++ source whose text, before or after, names `__APPLE__`, `TARGET_OS_`, `SOKOL_METAL` or
-    `__OBJC__`;
-  - a CMake file whose changed lines or their 10 lines of context name an Apple setting (`APPLE`,
-    `IOS`, `CMAKE_OSX`, `Darwin`, `XCODE`, macOS, Metal);
-  - `ci.yml`'s `macos` job or `env` (`tools/ci/plan_lanes.py` `MACOS_PATHS`, `macos_inputs`).
+- **macOS in the merge queue** builds and tests for any change the macOS build compiles or links
+  (`tools/ci/plan_lanes.py` `macos_inputs`), and the lane's reason names the first such path:
+  - `MACOS_PATHS`, what an Apple build alone reads: `APPLE_INPUTS`, Objective-C sources (`*.mm`, `*.m`),
+    Mac and Apple named sources and resources (`*/Mac[A-Z]*`, `*Mac.cpp`, `*/Apple*`,
+    `editor/resources/macos/`), the vendored sokol, `tools/ci/macos.sh` and the ccache actions it runs;
+  - `MACOS_BUILD`: any C/C++ source or header (`.inc` and configured `*.in` files too), any CMake file
+    (`CMakeLists.txt`, `*.cmake`, `CMakePresets.json`), the vendored libraries, the embedded shader
+    library (`engine/shaderlib/`), what a Compile build reads (check-changed's `COMPILE_PATHS`,
+    `tools/ci/compile-smoke.sh`) and the fixture it compiles (`tools/fixtures/post-processing/`);
+  - `ci.yml`'s `macos` job or `env`.
 
-  Without one, the lane is planned off (`queue_off`), so a mac-only break (a compile error or a CPU
-  test) shows on `main` right after the merge, not in the queue. The push to `main` runs the whole lane
-  then (`macos_full`: its CPU tests, the call CLI and the compile smoke, which a push otherwise skips
-  because the queue ran them), and the nightly builds it every night. Replayed over the 40 merges up
-  to #181 (38 that build), the queue would have built `macos` for 13 (34%) and left it out for 25;
-  today's mix was CI-heavy.
-- **iOS in the merge queue** follows the same rule (`lanes.json` `queue_off`, which `Check` accepts as
-  a planned skip). `ios` is a compile check of the Xcode project with the same Apple Clang the queue's
-  `macos` lane builds every change with, and macOS capacity is the bottleneck. `nightly.yml`'s `ios`
+  An earlier rule took a plain C/C++ or CMake change only when it named an Apple macro or setting, and
+  two mac-only breaks reached `main` past it: a Linux-pinned physics hash in a C++ test (#744) and
+  `std::to_chars`'s availability (#649). macOS still caps the queue (5 hosted runners and `je-mac`, a
+  `macos` job a group), so a change the macOS build does not read (docs, Python tooling, MCP tests,
+  other assets, a workflow change outside the `macos` job) leaves the lane planned off (`queue_off`).
+  The push to `main` runs the whole lane then (`macos_full`: its CPU tests, the call CLI and the
+  compile smoke, which a push otherwise skips because the queue ran them), and the nightly builds it
+  every night.
+- **iOS in the merge queue** follows a pull request's rule, `APPLE_INPUTS` (`lanes.json` `queue_off`, which
+  `Check` accepts as a planned skip). `ios` is a compile check of the Xcode project with the same Apple
+  Clang the queue's `macos` lane builds every C/C++ change with, and macOS capacity is the bottleneck. `nightly.yml`'s `ios`
   job builds the project for iOS and macOS every night, whatever changed, so an iOS-only break shows
   there within a day; the nightly's report opens or updates its issue. Full runs build it, a push
   does not (it keeps no cache). There are no iOS
@@ -1704,7 +1705,9 @@ it; the next run's `changes` reads it.
   with a prebuilt player in the no-compiler image. It builds no editor or player: it waits for the nightly's release
   and installs that release's Linux editor and players (`tools/ci/nightly-smoke-players.sh run`); when no release was
   built, the newest published nightly's if it is of the same commit (`published`, checked against its `SHA256SUMS`),
-  else it skips and says why. Fixtures with C++ scripts or `ProjectBuild.cmake` need Compile and are left out.
+  else it skips and says why. Fixtures with C++ scripts or `ProjectBuild.cmake` need Compile and are left out, and so is
+  `reflection-parity` (here and in `tools/ci/parity.sh`): it holds every component's values and names assets it does not
+  have, so it is no game (`tools/ci/test_player_cli.py` runs it through a release player with `--allow-missing-assets`).
 - **Stable** (`release.yml`, dispatched with a `vX.Y.Z` version, an optional commit that defaults to
   the newest nightly's, and `dry_run`): tags the commit, checks the tag
   (`tools/ci/check-release-tag.sh`) and builds it.

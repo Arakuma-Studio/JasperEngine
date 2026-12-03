@@ -24,6 +24,7 @@
 #include "subsystem/MeshSystem.h"
 #include "component/TerrainComponent.h"
 #include "component/TilemapComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "util/ScriptOverrideNames.h"
 
 namespace jasperengine::editor::reflect {
@@ -296,6 +297,20 @@ namespace {
         const bool isGenerated = isModel || generatesGeometry;
         YAML::Node node = Stream::encodeMeshComponent(mesh, !isGenerated, !isModel, !isGenerated, Stream::savedSubmeshCount(mesh, ctx.registry, ctx.signature),
                                                       !generatesGeometry);
+        // a Tilemap Layer's mesh is made at load from its tiles, and its load scans the attribute flags
+        // from that geometry (RenderSystem::scanSubmeshAttributes): written, they were what the last
+        // draw had scanned, so a save before the first draw wrote false where one after wrote true
+        if (const_cast<EntityRegistry*>(ctx.registry)->findComponent<TilemapLayerComponent>(ctx.entity) && node["submeshes"] &&
+            node["submeshes"].IsSequence()) {
+            static const char* const scanned[] = {"hasTexCoord1", "hasTexCoord2", "hasNormalMap", "hasTangent", "hasVertexColor3",
+                                                  "hasVertexColor4", "hasSkinning", "hasMorphTarget", "hasMorphNormal", "hasMorphTangent"};
+            YAML::Node submeshes = node["submeshes"];
+            for (size_t i = 0; i < submeshes.size(); i++) {
+                YAML::Node submesh = submeshes[i];
+                if (!submesh.IsMap()) continue;
+                for (const char* flag : scanned) submesh.remove(flag);
+            }
+        }
         // a sheet sprite's page is its sheet's (S44 R48): never saved as the mesh's texture
         // (the registry's lookups are not const; nothing is changed through it)
         const SpriteComponent* sprite = const_cast<EntityRegistry*>(ctx.registry)->findComponent<SpriteComponent>(ctx.entity);
