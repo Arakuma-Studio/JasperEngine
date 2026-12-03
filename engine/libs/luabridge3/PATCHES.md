@@ -155,3 +155,19 @@ whose scene was deleted or whose GameObject was destroyed (`engine/core/object/E
 
 - Test: `LuaBridgePatches.RefusedObjectRaisesBeforeTheCall`; the engine's use:
   `EntityHandle.*` (`engine/tests/core/object/EntityHandleTest.cpp`).
+
+## 10. The exact class is confirmed from the object's metatable (#104)
+
+`Userdata::getClass` checked every object argument (and `self` of every member call) by reading the
+object's const marker, then the class table from the registry (a hash lookup in the registry table,
+which holds every Lua reference of the game and grows with it), then walking the parents. Each class
+and const table now holds its own registry key under `getIdentityKey()`, set where `Class` registers
+the tables. `getClass` first reads that key from the object's metatable. When it is the class asked
+for (or its const table where a const object is allowed), the object is returned at once. Anything
+else takes the unchanged walk: a derived object, a const object where none is allowed, a class table
+(not a full userdata), an unrelated object, with the same results and messages.
+
+- `detail::identityCheckEnabled()` (on by default) turns the check off: the engine reads
+  `JASPER_LUA_CLASS_IDENTITY=0` (a benchmark's comparison).
+- Test: `LuaBridgePatches.ClassIdentityConfirmsOnlyTheExactClass`; the cost:
+  `LuaBindingBench.SceneScriptUpdateCosts`, `LuaBindingBench.CallsAndProperties`.

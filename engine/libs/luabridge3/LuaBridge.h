@@ -2699,6 +2699,20 @@ template <class T, auto = typeName<T>().find_first_of('.')>
     return reinterpret_cast<void*>(0xdad);
 }
 
+// JasperEngine (#104): a class or const table holds its own registry key under this key, so that
+// Userdata::getClass confirms the exact class from the object's metatable alone
+[[nodiscard]] inline const void* getIdentityKey() noexcept
+{
+    return reinterpret_cast<void*>(0x1de7);
+}
+
+// JasperEngine (#104): the identity check on (the default) or off (the application's benchmark switch)
+inline bool& identityCheckEnabled() noexcept
+{
+    static bool enabled = true;
+    return enabled;
+}
+
 [[nodiscard]] inline const void* getIndexFallbackKey()
 {
     return reinterpret_cast<void*>(0x81ca);
@@ -3055,6 +3069,18 @@ private:
         {
             lua_rawgetp(L, LUA_REGISTRYINDEX, registryClassKey); 
             return badArgument(L, index);
+        }
+
+        // JasperEngine (#104): an object of exactly this class (or, where a const one is allowed,
+        // of its const table) is confirmed from its metatable's own key, without the registry
+        if (fullUserdata && identityCheckEnabled())
+        {
+            lua_rawgetp(L, -1, getIdentityKey()); 
+            const void* identity = lua_touserdata(L, -1);
+            lua_pop(L, 2); 
+            if (identity != nullptr && (identity == registryClassKey || (canBeConst && identity == registryConstKey)))
+                return static_cast<Userdata*>(lua_touserdata(L, index));
+            lua_getmetatable(L, index); 
         }
 
         lua_rawgetp(L, -1, getConstKey()); 
@@ -9886,6 +9912,11 @@ class Namespace : public detail::Registrar
                 lua_rawsetp(L, LUA_REGISTRYINDEX, detail::getClassRegistryKey<T>()); 
                 lua_pushvalue(L, -3); 
                 lua_rawsetp(L, LUA_REGISTRYINDEX, detail::getConstRegistryKey<T>()); 
+                // JasperEngine (#104): each table's own key (Userdata::getClass)
+                lua_pushlightuserdata(L, const_cast<void*>(detail::getClassRegistryKey<T>()));
+                lua_rawsetp(L, -3, detail::getIdentityKey());
+                lua_pushlightuserdata(L, const_cast<void*>(detail::getConstRegistryKey<T>()));
+                lua_rawsetp(L, -4, detail::getIdentityKey());
             }
             else
             {
@@ -9967,6 +9998,11 @@ class Namespace : public detail::Registrar
             lua_rawsetp(L, LUA_REGISTRYINDEX, detail::getClassRegistryKey<T>()); 
             lua_pushvalue(L, -3); 
             lua_rawsetp(L, LUA_REGISTRYINDEX, detail::getConstRegistryKey<T>()); 
+            // JasperEngine (#104): each table's own key (Userdata::getClass)
+            lua_pushlightuserdata(L, const_cast<void*>(detail::getClassRegistryKey<T>()));
+            lua_rawsetp(L, -3, detail::getIdentityKey());
+            lua_pushlightuserdata(L, const_cast<void*>(detail::getConstRegistryKey<T>()));
+            lua_rawsetp(L, -4, detail::getIdentityKey());
         }
 
         LUABRIDGE_COLD Namespace endClass()
