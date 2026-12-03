@@ -590,6 +590,37 @@ TEST(ShaderManifest, VertexHookReadsFallbackInput){
         EXPECT_FALSE(hookWarning("library:" + name, " reads its ")) << name;
 }
 
+// A fork named relative to the assets directory ("shaders/mask" for assets/shaders/mask.frag, as
+// the editor finds it: Project::findShaderFile) reads in a game, whose export ships the fork's files
+// once, at their project-relative path (S98 REQ-11): its manifest and sources are read below the
+// assets directory game.json names (a script naming a fork so drew with the built-in shader:
+// tools/fixtures/stencil's shaders/sprite_mask)
+TEST(ShaderManifest, AForkNamedInTheAssetsDirectoryReadsBelowIt){
+    // a game's asset root as an export lays it out: the fork at its project-relative path only
+    ShaderManifests::setForkReader([](const std::string& path, std::string& content){
+        if (path != "assets/shaders/mask.frag" && path != "assets/shaders/mask_common.glsl")
+            return false;
+        content = "#version 450\n// @shader mesh\n// @property cutoff range(0, 1) 0.5 \"Cutoff\"\n"
+                  "out vec4 g_finalColor;\nvoid main(){ g_finalColor = vec4(1.0); }\n";
+        return true;
+    });
+    EXPECT_EQ(ShaderManifests::get("shaders/mask"), nullptr) << "the project root alone (a game.json without the key)";
+
+    ShaderManifests::setForkAssetsDir("assets");
+    const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("shaders/mask");
+    ASSERT_NE(manifest, nullptr);
+    EXPECT_TRUE(manifest->present);
+    EXPECT_EQ(manifest->properties.size(), 1u);
+    std::string source;
+    EXPECT_TRUE(ShaderManifests::readForkFile("shaders/mask_common.glsl", source)) << "an include too, for the runtime compiler";
+    EXPECT_NE(ShaderManifests::get("assets/shaders/mask"), nullptr) << "the project-relative name still reads";
+
+    ShaderManifests::setForkAssetsDir("../outside");
+    EXPECT_EQ(ShaderManifests::get("shaders/mask"), nullptr) << "a directory out of the asset root is no directory";
+    ShaderManifests::setForkAssetsDir("");
+    ShaderManifests::setForkReader(nullptr);
+}
+
 // S94 F9 (AC9): ShaderLab's custom factors, the 2- and 4-factor forms and blendop=; an unknown
 // factor names the valid ones
 TEST(ShaderManifest, BlendCustomFactorsParse){

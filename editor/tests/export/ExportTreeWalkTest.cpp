@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: MIT
 
 // The linked-folder walk of the assets, Lua and shader sources (Exporter::walkTree, S68): a folder
-// it cannot list fails the export, named (export-pipeline 5.2), never a folder shipped in part.
+// it cannot list fails the export, named (export-pipeline 5.2), never a folder shipped in part;
+// a missing assets folder ships none.
 
 #include "Exporter.h"
+#include "Project.h"
 
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -42,6 +45,24 @@ TEST(ExportTreeWalk, ASubfolderItCannotListFailsTheWalk) {
     EXPECT_EQ(ExporterTestAccess::treeListFailure(exporter).filename(), "a");
     ASSERT_FALSE(visited.empty());
     EXPECT_EQ(visited.back(), "a") << "nothing is visited after the folder it could not list";
+}
+
+// Git keeps no empty folder: a clone of a project whose assets folder held nothing has none
+// (tools/fixtures/html-ui). Its build ships no assets instead of failing (red: "Assets directory
+// does not exist").
+TEST(ExportTreeWalk, AMissingAssetsFolderShipsNoAssets) {
+    TestTempDir dir("export-tree-walk-no-assets");
+    TestTempDir::write(dir / "game/project.yaml", "name: NoAssets\nassetsDir: assets\nluaDir: scripts\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    ASSERT_FALSE(fs::exists(dir / "game/assets"));
+    Exporter exporter;
+    std::string error;
+    EXPECT_TRUE(ExporterTestAccess::copyAssets(exporter, &project, dir / "export", error)) << error;
+    EXPECT_TRUE(fs::is_directory(dir / "export/project/assets"));
+    EXPECT_TRUE(fs::is_empty(dir / "export/project/assets"));
+    EXPECT_FALSE(fs::exists(dir / "game/assets")) << "the export writes nothing into the project";
 }
 
 }  // namespace ExportTreeWalkTest_cpp
