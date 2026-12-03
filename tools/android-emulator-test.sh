@@ -101,7 +101,8 @@
 # EMULATOR_BOOT_TIMEOUT (default 600 s), EMULATOR_MEMORY (MB, default 3072), EMULATOR_CORES
 # (default 4), EMULATOR_TMPFS_GB (the tmpfs the AVD lives on, default 10: only what the run
 # writes takes memory) and JASPER_DOCKER_IMAGE (an emulator image id/tag, skips docker build)
-# tune it.
+# tune it. The emulator image builds FROM JASPER_IMAGE_ANDROID when set (CI's image action sets it
+# to the pulled registry image), else FROM the Android build image built here.
 #
 # Examples (S09: the logger's logcat sink; BF3: rendering against goldens):
 #   ANDROID_PROJECT=core-utilities tools/build.sh android
@@ -237,10 +238,18 @@ for scene in ${SCENES[@]+"${SCENES[@]}"}; do rm -rf "${ROOT:?}/$OUT/$scene"; don
 if [[ -n "${JASPER_DOCKER_IMAGE:-}" ]]; then
     IMAGE_ID="$JASPER_DOCKER_IMAGE"
 else
-    # (by tag: BuildKit resolves FROM by name; the emulator image is built right after)
-    docker build -q -t jasperengine/android-build -f "$ROOT/docker/android.Dockerfile" "$ROOT/docker" >/dev/null
-    IMAGE_ID="$(docker build -q -t jasperengine/android-emulator \
-        -f "$ROOT/docker/android-emulator.Dockerfile" "$ROOT/docker")"
+    # FROM a registry reference where there is one: a remote BuildKit, as a Namespace runner's, resolves FROM
+    # there and never sees an image tagged on this machine ("jasperengine/android-build:latest: not found")
+    BASE="${JASPER_IMAGE_ANDROID:-}"
+    if [[ -z "$BASE" ]]; then
+        BASE="jasperengine/android-build:$("$ROOT/tools/build.sh" image-tag android)"
+        docker build -q -t "$BASE" -f "$ROOT/docker/android.Dockerfile" "$ROOT/docker" >/dev/null
+    fi
+    # (--load: a builder other than the docker driver keeps its result in its cache, where docker run cannot find it;
+    # :latest too, the image tools/ci/android_patch_run.sh runs)
+    IMAGE_ID="jasperengine/android-emulator:${BASE##*:}"
+    docker buildx build -q --load --build-arg "BASE=$BASE" -t "$IMAGE_ID" -t jasperengine/android-emulator \
+        -f "$ROOT/docker/android-emulator.Dockerfile" "$ROOT/docker" >/dev/null
 fi
 
 # the expectations go in through a file: any character survives (the ready line last: it comes

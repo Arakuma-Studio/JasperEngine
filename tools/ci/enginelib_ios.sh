@@ -76,4 +76,18 @@ until grep -qs "Engine ready:" "$LOGS/game-log.txt"; do
 done
 echo "ok: the engine is ready after ${waited}s: $(grep -m1 'Engine ready:' "$LOGS/game-log.txt" | sed 's/.*Engine ready/Engine ready/')"
 sleep 5
-xcrun simctl io "$UDID" screenshot "$ARG" > "$LOGS/screenshot.txt" 2>&1 || { cat "$LOGS/screenshot.txt"; fail "simctl io screenshot"; }
+# a shot of the screen holds what the system draws over the game too: a new simulator's notification banner ("Ready for
+# Apple Intelligence") covered 8 % of one. The game's frame holds still and a banner goes: shots 6 s apart until two
+# agree by AC6's bar (S30 AC5's), the later one kept
+shoot() { xcrun simctl io "$UDID" screenshot "$1" > "$LOGS/screenshot.txt" 2>&1 || { cat "$LOGS/screenshot.txt"; fail "simctl io screenshot"; }; }
+shoot "$ARG"
+for try in 1 2 3 4 5; do
+    sleep 6
+    shoot "$LOGS/screenshot-next.png"
+    if python3 -I "$(dirname "${BASH_SOURCE[0]}")/../mcp/pngdiff.py" "$ARG" "$LOGS/screenshot-next.png" --tolerance 8 --max-fraction 0.002 > "$LOGS/screenshot-still.txt"; then
+        break
+    fi
+    mv "$LOGS/screenshot-next.png" "$ARG"
+    (( try < 5 )) || fail "the screen did not hold still over 6 shots, 6 s apart ($(cat "$LOGS/screenshot-still.txt"))"
+done
+rm -f "$LOGS/screenshot-next.png"

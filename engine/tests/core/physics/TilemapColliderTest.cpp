@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -208,10 +210,12 @@ TEST(TilemapColliderSlide, ChunksClosingTheirOwnOutlineCatchTheBox) {
     EXPECT_GT(worst, 0.5);
 }
 
-// #445: a capsule landing fast on an outline stops at its surface (Box2D's chain test skipped the
-// time of impact whenever the capsule's centre ended above the floor's line, so its bottom sank up
-// to half its height in for a step: the "chain continuous" patch, README.jasper.md), with and
-// without being a bullet, and on a floor of polygons as before
+// #445: a capsule landing fast on an outline stops at its surface when the world sweeps chain landings
+// (Box2D's chain test skipped the time of impact whenever the capsule's centre ended above the floor's
+// line, so its bottom sank up to half its height in for a step: the "chain continuous" patch,
+// README.jasper.md), with and without being a bullet, and on a floor of polygons either way. Without
+// the sweep (Box2D's default and the scene setting's, as scenes stepped before it) it still sinks into
+// the outline for a step.
 TEST(TilemapColliderLanding, FastCapsuleStopsAtTheSurface) {
     const TilesetData tileset = tilemapColliderMakeTileset();
     const TileCells cells = makeFloor();
@@ -221,34 +225,209 @@ TEST(TilemapColliderLanding, FastCapsuleStopsAtTheSurface) {
         settings.tileset = &tileset;
         settings.geometry = geometry;
         const TileColliderBuilder builder(settings);
-        for (bool bullet : {false, true}) {
-            TilemapColliderWorld world;
-            for (int x = 0; x < 3; x++) {
-                world.addChunk(builder.build(ChunkCoord{x, 0}));
+        for (bool sweep : {true, false}) {
+            for (bool bullet : {false, true}) {
+                TilemapColliderWorld world;
+                b2World_EnableChainSweep(world.id, sweep);
+                for (int x = 0; x < 3; x++) {
+                    world.addChunk(builder.build(ChunkCoord{x, 0}));
+                }
+                // 0.3 m radius, 1.1 m tall, its bottom 1.05 m over the floor (y = 0.5 m) at 10 m/s: the
+                // step before it lands leaves 0.05 m, past the speculative reach
+                b2BodyDef def = b2DefaultBodyDef();
+                def.type = b2_dynamicBody;
+                def.gravityScale = 0.0f;
+                def.isBullet = bullet;
+                def.fixedRotation = true;
+                def.position = {3.0f, 0.5f + 1.05f + 0.55f};
+                const b2BodyId body = b2CreateBody(world.id, &def);
+                b2ShapeDef shape = b2DefaultShapeDef();
+                shape.friction = 0.0f;
+                const b2Capsule capsule = {{0.0f, -0.25f}, {0.0f, 0.25f}, 0.3f};
+                b2CreateCapsuleShape(body, &shape, &capsule);
+                b2Body_SetLinearVelocity(body, {0.0f, -10.0f});
+                float lowest = 1e9f;
+                for (int i = 0; i < 30; i++) {
+                    world.step();
+                    lowest = std::min(lowest, b2Body_GetPosition(body).y - 0.55f - 0.5f);
+                }
+                const bool outlines = geometry == TileColliderGeometry::Outlines;
+                if (sweep || !outlines) {
+                    EXPECT_GT(lowest, -0.02f) << (outlines ? "outlines" : "polygons") << (bullet ? ", bullet" : "") << (sweep ? ", swept" : "")
+                                              << ": the capsule's bottom went this far (m) into the floor";
+                } else {
+                    EXPECT_LT(lowest, -0.02f) << "outlines" << (bullet ? ", bullet" : "")
+                                              << ", not swept: Box2D 3.1's step, as scenes stepped before the setting";
+                }
             }
-            // 0.3 m radius, 1.1 m tall, its bottom 1.05 m over the floor (y = 0.5 m) at 10 m/s: the
-            // step before it lands leaves 0.05 m, past the speculative reach
-            b2BodyDef def = b2DefaultBodyDef();
-            def.type = b2_dynamicBody;
-            def.gravityScale = 0.0f;
-            def.isBullet = bullet;
-            def.fixedRotation = true;
-            def.position = {3.0f, 0.5f + 1.05f + 0.55f};
-            const b2BodyId body = b2CreateBody(world.id, &def);
-            b2ShapeDef shape = b2DefaultShapeDef();
-            shape.friction = 0.0f;
-            const b2Capsule capsule = {{0.0f, -0.25f}, {0.0f, 0.25f}, 0.3f};
-            b2CreateCapsuleShape(body, &shape, &capsule);
-            b2Body_SetLinearVelocity(body, {0.0f, -10.0f});
-            float lowest = 1e9f;
-            for (int i = 0; i < 30; i++) {
-                world.step();
-                lowest = std::min(lowest, b2Body_GetPosition(body).y - 0.55f - 0.5f);
-            }
-            EXPECT_GT(lowest, -0.02f) << (geometry == TileColliderGeometry::Outlines ? "outlines" : "polygons") << (bullet ? ", bullet" : "")
-                                      << ": the capsule's bottom went this far (m) into the floor";
         }
     }
+}
+
+namespace {
+
+    constexpr int PINNED_LEVEL_STEPS = 60;
+    // Measured (3 December 2026) over these 60 steps: Linux GCC and macOS arm64 Apple Clang both 0 m
+    // from the reference; their whole 240-step runs differ in the last bits (the old hash of every
+    // position and velocity: 29febd90a128b35f on Linux and Windows MSVC, 5be2e075ac4f35c5 on macOS). The
+    // sweeps move the level 0.10 m (bullets) and 0.16 m (chains): 1e-4 m sits three orders below that.
+    constexpr float PINNED_LEVEL_TOLERANCE = 1e-4f;
+
+    // The pinned level's positions after every second step (steps 2, 4, ... 60; runner, follower,
+    // slammer, resting, ball, x then y) as Box2D 3.1 steps them, without the sweeps: 3f86234104's
+    // Box2D and this one with both sweeps off give these, built for Linux (GCC), Windows (MSVC) and
+    // macOS arm64 (Apple Clang, the bodies alone).
+    const float PINNED_LEVEL_REFERENCE[PINNED_LEVEL_STEPS / 2][10] = {
+        {1.0999999f, 1.99374998f, 2.5666666f, 1.19375002f, 7.0f, 3.99374986f, 13.0f, 2.0537498f, 13.0f, 3.94999981f},
+        {1.19999981f, 1.97638881f, 2.63333321f, 1.17638886f, 7.0f, 3.97638893f, 13.0f, 2.04997468f, 13.0f, 3.94999981f},
+        {1.29999971f, 1.94791663f, 2.69999981f, 1.14791667f, 7.0f, 3.94791675f, 13.0f, 2.04995465f, 13.0f, 3.94999981f},
+        {1.39999962f, 1.9083333f, 2.76666641f, 1.10833335f, 7.0f, 3.9083333f, 13.0f, 2.04994345f, 13.0f, 3.94999981f},
+        {1.49999952f, 1.85763884f, 2.83333302f, 1.05763888f, 7.0f, 3.85763884f, 13.0f, 2.04993725f, 13.0f, 3.94999981f},
+        {1.59999943f, 1.79583335f, 2.89999962f, 1.0499717f, 7.03333378f, 3.38472199f, 13.0f, 2.04993391f, 13.0f, 3.94999981f},
+        {1.69999933f, 1.72291672f, 2.96666622f, 1.04995298f, 7.06666756f, 2.90069389f, 13.0f, 2.049932f, 13.0f, 3.94999981f},
+        {1.79999924f, 1.63888896f, 3.03333282f, 1.04994261f, 7.10000134f, 2.40555477f, 13.0f, 2.04993081f, 13.0f, 3.94999981f},
+        {1.89999914f, 1.54375005f, 3.09999943f, 1.04993677f, 7.13333511f, 1.89930451f, 13.0f, 2.04993033f, 13.0f, 3.94999981f},
+        {1.99999905f, 1.4375f, 3.16666603f, 1.04993355f, 7.16666889f, 1.38194299f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.09999895f, 1.66458344f, 3.23333263f, 1.04993188f, 7.20000267f, 1.45539868f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.19999886f, 1.88055575f, 3.29999924f, 1.04993081f, 7.23333645f, 1.4973644f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.29999876f, 2.08541703f, 3.36666584f, 1.04993021f, 7.26667023f, 1.52069998f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.39999866f, 2.27916718f, 3.43333244f, 1.04992998f, 7.30000401f, 1.53367603f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.49999857f, 2.4618063f, 3.49999905f, 1.04992974f, 7.33333778f, 1.54089153f, 13.0f, 2.04992986f, 13.0f, 3.94999981f},
+        {2.59999847f, 2.6333344f, 3.56666565f, 1.04992974f, 7.36667156f, 1.54490387f, 13.0f, 2.04992986f, 13.0f, 3.61666632f},
+        {2.69999838f, 2.79375124f, 3.63333225f, 1.04992974f, 7.40000534f, 1.547135f, 13.0f, 2.04992986f, 13.0f, 3.28333282f},
+        {2.79999828f, 2.9430573f, 3.69999886f, 1.04992974f, 7.43333912f, 1.54837561f, 13.0f, 2.04992986f, 13.0f, 2.94999933f},
+        {2.89999819f, 3.0812521f, 3.76666546f, 1.04992974f, 7.4666729f, 1.54906547f, 13.0f, 2.0493598f, 13.0f, 2.7948513f},
+        {2.99999809f, 3.20833564f, 3.83333206f, 1.04992974f, 7.50000668f, 1.54944909f, 13.0f, 2.04961276f, 13.0f, 2.82765675f},
+        {3.099998f, 3.3243084f, 3.89999866f, 1.04992974f, 7.53334045f, 1.54966235f, 13.0f, 2.04975343f, 13.0f, 2.86046219f},
+        {3.1999979f, 3.42916989f, 3.96666527f, 1.04992974f, 7.56667423f, 1.54978096f, 13.0f, 2.04983163f, 13.0f, 2.89326763f},
+        {3.29999781f, 3.52292013f, 4.03333187f, 1.04992974f, 7.60000801f, 1.54984689f, 13.0f, 2.04987526f, 13.0f, 2.92607307f},
+        {3.39999771f, 3.60555911f, 4.09999847f, 1.04992974f, 7.63334179f, 1.5498836f, 13.0f, 2.04989934f, 13.0f, 2.95887852f},
+        {3.49999762f, 3.67708731f, 4.16666508f, 1.04992974f, 7.66667557f, 1.54990399f, 13.0f, 2.04991269f, 13.0f, 2.99168396f},
+        {3.59999752f, 3.73750424f, 4.23333168f, 1.27701306f, 7.70000935f, 1.54991543f, 13.0f, 2.04992008f, 13.0f, 3.0244894f},
+        {3.69999743f, 3.78680992f, 4.29999828f, 1.49298537f, 7.73334312f, 1.54992175f, 13.0f, 2.04992437f, 13.0f, 3.05729485f},
+        {3.79999733f, 3.82500482f, 4.36666489f, 1.69784665f, 7.7666769f, 1.54992521f, 13.0f, 2.04992676f, 13.0f, 3.09010029f},
+        {3.89999723f, 3.85208845f, 4.43333149f, 1.89159679f, 7.80001068f, 1.54992712f, 13.0f, 2.04992795f, 13.0f, 3.12290573f},
+        {3.99999714f, 3.86806083f, 4.49999809f, 2.07423592f, 7.83334446f, 1.54992819f, 13.0f, 2.04992867f, 13.0f, 3.15571117f},
+    };
+
+    // largest distance (m) of a trace from the reference, over every position
+    float pinnedLevelDeviation(const std::vector<float>& trace) {
+        float worst = 0.0f;
+        for (int row = 0; row < PINNED_LEVEL_STEPS / 2; row++) {
+            for (int i = 0; i < 10; i++) {
+                worst = std::max(worst, std::fabs(trace[(size_t)(row * 2 + 1) * 10 + i] - PINNED_LEVEL_REFERENCE[row][i]));
+            }
+        }
+        return worst;
+    }
+
+    // The pinned level: tile-outline chains (a floor with two stairs, as a Tilemap Collider 2D's Outlines
+    // make them), two Continuous capsules running and jumping on them, a third Discrete one slammed onto
+    // them, and a Continuous ball dropped fast onto a Continuous capsule. Returns the five bodies'
+    // positions (metres, x and y) after each of 60 steps at 1/60 s, 4 sub-steps: the landings the
+    // sweeps change happen in them (the chain sweep's from step 19, the bullet sweep's from step 36).
+    std::vector<float> pinnedLevelTrace(void (*configure)(b2WorldId)) {
+        b2WorldDef worldDef = b2DefaultWorldDef();
+        worldDef.gravity = {0.0f, -10.0f};
+        const b2WorldId world = b2CreateWorld(&worldDef);
+        if (configure) configure(world);
+        b2BodyDef groundDef = b2DefaultBodyDef();
+        const b2BodyId ground = b2CreateBody(world, &groundDef);
+        // counter-clockwise outline (px, 64 a metre): solid below y = 32, 64 and 96 px
+        const float outline[][2] = {{0, 0}, {960, 0}, {960, 96}, {640, 96}, {640, 64}, {320, 64}, {320, 32}, {0, 32}};
+        b2Vec2 points[8];
+        for (int i = 0; i < 8; i++) points[i] = {outline[i][0] / 64.0f, outline[i][1] / 64.0f};
+        b2ChainDef chain = b2DefaultChainDef();
+        chain.points = points;
+        chain.count = 8;
+        chain.isLoop = true;
+        chain.friction = 0.4f;
+        b2CreateChain(ground, &chain);
+
+        const b2Capsule capsule = {{0.0f, -0.25f}, {0.0f, 0.25f}, 0.3f};
+        auto addCapsule = [&](float x, float y, bool bullet) {
+            b2BodyDef def = b2DefaultBodyDef();
+            def.type = b2_dynamicBody;
+            def.isBullet = bullet;
+            def.fixedRotation = true;
+            def.enableSleep = false;
+            def.position = {x, y};
+            const b2BodyId body = b2CreateBody(world, &def);
+            b2ShapeDef shape = b2DefaultShapeDef();
+            shape.friction = 0.0f;
+            b2CreateCapsuleShape(body, &shape, &capsule);
+            return body;
+        };
+        const b2BodyId runner = addCapsule(1.0f, 2.0f, true);
+        const b2BodyId follower = addCapsule(2.5f, 1.2f, true);
+        const b2BodyId slammer = addCapsule(7.0f, 4.0f, false);
+        const b2BodyId resting = addCapsule(13.0f, 2.06f, true);
+        b2BodyDef ballDef = b2DefaultBodyDef();
+        ballDef.type = b2_dynamicBody;
+        ballDef.isBullet = true;
+        ballDef.gravityScale = 0.0f;
+        ballDef.position = {13.0f, 1.5f + 0.55f + 0.55f + 1.05f + 0.3f};
+        const b2BodyId ball = b2CreateBody(world, &ballDef);
+        b2ShapeDef ballShape = b2DefaultShapeDef();
+        const b2Circle circle = {{0.0f, 0.0f}, 0.3f};
+        b2CreateCircleShape(ball, &ballShape, &circle);
+
+        const b2BodyId bodies[] = {runner, follower, slammer, resting, ball};
+        std::vector<float> trace;
+        for (int step = 0; step < PINNED_LEVEL_STEPS; step++) {
+            auto run = [&](b2BodyId body, float speed, bool jump) {
+                b2Vec2 velocity = b2Body_GetLinearVelocity(body);
+                velocity.x = speed;
+                if (jump) velocity.y = 7.0f;
+                b2Body_SetLinearVelocity(body, velocity);
+            };
+            run(runner, 3.0f, step % 45 == 20);
+            run(follower, 2.0f, step % 60 == 50);
+            if (step == 10 || step == 120) {
+                b2Body_SetLinearVelocity(slammer, {1.0f, -14.0f});
+            }
+            if (step == 30) {
+                b2Body_SetLinearVelocity(ball, {0.0f, -10.0f});
+            }
+            b2World_Step(world, 1.0f / 60.0f, 4);
+            for (b2BodyId body : bodies) {
+                const b2Vec2 position = b2Body_GetPosition(body);
+                trace.push_back(position.x);
+                trace.push_back(position.y);
+            }
+        }
+        b2DestroyWorld(world);
+        return trace;
+    }
+
+    void enableChainSweep(b2WorldId world) { b2World_EnableChainSweep(world, true); }
+    void enableBulletSweep(b2WorldId world) { b2World_EnableBulletSweep(world, true); }
+    // what every world did before the settings (main before #744): the red run, in process
+    void enableBothSweeps(b2WorldId world) { enableChainSweep(world); enableBulletSweep(world); }
+
+}
+
+// A level made before the chain and bullet sweeps steps as it did: with both off (Box2D's defaults and
+// the scene settings') its positions are the ones 3f86234104's Box2D gives, and each sweep alone moves
+// them by a tenth of a metre or more (the chain sweep stops a landing on the outline, the bullet sweep a
+// ball on a capsule). The engine promises the same result from the same binary, not the same bits on
+// every compiler and CPU, so the reference allows PINNED_LEVEL_TOLERANCE: far above the drift measured
+// between platforms, far below the sweeps' effect. Red: the sweeps always on (main before the settings): `both` below,
+// and main's Box2D from before #744, built alone with this level, deviates 0.163 m.
+TEST(TilemapColliderLanding, ALevelStepsAsBeforeTheSweeps) {
+    const std::vector<float> before = pinnedLevelTrace(nullptr);
+    ASSERT_EQ(before.size(), (size_t)PINNED_LEVEL_STEPS * 10);
+    const float off = pinnedLevelDeviation(before);
+    const float chain = pinnedLevelDeviation(pinnedLevelTrace(enableChainSweep));
+    const float bullets = pinnedLevelDeviation(pinnedLevelTrace(enableBulletSweep));
+    const float both = pinnedLevelDeviation(pinnedLevelTrace(enableBothSweeps));
+    std::printf("[pinned level] from the reference: off %.3g m, chain sweep %.3g m, bullet sweep %.3g m, both %.3g m\n",
+                off, chain, bullets, both);
+    EXPECT_LE(off, PINNED_LEVEL_TOLERANCE) << "an old level's 2D physics moved this far (m) from how it stepped";
+    EXPECT_EQ(pinnedLevelTrace(nullptr), before) << "the same level twice in one process: the same bits";
+    EXPECT_GE(chain, 0.05f) << "the level lands on its outline fast enough for the chain sweep";
+    EXPECT_GE(bullets, 0.05f) << "the level drops a Continuous body on another fast enough for the bullet sweep";
+    EXPECT_GE(both, 0.05f) << "both sweeps, as every world stepped before the settings, fail the comparison";
 }
 
 TEST(TilemapColliderOneWay, PassesFromBelowAndBlocksFromAbove) {
