@@ -177,17 +177,7 @@ entities:
                         primitiveType: triangles
                         faceCulling: false
                         textureShadow: true
-                        hasTexCoord1: true
-                        hasTexCoord2: false
-                        hasNormalMap: false
-                        hasTangent: true
-                        hasVertexColor3: false
-                        hasVertexColor4: true
                         hasTextureRect: false
-                        hasSkinning: false
-                        hasMorphTarget: false
-                        hasMorphNormal: false
-                        hasMorphTangent: false
                     normAdjustJoint: 1
                     normAdjustWeight: 1
                     receiveLights: true
@@ -292,17 +282,7 @@ entities:
                         primitiveType: triangles
                         faceCulling: false
                         textureShadow: true
-                        hasTexCoord1: true
-                        hasTexCoord2: false
-                        hasNormalMap: false
-                        hasTangent: true
-                        hasVertexColor3: false
-                        hasVertexColor4: true
                         hasTextureRect: false
-                        hasSkinning: false
-                        hasMorphTarget: false
-                        hasMorphNormal: false
-                        hasMorphTangent: false
                     normAdjustJoint: 1
                     normAdjustWeight: 1
                     receiveLights: true
@@ -376,17 +356,7 @@ entities:
                         primitiveType: triangles
                         faceCulling: false
                         textureShadow: true
-                        hasTexCoord1: true
-                        hasTexCoord2: false
-                        hasNormalMap: false
-                        hasTangent: true
-                        hasVertexColor3: false
-                        hasVertexColor4: true
                         hasTextureRect: false
-                        hasSkinning: false
-                        hasMorphTarget: false
-                        hasMorphNormal: false
-                        hasMorphTangent: false
                     normAdjustJoint: 1
                     normAdjustWeight: 1
                     receiveLights: true
@@ -656,17 +626,7 @@ entities:
                         primitiveType: triangles
                         faceCulling: false
                         textureShadow: true
-                        hasTexCoord1: true
-                        hasTexCoord2: false
-                        hasNormalMap: false
-                        hasTangent: true
-                        hasVertexColor3: false
-                        hasVertexColor4: true
                         hasTextureRect: false
-                        hasSkinning: false
-                        hasMorphTarget: false
-                        hasMorphNormal: false
-                        hasMorphTangent: false
                     normAdjustJoint: 1
                     normAdjustWeight: 1
                     receiveLights: true
