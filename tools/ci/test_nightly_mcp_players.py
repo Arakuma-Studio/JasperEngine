@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Tests of tools/ci/nightly-mcp-players.sh (python3 -I tools/ci/test_nightly_mcp_players.py), against the stand-in
-gh of test_nightly_smoke_players.py: a run's Linux player archive is fetched once its artifact is there, waited
-for while its job runs, given up when that job ended without it or the wait ran out; a published release's only
-at the hashes of its SHA256SUMS; status.json says what came and why not, whatever happened. And the nightly's
-wiring: the shards fetch the release decide names without waiting for the release job, and their editor is
-stamped with that release's version.
+gh of test_nightly_smoke_players.py: a run's Linux player archive, and its engine library archive, is fetched once
+its artifact is there, waited for while its job runs, given up when that job ended without it or the wait ran out; a
+published release's only at the hashes of its SHA256SUMS; an engine library is unpacked where the editor's
+JASPER_ENGINE_LIBS_DIR finds it, only with its files at the hashes it lists (S102 AC8); status.json says what came and
+why not, whatever happened. And the nightly's wiring: the shards fetch the release decide names without waiting for
+the release job, their editor is stamped with that release's version, and its compile tests get the archives and the
+image's pinned Linux toolchain.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -19,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -38,12 +42,29 @@ def archive(player_id: str) -> str:
     return f"jasperengine-player-{player_id}-{VERSION}.zip"
 
 
+def enginelib(runtime_id: str) -> str:
+    return f"jasperengine-enginelib-{runtime_id}-{VERSION}.zip"
+
+
+def enginelib_bytes(runtime_id: str, damaged: bool = False) -> bytes:
+    """An engine library archive as tools/ci/enginelib_fetch.py reads it: lib/ and an enginelib-info.json listing
+    each file's sha256 (damaged: a file that is not the one it lists)."""
+    lib = f"engine of {runtime_id}".encode()
+    info = {"schemaVersion": 1, "id": runtime_id, "engineVersion": VERSION,
+            "files": {"lib/libjasperengine.a": {"sha256": hashlib.sha256(lib).hexdigest(), "size": len(lib)}}}
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as zipped:
+        zipped.writestr("enginelib-info.json", json.dumps(info))
+        zipped.writestr("lib/libjasperengine.a", lib + (b"!" if damaged else b""))
+    return data.getvalue()
+
+
 class NightlyMcpPlayersTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="nightly-mcp-players-test-"))
         self.repo = self.tmp / "repo"
         (self.repo / "tools/ci").mkdir(parents=True)
-        for script in ("nightly-mcp-players.sh", "retry.sh"):
+        for script in ("nightly-mcp-players.sh", "retry.sh", "enginelib_fetch.py"):
             shutil.copy2(HERE / script, self.repo / "tools/ci" / script)
         (self.tmp / "bin").mkdir()
         gh = self.tmp / "bin" / "gh"
@@ -74,6 +95,11 @@ class NightlyMcpPlayersTest(unittest.TestCase):
         for suffix in ("", "-core", "-lite2d"):
             (folder / archive(f"linux-x64-{backend}-release{suffix}")).write_text(backend + suffix)
         (folder / archive(f"linux-x64-{backend}-release").replace(".zip", "-symbols.zip")).write_text("symbols")
+        libs = self.state / "artifacts" / run / f"enginelib-archives-linux-{backend}"
+        libs.mkdir(parents=True)
+        for suffix in ("", "-core"):
+            (libs / enginelib(f"linux-x64-{backend}-release{suffix}")).write_bytes(enginelib_bytes(f"linux-x64-{backend}-release{suffix}"))
+        (libs / enginelib(f"linux-x64-{backend}-release").replace(".zip", "-symbols.zip")).write_text("symbols")
 
     def set_job(self, run: str, backend: str, status: str, conclusion: str = "") -> None:
         (self.state / "jobs" / run).write_text(f"Nightly release / Players (Linux {backend})\t{status}\t{conclusion}\n")
@@ -82,25 +108,46 @@ class NightlyMcpPlayersTest(unittest.TestCase):
         self.add_artifact("42", "glcore")
         p = self.run_script("run", "42", VERSION, str(self.out))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual((self.out / "pending").read_text().split(), [GLCORE])
+        self.assertEqual((self.out / "pending").read_text().split(), [GLCORE, f"enginelib-{GLCORE}"])
         self.assertEqual(self.status(), {"version": VERSION, "from": "run 42", "archives": {GLCORE: f"archives/{archive(GLCORE)}"},
-                                         "why": ""})
+                                         "engine_libs": {GLCORE: f"engine-libs/{GLCORE}"}, "why": ""})
         # the full runtime only: no module variant, no symbols
         self.assertEqual(sorted(p.name for p in (self.out / "archives").iterdir()), [archive(GLCORE)])
         self.assertEqual((self.out / "archives" / archive(GLCORE)).read_text(), "glcore")
         self.assertFalse((self.out / "download").exists())
+        # its engine library unpacked as the editor's JASPER_ENGINE_LIBS_DIR holds one: <id>/enginelib-info.json, lib/
+        self.assertEqual(sorted(p.name for p in (self.out / "engine-libs").iterdir()), [GLCORE])
+        self.assertEqual((self.out / "engine-libs" / GLCORE / "lib/libjasperengine.a").read_text(), f"engine of {GLCORE}")
+        self.assertEqual(json.loads((self.out / "engine-libs" / GLCORE / "enginelib-info.json").read_text())["id"], GLCORE)
 
     def test_the_full_runtime_uploaded_alone_is_taken_while_the_job_still_builds(self):
         # (nightly 46746928762: the whole artifact came at the job's end, 57 min into the shards)
         folder = self.state / "artifacts" / "42" / "player-full-release-linux-glcore"
         folder.mkdir(parents=True)
         (folder / archive(GLCORE)).write_text("glcore early")
+        libs = self.state / "artifacts" / "42" / "enginelib-full-release-linux-glcore"
+        libs.mkdir(parents=True)
+        (libs / enginelib(GLCORE)).write_bytes(enginelib_bytes(GLCORE))
         self.set_job("42", "glcore", "in_progress")
         p = self.run_script("run", "42", VERSION, str(self.out), MCP_PLAYERS_WAIT_MINUTES="0")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.status()["archives"], {GLCORE: f"archives/{archive(GLCORE)}"}, self.status()["why"])
+        self.assertEqual(self.status()["engine_libs"], {GLCORE: f"engine-libs/{GLCORE}"}, self.status()["why"])
         self.assertEqual((self.out / "archives" / archive(GLCORE)).read_text(), "glcore early")
-        self.assertNotIn("-n player-archives-linux-glcore", (self.state / "calls.log").read_text())
+        calls = (self.state / "calls.log").read_text()
+        self.assertNotIn("-n player-archives-linux-glcore", calls)
+        self.assertNotIn("-n enginelib-archives-linux-glcore", calls)
+
+    def test_an_engine_library_off_its_listed_hashes_is_not_unpacked(self):
+        self.add_artifact("42", "glcore")
+        libs = self.state / "artifacts" / "42" / "enginelib-archives-linux-glcore"
+        (libs / enginelib(GLCORE)).write_bytes(enginelib_bytes(GLCORE, damaged=True))
+        p = self.run_script("run", "42", VERSION, str(self.out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.status()["engine_libs"], {})
+        self.assertIn(f"{enginelib(GLCORE)} did not unpack", self.status()["why"])
+        self.assertEqual(self.status()["archives"], {GLCORE: f"archives/{archive(GLCORE)}"}, "the player still comes")
+        self.assertEqual([p.name for p in (self.out / "engine-libs").iterdir()], [], "nothing half unpacked")
 
     def test_a_runs_archive_is_waited_for_while_its_job_runs(self):
         self.set_job("42", "glcore", "in_progress")
@@ -120,7 +167,10 @@ class NightlyMcpPlayersTest(unittest.TestCase):
         p = self.run_script("run", "42", VERSION, str(self.out))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.status()["archives"], {})
+        self.assertEqual(self.status()["engine_libs"], {})
         self.assertIn("Players (Linux glcore) job ended without player-archives-linux-glcore", self.status()["why"])
+        self.assertIn(f"enginelib-{GLCORE}: the run's Players (Linux glcore) job ended without enginelib-archives-linux-glcore",
+                      self.status()["why"])
         self.set_job("42", "glcore", "queued")
         p = self.run_script("run", "42", VERSION, str(self.out), MCP_PLAYERS_WAIT_MINUTES="0")
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -137,11 +187,15 @@ class NightlyMcpPlayersTest(unittest.TestCase):
         self.assertIn(f"linux-x64-glcore-development: no {archive('linux-x64-glcore-development')}", self.status()["why"])
         calls = (self.state / "calls.log").read_text()
         self.assertEqual(calls.count("run download 42 --repo o/r -n player-archives-linux-glcore"), 1, calls)
+        self.assertEqual(calls.count("run download 42 --repo o/r -n enginelib-archives-linux-glcore"), 1, calls)
+        self.assertEqual(list(self.status()["engine_libs"]), [GLCORE])
 
-    def publish(self, tamper: bool = False) -> None:
+    def publish(self, tamper: bool = False, engine_libs: bool = True) -> None:
         assets = self.state / "releases" / VERSION
         assets.mkdir(parents=True)
         files = {archive(GLCORE): b"glcore", archive(GLCORE + "-core"): b"core", archive("linux-x64-vulkan-release"): b"vulkan"}
+        if engine_libs:
+            files.update({enginelib(GLCORE): enginelib_bytes(GLCORE), enginelib(GLCORE + "-core"): enginelib_bytes(GLCORE + "-core")})
         (assets / "SHA256SUMS").write_text("".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in sorted(files.items())))
         for name, data in files.items():
             (assets / name).write_bytes(data + (b"!" if tamper else b""))
@@ -151,14 +205,25 @@ class NightlyMcpPlayersTest(unittest.TestCase):
         p = self.run_script("published", VERSION, str(self.out))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.status()["archives"], {GLCORE: f"archives/{archive(GLCORE)}"})
+        self.assertEqual(self.status()["engine_libs"], {GLCORE: f"engine-libs/{GLCORE}"})
         self.assertEqual(self.status()["from"], "published")
+
+    def test_a_published_release_without_engine_libraries_still_brings_its_players(self):
+        self.publish(engine_libs=False)
+        p = self.run_script("published", VERSION, str(self.out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.status()["archives"], {GLCORE: f"archives/{archive(GLCORE)}"})
+        self.assertEqual(self.status()["engine_libs"], {})
+        self.assertIn(f"enginelib-{GLCORE}: no {enginelib(GLCORE)}", self.status()["why"])
 
     def test_a_published_archive_off_its_sum_is_not_taken(self):
         self.publish(tamper=True)
         p = self.run_script("published", VERSION, str(self.out))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.status()["archives"], {})
+        self.assertEqual(self.status()["engine_libs"], {})
         self.assertIn("do not match its SHA256SUMS", self.status()["why"])
+        self.assertIn("the engine library archives of", self.status()["why"])
         self.assertFalse(list((self.out / "archives").iterdir()))
 
     def test_a_missing_release_gives_none(self):
@@ -175,13 +240,15 @@ class NightlyMcpPlayersTest(unittest.TestCase):
 
 class ShardExitTest(unittest.TestCase):
     """mcp_shard.sh with MCP_RELEASE_PLAYERS exits with its gate's verdict whether the fetcher has ended or still runs
-    (nightly 46746928762: 8 shards that passed their gate failed, the trap's kill of the ended fetcher exiting 1)."""
+    (nightly 46746928762: 8 shards that passed their gate failed, the trap's kill of the ended fetcher exiting 1); its
+    tests' editors get the release's engine libraries and the image's pinned Linux toolchain (S102 AC8)."""
 
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp(prefix="mcp-shard-exit-test-"))
         (self.repo / "tools/ci").mkdir(parents=True)
         shutil.copy2(HERE / "mcp_shard.sh", self.repo / "tools/ci/mcp_shard.sh")
-        stubs = {"tools/build.sh": "#!/bin/bash\nexit 0\n",
+        stubs = {"tools/build.sh": '#!/bin/bash\nenv | grep -E "^JASPER_(ENGINE_LIBS_DIR|LINUX_TOOLCHAIN_DIR)=." | sort > "$0.env"\nexit 0\n',
+                 "tools/toolchains/linux-clang.json": json.dumps({"name": "linux-x64-clang-23.1.6-r1"}),
                  "tools/ci/mcp_gate.py": "import sys\nsys.exit(0)\n",
                  "tools/ci/nightly-mcp-players.sh": '#!/bin/bash\nexec sleep "$MCP_STUB_FETCH_SECONDS"\n',
                  "build/linux/editor-install/bin/jasperengine-editor": "#!/bin/bash\n",
@@ -194,10 +261,32 @@ class ShardExitTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.repo, ignore_errors=True)
 
-    def shard(self, fetch_seconds: str) -> subprocess.CompletedProcess:
-        environ = dict(os.environ, MCP_RELEASE_PLAYERS=f"run 42 {VERSION}", MCP_STUB_FETCH_SECONDS=fetch_seconds)
+    def shard(self, fetch_seconds: str, release: bool = True, **env: str) -> subprocess.CompletedProcess:
+        environ = dict(os.environ, MCP_STUB_FETCH_SECONDS=fetch_seconds, **env)
+        for name in ("MCP_RELEASE_PLAYERS", "JASPER_ENGINE_LIBS_DIR", "JASPER_LINUX_TOOLCHAIN_DIR"):
+            environ.pop(name, None)
+        if release:
+            environ["MCP_RELEASE_PLAYERS"] = f"run 42 {VERSION}"
+        environ.update(env)
         return subprocess.run(["bash", str(self.repo / "tools/ci/mcp_shard.sh"), "1", "plan"], capture_output=True, text=True,
                               env=environ, timeout=60)
+
+    def editor_env(self) -> list[str]:
+        return (self.repo / "tools/build.sh.env").read_text().split()
+
+    def test_the_tests_get_the_releases_engine_libraries_and_the_images_toolchain(self):
+        toolchain = "JASPER_LINUX_TOOLCHAIN_DIR=/opt/jasper-toolchains/linux-x64-clang-23.1.6-r1"
+        p = self.shard("0")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.editor_env(), ["JASPER_ENGINE_LIBS_DIR=/src/build/mcp-release-players/engine-libs", toolchain])
+        # R17's override (ci.yml): the last nightly's archives, the same toolchain
+        p = self.shard("0", release=False, JASPER_ENGINE_LIBS_DIR="/src/build/engine-libs")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.editor_env(), ["JASPER_ENGINE_LIBS_DIR=/src/build/engine-libs", toolchain])
+        # no archives: the editors choose (a PR's shard)
+        p = self.shard("0", release=False, JASPER_ENGINE_LIBS_DIR="")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.editor_env(), [])
 
     def test_a_passed_shard_passes_after_the_fetcher_ended(self):
         p = self.shard("0")
@@ -256,6 +345,12 @@ class NightlyWiringTest(unittest.TestCase):
         self.assertLess(players.index(early), players.index("name: Build the other runtimes"))
         # (not a player-archives-* artifact: the release's hashes and assets take those, and would take it twice)
         self.assertFalse(early.split(": ")[1].startswith("player-archives-"))
+        # and its engine library archive with it (S102 AC8), not an enginelib-archives-* one for the same reason
+        lib = "name: enginelib-full-release-linux-${{ matrix.backend }}\n"
+        self.assertIn(lib + "          path: build/enginelibs/archives/jasperengine-enginelib-linux-x64-${{ matrix.backend }}-release-"
+                      "${{ inputs.version }}.zip\n", players)
+        self.assertLess(players.index(lib), players.index("name: Build the other runtimes"))
+        self.assertFalse(lib.split(": ")[1].startswith("enginelib-archives-"))
         # (the caller's job name prefixes the reusable workflow's: "Nightly release / Players (Linux glcore)")
         self.assertIn("\n  release:\n    name: Nightly release\n", self.nightly)
 

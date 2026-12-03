@@ -517,13 +517,30 @@ namespace {
         }
         const PinnedArchive* toolchain = findPin(LINUX_CLANG, name, "toolchain");
         const PinnedArchive* sysroot = findPin(LINUX_CLANG, name, "sysroot");
-        const fs::path dir = rootOf(context) / name;
+        // one unpacked where the editor did not install it (JASPER_LINUX_TOOLCHAIN_DIR, which
+        // engine/cmake/JasperLinuxClang.cmake reads too: the build images' /opt/jasper-toolchains/<name>):
+        // no install marker, so its stamps alone say it is the pinned one
+        const char* given = context.root.empty() ? std::getenv("JASPER_LINUX_TOOLCHAIN_DIR") : nullptr;
+        const bool external = given && *given;
+        const fs::path dir = external ? FileUtils::pathFromUtf8(given) : rootOf(context) / name;
         p.path = dir;
         const LinuxStamp tool = readStamp(dir / "jasper-toolchain.json");
         const LinuxStamp sys = readStamp(dir / "sysroot" / "jasper-sysroot.json");
         const bool stampsMatch = tool.name == name && tool.llvmVersion == pins::LINUX_LLVM_VERSION &&
                                  tool.revision == pins::LINUX_TOOLCHAIN_REVISION && sys.llvmVersion == tool.llvmVersion &&
                                  sys.revision == tool.revision;
+        if (external) {
+            if (stampsMatch && present(dir / "bin" / "clang++")) {
+                p.status = Status::Ready;
+                p.foundVersion = name;
+            } else {
+                p.status = present(dir) ? Status::WrongVersion : Status::Missing;
+                p.foundVersion = tool.name;
+                p.message = "JASPER_LINUX_TOOLCHAIN_DIR (" + dir.string() + ") is not the Linux toolchain " + name +
+                            ": point it at that toolchain, or unset it to use the editor's own install";
+            }
+            return p;
+        }
         if (markerVersion(dir) == name && stampsMatch && present(dir / "bin" / "clang++")) {
             p.status = Status::Ready;
             p.foundVersion = name;
@@ -1301,7 +1318,7 @@ LinuxToolchain linuxToolchain(const ProbeContext& context) {
     toolchain.llvmVersion = pins::LINUX_LLVM_VERSION;
     toolchain.revision = pins::LINUX_TOOLCHAIN_REVISION;
     if (!toolchain.system) {
-        toolchain.root = rootOf(context) / toolchain.name;
+        toolchain.root = p.path.empty() ? rootOf(context) / toolchain.name : p.path;
         toolchain.sysroot = toolchain.root / "sysroot";
     }
     if (!p.ok()) toolchain.problem = p;
