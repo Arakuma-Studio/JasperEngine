@@ -9,6 +9,7 @@
 #include "component/Transform.h"
 #include "object/TerrainEdit.h"
 #include "physics/JoltShapeBuilder.h"
+#include "pool/TextureDataPool.h"
 #include "terrain/TerrainHoles.h"
 #include "texture/TextureData.h"
 
@@ -40,16 +41,26 @@ namespace {
         std::vector<uint8_t> heights;
         std::vector<std::vector<uint8_t>> maps;
         int counter = 0;
+        std::vector<std::string> ids;
 
         // the maps' pool entries outlive the scene and point into `heights` and `maps`, freed
         // with this fixture: the next test of the same name (--gtest_repeat) would get them back
-        // from setData and read freed pixels
+        // from setData and read freed pixels. A map dropped by assignment (holeMap = Texture())
+        // leaves its entry too, so every id goes once the scene's copies let go.
         void TearDown() override{
             if (entity != NULL_ENTITY){
                 TerrainComponent& terrain = scene.getComponent<TerrainComponent>(entity);
                 terrain.heightMap.destroy();
                 terrain.holeMap.destroy();
             }
+            for (const std::string& name : ids){
+                TextureDataPool::remove(name);
+            }
+        }
+
+        std::string id(const std::string& name){
+            ids.push_back(name + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+            return ids.back();
         }
 
         void makeTerrain(int mapSize, float size, float level){
@@ -59,8 +70,7 @@ namespace {
             TerrainComponent terrain;
             terrain.terrainSize = size;
             terrain.maxHeight = 2.0f;
-            terrain.heightMap.setData(std::string("heightfield-holes-") + ::testing::UnitTest::GetInstance()->current_test_info()->name(),
-                                      TextureData(mapSize, mapSize, static_cast<unsigned int>(heights.size()), ColorFormat::RED, 1, heights.data()));
+            terrain.heightMap.setData(id("heightfield-holes-"), TextureData(mapSize, mapSize, static_cast<unsigned int>(heights.size()), ColorFormat::RED, 1, heights.data()));
             scene.addComponent<TerrainComponent>(entity, terrain);
         }
 
@@ -73,8 +83,7 @@ namespace {
                 }
             }
             scene.getComponent<TerrainComponent>(entity).holeMap.setData(
-                std::string("heightfield-holes-map-") + ::testing::UnitTest::GetInstance()->current_test_info()->name() + std::to_string(counter++),
-                TextureData(side, side, static_cast<unsigned int>(texels.size()), ColorFormat::RED, 1, texels.data()));
+                id("heightfield-holes-map-" + std::to_string(counter++) + "-"), TextureData(side, side, static_cast<unsigned int>(texels.size()), ColorFormat::RED, 1, texels.data()));
         }
 
         JPH::ShapeRefC build(unsigned int samples, const Vector3& scale = Vector3(1, 1, 1)){
