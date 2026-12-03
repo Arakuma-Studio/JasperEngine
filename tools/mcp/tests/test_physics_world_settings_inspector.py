@@ -57,6 +57,18 @@ async def test_scene_world_foldout_and_fast_rotation(ed: Editor):
     await ed.call("undo")
     got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_warm_starting"])
     ed.check_eq(got["settings"]["physics_2d_warm_starting"], True, "one undo step")
+    # the Box2D sweeps that change how existing levels play: off until a scene turns them on
+    got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_continuous_chain_landings", "physics_2d_continuous_pairs"])
+    ed.check_eq(got["settings"]["physics_2d_continuous_chain_landings"], False, "Continuous Chain Landings off by default")
+    ed.check_eq(got["settings"]["physics_2d_continuous_pairs"], False, "Continuous Against Continuous off by default")
+    await ui.click_revealed("##physics_2d_continuous_chain_landings", INSPECTOR)
+    got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_continuous_chain_landings"])
+    ed.check_eq(got["settings"]["physics_2d_continuous_chain_landings"], True, "the Continuous Chain Landings checkbox turned it on")
+    await ui.reveal("##physics_2d_continuous_pairs", INSPECTOR)
+    await shot(ed, "physics-2d-world-continuous-sweeps.png")
+    await ed.call("undo")
+    got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_continuous_chain_landings"])
+    ed.check_eq(got["settings"]["physics_2d_continuous_chain_landings"], False, "one undo step")
 
     wheel = (await ed.call("create_entity", scene=sid, name="Wheel", type="rigidbody2d"))["entity_id"]
     await ed.call("edit_colliders", scene=sid, entity=wheel, body_type="dynamic", add=[{"shape": "circle", "radius": 32}])
