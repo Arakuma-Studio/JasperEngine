@@ -20,6 +20,10 @@ particle systems, the rest cubes) under 12 groups, the Hierarchy fully expanded,
   8 ms; in Play with the Game view maximised, the Hierarchy and the Scene view within 1 ms. Both
   are budgets: reported through harness.over_budget, enforced in the benchmark run.
 - A light's icon is still picked where it is drawn.
+
+Play updates the played scene's render system once a frame (#104): the frame's own update, not
+also the editor's early one (kept for a held or paused game), and the Game view draws the same
+frame as with the early update.
 """
 
 from __future__ import annotations
@@ -325,3 +329,68 @@ async def test_play_maximized_budget(ed: Editor):
     finally:
         await ed.call("play", action="stop")
         await ed.call("configure_game_view", maximize_on_play=False)
+
+
+SPIN = """
+local Spin = {}
+
+function Spin:init()
+    self.go = GameObject(self.scene, self.entity)
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function Spin:onUpdate()
+    local t = Time.time
+    self.go:setRotation(0, t * 90, 0)
+    self.go.position = Vector3(math.sin(t * 2), 0.5, -2.5)
+end
+
+return Spin
+"""
+
+
+async def spun_frame(ed: Editor, scene: int, label: str) -> tuple[bytes, list[int]]:
+    """Play paused, 20 fixed steps of the spinning box; the Game view and each captured frame's
+    Render Objects passes"""
+    await ed.call("play", action="start", scene=scene, fixed_fps=30, auto_pause=False)
+    try:
+        await ed.call("play", action="pause")
+        await ed.call("play", action="step", frames=20)
+        shot = await ed.screenshot(view="game", path=shots(ed) / f"spin-{label}.png", max_width=640)
+        await ed.call("play", action="resume")
+        capture = await ed.call("capture_profile", frames=10, gpu=False)
+        passes = []
+        for index in range(capture["first_frame"], capture["first_frame"] + capture["frames"]):
+            flat = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], view="flat", frame=index,
+                                 filter="Render Objects", max_rows=5)
+            passes.append(sum(row["calls"] for row in flat.get("rows", []) if row["name"] == "Render Objects"))
+    finally:
+        await ed.call("play", action="stop")
+    return shot, passes
+
+
+async def test_play_updates_the_scene_once_a_frame(ed: Editor):
+    """#104: in Play the played scene's render system updates once a frame (the Engine's frame),
+    and the Game view is the frame the editor's early update drew too (a second editor with
+    JASPER_EDITOR_PLAY_EARLY_UPDATE=1, the same steps), pixel for pixel."""
+    sid = (await ed.call("create_scene", name="PlaySpin", type="3D", path="scenes/PlaySpin", overwrite=True))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="plane", name="Ground", scale=[10, 1, 10])
+    await ed.call("create_entity", scene=sid, type="cube", name="Box", position=[0, 0.5, -2.5])
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[0, 3, 6], rotation={"euler": [-20, 0, 0]})
+    await ed.call("set_main_camera", scene=sid, entity="Main Camera")
+    await ed.call("set_properties", scene=sid, entity="Directional Light", values={"light": {"direction": [0.3, -1.0, -0.4], "shadows": True}})
+    await ed.call("create_script", kind="lua", name="Spin", content=SPIN)
+    await ed.call("attach_script", scene=sid, entity="Box", path="Spin.lua")
+    await ed.call("save_scene", scene=sid)
+    await ed.call("configure_game_view", aspect="16:9")
+    shot, passes = await spun_frame(ed, sid, "once")
+    ed.check(passes and all(p == 1 for p in passes), f"one Render Objects pass a frame in Play: {passes}")
+    async with Editor(project=ed.project, env={"JASPER_EDITOR_PLAY_EARLY_UPDATE": "1"}, label="early-update") as early:
+        opened = (await early.call("open_scene", scene="scenes/PlaySpin.scene"))["scene"]["id"]
+        await early.call("configure_game_view", aspect="16:9")
+        before, early_passes = await spun_frame(early, opened, "early")
+        early.check(early_passes and all(p == 2 for p in early_passes), f"the control: two passes a frame with the early update: {early_passes}")
+    width, height, a = pngdiff.decode(shot)
+    _, _, b = pngdiff.decode(before)
+    differing = sum(1 for i in range(0, min(len(a), len(b)), 4) if a[i:i + 3] != b[i:i + 3])
+    ed.check(len(a) == len(b) and differing == 0, f"the Game view after 20 steps differs in {differing} of {width * height} pixels")

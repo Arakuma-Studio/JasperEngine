@@ -5018,8 +5018,18 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
         }
     }
 
-    // to avoid delay when move objects with gizmo
-    sceneRender->updateRenderSystem();
+    // A frame that updates the played scene (Engine::systemDraw: the simulation not held, the app
+    // not paused) runs these systems itself before it draws, and the gizmos follow after it: an
+    // update here as well did every object's work twice a frame (#104), and the frame drew what a
+    // built game draws all the same. A held or paused game draws without an update, so an edit
+    // meanwhile (a gizmo's drag) is updated here, as in edit mode.
+    // JASPER_EDITOR_PLAY_EARLY_UPDATE=1 updates here every frame (a benchmark's comparison)
+    static const bool earlyUpdateAlways = [](){
+        const char* value = std::getenv("JASPER_EDITOR_PLAY_EARLY_UPDATE");
+        return value && value[0] == '1';
+    }();
+    if (earlyUpdateAlways || Engine::isSimulationHeld() || Engine::isPaused())
+        sceneRender->updateRenderSystem();
     // A held game (a recording waiting for a frame's loads, auto_pause) runs no scene update, and
     // the line above serves the played scene only: the other scenes the game runs (its layers, a
     // scene a load put in its place) would keep a pending load or variant swap until the hold ends,
