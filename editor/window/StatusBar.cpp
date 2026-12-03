@@ -24,6 +24,11 @@ using namespace jasperengine::editor;
 std::string StatusBar::transientText;
 double StatusBar::transientUntil = 0.0;
 std::function<void()> StatusBar::versionControlSegment;
+std::function<void()> StatusBar::projectWorkSegment;
+
+void StatusBar::setProjectWorkSegment(std::function<void()> draw) {
+    projectWorkSegment = std::move(draw);
+}
 
 void StatusBar::setVersionControlSegment(std::function<void()> draw) {
     versionControlSegment = std::move(draw);
@@ -83,6 +88,7 @@ void StatusBar::show() {
             ImGui::PopStyleVar();
             ImGui::SameLine();
         }
+        if (projectWorkSegment) projectWorkSegment();
         // Sprite Atlas builds (S45 R17): "Building sprite atlas ui (2/3 pages)", with Cancel
         const std::string atlasStatus = sprite::SpriteAtlasBuilder::get().statusText();
         if (!atlasStatus.empty()) {
