@@ -23,6 +23,7 @@
 #include "util/Angle.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
@@ -1783,6 +1784,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
     };
     std::vector<Caster> casterList;
     casterList.reserve(meshes->size());
+    {JE_PROFILE_SCOPE("Render Shadow Caster List");
     for (int i = 0; i < meshes->size(); i++){
         MeshComponent& mesh = meshes->getComponentFromIndex(i);
         Entity entity = meshes->getEntity(i);
@@ -1793,7 +1795,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
             continue;
         casterList.push_back({entity, &mesh, transform, scene->findComponent<InstancedMeshComponent>(entity),
                               scene->findComponent<TerrainComponent>(entity), scene->findComponent<TilemapComponent>(entity)});
-    }
+    }}
 
     // casters: 1 static, 2 dynamic, 3 both; a projective slot has its own culled instance
     // view, point faces draw everything
@@ -1855,6 +1857,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
         const bool batching = SystemRender::isDrawBatching();
         depthQueue.clear();
         const Vector3 eye = shadowCamera.lightViewMatrix.inverse() * Vector3(0, 0, 0);
+        {JE_PROFILE_SCOPE("Render Shadow Slot Queue");
         for (const Caster& caster : casterList){
             MeshComponent& mesh = *caster.mesh;
             if (!(casters & (mesh.staticShadowCaster ? 1 : 2)))
@@ -1870,18 +1873,42 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
                 continue;
             }
             drawCaster(caster.entity, mesh, *caster.transform, caster.instmesh, caster.terrain, caster.tilemap);
-        }
+        }}
         if (batching){
             VisibleFrustum frustum;
             frustum.planes = shadowCamera.frustumPlanes;
             frustum.farClip = shadowCamera.nearFar.y;
             frustum.eye = eye;
-            buildVisibleQueue(depthQueue, frustum, PIP_SHADOW_DEPTH, true);
+            {JE_PROFILE_SCOPE("Render Shadow Visible Queue");
+            buildVisibleQueue(depthQueue, frustum, PIP_SHADOW_DEPTH, true);}
+            JE_PROFILE_SCOPE("Render Shadow Depth Draws");
             SystemRender::beginDrawBatch();
+            // the instance fast path (docs/specs/instance-fast-path.md): a repeat of the last caster
+            // drawn the full way is one more instance of its batch
+            const OpaqueRenderData* runEntry = nullptr;
+            ObjectRender* runRender = nullptr;
+            int runLod = -1;
+            const bool fastPath = isInstanceFastPathEnabled() && !passNoFaceCulling();
             for (const OpaqueRenderData& entry : depthQueue){
                 passSubmeshMask = entry.submeshMask;
                 passPreCulled = entry.preCulled;
+                passRepeatPredicted = false;
+                if (fastPath && runEntry && isRepeatDepthDraw(*runEntry, entry)){
+                    // (drawCaster's block for a caster that is no billboard)
+                    const Matrix4& model = objectModel(*entry.transform);
+                    const Matrix4& lightVP = shadowCamera.lightViewProjectionMatrix;
+                    const vs_depth_t params = {model, lightVP, lightVP * model};
+                    if (drawRepeatDepthInstance(entry, shadowCamera.nearFar.y, shadowCamera.frustumPlanes, params, *runRender, runLod, instanceView, lodView))
+                        continue;
+                }
+                if (fastPath && runRender && !passRepeatPredicted && isInstanceFastPathVerifying())
+                    runRender->predictBatchRepeat(false);
+                passDrawnLod = -1;
                 drawCaster(entry.entity, *entry.mesh, *entry.transform, entry.instmesh, entry.terrain, entry.tilemap);
+                const unsigned int submesh = (unsigned int)std::countr_zero(entry.submeshMask);
+                runEntry = (std::popcount(entry.submeshMask) == 1 && submesh < entry.mesh->numSubmeshes) ? &entry : nullptr;
+                runRender = runEntry ? &entry.mesh->submeshes[submesh].depthRender : nullptr;
+                runLod = passDrawnLod;
             }
             SystemRender::endDrawBatch();
             passSubmeshMask = 0xFFFFFFFFu;
