@@ -103,6 +103,13 @@ TEST_F(ProjectShaderList, WhatTheKeysAlsoReadCountsAsAChange) {
     projectShaderListWriteText(dir.path() / "scripts" / "game.lua", "scene.postProcessing = true\n");
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    // a Visual Effect's variants (VFX R56), and its bake: a current one ships the Baked quad's,
+    // and baking writes only the index beside the unchanged .vfx
+    projectShaderListWriteText(dir.path() / "assets" / "burst.vfx", "{}\n");
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    projectShaderListWriteText(dir.path() / "assets" / "burst.vfxbake.json", "{}\n");
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "a new bake index is a change";
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
 }
 
 // S48: a game whose scripts play a screen transition ships the transition's program

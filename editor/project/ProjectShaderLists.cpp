@@ -18,6 +18,7 @@
 #include "shader/ShaderWarmup.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
+#include "vfx/VfxBaked.h"
 
 #include <algorithm>
 #include <chrono>
@@ -44,8 +45,9 @@ namespace {
         return editor::Util::isPrefabFile(path) || editor::Util::isModelFile(path) || editor::Util::isMaterialFile(path) ||
                editor::Util::isScriptFile(path) || editor::Util::isShaderFile(path) || editor::Util::isHtmlFile(path) ||
                editor::Util::isCssFile(path) || editor::Util::isVertexAnimationFile(path) ||
-               // a Visual Effect's variants (Project::collectRequiredShaderKeys)
-               fs::path(path).extension() == ".vfx";
+               // a Visual Effect's variants (Project::collectRequiredShaderKeys), and its bake's index,
+               // which decides whether the Baked quad's variant ships (a bake leaves the .vfx as it was)
+               fs::path(path).extension() == ".vfx" || path.ends_with(vfx::VFX_BAKE_JSON_SUFFIX);
     }
 
     // The file's stamp under the name it has wherever the project is: a copy of the project (a
