@@ -4,6 +4,7 @@
 #include "project/ProjectFileList.h"
 
 #include "io/watch/FileWatchService.h"
+#include "io/watch/LinkedFolders.h"
 #include "jobs/JobSystem.h"
 #include "util/FileUtils.h"
 
@@ -51,6 +52,18 @@ namespace {
             path /= part;
             std::error_code ec;
             if (fs::is_symlink(fs::symlink_status(path, ec))) return true;
+        }
+        return false;
+    }
+
+    // A link among the entries of `folder`. The watcher's index follows a link where a folder was
+    // (a folder renamed and a link to it put in its place, within the coalescing window): it sees
+    // the same names, so nothing is journaled for them, and only the new folder is. The walk does
+    // not enter a link to a folder of the project: such a folder arriving is checked for one beside it
+    bool projectFileListLinkBeside(const fs::path& folder) {
+        std::error_code ec;
+        for (fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            if (watch::isLink(*it)) return true;
         }
         return false;
     }
@@ -259,7 +272,9 @@ bool ProjectFileList::applyJournal(bool barrier) {
         // lists what a link leads to once, by its real path (LinkedDirectoryIterator,
         // normalizeToProjectRelative), which the journal's names cannot tell: from now on it walks
         // (the watcher of a linked folder names its files through the link: any part of the path)
-        if (inside && change.kind != FileChangeKind::Removed && projectFileListThroughLink(root, rel)) {
+        const bool folderArrived = inside && change.directory && (change.kind == FileChangeKind::Added || change.kind == FileChangeKind::Moved);
+        if (inside && change.kind != FileChangeKind::Removed &&
+            (projectFileListThroughLink(root, rel) || (folderArrived && projectFileListLinkBeside((root / FileUtils::pathFromUtf8(rel)).parent_path())))) {
             linked = true;
             valid = false;
             return false;
