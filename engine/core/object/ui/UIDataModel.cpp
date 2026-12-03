@@ -139,6 +139,31 @@ void HtmlUIDataModelRecord::markWritten(const std::string& topLevel){
         pendingChanges.push_back(topLevel);
 }
 
+void HtmlUIDataModelRecord::addL10nTransform(Rml::DataModelConstructor& constructor){
+    // game-ui-localization.md R15: {{ 'shop.coins' | l10n('count', coins) }}; a game without String
+    // Tables registers nothing. The transform register is the context's, shared by all its data models
+    // (placeholders too) and kept after they go, so the function goes in once: a second Register logs
+    // "already exists" (two models in one context, or a model made again). Call is the register's only
+    // lookup; with no arguments ours returns nothing.
+    Rml::TransformFuncRegister* transforms = constructor.GetDataTypeRegister()->GetTransformFuncRegister();
+    Rml::Variant registered;
+    if (Localization::isActive() && !transforms->Call("l10n", {}, registered)){
+        transforms->Register("l10n", [](const Rml::VariantList& arguments) -> Rml::Variant {
+            if (arguments.empty())
+                return Rml::Variant();
+            LocalizationArgs args;
+            for (size_t i = 1; i + 1 < arguments.size(); i += 2){
+                const Rml::Variant& value = arguments[i + 1];
+                const std::string name = arguments[i].Get<Rml::String>();
+                if (value.GetType() == Rml::Variant::STRING) args.emplace_back(name, value.Get<Rml::String>());
+                else if (value.GetType() == Rml::Variant::DOUBLE || value.GetType() == Rml::Variant::FLOAT) args.emplace_back(name, value.Get<double>());
+                else args.emplace_back(name, static_cast<int64_t>(value.Get<int64_t>()));
+            }
+            return Rml::Variant(Localization::get(arguments[0].Get<Rml::String>(), args));
+        });
+    }
+}
+
 bool HtmlUIDataModelRecord::attach(Rml::Context* target){
     if (context == target)
         return true;
@@ -158,28 +183,7 @@ bool HtmlUIDataModelRecord::attach(Rml::Context* target){
         definitions[key] = std::move(definition);
     }
 
-    // game-ui-localization.md R15: {{ 'shop.coins' | l10n('count', coins) }}; a game without String
-    // Tables registers nothing. The transform register is the context's, shared by all its data models
-    // and kept after they go, so the function goes in once: a second Register logs "already exists"
-    // (two models in one context, or a model made again). Call is the register's only lookup; with
-    // no arguments ours returns nothing.
-    Rml::TransformFuncRegister* transforms = constructor.GetDataTypeRegister()->GetTransformFuncRegister();
-    Rml::Variant registered;
-    if (Localization::isActive() && !transforms->Call("l10n", {}, registered)){
-        transforms->Register("l10n", [](const Rml::VariantList& arguments) -> Rml::Variant {
-            if (arguments.empty())
-                return Rml::Variant();
-            LocalizationArgs args;
-            for (size_t i = 1; i + 1 < arguments.size(); i += 2){
-                const Rml::Variant& value = arguments[i + 1];
-                const std::string name = arguments[i].Get<Rml::String>();
-                if (value.GetType() == Rml::Variant::STRING) args.emplace_back(name, value.Get<Rml::String>());
-                else if (value.GetType() == Rml::Variant::DOUBLE || value.GetType() == Rml::Variant::FLOAT) args.emplace_back(name, value.Get<double>());
-                else args.emplace_back(name, static_cast<int64_t>(value.Get<int64_t>()));
-            }
-            return Rml::Variant(Localization::get(arguments[0].Get<Rml::String>(), args));
-        });
-    }
+    addL10nTransform(constructor);
     // every model redraws its own texts on a language change
     if (Localization::isActive()){
         l10nListener = Localization::addListener([this](const std::string&){

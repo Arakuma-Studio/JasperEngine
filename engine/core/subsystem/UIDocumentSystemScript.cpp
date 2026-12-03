@@ -533,7 +533,11 @@ void UIDocumentSystem::scriptDocumentLoading(const std::string& filename, HtmlUI
         HtmlUIScriptState& script = getScriptState();
         if (script.findModel(name))
             continue;
-        rmlContext->CreateDataModel(name, nullptr, true);
+        // a placeholder evaluates the document's expressions too: without the l10n transform each
+        // {{ ... | l10n }} fails until createDataModel replaces it
+        Rml::DataModelConstructor constructor = rmlContext->CreateDataModel(name, nullptr, true);
+        if (constructor)
+            HtmlUIDataModelRecord::addL10nTransform(constructor);
         script.placeholders.push_back(name);
     }
 }
