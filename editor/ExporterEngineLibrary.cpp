@@ -39,7 +39,18 @@ std::vector<std::string> editor::Exporter::linuxToolchainArgs() const {
             "-DJASPER_LINUX_TOOLCHAIN_EXPECT=" + clang.name};
 }
 
-void editor::Exporter::fallBackFromPrebuiltEngine(const std::string& reason) {
+bool editor::Exporter::fallBackFromPrebuiltEngine(const std::string& reason) {
+    // R12: a build that must link it fails with the reason rather than compile the engine (as Android's does)
+    if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
+        std::string id;
+        {
+            std::lock_guard<std::mutex> lock(progressMutex);
+            result.engineLibraryReasons = {reason};
+            id = result.engineLibraryId;
+        }
+        setError("the prebuilt engine library " + id + " was refused: " + reason);
+        return false;
+    }
     prebuiltEngine = false;
     prebuiltEngineDir.clear();
     Out::warning("Engine library: %s; building the engine in the shared compile tree", reason.c_str());
@@ -47,6 +58,7 @@ void editor::Exporter::fallBackFromPrebuiltEngine(const std::string& reason) {
     result.engineLibrary = "local";
     result.engineLibraryReasons = {reason};
     if (config.engineLibrary == EngineLibraryMode::Auto) result.fallbacks.push_back({"engine_library", "prebuilt", "local", reason});
+    return true;
 }
 
 EngineLibraryRequest editor::Exporter::engineLibraryRequestFor(Project* project, BuildPlatform platform, const std::string& backend, bool development) {

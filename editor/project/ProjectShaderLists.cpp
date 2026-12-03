@@ -205,7 +205,8 @@ void editor::Project::setClosedScenePrefabs(SceneProject& sceneProject, const st
     }
 }
 
-bool editor::Project::readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error) {
+bool editor::Project::readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error,
+                                               const ShaderKeyPrefabs* prefabs) {
     fs::path fullPath = sceneProject.filepath;
     if (fullPath.is_relative()) {
         fullPath = getProjectPath() / fullPath;
@@ -244,7 +245,8 @@ bool editor::Project::readClosedSceneShaderKeys(SceneProject& sceneProject, Shad
         if (prefabsChanged) {
             setClosedScenePrefabs(sceneProject, entry.prefabs);
         }
-        collectSavedShaderKeys(probe.get(), entry.keys);
+        // (the prefabs gathered before, when this scene's file lists the ones it was known with)
+        collectSavedShaderKeys(probe.get(), entry.keys, prefabsChanged ? nullptr : prefabs);
         read = true;
     } catch (const std::exception& e) {
         error = e.what();
@@ -361,6 +363,8 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
 
     std::string context = closed.empty() ? std::string() : shaderListContext();
     std::set<std::string> failed;
+    // every scene read here reads the same prefabs: gathered once, again after a scene changes the list
+    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
     // A scene read may list other prefabs than its file did when last known: then what was
     // checked against the old list is checked again. A scene's list depends only on its file, so this
     // ends once every changed one has been read.
@@ -386,7 +390,8 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
             bool prefabsChanged = false;
             std::string error;
             status.scenesRead++;
-            if (!readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, error)) {
+            if (!prefabs) prefabs = gatherShaderKeyPrefabs();
+            if (!readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, error, prefabs.get())) {
                 shaderListFailures[item.key] = {item.writeTime, item.size, error};
                 failed.insert(item.key);
                 status.unreadableScenes.push_back({item.scene->name, item.key, error});
@@ -396,6 +401,7 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
             if (prefabsChanged) {
                 context = shaderListContext();
                 checkAgain = true;
+                prefabs.reset();
             }
             item.sha1 = fresh.sha1;
             fresh.writeTime = item.writeTime;
@@ -421,7 +427,9 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
 }
 
 void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks) const {
-    // the generated main.cpp registers every scene stack, so any of them can be loaded
+    // the generated main.cpp registers every scene stack, so any of them can be loaded; the
+    // prefabs every scene's keys read are gathered once
+    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
     for (const SceneProject& sceneProject : scenes) {
         // a scene opened without being listed is in no build (S98 REQ-28)
         if (!sceneProject.inBuild) {
@@ -430,7 +438,10 @@ void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set
         std::set<ShaderKey> sceneKeys = sceneProject.shaderKeys;
         // stored keys are only as new as the last save of that scene
         collectSceneShaderKeys(&sceneProject, sceneKeys);
-        collectRequiredShaderKeys(&sceneProject, sceneKeys);
+        if (sceneProject.scene) {
+            if (!prefabs) prefabs = gatherShaderKeyPrefabs();
+            collectRequiredShaderKeys(&sceneProject, sceneKeys, *prefabs);
+        }
         for (ShaderKey key : sceneKeys) {
             keys.insert(ShaderPool::normalizeKey(key));
         }

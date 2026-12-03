@@ -15,7 +15,9 @@ from audio_refs import write_tone
 from harness import Editor, skip
 
 CI = True
-EDITOR = {"create": True, "name": "Plain Audio", "env": harness.compile_env("test_audio_module_compile")}
+# local: it checks the compile path itself (the engine compiled without the module), which no engine library
+# archive can show: every variant holds the sound layer (S102 AC8)
+EDITOR = {"create": True, "name": "Plain Audio", "env": harness.compile_env("test_audio_module_compile", local=True)}
 
 PLAIN_SCRIPT = """local Plain = {}
 function Plain:start()

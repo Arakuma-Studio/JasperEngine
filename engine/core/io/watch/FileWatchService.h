@@ -11,6 +11,7 @@
 #include "ExpectedWriteLedger.h"
 #include "FileWatcher.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -161,7 +162,12 @@ namespace jasperengine {
         // The journal (D4): a ring of 65,536 changes with a monotonic sequence. `cursor` is
         // the next sequence to read; returns the changes from it (and moves it). A consumer
         // that fell behind the ring gets one Rescan of the root instead.
-        std::vector<FileChange> journalSince(uint64_t& cursor, size_t max = SIZE_MAX) const;
+        // `fellBehind`, when given, is set when that Rescan is the one made for falling behind (a
+        // Rescan journaled for a watcher overflow is followed by what its rescan found)
+        std::vector<FileChange> journalSince(uint64_t& cursor, size_t max = SIZE_MAX, bool* fellBehind = nullptr) const;
+        // How many times pump() ran (main thread, once per editor frame): a barrier taken during a
+        // frame holds for the rest of that frame
+        uint64_t pumpCount() const { return pumps.load(std::memory_order_relaxed); }
         // The sequence the next change will get (a consumer starting now)
         uint64_t journalHead() const;
         // External changes in the journal from `cursor` on (Auto Refresh off: status bar)
@@ -177,6 +183,7 @@ namespace jasperengine {
         bool indexMatchesDiskForTesting();
 
     private:
+        std::atomic<uint64_t> pumps{0};
         friend class FileWatchSubscription;
         struct Subscriber;
         class Sink;
