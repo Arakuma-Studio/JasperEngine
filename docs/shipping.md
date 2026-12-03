@@ -121,6 +121,8 @@ Native builds use pinned toolchains that the editor installs on demand under
 `<user cache>/jasperengine/toolchains/` (`JASPER_TOOLCHAINS_DIR` moves it). Each download is checked against the
 SHA-256 compiled into the editor (`tools/toolchains/*.json` records where each one came from), unpacked into a
 temporary folder and renamed into place whole, so a refused, failed or cancelled install leaves nothing.
+`JASPER_LINUX_TOOLCHAIN_DIR` names a Linux toolchain unpacked elsewhere (the build images keep it in
+`/opt/jasper-toolchains/<name>`); the editor takes it when its stamps are the pinned one's.
 
 | Tool | Pinned | Needed by |
 |---|---|---|

@@ -12,6 +12,8 @@
 //   with its glibc 2.35 sysroot. Each download is checked against the SHA-256 compiled into the editor
 //   (ToolchainHashes.gen.h, written by tools/toolchains/gen_toolchain_hashes.py from tools/toolchains/*.json), unpacked
 //   into a temporary sibling and renamed into place complete: a refused, failed or cancelled install leaves nothing.
+//   JASPER_LINUX_TOOLCHAIN_DIR names a Linux toolchain unpacked elsewhere (the build images'), taken when its stamps are
+//   the pinned one's.
 // - Vendor tools with a floor, which the editor finds but does not pin: Visual Studio (a toolset of 14.44 or newer; an
 //   older one offers Update Visual Studio, none offers Install Visual Studio) and Xcode 26.1.1 or newer (or, for a macOS
 //   game, the Command Line Tools of that version).
@@ -187,7 +189,7 @@ namespace jasperengine::editor::toolchains {
     struct LinuxToolchain {
         bool system = false;                  // Preferences > External Tools > Linux Compiler: the system's
         std::string name;                     // "linux-x64-clang-23.1.6-r1": CMake's -DJASPER_LINUX_TOOLCHAIN_EXPECT
-        std::filesystem::path root;           // <toolchains>/<name>: CMake's -DJASPER_LINUX_TOOLCHAIN_DIR (bin/clang...)
+        std::filesystem::path root;           // <toolchains>/<name>, or JASPER_LINUX_TOOLCHAIN_DIR: CMake's -DJASPER_LINUX_TOOLCHAIN_DIR
         std::filesystem::path sysroot;        // <root>/sysroot
         std::string llvmVersion;
         std::string revision;                 // "r<N>"

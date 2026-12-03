@@ -137,6 +137,13 @@ jobs:
           path: build/players/archives/jasperengine-player-linux-x64-${{ matrix.backend }}-release-${{ inputs.version }}.zip
           if-no-files-found: error
           retention-days: 14
+      # its engine library archive too: the shards' compile tests link it instead of compiling the engine (S102 AC8)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: enginelib-full-release-linux-${{ matrix.backend }}
+          path: build/enginelibs/archives/jasperengine-enginelib-linux-x64-${{ matrix.backend }}-release-${{ inputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 14
       # the other release variants, and the development flavour's full runtime (build.sh builds development as full only)
       - name: Build the other runtimes
         run: |

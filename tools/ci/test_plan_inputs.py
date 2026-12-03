@@ -266,10 +266,12 @@ class EngineLibsOverride(unittest.TestCase):
         self.assertEqual(len(gate["history"]), pi.GATE_HISTORY)
 
     def test_the_files_linking_the_archives_are_ac8_s(self):
-        # every compile test but the three that check the compile path itself (harness.compile_env(..., local=True))
+        # every compile test but those that check the compile path itself (harness.compile_env(..., local=True)):
+        # test_build.py, test_build_parity.py, test_compile_without_modules.py, and test_audio_module_compile.py, which
+        # checks the engine compiled without the sound layer that every archive variant holds (S102 Deviation (q))
         files = pi.archive_mcp_files(HERE.parent / "mcp" / "tests")
-        self.assertEqual(files, ["test_audio_module_compile.py", "test_html_ui_effects_export.py", "test_hub.py",
-                                 "test_lifecycle_export.py", "test_localization_export.py"])
+        self.assertEqual(files, ["test_html_ui_effects_export.py", "test_hub.py", "test_lifecycle_export.py",
+                                 "test_localization_export.py"])
 
     def test_the_command_writes_the_gate(self):
         with tempfile.TemporaryDirectory() as d:
