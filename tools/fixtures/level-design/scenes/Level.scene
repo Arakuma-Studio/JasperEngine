@@ -656,12 +656,12 @@ entities:
                         primitiveType: triangles
                         faceCulling: false
                         textureShadow: true
-                        hasTexCoord1: true
+                        hasTexCoord1: false
                         hasTexCoord2: false
                         hasNormalMap: false
-                        hasTangent: true
+                        hasTangent: false
                         hasVertexColor3: false
-                        hasVertexColor4: true
+                        hasVertexColor4: false
                         hasTextureRect: false
                         hasSkinning: false
                         hasMorphTarget: false

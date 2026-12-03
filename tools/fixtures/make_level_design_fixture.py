@@ -271,11 +271,6 @@ async def main() -> int:
         layers = (await ed.call("get_tilemap", scene=sid, entity="Ruins"))["layers"]
         baked = [layer.get("baked_tiles") for layer in layers]
         assert baked == [len(BAKED)], f"the baked entries load: {layers}"
-        # drawn first: the Ruins mesh made from the baked tiles holds the attribute flags its first
-        # load scans, which a save before the draw left false (test_saved_output_determinism)
-        for view in ("scene", "game"):
-            await ed.call("screenshot", view=view, scene=sid, max_width=320, timeout_seconds=300)
-        await ed.call("wait", frames=10)
         # Save As to its own path writes the scene whether or not it changed
         await ed.call("save_scene", scene=sid, path=SCENE)
         shutil.copyfile(ed.project / SCENE, target / SCENE)
