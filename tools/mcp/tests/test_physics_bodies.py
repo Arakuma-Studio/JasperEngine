@@ -159,10 +159,10 @@ async def other_level(ed: Editor, sid: int, prefix: str) -> None:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 
 
-async def test_a_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
+async def test_a_3d_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
     # #463: a level's result depended on what the same editor session played before (the arcade
     # port's level 37 failed after levels 1..36 and completed after 1, 2, 3, 12): a Play after one
-    # whose script destroyed bodies runs as the first Play of the session, bit for bit, in 3D and 2D
+    # whose script destroyed bodies runs as the first Play of the session, bit for bit (3D here)
     sid = await scene3d(ed, "PileAfterLevel")
     for i in range(8):
         name = f"Piece{i}"
@@ -176,6 +176,9 @@ async def test_a_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
     ed.check(fresh[0] != fresh[2], f"the pile moved: {fresh[0][:120]}")
     ed.check_eq(again, fresh, "3D: the Play after another level runs as the session's first, bit for bit")
 
+
+async def test_a_2d_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
+    # the same in 2D (Box2D): crates on a ground, half of them destroyed by the other level's script
     sid2 = (await ed.call("create_scene", name="Pile2DAfterLevel", type="2d", path="scenes/Pile2DAfterLevel"))["scene"]["id"]
     await ed.call("create_entity", scene=sid2, name="Ground", type="rigidbody2d", position=[0, -200, 0])
     await ed.call("edit_colliders", scene=sid2, entity="Ground", body_type="static", add=[{"shape": "box", "size": [2000, 40], "fit": False}])
