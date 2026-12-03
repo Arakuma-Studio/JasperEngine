@@ -932,7 +932,7 @@ def load_lanes(path: Path | None) -> dict:
     """lanes.json (tools/ci/plan_lanes.py), reduced to what render and check_gate read."""
     data = load_json(path) if path else None
     out = {"ok": False, "event": "", "full": False, "base": "", "lanes": {}, "shards": [], "not_in_ci": [], "unit_jobs": [],
-           "asan_jobs": [], "advisory_off": [], "build_only": [], "queue_off": []}
+           "asan_jobs": [], "advisory_off": [], "build_only": [], "queue_off": [], "blocking": []}
     if not isinstance(data, dict) or not isinstance(data.get("lanes"), dict):
         return out
     out["ok"] = True
@@ -956,8 +956,8 @@ def load_lanes(path: Path | None) -> dict:
         out["windows_parts"] = [p for p in WINDOWS_PARTS if p in data["windows_parts"]]
     # the merge queue's advisory lanes and test runs planned off for being advisory; the lanes and test
     # runs whose job runs without its tests; the lanes the queue planned off by rule (ios without an
-    # Apple-only input)
-    for key in ("advisory_off", "build_only", "queue_off"):
+    # Apple-only input); the ADVISORY_LANES lanes this run counts (its affected tests: plan_lanes.py AFFECTED_LANES)
+    for key in ("advisory_off", "build_only", "queue_off", "blocking"):
         if isinstance(data.get(key), list):
             out[key] = [n for n in data[key][:40] if isinstance(n, str) and LANE_RE.match(n)]
     if out["event"] == "push" and not isinstance(data.get("build_only"), list):
@@ -1186,7 +1186,8 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
     shards = lanes["shards"]
     unit_jobs = lanes["unit_jobs"]
     asan_jobs = lanes["asan_jobs"]
-    advisory_set = {a for a in advisory if LANE_RE.match(a)}
+    # (a pull request's and the merge queue's affected tests count there: lanes.json blocking)
+    advisory_set = {a for a in advisory if LANE_RE.match(a)} - set(lanes["blocking"])
     expected, states = job_states(reports, lanes, needs)
 
     def advisory_lane(n: str) -> bool:
@@ -1244,6 +1245,9 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
         if not_run:
             out.append("Not run in CI: " + " · ".join(f"{code(f)} ({md(r) or 'no reason given'})"
                                                      for f, r in list(not_run.items())[:40]))
+        if lanes["blocking"]:
+            out.append("Counted though `ADVISORY_LANES` names them (the change's affected tests, `tools/check-changed`'s "
+                       "selection; the whole suites run after the merge): " + ", ".join(lanes["blocking"]))
         if run_id:
             one = ("; per failed lane: " + " ".join(f"`-n ci-report-{n}`" for n in red[:10])) if red else ""
             out.append(f"Machine-readable: `gh run download {run_id} -p 'ci-report-*'`{one}")

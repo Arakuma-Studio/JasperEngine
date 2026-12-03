@@ -192,6 +192,26 @@ class GateTest(unittest.TestCase):
         self.assertRegex(out, r"(?m)^unit\s+failure\s+advisory \(rollout\): failing$")
         self.assertIn("advisory (rollout): failing: unit, mcp", out)
 
+    def test_the_affected_tests_block_where_the_plan_says(self):
+        # a pull request and the merge queue count their affected tests (lanes.json blocking) though
+        # ADVISORY_LANES names them; the advisory run, which plans none blocking, lists them
+        advisory = "unit asan htmlui mcp smoke windows-editor-tests"
+        for event in ("merge_group", "pull_request"):
+            p = dict(plan(event=event), blocking=["unit", "htmlui", "mcp"])
+            status, out = self.gate(needs_for(p, unit="failure"), p, reports_for(p), advisory=advisory)
+            self.assertEqual(status, 1, out)
+            self.assertRegex(out, r"(?m)^unit\s+failure\s+FAIL$")
+            status, out = self.gate(needs_for(p), p, reports_for(p, ran={"htmlui": 0}), advisory=advisory)
+            self.assertEqual(status, 1, out)
+            self.assertRegex(out, r"(?m)^htmlui\s+success\s+FAIL: 0 tests ran$")
+            # asan stays advisory
+            status, out = self.gate(needs_for(p, asan="failure"), p, reports_for(p), advisory=advisory)
+            self.assertEqual(status, 0, out)
+        p = plan(event="advisory")
+        status, out = self.gate(needs_for(p, unit="failure"), p, reports_for(p), advisory=advisory)
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, r"(?m)^unit\s+failure\s+advisory \(rollout\): failing$")
+
     def test_advisory_cancelled_still_fails(self):
         p = plan()
         status, out = self.gate(needs_for(p, mcp="cancelled"), p, reports_for(p), advisory="mcp")
@@ -538,13 +558,17 @@ class WorkflowEnvTest(unittest.TestCase):
             self.assertEqual([k for k, _ in keys], self.needs_of(job), job)
 
     def test_check_needs_every_lane_but_the_advisory_ones(self):
-        # Check waits only for what can fail it; a lane taken off ADVISORY_LANES must join its needs
+        # Check waits only for what can fail it; a lane taken off ADVISORY_LANES must join its needs, and so
+        # must the affected-test lanes a pull request and the merge queue count (plan_lanes.AFFECTED_LANES)
         advisory = re.search(r"^  ADVISORY_LANES: \"([a-z0-9 _-]*)\"$", self.text, re.M).group(1).split()
         lanes = [n for n in self.needs_of("report") if n != "check"]
         import plan_lanes
         self.assertLessEqual(set(plan_lanes.LANES), set(lanes), "report must need every lane")
-        self.assertEqual(self.needs_of("check"), [n for n in lanes if n not in advisory],
-                         "check's needs: report's needs (but check) without ADVISORY_LANES, in that order")
+        self.assertEqual(self.needs_of("check"),
+                         [n for n in lanes if n not in advisory or n in plan_lanes.AFFECTED_LANES],
+                         "check's needs: report's needs (but check) without ADVISORY_LANES but the affected-test "
+                         "lanes, in that order")
+        self.assertEqual(set(plan_lanes.AFFECTED_LANES) - set(self.needs_of("check")), set())
 
     def test_filter_limit_fits_one_argument(self):
         # the unit, asan and HTML UI steps pass `printf %q` of --gtest_filter=<filter> in one argument:
