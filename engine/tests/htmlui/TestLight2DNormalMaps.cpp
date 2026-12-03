@@ -207,6 +207,9 @@ namespace {
 
         Sprite& addSprite(bool normalMap = true, bool directX = false){
             Sprite& sprite = fixture.add<Sprite>();
+            // lit by the Light 2D (new sprites are unlit, #364; a material normal map set directly,
+            // not through setNormalTexture, leaves Receive Lights as it is)
+            sprite.setReceiveLights(true);
             sprite.setSize(size, size);
             sprite.setPivotPreset(PivotPreset::CENTER);
             const Vector3 c = centre();
@@ -332,6 +335,7 @@ TEST_F(Light2DNormalMapTest, Polygon){
 TEST_F(Light2DNormalMapTest, Tilemap){
     NormalScene s;
     Tilemap& tilemap = s.fixture.add<Tilemap>();
+    tilemap.setReceiveLights(true);   // new tilemaps are unlit (#364)
     tilemap.addRect(0, "tile", Rect(0.0f, 0.0f, 1.0f, 1.0f));
     tilemap.addTile(0, Vector2(0.0f, 0.0f), float(size), float(size));
     tilemap.setPosition(-size * 0.5f, -size * 0.5f, 0.0f);

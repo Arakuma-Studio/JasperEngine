@@ -13,6 +13,7 @@
 #include "localization/StringTableRuntime.h"
 #include "util/TitleArtLanguage.h"
 #include "component/UIDocumentComponent.h"
+#include "object/ui/UIDataModel.h"
 
 #include <RmlUi/Core/Element.h>
 
@@ -190,4 +191,43 @@ TEST_F(HtmlL10nTest, ScanReportsLiteralTextOnly){
     EXPECT_EQ(std::find(literal.begin(), literal.end(), "Spielen"), literal.end()) << "keyed or produced";
     EXPECT_EQ(std::find(literal.begin(), literal.end(), "Authored"), literal.end()) << "under a keyed element";
     EXPECT_GE(report.keyed, 4u);
+}
+
+// R15's l10n transform lives in the context's register, which every data model of the context shares and
+// which outlives them: a second model, or a model made again, registered it again ("Transform function
+// 'l10n' already exists.", an error each Play of the HTML UI examples logged in nightly 46746928762)
+TEST_F(HtmlL10nTest, EveryDataModelOfAContextUsesTheTransform){
+    std::ofstream(dir / "models.rml", std::ios::binary)
+        << "<html><head><title>models</title></head><body>\n"
+           "<div data-model=\"first\"><p id=\"first\">{{ 'ui.menu.play' | l10n }}</p></div>\n"
+           "<div data-model=\"second\"><p id=\"second\">{{ 'ui.shop.coins' | l10n('count', coins) }}</p></div>\n"
+           "</body></html>\n";
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    TestSystem::get().clearLogs();
+    UIDocument document = fixture.addDocument(path("models.rml"));
+    updateDocuments(scene);
+    UIValue first = UIValue::object();
+    first["unused"] = 1;
+    UIValue second = UIValue::object();
+    second["coins"] = 3;
+    ASSERT_TRUE(document.createDataModel("first", first).isValid());
+    ASSERT_TRUE(document.createDataModel("second", second).isValid());
+    updateDocuments(scene);
+    Rml::ElementDocument* doc = documentSystem(scene).getDocument(document.getEntity());
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(textOf(doc->GetElementById("first")), "Spielen");
+    EXPECT_EQ(textOf(doc->GetElementById("second")), "3 Münzen");
+    // the second model redraws on a language change too (each model listens for it)
+    ASSERT_TRUE(Localization::setLanguage("en"));
+    updateDocuments(scene);
+    EXPECT_EQ(textOf(doc->GetElementById("second")), "3 coins");
+    // a model removed and made again in the same context
+    document.removeDataModel("second");
+    ASSERT_TRUE(document.createDataModel("second", second).isValid());
+    updateDocuments(scene);
+    doc = documentSystem(scene).getDocument(document.getEntity());
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(textOf(doc->GetElementById("second")), "3 coins");
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }

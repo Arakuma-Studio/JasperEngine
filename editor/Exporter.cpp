@@ -78,7 +78,12 @@
 #include "util/MsBuildProgress.h"
 #include "util/ShaderHeaderBuilder.h"
 #include "pool/ShaderPool.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/SplineSystem.h"
+#include "subsystem/UISystem.h"
+#include "component/SplineComponent.h"
+#include "render/SceneRender.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "render/shadow/ShadowTiers.h"
@@ -1614,8 +1619,77 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     return platforms;
 }
 
+namespace {
+    // An open scene's keys include what its objects were loaded with (Project::collectSceneShaderKeys),
+    // which the editor's frames fill: drawn once (a Text builds its glyphs, a spline its chunks, in
+    // that update), its splines built and nothing of it loading
+    bool exportSceneSettled(const editor::SceneProject& sceneProject) {
+        if (sceneProject.sceneRender->getRenderSystemUpdates() == 0) {
+            return false;
+        }
+        Scene* scene = sceneProject.scene;
+        std::shared_ptr<RenderSystem> renderSystem = scene->findSystem<RenderSystem>();
+        if (!renderSystem || !renderSystem->isAllLoaded()) {
+            return false;
+        }
+        if (std::shared_ptr<MeshSystem> meshSystem = scene->findSystem<MeshSystem>()) {
+            if (meshSystem->hasPendingAsyncModelLoads() || meshSystem->hasPendingFoliageUpdates()) {
+                return false;
+            }
+        }
+        if (std::shared_ptr<UISystem> uiSystem = scene->findSystem<UISystem>(); uiSystem && uiSystem->hasPendingImages()) {
+            return false;
+        }
+        if (std::shared_ptr<SplineSystem> splines = scene->findSystem<SplineSystem>()) {
+            auto splineArray = scene->getComponentArray<SplineComponent>();
+            for (size_t i = 0; i < splineArray->size(); ++i) {
+                if (splines->isRebuildPending(splineArray->getEntity(i))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}
+
+// The open scenes the editor draws (the selected one, a visible tab), settled (exportSceneSettled)
+// before their keys are read: an export that starts as a scene opens (a call right after the
+// editor starts) ships what one a moment later does. A scene not settled is asked for frames.
+void editor::Exporter::waitForDrawnScenes() {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!isCancelled()) {
+        std::promise<std::string> checked;
+        auto future = checked.get_future();
+        editor::getEditorHost().enqueueMainThreadTask([this, &checked]() {
+            std::string loading;
+            for (SceneProject& sceneProject : project->getScenes()) {
+                if (!sceneProject.opened || !sceneProject.scene || !sceneProject.sceneRender || !sceneProject.inBuild ||
+                        sceneProject.playState != ScenePlayState::STOPPED ||
+                        (sceneProject.id != project->getSelectedSceneId() && !sceneProject.isVisible)) {
+                    continue;
+                }
+                if (!exportSceneSettled(sceneProject)) {
+                    sceneProject.needUpdateRender = true;
+                    if (loading.empty()) loading = sceneProject.name;
+                }
+            }
+            checked.set_value(loading);
+        });
+        const std::string loading = future.get();
+        if (loading.empty()) {
+            return;
+        }
+        if (std::chrono::steady_clock::now() > deadline) {
+            Out::warning("Scene '%s' is still loading: this build's shaders are what its objects have loaded so far.", loading.c_str());
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 // Runs after loadAndCookAllScenes(): the open scenes' keys come from what they hold now, the
-// closed ones' from their files, before the overrides apply.
+// closed ones' from their files, before the overrides apply. On the main thread, whose frames
+// load the open scenes' objects.
 void editor::Exporter::resolveShaderKeys() {
     if (!project) {
         return;
@@ -1624,18 +1698,31 @@ void editor::Exporter::resolveShaderKeys() {
     std::set<ShaderKey> keys;
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
-    if (!config.shaderKeysOverride.empty()) {
-        // an explicit --shader list is the user's word: a fork that can't build fails it
-        for (ShaderKey key : config.shaderKeysOverride) {
-            keys.insert(ShaderPool::normalizeKey(key));
-        }
-    } else {
-        // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
-        // keys and, where it is loaded, what its objects were loaded with and what its content needs
-        // now (a save writes no loaded state: Project::collectSavedShaderKeys)
-        project->collectBuildShaderKeys(keys, &deadForks);
+    if (config.shaderKeysOverride.empty()) {
+        waitForDrawnScenes();
     }
-    keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+    std::promise<void> collected;
+    auto collectedFuture = collected.get_future();
+    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
+        try {
+            if (!config.shaderKeysOverride.empty()) {
+                // an explicit --shader list is the user's word: a fork that can't build fails it
+                for (ShaderKey key : config.shaderKeysOverride) {
+                    keys.insert(ShaderPool::normalizeKey(key));
+                }
+            } else {
+                // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
+                // keys and, where it is loaded, what its objects were loaded with and what its content needs
+                // now (a save writes no loaded state: Project::collectSavedShaderKeys)
+                project->collectBuildShaderKeys(keys, &deadForks);
+            }
+            keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+            collected.set_value();
+        } catch (...) {
+            collected.set_exception(std::current_exception());
+        }
+    });
+    collectedFuture.get();
     for (const std::string& fork : deadForks) {
         warn("W-SHADER-FORK-MISSING", "the variants of " + (fork.empty() ? std::string("an unknown shader fork") : fork) +
              " were left out: its files are gone");
