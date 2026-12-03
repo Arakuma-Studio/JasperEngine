@@ -9196,6 +9196,10 @@ bool editor::Project::withAuthoredScene(SceneProject* source, const std::functio
     } catch (const std::exception& e) {
         error = "scene " + source->name + ": " + e.what();
     }
+    // its references as a save writes them: a scene loaded before the asset database bound its
+    // paths (an open scene as the editor starts) holds them without GUIDs until a later walk binds
+    // them, and a build then would depend on which came first
+    if (copy) resolveSceneAssetRefs(*copy, false);
     if (copy) body(*copy);
     if (copy) deleteSceneProject(copy.get());
     cleanupPrefabsForScene(authoredSceneId);
