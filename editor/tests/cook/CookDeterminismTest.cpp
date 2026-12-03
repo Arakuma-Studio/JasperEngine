@@ -10,8 +10,12 @@
 
 #include <gtest/gtest.h>
 
+#include "Engine.h"
+#include "Project.h"
 #include "Scene.h"
+#include "TempDir.h"
 #include "component/CameraComponent.h"
+#include "component/ModelComponent.h"
 #include "component/TextComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
@@ -22,10 +26,14 @@
 #include "serialization/RuntimeFields.h"
 #include "util/Fnv.h"
 
+#include "support/EditorTestSupport.h"
+
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <new>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -143,6 +151,57 @@ TEST(CookDeterminism, ATextShipsNoFontAtlas) {
     std::string error;
     ASSERT_TRUE(CookedSceneLoader::loadScene(&loaded, std::span<const uint8_t>(bytes.data(), bytes.size()), &error)) << error;
     EXPECT_EQ(loaded.getComponent<UIComponent>(text).texture.getMinFilter(), TextureFilter::NEAREST);
+}
+
+// A scene the editor loaded before its asset database bound its references holds its models by path
+// alone until a later walk gives them their GUIDs: a build cooks them as a save would write them, so
+// an export as the editor starts writes what one a moment later does (S103 AC12's export parity:
+// shader-library-export's Lit scene differed in its models' GUIDs between two exports)
+TEST(CookDeterminism, AnOpenSceneCooksItsReferencesBoundOrNot) {
+    editor::test::ensureEngine();
+    Engine::pauseGameEvents(true);
+    Engine::setAsyncLoading(false);
+    jasperengine::test::TempDir dir;
+    const std::filesystem::path root = dir.path() / "project";
+    std::filesystem::copy(std::filesystem::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/shader-library-export", root,
+                          std::filesystem::copy_options::recursive);
+    auto project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(root, false));
+    const uint32_t sceneId = project->findSceneByPath(root / "Lit.scene");
+    ASSERT_NE(sceneId, NULL_PROJECT_SCENE);
+    if (!project->getScene(sceneId)->scene) {
+        project->loadScene(project->getScene(sceneId)->filepath, true, false, true);
+    }
+    SceneProject* lit = project->getScene(sceneId);
+    ASSERT_NE(lit->scene, nullptr);
+
+    // the scene as an export cooks it
+    auto cook = [&]() {
+        std::vector<editor::cook::CookedFileBytes> files;
+        std::vector<editor::cook::CookedPrefabInfo> prefabs;
+        std::string error;
+        const std::set<uint32_t> only{sceneId};
+        EXPECT_TRUE(editor::cook::SceneCooker::cookProject(project.get(), files, prefabs, error, &only)) << error;
+        for (const editor::cook::CookedFileBytes& file : files) {
+            if (file.relativePath == "scenes/" + std::to_string(sceneId) + ".jscn") return file.bytes;
+        }
+        ADD_FAILURE() << "the scene was not cooked";
+        return std::vector<uint8_t>();
+    };
+    project->bindLoadedAssetRefs();
+    auto models = lit->scene->getComponentArray<ModelComponent>();
+    ASSERT_GT(models->size(), 0u);
+    ASSERT_FALSE(models->getComponentFromIndex(0).filename.guid.isNull()) << "the database knows the scene's models";
+    const std::vector<uint8_t> bound = cook();
+
+    // as it loaded before the database bound them
+    for (size_t i = 0; i < models->size(); i++) {
+        models->getComponentFromIndex(i).filename.guid = Guid();
+    }
+    EXPECT_EQ(cook(), bound) << "the build depends on whether the open scene's references were bound yet";
+
+    editor::test::closeProject(*project);
 }
 
 }  // namespace CookDeterminismTest_cpp
