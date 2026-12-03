@@ -6,7 +6,6 @@
 #include "SceneSettings.h"
 #include "device/DeviceTypes.h"
 #include "util/CubeLut.h"
-#include "subsystem/RenderSystem.h"
 
 #include <array>
 #include <cstdint>

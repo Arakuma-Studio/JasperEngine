@@ -122,6 +122,7 @@
 #include "Generator.h"
 #include "Log.h"
 #include "subsystem/MeshSystem.h"
+#include "subsystem/RenderSystem.h"
 #include "render/SystemRender.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
