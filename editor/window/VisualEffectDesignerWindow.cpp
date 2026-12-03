@@ -57,6 +57,14 @@ namespace {
         return clicked;
     }
 
+    // the next toolbar button beside the last item when it fits before `right` (screen x), else at
+    // the start of the next row: in a narrow window every button stays reachable
+    void vfxDesignerToolbarSameLine(float right, const char* nextLabel) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float width = ImGui::CalcTextSize(nextLabel, nullptr, true).x + style.FramePadding.x * 2.0f;
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right) ImGui::SameLine();
+    }
+
 }
 
 VisualEffectDesignerWindow::VisualEffectDesignerWindow(Project* project): project(project) {
@@ -673,6 +681,7 @@ void VisualEffectDesignerWindow::drawToolbar() {
         return;
     }
     const vfx::VfxDocument& doc = document->doc();
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
     ImGui::Text(ICON_FA_WAND_MAGIC_SPARKLES " %s", document->absolutePath().filename().string().c_str());
     UIProbe::item("vfx_designer.toolbar.name");
@@ -694,31 +703,31 @@ void VisualEffectDesignerWindow::drawToolbar() {
         ImGui::SameLine();
         tools->drawToolbar(context());
     }
-    ImGui::SameLine();
+    vfxDesignerToolbarSameLine(right, ICON_FA_PLUS " Add Layer");
     ImGui::BeginDisabled(!document->editable());
     if (ImGui::Button(ICON_FA_PLUS " Add Layer")) ImGui::OpenPopup("##vfx_add_layer");
     UIProbe::item("vfx_designer.add_layer");
     drawAddLayerMenu();
-    ImGui::SameLine();
+    vfxDesignerToolbarSameLine(right, "Variations");
     if (ImGui::Button("Variations") && library) library->openVariations();
     ImGui::SetItemTooltip("Nine seeded variants of this effect; a click adopts one (one undo step)");
-    ImGui::SameLine();
+    vfxDesignerToolbarSameLine(right, ICON_FA_BOOKMARK " Save To Library");
     if (ImGui::Button(ICON_FA_BOOKMARK " Save To Library") && library) library->openSaveToLibrary();
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    vfxDesignerToolbarSameLine(right, ICON_FA_FILM " Bake");
     if (ImGui::Button(ICON_FA_FILM " Bake") && bake) bake->open(vfxedit::VfxBakePanel::Kind::Bake);
     ImGui::SetItemTooltip("A sprite sheet, a PNG sequence, a still or the Baked data for low-end devices");
-    ImGui::SameLine();
+    vfxDesignerToolbarSameLine(right, ICON_FA_CAMERA " Record");
     if (ImGui::Button(ICON_FA_CAMERA " Record") && bake) bake->open(vfxedit::VfxBakePanel::Kind::Record);
     ImGui::SetItemTooltip("A video of the preview (MP4 or MOV, through FFmpeg)");
-    ImGui::SameLine();
+    vfxDesignerToolbarSameLine(right, "In Context");
     const bool inContext = isInContext();
     if (vfxDesignerToggle("In Context", inContext, "Previews the effect at the selected GameObject in the open scene, with its post-processing (Scene view)")) {
         std::string error;
         if (!setInContext(!inContext, &error)) statusMessage = error;
     }
     UIProbe::item("vfx_designer.in_context");
-    ImGui::SameLine();
+    vfxDesignerToolbarSameLine(right, ICON_FA_LIST_CHECK " Checks");
     if (vfxDesignerToggle(ICON_FA_LIST_CHECK " Checks", checksShown, "The filmstrip and the checks preview_vfx returns")) setChecksShown(!checksShown);
     UIProbe::item("vfx_designer.checks_toggle");
 }
