@@ -13,6 +13,10 @@
 #include <utility>
 #include <vector>
 
+namespace jasperengine {
+    struct DynamicResolutionStatus;   // subsystem/RenderSystem.h
+}
+
 namespace jasperengine::editor {
 
     class Project;
