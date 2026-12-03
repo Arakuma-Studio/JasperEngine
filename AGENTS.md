@@ -152,8 +152,9 @@ Run the generator and commit its output:
   nightly. Never dispatch it by hand (`-f full=true`, `-f advisory=true`): one run takes more runner
   capacity than the whole quota. Don't run the full unit, MCP or smoke suites locally unless asked.
 - **A PR is done when `Check` is green on its latest commit** and its body meets Evidence.
-- During rollout `Check` ignores the lanes in the CI workflow's `ADVISORY_LANES`; fix what your change
-  broke there.
+- During rollout `Check` ignores the lanes in the CI workflow's `ADVISORY_LANES`, except the change's
+  affected tests (the unit, HTML UI and MCP tests `tools/check-changed` selects), which block; fix what
+  your change broke there.
 - What CI runs, and how to reproduce a lane: `docs/testing.md`, "CI".
 - check-changed runs the area lints for the paths you changed, before the builds: `tools/check_raw_writes.py`,
   `tools/check_stream_keys.py`, `tools/check_event_clears.py`, `tools/check_text_encoding.py` and
