@@ -370,7 +370,8 @@ namespace {
                 // where the effect drew, measured on black and white without the Look (the shown cells
                 // have its vignette and grain): the union over the frames
                 int drawn[4] = {1 << 30, 1 << 30, -1, -1};
-                const nlohmann::json& report = at[i] < results.size() ? results[at[i]].structured : nlohmann::json();
+                static const nlohmann::json noReport;    // (a reference to it: no copy of the result)
+                const nlohmann::json& report = at[i] < results.size() ? results[at[i]].structured : noReport;
                 if (report.is_object() && report.contains("frame_stats")) {
                     for (const nlohmann::json& frame : report["frame_stats"]) {
                         const nlohmann::json& box = frame.contains("drawn_box") ? frame["drawn_box"] : nlohmann::json();

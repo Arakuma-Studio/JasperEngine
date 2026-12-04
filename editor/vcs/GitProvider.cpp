@@ -412,7 +412,8 @@ VcsResult GitProvider::readLocks(VcsSnapshot& out) {
     Json json = Json::parse(result.out, nullptr, false);
     if (json.is_discarded() || !json.is_object()) return VcsResult::failure("git lfs locks: unreadable output");
     for (const char* side : {"ours", "theirs"}) {
-        const Json& list = json.contains(side) ? json[side] : Json();
+        static const Json noList;      // (a reference to it: no copy of the side's list)
+        const Json& list = json.contains(side) ? json[side] : noList;
         if (!list.is_array()) continue;
         for (const Json& item : list) {
             if (!item.is_object() || !item.contains("path") || !item["path"].is_string()) continue;

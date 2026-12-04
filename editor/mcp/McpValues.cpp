@@ -4561,7 +4561,8 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
         const bool numeric = field->kind == reflect::Kind::Float || field->kind == reflect::Kind::Double || field->kind == reflect::Kind::Int ||
                              field->kind == reflect::Kind::UInt || field->kind == reflect::Kind::Vector2 || field->kind == reflect::Kind::Vector3 ||
                              field->kind == reflect::Kind::Vector4;
-        const Json& value = change.op == "set" || change.op == "insert" ? change.value : Json();
+        static const Json noValue;     // (a reference to it: no copy of the change's value)
+        const Json& value = change.op == "set" || change.op == "insert" ? change.value : noValue;
         // (a Clamped field takes any value: the edit clamps it, as its load does)
         if (numeric && !(field->flags & reflect::Clamped) && reflect::hasRange(*field) && outsideRange(value, field->min, field->max, bad)) {
             const double nearest = bad < field->min ? field->min : field->max;
