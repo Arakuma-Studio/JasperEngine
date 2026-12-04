@@ -131,8 +131,9 @@ def build(args: argparse.Namespace) -> MCPServer:
         return {"scene_id": scene_id or 1, "entity_id": eid, "path": name}
 
     @server.tool(description="List GameObjects of a scene.")
-    def find_entities(scene_id: int | None = None, limit: int = 1000) -> dict:
-        return {"scene_id": scene_id or 1, "entities": list(st.entities.values())[:limit]}
+    def find_entities(scene_id: int | None = None, limit: int = 1000, name: str | None = None) -> dict:
+        found = [e for e in st.entities.values() if name is None or e["name"] == name]
+        return {"scene_id": scene_id or 1, "entities": found[:limit]}
 
     @server.tool(description="Undo the last editor command.")
     def undo(scope: str = "scene", scene_id: int | None = None) -> str:
@@ -153,7 +154,7 @@ def build(args: argparse.Namespace) -> MCPServer:
         return "Redid last scene command."
 
     @server.tool(description="Run several tool calls in one round trip: calls=[{tool, arguments}].")
-    def batch(calls: list[dict], undo_group: bool = False, stop_on_error: bool = True) -> dict:
+    def batch(calls: list[dict], undo_group: bool = False, stop_on_error: bool = True) -> types.CallToolResult:
         impl = {"create_entity": create_entity, "find_entities": find_entities, "undo": undo,
                 "editor_status": editor_status}
         results = []
@@ -172,7 +173,13 @@ def build(args: argparse.Namespace) -> MCPServer:
             merged = [eid for step in st.undo[depth:] for eid in step]
             del st.undo[depth:]
             st.undo.append(merged)
-        return {"results": results}
+        # as the editor's (#578): a failed call makes the batch an error result that keeps its results
+        failed = sum(1 for r in results if not r["ok"])
+        data = {"results": results, "succeeded": len(results) - failed, "failed": failed,
+                "stopped_early": bool(failed and stop_on_error and len(results) < len(calls))}
+        text = f"batch: {len(results) - failed} ok, {failed} failed."
+        return types.CallToolResult(is_error=failed > 0, content=[types.TextContent(type="text", text=text)],
+                                    structured_content=data)
 
     @server.tool(description="Screenshot the Scene or Game view as a PNG image.")
     def screenshot(view: str = "game", width: int | None = None, height: int | None = None) -> types.CallToolResult:
@@ -202,7 +209,7 @@ def build(args: argparse.Namespace) -> MCPServer:
             os.kill(os.getpid(), signal.SIGKILL)
         if how == "crash":
             print("JASPERENGINE CRASH: SIGSEGV (fake) report=crash-reports/fake", file=sys.stderr, flush=True)
-            signal.signal(signal.SIGSEGV, signal.SIG_DFL)
+            # (a tool runs off the main thread, where Python cannot set a handler: SIGSEGV's default kills)
             os.kill(os.getpid(), signal.SIGSEGV)
         if how == "close_stdout" and PROTO_FD is not None:
             os.close(PROTO_FD)
