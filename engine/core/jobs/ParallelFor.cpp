@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <utility>
 
 using namespace jasperengine;
 
@@ -352,8 +353,13 @@ bool jobs::detail::runParallelFor(jobs::detail::Scheduler* scheduler, jobs::deta
     }
 
     const bool stopped = block->stopped.load(std::memory_order_relaxed);
-    if (block->hasException.load(std::memory_order_acquire))
-        std::rethrow_exception(block->exception);
+    if (block->hasException.load(std::memory_order_acquire)){
+        // the caller takes the exception out of the block: a helper that starts late holds the
+        // block's last reference, and its cleanup must not destroy what the caller caught
+        std::exception_ptr exception;
+        std::swap(exception, block->exception);
+        std::rethrow_exception(exception);
+    }
     return !stopped;
 }
 
