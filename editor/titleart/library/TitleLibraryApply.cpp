@@ -1465,7 +1465,7 @@ namespace {
 
     // a material's fill colour sampled where a solid would be: the gradient's middle or the colour
     titleart::TitleColor fillColor(const Json& material) {
-        const Json& fill = material.contains("fill") ? material["fill"] : Json::object();
+        const Json& fill = material.contains("fill") ? material["fill"] : titleart::emptyJsonObject();
         if (str(fill, "kind", "solid") != "solid" && fill.contains("gradient")) {
             const titleart::TitleGradient g = titleart::decodeGradient(fill["gradient"]);
             if (!g.stops.empty()) return g.stops[g.stops.size() / 2].color;
@@ -1562,7 +1562,7 @@ bool titlelibrary::extractColorScheme(const TitleArtDoc& doc, const std::string&
     s.glint = s.faceGlow;
     // the light ramp: the face's gradient stops, the glow and the shadow by luma (§6.9.1)
     std::vector<titleart::TitleColor> ramp;
-    const Json& faceFill = s.face.fill.is_object() ? s.face.fill : Json::object();
+    const Json& faceFill = s.face.fill.is_object() ? s.face.fill : titleart::emptyJsonObject();
     if (faceFill.contains("gradient")) for (const titleart::TitleGradientStop& st : titleart::decodeGradient(faceFill["gradient"]).stops) ramp.push_back(st.color);
     else ramp.push_back(colorOf(faceFill));
     titleart::TitleColor g, sh;

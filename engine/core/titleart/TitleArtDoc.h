@@ -239,6 +239,12 @@ namespace jasperengine::titleart {
     JASPERENGINE_API LayerType layerTypeOf(const Json& layer);
     // a layer's children (groups), else an empty array
     JASPERENGINE_API const Json& layerChildren(const Json& layer);
+    // an empty array and an empty object that live for the program: the other side of a
+    // `const Json& x = cond ? object["key"] : emptyJsonArray();`, which then refers to the member
+    // itself (with a temporary `Json::array()` there the reference is to a copy of the member,
+    // gone at the end of the reference's scope: a pointer into it dangles)
+    JASPERENGINE_API const Json& emptyJsonArray();
+    JASPERENGINE_API const Json& emptyJsonObject();
     // the layer with this id at any depth; null when none
     JASPERENGINE_API Json* findLayer(Json& root, std::string_view id);
     JASPERENGINE_API const Json* findLayer(const Json& root, std::string_view id);

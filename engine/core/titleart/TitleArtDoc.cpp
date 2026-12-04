@@ -530,6 +530,15 @@ LayerType titleart::layerTypeOf(const Json& layer) {
     return it != layer.end() && it->is_string() ? layerTypeFromName(it->get_ref<const std::string&>()) : LayerType::Unknown;
 }
 
+const Json& titleart::emptyJsonArray() {
+    return emptyArray();
+}
+
+const Json& titleart::emptyJsonObject() {
+    static const Json empty = Json::object();
+    return empty;
+}
+
 const Json& titleart::layerChildren(const Json& layer) {
     if (layerTypeOf(layer) != LayerType::Group) return emptyArray();
     auto it = layer.find("children");

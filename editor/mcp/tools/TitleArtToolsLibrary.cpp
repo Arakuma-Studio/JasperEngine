@@ -96,7 +96,7 @@ namespace {
             if (!gens.empty()) out += "; generators: " + gens;
             if (j.contains("lighting") && j["lighting"].contains("environment")) out += "; environment: " + str(j["lighting"]["environment"], "preset", "studio");
         } else if (kind == tl::LibraryKind::ColorScheme) {
-            const titleart::Json& p = j.contains("paints") ? j["paints"] : titleart::Json::object();
+            const titleart::Json& p = j.contains("paints") ? j["paints"] : titleart::emptyJsonObject();
             out += "face: " + colorsOf(p.contains("face") ? p["face"] : titleart::Json());
             out += "; accents: " + std::to_string(p.contains("accents") ? p["accents"].size() : 0);
             out += "; glow " + str(j, "glow", "#ffffff") + ", shadow " + str(j, "shadow", "#000000");
