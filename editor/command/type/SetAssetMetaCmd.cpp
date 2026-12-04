@@ -158,48 +158,65 @@ bool editor::SetAssetMetaCmd::write(const YAML::Node& value, bool removeFileIfEm
 
 bool editor::SetAssetMetaCmd::writeFile(const YAML::Node& value, bool removeFileIfEmpty){
     const std::filesystem::path path = metaPath();
-    bool existed = false;
-    YAML::Node root = loadMeta(path, existed);
-    setKey(root, splitKey(key), value);
     // the editor's own write (S05 R10): the watcher and sync_files do not take it for an
     // external change (an inferred texture import setting is written down after the project opened)
     ScopedExpectedWrite expected(path);
-    if (removeFileIfEmpty && root.size() == 0){
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
-        if (!ec) expected.reportedRemoved(path);
-        return !ec;
+    // The key is set into the meta as it is when it is published: a meta another program writes
+    // meanwhile (a checkout, the asset database's identity) is read again and the key set into
+    // that one, nothing of it lost (#704)
+    constexpr int ATTEMPTS = 5;
+    for (int attempt = 0; attempt < ATTEMPTS; attempt++){
+        const assetio::ReadStamp read = assetio::stampOf(path);
+        bool existed = false;
+        YAML::Node root = loadMeta(path, existed);
+        setKey(root, splitKey(key), value);
+        if (removeFileIfEmpty && root.size() == 0){
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+            if (!ec) expected.reportedRemoved(path);
+            return !ec;
+        }
+        // A sidecar S04 reads keeps every other section byte for byte (its GUID lines, the labels of
+        // S25): only the key's top-level section is written again
+        std::string text;
+        const std::string section = splitKey(key).front();
+        std::string bytes;
+        AssetMeta meta;
+        const bool sectionOfItsOwn = !AssetMeta::isKnownSection(section);
+        if (sectionOfItsOwn && existed && assetio::readFile(path, text) && AssetMeta::parse(text, meta) && root[section]){
+            YAML::Node wrapped(YAML::NodeType::Map);
+            wrapped[section] = root[section];
+            YAML::Emitter out;
+            out << wrapped;
+            const std::string emitted = out.c_str();
+            meta.setSection(section, emitted.substr(section.size() + 1));
+            bytes = meta.serialize();
+        }else if (sectionOfItsOwn && existed && assetio::readFile(path, text) && AssetMeta::parse(text, meta) && !root[section]){
+            meta.removeSection(section);
+            bytes = meta.serialize();
+        }else{
+            YAML::Emitter out;
+            out << root;
+            bytes = std::string(out.c_str()) + "\n";
+        }
+        io::AtomicWriteOptions options;
+        // a meta absent when read is created only while still absent, an existing one replaced
+        // only while unchanged
+        options.createOnly = !read.exists;
+        options.shouldCancel = [&path, &read]() { return read.exists && assetio::stampOf(path) != read; };
+        const io::WriteResult result = io::writeFileAtomic(path, bytes, options);
+        if (result.error == io::WriteError::Cancelled || result.error == io::WriteError::Exists){
+            continue;
+        }
+        if (!result.ok()){
+            Out::error("Could not write %s: %s", path.generic_string().c_str(), result.message.c_str());
+            return false;
+        }
+        expected.reported();
+        return true;
     }
-    // A sidecar S04 reads keeps every other section byte for byte (its GUID lines, the labels of
-    // S25): only the key's top-level section is written again
-    std::string text;
-    const std::string section = splitKey(key).front();
-    std::string bytes;
-    AssetMeta meta;
-    const bool sectionOfItsOwn = !AssetMeta::isKnownSection(section);
-    if (sectionOfItsOwn && existed && assetio::readFile(path, text) && AssetMeta::parse(text, meta) && root[section]){
-        YAML::Node wrapped(YAML::NodeType::Map);
-        wrapped[section] = root[section];
-        YAML::Emitter out;
-        out << wrapped;
-        const std::string emitted = out.c_str();
-        meta.setSection(section, emitted.substr(section.size() + 1));
-        bytes = meta.serialize();
-    }else if (sectionOfItsOwn && existed && assetio::readFile(path, text) && AssetMeta::parse(text, meta) && !root[section]){
-        meta.removeSection(section);
-        bytes = meta.serialize();
-    }else{
-        YAML::Emitter out;
-        out << root;
-        bytes = std::string(out.c_str()) + "\n";
-    }
-    const io::WriteResult result = io::writeFileAtomic(path, bytes);
-    if (!result.ok()){
-        Out::error("Could not write %s: %s", path.generic_string().c_str(), result.message.c_str());
-        return false;
-    }
-    expected.reported();
-    return true;
+    Out::error("Could not write %s: another program kept changing it while it was written", path.generic_string().c_str());
+    return false;
 }
 
 bool editor::SetAssetMetaCmd::execute(){

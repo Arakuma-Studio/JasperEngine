@@ -17,6 +17,7 @@
 #include "asset/TextReferences.h"
 #include "util/AssetDatabase.h"
 #include "util/SafeWrite.h"
+#include "io/AtomicFile.h"
 
 #include "Catalog.h"
 #include "reflect/Reflect.h"
@@ -516,6 +517,125 @@ TEST(AssetDatabase, ExternalDirectoryMove) {
         EXPECT_EQ(change.type, AssetDatabase::Change::Type::Moved);
         EXPECT_EQ(Guid::parse(change.guid), before.at(change.path.filename().string()));
     }
+}
+
+// #704: an identity write never replaces a meta another program wrote at the same moment. The
+// other program's write is put between the database's read and its publish (the atomic write's
+// pre-publish hook): no sleeps
+namespace {
+
+    const char* const kOutsideGuid = "5d3c2b1a09f84e7d8c6b5a4f3e2d1c0b";
+
+    std::string outsideMeta(const char* guid) {
+        return std::string("metaVersion: 1\nguid: ") + guid +
+               "\nimport:\n  textureImporter: {version: 1, compression: astc}\n  maxSize: 512\nlabels: [hand-made]\n";
+    }
+
+    // writes `text` at `meta` once, right before the database publishes it
+    struct OutsideWriteAtPublish {
+        OutsideWriteAtPublish(fs::path meta, std::string text) {
+            auto done = std::make_shared<bool>(false);
+            io::setPrePublishListener([meta = std::move(meta), text = std::move(text), done](const fs::path& target) {
+                if (*done || target.filename() != meta.filename()) return;
+                *done = true;
+                assetIdentityWrite(meta, text);
+            });
+        }
+        ~OutsideWriteAtPublish() { io::setPrePublishListener(nullptr); }
+    };
+
+}
+
+// Route 1: a new file with no meta yet; the other program's meta lands while the database
+// creates one. Its GUID and settings win, and the database takes its GUID
+TEST(AssetDatabase, AMetaWrittenWhileOneIsCreatedWins) {
+    AssetTestDir dir;
+    fs::create_directories(dir.path / "assets");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    assetIdentityWrite(dir.path / "assets/sound.png", "png bytes");
+    const fs::path meta = dir.path / "assets/sound.png.meta";
+    {
+        OutsideWriteAtPublish outside(meta, outsideMeta(kOutsideGuid));
+        database.refresh();
+    }
+    EXPECT_EQ(assetIdentityRead(meta), outsideMeta(kOutsideGuid)) << "the other program's meta, byte for byte";
+    EXPECT_EQ(database.getAssetGuid("assets/sound.png").str(), kOutsideGuid);
+    // and it stays so
+    database.refresh();
+    EXPECT_EQ(database.getAssetGuid("assets/sound.png").str(), kOutsideGuid);
+    EXPECT_EQ(assetIdentityRead(meta), outsideMeta(kOutsideGuid));
+}
+
+// Route 1 with a GUID another asset has: the duplicate rule (the copy gets a new GUID), the other
+// program's settings kept
+TEST(AssetDatabase, AMetaWrittenWhileOneIsCreatedWithAUsedGuidIsACopy) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "assets/first.png", "first");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const Guid first = database.getAssetGuid("assets/first.png");
+    ASSERT_FALSE(first.isNull());
+    assetIdentityWrite(dir.path / "assets/second.png", "second");
+    const fs::path meta = dir.path / "assets/second.png.meta";
+    {
+        OutsideWriteAtPublish outside(meta, outsideMeta(first.str().c_str()));
+        database.refresh();
+    }
+    const Guid second = database.getAssetGuid("assets/second.png");
+    EXPECT_FALSE(second.isNull());
+    EXPECT_NE(second, first);
+    EXPECT_EQ(database.getAssetGuid("assets/first.png"), first);
+    AssetMeta written;
+    ASSERT_TRUE(AssetMeta::parse(assetIdentityRead(meta), written));
+    EXPECT_EQ(written.guid, second);
+    EXPECT_EQ(written.getSection("labels"), "[hand-made]\n") << "its settings kept";
+}
+
+// Route 2: an existing meta changed by another program while the database rewrites it (a former
+// GUID added): the database reads it again and puts its identity into it, the settings kept
+TEST(AssetDatabase, AMetaChangedWhileItIsRewrittenKeepsItsSettings) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "assets/tile.png", "tile");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const Guid guid = database.getAssetGuid("assets/tile.png");
+    const fs::path meta = dir.path / "assets/tile.png.meta";
+    // the same asset, settings set by hand meanwhile
+    OutsideWriteAtPublish outside(meta, outsideMeta(guid.str().c_str()));
+    ASSERT_TRUE(database.addFormerGuid("assets/tile.png", Guid::parse("9c1d0f3e5b7a42c8a1e06d2f4b8c7a19")));
+    AssetMeta written;
+    ASSERT_TRUE(AssetMeta::parse(assetIdentityRead(meta), written));
+    EXPECT_EQ(written.guid, guid);
+    EXPECT_EQ(written.formerGuids.size(), 1u) << "the database's change";
+    EXPECT_EQ(written.getSection("labels"), "[hand-made]\n") << "and the other program's";
+    EXPECT_NE(written.getSection("import").find("maxSize: 512"), std::string::npos);
+}
+
+// Route 2: a meta caught mid-write (a non-atomic writer truncated it, then writes it) is not given
+// a new identity: the walk after the writer has finished reads it whole
+TEST(AssetDatabase, AMetaBeingWrittenIsReadWhenItIsWhole) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "assets/tile.png", "tile");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const Guid guid = database.getAssetGuid("assets/tile.png");
+    const fs::path meta = dir.path / "assets/tile.png.meta";
+    const std::string whole = outsideMeta(guid.str().c_str());
+    // half of it, just written
+    assetIdentityWrite(meta, whole.substr(0, 20));
+    database.refresh();
+    EXPECT_EQ(assetIdentityRead(meta), whole.substr(0, 20)) << "not replaced while being written";
+    // the writer finishes
+    assetIdentityWrite(meta, whole);
+    touchLater(meta);
+    database.refresh();
+    EXPECT_EQ(database.getAssetGuid("assets/tile.png"), guid);
+    EXPECT_EQ(assetIdentityRead(meta), whole);
 }
 
 // AC6: a copy made outside the editor gets a new GUID, its sub-assets derived from it

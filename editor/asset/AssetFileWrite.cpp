@@ -60,6 +60,23 @@ bool assetio::rewriteFile(const fs::path& target, std::string_view bytes, Durabi
     return result.ok();
 }
 
+bool assetio::createFile(const fs::path& target, std::string_view bytes, Durability durability, bool* superseded, std::string* error) {
+    if (superseded) *superseded = false;
+    io::AtomicWriteOptions options;
+    options.durability = durability == Durability::Document ? io::Durability::Document : io::Durability::Cache;
+    options.createOnly = true;
+    const io::WriteResult result = io::writeFileAtomic(target, bytes, options);
+    std::error_code ec;
+    if (result.error == io::WriteError::Exists && fs::is_regular_file(target, ec)) {
+        if (superseded) *superseded = true;
+        return false;
+    }
+    if (!result.ok() && error) {
+        *error = io::describeWriteError(result);
+    }
+    return result.ok();
+}
+
 bool assetio::readFile(const fs::path& path, std::string& bytes) {
     // shared for deletion on Windows (std::ifstream never is): a file the database or a background
     // job reads can still be deleted or replaced meanwhile, by the user or another program
