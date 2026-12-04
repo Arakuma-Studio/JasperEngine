@@ -4868,27 +4868,9 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
                         meshProperties = probeMeshProperties(entity, mesh, mesh.submeshes[s], sceneMeshShader);
                     }
                     insertKeys(ShaderType::MESH, meshProperties, customShaderId);
-                    // The runtime only computes depthShaderProperties while
-                    // shadows or SSAO are active (or a depth fork is set), so the
-                    // stored value can be a stale 0 for scenes whose shadow lights
-                    // arrive at runtime (scripts spawning them). Derive the props
-                    // from the same submesh flags RenderSystem::loadMesh uses, as a
-                    // closed scene's list does (ShaderVariantCollector), and keep the
-                    // stored key too (identical when it was computed).
-                    bool isTerrain = signature.test(scene->getComponentId<TerrainComponent>());
-                    bool isInstanced = signature.test(scene->getComponentId<InstancedMeshComponent>());
-                    // From the components, not the stored word, for the same reason.
-                    bool instancedFade = isInstanced && scene->getComponent<InstancedMeshComponent>(entity).distanceFade;
-                    // a mesh loaded with its lattice or Vertex Animation variant: its depth one too (the
-                    // skinning and morph flags of a mesh loaded with one are off already)
-                    uint64_t depthProperties = ShaderVariantCollector::restDepthProperties(
-                        mesh.submeshes[s], meshProperties, mesh.submeshes[s].hasSkinning, mesh.submeshes[s].hasMorphTarget,
-                        mesh.submeshes[s].hasMorphNormal, mesh.submeshes[s].hasMorphTangent, isTerrain, isInstanced, instancedFade,
-                        mesh.lattice.variantActive, mesh.vat.variantActive);
-                    insertKeys(ShaderType::DEPTH, depthProperties, customDepthShaderId);
-                    // (0 until a depth pass loads one: no program of its own, which a closed scene's list
-                    // would not name; a pass that loads the plain one finds it derived above)
-                    if (mesh.submeshes[s].depthShaderProperties != 0) {
+                    // the depth program a pass loaded it with (shadows, SSAO, a depth fork): what a closed
+                    // scene's list derives for the same passes (ShaderVariantCollector); none without one
+                    if (mesh.submeshes[s].depthShader) {
                         insertKeys(ShaderType::DEPTH, mesh.submeshes[s].depthShaderProperties, customDepthShaderId);
                     }
                     if (mesh.submeshes[s].gbufferShader) {

@@ -1015,15 +1015,6 @@ namespace {
                     if (variant.depth){
                         insertKeys(ShaderType::DEPTH, variant.depthProperties, depthShaderId);
                     }
-                    // and the one a draw lists whether a depth pass is on or not (as an open scene's list
-                    // does, without the pixel-snapped twins a depth pass would pick)
-                    const uint64_t restDepth = editor::ShaderVariantCollector::restDepthProperties(submesh, variant.properties,
-                        inputs.skinning, inputs.morphTarget, inputs.morphNormal, inputs.morphTangent, terrain != nullptr,
-                        instmesh != nullptr, instmesh && instmesh->distanceFade, inputs.lattice, inputs.vat);
-                    keys.insert(ShaderPool::getShaderKey(ShaderType::DEPTH, restDepth, depthShaderId));
-                    if (depthShaderId != 0){
-                        keys.insert(ShaderPool::getShaderKey(ShaderType::DEPTH, restDepth, 0));
-                    }
                     // its GPU Instancing variants (with the project's setting, RenderSystem::loadMesh)
                     const SubmeshBatchVariant batch = RenderSystem::getSubmeshBatchVariant(mesh, submesh, inputs, variant, meshShader, depthShaderSrc);
                     if (batch.properties){
@@ -1673,22 +1664,6 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
 
 void editor::ShaderVariantCollector::addBuildRequiredKeys(std::set<ShaderKey>& keys){
     keys.insert(ShaderPool::getShaderKey(ShaderType::HTMLUI_POST, ShaderPool::getHtmlUIPostProperties(HtmlUIPostVariant::PASSTHROUGH)));
-}
-
-uint64_t editor::ShaderVariantCollector::restDepthProperties(const Submesh& submesh, uint64_t meshProperties, bool skinning, bool morphTarget,
-                                                             bool morphNormal, bool morphTangent, bool terrain, bool instanced,
-                                                             bool instancedFade, bool lattice, VatVariant vat){
-    const Material& material = submesh.material;
-    const bool alphaMask = RenderSystem::usesAlphaMask(material, submesh.textureShadow);
-    const bool texture = alphaMask && submesh.hasTexCoord1 && !material.baseColorTexture.empty();
-    // its alpha clip samples as the colour pass's Stochastic Tiling ('Sto')
-    const bool stochastic = texture && (meshProperties & shaderPropertyBit(5)) != 0;
-    // a lattice's: with the vertex colour its mask reads
-    const bool deformed = lattice && !terrain;
-    const VatVariant played = terrain ? VatVariant::NONE : vat;
-    return ShaderPool::getDepthMeshProperties(texture, skinning, morphTarget, morphNormal, morphTangent, terrain, instanced, alphaMask,
-                                              instancedFade, false, deformed && submesh.hasVertexColor3, deformed && submesh.hasVertexColor4,
-                                              false, false, stochastic, deformed, played != VatVariant::NONE, played == VatVariant::BONES);
 }
 
 void editor::ShaderVariantCollector::addFluidKeys(std::set<ShaderKey>& keys){

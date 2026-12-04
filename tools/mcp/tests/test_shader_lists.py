@@ -344,8 +344,9 @@ async def test_an_export_as_the_editor_starts_ships_what_its_scene_loads():
 
 async def test_an_export_with_its_scenes_closed_ships_what_one_with_them_open_does():
     """A closed scene's list comes from its content alone: it missed what only a drawn scene's objects name, the RGBA
-    bitmap font's ui_Tex (pixel-fonts), the extruded spline's chunks (splines: mesh_PucNorTanVc4*) and each mesh's depth
-    program (pixel-art: depth, depth_TexAms), so a game exported with its scene closed lacked them."""
+    bitmap font's ui_Tex (pixel-fonts) and the extruded spline's chunks (splines: mesh_PucNorTanVc4*), so a game exported
+    with its scene closed lacked them; and an open one listed each mesh's depth program though no pass drew it (pixel-art:
+    depth, depth_TexAms)."""
     for fixture in ("pixel-fonts", "splines", "pixel-art"):
         async with Editor(project=REPO / "tools" / "fixtures" / fixture, label=f"closed-{fixture}") as ed:
             drawn, _ = await exported(ed, ed.scratch.root / "open")
