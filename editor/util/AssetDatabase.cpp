@@ -1417,16 +1417,18 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         const bool hadText = read.exists && assetio::readFile(metaPath, text);
         const bool parsed = hadText && AssetMeta::parse(text, meta);
         if (hadText && !parsed) {
-            // being written by another program (a non-atomic writer truncates, then writes): the
-            // next walk reads it whole, instead of giving its asset a new identity now
-            if ((yieldToFile || attempt > 0) && metaBeingWritten(read)) {
-                if (yielded) *yielded = true;
-                metasToReread.insert(relativeKeyOf(entry.path));
-                return false;
-            }
             // a sidecar written before its GUID (an importer's settings set while the asset was being
             // imported) keeps its sections: the GUID goes in front of them
-            if (text.find("guid:") != std::string::npos || !AssetMeta::parse("guid: " + entry.guid.str() + "\n" + text, meta)) {
+            const bool beforeItsGuid = text.find("guid:") == std::string::npos &&
+                                       AssetMeta::parse("guid: " + entry.guid.str() + "\n" + text, meta);
+            if (!beforeItsGuid) {
+                // being written by another program (a non-atomic writer truncates, then writes): the
+                // next walk reads it whole, instead of giving its asset a new identity now
+                if ((yieldToFile || attempt > 0) && metaBeingWritten(read)) {
+                    if (yielded) *yielded = true;
+                    metasToReread.insert(relativeKeyOf(entry.path));
+                    return false;
+                }
                 meta = AssetMeta();
             }
         }
