@@ -25,9 +25,17 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <initializer_list>
 #include <set>
 #include <string>
+
+#ifndef _WIN32
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace StreamEnumTest_cpp {
 
@@ -615,5 +623,52 @@ TEST(StreamEnum, TextureAlphaBorderRoundTrips){
     EXPECT_EQ(Stream::textureAlphaBorderToString(TextureAlphaBorder::AUTO), "auto");
     EXPECT_EQ(Stream::stringToTextureAlphaBorder("?"), TextureAlphaBorder::AUTO);
 }
+
+#ifndef _WIN32
+namespace {
+
+    // what the static App's Project does when an exit() tears the editor down: an encode from a
+    // function registered before the tables were first used, so it runs after them at exit
+    void streamEnumTestEncodeAtExit() {
+        const std::string name = Stream::cameraTypeToString(CameraType::CAMERA_PERSPECTIVE);
+        std::fprintf(stderr, "encoded at exit: %s\n", name.c_str());
+        std::fflush(stderr);
+        if (name.empty()) std::_Exit(3);
+    }
+
+}
+
+// #646: an exit() under a running editor (Xlib's fatal IO error) destroyed the function-local
+// static enum tables before the static App's Project encoded its editor cameras with them: a
+// heap-use-after-free under ASan. The tables are never destroyed now. In a forked child: the
+// function that encodes is registered first, the tables are used after, then exit() runs both in
+// the order an editor's teardown does (the read is only caught under ASan; the plain build reads
+// memory that was freed but not reused)
+TEST(StreamEnum, TablesOutliveAnExit) {
+    std::fflush(nullptr);
+    const pid_t child = fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        std::atexit(streamEnumTestEncodeAtExit);
+        if (Stream::cameraTypeToString(CameraType::CAMERA_ORTHO).empty()) std::_Exit(2);
+        std::exit(0);
+    }
+    // (the child runs the test binary's exit handlers: a hang there is reported, not waited for)
+    int status = 0;
+    pid_t done = 0;
+    for (int i = 0; i < 600 && done == 0; i++) {
+        done = waitpid(child, &status, WNOHANG);
+        if (done == 0) usleep(100000);
+    }
+    if (done == 0) {
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+        FAIL() << "the child did not finish its exit within 60 s";
+    }
+    ASSERT_EQ(done, child);
+    EXPECT_TRUE(WIFEXITED(status)) << "the child died at exit (signal " << (WIFSIGNALED(status) ? WTERMSIG(status) : 0) << ")";
+    EXPECT_EQ(WIFEXITED(status) ? WEXITSTATUS(status) : -1, 0);
+}
+#endif
 
 }  // namespace StreamEnumTest_cpp
