@@ -14,6 +14,8 @@ d of quadrant q = (N / 4^q) % 4) as black, red, green or blue, the bottom-right 
   camera far plane  GameObject > Video > Video Player (Camera Background) in a 3D scene: the video
                     is the background of the main camera, behind a cube (the cube hidden: the
                     video's colours where it was)
+  material override a Video Player (Material Override, empty Target Property) on an untextured cube
+                    filling the view: the video on its face on each of consecutive frames
   HTML <video>      <video src=clip.mp4 autoplay muted loop>: inspect_ui's media backend "ffmpeg",
                     playing, the frame of its currentTime on screen
   URL               a local HTTP server trickling the clips: the fast-start MP4 is prepared before
@@ -294,6 +296,49 @@ async def test_camera_far_plane(ed: Editor):
         ed.check(moved > 60, f"the cube was drawn over the video ({[shown.px(*p) for p in near]})")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+# ---------------------------------------------------------------- material override
+
+async def test_material_override_every_frame(ed: Editor):
+    """Material Override with the Target Property cleared (the base map) on an untextured, unlit cube
+    that fills the view: on each of consecutive frames the face is the video (its four quadrants
+    the clip's colours, one of them white), never the cube's own plain white."""
+    need_ffmpeg()
+    install_clip(ed, FAST, "assets/video/clip.mp4")
+    await ed.call("sync_files")
+    made = await ed.call("create_scene", name="VideoOverride", type="3D", path="scenes/VideoOverride")
+    scene = made["scene"]["id"]
+    camera = (await ed.call("create_entity", scene=scene, type="camera", name="View", position=[0, 0, 3.5]))["entity_id"]
+    await ed.call("set_main_camera", scene=scene, entity=camera)
+    cube = (await ed.call("create_entity", scene=scene, type="cube", name="Screen", position=[0, 0, 0]))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=cube, values={"transform": {"scale": [4, 4, 4]}, "mesh": {"receiveLights": False}})
+    player = (await ed.call("create_entity", scene=scene, type="video_player", name="Player"))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=player, values={"videoplayer": {
+        "clip": "assets/video/clip.mp4", "renderMode": "material_override", "targetMaterialRenderer": cube,
+        "targetMaterialProperty": "", "isLooping": True, "audioOutputMode": "none"}})
+    got = (await ed.call("get_entity", scene=scene, entity=player, components=["videoplayer"]))["components"]["videoplayer"]
+    ed.check_eq((got["renderMode"], got["targetMaterialProperty"]), ("material_override", ""), f"an empty property: {got}")
+    await probe_script(ed, scene, player)
+    await ed.call("save_scene", scene=scene)
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    try:
+        waited = await ed.call("wait", **{"until": "videoEvents.started > 0", "timeout_seconds": 60})
+        ed.check_eq(waited.get("reason"), "condition", f"playOnAwake started it: {waited}")
+        await ed.call("wait", frames=10)
+        for i in range(8):
+            shot = await shoot(ed, f"override-{i}")
+            w, h = shot.canvas
+            quads = [nearest(shot.px(w * x, h * y)) for x, y in ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))]
+            ed.check(all(d < 90 for _, d in quads) and [n for n, _ in quads].count("white") == 1,
+                     f"frame {i}: the video on the cube, not its own white: {[shot.px(w * x, h * y) for x, y in ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))]}")
+            await ed.call("wait", frames=1)
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+    errors = (await ed.call("read_console", since=cursor, types=["error"]))["entries"]
+    ed.check(not errors, f"no errors: {errors}")
 
 
 # ---------------------------------------------------------------- HTML <video>
