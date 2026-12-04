@@ -69,6 +69,10 @@ std::string canonical(const std::string& path) {
 
 } // namespace
 
+bool editorProcessAlive(int pid) {
+    return pid > 0 && editorAlive(pid);
+}
+
 Json InstanceInfo::toJson() const {
     return Json{
         {"pid", pid}, {"url", url}, {"port", port}, {"project", project}, {"cwd", cwd},

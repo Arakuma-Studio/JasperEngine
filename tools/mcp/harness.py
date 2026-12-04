@@ -61,12 +61,35 @@ from typing import Any
 import yaml
 
 import build_cache
+import contextvars
+
+import mcp.client.stdio as _mcp_stdio
 from mcp import ClientSession, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+
+# The editor process stdio_client spawns (its pid and, once reaped, its returncode), so a lost
+# connection can say why the editor went away (#706). The SDK does not hand it out: its process
+# factory is wrapped, and the process goes to the list of the Editor starting in this context.
+_spawn_sink: contextvars.ContextVar[list | None] = contextvars.ContextVar("jasper_spawn_sink", default=None)
+_sdk_create_process = getattr(_mcp_stdio, "_create_platform_compatible_process", None)
+if _sdk_create_process is not None:
+    async def _recording_create_process(*args, **kwargs):
+        process = await _sdk_create_process(*args, **kwargs)
+        sink = _spawn_sink.get()
+        if sink is not None:
+            sink.append(process)
+        return process
+    _mcp_stdio._create_platform_compatible_process = _recording_create_process
+
+# JSON-RPC codes the SDK raises itself when the editor stops answering (mcp.types)
+CONNECTION_CLOSED = -32000
+REQUEST_TIMEOUT = -32001
+# The lines of each log a lost-connection report quotes
+LOST_TAIL_LINES = 25
 
 # The bearer token of the editors the harness starts (settings.yaml mcp.http_token): HTTP
 # requires one, and an editor with none would make a random one
@@ -94,11 +117,14 @@ class ToolError(Exception):
 class ProtocolError(Exception):
     """The server answered with a JSON-RPC error (unknown tool, bad params shape...)."""
 
-    def __init__(self, method: str, error: MCPError):
-        super().__init__(f"{method}: JSON-RPC error {getattr(error, 'code', '?')}: {error}")
+    def __init__(self, method: str, error: MCPError, lost: str = ""):
+        text = f"{method}: JSON-RPC error {getattr(error, 'code', '?')}: {error}"
+        super().__init__(text + ("\n" + lost if lost else ""))
         self.method = method
         self.code = getattr(error, "code", None)
         self.error = error
+        # why the editor stopped answering (Editor.lost_report): "" for an answer of the editor's
+        self.lost = lost
 
 
 class TestFailure(AssertionError):
@@ -720,6 +746,9 @@ class Editor:
         self.last_activity = time.monotonic()
         self._stack: contextlib.AsyncExitStack | None = None
         self._xvfb: Xvfb | None = None
+        # the editor process (stdio only) and whether the harness is stopping it (lost_report)
+        self._process = None
+        self._stopping = False
         self._stderr_file = None
         self._console_cursor: Any = None
         self.timing: dict[str, Any] | None = None
@@ -774,7 +803,13 @@ class Editor:
             self.argv = argv
             self._stderr_file = open(self.scratch.stderr_log, "w", buffering=1)
             params = StdioServerParameters(command=argv[0], args=argv[1:], env=env, cwd=str(cwd))
-            streams = await self._stack.enter_async_context(stdio_client(params, errlog=self._stderr_file))
+            spawned: list = []
+            token = _spawn_sink.set(spawned)
+            try:
+                streams = await self._stack.enter_async_context(stdio_client(params, errlog=self._stderr_file))
+            finally:
+                _spawn_sink.reset(token)
+            self._process = spawned[0] if spawned else None
         read, write = streams[0], streams[1]
         self.session = await self._stack.enter_async_context(
             ClientSession(read, write, read_timeout_seconds=self.call_timeout))
@@ -784,7 +819,7 @@ class Editor:
             raise HarnessError(
                 f"editor did not answer initialize within {self.startup_timeout}s\n" + self._tail_block())
         except Exception as e:  # noqa: BLE001 - the editor died or wrote garbage
-            raise HarnessError(f"initialize failed: {e!r}\n" + self._tail_block()) from e
+            raise HarnessError(f"initialize failed: {e!r}\n" + await self.lost_report("initialize")) from e
         self.instructions = self.session.instructions or ""
         await self.tools()
         if self.scratch:
@@ -814,6 +849,8 @@ class Editor:
 
     async def close(self) -> None:
         started = time.monotonic()
+        # a call still in flight now loses its editor to the harness, not to a crash
+        self._stopping = True
         if self._stack:
             stack, self._stack = self._stack, None
             with contextlib.suppress(Exception):
@@ -893,7 +930,11 @@ class Editor:
                 tool, args or {}, read_timeout_seconds=timeout, progress_callback=progress)
             error = bool(getattr(r, "is_error", False))
         except MCPError as e:
-            raise ProtocolError(f"tools/call {tool}", e) from e
+            lost = ""
+            if getattr(e, "code", None) in (CONNECTION_CLOSED, REQUEST_TIMEOUT):
+                lost = await self.lost_report(f"tools/call {tool}", time.monotonic() - started,
+                                              timed_out=getattr(e, "code", None) == REQUEST_TIMEOUT, timeout=timeout)
+            raise ProtocolError(f"tools/call {tool}", e, lost) from e
         finally:
             self.in_flight -= 1
             self.last_activity = time.monotonic()
@@ -1016,6 +1057,72 @@ class Editor:
         await self.session.send_ping()
 
     # -- stderr and assertions ----------------------------------------------
+
+    def exit_state(self) -> str:
+        """What became of the editor process: running, exited with a code, killed by a signal, or
+        stopped by the harness ("" when attached over HTTP: no process of ours)."""
+        process = self._process
+        if process is None:
+            return ""
+        code = process.returncode
+        by_harness = " by the harness (Editor.close, a test's teardown or the runner's timeout)" if self._stopping else ""
+        if code is None:
+            if self._stopping:
+                return f"it was being stopped{by_harness} (pid {process.pid})"
+            return (f"it is still running (pid {process.pid}): the connection closed without the editor exiting "
+                    "(it closed its protocol stream, or the harness's pipe broke)")
+        if code >= 0:
+            return f"it exited with code {code}" + (f", stopped{by_harness}" if self._stopping else "")
+        try:
+            name = signal.Signals(-code).name
+        except ValueError:
+            name = f"signal {-code}"
+        if self._stopping:
+            return f"it was killed by {name}{by_harness}"
+        why = " (no crash handler runs: a kill -9 or the kernel's out-of-memory killer)" if -code == signal.SIGKILL else ""
+        return f"it was killed by {name}{why}"
+
+    def _redact(self, text: str) -> str:
+        # the scratch HOME and the user's home: neither belongs in a report
+        if self.scratch:
+            text = text.replace(str(self.scratch.home), "<scratch home>")
+        home = os.path.expanduser("~")
+        return text.replace(home, "~") if home not in ("", "/") else text
+
+    async def lost_report(self, what: str, seconds: float | None = None, *, timed_out: bool = False,
+                          timeout: float | None = None) -> str:
+        """Why the editor stopped answering `what` (#706): its exit code or signal (or that it still
+        runs), whether the harness was stopping it, the crash and hang lines it printed, and the last
+        lines of its stderr and editor.log. Bounded (LOST_TAIL_LINES a log)."""
+        process = self._process
+        if process is not None and process.returncode is None and not timed_out:
+            # the closed pipe comes before the event loop reaps the process
+            for _ in range(30):
+                await asyncio.sleep(0.1)
+                if process.returncode is not None:
+                    break
+        took = f" ({seconds:.1f} s in flight)" if seconds is not None else ""
+        if timed_out:
+            head = f"the editor did not answer {what} within {timeout:.0f} s"
+        else:
+            head = f"the editor connection was lost during {what}{took}"
+        state = self.exit_state()
+        lines = [head + (": " + state if state else " (attached over HTTP: no process to inspect)")]
+        stderr = self.stderr_text()
+        log_path = self.scratch.root / "editor.log" if self.scratch else None
+        log = log_path.read_text(errors="replace") if log_path and log_path.exists() else ""
+        for line in (stderr + "\n" + log).splitlines():
+            if "JASPERENGINE CRASH:" in line or "JASPERENGINE HANG:" in line:
+                entry = "  " + line.strip()[:400]
+                if entry not in lines:
+                    lines.append(entry)
+        if stderr:
+            tail = "\n".join(stderr.splitlines()[-LOST_TAIL_LINES:])
+            lines.append(f"--- editor stderr tail ({self.scratch.stderr_log}) ---\n{tail}\n--- end ---")
+        if log:
+            tail = "\n".join(log.splitlines()[-LOST_TAIL_LINES:])
+            lines.append(f"--- editor.log tail ({log_path}) ---\n{tail}\n--- end ---")
+        return self._redact("\n".join(lines))
 
     def stderr_tail(self, lines: int = 40) -> str:
         """The last lines the editor wrote to stderr ("" when attached over HTTP)."""
@@ -1158,10 +1265,13 @@ class RawEditor:
                 if m.get("id") == id and ("result" in m or "error" in m):
                     return m
             if self.proc.stdout.at_eof() and self._reader.done():
-                raise HarnessError(f"editor closed stdout before answering id {id}\n{self.stderr_tail()}")
+                # the closed pipe comes before the exit status: give it a moment
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self.proc.wait(), 3.0)
+                raise HarnessError(f"editor closed stdout before answering id {id}: {self.exit_state()}\n{self.stderr_tail()}")
             left = deadline - time.monotonic()
             if left <= 0:
-                raise HarnessError(f"no response to id {id} within {timeout}s\n{self.stderr_tail()}")
+                raise HarnessError(f"no response to id {id} within {timeout}s: {self.exit_state()}\n{self.stderr_tail()}")
             self._new.clear()
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._new.wait(), min(left, 1.0))
@@ -1183,6 +1293,18 @@ class RawEditor:
             return await asyncio.wait_for(self.proc.wait(), timeout)
         except asyncio.TimeoutError:
             return None
+
+    def exit_state(self) -> str:
+        """The editor process: still running, or its exit code or signal."""
+        code = self.proc.returncode if self.proc else None
+        if code is None:
+            return f"the editor is still running (pid {self.proc.pid})" if self.proc else "no editor process"
+        if code >= 0:
+            return f"the editor exited with code {code}"
+        try:
+            return f"the editor was killed by {signal.Signals(-code).name}"
+        except ValueError:
+            return f"the editor was killed by signal {-code}"
 
     def stderr_tail(self, lines: int = 40) -> str:
         if not self.scratch or not self.scratch.stderr_log.exists():

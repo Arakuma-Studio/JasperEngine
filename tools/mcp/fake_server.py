@@ -24,6 +24,7 @@ import signal
 import struct
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -31,6 +32,8 @@ from mcp import types
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+# the protocol's stdout in stdio mode (go_away close_stdout)
+PROTO_FD: int | None = None
 TYPES = ("object", "empty", "box", "sphere", "plane", "sprite", "camera", "text")
 INSTRUCTIONS = "Fake JasperEngine editor. Inspect, edit with tools, save, play, screenshot, read the console, fix."
 
@@ -187,6 +190,27 @@ def build(args: argparse.Namespace) -> MCPServer:
         items = [e for e in st.console if since is None or e["id"] > since][:limit]
         return {"entries": items, "next_cursor": items[-1]["id"] if items else since}
 
+    @server.tool(description="Harness self-test: lose the connection mid-call. how: exit (code 3), signal "
+                             "(SIGKILL), crash (a crash line, then SIGSEGV), close_stdout (keep running), hang.")
+    def go_away(how: str) -> str:
+        with open("editor.log", "a") as editor_log:
+            editor_log.write(f"fake editor log: going away ({how})\n")
+        log(f"going away: {how}")
+        if how == "exit":
+            os._exit(3)
+        if how == "signal":
+            os.kill(os.getpid(), signal.SIGKILL)
+        if how == "crash":
+            print("JASPERENGINE CRASH: SIGSEGV (fake) report=crash-reports/fake", file=sys.stderr, flush=True)
+            signal.signal(signal.SIGSEGV, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGSEGV)
+        if how == "close_stdout" and PROTO_FD is not None:
+            os.close(PROTO_FD)
+            time.sleep(3600)
+        if how == "hang":
+            time.sleep(3600)
+        raise ToolError(f"unknown how {how!r}: exit, signal, crash, close_stdout or hang")
+
     @server.tool(description="Always fails, with a message that says how to fix the call.")
     def fail_always(reason: str = "because") -> str:
         raise ToolError(f"Failed {reason}. Valid choices: a, b, c.")
@@ -260,6 +284,8 @@ def main() -> None:
     import mcp.server.stdio as sstdio
 
     proto = os.fdopen(os.dup(1), "wb", buffering=0)
+    global PROTO_FD
+    PROTO_FD = proto.fileno()
     os.dup2(2, 1)
     if os.environ.get("FAKE_DIRTY_STDOUT"):  # harness self-test: a server that corrupts stdout
         proto.write(b"Loading project...\n")
