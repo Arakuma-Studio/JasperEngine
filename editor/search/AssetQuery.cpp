@@ -169,6 +169,7 @@ std::vector<std::string> AssetQuery::typeNamesFor(const std::string& value) {
         {"fog_profile", {"fog_profile"}}, {"fogprofile", {"fog_profile"}},
         {"tile_rules", {"tile_rules"}}, {"tilerules", {"tile_rules"}}, {"ruletile", {"tile_rules"}},
         {"map_source", {"map_source"}}, {"ldtk", {"map_source"}}, {"tiled", {"map_source"}},
+        {"visual_effect", {"visual_effect"}}, {"visualeffect", {"visual_effect"}}, {"vfx", {"visual_effect"}},
     };
     auto it = aliases.find(key);
     return it == aliases.end() ? std::vector<std::string>{} : it->second;

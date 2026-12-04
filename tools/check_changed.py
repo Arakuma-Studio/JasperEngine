@@ -103,8 +103,9 @@ COMMON_SHARE = 0.8      # of the files with an editor: a function that many exec
 COMMON_SAMPLE = 10      # the quickest of those that a change of such a function selects
 MAP_MAX_AGE_DAYS = 14
 MAP_MAX_COMMITS = 400
-GAP = ("coverage gap: this is the change's own selection; the full gate is CI's: a pull request's Check, "
-       "the merge queue (every build and unit test) and the nightly (the whole MCP CI suite)")
+GAP = ("coverage gap: this is the change's own selection; the full gate is CI's: a pull request's Check and "
+       "the merge queue (every build, and this selection's unit, HTML UI and MCP tests), then main's advisory run "
+       "and the nightly (the whole suites)")
 
 # a change here builds and runs everything
 ALL_TRIGGERS = ("CMakeLists.txt", "CMakePresets.json", "CopyEditorEngine.cmake", "docker/*", "tools/build.sh",

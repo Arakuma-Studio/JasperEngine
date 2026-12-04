@@ -7,7 +7,7 @@ run-name: ${{ inputs.advisory && format('Advisory tests of {0} at {1}', github.r
 # a developer runs (its JASPER_CI_REPRO); `report` writes the PR comment; `Check` is the one required status.
 #
 # - pull_request: the planned lanes. merge_group: every lane but the ADVISORY_LANES ones, which cannot block
-#   the merge, unit and HTML UI unfiltered, MCP planned over the group's diff. push to main: the build lanes,
+#   the merge, except the affected tests (below). push to main: the build lanes,
 #   to save the caches and plan inputs PRs restore; one push run at a time, the newest push waiting (GitHub
 #   drops an older waiting one), and a push run steps aside when a newer push that builds lands within
 #   ADMISSION_SECONDS. It dispatches the advisory run (workflow_dispatch with advisory): the tests of the
@@ -17,6 +17,10 @@ run-name: ${{ inputs.advisory && format('Advisory tests of {0} at {1}', github.r
 # - The test lanes in ADVISORY_LANES report but do not fail Check until main is green through CI (D2, §14.1
 #   phase 7); Check does not wait for them (only report needs them) and the merge queue does not run them
 #   (tools/ci/plan_lanes.py --advisory). Lint and every platform build lane block.
+# - Affected tests (tools/ci/plan_lanes.py AFFECTED_LANES: unit, htmlui, mcp): on a pull request and in the
+#   merge queue they run tools/check-changed's selection and block though ADVISORY_LANES names them (lanes.json
+#   blocking), so Check needs them; the advisory run and the nightly run the whole suites. The repository
+#   variable AFFECTED_TESTS=off is the rollback (docs/testing.md "What each event runs").
 # - Caches (§10.2): PRs and the queue restore; push to main saves, and the caches job keeps one entry each.
 on:
   pull_request:
@@ -181,6 +185,8 @@ jobs:
           NAMESPACE: ${{ vars.NAMESPACE_RUNNERS }}
           # off: a pull request runs its blocking lanes only, as the merge queue (docs/testing.md "What each event runs")
           PR_ADVISORY: ${{ vars.PR_ADVISORY_LANES }}
+          # off: the affected tests (unit, htmlui, mcp) stay advisory on a pull request and in the merge queue
+          AFFECTED: ${{ vars.AFFECTED_TESTS }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           SELF_HOSTED: ${{ inputs.self_hosted }}
         run: |
@@ -197,7 +203,7 @@ jobs:
           esac
           args=(--event "$event" --base "$base" --head "$head" --out-dir build/ci-plan --github-output "$GITHUB_OUTPUT"
                 --advisory "$ADVISORY_LANES" --runner-state "$RUNNER_TEMP/runner-state.json"
-                --runner-disabled "$RUNNER_DISABLED" --namespace "$NAMESPACE" --pr-advisory "${PR_ADVISORY:-on}" --trigger "$GITHUB_EVENT_NAME" --head-repo "$HEAD_REPO"
+                --runner-disabled "$RUNNER_DISABLED" --namespace "$NAMESPACE" --pr-advisory "${PR_ADVISORY:-on}" --affected-tests "${AFFECTED:-on}" --trigger "$GITHUB_EVENT_NAME" --head-repo "$HEAD_REPO"
                 --repo "$GITHUB_REPOSITORY" --run-attempt "$GITHUB_RUN_ATTEMPT" --run-id "$GITHUB_RUN_ID" --self-hosted "$SELF_HOSTED")
           [[ -d build/ci-inputs/deps ]] && args+=(--deps-from build/ci-inputs/deps)
           [[ -f build/ci-inputs/coverage-map.json ]] && args+=(--coverage-map build/ci-inputs/coverage-map.json)
@@ -1663,10 +1669,12 @@ jobs:
   # The one required status: every needed lane succeeded, or was skipped because changes said so, and no
   # test lane passed by running nothing (tools/ci/check_gate.py). always(): a cancelled run fails it too.
   # It needs every lane of report's needs but the ADVISORY_LANES ones, which it would only list: waiting for
-  # them held Check 1-2 h past its blocking lanes (tools/ci/test_check_gate.py WorkflowEnv pins the set)
+  # them held Check 1-2 h past its blocking lanes when the queue ran them whole. The affected-test lanes
+  # (tools/ci/plan_lanes.py AFFECTED_LANES) it needs: a pull request and the merge queue run their selection
+  # and count it (tools/ci/test_check_gate.py WorkflowEnv pins the set)
   check:
     name: Check
-    needs: [changes, lint, linux, web, android, windows, windows-compile, macos, ios, linux-clang]
+    needs: [changes, lint, linux, unit, htmlui, mcp, web, android, windows, windows-compile, macos, ios, linux-clang]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -1688,7 +1696,7 @@ jobs:
       - name: Gate
         env:
           # each needed job's result only, as the report job's NEEDS
-          NEEDS: ${{ format('{{"changes":"{0}","lint":"{1}","linux":"{2}","web":"{3}","android":"{4}","windows":"{5}","windows-compile":"{6}","macos":"{7}","ios":"{8}","linux-clang":"{9}"}}', needs.changes.result, needs.lint.result, needs.linux.result, needs.web.result, needs.android.result, needs.windows.result, needs.windows-compile.result, needs.macos.result, needs.ios.result, needs.linux-clang.result) }}
+          NEEDS: ${{ format('{{"changes":"{0}","lint":"{1}","linux":"{2}","unit":"{3}","htmlui":"{4}","mcp":"{5}","web":"{6}","android":"{7}","windows":"{8}","windows-compile":"{9}","macos":"{10}","ios":"{11}","linux-clang":"{12}"}}', needs.changes.result, needs.lint.result, needs.linux.result, needs.unit.result, needs.htmlui.result, needs.mcp.result, needs.web.result, needs.android.result, needs.windows.result, needs.windows-compile.result, needs.macos.result, needs.ios.result, needs.linux-clang.result) }}
         run: |
           printf '%s\n' "$NEEDS" > needs.json
           python3 tools/ci/check_gate.py --needs needs.json --lanes plan/lanes.json --reports reports \

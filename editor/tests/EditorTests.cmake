@@ -90,6 +90,14 @@ jasperengine_add_test_target(jasperengine-editor-tests
         JASPER_TEST_CONVEX_DECOMPOSITION=$<BOOL:${JASPERENGINE_CONVEX_DECOMPOSITION}>
 )
 add_dependencies(jasperengine-editor-tests jasperengine-editor je_log_crash_helper je_vcs_process_helper)
+# The Title Art library's pack beside the tests (FileUtils::getTitleArtLibraryDir reads it beside the
+# binary): elsewhere they share the editor's folder, on macOS the editor stages it inside its bundle
+if(APPLE)
+    add_custom_command(TARGET jasperengine-editor-tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/editor/resources/titleart/fonts $<TARGET_FILE_DIR:jasperengine-editor-tests>/titleart/fonts
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails $<TARGET_FILE_DIR:jasperengine-editor-tests>/titleart/thumbnails
+        VERBATIM)
+endif()
 jasperengine_skip_unity_build(
     REASON "replaces the global operator new and delete: in a batch GCC inlines them into their callers and reports a mismatched new and free"
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/support/AllocationProbe.cpp)

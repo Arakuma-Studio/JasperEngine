@@ -57,6 +57,7 @@ namespace jasperengine { namespace particles {
         ChFollowQuatX, ChFollowQuatY, ChFollowQuatZ, ChFollowQuatW,
         ChFollowSize,
         ChSettled,                    // 1 once a collision made the particle rest (Settle Speed, S49 R14)
+        ChPathU,                      // Follow Path: the path position the particle was born at (VFX R11)
         ChCount
     };
     inline constexpr uint32_t kNoParent = 0xffffffffu;
@@ -131,6 +132,8 @@ namespace jasperengine { namespace particles {
         StoredAppearance,     // ticked rotation (by speed, angular velocity, noise)
         Collision,
         Kill,                 // marks the dead, reduces the bounds
+        // (appended; it runs before Integrate) Follow Path's motion along the path, as an animated velocity
+        FollowPath,
         Count
     };
 
@@ -139,7 +142,7 @@ namespace jasperengine { namespace particles {
         uint32_t params;      // byte offset of its block in the program's pool
     };
 
-    enum class SpawnShapeKind : uint8_t { Point, Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh };
+    enum class SpawnShapeKind : uint8_t { Point, Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh, Path };
 
     struct ShapeParams {
         SpawnShapeKind kind = SpawnShapeKind::Point;
@@ -276,6 +279,19 @@ namespace jasperengine { namespace particles {
         float center[3] = {0, 0, 0};
         CurveParam angular;           // radians per second
         CurveParam pull;              // units per second toward the axis
+    };
+
+    // Follow Path (VFX R11): the particle's place in the path's frame over its life
+    struct FollowPathParams {
+        uint8_t pathShape = 0;        // the Path shape bore it: its ring (angle, distance) is the start
+        uint8_t pad[3] = {0, 0, 0};
+        float radius = 0.0f;          // the Path shape's radius and inner ratio (that ring's)
+        float innerRatio = 0.0f;
+        float orbit = 0.0f;           // radians over the life
+        // the Shape module's rotation and scale (column-major 3x3): the path is in its space
+        float shapeLinear[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        CurveParam travel;            // path lengths, over normalized age
+        CurveParam distance;          // Radius: units, over normalized age
     };
 
     struct NoiseParams {
@@ -555,6 +571,9 @@ namespace jasperengine { namespace particles {
         // Analytic (S49 R15): no channels; each system compiles an AnalyticProgram for its seed
         bool analytic = false;
         float maxLifetime = 0.0f;      // the longest start lifetime (Analytic's end of life)
+        // the Path shape and Follow Path read the bound path (VFX R11; the Analytic 'Pth' variant)
+        bool pathShape = false;
+        bool followPath = false;
         // a Follow Parent child (ChParentId; ChFollowQuat* with rotation, ChFollowSize with scale)
         bool followsParent = false;
         bool followsRotation = false;

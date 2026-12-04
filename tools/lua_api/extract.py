@@ -59,6 +59,8 @@ _MODULE_MACROS = {
     'JASPERENGINE_DIALOGUE_ENABLED': 'dialogue',
     'JASPERENGINE_INPUT_SCRIPTS': 'inputscripts',
     'JASPERENGINE_INPUT_SCRIPTS_ENABLED': 'inputscripts',
+    'JASPERENGINE_VFX': 'vfx',
+    'JASPERENGINE_VFX_ENABLED': 'vfx',
 }
 
 

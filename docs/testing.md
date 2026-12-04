@@ -1201,8 +1201,9 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 `Check` treats a skipped lane as passed only when `changes` said the lane was not needed. A test lane
 that ran no test, an MCP shard that ran no file, a unit job (`unit-core`, `unit-editor-<k>`) or an
 ASan job (`asan-core`, `asan-editor`) without a report or that ran no test, or a merge-queue or full
-run that skipped a lane turns it red. The one skip the queue may make is of an advisory lane or test
-run that `changes` planned off for being advisory (`lanes.json` `advisory_off`).
+run that skipped a lane turns it red. The skips the queue may make are of an advisory lane or test
+run that `changes` planned off for being advisory (`lanes.json` `advisory_off`), and the planned ones
+(`queue_off`): an affected-test lane whose selection is empty, `ios`, `macos` and the path lanes by their rules (below).
 
 **The editor parts.** The editor tests' build is most of their lane (runs 43737549764 and 43773511699:
 the build 110 and 137 min, the 5,268 tests 7 min). Each part (`tools/ci/plan_lanes.py` `UNIT_PARTS`)
@@ -1231,7 +1232,9 @@ the merge queue does not run it (`tools/ci/plan_lanes.py --advisory "$ADVISORY_L
 builds), the ones the list names; taking a lane off the list puts it back in the queue, and the lane
 (a job) must join `check`'s `needs` too. Lint and the platform lanes run in the queue whatever the list says. The advisory run a push to
 `main` dispatches runs what the queue left out instead, as the queue would have (below), so every
-merged change still gets their results, in that run's report and the `advisory-red` issue.
+merged change still gets their results, in that run's report and the `advisory-red` issue. The one
+exception is the affected tests (below): `unit`, `htmlui` and `mcp` run their selection and block on a
+pull request and in the queue though the list names them, so they are in `check`'s `needs`.
 
 ### How the MCP shards are balanced
 
@@ -1278,9 +1281,9 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 | `windows (engine-d3d11)`, `windows (engine-vulkan)` | with `windows`, when one of their inputs changed (below) | the same; the nightly builds both every night | yes (no build; `engine-vulkan` saves the Vulkan SDK's cache) | the same as the queue | yes |
 | `macos` | when an Apple-only input changed (below) | when the macOS build compiles or links the change (below) | yes, to warm its cache | no | yes |
 | `ios` | when an Apple-only input changed (below) | the same; the nightly builds it every night | no (no cache) | no | yes |
-| `unit`, `htmlui` | the suites the plan selects | all, unfiltered; not while advisory | build only (the caches, the deps dumps) | while advisory all, unfiltered | all |
+| `unit`, `htmlui` | the suites the plan selects, blocking (affected tests, below) | the same | build only (the caches, the deps dumps) | while advisory all, unfiltered | all |
 | `asan` | the unit lane's suites when a path the sanitizers see changed; every test when the lane's settings did; else no (below) | all, unfiltered; not while advisory | build only (each binary's cache) | while advisory all | all |
-| `mcp` | the planned CI-suite files | the planned files, over the group's diff against `main`; not while advisory | no | while advisory the planned files, over the diff since the last advisory run | the whole CI suite |
+| `mcp` | the planned CI-suite files, blocking (affected tests, below) | the planned files, over the group's diff against `main`, blocking | no | while advisory the planned files, over the diff since the last advisory run | the whole CI suite |
 | `smoke` | when a game-building path changed | yes; not while advisory | when a game-building path changed (its cache) | while advisory yes | yes |
 | `windows-editor-tests` | with the Windows editor leg | the same; not while advisory | no | while advisory yes | yes |
 | `linux-clang`, `prebuilt-enginelib-linux` | for their inputs (below) | the same | for their inputs (their volumes) | no | yes |
@@ -1290,11 +1293,41 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   `tools/mcp/ci-timings.json` runs only `changes` and `Check`, on a PR and in the queue. The rest of `docs/` counts as building:
   the editor embeds the MCP guide, and tests read other docs.
 - **Ledgers** ride in the PR of the work they record, so they cost no run of their own.
+- **Affected tests block** (`tools/ci/plan_lanes.py` `AFFECTED_LANES`): a change must not land with the
+  tests it affects red. On a pull request and in the merge queue, `unit`, `htmlui` and `mcp` run
+  `tools/check-changed`'s selection (the unit and HTML UI suites it names, as `--gtest_filter`; the MCP
+  CI-suite files it plans, in shards) and count in `Check` though `ADVISORY_LANES` names them
+  (`lanes.json` `blocking`; `check_gate.py` and the report hold them not advisory there, and the report
+  says so). A lane whose selection is empty is skipped with its reason ("no unit test sees the change
+  (tools/check-changed selects none)"; in the queue a planned skip, `queue_off`). A selection that is
+  everything (a `.github/` change, `CMakeLists.txt`, `tools/build.sh`, the MCP harness, a header half the
+  tree includes, a missing deps dump) runs the three suites whole, still blocking: the unit editor
+  tests in their two parts, the MCP CI suite in at most `MAX_PLANNED_SHARDS` shards (the shard planner
+  stops at 5: `test_voxels.py`, about 38 min in one editor, is the floor). Splitting core or HTML UI
+  into more jobs would not shorten such a run, as `mcp` starts after `linux` and ends about as late.
+  ASan and smoke stay advisory, deferred to the advisory run: ASan takes 63-133 min a job, and smoke is
+  one job that builds every game for any engine change (no per-change selection) and ended 50-61 min
+  into advisory runs 47100423905, 47112853995 and 47131781189. The advisory run and the nightly still run the whole suites.
+  - Cost, modelled on the merge queue's 27 groups of 2026-11-30 to 12-03 (their PR-style selections,
+    `lanes.json` `shadow`), each lane's times in advisory runs 47100423905, 47112853995 and 47131781189
+    (unit core 46-53 min whole, 47 of them its tests; the editor parts 18-33 min, mostly the build; HTML
+    UI 49-73 min whole, its tests 58 min, its build 7), each group's own `linux` end and the MCP shards
+    `tools/mcp/ci-timings.json` plans: 14 groups gain 0-8 min (their selection ends inside the queue's
+    `windows (compile)`), one 13, and 12 gain 21-47 min: the 8 that select everything (CMake, `tools/build.sh`,
+    the MCP harness, a `.github/` change; HTML UI whole about 68 min, MCP about 39 min after `linux`) and 4
+    that plan 213-475 MCP files. The median group goes from 41 to about 56 min (median added 8, mean 14).
+    A pull request costs the same, on its own runners.
+  - The rollback needs no merge: `gh variable set AFFECTED_TESTS --body off` plans them as before (the
+    queue runs `unit` and `htmlui` whole and defers every advisory lane, a pull request follows
+    `PR_ADVISORY_LANES`); `gh variable delete AFFECTED_TESTS` turns them back on. A `ci.yml` revert would
+    itself run every affected test in the queue.
+  - A test red on `main` blocks every change that selects it, a whole-suite one included (every `.github/`
+    change): fix it first, or quarantine it as `AGENTS.md` says (a flaky gtest: `DISABLED_` and an issue).
 - **Blocking lanes only, while GitHub's runners are the bottleneck**: with the repository variable
   `PR_ADVISORY_LANES` set to `off`, a pull request plans as the merge queue does: its advisory test
-  lanes and test runs (`ADVISORY_LANES`: unit, ASan, HTML UI, MCP, smoke, the Windows editor tests) are
-  planned off (`advisory_off`; the editor leg still builds), and its `Check` waits for lint and the
-  platform builds only. They run on `main` after the merge, in the advisory run a push dispatches, as
+  lanes and test runs (`ADVISORY_LANES`: ASan, smoke, the Windows editor tests; and unit, HTML UI and MCP
+  only while `AFFECTED_TESTS` is `off`) are planned off (`advisory_off`; the editor leg still builds), and
+  its `Check` waits for lint, the platform builds and the affected tests only. They run on `main` after the merge, in the advisory run a push dispatches, as
   for the queue. The default (`on`, or no variable) runs them. Set it while the organization's 60
   concurrent hosted jobs are saturated, delete it when the backlog clears:
   `gh variable set PR_ADVISORY_LANES --body off`, `gh variable delete PR_ADVISORY_LANES`.

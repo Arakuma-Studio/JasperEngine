@@ -1353,7 +1353,7 @@ Entities are plain integers (`0` = none).
 | `getChangeTick()` | -> integer: the scene's change tick; a change made after the call is stamped with a newer one |
 | `findChangedEntities("Transform", sinceTick)` | -> table of Entity whose component changed after `sinceTick` (added, set through a wrapper setter, a component field, the editor or `markChanged`) |
 | `markChanged(e, "MeshComponent")` | -> bool: stamps the component changed after a write the engine cannot see; false when `e` has none |
-| `setPositions(entities, values)`, `setRotations(entities, values)`, `setScales(entities, values)` | -> count: the local positions / rotations (Euler degrees, as `GameObject:setRotation`) / scales of many entities in one call, `values` holding x, y, z per entity in the order of `entities` (a list of ids). One script moving thousands of objects this way costs one call, where a script per object costs a dispatch and bound calls each. Raises at the first entity without a Transform or value that is no number (the ones before it are set); no garbage |
+| `setPositions(entities, values)`, `setRotations(entities, values)`, `setScales(entities, values)` | -> count: the local positions / rotations (Euler degrees, as `GameObject:setRotation`) / scales of many entities in one call, `values` holding x, y, z per entity in the order of `entities` (a list of ids). One script moving thousands of objects this way costs one call, where a script per object costs a dispatch and bound calls each. (jasper://docs/lua-scripting 'Many moving objects') Raises at the first entity without a Transform or value that is no number (the ones before it are set); no garbage |
 | `getPositions(entities, out)` | -> count: their local positions, x, y, z per entity into `out` (keep it: no garbage once it has grown) |
 | `getSignature(e)` | -> 256-character string of `0`/`1`, MSB first (bit 0 is the last character); `EntityManager:setSignature` also takes the 64-character strings of older scripts |
 | `getCanvasScaler()` | the scene's `CanvasScaler` (UI scale, `jasper://docs/ui`): rw `uiScaleMode` (`UIScaleMode.FollowGameCanvas`/`ConstantPixelSize`/`ScaleWithScreenSize`/`ConstantPhysicalSize`), `scaleFactor`, `referenceResolution` (Vector2), `screenMatchMode` (`ScreenMatchMode.MatchWidthOrHeight`/`Expand`/`Shrink`), `matchWidthOrHeight` (0 width..1 height), `physicalUnit` (`PhysicalUnit.Centimeters`/`Millimeters`/`Inches`/`Points`/`Picas`), `fallbackScreenDPI`, `useProjectDefault`; ro `canvasSize` (Vector2, UI units now), `appliedScaleFactor`. Reads give what applies; setting a field of a scene on the project default overrides from it. Applies from the next frame |
@@ -3087,8 +3087,9 @@ A **preset** is a built-in name (`CameraShake.getPresetNames()`: `explosion`, `l
 `entity_shake`, `invader_drunk`, `invaders_explosion`, `handheld`, `vibration`, `bump`, and in
 art pixels `pixel_hit`, `pixel_heavy`, `pixel_rumble`), a `.shake` path relative to the assets
 folder, or a table `{type = "one_shot"|"sustained"|"kick", strength, roughness, fadeIn, fadeOut,
-positionInfluence = Vector3, rotationInfluence = Vector3, units = "view"|"pixels", tick}`
-(missing keys: the `.shake` defaults; a kick decays over `fadeOut`). An unknown name logs one warning and shakes nothing.
+positionInfluence = Vector3, rotationInfluence = Vector3, units = "view"|"pixels", tick, envelope}`
+(missing keys: the `.shake` defaults; a kick decays over `fadeOut`; `envelope`, an `AnimationCurve`
+over the life 0..1, sets the amplitude in place of the linear fades). An unknown name logs one warning and shakes nothing.
 **options** (all optional): `{strength, roughness, seed, unscaled, fadeIn, fadeOut}`:
 `strength` / `roughness` scale the preset, the same `seed` shakes the same way, `unscaled`
 overrides the shaker's `unscaledTime`, the fades override the preset's.
@@ -3790,6 +3791,32 @@ lives on the old target now), `speed` (= `playbackSpeed`); `isRunning()`, `isSto
 Color/Alpha/Size/Sprite/Rotation/Scale. Component: `getParticleSystemComponent()` (the old misspelt `getParticlesomponent()` still works,
 deprecated). The old Action's `isPaused()` method is the property `isPaused` now: write
 `ps.isPaused` (calling it fails). More: jasper://docs/particles.
+
+### 4.16.1 VisualEffect (EntityHandle)
+
+A GameObject's Visual Effect (a `.vfx`: a timeline of layers; GameObject > Effects > Visual
+Effect): `gameObject:getVisualEffect()` (nil without one) or `VisualEffect(scene, entity)` (adds
+one). Methods: `play()` (a new seed each play with Auto Random Seed), `pause()`, `stop()`,
+`seek(t)` (fires no marker), `setFloat(name, v)` / `setColor(name, Vector4)` /
+`setGradient(name, Gradient)` for the effect's exposed parameters, `setPathEndpoints(path, from,
+to)` (the path lands on two world points), `setPath(path, splineGameObject)`, `clearPath(path)`
+(each returns false and warns for a name the effect lacks), `onFinished(fn)` and `onMarker(name,
+fn)` (once per forward crossing). rw: `effect`, `time` (a write seeks), `speed`, `loop`
+(`VisualEffectLoop.Asset` / `On` / `Off`). ro: `duration`, `isPlaying`.
+
+`VisualEffect.spawn(asset [, options])` plays one with no GameObject and returns a
+`VisualEffectHandle` (`stop()`, ro `isPlaying`, `time`). Options: `position`, `rotation`, `scale`,
+`parent` (follows it and ends with it), `from` / `to` (the first path's ends, or `path`'s), `seed`,
+`overrides` (`{name = value}`), `exemptFromHitStop`, `scene`. Recycled per asset; freed when it
+ends or its scene unloads. `VisualEffect.reduceFlashing` (0 to 1) scales every flash.
+
+```lua
+local fx = self.gameObject:getVisualEffect()
+fx:setFloat("power", 1.5)
+fx:onMarker("impact", function(name) print("hit at " .. name) end)
+fx:play()
+local h = VisualEffect.spawn("Effects/blast.vfx", {position = Vector3(0, 1, 0), scale = 1.5})
+```
 
 ### 4.17 FluidSimulation (GameObject)
 

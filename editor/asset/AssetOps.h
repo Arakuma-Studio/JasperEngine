@@ -8,7 +8,8 @@
 //   3. refreshes the path hints of the loaded scenes, prefab stages and prefab assets, and
 //      what follows a file (open animation clip documents, the asset the Inspector shows).
 // A rename or move writes no file but the moved assets and their metas (the project file
-// only when the scene list's hints change). Deleting leaves references intact: they become
+// only when the scene list's hints change, and the .vfx files whose paths name what moved: VFX
+// R105, their open documents reloaded; the move back, an undo's, rewrites them back). Deleting leaves references intact: they become
 // Missing, and restoring the file resolves them again (R15). References in source text
 // (Lua require, HTML/CSS, shader #include) are not rewritten: the ones an operation breaks
 // are reported (R14).

@@ -621,8 +621,8 @@ async def test_preview_budget(ed: Editor):
     get_title's `previews`, the queue's own clock); every thumbnail is written. What the scheduler
     controls is checked in every run: no work started after a frame's first when the clock said
     the budget left could not hold its prediction (`late_starts`, what trusting the static
-    estimates does), and the predictions converge on the measurements. The 4 ms itself is a
-    wall-clock budget: the benchmark run enforces it (harness.over_budget)."""
+    estimates does). The 4 ms and the predictions' convergence on the measured costs are
+    wall-clock measurements: the benchmark run enforces them (harness.over_budget)."""
     await setup(ed)
     await ed.call("tool_groups", enable=["editor_ux"])
     folder = "assets/titles/budget"
@@ -662,7 +662,13 @@ async def test_preview_budget(ed: Editor):
     ed.check(previews["worst_step"]["label"] and previews["worst_step"]["ms"] > 0, f"the worst step is named: {previews}")
     ed.check_eq(previews["late_starts"] - before["late_starts"], 0, f"no work started over the budget left: {previews}")
     error = previews["prediction_error"]
-    ed.check(error["observations"] > 100 and error["recent"] < error["first"],
-             f"the predictions converge on the measured costs: {error}")
+    ed.check(error["observations"] > 100, f"the cost model learned from the measured steps: {error}")
+    # The errors are wall-clock measurements against predictions: on a loaded runner the steps'
+    # times jitter by more than learning removes (the first window may also be another test's
+    # steps), so whether they converge is a budget the benchmark run enforces; the learning itself
+    # is checked on a fake clock (TitleArtSchedulerTest.MeasuredCostsKeepASlowDevicesFramesWithinBudget)
+    diverged = harness.over_budget("AC30 preview cost predictions, recent error over first",
+                                   {"recent/first": error["recent"] / max(error["first"], 1e-3)}, 1.0, "x")
+    ed.check(not diverged, f"the predictions converge on the measured costs: {error}")
     slow = harness.over_budget("AC30 previews' main-thread time per frame", {"p95": previews["p95_ms"]}, 4.0, "ms")
     ed.check(not slow, f"R45: the previews' p95 is over 4 ms: {previews}")

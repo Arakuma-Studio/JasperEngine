@@ -59,6 +59,21 @@ namespace patchtypes {
         int count() const { return calls; }
     };
 
+    // a class, its derived class and an unrelated one (the class identity of change 10)
+    struct Shape {
+        int sides = 3;
+        int getSides() const { return sides; }
+        void setSides(int value) { sides = value; }
+    };
+    struct Square : Shape {
+        Square() { sides = 4; }
+    };
+    struct Other {
+        int value = 7;
+    };
+    int sidesOf(const Shape* shape) { return shape->getSides(); }
+    void grow(Shape* shape) { shape->sides++; }
+
     bool luabridgeRefuseSelf(lua_State* L, const Gate* gate) {
         if (gate->open)
             return false;
@@ -85,6 +100,19 @@ namespace patchtypes {
                 .addFunction("proxyKnock", +[](Gate* gate) { return gate->knock(); })
                 .addFunction("functorKnock", [](Gate& gate) { return gate.knock(); })
             .endClass()
+            .beginClass<Shape>("Shape")
+                .addConstructor<void()>()
+                .addFunction("getSides", &Shape::getSides)
+                .addFunction("setSides", &Shape::setSides)
+            .endClass()
+            .deriveClass<Square, Shape>("Square")
+                .addConstructor<void()>()
+            .endClass()
+            .beginClass<Other>("Other")
+                .addConstructor<void()>()
+            .endClass()
+            .addFunction("sidesOf", &sidesOf)
+            .addFunction("grow", &grow)
             .addFunction("makeHit", &makeHit)
             .addFunction("echo", &echo)
             .addFunction("liveHits", +[]() { return Hit::live; });
@@ -182,6 +210,37 @@ TEST(LuaBridgePatches, RefusedObjectRaisesBeforeTheCall) {
         assert(v.x == 2)
     )LUA"), "");
     EXPECT_EQ(gate.calls, 3) << "no refused call ran";
+}
+
+// Change 10 (#104): an object of exactly the class asked for is confirmed from its metatable's own
+// key; a derived object, a const one, a class table and an unrelated object take the walk they took
+// before, with its results and messages
+TEST(LuaBridgePatches, ClassIdentityConfirmsOnlyTheExactClass) {
+    LuaState state;
+    Shape constShape;
+    constShape.sides = 5;
+    luabridge::setGlobal(state.L, static_cast<const Shape*>(&constShape), "constShape");
+    EXPECT_EQ(state.run(R"LUA(
+        local shape, square = Shape(), Square()
+        assert(shape:getSides() == 3 and sidesOf(shape) == 3, "the exact class")
+        grow(shape)
+        shape:setSides(shape:getSides() + 1)
+        assert(shape:getSides() == 5, "its member calls and arguments")
+        assert(square:getSides() == 4 and sidesOf(square) == 4, "a derived object where its base is asked for")
+        grow(square)
+        assert(square:getSides() == 5, "a derived object as a non-const argument")
+        assert(constShape:getSides() == 5 and sidesOf(constShape) == 5, "a const object where a const one is allowed")
+
+        local ok, message = pcall(grow, constShape)
+        assert(not ok and tostring(message):find("const", 1, true), "a const object refused as non-const: " .. tostring(message))
+        ok, message = pcall(function() return constShape:setSides(1) end)
+        assert(not ok, "a const object refused as a non-const self: " .. tostring(message))
+        ok, message = pcall(sidesOf, Other())
+        assert(not ok and tostring(message):find("Shape", 1, true), "an unrelated object refused: " .. tostring(message))
+        ok, message = pcall(Shape.getSides, Shape)
+        assert(not ok, "a class table is no object: " .. tostring(message))
+    )LUA"), "");
+    EXPECT_EQ(constShape.sides, 5) << "the const object was not written";
 }
 
 }  // namespace LuaBridgePatchesTest_cpp

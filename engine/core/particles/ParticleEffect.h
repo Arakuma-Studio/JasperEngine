@@ -98,7 +98,8 @@ namespace jasperengine { namespace particles {
         int maxPerTick = 0;                                 // 0: no limit
     };
 
-    enum class ShapeType : uint8_t { Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh };
+    // Path (VFX R11): along the path the host binds to the emitter (EmitterRuntime::setPath)
+    enum class ShapeType : uint8_t { Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh, Path };
     enum class ShapeEmitFrom : uint8_t { Volume, Shell, Edge, Base, Vertex, Triangle };
     enum class MeshSourceType : uint8_t { Primitive, Model, GameObject };
     enum class PrimitiveMesh : uint8_t { Quad, Cube, Sphere, Cylinder, Capsule, Torus, Plane };
@@ -454,6 +455,19 @@ namespace jasperengine { namespace particles {
         float flickerRate = 40.0f;      // Hz
     };
 
+    // Moves each particle along the effect's path over its life (VFX R11): its place on the path is
+    // where the Path shape bore it (the start for another shape) plus Travel, its distance from the
+    // path the Path shape's ring plus Radius, its angle around the path the ring's plus Orbit; the
+    // displacement from its place at birth adds to its own motion. A closed form of the age, so
+    // Analytic computes it too
+    struct FollowPathModule {
+        bool present = false;
+        bool enabled = true;
+        MinMaxCurve travel = MinMaxCurve::fromCurve(Curve::linear(0.0f, 1.0f));   // path lengths, by normalized age
+        MinMaxCurve radius = MinMaxCurve(0.0f);   // units from the path, by normalized age
+        float orbit = 0.0f;                       // turns around the path over the life
+    };
+
     struct ShaderProperty {
         std::string name;
         Vector4 value = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -669,6 +683,7 @@ namespace jasperengine { namespace particles {
         RendererModule renderer;
         SetOverAgeModule setOverAge;
         PixelArtModule pixelArt;
+        FollowPathModule followPath;
 
         std::vector<SubEmitterEntry> subEmitters;
         std::vector<ExposedParameter> exposed;

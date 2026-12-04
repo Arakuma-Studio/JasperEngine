@@ -5,6 +5,7 @@
 #include "dialogue/DialogueSwitch.h"
 #include "input/InputScriptSwitch.h"
 #include "terrain/TerrainEditModule.h"
+#include "vfx/VfxSwitch.h"
 
 #include "component/AudioSourceComponent.h"
 #include "navigation/NavTypes.h"
@@ -15,7 +16,7 @@
 using namespace jasperengine;
 
 const std::vector<std::string>& player::allModules() {
-    static const std::vector<std::string> modules = {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
+    static const std::vector<std::string> modules = {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"};
     return modules;
 }
 
@@ -61,6 +62,9 @@ std::vector<std::string> player::builtModules() {
 #if JASPERENGINE_INPUT_SCRIPTS_ENABLED
     modules.push_back("inputscripts");
 #endif
+#if JASPERENGINE_VFX_ENABLED
+    modules.push_back("vfx");
+#endif
     return modules;
 }
 
@@ -84,5 +88,6 @@ std::string player::moduleDisplayName(const std::string& module) {
     if (module == "terrainedit") return "runtime terrain edits";
     if (module == "dialogue") return "dialogue graphs and the Dialogue Runner";
     if (module == "inputscripts") return "input scripts and the input recorder (--input-script, InputRecording, InputReplay)";
+    if (module == "vfx") return "Visual Effects (.vfx)";
     return module;
 }

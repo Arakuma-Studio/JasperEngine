@@ -52,6 +52,9 @@ window). It writes `New Shake Preset.shake`.
 
 - Select it to edit its values. The graph below the fields shows the camera motion it makes and
   redraws as you drag a value.
+- **Envelope** (optional) draws the shake's strength over its life as a curve, from the start
+  (left) to the end (right), instead of the straight fade in and fade out. The life lasts Fade In
+  plus Fade Out; a sustained shake waits at the end of its Fade In until it is stopped.
 - **Load Built-in** copies a built-in's values into the file.
 - **Test** shakes the scene's main camera in the Game view.
 - Every edit can be undone.

@@ -23,8 +23,10 @@ A job of a lane that is not the lane's own job (windows-compile, of windows) is 
 A job's test run reported apart from the job (windows-editor-tests, of the windows editor leg) must
 have passed with tests in its report, or be --advisory.
 An --advisory lane's failure or zero tests are listed, not failing (rollout, design §14.1); its
-cancellation still fails. ci.yml's Check does not need the advisory lanes, so it does not wait for them;
-the report job lists them. The report job only posts the comment, so its result never gates.
+cancellation still fails. A lane lanes.json lists under `blocking` (a pull request's or the merge queue's
+affected tests: tools/ci/plan_lanes.py AFFECTED_LANES) is not advisory in that run whatever --advisory
+says. ci.yml's Check does not need the other advisory lanes, so it does not wait for them; the report
+job lists them. The report job only posts the comment, so its result never gates.
 Prints a table of job, result and verdict, also into $GITHUB_STEP_SUMMARY when set. Exit 2 when
 --needs is unreadable. Reports and lanes.json are read as untrusted data (tools/ci/report.py).
 """
@@ -55,7 +57,8 @@ def gate(needs_path: Path, lanes_path: Path | None, reports_dir: Path | None, ad
         return 2
     plan = report.load_lanes(lanes_path)
     reports = report.load_reports(reports_dir) if reports_dir else {}
-    advisory_set = set(advisory)
+    # (the affected tests a pull request or the merge queue counts though ADVISORY_LANES names them)
+    advisory_set = set(advisory) - set(plan["blocking"])
     rows: list[tuple[str, str, str]] = []
     failing: list[str] = []
     advisory_red: list[str] = []

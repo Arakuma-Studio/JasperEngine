@@ -544,6 +544,18 @@ class RenderTest(unittest.TestCase):
         self.assertLess(body.index("advisory (rollout): failing"), body.index("<details>"))
         self.assertIn("MeshBvh.Refit", body)
 
+    def test_the_affected_tests_count_where_the_plan_says(self):
+        # a pull request's and the merge queue's affected tests (lanes.json blocking) fail the report though
+        # ADVISORY_LANES names them, and the footer says they count
+        unit = lane_report("unit", "failure", ran=412, failures=[failure("MeshBvh.Refit", location="engine/tests/core/A.cpp:2")])
+        others = [r for r in self.green_reports() if r["lane"] != "unit"]
+        lanes = dict(lanes_json(), blocking=["unit", "htmlui", "mcp"])
+        body = self.render(self.write(unit, *others, lanes=lanes), advisory="unit asan htmlui mcp")
+        self.assertIn("CI failed on `3f2c1ab`", body.splitlines()[1])
+        self.assertNotIn("advisory (rollout): failing", body)
+        self.assertIn("Counted though `ADVISORY_LANES` names them", body)
+        self.assertIn("unit, htmlui, mcp", body)
+
     def test_green_is_one_line_and_details(self):
         body = self.render(self.write(*self.green_reports(), lanes=lanes_json(htmlui=(False, "no HTML UI change"))))
         lines = body.splitlines()

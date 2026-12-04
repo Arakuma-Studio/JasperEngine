@@ -17,6 +17,10 @@ TIMEOUT = 600
 SCENE = "scenes/Presets.scene"
 # S43 added handheld_4 and pico_8 (Palette Quantize with a built-in palette)
 PRESETS = ["none", "mobile", "mobile_adaptive", "console", "stylised", "crt_retro", "film", "vhs", "handheld_4", "pico_8"]
+# the Visual Effects spec's Looks (R39): data presets after the coded ones
+LOOKS = ["look/" + slug for slug in (
+    "anime_glow", "cel_shade", "ink_and_paper", "ink_negative", "manga_tone", "pixel_art", "game_boy", "neon_night",
+    "pastel_dream", "comic_pop", "noir", "retro_tape", "hologram", "ember_gold", "frost", "blueprint")]
 
 
 def png(width: int, height: int) -> bytes:
@@ -39,7 +43,8 @@ async def test_presets_list_apply_undo(ed: Editor):
     sid = (await ed.call("create_scene", name="Presets", type="3d"))["scene"]["id"]
 
     listed = await ed.call("list_post_processing_presets", scene=sid)
-    ed.check_eq({p["id"] for p in listed["presets"]}, set(PRESETS))
+    ed.check_eq({p["id"] for p in listed["presets"]}, set(PRESETS) | set(LOOKS))
+    ed.check_eq([p["id"] for p in listed["presets"]][:len(PRESETS)], PRESETS, "the coded presets first, in their order")
     by_id = {p["id"]: p for p in listed["presets"]}
     ed.check_eq(by_id["none"]["settings"], {}, "none is the defaults")
     ed.check(by_id["mobile"]["settings"].get("fxaa_enabled") is True and by_id["mobile"]["settings"].get("bloom_enabled") is True,
@@ -169,3 +174,47 @@ async def test_scene_view_toggle_persists(ed: Editor):
     view = await ed.call("set_scene_camera", scene=opened["scene"]["id"], display={"show_post_processing": False})
     workspace = (ed.project / ".jasperengine" / "user" / "workspace.yaml").read_text()
     ed.check("showPostProcessing: true" not in workspace, "off again: not written (the default)")
+
+
+async def test_looks_apply_settings_and_passes_as_one_step(ed: Editor):
+    """VFX R39, R41: a Look lists its pass list, cost class per device tier and names; applying one
+    writes post_processing and post_process in one undo step, and undo restores both."""
+    ed.require_tools("list_post_processing_presets", "apply_post_processing_preset", "get_scene_settings",
+                     "set_scene_settings", "undo", "redo")
+    sid = (await ed.call("create_scene", name="Looks", type="3d"))["scene"]["id"]
+    listed = await ed.call("list_post_processing_presets", scene=sid)
+    by_id = {p["id"]: p for p in listed["presets"]}
+    comic = by_id["look/comic_pop"]
+    ed.check(comic.get("look") is True, f"a Look says so: {sorted(comic)}")
+    ed.check_eq([p["shader"] for p in comic["post_process"]], ["library:posterize", "library:halftone"])
+    ed.check_eq(sorted(comic["cost_class"]), ["high", "low", "medium", "ultra"])
+    ed.check(comic.get("name_ja") and comic.get("tags"), f"names and tags: {comic}")
+    ed.check(comic["cost"]["passes"] > by_id["look/noir"]["cost"]["passes"], "its passes counted in the cost")
+    ed.check("post_process" not in by_id["film"] and "look" not in by_id["film"], "a coded preset has no pass list")
+
+    own = [{"shader": "library:blur", "enabled": True}]
+    await ed.call("set_scene_settings", scene=sid, settings={"post_process": own})
+
+    async def state() -> tuple:
+        got = (await ed.call("get_scene_settings", scene=sid, names=["post_processing", "post_process"]))["settings"]
+        return got["post_processing"], [p["shader"] for p in got["post_process"]]
+
+    before = await state()
+    out = await ed.call("apply_post_processing_preset", scene=sid, preset="Comic Pop")  # by name
+    ed.check_eq(out["preset"], "look/comic_pop")
+    settings, passes = await state()
+    ed.check_eq(passes, ["library:posterize", "library:halftone"], "the Look's passes replace the scene's")
+    ed.check(settings.get("edge_detect_enabled") is True, f"and its settings: {settings}")
+    ed.check_eq((await current(ed, sid))["preset"], "look/comic_pop")
+
+    await ed.call("undo")
+    ed.check_eq(await state(), before, "one undo restores the settings and the pass list")
+    await ed.call("redo")
+    ed.check_eq((await state())[1], ["library:posterize", "library:halftone"], "redo")
+
+    # a Look by its slug; one without passes clears the last Look's; a coded preset keeps them
+    await ed.call("apply_post_processing_preset", scene=sid, preset="noir")
+    ed.check_eq((await state())[1], [], "noir has no passes")
+    await ed.call("set_scene_settings", scene=sid, settings={"post_process": own})
+    await ed.call("apply_post_processing_preset", scene=sid, preset="film")
+    ed.check_eq((await state())[1], ["library:blur"], "a coded preset leaves the scene's passes")

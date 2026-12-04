@@ -6,6 +6,7 @@
 
 #include "AnalyticParticles.h"
 
+#include "particles/ParticleEval.h"
 #include "particles/ParticleKernels.h"
 #include "particles/ParticleModules.h"
 #include "particles/ParticleProgram.h"
@@ -62,25 +63,32 @@ namespace {
         return Vector3(r * std::cos(a), cy, r * std::sin(a));
     }
 
-    // the size (0) and fade (1) curves: 32 samples, 12 bits over the curve's range, two to a float
-    float curveSample(const AnalyticBlock& b, int curve, int i){
+    // A curve over normalized age as 32 samples of 12 bits over its range, two to a float:
+    // range[0] the least, range[1] the step, `rows` four vectors of words (the size and fade
+    // curves of AnalyticBlock, Travel and Radius of PathBlock)
+    float curveSample(const float* range, const float (*rows)[4], int i){
         const int j = i >> 1;
-        const uint32_t word = (uint32_t)b.curves[curve * 4 + (j >> 2)][j & 3];
+        const uint32_t word = (uint32_t)rows[j >> 2][j & 3];
         const uint32_t q = (i & 1) ? (word >> 12) : (word & 4095u);
-        return b.curveRange[curve * 2] + b.curveRange[curve * 2 + 1] * (float)q;
+        return range[0] + range[1] * (float)q;
     }
 
     // linearly interpolated over normalized age
-    float curve32(const AnalyticBlock& b, int curve, float t){
+    float curve32(const float* range, const float (*rows)[4], float t){
         const float x = std::clamp(t, 0.0f, 1.0f) * 31.0f;
         const int i = std::min((int)x, 30);
         const float f = x - (float)i;
-        const float a = curveSample(b, curve, i);
-        const float c = curveSample(b, curve, i + 1);
+        const float a = curveSample(range, rows, i);
+        const float c = curveSample(range, rows, i + 1);
         return a + (c - a) * f;
     }
 
-    void bake32(const MinMaxCurve& c, AnalyticBlock& b, int curve){
+    // the size (0) and fade (1) curves
+    float curve32(const AnalyticBlock& b, int curve, float t){
+        return curve32(&b.curveRange[curve * 2], &b.curves[curve * 4], t);
+    }
+
+    void pack32(const MinMaxCurve& c, float* range, float (*rows)[4]){
         float v[kAnalyticCurveSamples];
         float lo = 3.0e38f, hi = -3.0e38f;
         for (int i = 0; i < kAnalyticCurveSamples; i++){
@@ -90,12 +98,113 @@ namespace {
             hi = std::max(hi, v[i]);
         }
         const float step = hi > lo ? (hi - lo) / 4095.0f : 0.0f;
-        b.curveRange[curve * 2] = lo;
-        b.curveRange[curve * 2 + 1] = step;
+        range[0] = lo;
+        range[1] = step;
         for (int j = 0; j < kAnalyticCurveSamples / 2; j++){
             auto quantise = [&](float x){ return step > 0.0f ? (uint32_t)std::clamp(std::lround((x - lo) / step), 0l, 4095l) : 0u; };
-            b.curves[curve * 4 + (j >> 2)][j & 3] = (float)(quantise(v[2 * j]) | (quantise(v[2 * j + 1]) << 12));
+            rows[j >> 2][j & 3] = (float)(quantise(v[2 * j]) | (quantise(v[2 * j + 1]) << 12));
         }
+    }
+
+    void bake32(const MinMaxCurve& c, AnalyticBlock& b, int curve){
+        pack32(c, &b.curveRange[curve * 2], &b.curves[curve * 4]);
+    }
+
+    // ---------------------------------------------------------------- the path (VFX R11)
+
+    Vector3 analyticCross(const Vector3& a, const Vector3& b){
+        return Vector3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+    }
+
+    // the Path shape's ring around the path (Kernels::pathRing): its angle, and its distance
+    // uniform over the annulus of the radius and its thickness
+    void analyticPathRing(uint32_t key, uint32_t index, float radius, float inner, float& angle, float& distance){
+        angle = hash01(key ^ (2u * 0x27d4eb2fu), index) * kTwoPi;
+        const float inner2 = inner * inner;
+        distance = std::sqrt((1.0f - inner2) * hash01(key ^ (3u * 0x27d4eb2fu), index) + inner2) * radius;
+    }
+
+    // the Path shape's place along the path (Kernels::multiMode): Loop and Ping-Pong at the phase of
+    // the birth in the emitter's cycle, Burst Spread at the particle's share of its burst (spread,
+    // negative for a rate particle: then at random)
+    float analyticPathSpawn(const PathBlock& pb, float random, float birth, float spread){
+        const int mode = (int)pb.spawn[0];
+        const float phase = birth * pb.spawn[2];
+        float v = random;
+        if (mode == (int)ShapeMultiMode::Loop){
+            v = phase - std::floor(phase);
+        }else if (mode == (int)ShapeMultiMode::PingPong){
+            const float m = phase - std::floor(phase * 0.5f) * 2.0f;
+            v = m > 1.0f ? 2.0f - m : m;
+        }else if (mode == (int)ShapeMultiMode::BurstSpread && spread >= 0.0f){
+            v = spread;
+        }
+        const float step = std::min(pb.spawn[1], 1.0f);
+        if (step > 0.0f)
+            v = std::min(std::floor(v / step + 1.0e-4f) * step, 1.0f);
+        return v;
+    }
+
+    // Follow Path's place in the path's frame at normalized age t (Kernels::followRider): the path
+    // at u0 plus Travel, at the ring's distance plus Radius, its angle plus Orbit
+    Vector3 analyticFollowRider(const PathBlock& pb, float u0, float around, float r0, float t){
+        const float travel = curve32(&pb.curveRange[0], &pb.curves[0], t);
+        const float distance = r0 + curve32(&pb.curveRange[2], &pb.curves[4], t);
+        Vector3 centre, tangent, normal;
+        pathFrame(pb.samples, pb.info, u0 + travel, centre, tangent, normal);
+        const Vector3 binormal = analyticCross(tangent, normal);
+        const float angle = around + pb.follow[2] * t;
+        return centre + (normal * std::cos(angle) + binormal * std::sin(angle)) * distance;
+    }
+
+    // a move in the shape's space through its rotation and scale
+    Vector3 analyticShapeDir(const AnalyticBlock& b, const Vector3& v){
+        Vector3 out;
+        for (int r = 0; r < 3; r++){
+            const float* m = b.shapeXform[r];
+            (&out.x)[r] = m[0] * v.x + m[1] * v.y + m[2] * v.z;
+        }
+        return out;
+    }
+
+    // The bounds of a program on the path: centred on the path's box through the shape's
+    // transform, out to where a particle starts (around the path for the Path shape, around the
+    // shape's origin else) plus how far Follow Path takes it (across the box and its rings)
+    void analyticPathBounds(AnalyticProgram& p){
+        const PathBlock& pb = p.path;
+        const AnalyticBlock& b = p.block;
+        const uint32_t n = std::min((uint32_t)pb.info[0], kPathMaxSamples);
+        if (!p.usesPath || n == 0)
+            return;
+        float lo[3] = {3.0e38f, 3.0e38f, 3.0e38f}, hi[3] = {-3.0e38f, -3.0e38f, -3.0e38f};
+        for (uint32_t i = 0; i < n; i++){
+            for (int c = 0; c < 3; c++){
+                lo[c] = std::min(lo[c], pb.samples[i][c]);
+                hi[c] = std::max(hi[c], pb.samples[i][c]);
+            }
+        }
+        // the cubic between two samples bulges past them by less than a step
+        const float bulge = pb.info[2] / (float)std::max(n - 1u, 1u);
+        float wlo[3] = {3.0e38f, 3.0e38f, 3.0e38f}, whi[3] = {-3.0e38f, -3.0e38f, -3.0e38f};
+        for (int corner = 0; corner < 8; corner++){
+            const float q[3] = {(corner & 1) ? hi[0] + bulge : lo[0] - bulge, (corner & 2) ? hi[1] + bulge : lo[1] - bulge,
+                                (corner & 4) ? hi[2] + bulge : lo[2] - bulge};
+            for (int r = 0; r < 3; r++){
+                const float* m = b.shapeXform[r];
+                const float w = m[0] * q[0] + m[1] * q[1] + m[2] * q[2] + m[3];
+                wlo[r] = std::min(wlo[r], w);
+                whi[r] = std::max(whi[r], w);
+            }
+        }
+        const Vector3 centre((wlo[0] + whi[0]) * 0.5f, (wlo[1] + whi[1]) * 0.5f, (wlo[2] + whi[2]) * 0.5f);
+        const float half = Vector3(whi[0] - wlo[0], whi[1] - wlo[1], whi[2] - wlo[2]).length() * 0.5f;
+        const float origin = (centre - Vector3(b.shapeXform[0][3], b.shapeXform[1][3], b.shapeXform[2][3])).length();
+        const float start = p.pathShape ? half + p.startReach : origin + p.startReach;
+        const float follow = p.followPath ? 2.0f * (half + p.followReach + (p.pathShape ? p.startReach : 0.0f)) : 0.0f;
+        p.boundsCentre[0] = centre.x;
+        p.boundsCentre[1] = centre.y;
+        p.boundsCentre[2] = centre.z;
+        p.boundsPad = start + follow + p.padding;
     }
 
     // the colour table's entry e, RGBA8 as two floats
@@ -119,8 +228,8 @@ namespace {
     }
 
     // The shape's start position and direction (Kernels::spawnShape for the shapes Analytic
-    // supports), simulation space before the emitter
-    void shapeSample(const AnalyticBlock& b, uint32_t key, uint32_t index, Vector3& p, Vector3& d){
+    // supports), simulation space before the emitter; the Path shape at path position pathU
+    void shapeSample(const AnalyticBlock& b, const PathBlock& path, uint32_t key, uint32_t index, float pathU, Vector3& p, Vector3& d){
         auto rnd = [&](uint32_t stream){ return hash01(key ^ (stream * 0x27d4eb2fu), index); };
         const int kind = (int)b.shape[0];
         const float radius = b.shape[1], inner = b.shape[2], arc = b.shape[3];
@@ -215,6 +324,16 @@ namespace {
             case SpawnShapeKind::Edge:
                 p = Vector3((rnd(2) * 2.0f - 1.0f) * radius, 0.0f, 0.0f);
                 break;
+            case SpawnShapeKind::Path: {
+                Vector3 centre, tangent, normal;
+                pathFrame(path.samples, path.info, pathU, centre, tangent, normal);
+                float around, distance;
+                analyticPathRing(key, index, radius, inner, around, distance);
+                const Vector3 binormal = analyticCross(tangent, normal);
+                d = normal * std::cos(around) + binormal * std::sin(around);
+                p = centre + d * distance;
+                break;
+            }
             default:
                 break;
         }
@@ -243,8 +362,12 @@ namespace {
     }
 
     // Which particle a slot holds at the block's time: its random identity, its age and whether
-    // it exists (born, not past the emission's end); `life` follows from the identity
-    bool slotParticle(const AnalyticBlock& b, uint32_t slot, uint32_t& index, float& age){
+    // it exists (born, not past the emission's end); `life` follows from the identity. Also its
+    // birth in the emitter's cycle and, for a burst's particle, its share of the burst (else -1):
+    // the Path shape's Loop, Ping-Pong and Burst Spread read them
+    bool slotParticle(const AnalyticBlock& b, uint32_t slot, uint32_t& index, float& age, float& birth, float& spread){
+        birth = 0.0f;
+        spread = -1.0f;
         const uint32_t rateSlots = (uint32_t)b.slots[0];
         const uint32_t nLoop = (uint32_t)b.slots[2];
         const float rate = b.timing[0], duration = b.timing[1];
@@ -265,6 +388,7 @@ namespace {
                     return false;
                 index = m;
                 age = a;
+                birth = (float)m / rate;
                 return true;
             }
             // the newest particle of the slot: n = s + C floor((t rate - s) / C)
@@ -280,7 +404,8 @@ namespace {
             if (n < 0)
                 return false;
             index = (uint32_t)n;
-            age = phase - (float)n / rate;
+            birth = (float)n / rate;
+            age = phase - birth;
             return age >= 0.0f;
         }
         // a burst's particle: the latest firing of its copy, in this loop or one it outlives
@@ -330,6 +455,8 @@ namespace {
                 return false;
             index = 0x40000000u + (uint32_t)bi * 0x01000000u + (((uint32_t)cycle * countMax + j) & 0x00ffffffu);
             age = tEff - fired;
+            birth = fired;
+            spread = (float)j / count;
             return true;
         }
         return false;
@@ -417,7 +544,11 @@ bool AnalyticParticles::validate(const ParticleEffectDocument& d, std::vector<Di
     if (on(d.shape.present, d.shape.enabled)){
         const ShapeModule& s = d.shape;
         if (s.shape == ShapeType::Mesh || s.shape == ShapeType::Rectangle) v.unsupported("modules.shape", "the Mesh and Rectangle shapes are");
-        if (s.arcMode != ShapeMultiMode::Random || s.arcSpread > 0.0f) v.unsupported("modules.shape.arcMode", "an arc mode other than Random");
+        // the Path shape takes all four arc modes (VFX R11), at one speed a play
+        const bool path = s.shape == ShapeType::Path;
+        if (!path && (s.arcMode != ShapeMultiMode::Random || s.arcSpread > 0.0f)) v.unsupported("modules.shape.arcMode", "an arc mode other than Random");
+        if (path && (s.arcMode == ShapeMultiMode::Loop || s.arcMode == ShapeMultiMode::PingPong) && !Validator::constantOrRange(s.arcSpeed))
+            v.unsupported("modules.shape.arcSpeed", "an Arc Speed curve");
         if (s.radiusMode != ShapeMultiMode::Random || s.radiusSpread > 0.0f) v.unsupported("modules.shape.radiusMode", "a radius mode other than Random");
         if (s.alignToDirection) v.unsupported("modules.shape.alignToDirection", "Align to Direction");
     }
@@ -457,6 +588,16 @@ bool AnalyticParticles::validate(const ParticleEffectDocument& d, std::vector<Di
     const RotationOverLifetimeModule& rol = d.rotationOverLifetime;
     if (on(rol.present, rol.enabled) && (rol.separateAxes || rol.angularVelocity.mode != CurveMode::Constant))
         v.unsupported("modules.rotationOverLifetime", "a Rotation over Lifetime that is not a constant");
+    const FollowPathModule& fp = d.followPath;
+    if (on(fp.present, fp.enabled)){
+        // baked as the size curve is: a constant, or a curve over the life
+        auto overLife = [](const MinMaxCurve& c){
+            return c.mode == CurveMode::Constant || ((c.mode == CurveMode::Curve || c.mode == CurveMode::Ease) && c.driver == CurveDriver::NormalizedAge &&
+                                                     c.driverMin == 0.0f && c.driverMax == 1.0f && c.wrap == CurveWrap::Clamp);
+        };
+        if (!overLife(fp.travel)) v.unsupported("modules.followPath.travel", "a random Travel, or one not over the normalized age,");
+        if (!overLife(fp.radius)) v.unsupported("modules.followPath.radius", "a random Radius, or one not over the normalized age,");
+    }
     const TextureSheetAnimationModule& ts = d.textureSheetAnimation;
     if (on(ts.present, ts.enabled)){
         const bool linearFrames = ts.frameOverTime.mode == CurveMode::Curve && ts.frameOverTime == MinMaxCurve::fromCurve(Curve::linear(0.0f, 1.0f));
@@ -739,6 +880,38 @@ bool AnalyticParticles::compile(const ParticleEffectDocument& d, const ParticleP
         out.holdFrameRate = std::max(pa.holdFrameRate, 0.0f);
     }
 
+    // the path (VFX R11): where the Path shape bears particles along it and Follow Path, in the
+    // second block; on the unit segment until the runtime binds its path (setPath)
+    const FollowPathModule& fpm = d.followPath;
+    out.pathShape = shape->kind == SpawnShapeKind::Path;
+    out.followPath = fpm.present && fpm.enabled;
+    out.usesPath = out.pathShape || out.followPath;
+    if (out.usesPath){
+        PathBlock& pb = out.path;
+        const ParticlePath& unit = defaultParticlePath();
+        std::memcpy(pb.samples, unit.samples, sizeof(pb.samples));
+        std::memcpy(pb.info, unit.info, sizeof(pb.info));
+        pb.spawn[0] = (float)(int)shape->arcMode;
+        pb.spawn[1] = shape->arcSpread;
+        if (prog.shapePhases && (shape->arcMode == ShapeMultiMode::Loop || shape->arcMode == ShapeMultiMode::PingPong)){
+            // the Simulated runtime's pick of the play (EmitterRuntime::beginTick), in path lengths per second
+            ScalarDriver driver;
+            driver.seed = seed;
+            pb.spawn[2] = curveScalar(prog, prog.arcSpeed, driver) * (1.0f / 360.0f);
+        }
+        pb.spawn[3] = out.followPath ? 1.0f : 0.0f;
+        const uint32_t angleKey = (uint32_t)key(randomSalt((uint32_t)ModuleId::FollowPath, 10));
+        pb.follow[0] = (float)(angleKey & 0xffffu);
+        pb.follow[1] = (float)(angleKey >> 16);
+        pb.follow[2] = fpm.orbit * kTwoPi;
+        // the velocity's step: a 64th of the life
+        pb.follow[3] = 1.0f / 64.0f;
+        if (out.followPath){
+            pack32(fpm.travel, &pb.curveRange[0], &pb.curves[0]);
+            pack32(fpm.radius, &pb.curveRange[2], &pb.curves[4]);
+        }
+    }
+
     // conservative bounds: the shape's reach plus the farthest flight within the longest life
     float reach = 0.0f;
     switch (shape->kind){
@@ -752,11 +925,19 @@ bool AnalyticParticles::compile(const ParticleEffectDocument& d, const ParticleP
     for (int c = 0; c < 3; c++)
         scale = std::max(scale, std::sqrt(shape->transform[c * 3] * shape->transform[c * 3] + shape->transform[c * 3 + 1] * shape->transform[c * 3 + 1] +
                                           shape->transform[c * 3 + 2] * shape->transform[c * 3 + 2]));
+    out.startReach = reach * scale;
     reach = reach * scale + shape->randomizePosition;
     out.boundsSpeed = std::max(std::fabs(b.start[0]), std::fabs(b.start[1])) + Vector3(b.velocity[0], b.velocity[1], b.velocity[2]).length();
     out.boundsPad = reach + out.maxSize + std::max(std::fabs(b.wobble[0]), std::fabs(b.wobble[1]));
     out.longest = longest;
     for (int c = 0; c < 3; c++) out.boundsCentre[c] = shape->transform[9 + c];
+    if (out.usesPath){
+        float radiusLo = 0.0f, radiusHi = 0.0f;
+        if (out.followPath) fpm.radius.range(radiusLo, radiusHi);
+        out.followReach = std::max(std::fabs(radiusLo), std::fabs(radiusHi)) * scale;
+        out.padding = out.maxSize + std::max(std::fabs(b.wobble[0]), std::fabs(b.wobble[1])) + shape->randomizePosition;
+        analyticPathBounds(out);
+    }
     // until setMotion has the scene's gravity: the document's forces and Earth's times the modifier
     float g = std::fabs(d.main.gravityModifier.constant) * 9.81f;
     if (d.forceOverLifetime.present && d.forceOverLifetime.enabled)
@@ -764,6 +945,15 @@ bool AnalyticParticles::compile(const ParticleEffectDocument& d, const ParticleP
     updateBounds(out, g);
     out.valid = true;
     return true;
+}
+
+void AnalyticParticles::setPath(AnalyticProgram& p, const ParticlePath& path){
+    std::memcpy(p.path.samples, path.samples, sizeof(p.path.samples));
+    std::memcpy(p.path.info, path.info, sizeof(p.path.info));
+    if (!p.usesPath)
+        return;
+    analyticPathBounds(p);
+    updateBounds(p, Vector3(p.block.motion[0], p.block.motion[1], p.block.motion[2]).length());
 }
 
 void AnalyticParticles::setMotion(AnalyticProgram& p, const float worldGravity[3], const float worldToSim[9]){
@@ -835,8 +1025,8 @@ AnalyticParticle AnalyticParticles::evaluate(const AnalyticProgram& p, uint32_t 
     if (!p.valid || slot >= p.slotCount)
         return out;
     uint32_t index = 0;
-    float age = 0.0f;
-    if (!slotParticle(b, slot, index, age))
+    float age = 0.0f, birth = 0.0f, spread = -1.0f;
+    if (!slotParticle(b, slot, index, age, birth, spread))
         return out;
     const uint32_t lifeKey = analyticKey(b, 0, 0);
     const float lifeMin = b.timing[2], lifeMax = b.timing[3];
@@ -869,12 +1059,30 @@ AnalyticParticle AnalyticParticles::evaluate(const AnalyticProgram& p, uint32_t 
     rotation += b.start2[3] * age;
     out.rotation = rotation;
 
-    // the flight (pixelfx fly / flyV)
+    // the flight (pixelfx fly / flyV), from the Path shape's place on the path when it has one
+    const PathBlock& pb = p.path;
+    const uint32_t shapeKey = analyticKey(b, 1, 1);
+    const bool onPath = p.usesPath && p.pathShape;
+    const float pathU = onPath ? analyticPathSpawn(pb, hash01(shapeKey ^ 0x27d4eb2fu, index), birth, spread) : 0.0f;
     Vector3 p0, dir;
-    shapeSample(b, analyticKey(b, 1, 1), index, p0, dir);
+    shapeSample(b, pb, shapeKey, index, pathU, p0, dir);
     const Vector3 v0 = dir * speed + Vector3(b.velocity[0], b.velocity[1], b.velocity[2]);
     const Vector3 g(b.motion[0], b.motion[1], b.motion[2]);
     flyTwin(p0, v0, g, b.motion[3], age, out.position, out.velocity);
+    // Follow Path (VFX R11): its move in the path's frame since birth, through the shape's
+    // rotation and scale; the velocity over a step of the life ahead
+    if (p.usesPath && p.followPath){
+        float around = 0.0f, r0 = 0.0f;
+        if (onPath)
+            analyticPathRing(shapeKey, index, b.shape[1], b.shape[2], around, r0);
+        else
+            around = hash01((uint32_t)pb.follow[0] | ((uint32_t)pb.follow[1] << 16), index) * kTwoPi;
+        const Vector3 from = analyticFollowRider(pb, pathU, around, r0, 0.0f);
+        const Vector3 now = analyticFollowRider(pb, pathU, around, r0, normAge);
+        const Vector3 ahead = analyticFollowRider(pb, pathU, around, r0, normAge + pb.follow[3]);
+        out.position = out.position + analyticShapeDir(b, now - from);
+        out.velocity = out.velocity + analyticShapeDir(b, ahead - now) * (1.0f / (pb.follow[3] * life));
+    }
 
     // size over lifetime
     if (b.ramp[3] > 0.5f)

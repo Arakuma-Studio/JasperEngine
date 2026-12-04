@@ -2997,7 +2997,7 @@ PROPERTY_OVERRIDES = {
         'main', 'emission', 'shape', 'velocityOverLifetime', 'limitVelocityOverLifetime', 'inheritVelocity',
         'forceOverLifetime', 'colorOverLifetime', 'colorBySpeed', 'sizeOverLifetime', 'sizeBySpeed',
         'rotationOverLifetime', 'rotationBySpeed', 'noise', 'textureSheetAnimation', 'collision', 'trails',
-        'customData', 'externalForces', 'renderer', 'pixelArt')},
+        'customData', 'externalForces', 'renderer', 'pixelArt', 'followPath')},
     # S95 REQ-3: typed as before (nil only without a Transform), copies as before
     **{('GameObject', _m): (_t, True) for _m, _t in (
         ('position', 'Vector3'), ('rotation', 'Quaternion'), ('scale', 'Vector3'), ('localMatrix', 'Matrix4'),
@@ -3396,6 +3396,23 @@ OVERRIDES[('Transition', 'loadScene')] = {
             'and covered again. The handle is invalid when SceneManager has no such scene.',
             '`Transition.loadScene("Level2", "iris", 0.8, {shape = "diamond"})`'],
     'overloads': [([('scene', 'string')] + _TRANSITION_ARGS, 'TransitionHandle')]}
+
+# Visual Effects (docs/specs/VFX-visual-effects.md R100, VisualEffectLua.cpp): spawn is a lua_CFunction
+# taking an options table (VisualEffectSpawnOptions in engine/core/script/binding/stubs/VisualEffect.lua);
+# the handlers take Lua functions
+OVERRIDES[('VisualEffect', 'spawn')] = {
+    'doc': ['Plays a `.vfx` with no GameObject and returns its handle (nil when it does not load). It belongs to',
+            '`options.parent`\'s scene (it follows that GameObject and ends with it), else `options.scene`, else the',
+            'main scene, and is freed when it ends or its scene unloads. Raises on a malformed option.',
+            '`VisualEffect.spawn("Effects/blast.vfx", {position = hit.point, scale = 1.5})`'],
+    'overloads': [([('asset', 'string'), ('options?', 'VisualEffectSpawnOptions')], 'VisualEffectHandle|nil')]}
+OVERRIDES[('VisualEffect', 'onFinished')] = {
+    'doc': ['Calls `handler` when a non-looping play ends (before the Stop Action); replaces the previous handler.'],
+    'overloads': [([('handler', 'fun()')], '')]}
+OVERRIDES[('VisualEffect', 'onMarker')] = {
+    'doc': ['Calls `handler` each time playback crosses the marker going forward (never on a seek); replaces the',
+            'previous handler of that marker.'],
+    'overloads': [([('marker', 'string'), ('handler', 'fun(name: string)')], '')]}
 
 # HTML UI (phase 1, p1-lua): the element API's lua_CFunctions (they take Lua functions and
 # option tables, and raise errors with no C++ object alive)

@@ -23,6 +23,7 @@
 #include "audio/SoundDrop.h"
 #include "component/RectTransformComponent.h"
 #include "titleart/runtime/TitleArtCreate.h"
+#include "vfx/VisualEffectCreate.h"
 #include "component/TextComponent.h"
 #include "component/Transform.h"
 #include "component/TranslateTracksComponent.h"
@@ -710,6 +711,20 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                                 const SceneSurfaceHit surface = getDropSurface(sceneProject, x, y, {});
                                 std::string error;
                                 if (MeshAssetFiles::createObject(*project, sceneProject->id, receivedStrings[0], surface.point, NULL_ENTITY, &error) == NULL_ENTITY)
+                                    Out::error("%s", error.c_str());
+                            }
+                            if (payload->IsDelivery()) focusSceneWindow(*sceneProject);
+                        }
+                    }
+                } else if (vfxedit::isVisualEffectFile(droppedRelativePath)) {
+                    // a Visual Effect (VFX R24): a GameObject playing it, one step
+                    if (sceneProject->playState == ScenePlayState::STOPPED && !project->isAnyScenePlaying()) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files", ImGuiDragDropFlags_AcceptBeforeDelivery)) {
+                            if (payload->IsDelivery() && !insideAssets) {
+                                Backend::getApp().registerOutsideAssetsAlert(receivedStrings[0]);
+                            } else if (payload->IsDelivery()) {
+                                std::string error;
+                                if (vfxedit::createVisualEffectObject(project, sceneProject->id, receivedStrings[0], NULL_ENTITY, &error) == NULL_ENTITY)
                                     Out::error("%s", error.c_str());
                             }
                             if (payload->IsDelivery()) focusSceneWindow(*sceneProject);

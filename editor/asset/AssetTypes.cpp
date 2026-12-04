@@ -95,6 +95,8 @@ namespace {
             // follows and the import's settings; their .ldtkl, .tsj and .tsx files stay untracked
             // dependencies of the map
             {{AssetType::MapSource, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".ldtk", ".tmj", ".tmx"}},
+            // Visual Effects (docs/specs/VFX-visual-effects.md R105): their GUID in their JSON, as .titleart
+            {{AssetType::VisualEffect, AssetIdentity::InFile, AssetPathBase::Assets, false, false}, {".vfx"}},
         };
         return table;
     }
@@ -189,6 +191,12 @@ bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
     const std::string name = normal.filename().string();
     if (name.rfind('.', 0) == 0) {
         return true; // hidden files, the S03 atomic-write temporaries among them
+    }
+    // EditorSettings at the project's top holds editor libraries (swatches, curves, the Title and
+    // Visual Effect libraries), never assets (S27 R31): a .vfx Starter saved there must not be
+    // given a GUID, indexed or rewritten (VFX R84)
+    if (normal.has_parent_path() && *normal.begin() == "EditorSettings") {
+        return true;
     }
     // Excluded Folders: no asset identity there (no .meta written or read)
     if (ExcludedFolders::isExcludedRelative(normal.generic_string())) {

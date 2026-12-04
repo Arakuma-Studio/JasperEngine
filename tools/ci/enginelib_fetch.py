@@ -94,12 +94,29 @@ def extract(archives: list[Path], out: Path) -> list[dict]:
     return infos
 
 
+def macho_executable(path: Path) -> bool:
+    """A Mach-O main executable (MH_EXECUTE), thin or universal (its first slice's): not a dSYM's DWARF companion or
+    a dylib, which share the magic."""
+    with path.open("rb") as f:
+        head = f.read(8)
+        if head[:4] == b"\xca\xfe\xba\xbe" and int.from_bytes(head[4:8], "big"):
+            f.seek(8 + 8)   # fat_arch: cputype, cpusubtype, offset
+            f.seek(int.from_bytes(f.read(4), "big"))
+            head = f.read(8)
+        if head[:4] not in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
+            return False
+        f.seek(f.tell() + 4)   # cpusubtype, then filetype
+        return int.from_bytes(f.read(4), "little") == 2
+
+
 def game_binary(game_out: Path, platform: str) -> Path:
-    """The binary of a built game that AC6 compares: the executable (Linux, Windows), the app's (macOS), the wasm
-    (web), the game's library of the APK's first 64-bit ABI (Android, unpacked beside the output)."""
+    """The binary of a built game that AC6 compares: the executable (Linux, Windows), the app's or else the bare
+    Mach-O executable `build` writes (macOS), the wasm (web), the game's library of the APK's first 64-bit ABI
+    (Android, unpacked beside the output)."""
     files = [p for p in game_out.rglob("*") if p.is_file()]
     if platform == "macos":
         found = [p for p in files if p.parent.name == "MacOS" and p.parent.parent.name == "Contents"]
+        found = found or [p for p in files if macho_executable(p)]
     elif platform == "web":
         found = [p for p in files if p.suffix == ".wasm"]
     elif platform == "windows":

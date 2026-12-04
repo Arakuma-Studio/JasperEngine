@@ -16,6 +16,7 @@
 ---@field rotationInfluence? Vector3 # per-axis amplitude in degrees (default 1, 1, 1)
 ---@field units? "view"|"pixels" # what strength is in: view units, or art pixels (default view)
 ---@field tick? number # Hz: the offset changes only on ticks (default 0: every frame; a kick steps at 60)
+---@field envelope? AnimationCurve # the amplitude over the shake's life (time 0 to 1) in place of the linear fades; the noise keeps its speed (default none; a kick ignores it)
 
 ---Options of a shake call
 ---@class ShakeOptions

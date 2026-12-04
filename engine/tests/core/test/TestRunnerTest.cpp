@@ -9,6 +9,7 @@
 #include "test/TestResults.h"
 #include "test/TestRunner.h"
 
+#include "Engine.h"
 #include "Input.h"
 #include "Log.h"
 #include "input/InputRecorder.h"
@@ -682,6 +683,12 @@ TEST(TestRunnerCore, PlayerSessionsStartFromAFreshLuaStateInASandbox) {
         }
         lua_State* luaState() override { return LuaBinding::getLuaState(); }
     } host;
+    // a session runs its case on the case's fixed time step, which a player keeps to its exit; the
+    // tests after this one run on the real time step (VfxInstance.VideoMediaPlaysItsOwnSource)
+    struct RestoreFixedDeltatime {
+        const double fixed = Engine::getFixedDeltatime();
+        ~RestoreFixedDeltatime() { Engine::setFixedDeltatime(fixed); }
+    } restoreFixedDeltatime;
     host.files["leak.test.lua"] = R"(
 Test.case("leaves state behind", function(t)
     _G.LeakedByAnEarlierCase = true

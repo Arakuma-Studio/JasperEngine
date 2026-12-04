@@ -51,6 +51,10 @@ WALKS = {
                   ("engine/core/subsystem/CullingSystem.cpp", "CullingSystem::removeSubscriptionsByTag")],
     "TitleArtInstance": [("engine/core/subsystem/TitleArtSystem.cpp", "TitleArtSystem::clearSubscriptions"),
                          ("engine/core/subsystem/TitleArtSystem.cpp", "TitleArtSystem::removeSubscriptionsByTag")],
+    # a Visual Effect's onFinished and onMarker handlers (VfxSystem's per-component state):
+    # Engine::clearComponentSubscriptions and Scene::removeSubscriptionsByTag walk them through these
+    "VfxComponentState": [("engine/core/subsystem/VfxSystem.cpp", "VfxSystem::clearSubscriptions"),
+                          ("engine/core/subsystem/VfxSystem.cpp", "VfxSystem::removeSubscriptionsByTag")],
 }
 # files whose holders are values that never outlive the call that makes them
 TRANSIENT = {

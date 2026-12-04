@@ -24,6 +24,7 @@ import signal
 import struct
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -31,6 +32,8 @@ from mcp import types
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+# the protocol's stdout in stdio mode (go_away close_stdout)
+PROTO_FD: int | None = None
 TYPES = ("object", "empty", "box", "sphere", "plane", "sprite", "camera", "text")
 INSTRUCTIONS = "Fake JasperEngine editor. Inspect, edit with tools, save, play, screenshot, read the console, fix."
 
@@ -128,8 +131,9 @@ def build(args: argparse.Namespace) -> MCPServer:
         return {"scene_id": scene_id or 1, "entity_id": eid, "path": name}
 
     @server.tool(description="List GameObjects of a scene.")
-    def find_entities(scene_id: int | None = None, limit: int = 1000) -> dict:
-        return {"scene_id": scene_id or 1, "entities": list(st.entities.values())[:limit]}
+    def find_entities(scene_id: int | None = None, limit: int = 1000, name: str | None = None) -> dict:
+        found = [e for e in st.entities.values() if name is None or e["name"] == name]
+        return {"scene_id": scene_id or 1, "entities": found[:limit]}
 
     @server.tool(description="Undo the last editor command.")
     def undo(scope: str = "scene", scene_id: int | None = None) -> str:
@@ -150,7 +154,7 @@ def build(args: argparse.Namespace) -> MCPServer:
         return "Redid last scene command."
 
     @server.tool(description="Run several tool calls in one round trip: calls=[{tool, arguments}].")
-    def batch(calls: list[dict], undo_group: bool = False, stop_on_error: bool = True) -> dict:
+    def batch(calls: list[dict], undo_group: bool = False, stop_on_error: bool = True) -> types.CallToolResult:
         impl = {"create_entity": create_entity, "find_entities": find_entities, "undo": undo,
                 "editor_status": editor_status}
         results = []
@@ -169,7 +173,13 @@ def build(args: argparse.Namespace) -> MCPServer:
             merged = [eid for step in st.undo[depth:] for eid in step]
             del st.undo[depth:]
             st.undo.append(merged)
-        return {"results": results}
+        # as the editor's (#578): a failed call makes the batch an error result that keeps its results
+        failed = sum(1 for r in results if not r["ok"])
+        data = {"results": results, "succeeded": len(results) - failed, "failed": failed,
+                "stopped_early": bool(failed and stop_on_error and len(results) < len(calls))}
+        text = f"batch: {len(results) - failed} ok, {failed} failed."
+        return types.CallToolResult(is_error=failed > 0, content=[types.TextContent(type="text", text=text)],
+                                    structured_content=data)
 
     @server.tool(description="Screenshot the Scene or Game view as a PNG image.")
     def screenshot(view: str = "game", width: int | None = None, height: int | None = None) -> types.CallToolResult:
@@ -186,6 +196,27 @@ def build(args: argparse.Namespace) -> MCPServer:
     def read_console(since: int | None = None, limit: int = 200) -> dict:
         items = [e for e in st.console if since is None or e["id"] > since][:limit]
         return {"entries": items, "next_cursor": items[-1]["id"] if items else since}
+
+    @server.tool(description="Harness self-test: lose the connection mid-call. how: exit (code 3), signal "
+                             "(SIGKILL), crash (a crash line, then SIGSEGV), close_stdout (keep running), hang.")
+    def go_away(how: str) -> str:
+        with open("editor.log", "a") as editor_log:
+            editor_log.write(f"fake editor log: going away ({how})\n")
+        log(f"going away: {how}")
+        if how == "exit":
+            os._exit(3)
+        if how == "signal":
+            os.kill(os.getpid(), signal.SIGKILL)
+        if how == "crash":
+            print("JASPERENGINE CRASH: SIGSEGV (fake) report=crash-reports/fake", file=sys.stderr, flush=True)
+            # (a tool runs off the main thread, where Python cannot set a handler: SIGSEGV's default kills)
+            os.kill(os.getpid(), signal.SIGSEGV)
+        if how == "close_stdout" and PROTO_FD is not None:
+            os.close(PROTO_FD)
+            time.sleep(3600)
+        if how == "hang":
+            time.sleep(3600)
+        raise ToolError(f"unknown how {how!r}: exit, signal, crash, close_stdout or hang")
 
     @server.tool(description="Always fails, with a message that says how to fix the call.")
     def fail_always(reason: str = "because") -> str:
@@ -260,6 +291,8 @@ def main() -> None:
     import mcp.server.stdio as sstdio
 
     proto = os.fdopen(os.dup(1), "wb", buffering=0)
+    global PROTO_FD
+    PROTO_FD = proto.fileno()
     os.dup2(2, 1)
     if os.environ.get("FAKE_DIRTY_STDOUT"):  # harness self-test: a server that corrupts stdout
         proto.write(b"Loading project...\n")

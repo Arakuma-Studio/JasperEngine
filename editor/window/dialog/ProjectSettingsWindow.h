@@ -149,6 +149,8 @@ namespace jasperengine::editor {
         int m_particleWorldBudget = 0;
         ParticleQaSettings m_particleQa;
         procmat::ProcMatQaSettings m_procMatQa;
+        vfxedit::VfxQaSettings m_vfxQa;
+        float m_vfxReduceFlashing = 1.0f;
         bool m_runtimeShadersEnabled = true;
         bool m_dynamicBatching = true;
         int m_mobilePbrTierIndex = 1;

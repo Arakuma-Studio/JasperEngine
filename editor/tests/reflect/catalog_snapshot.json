@@ -27542,6 +27542,226 @@
    "type": 118,
    "type_of_key": 118,
    "type_of_name": 118
+  },
+  {
+   "display_name": "Visual Effect",
+   "enum_options": {
+    "loop": [
+     [
+      0,
+      "asset",
+      "Asset"
+     ],
+     [
+      1,
+      "on",
+      "On"
+     ],
+     [
+      2,
+      "off",
+      "Off"
+     ]
+    ],
+    "renderMode": [
+     [
+      0,
+      "live",
+      "Live"
+     ],
+     [
+      1,
+      "baked",
+      "Baked"
+     ],
+     [
+      2,
+      "auto",
+      "Auto"
+     ]
+    ],
+    "stopAction": [
+     [
+      0,
+      "none",
+      "None"
+     ],
+     [
+      1,
+      "disable",
+      "Disable"
+     ],
+     [
+      2,
+      "destroy",
+      "Destroy"
+     ],
+     [
+      3,
+      "callback",
+      "Callback"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ee939c",
+   "key": "visualeffect",
+   "known_keys": [
+    "autoRandomSeed",
+    "driveTime",
+    "effect",
+    "enabled",
+    "loop",
+    "overrides",
+    "paths",
+    "playOnAwake",
+    "renderMode",
+    "screenEffects",
+    "seed",
+    "speed",
+    "stopAction",
+    "time",
+    "useUnscaledTime"
+   ],
+   "name": "VisualEffectComponent",
+   "properties_of_default": {
+    "autoRandomSeed": [
+     0,
+     0,
+     true
+    ],
+    "driveTime": [
+     0,
+     0,
+     true
+    ],
+    "effect": [
+     18,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "loop": [
+     13,
+     0,
+     true
+    ],
+    "playOnAwake": [
+     0,
+     0,
+     true
+    ],
+    "renderMode": [
+     13,
+     0,
+     true
+    ],
+    "screenEffects": [
+     0,
+     0,
+     true
+    ],
+    "seed": [
+     9,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "stopAction": [
+     13,
+     0,
+     true
+    ],
+    "time": [
+     2,
+     0,
+     true
+    ],
+    "useUnscaledTime": [
+     0,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "autoRandomSeed": [
+     0,
+     0,
+     true
+    ],
+    "driveTime": [
+     0,
+     0,
+     true
+    ],
+    "effect": [
+     18,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "loop": [
+     13,
+     0,
+     true
+    ],
+    "playOnAwake": [
+     0,
+     0,
+     true
+    ],
+    "renderMode": [
+     13,
+     0,
+     true
+    ],
+    "screenEffects": [
+     0,
+     0,
+     true
+    ],
+    "seed": [
+     9,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "stopAction": [
+     13,
+     0,
+     true
+    ],
+    "time": [
+     2,
+     0,
+     true
+    ],
+    "useUnscaledTime": [
+     0,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 119,
+   "type_of_key": 119,
+   "type_of_name": 119
   }
  ],
  "ease_options": [
@@ -37253,6 +37473,103 @@
     true
    ],
    "waitForFirstFrame": [
+    0,
+    0,
+    true
+   ]
+  },
+  "VisualEffectComponent": {
+   "autoRandomSeed": [
+    0,
+    0,
+    true
+   ],
+   "driveTime": [
+    0,
+    0,
+    true
+   ],
+   "effect": [
+    18,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "loop": [
+    13,
+    0,
+    true
+   ],
+   "overrides.power": [
+    2,
+    0,
+    true
+   ],
+   "paths[N].from": [
+    5,
+    0,
+    true
+   ],
+   "paths[N].mode": [
+    13,
+    0,
+    true
+   ],
+   "paths[N].path": [
+    1,
+    0,
+    true
+   ],
+   "paths[N].spline": [
+    16,
+    0,
+    true
+   ],
+   "paths[N].to": [
+    5,
+    0,
+    true
+   ],
+   "playOnAwake": [
+    0,
+    0,
+    true
+   ],
+   "renderMode": [
+    13,
+    0,
+    true
+   ],
+   "screenEffects": [
+    0,
+    0,
+    true
+   ],
+   "seed": [
+    9,
+    0,
+    true
+   ],
+   "speed": [
+    2,
+    0,
+    true
+   ],
+   "stopAction": [
+    13,
+    0,
+    true
+   ],
+   "time": [
+    2,
+    0,
+    true
+   ],
+   "useUnscaledTime": [
     0,
     0,
     true

@@ -228,6 +228,10 @@ bool ShaderPool::parseShaderTypeToken(const std::string& typeToken, ShaderType& 
         shaderType = ShaderType::BACKGROUND;
         return true;
     }
+    if (typeToken == "vfxscreen") {
+        shaderType = ShaderType::VFX_SCREEN;
+        return true;
+    }
 
     return false;
 }
@@ -666,6 +670,7 @@ std::string ShaderPool::getShaderTypeName(ShaderType shaderType, bool lowerCase)
         case ShaderType::TITLE_GLINT: return lowerCase ? "titleglint" : "Title Glint";
         case ShaderType::CAVITY: return lowerCase ? "cavity" : "Cavity";
         case ShaderType::BACKGROUND: return lowerCase ? "background" : "Background";
+        case ShaderType::VFX_SCREEN: return lowerCase ? "vfxscreen" : "Visual Effects Screen";
         default:                 return lowerCase ? "unknown": "Unknown";
     }
 }
@@ -892,7 +897,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         // the source's texture type: 2D (none), array, cube or 3D
         case ShaderType::PASS_PREVIEW: return 3;
         // ShaderPool::getParticlesProperties
-        case ShaderType::PARTICLES: return 15;
+        case ShaderType::PARTICLES: return 16;
         case ShaderType::HTMLUI_PRIM: return 0;
         // 'Oir': the OIT resolve, else the contact shadows' mask
         case ShaderType::LIGHTING_PASS: return 1;
@@ -911,6 +916,8 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::TITLE_GLINT: return 4;
         // S100's terms: 'Scr' Screen, 'Wld' World (both: Both)
         case ShaderType::CAVITY: return 2;
+        // the screen pass's parts: 'Fls' Flash, 'Imp' Impact Frame, 'Lin' line overlays, 'Ton' Screentone
+        case ShaderType::VFX_SCREEN: return 4;
         default:                 return 0;
     }
 }
@@ -1135,6 +1142,13 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 0: return shortName ? "Scr" : "Screen";
             case 1: return shortName ? "Wld" : "World";
         }
+    } else if (shaderType == ShaderType::VFX_SCREEN) {
+        switch (bit) {
+            case 0: return shortName ? "Fls" : "Flash";
+            case 1: return shortName ? "Imp" : "Impact Frame";
+            case 2: return shortName ? "Lin" : "Line Overlays";
+            case 3: return shortName ? "Ton" : "Screentone";
+        }
     } else if (shaderType == ShaderType::VOLUMETRIC_FOG) {
         switch (bit) {
             case 0: return shortName ? "Pnt" : "Point Shadows";
@@ -1181,6 +1195,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 13: return shortName ? "Ana" : "Analytic";
             // a blended system writing depth: its nearly transparent fragments discarded
             case 14: return shortName ? "Clp" : "Alpha Clip";
+            // an Analytic effect on the bound path (VFX R11): its second block
+            case 15: return shortName ? "Pth" : "Path";
         }
     } else if (shaderType == ShaderType::LINES) {
         switch (bit) {
@@ -2288,6 +2304,7 @@ uint64_t ShaderPool::getParticlesProperties(const ParticlesShaderFlags& flags){
     prop |= flags.pixel          ? (1 << 12) : 0;
     prop |= flags.analytic       ? (1 << 13) : 0;
     prop |= flags.alphaClip      ? (1 << 14) : 0;
+    prop |= flags.path           ? (1 << 15) : 0;
 
     return prop;
 }

@@ -4,6 +4,7 @@
 #include "EditorHost.h"
 
 #include "Out.h"
+#include "Project.h"
 #include "util/Scheduler.h"
 
 using namespace jasperengine::editor;
@@ -128,6 +129,10 @@ void EditorHost::openParticleEffect(const std::string&) {
 }
 
 void EditorHost::openParticleEffectSubtree(uint32_t, uint32_t) {
+}
+
+void EditorHost::openVisualEffect(Project* project, const std::filesystem::path& absolutePath) {
+    if (project) project->setInspectedAsset(absolutePath.lexically_normal());
 }
 
 void EditorHost::openTextureSynthesis(const std::filesystem::path& image, bool) {

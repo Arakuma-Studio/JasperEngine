@@ -5,7 +5,8 @@
 // countdown runs on unscaled time and scales the frame's game delta for the part of the frame it
 // covers; overlapping calls keep the longer time and the lower scale; Hit Stop Exempt GameObjects
 // (and their children) and a hit's exclude list get the unfrozen delta; an `only` hit freezes
-// just its GameObjects; a script inside an exempt GameObject reads the unfrozen delta.
+// just its GameObjects; a script inside an exempt GameObject reads the unfrozen delta; what a
+// system owns without a GameObject follows the world's hit (VFX R28, deltaForScene).
 // (test_hit_stop.py checks the same in Play: Time.deltaTime, physics, timers, audio.)
 
 #include <gtest/gtest.h>
@@ -167,6 +168,57 @@ TEST_F(HitStop, OnlyFreezesTheListedAndTheWorldRuns){
     scene.addComponent<HitStopExemptComponent>(fist, {});
     frame();
     EXPECT_EQ(pixelart::HitStop::deltaFor(&scene, fist, kHitStopDt), kHitStopDt);
+}
+
+TEST_F(HitStop, SceneDeltaIsTheWorldsForOwnersWithoutAGameObject){
+    // VFX R28: what a system owns with no entity (a spawned effect) is in no list
+    const Entity hero = node();
+    const Entity enemy = node();
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, kHitStopDt), kHitStopDt) << "idle";
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, kHitStopDt, true), kHitStopDt) << "idle, exempt";
+
+    // a world hit: the system's delta is already the frozen one; an exempt owner gets the unfrozen one
+    pixelart::HitStop::play(0.1f);
+    EXPECT_EQ(frame(), 0.0);
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, 0.0), 0.0);
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, 0.0), pixelart::HitStop::deltaFor(&scene, enemy, 0.0));
+    EXPECT_NEAR(pixelart::HitStop::deltaForScene(&scene, 0.0, true), kHitStopDt, 1e-12);
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(nullptr, 0.0, true), 0.0) << "no scene: unchanged, as deltaFor";
+
+    // slowed: the same factor as the world
+    pixelart::HitStop::stop();
+    pixelart::HitStop::Options slow;
+    slow.timeScale = 0.5f;
+    pixelart::HitStop::play(0.1f, slow);
+    const double factor = frame();
+    EXPECT_NEAR(factor, 0.5, 1e-9);
+    EXPECT_NEAR(pixelart::HitStop::deltaForScene(&scene, kHitStopDt * factor), kHitStopDt * 0.5, 1e-12);
+    EXPECT_NEAR(pixelart::HitStop::deltaForScene(&scene, kHitStopDt * factor, true), kHitStopDt, 1e-12);
+
+    // exclude names GameObjects: the owner is not one of them and freezes with the world
+    pixelart::HitStop::stop();
+    pixelart::HitStop::Options exclude;
+    exclude.exclude = {{&scene, hero}};
+    pixelart::HitStop::play(0.1f, exclude);
+    frame();
+    EXPECT_NEAR(pixelart::HitStop::deltaFor(&scene, hero, 0.0), kHitStopDt, 1e-12);
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, 0.0), 0.0);
+
+    // only: the owner is not in the list, so it runs with the world, exempt or not
+    pixelart::HitStop::stop();
+    pixelart::HitStop::Options only;
+    only.only = {{&scene, enemy}};
+    pixelart::HitStop::play(0.1f, only);
+    EXPECT_EQ(frame(), 1.0);
+    EXPECT_EQ(pixelart::HitStop::deltaFor(&scene, enemy, kHitStopDt), 0.0);
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, kHitStopDt), kHitStopDt);
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, kHitStopDt, true), kHitStopDt);
+
+    // over: unchanged again
+    pixelart::HitStop::stop();
+    frame();
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, kHitStopDt), kHitStopDt);
+    EXPECT_EQ(pixelart::HitStop::deltaForScene(&scene, kHitStopDt, true), kHitStopDt);
 }
 
 TEST_F(HitStop, ScriptsOfExemptGameObjectsReadTheUnfrozenDelta){

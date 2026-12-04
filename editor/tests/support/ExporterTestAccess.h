@@ -9,6 +9,7 @@
 #include "Exporter.h"
 
 #include <filesystem>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -67,6 +68,17 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // VFX AC44: the Visual Effect shaders' notice of a build of `shaderKeys` into targetDir
+        // (its shaderlib/ there); the export's error on failure
+        static bool writeVfxLicense(Exporter& exporter, const std::set<ShaderKey>& shaderKeys, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.config.selectedShaderKeys = shaderKeys;
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.writeVfxLicense();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+        static const char* vfxLicensePath() { return Exporter::vfxLicensePath(); }
+
         // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
         static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {
             exporter.project = project;
@@ -74,6 +86,21 @@ namespace jasperengine::editor {
             exporter.config.mode = ExportMode::Desktop;
             exporter.prebuiltModules = modules;
             return exporter.getSharedBuildCacheDir();
+        }
+
+        // a source export's iOS Xcode project (S102 R9) of `project` for those shader backends under that engine
+        // library choice, with the archives of `libsDir`: whether the export goes on
+        static bool applyIosEngineLibrary(Exporter& exporter, Project* project, EngineLibraryMode mode,
+                                          const std::set<ShaderBackend>& backends, const std::filesystem::path& libsDir,
+                                          const std::filesystem::path& xcodeDir) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::SourceCode;
+            exporter.config.engineLibrary = mode;
+            exporter.config.selectedBackends = backends;
+            exporter.config.engineLibsDir = libsDir;
+            std::string pbx;
+            return exporter.applyIosEngineLibrary(pbx, xcodeDir);
         }
 
         // a Desktop build linking the prebuilt engine library `id` whose configure refused it (S102 R7) for `reason`,

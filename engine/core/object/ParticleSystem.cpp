@@ -383,6 +383,20 @@ void ParticleSystem::clearCollisionPlanes(){
     system().collisionPlanes.clear();
 }
 
+void ParticleSystem::setPath(const spline::SplineData& path, unsigned int samples){
+    ParticleSystemComponent& component = system();
+    // before the subsystem's first update there is no runtime yet: made here, it binds its effect then
+    if (!component.state)
+        component.state = std::make_shared<particles::ParticleSystemState>();
+    component.state->runtime.setPath(path, samples);
+}
+
+void ParticleSystem::clearPath(){
+    ParticleSystemComponent& component = system();
+    if (component.state)
+        component.state->runtime.clearPath();
+}
+
 // ---------------------------------------------------------------- deprecated
 
 void ParticleSystem::start(){

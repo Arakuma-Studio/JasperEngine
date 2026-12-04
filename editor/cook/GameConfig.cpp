@@ -85,6 +85,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.foliageQualityUncapped = !settings.isFoliageQualityDeclared();
     game.foliageDistanceScale = settings.getFoliageDistanceScale();
     game.inputDeadzone = settings.getInputDeadzone();
+    game.vfxReduceFlashing = settings.getVfxReduceFlashing();
     game.gamepadCursor = settings.getGamepadCursorSettings();
     game.simulateTouchFromMouse = settings.isSimulateTouchFromMouse();
     game.fixedTimestep = settings.getFixedTimestep();

@@ -25,6 +25,7 @@
 #include "render/LayerViewCamera.h"
 #include "render/FogResolve.h"
 #include "object/TerrainEdit.h"
+#include "object/VisualEffect.h"
 #include "component/TerrainComponent.h"
 #include "component/MirrorComponent.h"
 #include "script/LuaBinding.h"
@@ -34,6 +35,7 @@
 #include "subsystem/TitleArtSystem.h"
 #include "subsystem/TilemapSystem.h"
 #include "subsystem/LevelWorldSystem.h"
+#include "subsystem/VfxSystem.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
@@ -68,6 +70,8 @@
 #include "vat/VatDocument.h"
 #include "titleart/TitleArtBaker.h"
 #include "titleart/TitleArtDocument.h"
+#include "vfx/VfxBake.h"
+#include "vfx/VisualEffectDocument.h"
 #include "animation/ModelSubClips.h"
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseRigProvider.h"
@@ -198,6 +202,8 @@
 #include "pixelart/PixelFxPlayer.h"
 #include "pixelart/particles/PixelParticlePresets.h"
 #include "particles/ParticleEffectCodec.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxRender.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "component/UIDocumentComponent.h"
 #include "component/VideoPlayerComponent.h"
@@ -2093,6 +2099,10 @@ void editor::Project::setInputDeadzone(float deadzone){
 
 float editor::Project::getInputDeadzone() const{
     return inputDeadzone;
+}
+
+void editor::Project::setVfxReduceFlashing(float scale){
+    vfxReduceFlashing = std::isfinite(scale) ? std::clamp(scale, 0.0f, 1.0f) : defaultVfxReduceFlashing;
 }
 
 void editor::Project::setGamepadCursorSettings(const GamepadCursorSettings& settings){
@@ -5154,6 +5164,35 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     // S48's screen transition: a script playing one (Transition in Lua or ScreenTransition in C++)
     if (scriptsMention("Transition"))
         keys.insert(ShaderPool::getShaderKey(ShaderType::TRANSITION, 0));
+    // the Visual Effects' variants (VFX R56): every .vfx of the project, which a scene or a script
+    // may play; none in a project without one (R57)
+    const std::vector<fs::path> effects = findProjectFiles([](const std::string& path) { return fs::path(path).extension() == ".vfx"; });
+    if (!effects.empty()) {
+        const bool postColor = RenderSystem::getPostProcessingTiers(sceneProject->scene->getPostProcessing()).tailColor;
+        for (const fs::path& effect : effects) {
+            std::ifstream file(getProjectPath() / effect, std::ios::binary);
+            if (!file) {
+                continue;
+            }
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            vfx::VfxDocument document;
+            std::vector<vfx::Issue> issues;
+            if (!vfx::VfxCodec::read(text, document, issues)) {
+                continue;
+            }
+            // a current bake ships with the effect (R105): Render Mode Baked or Auto may draw its quad (R37)
+            const bool currentBake = vfxedit::vfxBakeStatusOnDisk(const_cast<Project*>(this), document, FileUtils::pathToGenericUtf8(effect)) ==
+                                     vfxedit::VfxBakeStatus::Current;
+            vfx::collectShaderKeys(document, postColor, keys, currentBake);
+            if (scriptsPost) {
+                vfx::collectShaderKeys(document, !postColor, keys, currentBake);
+            }
+            // its Particles layers draw through the particle programs (not in collectShaderKeys)
+            std::vector<bool> particlePostColor{postColor};
+            if (scriptsPost) particlePostColor.push_back(!postColor);
+            ShaderVariantCollector::addVfxParticleKeys(document, particlePostColor, keys);
+        }
+    }
 }
 
 bool editor::Project::scriptsMention(const char* text) const {
@@ -7135,6 +7174,8 @@ void editor::Project::resetEngineConfigs(bool executeViewChanged) {
     Engine::setProjectUpdateTime(defaultFixedTimestep);
     Engine::setMaxDeltatime(static_cast<float>(defaultMaximumDeltaTime));
     Engine::setCallTouchInMouseEvent(false);
+    // a game's VisualEffect.reduceFlashing lasts as long as its Play
+    VisualEffect::setReduceFlashing(defaultVfxReduceFlashing);
     Engine::setSimulationHeld(false);
     // a game may have turned it off
     Engine::setAsyncLoading(true);
@@ -7195,6 +7236,8 @@ void editor::Project::resetConfigs() {
         TitleArtDocument::closeAll();
         TitleArtAutoBake::get().reset();
         TitleArtRenderHost::editor().reset();
+        // and Visual Effect documents
+        vfxedit::VisualEffectDocuments::closeAll();
         // the Inspector's asset was a file of the old project
         inspectedAsset.clear();
         PoseRigProvider::clear();
@@ -7275,6 +7318,8 @@ void editor::Project::resetConfigs() {
     setParticleWorldBudget(0);
     setParticleQaSettings(ParticleQaSettings());
     setProcMatQaSettings(procmat::ProcMatQaSettings());
+    setVfxQaSettings(vfxedit::VfxQaSettings());
+    setVfxReduceFlashing(defaultVfxReduceFlashing);
     setShaderCreationSettings(ShaderCreationProjectSettings());
     setSaveGameSettings(SaveGameSettings());
     windowMode = defaultWindowMode;
@@ -7469,6 +7514,9 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setPaused(pause);
     // Level Worlds stream in Play only: in edit mode every Level stays as authored (S106 R60)
     if (auto levels = scene->findSystem<LevelWorldSystem>()) levels->setPaused(pause);
+    // Visual Effects play in Play only (Play On Awake, the time a component shows); Edit mode plays
+    // only the Inspector's test strip and the Designer's In Context, on the editor's clock
+    if (auto effects = scene->findSystem<VfxSystem>()) effects->setPaused(pause);
 }
 
 void editor::Project::stopCameraShakePreviews() {
@@ -9171,6 +9219,10 @@ bool editor::Project::withAuthoredScene(SceneProject* source, const std::functio
     } catch (const std::exception& e) {
         error = "scene " + source->name + ": " + e.what();
     }
+    // its references as a save writes them: a scene loaded before the asset database bound its
+    // paths (an open scene as the editor starts) holds them without GUIDs until a later walk binds
+    // them, and a build then would depend on which came first
+    if (copy) resolveSceneAssetRefs(*copy, false);
     if (copy) body(*copy);
     if (copy) deleteSceneProject(copy.get());
     cleanupPrefabsForScene(authoredSceneId);
@@ -11974,6 +12026,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 Engine::setProjectUpdateTime(fixedTimestep);
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
+                // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
+                VisualEffect::setReduceFlashing(vfxReduceFlashing);
                 // runtime-made textures of the game start with the Default Filter Mode (S42 R3);
                 // edit mode keeps Bilinear: assignments copy their filters explicitly (R7)
                 Engine::setDefaultTextureFilter(textureFilterModeEngineFilter(defaultFilterMode));

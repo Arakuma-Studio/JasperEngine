@@ -25,6 +25,7 @@
 #include "animation/VertexAnimation.h"
 #include "animation/AnimatorAssetIO.h"
 #include "titleart/TitleArtIO.h"
+#include "vfx/VfxCodec.h"
 #include "graph/Graph.h"
 #include "yaml-cpp/yaml.h"
 
@@ -292,7 +293,32 @@ namespace {
     bool isClipFile(const fs::path& path) {
         return editor::Util::isAnimationClipFile(path.string()) || editor::Util::isVertexAnimationFile(path.string()) ||
                editor::Util::isAnimatorAssetFile(path.string()) || (editor::Util::isProceduralMaterialFile(path.string()) || editor::Util::isDialogueFile(path.string())) ||
-               isSpriteAtlasFile(path) || editor::Util::isTitleArtFile(path.string()) || isStringTableFile(path);
+               isSpriteAtlasFile(path) || editor::Util::isTitleArtFile(path.string()) || isStringTableFile(path) ||
+               editor::Util::isVfxFile(path.string());
+    }
+
+    // a Visual Effect with "formerGuids" set (an unknown member to VfxCodec, written back) and
+    // that GUID: written canonically again; false for a text that is not one
+    bool withVfxIdentity(std::string& text, const Guid& guid, const std::vector<Guid>& formerGuids) {
+        vfx::VfxDocument doc;
+        std::vector<vfx::Issue> issues;
+        if (!vfx::VfxCodec::read(text, doc, issues)) return false;
+        // a newer version is a valid document this build does not fully decode: only its GUID changes
+        if ((doc.newerVersion || (formerGuids.empty() && !doc.unknown.contains("formerGuids")))) {
+            return formerGuids.empty() && anim::replaceClipGuid(text, guid.str());
+        }
+        doc.unknown.erase("formerGuids");
+        if (!formerGuids.empty()) {
+            std::vector<Guid> sorted = formerGuids;
+            std::sort(sorted.begin(), sorted.end());
+            sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+            vfx::Json list = vfx::Json::array();
+            for (const Guid& former : sorted) list.push_back(former.str());
+            doc.unknown["formerGuids"] = list;
+        }
+        doc.guid = guid.str();
+        text = vfx::VfxCodec::write(doc);
+        return true;
     }
 
     // a Title Art document with "formerGuids" set (an unknown member to its reader, written back)
@@ -375,6 +401,11 @@ namespace {
         if (editor::Util::isTitleArtFile(path.string())) {
             const titleart::TitleArtParseResult parsed = titleart::parseTitleArt(text);
             return parsed.ok || parsed.error.code == "version_newer";
+        }
+        if (editor::Util::isVfxFile(path.string())) {
+            vfx::VfxDocument doc;
+            std::vector<vfx::Issue> issues;
+            return vfx::VfxCodec::read(text, doc, issues);
         }
         if ((editor::Util::isProceduralMaterialFile(path.string()) || editor::Util::isDialogueFile(path.string()))) {
             graph::LoadReport report;
@@ -469,6 +500,9 @@ namespace {
         }
         if (editor::Util::isTitleArtFile(path.string())) {
             return withTitleArtIdentity(text, guid, formerGuids);
+        }
+        if (editor::Util::isVfxFile(path.string())) {
+            return withVfxIdentity(text, guid, formerGuids);
         }
         if (isStringTableFile(path)) {
             return withStringTableIdentity(path, text, guid, formerGuids);

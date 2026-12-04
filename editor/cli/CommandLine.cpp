@@ -70,6 +70,7 @@
 #include "procmat/NodeLibrary.h"
 #include "texsynth/SynthesisRecipe.h"
 #include "particles/ParticlePreviewSource.h"
+#include "vfx/VfxReport.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "texture/TextureCli.h"
@@ -344,6 +345,7 @@ static void printMainUsage(const std::string& commandName) {
         << "  " << commandName << " sound-library verify|list [options]\n"
         << "                                                     Check or list the starter library (exit 0/1/2).\n"
         << "  " << commandName << " title-library <subcommand> [options]  Port, normalize and check the Title Art library (exit 0/1/2).\n"
+        << "  " << commandName << " vfx-library <subcommand> [options]  Bake and check the Visual Effects library's thumbnails and entries (exit 0/1/2).\n"
         << "  " << commandName << " mcp [options]            Run the editor as an MCP server on stdio.\n"
         << "  " << commandName << " call [options] <tool> ...  Run one MCP tool of an editor from the shell.\n"
         << "  " << commandName << " batch [options] < calls  Run MCP tool calls from stdin (one JSON per line).\n"
@@ -2177,6 +2179,7 @@ struct CheckOptions {
     bool videos = false;
     bool titles = false;
     bool particles = false;
+    bool vfx = false;
     bool materials = false;
     bool poseTemplates = false;
     std::string failOn = "fail";
@@ -2233,6 +2236,10 @@ void printCheckUsage(const std::string& commandName) {
         << "                           invisible, pop, never_ends, platform_budget; cost is an estimate).\n"
         << "                           A FAIL is an error, a WARN a warning. An effect used as a sub-emitter\n"
         << "                           is checked through the effects that use it, not alone.\n"
+        << "      --vfx [paths...]     Visual Effects (.vfx): preview_vfx's checks at each effect's seed on mobile, the\n"
+        << "                           report only when this editor has no preview renderer (the pixel checks SKIP;\n"
+        << "                           cost is an estimate). A FAIL is an error, a WARN a warning. Paths after it\n"
+        << "                           check only those effects (as --files does).\n"
         << "      --materials          Procedural Materials (.procmat): graph problems (with the fix), a graph that\n"
         << "                           does not bake (errors), and baked PNGs whose graph changed since or is gone\n"
         << "                           (warnings: bake again).\n"
@@ -2240,7 +2247,7 @@ void printCheckUsage(const std::string& commandName) {
         << "                           <project>/pose-templates: a file that does not parse or is no template (errors),\n"
         << "                           parse warnings, joint limits off, angles outside the joint limits, a grounded\n"
         << "                           pose with a leftover lift (warnings).\n"
-        << "      --fail-on <verdict>  fail (default) or warn: --particles reports WARN rows as errors too.\n"
+        << "      --fail-on <verdict>  fail (default) or warn: --particles and --vfx report WARN rows as errors too.\n"
         << "      --sprites            Sprites: legacy sprites with inline frames (scene or prefab, GameObject, texture,\n"
         << "                           frame count; info) and Sprite Atlas problems (missing members, a frame larger\n"
         << "                           than the max size: errors; a source packed by two atlases: a warning).\n"
@@ -2250,8 +2257,8 @@ void printCheckUsage(const std::string& commandName) {
         << "                           when the project's Pixel Art Mode is on; given files, only the findings of the\n"
         << "                           changed scenes, of the changed images that are pixel art and of project.yaml.\n"
         << "      --all                Lua, shaders, C++, UI, textures, clips, clip quality, vertex animations, normal maps,\n"
-        << "                           videos, sprites, particle effects, Procedural Materials, pixel art, titles and pose\n"
-        << "                           templates.\n"
+        << "                           videos, sprites, particle effects, Visual Effects, Procedural Materials, pixel art,\n"
+        << "                           titles and pose templates.\n"
         << "                           Default: --lua --shaders --ui --textures --anims --vat --normals --videos --titles\n"
         << "                           (and --pixel-art in Pixel Art Mode).\n"
         << "      --files <paths...>   Only these files (absolute, or relative to the current directory or\n"
@@ -2311,6 +2318,13 @@ bool parseCheckArgs(int argc, char** argv, CheckOptions& options, std::string& e
             options.videos = true;
         } else if (arg == "--particles") {
             options.particles = true;
+        } else if (arg == "--vfx") {
+            options.vfx = true;
+            // R101: check --vfx <path>: the effects given, as --files does
+            while (i + 1 < argc && std::strncmp(argv[i + 1], "--", 2) != 0) {
+                options.filesGiven = true;
+                options.files.push_back(argv[++i]);
+            }
         } else if (arg == "--pose-templates") {
             options.poseTemplates = true;
         } else if (arg == "--materials") {
@@ -3361,8 +3375,8 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
                    bool shadersAll, const std::vector<std::string>& shaderFiles, bool shadersWanted, bool cppWanted,
                    const std::vector<std::string>& textureFiles, bool texturesWanted,
                    const std::vector<fs::path>& vatFiles, bool vatWanted, bool animQualityWanted,
-                   const std::vector<fs::path>& particleFiles, bool particlesWanted, const std::string& failOn,
-                   bool pixelArtWanted, const PixelArtChanged* pixelArtChanged) {
+                   const std::vector<fs::path>& particleFiles, bool particlesWanted, const std::vector<fs::path>& vfxFiles, bool vfxWanted,
+                   const std::string& failOn, bool pixelArtWanted, const PixelArtChanged* pixelArtChanged) {
     CheckRun run;
     EditorHostOverrideGuard hostOverride(nullptr);
     Out::setConsoleWindow(nullptr);
@@ -3414,7 +3428,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
         run.checked.push_back({"lua", count});
     }
 
-    if (shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || pixelArtWanted) {
+    if (shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted) {
         // checks only read the project: no lock, an open editor is fine, and no file is written
         // (a project from before GUIDs keeps its identities in memory; no GUID upgrade of
         // prefabs or clips)
@@ -3484,6 +3498,39 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
             }
         }
         run.checked.push_back({"particles", checkedEffects});
+    }
+
+    if (vfxWanted) {
+        // VFX R101: each effect's checks through the request builder preview_vfx uses, at its seed on
+        // mobile; the report only (frames 0) unless a preview renderer is registered
+        const std::vector<fs::path> files = vfxFiles.empty() ? ProjectChecks::findProjectFiles(root, {".vfx"}) : vfxFiles;
+        for (const fs::path& file : files) {
+            const std::string rel = ProjectChecks::projectRelative(root, file);
+            vfxedit::VfxPreviewRequest request;
+            request.path = editor::FileUtils::pathToUtf8(file);
+            request.frames = vfxedit::vfxPreviewSource() ? 6 : 0;
+            request.failOn = failOn;
+            std::string error;
+            qa::Json report;
+            if (!vfxedit::runVfxCheck(&project, request, report, error)) {
+                run.findings.push_back({"vfx", rel, 0, 0, "error", error});
+                continue;
+            }
+            for (const qa::Json& check : report["checks"]) {
+                const std::string status = check.value("status", "");
+                if (status != "FAIL" && status != "WARN") continue;
+                ProjectChecks::Finding finding;
+                finding.tool = "vfx";
+                finding.path = rel;
+                finding.severity = qa::reaches(status, failOn) ? "error" : "warning";
+                finding.code = check.value("id", "");
+                finding.message = check.value("id", "") + " " + status + ": " +
+                                  (check["limited_by"].is_string() ? check["limited_by"].get<std::string>() : std::string("measured ") + check["measured"].dump());
+                if (check["fix_hint"].is_string()) finding.suggestion = check["fix_hint"].get<std::string>();
+                run.findings.push_back(finding);
+            }
+        }
+        run.checked.push_back({"vfx", files.size()});
     }
 
     if (animQualityWanted) {
@@ -3650,12 +3697,13 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     bool videos = options.videos || options.all;
     bool titles = options.titles || options.all;
     const bool particles = options.particles || options.all;
+    const bool vfxChecks = options.vfx || options.all;
     const bool materials = options.materials || options.all;
     const bool poseTemplates = (options.poseTemplates || options.all) && !options.hook;
     const bool sprites = options.sprites || options.all;
     bool pixelArt = options.pixelArt || options.all;
     if (!options.lua && !options.shaders && !options.cpp && !options.ui && !options.textures && !options.anims && !options.vat && !options.normals &&
-        !options.videos && !options.animQuality && !options.particles && !options.materials && !options.sprites && !options.pixelArt &&
+        !options.videos && !options.animQuality && !options.particles && !options.vfx && !options.materials && !options.sprites && !options.pixelArt &&
         !options.titles && !options.poseTemplates && !options.all) {
         lua = shaders = ui = textures = anims = vatAssets = normals = videos = titles = true;
         // S42 R24: in the default set (and so in --hook) while Pixel Art Mode is on
@@ -3696,6 +3744,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     std::vector<fs::path> titleFiles;   // .titleart documents and baked PNGs (their documents)
     PixelArtChanged pixelArtChanged;           // the scenes, images and project.yaml given
     std::vector<fs::path> particleFiles;
+    std::vector<fs::path> vfxFiles;
     std::vector<fs::path> materialFiles;    // .procmat files and PNGs (baked ones)
     bool cppFiles = false;
     bool stringFiles = false;   // a String Table, a translation, or a file that names keys (R21a)
@@ -3735,6 +3784,8 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
                 if (textures) textureFiles.push_back(name);
             } else if (Util::isParticleEffectFile(name)) {
                 if (particles) particleFiles.push_back(path);
+            } else if (Util::isVfxFile(name)) {
+                if (vfxChecks) vfxFiles.push_back(path);
             }
             {
                 const std::string extension = rel.extension().string();
@@ -3787,6 +3838,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
                                                         pixelArtChanged.projectFile)
                                          : pixelArt;
     const bool particlesWanted = fileMode ? !particleFiles.empty() : particles;
+    const bool vfxWanted = fileMode ? !vfxFiles.empty() : vfxChecks;
     const bool materialsWanted = fileMode ? !materialFiles.empty() : materials;
 
     // The UI check is pure parsing (no engine): first, and the engine starts only for the others
@@ -3798,10 +3850,10 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     CheckRun run;
     // a whole-project check that loads the models (the engine and the project, no scene)
     const bool animQualityWanted = animQuality && !fileMode;
-    if (luaWanted || shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || pixelArtWanted) {
+    if (luaWanted || shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted) {
         QuietOutput quiet;
         run = runChecks(argc, argv, root, luaFiles, luaWanted, !fileMode, shaderFiles, shadersWanted, cppWanted, textureFiles, texturesWanted,
-                        vatFiles, vatWanted, animQualityWanted, particleFiles, particlesWanted, options.failOn, pixelArtWanted,
+                        vatFiles, vatWanted, animQualityWanted, particleFiles, particlesWanted, vfxFiles, vfxWanted, options.failOn, pixelArtWanted,
                         fileMode ? &pixelArtChanged : nullptr);
     }
     if (!run.fatal.empty()) {

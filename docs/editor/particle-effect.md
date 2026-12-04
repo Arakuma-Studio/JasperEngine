@@ -115,7 +115,9 @@ Rate over Time, Rate over Distance and bursts (time, count, cycles, interval, pr
 
 ### Shape
 Where particles are born and their first direction: sphere, hemisphere, cone, box, circle, donut, edge,
-rectangle or a mesh.
+rectangle, a mesh, or a path. A path is bound by what plays the effect (a Visual Effect layer); the
+effect alone runs on a unit line along +X. Radius makes a ring around the path, and Arc Mode picks where
+along it (at random, moving at Arc Speed in path lengths per second, or a burst spread evenly).
 
 ### Start Velocity
 A velocity added at birth, on top of Start Speed along the shape's direction.
@@ -134,6 +136,11 @@ Curl noise that turbulates position, and optionally rotation and size.
 
 ### Orbit
 Particles circle an axis through the emitter.
+
+### Follow Path
+Moves each particle along the effect's path over its life: Travel (how far along it, by the particle's
+normalized age), Radius (its distance from the path) and Orbit (turns around the path), on top of its own
+motion. It works in Analytic mode too.
 
 ### External Forces
 Which Force Fields act on the system (by layer), and how strongly.

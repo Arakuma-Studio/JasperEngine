@@ -3,7 +3,7 @@ unit test filters and which MCP shards (CI design §8.2; contract C1).
 
     python3 tools/ci/plan_lanes.py --event pull_request --base <sha> --head <sha> --out-dir build/ci-plan \\
         [--deps-from DIR] [--coverage-map FILE] [--test-seconds FILE] [--github-output FILE] \\
-        [--advisory "unit asan htmlui mcp smoke windows-editor-tests"] \\
+        [--advisory "unit asan htmlui mcp smoke windows-editor-tests"] [--affected-tests on|off] \\
         [--newest <sha>] [--previous-runs FILE --run-id N]
 
 It plans through `tools/check_changed.py --plan-json` (the per-commit gate's own selection), then
@@ -24,10 +24,16 @@ applies CI's stricter rules:
   under not_in_ci with their reason. A planned whole suite is the CI suite;
 - windows_parts, the windows lane's matrix: on a pull request, a dispatch, in the merge queue and the advisory
   run, engine-d3d11 and engine-vulkan only for their own inputs (windows_legs); every leg otherwise;
-- merge_group: every lane, unit and HTML UI unfiltered, MCP planned over the group's diff (D1), but
-  the test lanes and test runs --advisory names (ci.yml's ADVISORY_LANES): they cannot block a merge,
-  so the queue does not wait for them (listed under advisory_off; a test run of a job that still
-  builds, under build_only too). Lint and the platform builds stay whatever the list says;
+- merge_group: every lane, unit and HTML UI the change's selection as on a pull request, MCP planned over
+  the group's diff (D1), ASan and smoke whole, but the test lanes and test runs --advisory names (ci.yml's
+  ADVISORY_LANES) other than the affected ones (AFFECTED_LANES): they cannot block a merge, so the queue
+  does not wait for them (listed under advisory_off; a test run of a job that still builds, under
+  build_only too). Lint and the platform builds stay whatever the list says;
+- affected tests (AFFECTED_LANES, on unless --affected-tests off: AFFECTED_VARIABLE): on a pull request and
+  in the merge queue the unit, HTML UI and MCP lanes run check-changed's selection and count in Check
+  though ADVISORY_LANES names them (lanes.json `blocking`); an empty selection skips the lane with its
+  reason (the queue: queue_off). Off: the queue runs unit and HTML UI whole and defers the advisory ones,
+  a pull request follows PR_ADVISORY_VARIABLE for them, as before;
 - push: the build lanes (caches and plan inputs), and smoke when a game's export reads the change, so its
   Compile builds' ccache stays warm; not ios, which keeps no cache entry (on push it would take a macOS
   runner for nothing); the test lanes build only (build_only; ASan's two binaries too, each keeping a
@@ -117,6 +123,16 @@ UNIT_PARTS = {"core": 1, "editor": 2}
 # the test lanes the merge queue leaves to the advisory run while ADVISORY_LANES names them (and the
 # test runs reported apart from their job, report.TEST_REPORTS)
 QUEUE_DEFERRABLE = ("unit", "asan", "htmlui", "mcp", "smoke")
+# the test lanes whose selection (check-changed's) runs and blocks on a pull request and in the merge queue
+# though ADVISORY_LANES names them (the owner, 2026-12-03: a change must not land with the tests it affects
+# red; their failures had surfaced only after the merge, in the advisory run). The full suites stay in the
+# advisory run and the nightly. Not asan (63-133 min a job in advisory runs 47100423905, 47112853995,
+# 47131781189) nor smoke (one job building every game for any engine change, no per-change selection; it
+# ended 50-61 min into those runs): they stay advisory
+AFFECTED_LANES = ("unit", "htmlui", "mcp")
+# the repository variable that turns AFFECTED_LANES off (ci.yml passes --affected-tests off): the rollback,
+# which needs no merge (a ci.yml revert would itself run every affected test in the queue)
+AFFECTED_VARIABLE = "AFFECTED_TESTS"
 # the start of an advisory run's name (ci.yml run-name), by which the next one finds what it tested
 ADVISORY_TITLE = "Advisory tests of "
 # what a game's export and launch read (the smoke lane): check-changed's compile and saved-output
@@ -360,7 +376,7 @@ def suite_choice(value) -> tuple[bool, str]:
 def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_out: dict[str, str],
            nightly_out: dict[str, str], advisory=(), superseded_by: tuple[str, str] | None = None,
            full_selection: bool = False, asan_definition: str = "", pr_advisory: bool = True,
-           macos_inputs: str | None = None, enginelib_inputs: str | None = None) -> dict:
+           macos_inputs: str | None = None, enginelib_inputs: str | None = None, affected: bool = True) -> dict:
     """The lanes of an event, from check-changed's plan (None: there is none, plan_error says why),
     in LANES order; advisory: ADVISORY_LANES; superseded_by: a newer push to main, and a path it
     changed that builds (newer_push). full_selection (the rollback switch, FULL_SELECTION_VARIABLE):
@@ -370,19 +386,26 @@ def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_o
     not known, so it runs). enginelib_inputs: the first input of the prebuilt-enginelib-linux lane
     (enginelib_inputs: a path, or an engine/CMakeLists.txt change near the archive's settings; "": none; None:
     not read, so the paths alone, ENGINELIB_PATHS). pr_advisory
-    (PR_ADVISORY_VARIABLE): False runs a pull request's blocking lanes only, as the merge queue does."""
+    (PR_ADVISORY_VARIABLE): False runs a pull request's blocking lanes only, as the merge queue does.
+    affected (AFFECTED_VARIABLE): a pull request and the merge queue run the AFFECTED_LANES' selection and
+    count it in Check (`blocking`), whatever ADVISORY_LANES and pr_advisory say."""
+    gated = affected and event in ("pull_request", "merge_group")
     result = _decide("merge_group" if event == "advisory" else event, plan, plan_error, ci, left_out, nightly_out,
-                     full_selection, asan_definition, macos_inputs, enginelib_inputs)
+                     full_selection, asan_definition, macos_inputs, enginelib_inputs,
+                     select=gated and event == "merge_group")
     result["advisory_off"] = []
     result["build_only"] = []
     result["unbuilt"] = []
     result["dispatch_advisory"] = False
+    # the ADVISORY_LANES lanes this run counts in Check (check_gate.py, report.py: not advisory here)
+    result["blocking"] = [n for n in AFFECTED_LANES if n in advisory] if gated else []
+    deferred = set(advisory) - set(result["blocking"])
     if event == "advisory":
         keep_advisory_only(result, set(advisory))
     elif event == "merge_group":
-        leave_advisory_out(result, set(advisory), unbuilt=True)
+        leave_advisory_out(result, deferred, unbuilt=True)
     elif event == "pull_request" and not pr_advisory:
-        leave_advisory_out(result, set(advisory), f"a pull request while {PR_ADVISORY_VARIABLE} is off")
+        leave_advisory_out(result, deferred, f"a pull request while {PR_ADVISORY_VARIABLE} is off")
     elif event == "push" and superseded_by:
         sha, path = superseded_by
         for name in LANES[1:]:
@@ -449,13 +472,15 @@ def keep_advisory_only(result: dict, advisory: set[str]) -> None:
 
 def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_out: dict[str, str],
             nightly_out: dict[str, str], full_selection: bool = False, asan_definition: str = "",
-            macos_inputs: str | None = None, enginelib_inputs: str | None = None) -> dict:
+            macos_inputs: str | None = None, enginelib_inputs: str | None = None, select: bool = False) -> dict:
+    """select: the merge queue runs the unit and HTML UI selection, as a pull request (AFFECTED_LANES),
+    not every test."""
     lanes: dict[str, dict] = {}
     fallbacks: list[str] = []
     result = {"lanes": lanes, "unit_filter": {"core": "", "editor": ""}, "unit_run": {"core": False, "editor": False},
               "asan_filter": {"core": "", "editor": ""}, "asan_run": {"core": False, "editor": False},
               "htmlui_filter": "", "mcp": {"mode": "none", "files": [], "not_in_ci": []}, "fallbacks": fallbacks,
-              "queue_off": [], "macos_full": False}
+              "queue_off": [], "macos_full": False, "selected": select}
 
     def lane(name: str, run: bool, why: str) -> None:
         lanes[name] = {"run": run, "why": why}
@@ -612,9 +637,11 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
         apple_scope(("ios",))
         queue_macos()
     path_lanes()
-    # unit and ASan: the gtest suites that see the change (the merge queue: all)
+    # unit and ASan: the gtest suites that see the change (the merge queue: all, unless it selects)
     unit = plan.get("unit", {})
-    if queue:
+    # (the merge queue's selected lanes say so, and an empty one is a planned skip: queue_off)
+    where = "the merge queue: " if queue else ""
+    if queue and not select:
         result["unit_run"] = {"core": True, "editor": True}
         lane("unit", True, "the merge queue: every unit test")
     else:
@@ -629,23 +656,30 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
             if run:
                 why.append(f"{name}: {'all' if not flt else str(len(unit[name])) + ' suite(s)'}")
         run = any(result["unit_run"].values())
-        lane("unit", run, ("the change's unit tests (" + "; ".join(why) + ")") if run else "no unit test sees the change")
+        lane("unit", run, f"{where}the change's unit tests (" + "; ".join(why) + ")" if run else
+             f"{where}no unit test sees the change (tools/check-changed selects none)")
+        if queue and not run:
+            result["queue_off"].append("unit")
     if queue:
-        result["asan_run"] = dict(result["unit_run"])
+        result["asan_run"] = {"core": True, "editor": True}
         lane("asan", True, "the merge queue: every unit test under ASan and UBSan")
     else:
         asan_scope()
     # HTML UI
     everything_trigger = [f for f in files if cc.match(f, cc.ALL_TRIGGERS)]
-    if queue or everything_trigger:
-        lane("htmlui", True, "the merge queue: every HTML UI test" if queue else f"{everything_trigger[0]} changed: every HTML UI test")
+    if (queue and not select) or everything_trigger:
+        lane("htmlui", True, "the merge queue: every HTML UI test" if queue and not select else
+             f"{where}{everything_trigger[0]} changed: every HTML UI test")
     else:
         run, flt = suite_choice(unit if unit == "all" else unit.get("htmlui", []))
         if len(flt) > FILTER_LIMIT:
             fallbacks.append(f"the HTML UI filter is {len(flt)} characters: every HTML UI test")
             flt = ""
         result["htmlui_filter"] = flt
-        lane("htmlui", run, ("the change's HTML UI tests" + (" (all)" if not flt else "")) if run else "no HTML UI test sees the change")
+        lane("htmlui", run, (f"{where}the change's HTML UI tests" + (" (all)" if not flt else "")) if run else
+             f"{where}no HTML UI test sees the change (tools/check-changed selects none)")
+        if queue and not run:
+            result["queue_off"].append("htmlui")
     # smoke
     smoke = [f for f in files if cc.match(f, SMOKE_PATHS)]
     lane("smoke", queue or bool(smoke), "the merge queue: every game export" if queue else
@@ -667,8 +701,9 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
                          "not_in_ci": [{"file": tests_dir_path(s["file"]),
                                         "reason": left_out.get(s["file"], "not a test file of this tree")}
                                        for s in mcp if s["file"] not in ci_set]}
-        lane("mcp", bool(chosen), f"{len(chosen)} planned MCP file(s) of the CI suite" if chosen else
-             "the planned MCP files are not in the CI suite (not_in_ci)" if mcp else "no MCP test sees the change")
+        lane("mcp", bool(chosen), f"{where}{len(chosen)} planned MCP file(s) of the CI suite" if chosen else
+             f"{where}the planned MCP files are not in the CI suite (not_in_ci)" if mcp else
+             f"{where}no MCP test sees the change (tools/check-changed selects none)")
     return result
 
 
@@ -686,7 +721,9 @@ def selection(event: str, plan: dict | None, result: dict, ci: list[str]) -> dic
     """What each test lane runs and why: per unit binary and for MCP, its mode (all, suites or files,
     none) and the reason of each selected suite or file by kind (check_changed.REASON_KINDS); a whole
     suite is `full` (the event runs everything) or a `fallback` (a widening, said why)."""
-    full = event in ("merge_group", "advisory", "full", "nightly", "push")
+    # (a merge queue that selects, AFFECTED_LANES, widens as a pull request does)
+    pr_style = event == "pull_request" or (event == "merge_group" and bool(result.get("selected")))
+    full = event in ("merge_group", "advisory", "full", "nightly", "push") and not pr_style
     fallbacks = result["fallbacks"]
     lanes = result["lanes"]
     reasons = (plan or {}).get("unit_reasons", {})
@@ -702,7 +739,7 @@ def selection(event: str, plan: dict | None, result: dict, ci: list[str]) -> dic
             unit[binary] = {"mode": "none", "kind": "", "why": lane_why if not lanes["unit"]["run"] or binary == "htmlui"
                             else "no unit test sees the change", "suites": []}
         elif not flt:
-            unit[binary] = {"mode": "all", "kind": "full" if queue_full and event != "pull_request" else "fallback",
+            unit[binary] = {"mode": "all", "kind": "full" if queue_full and not pr_style else "fallback",
                             "why": lane_why if full else _widening(fallbacks, ("unit test", "HTML UI test", f"{binary} filter",
                                                                                ".github/", "no plan"), lane_why),
                             "suites": []}
@@ -1600,6 +1637,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--run-id", type=int, help="this run's id, left out of --previous-runs")
     ap.add_argument("--runner-state", type=Path, help=f"state.json of the branch {STATE_BRANCH} (tools/ci/runner_dispatch.py)")
     ap.add_argument("--pr-advisory", default="on", help=f"{PR_ADVISORY_VARIABLE}: off runs a pull request's blocking lanes only")
+    ap.add_argument("--affected-tests", default="on", help=f"{AFFECTED_VARIABLE}: off leaves {', '.join(AFFECTED_LANES)} advisory "
+                    "on a pull request and in the merge queue (the rollback of their selection blocking there)")
     ap.add_argument("--runner-disabled", default="", help=f"{DISABLED_VARIABLE}: overflow runner labels to leave alone, or all")
     ap.add_argument("--namespace", default="", help=f"{NAMESPACE_VARIABLE}: on, or the OSes ({' '.join(NAMESPACE_OSES)}) whose jobs "
                     "run on Namespace's runners; unset or off, none")
@@ -1645,7 +1684,8 @@ def main(argv: list[str]) -> int:
         lib = enginelib_inputs(root, plan.get("base") or base, plan.get("files") or []) if plan else None
         result = decide(args.event, plan, error, ci, left_out, nightly_out, args.advisory.split(),
                         superseded_by=superseded, full_selection=args.full_selection, asan_definition=definition(plan),
-                        pr_advisory=args.pr_advisory.strip().lower() != "off", macos_inputs=mac, enginelib_inputs=lib)
+                        pr_advisory=args.pr_advisory.strip().lower() != "off", macos_inputs=mac, enginelib_inputs=lib,
+                        affected=args.affected_tests.strip().lower() != "off")
         force, bad_force = parse_force(args.self_hosted)
         notes += [f"self_hosted {b}" for b in bad_force]
         # (a rerun keeps the lanes, on GitHub's runners: route)
@@ -1681,6 +1721,8 @@ def main(argv: list[str]) -> int:
                "mcp": dict(result["mcp"], shards=shards), "fallbacks": result["fallbacks"], "notes": notes,
                "macos_full": result.get("macos_full", False),
                "advisory_off": result["advisory_off"], "build_only": result["build_only"], "unbuilt": result["unbuilt"], "queue_off": result["queue_off"],
+               # the ADVISORY_LANES lanes that count in this run's Check (AFFECTED_LANES)
+               "blocking": result["blocking"],
                "superseded_by": superseded[0] if superseded else None,
                "engine_libs_override": engine_libs_override(args.event, plan, result, args.engine_libs_gate),
                "dispatch_advisory": result["dispatch_advisory"],

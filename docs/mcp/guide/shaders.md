@@ -75,6 +75,11 @@ documents have their own effects library instead, `effect(<name>, ...)` in CSS (
 
 Fork only when no library shader does what you need.
 
+`library:vfx_surface`, `library:vfx_ribbon` and `library:vfx_card` are the layers of a Visual
+Effect (`.vfx`, jasper://docs/vfx), which write their parameters every frame from the layer's
+fields: change the layer, not a material. They list with the others (`list_shaders`), and
+`check_shader` compiles them like any library shader.
+
 ## Stochastic Tiling
 
 Hides the repetition of a tiled texture at run time (Mikkelsen's hex-tiling,
