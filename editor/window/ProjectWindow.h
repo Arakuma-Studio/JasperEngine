@@ -31,11 +31,16 @@
 #include <unordered_map>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 
 #include "imgui.h"
 #include "render/preview/MaterialRender.h"
 
 namespace fs = std::filesystem;
+
+namespace jasperengine::editor::vfxedit {
+    class VfxThumbnails;
+}
 
 namespace jasperengine::editor {
 
@@ -68,7 +73,8 @@ namespace jasperengine::editor {
         TILE_RULES,         // .tilerules (S106 R117: an icon)
         TITLE_ART,          // .titleart (the Inspector's summary; the Title Designer, S82): its fresh output or a render
         MESH_ASSET,         // .mesh (S98 F1; get_asset_info, the Mesh Renderer's Mesh field): an icon
-        IES_PROFILE         // .ies (S99: the Inspector's polar plot and metadata)
+        IES_PROFILE,        // .ies (S99: the Inspector's polar plot and metadata)
+        VISUAL_EFFECT       // .vfx (VFX R59: an icon; double-click opens it through EditorHost::openVisualEffect)
     };
 
     struct FileEntry {
@@ -198,6 +204,9 @@ namespace jasperengine::editor {
         // a wireframe for .mesh files (S98 F1)
         Texture meshAssetIcon;
         std::vector<uint8_t> meshAssetIconPixels;
+        // a slash arc with sparks for .vfx files (VFX R59)
+        Texture visualEffectIcon;
+        std::vector<uint8_t> visualEffectIconPixels;
         std::vector<uint8_t> animationClipIconPixels;
         // and a crowd of three figures for .vat files (vertex animation spec 5.3)
         Texture vertexAnimationIcon;
@@ -407,6 +416,11 @@ namespace jasperengine::editor {
         TitleArtThumbnailer titleArtThumbnailer{0x50524f4a};
         std::queue<ThumbnailRequest> titleArtThumbnailQueue;
         void processTitleArtThumbnails();
+        // .vfx thumbnails: the busiest frame through the Visual Effect preview renderer (main thread,
+        // its renders in App::engineRender); made on the first request
+        std::unique_ptr<vfxedit::VfxThumbnails> vfxThumbnails;
+        std::queue<ThumbnailRequest> vfxThumbnailQueue;
+        void processVfxThumbnails();
         // The prefab files each prefab depends on, read again when its own file changes
         struct PrefabDependencies {
             std::filesystem::file_time_type writeTime{};
@@ -647,6 +661,8 @@ namespace jasperengine::editor {
         void assetsCreateFogProfile(const fs::path& directory);
         // Assets > Create > Title Art (S80 R7): "New Title Art.titleart", baked at once
         void assetsCreateTitleArt(const fs::path& directory);
+        // a .vfx (VFX R59): VisualEffectDocuments::create's starting document, one undo step
+        void assetsCreateVisualEffect(const fs::path& directory);
         void assetsCreateProceduralMaterial(const fs::path& directory);
         // dialogue-graphs.md R22: Create > Dialogue
         void assetsCreateDialogue(const fs::path& directory);

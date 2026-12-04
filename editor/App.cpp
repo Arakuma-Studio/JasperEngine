@@ -29,6 +29,7 @@
 #include "window/ApplyPaletteDialog.h"
 #include "window/AudioMixerWindow.h"
 #include "window/ParticleEffectWindow.h"
+#include "window/VisualEffectDesignerWindow.h"
 #include "window/AudioCapturesWindow.h"
 #include "window/SoundBrowserWindow.h"
 #include "window/GraphEditorWindow.h"
@@ -216,6 +217,7 @@
 #include "titleart/TitleArtDocument.h"
 #include "titleart/TitlePreviewQueue.h"
 #include "particles/ParticleEffectPreview.h"
+#include "vfx/VfxPreviewStage.h"
 #include "pixelart/fx/EffectCapture.h"
 #include "procmat/ProceduralRun.h"
 #include "util/FileUtils.h"
@@ -326,6 +328,7 @@ editor::App::App(){
     textureSynthesisWindow = new TextureSynthesisWindow(&project);
     audioMixerWindow = new AudioMixerWindow(&project);
     particleEffectWindow = new ParticleEffectWindow(&project);
+    vfxDesignerWindow = new VisualEffectDesignerWindow(&project);
     soundBrowserWindow = new SoundBrowserWindow(&project);
     graphEditorWindow = new GraphEditorWindow(&project);
     proceduralMaterialWindow = new ProceduralMaterialWindow(&project);
@@ -924,7 +927,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.soundBrowser", windowMenuLabel(SoundBrowserWindow::WINDOW_NAME))
         }),
         menuSubmenu("Visual Effects", {
-            catalogItem("window.particleEffect", windowMenuLabel(ParticleEffectWindow::WINDOW_NAME))
+            catalogItem("window.particleEffect", windowMenuLabel(ParticleEffectWindow::WINDOW_NAME)),
+            catalogItem("window.visualEffectDesigner", windowMenuLabel(VisualEffectDesignerWindow::WINDOW_NAME))
         }),
         menuSubmenu("Terrain", {
             catalogItem("window.terrain", windowMenuLabel(TerrainEditWindow::WINDOW_NAME)),
@@ -1331,6 +1335,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
         case AppMenuCommand::ToggleParticleEffect:
             showEditorWindow(particleEffectWindow);
             break;
+        case AppMenuCommand::ToggleVisualEffectDesigner:
+            vfxDesignerWindow->requestFocus();
+            break;
         case AppMenuCommand::ToggleSpriteNormals:
             spriteNormalsWindow->open();
             break;
@@ -1574,6 +1581,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::AssetsCreateTitleArt:
             projectWindow->createAsset(AssetCreateKind::TitleArt, projectWindow->createTargetDirectory());
+            break;
+        case AppMenuCommand::AssetsCreateVisualEffect:
+            projectWindow->createAsset(AssetCreateKind::VisualEffect, projectWindow->createTargetDirectory());
             break;
         case AppMenuCommand::AddCameraShakerToMainCamera: {
             SceneProject* scene = project.getSelectedScene();
@@ -2592,6 +2602,8 @@ void editor::App::buildDefaultLayout(){
     ImGui::DockBuilderDockWindow(AudioMixerWindow::WINDOW_NAME, dock_id_middle_top);
     // the Particle Effect window: a preview and its timing, as wide as the views
     ImGui::DockBuilderDockWindow(ParticleEffectWindow::WINDOW_NAME, dock_id_middle_top);
+    // the Visual Effect Designer: preview-first, beside Scene and Game (VFX R78), docked here only
+    ImGui::DockBuilderDockWindow(VisualEffectDesignerWindow::WINDOW_NAME, dock_id_middle_top);
     // the baker too (its preview), so the Inspector entries that open it stay in view
     ImGui::DockBuilderDockWindow(VertexAnimationBakerWindow::WINDOW_NAME, dock_id_middle_top);
     // the Sprite Normal Map window: a preview too
@@ -2857,6 +2869,14 @@ void editor::App::setup() {
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
+    // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
+    // A waiting preview waits for the Engine's frame work (loaded textures handed over, shader variants
+    // and pipelines made, the frame index its effects prepare by), which runs only when a scene draws:
+    // without a scene to redraw a headless editor's first preview of a pattern or variant never ended
+    vfxedit::installVfxPreviews(&project, [this]() {
+        requestRedraw();
+        if (SceneProject* selected = project.getSelectedScene()) selected->needUpdateRender = true;
+    });
 
     // Title Art (S80 R6, R34, R50): a changed document (commit, undo, redo, outside edit, a font
     // or image it reads) rebakes with Auto Bake and its thumbnail is drawn again
@@ -3277,7 +3297,7 @@ void editor::App::show(){
         // the Animator, Particle Effect and graph windows edit project assets (their selection in the Inspector too)
         // the Sprite Preview's Exclude from Import is a project step (the file's .meta)
         if (projectWindow->isFocused() || jobsMemoryWindow->isFocused() || animationStatisticsWindow->isFocused() || animatorWindow->isFocused() ||
-                particleEffectWindow->isFocused() || noiseGraphWindow->isFocused() || spritePreviewWindow->isFocused() || GraphEditorWindow::focused() ||
+                particleEffectWindow->isFocused() || vfxDesignerWindow->isFocused() || noiseGraphWindow->isFocused() || spritePreviewWindow->isFocused() || GraphEditorWindow::focused() ||
                 (focusedWindowName() == InspectorWindow::WINDOW_NAME &&
                  (animatorWindow->inspectorShowsSelection() || GraphEditorWindow::anyInspectorShowsSelection() || inspectorWindow->showsProjectAsset()))) {
             lastFocusedWindow = LastFocusedWindow::Resources;
@@ -3418,6 +3438,8 @@ void editor::App::show(){
     textureSynthesisWindow->show();
     audioMixerWindow->show();
     particleEffectWindow->show();
+    // closed, it returns at once (VFX R57)
+    vfxDesignerWindow->show();
     soundBrowserWindow->show();
     audioCapturesWindow->show();
     // also the tick of its workers (Lospec, Usage, From Texture) with the window closed
@@ -4587,8 +4609,8 @@ void editor::App::engineRender(){
     // a frame that began drawing (EditorFrame: frameReady): PoseRender::renderNow may draw
     // from here on, main-thread tasks included, until the end of this function
     struct PoseFrameScope {
-        PoseFrameScope() { PoseRender::setInEditorFrame(true); ParticleEffectPreview::setInEditorFrame(true); }
-        ~PoseFrameScope() { PoseRender::setInEditorFrame(false); ParticleEffectPreview::setInEditorFrame(false); }
+        PoseFrameScope() { PoseRender::setInEditorFrame(true); ParticleEffectPreview::setInEditorFrame(true); vfxedit::setVfxPreviewInEditorFrame(true); }
+        ~PoseFrameScope() { PoseRender::setInEditorFrame(false); ParticleEffectPreview::setInEditorFrame(false); vfxedit::setVfxPreviewInEditorFrame(false); }
     } poseFrameScope;
 
     processMainThreadTasks();
@@ -4948,6 +4970,8 @@ void editor::App::engineRender(){
     }
     // the Title Designer's canvas (a private scene; it draws only on change, S82 R66)
     editor::titledesigner::TitleCanvasView::processFrame();
+    // the Visual Effect stages (they draw only while playing or changed) and thumbnails
+    vfxedit::processVfxPreviewFrame();
     // Title Art: every preview of the editor within one budget (S80 R45), then Auto Bake's slice
     // (the budget is Preferences > Title Designer > Preview Budget, S82 R67)
     TitlePreviewQueue::editor().runFrame(titleDesignerWindow->previewBudgetMs());
@@ -5899,6 +5923,7 @@ void editor::App::shutdownBackgroundWork() {
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
+    vfxedit::uninstallVfxPreviews();
 }
 
 void editor::App::engineViewDestroyed(){
@@ -5913,6 +5938,7 @@ void editor::App::engineViewDestroyed(){
     PoseRender::releaseGpu();
     VatPreviewView::releaseGpu();
     editor::titledesigner::TitleCanvasView::releaseGpu();
+    vfxedit::releaseVfxPreviewGpu();
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
     procmat::ProceduralRun::releaseGpu();
@@ -5974,6 +6000,10 @@ void editor::App::clearSceneWindowState(uint32_t sceneId) {
         particleEffectWindow->clearSceneState(sceneId);
     }
 
+    if (vfxDesignerWindow) {
+        vfxDesignerWindow->clearSceneState(sceneId);
+    }
+
     if (avatarWindow) {
         avatarWindow->clearSceneState(sceneId);
     }
@@ -6007,6 +6037,7 @@ void editor::App::prepareForProjectSwitch() {
     textureSynthesisWindow->resetForProjectSwitch();
     audioMixerWindow->resetForProjectSwitch();
     particleEffectWindow->resetForProjectSwitch();
+    vfxDesignerWindow->resetForProjectSwitch();
     soundBrowserWindow->resetForProjectSwitch();
     GraphEditorWindow::prepareAllForProjectSwitch();
     audioCapturesWindow->resetForProjectSwitch();
@@ -6617,7 +6648,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      variants of @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
     // v80: material Tiling and Offset (#592; after #377's v79): the texture rect moves the first UV set only (mesh.vert,
     //      surface_vs.glsl), and GBUFFER 'Trt' (gbuffer.vert).
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v80";
+    // v81: Visual Effects (docs/specs/VFX-visual-effects.md R11, R34, R47, D5; after main's v80): an Analytic particle
+    //      effect on its bound path, PARTICLES 'Pth' 15 (PARTICLE_PATH: u_vs_particlesPath, the Path shape and Follow
+    //      Path in includes/particles_analytic_vs.glsl); the VFX_SCREEN type (vfx_screen.frag); and the lines
+    //      manifests that may @require scenedepth (a library:vfx_ribbon variant's SURFACE_SCENE_DEPTH).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v81";
 }
 
 void editor::App::pushTabNotificationStyle(){
@@ -6799,6 +6834,15 @@ void editor::App::openParticleEffectSubtree(uint32_t sceneId, uint32_t root){
     particleEffectWindow->openSubtree(sceneId, (Entity)root);
 }
 
+void editor::App::openVisualEffect(Project* target, const std::filesystem::path& absolutePath){
+    // the Project window's double-click and the Inspector's Open in Visual Effect Designer (VFX R59, R60)
+    std::string error;
+    if (!vfxDesignerWindow->open(absolutePath, &error)) {
+        EditorHost::openVisualEffect(target, absolutePath);
+        registerAlert("Visual Effect Designer", error);
+    }
+}
+
 void editor::App::openTextureSynthesis(const std::filesystem::path& image, bool editRecipe){
     if (!editRecipe) {
         textureSynthesisWindow->openWithExample(image);
@@ -6853,6 +6897,7 @@ namespace {
                       editor::TextureSynthesisWindow* textureSynthesis, editor::PhysicsPlacementWindow* physicsPlacement,
                       editor::PoseAnimationWindow* poseAnimation, editor::VertexAnimationBakerWindow* vertexAnimationBaker, editor::AnimatorWindow* animator,
                       editor::AudioMixerWindow* audioMixer, editor::ParticleEffectWindow* particleEffect,
+                      editor::VisualEffectDesignerWindow* vfxDesigner,
                       editor::GraphEditorWindow* graphEditor, editor::ProceduralMaterialWindow* proceduralMaterial,
                       editor::NoiseGraphWindow* noiseGraph, editor::VoxelEditWindow* voxelVolume, editor::VoxelSliceView* voxelSlice) {
         visit(editor::GameWindow::WINDOW_NAME, game);
@@ -6880,6 +6925,7 @@ namespace {
         visit(editor::VertexAnimationBakerWindow::WINDOW_NAME, vertexAnimationBaker);
         visit(editor::AudioMixerWindow::WINDOW_NAME, audioMixer);
         visit(editor::ParticleEffectWindow::WINDOW_NAME, particleEffect);
+        visit(editor::VisualEffectDesignerWindow::WINDOW_NAME, vfxDesigner);
         visit(editor::GraphEditorWindow::WINDOW_NAME, graphEditor);
         visit(editor::ProceduralMaterialWindow::WINDOW_NAME, proceduralMaterial);
         visit(editor::NoiseGraphWindow::WINDOW_NAME, noiseGraph);
@@ -6903,7 +6949,7 @@ std::map<std::string, bool> editor::App::panelStates() const{
                  mcpActivityWindow, systemsWindow, missingAssetsWindow, assetReferencesWindow, jobsMemoryWindow, animationStatisticsWindow, profilerWindow,
                  frameDebuggerWindow, undoHistoryWindow, playModeChangesWindow, gameWindow, bookmarksWindow,
                  textureSynthesisWindow, physicsPlacementWindow, poseAnimationWindow, vertexAnimationBakerWindow, animatorWindow,
-                 audioMixerWindow, particleEffectWindow, graphEditorWindow, proceduralMaterialWindow, noiseGraphWindow, voxelEditWindow, voxelSliceView);
+                 audioMixerWindow, particleEffectWindow, vfxDesignerWindow, graphEditorWindow, proceduralMaterialWindow, noiseGraphWindow, voxelEditWindow, voxelSliceView);
     return panels;
 }
 
@@ -6916,7 +6962,7 @@ void editor::App::applyPanelStates(const std::map<std::string, bool>& panels){
        mcpActivityWindow, systemsWindow, missingAssetsWindow, assetReferencesWindow, jobsMemoryWindow, animationStatisticsWindow, profilerWindow,
        frameDebuggerWindow, undoHistoryWindow, playModeChangesWindow, gameWindow, bookmarksWindow,
                  textureSynthesisWindow, physicsPlacementWindow, poseAnimationWindow, vertexAnimationBakerWindow, animatorWindow,
-                 audioMixerWindow, particleEffectWindow, graphEditorWindow, proceduralMaterialWindow, noiseGraphWindow, voxelEditWindow, voxelSliceView);
+                 audioMixerWindow, particleEffectWindow, vfxDesignerWindow, graphEditorWindow, proceduralMaterialWindow, noiseGraphWindow, voxelEditWindow, voxelSliceView);
 }
 
 void editor::App::applyDefaultLayout(){
@@ -6933,6 +6979,7 @@ void editor::App::applyDefaultLayout(){
     textureSynthesisWindow->setOpen(false);
     audioMixerWindow->setOpen(false);
     particleEffectWindow->setOpen(false);
+    vfxDesignerWindow->setOpen(false);
     graphEditorWindow->setOpen(false);
     proceduralMaterialWindow->setOpen(false);
     vertexAnimationBakerWindow->setOpen(false);
@@ -7120,6 +7167,7 @@ void editor::App::applyPanelVisibilitySettings() {
     spriteNormalsWindow->setOpen(visibility.spriteNormals);
     pixelArtCleanupWindow->setOpen(visibility.pixelArtCleanup);
     titleDesignerWindow->restoreFromSettings();
+    vfxDesignerWindow->restoreFromPrefs();
     vertexAnimationBakerWindow->setOpen(visibility.vertexAnimationBaker);
     physicsPlacementWindow->setOpen(visibility.physicsPlacement);
     mcpActivityWindow->setOpen(visibility.mcp);

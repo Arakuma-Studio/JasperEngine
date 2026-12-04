@@ -242,6 +242,13 @@ double HitStop::deltaFor(Scene* scene, Entity entity, double dt){
     return s.frameFactor > 0.0 ? dt / s.frameFactor : s.unfrozenDelta;
 }
 
+double HitStop::deltaForScene(Scene* scene, double dt, bool exempt){
+    const HitStopState& s = state();
+    // in no list: a world hit's delta is already the frozen one, an `only` hit's runs
+    if (!s.frameActive || !scene || !exempt || s.onlyMode) return dt;
+    return s.frameFactor > 0.0 ? dt / s.frameFactor : s.unfrozenDelta;
+}
+
 double HitStop::beginFrame(double unscaledDelta, double unfrozenDelta){
     HitStopState& s = state();
     s.unfrozenDelta = unfrozenDelta;

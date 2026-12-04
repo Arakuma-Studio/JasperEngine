@@ -16,6 +16,8 @@
 
 namespace jasperengine { namespace particles {
 
+    struct ParticlePath;
+
     inline constexpr uint32_t kChunkSize = 4096;       // particles per update work unit
     inline constexpr uint32_t kSpawnBatch = 1024;      // particles per spawn staging batch
 
@@ -170,6 +172,11 @@ namespace jasperengine { namespace particles {
         uint32_t spreadBase = 0, spreadCount = 0;
         // the noise field's scroll so far (a scroll speed that is not a constant)
         float noiseScroll = 0.0f;
+        // the path the Path shape and Follow Path read (VFX R11; null: the unit segment), and the
+        // emitter's time in its cycle at the tick's start (the Path shape's Loop and Ping-Pong
+        // phase is that of the birth, so a loop repeats)
+        const ParticlePath* path = nullptr;
+        float cycleTime = 0.0f;
     };
 
     // The kernels of one back end (ParticleKernels.h instantiates them per back end)

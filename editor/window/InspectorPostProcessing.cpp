@@ -620,18 +620,10 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
 }
 
 void editor::InspectorWindow::applyPostProcessingPreset(SceneProject* sceneProject, const PostProcessingPreset& preset){
-    const uint32_t sceneId = sceneProject->id;
-    PostProcessingSettings settings;
-    bool wroteCopy = false;
+    // the settings, a data preset's pass list and a built-in palette's copy: one undo step
     std::string error;
-    if (!resolvePostProcessingPreset(*project, preset, settings, wroteCopy, error)) {
-        Out::warning("The %s preset's palette: %s", preset.name.c_str(), error.c_str());
-        return;
-    }
-    CommandHandle::get(sceneId)->addCommandNoMerge(makePostProcessingCommand(project, sceneId, settings, "Apply " + preset.name + " Preset"));
-    // the built-in palette's copy and the preset: one undo step
-    if (wroteCopy)
-        editor::pixelart::linkPaletteCopy(*project, sceneId);
+    if (!applyPostProcessingPresetToScene(*project, sceneProject->id, preset, error))
+        Out::warning("%s", error.c_str());
 }
 
 void editor::InspectorWindow::drawPostProcessingPaletteField(SceneProject* sceneProject, const PostProcessingSettings& settings){
@@ -769,7 +761,8 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
 
     // ---- presets: the whole struct in one step
     {
-        const PostProcessingPreset* matched = matchPostProcessingPreset(settings, project);
+        const std::vector<PostProcessPass>& scenePasses = sceneProject->scene->getPostProcessPasses();
+        const PostProcessingPreset* matched = matchPostProcessingPreset(settings, project, &scenePasses);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Preset");
         ImGui::SameLine();
@@ -779,7 +772,7 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
                 if (ImGui::Selectable(preset.name.c_str(), matched == &preset) && matched != &preset)
                     applyPostProcessingPreset(sceneProject, preset);
                 if (ImGui::IsItemHovered()) {
-                    const PostProcessingCost cost = estimatePostProcessingCost(preset.settings, {}, false);
+                    const PostProcessingCost cost = estimatePostProcessingCost(preset.settings, preset.passes, false);
                     postProcessingWrappedTooltip(preset.description + "\n\nEstimate: " + std::to_string(cost.engine.passCount) + " passes, " +
                                    formatFloat(cost.engine.fullscreen) + " screens shaded (Unity URP: " +
                                    std::to_string(cost.urp.passCount) + " passes, " + formatFloat(cost.urp.fullscreen) + ").");

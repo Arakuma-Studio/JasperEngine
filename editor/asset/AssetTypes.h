@@ -63,7 +63,8 @@ namespace jasperengine::editor {
         // The file an in-file identity lives in: the asset, or a folder asset's manifest.yaml
         static std::filesystem::path identityFileOf(const std::filesystem::path& assetPath);
         // Files with a tracked extension that are not assets: project.yaml and the files the
-        // editor generates in the project root (CMakeLists.txt, ProjectBuild.cmake, ...)
+        // editor generates in the project root (CMakeLists.txt, ProjectBuild.cmake, ...), and every
+        // file below the project's top EditorSettings folder (the editor's libraries)
         static bool isExcludedFile(const std::filesystem::path& projectRelative);
 
         // The extensions of a type, for docs and filters

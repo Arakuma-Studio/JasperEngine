@@ -1,7 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S49's GPU acceptance (docs/specs/S49-pixel-particles.md AC2, AC3, AC6, AC8): pixel particles drawn
+// S49's GPU acceptance (docs/specs/S49-pixel-particles.md AC2, AC3, AC6, AC8) and VFX AC9 (the Path
+// shape and Follow Path, docs/specs/VFX-visual-effects.md): pixel particles drawn
 // on the headless device (glcore, gles3, Vulkan on lavapipe) by an orthographic camera one world
 // unit a pixel (PPU 1, no Pixel Perfect Camera: the orthographic grid of R2), read back and
 // compared with the CPU twins: the shape rules (particles/ParticlePixel), the Bayer table
@@ -20,6 +21,7 @@
 #include "particles/ParticlePixel.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/PixelSnap.h"
+#include "shader/ShaderBuildTypes.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "subsystem/ParticleSystemState.h"
 #include "subsystem/RenderSystem.h"
@@ -35,6 +37,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <memory>
 #include <regex>
@@ -533,6 +536,125 @@ TEST_F(ParticlesPixelGpu, AnalyticMatchesCpu){
         EXPECT_LE((double)(unlit + stray), 0.001 * (double)pixels) << counts;
         EXPECT_EQ(far, 0u) << counts;
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// VFX AC9 (R11, D5): the Path shape (Loop along a bound spiral, a ring of radius around it) and
+// Follow Path (Travel, Radius, Orbit), drawn by the 'Pth' variant from its second block at several
+// times: the lit pixels are the CPU twin's snapped particles, pixel for pixel; 0.1 % may differ, by
+// one pixel at most. The twin is the Simulated integration's closed form
+// (AnalyticParticles.FollowPathMatchesTheSimulatedIntegration)
+TEST_F(ParticlesPixelGpu, PathAnalyticMatchesCpu){
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::setView(256, 256, 256, 256, Scaling::LETTERBOX);
+    // the rings leave the view plane: depth wide enough for all of them
+    camera.setNearClip(-1000.0f);
+    camera.setFarClip(1000.0f);
+    // a spiral in the view plane, its normals out of the screen
+    Vector3 points[kPathMaxSamples], normals[kPathMaxSamples];
+    for (uint32_t i = 0; i < kPathMaxSamples; i++){
+        const float t = (float)i / (float)(kPathMaxSamples - 1);
+        const float r = 20.0f + 80.0f * t;
+        points[i] = Vector3(r * std::cos(9.0f * t), r * std::sin(9.0f * t), 0.0f);
+        normals[i] = Vector3(0.0f, 0.0f, 1.0f);
+    }
+    const ParticlePath path = ParticlePath::fromPoints(points, normals, kPathMaxSamples, false);
+
+    ParticleEffectDocument d;
+    d.simulationMode = SimulationMode::Analytic;
+    d.looping = true;
+    d.prewarm = true;
+    d.duration = 4.0f;
+    d.main.startLifetime = MinMaxCurve::twoConstants(1.0f, 2.5f);
+    d.main.startSpeed = MinMaxCurve(0.0f);
+    d.main.startSize = MinMaxCurve(1.0f);
+    d.emission.rateOverTime = MinMaxCurve(1500.0f);
+    d.shape.shape = ShapeType::Path;
+    d.shape.radius = 3.0f;
+    d.shape.arcMode = ShapeMultiMode::Loop;
+    d.shape.arcSpeed = MinMaxCurve(0.75f);   // three times along the path a loop
+    d.followPath.present = true;
+    d.followPath.travel = MinMaxCurve::fromCurve(Curve::linear(0.0f, 0.3f));
+    d.followPath.radius = MinMaxCurve::fromCurve(Curve::linear(0.0f, 6.0f));
+    d.followPath.orbit = 1.5f;
+    d.pixelArt.present = true;
+    d.pixelArt.fade = PixelFade::Cutout;
+    d.renderer.renderMode = RenderMode::Pixel;
+    d.renderer.pixelShape = PixelShape::Dot;
+    ParticleSystem& ps = add(Vector3(128.0f, 128.0f, 0.0f), d, 31);
+    ASSERT_TRUE(render(0.05));
+    ParticleSystemState* state = scene.getComponent<ParticleSystemComponent>(ps.getEntity()).state.get();
+    ASSERT_TRUE(state && state->runtime.isAnalytic());
+    ASSERT_TRUE(state->runtime.analytic()->usesPath);
+    state->runtime.setPath(path);
+    EXPECT_TRUE(state->render.properties & shaderPropertyBit(15)) << "the 'Pth' variant draws it";
+
+    size_t particles = 0, pixels = 0, lit = 0, unlit = 0, stray = 0, far = 0;
+    for (int i = 0; i < 5; i++){
+        const double t = 0.41 + 0.97 * i;
+        ASSERT_TRUE(render(t));
+        GpuEnvironment::drawFrames(2);
+        const ParticlesPixelShot image = particlesPixelReadImage();
+        const int w = image.width, h = image.height;
+        std::vector<uint8_t> expected((size_t)w * h, 0), drawn((size_t)w * h, 0);
+        const AnalyticProgram& program = *state->runtime.analytic();
+        ASSERT_EQ(std::memcmp(program.path.samples, path.samples, sizeof(path.samples)), 0) << "the bound path, through the seek";
+        for (uint32_t s = 0; s < program.slotCount; s++){
+            const AnalyticParticle p = AnalyticParticles::evaluate(program, s);
+            if (!p.alive) continue;
+            const int x = (int)pixelart::snap(128.0f + p.position.x - 0.5f), y = (int)pixelart::snap(128.0f + p.position.y - 0.5f);
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            expected[(size_t)y * w + x] = 1;
+            particles++;
+        }
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                drawn[(size_t)y * w + x] = image.at(x, y) != kParticlesPixelBlack ? 1 : 0;
+        auto near = [&](const std::vector<uint8_t>& set, int x, int y){
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++){
+                    const int nx = x + dx, ny = y + dy;
+                    if (nx >= 0 && ny >= 0 && nx < w && ny < h && set[(size_t)ny * w + nx]) return true;
+                }
+            return false;
+        };
+        for (int y = 0; y < h; y++){
+            for (int x = 0; x < w; x++){
+                const bool e = expected[(size_t)y * w + x] != 0, g = drawn[(size_t)y * w + x] != 0;
+                pixels += e ? 1 : 0;
+                lit += g ? 1 : 0;
+                if (e && !g){
+                    unlit++;
+                    far += near(drawn, x, y) ? 0 : 1;
+                }else if (g && !e){
+                    stray++;
+                    far += near(expected, x, y) ? 0 : 1;
+                }
+            }
+        }
+        if (i == 0 && std::getenv("JASPER_TEST_WRITE_ACTUAL")){
+            // the read-back and the twin's pixels side by side, for a failure's evidence
+            std::vector<uint8_t> both((size_t)w * 2 * h * 4, 0);
+            for (int y = 0; y < h; y++){
+                for (int x = 0; x < w; x++){
+                    uint8_t* left = &both[((size_t)(h - 1 - y) * w * 2 + x) * 4];
+                    uint8_t* right = left + (size_t)w * 4;
+                    left[0] = left[1] = left[2] = drawn[(size_t)y * w + x] ? 255 : 0;
+                    right[0] = right[1] = right[2] = expected[(size_t)y * w + x] ? 255 : 0;
+                    left[3] = right[3] = 255;
+                }
+            }
+            writePng(getOutputDirectory() + "/particles_path_analytic_vs_cpu.png", both, w * 2, h);
+        }
+    }
+    const std::string counts = std::to_string(particles) + " particles on " + std::to_string(pixels) + " pixels, " + std::to_string(lit) +
+                               " lit, " + std::to_string(unlit) + " unlit, " + std::to_string(stray) + " stray, " + std::to_string(far) +
+                               " more than a pixel off";
+    std::printf("[gpu] PathAnalyticMatchesCpu %s\n", counts.c_str());
+    EXPECT_GT(particles, 8000u) << counts;
+    EXPECT_GT(pixels, 2000u) << counts;
+    EXPECT_LE((double)(unlit + stray), 0.001 * (double)pixels) << counts;
+    EXPECT_EQ(far, 0u) << counts;
     EXPECT_NO_ENGINE_ERRORS();
 }
 

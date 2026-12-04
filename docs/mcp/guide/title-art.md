@@ -413,6 +413,12 @@ sheet on your own text before applying. Items with `available: false` need a typ
 lacks. Pack fonts list under `kind: fonts` (`pack: true`): a look names a pair `{latin, ja}`, the
 first apply copies the face (with its OFL.txt) into `assets/TitleArt/Fonts/`.
 
+Comic sound effects (onomatopoeia such as ドン!, ゴゴゴ, BAM!): the `sfx` family's templates
+(`sfx/impact`, `sfx/rumble`, `sfx/bang`, `sfx/slash`, `sfx/pop`, `sfx/emote`). Each scatters the
+letters of whatever text it gets, outlines them dark with a white keyline, and plays one
+animation, `SFX`: a punch-in within 0.2 s, a hold, a fade out by 1.2 s. Make one with
+`edit_title {path, create: {template: "sfx/impact", text: "ドン!"}}`.
+
 Save your own: `save_look {layer, name, scope: project | user}`, `save_color_scheme {layer?, name}`,
 `save_template {name, placeholders?}` (expose the title's text first), `copy_library_item {ref, to}`,
 `delete_library_item {ref}` (the last two need no `path`). The whole catalogue by family:

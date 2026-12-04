@@ -642,6 +642,8 @@ namespace {
             case ShapeType::Circle: p.kind = SpawnShapeKind::Circle; break;
             case ShapeType::Donut: p.kind = SpawnShapeKind::Donut; break;
             case ShapeType::Edge: p.kind = SpawnShapeKind::Edge; break;
+            // along the bound path (VFX R11): radius and thickness make its ring, the arc's mode its place
+            case ShapeType::Path: p.kind = SpawnShapeKind::Path; break;
             case ShapeType::Box:
             case ShapeType::Rectangle:
                 // the scale is the size of the box
@@ -910,6 +912,10 @@ void ParticleCompiler::shapeOutline(const ShapeModule& s, std::vector<Vector3>& 
             segment(Vector3(0.0f, -0.25f, 0.0f), Vector3(0.0f, 0.25f, 0.0f));
             segment(Vector3(0.0f, 0.0f, -0.25f), Vector3(0.0f, 0.0f, 0.25f));
             break;
+        case ShapeType::Path:
+            // the host binds the path: the effect alone runs on the unit segment along +X
+            segment(Vector3(0.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+            break;
     }
 }
 
@@ -1040,12 +1046,17 @@ void ParticleCompiler::compile(const ParticleEffectDocument& d, const CompileEnv
     if (collisionOn && d.collision.settleSpeed > 0.0f) need({ChSettled});
     const bool trailsOn = on(d.trails.present, d.trails.enabled) && d.trails.mode == TrailMode::PerParticle;
     if (trailsOn) need({ChTrailSlot});
+    // the bound path (VFX R11): Follow Path keeps where on it each particle was born
+    const bool followOn = on(d.followPath.present, d.followPath.enabled);
+    prog.pathShape = on(d.shape.present, d.shape.enabled) && d.shape.shape == ShapeType::Path;
+    prog.followPath = followOn;
+    if (followOn) need({ChPathU});
     {
         // the renderer draws along the velocity: the animated part is kept for it (the total
         // velocity, Unity's)
         const RendererModule& rm = d.renderer;
         const VelocityOverLifetimeModule& v = d.velocityOverLifetime;
-        const bool animated = noiseOn || (on(v.present, v.enabled) &&
+        const bool animated = noiseOn || followOn || (on(v.present, v.enabled) &&
             !(v.x.isZero() && v.y.isZero() && v.z.isZero() && v.orbitalX.isZero() && v.orbitalY.isZero() &&
               v.orbitalZ.isZero() && v.radial.isZero()));
         const bool alongVelocity = rm.renderMode == RenderMode::StretchedBillboard ||
@@ -1304,6 +1315,21 @@ void ParticleCompiler::compile(const ParticleEffectDocument& d, const CompileEnv
         if (n.quality == NoiseQuality::Low)
             np.lowField = bakeLowField(cx, np.seed);
         prog.updateOps.push_back({OpCode::Noise, cx.pool.add(np)});
+    }
+
+    if (followOn){
+        // the path's frame is the shape's: the Path shape's ring and the shape's rotation and scale
+        const ShapeParams shape = prog.param<ShapeParams>(prog.spawnOps.front().params);
+        const FollowPathModule& fm = d.followPath;
+        FollowPathParams fp;
+        fp.pathShape = shape.kind == SpawnShapeKind::Path ? 1 : 0;
+        fp.radius = shape.radius;
+        fp.innerRatio = shape.innerRatio;
+        fp.orbit = fm.orbit * 6.28318530717958647692f;
+        std::memcpy(fp.shapeLinear, shape.transform, sizeof(fp.shapeLinear));
+        fp.travel = cx.curve(fm.travel, ModuleId::FollowPath, 1);
+        fp.distance = cx.curve(fm.radius, ModuleId::FollowPath, 2);
+        prog.updateOps.push_back({OpCode::FollowPath, cx.pool.add(fp)});
     }
 
     {
@@ -1739,7 +1765,8 @@ bool ParticleProgram::sameStructure(const ParticleProgram& other) const{
     if (trails.enabled != other.trails.enabled || (trails.enabled && (trails.mode != other.trails.mode || trails.maxPoints != other.trails.maxPoints ||
                                                                       trails.ratio != other.trails.ratio)))
         return false;
-    return render.mode == other.render.mode && render.mesh == other.render.mesh && subEmitters == other.subEmitters && analytic == other.analytic;
+    return render.mode == other.render.mode && render.mesh == other.render.mesh && subEmitters == other.subEmitters && analytic == other.analytic &&
+           pathShape == other.pathShape;
 }
 
 uint32_t ParticleProgram::capacityHint() const{
@@ -1811,7 +1838,7 @@ const char* channelName(Channel channel){
         "startSizeZ", "quatX", "quatY", "quatZ", "quatW", "angVelX", "angVelY", "angVelZ", "colorR", "colorG", "colorB",
         "colorA", "accelX", "accelY", "accelZ", "frame", "noiseSize", "planeNX", "planeNY", "planeNZ", "planeD", "planeTick",
         "trailSlot", "animVelX", "animVelY", "animVelZ", "parentId", "followQuatX", "followQuatY", "followQuatZ", "followQuatW",
-        "followSize", "settled"};
+        "followSize", "settled", "pathU"};
     return channel < ChCount ? names[channel] : "?";
 }
 

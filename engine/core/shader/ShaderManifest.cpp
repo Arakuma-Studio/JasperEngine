@@ -373,7 +373,32 @@ namespace {
         std::map<std::string, std::shared_ptr<const ShaderManifest>> manifests;
         std::set<std::string> reported; // missing sources already logged
         ShaderManifests::SourceReader forkReader = readAssetFile;
+        // a game's assets directory, project-relative (setForkAssetsDir)
+        std::string forkAssetsDir;
     };
+
+    // a fork file at its path, else below the assets directory: a fork is named by its
+    // project-relative path or relative to the assets directory, as the editor finds it
+    // (Project::findShaderFile), and an export ships its files once, at the first (S98 REQ-11)
+    bool readFork(const ShaderManifests::SourceReader& reader, const std::string& assetsDir, const std::string& path, std::string& content){
+        if (!reader)
+            return false;
+        if (reader(path, content))
+            return true;
+        return !assetsDir.empty() && reader(assetsDir + "/" + path, content);
+    }
+
+    // what a new reader or assets directory may read otherwise: the library's stay
+    void forgetForkManifests(ManifestCache& c){
+        for (auto it = c.manifests.begin(); it != c.manifests.end();){
+            if (!ShaderReference::isLibrary(it->first)){
+                c.reported.erase(it->first);
+                it = c.manifests.erase(it);
+            }else{
+                ++it;
+            }
+        }
+    }
 
     ManifestCache& cache(){
         static ManifestCache* c = new ManifestCache();
@@ -1303,8 +1328,9 @@ void ShaderManifest::checkComplete(const std::string& file, bool library){
                 break;
             }
         }
-        if (hasType && type != ShaderType::MESH && type != ShaderType::POINTS && type != ShaderType::PARTICLES)
-            report(line, "@require scenedepth / scenecolor needs @shader mesh, points or particles");
+        // (lines: a ribbon drawn in the transparent queue, a Visual Effect's)
+        if (hasType && type != ShaderType::MESH && type != ShaderType::POINTS && type != ShaderType::PARTICLES && type != ShaderType::LINES)
+            report(line, "@require scenedepth / scenecolor needs @shader mesh, points, particles or lines");
     }
     for (const ShaderManifestTexture& texture : textures){
         if (texture.uniform == "u_sceneDepthTexture" || texture.uniform == "u_sceneColorTexture")
@@ -2284,11 +2310,11 @@ std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& re
         std::string vertFile, fragFile;
         ShaderVariantCompiler::getCustomShaderPaths(base, vertFile, fragFile);
         std::string content;
-        if (c.forkReader && c.forkReader(fragFile, content)){
+        if (readFork(c.forkReader, c.forkAssetsDir, fragFile, content)){
             found = true;
             manifest->parse(content, fragFile);
             manifest->litStochasticParams = ShaderManifest::definesLitStochasticParams(content);
-            if (c.forkReader(vertFile, content)){
+            if (readFork(c.forkReader, c.forkAssetsDir, vertFile, content)){
                 manifest->parse(content, vertFile);
                 if (manifest->present)
                     manifest->checkVertexHooks(content, vertFile);
@@ -2316,24 +2342,30 @@ void ShaderManifests::setForkReader(SourceReader reader){
     ManifestCache& c = cache();
     std::lock_guard<std::mutex> lock(c.mutex);
     c.forkReader = reader ? reader : SourceReader(readAssetFile);
-    for (auto it = c.manifests.begin(); it != c.manifests.end();){
-        if (!ShaderReference::isLibrary(it->first)){
-            c.reported.erase(it->first);
-            it = c.manifests.erase(it);
-        }else{
-            ++it;
-        }
-    }
+    forgetForkManifests(c);
+}
+
+void ShaderManifests::setForkAssetsDir(const std::string& dir){
+    ManifestCache& c = cache();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    const std::string next = ShaderVariantCompiler::isSafeRelativePath(dir) && dir != "." ? dir : std::string();
+    if (next == c.forkAssetsDir)
+        return;
+    c.forkAssetsDir = next;
+    // a fork that did not read before may now
+    forgetForkManifests(c);
 }
 
 bool ShaderManifests::readForkFile(const std::string& path, std::string& content){
     SourceReader reader;
+    std::string assetsDir;
     {
         ManifestCache& c = cache();
         std::lock_guard<std::mutex> lock(c.mutex);
         reader = c.forkReader;
+        assetsDir = c.forkAssetsDir;
     }
-    return reader && reader(path, content);
+    return readFork(reader, assetsDir, path, content);
 }
 
 void ShaderManifests::clearForks(){

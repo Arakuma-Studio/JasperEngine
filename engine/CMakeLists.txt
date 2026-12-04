@@ -70,6 +70,9 @@ option(JASPERENGINE_SOUND_LAYER "Compile Sound Events, triggers, free voices and
 option(JASPERENGINE_NOISE "Compile the noise library and Noise Graphs for scripts and voxels" ON)
 # dialogue-graphs.md R15: .dialogue graphs, the Dialogue Runner and the Dialogue Lua API
 option(JASPERENGINE_DIALOGUE "Compile dialogue graphs and the Dialogue Runner" ON)
+# VFX R58: the Visual Effect system (VfxSystem) that plays .vfx effects; the component, its
+# reflection and Lua names stay in every build (stubs without the module)
+option(JASPERENGINE_VFX "Compile the Visual Effect system that plays .vfx effects" ON)
 # Input scripts (S34 module inputscripts; input-recorder-and-input-scripts.md Deviations): the
 # interpreter, the recorder, checkpoints, --input-script and Lua's InputRecording and InputReplay.
 # A player leaves it out when its project uses none of them; its sources then compile to nothing
@@ -1857,6 +1860,7 @@ set(JASPERENGINE_SRCS
     core/object/SortingGroup.cpp
     core/object/Outline.cpp
     core/object/DecalProjector.cpp
+    core/object/VisualEffect.cpp
     core/object/SpriteSkin.cpp
     core/object/tilemap/Grid.cpp
     core/object/tilemap/TilemapLayer.cpp
@@ -2043,6 +2047,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/SortingClassesLua.cpp
     core/script/binding/OutlineLua.cpp
     core/script/binding/DecalProjectorLua.cpp
+    core/script/binding/VisualEffectLua.cpp
     core/script/binding/SpriteSkinLua.cpp
     # S94 Property Overrides (MaterialPropertyBlock)
     core/script/binding/MaterialPropertyBlockLua.cpp
@@ -2378,6 +2383,14 @@ endif()
 # Splines (S18): the core, geometry and layouts (no contraction, bit-identical output)
 include(core/spline/SplineSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_SPLINE_SRCS})
+# Visual Effects (VFX): the .vfx document, its codec, field tables and paths in every build
+include(core/vfx/VfxSources.cmake)
+list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VFX_SRCS})
+# the `vfx` module (R58): the evaluator, the effect instances, their render services and the
+# system that plays them in a scene
+if(JASPERENGINE_VFX)
+    list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VFX_MODULE_SRCS} core/subsystem/VfxSystem.cpp)
+endif()
 # Pixel art (S43): colour maths and palettes (no contraction, bit-identical output)
 include(core/pixelart/PixelArtSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_PIXELART_SRCS})
@@ -2631,6 +2644,7 @@ target_compile_definitions(jasperengine
         JASPERENGINE_TERRAIN_WORLD=$<BOOL:${JASPERENGINE_TERRAIN_WORLD}>
         JASPERENGINE_SOUND_LAYER=$<BOOL:${JASPERENGINE_SOUND_LAYER}>
         JASPERENGINE_DIALOGUE=$<BOOL:${JASPERENGINE_DIALOGUE}>
+        JASPERENGINE_VFX=$<BOOL:${JASPERENGINE_VFX}>
         JASPERENGINE_INPUT_SCRIPTS=$<BOOL:${JASPERENGINE_INPUT_SCRIPTS}>
         JASPERENGINE_NOISE=$<BOOL:${JASPERENGINE_NOISE}>
         JASPERENGINE_HTMLUI=$<BOOL:${JASPERENGINE_HTMLUI}>

@@ -130,6 +130,8 @@ json PlayerConfig::toJson() const {
                         {"ioThreads", threading.ioThreads}, {"webPumpBudgetMs", threading.webPumpBudgetMs}};
     if (particleWorldBudget != 0)
         out["particleWorldBudget"] = particleWorldBudget;
+    if (vfxReduceFlashing != 1.0f)
+        out["vfx"] = {{"reduceFlashing", vfxReduceFlashing}};
     out["atmosphereQuality"] = {nameOf(kAtmosphere, atmosphereQuality[0]), nameOf(kAtmosphere, atmosphereQuality[1]),
                                 nameOf(kAtmosphere, atmosphereQuality[2])};
     if (!foliageQualityUncapped) {
@@ -143,6 +145,7 @@ json PlayerConfig::toJson() const {
     if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime)
         out["time"] = {{"fixedTimestep", fixedTimestep}, {"maximumDeltaTime", maximumDeltaTime}};
     if (!localization.empty()) out["localization"] = localization;
+    if (!shaderForkAssetsDir.empty()) out["shaderForkAssetsDir"] = shaderForkAssetsDir;
     if (gamepadCursor != GamepadCursorSettings()){
         out["input"]["gamepadCursor"] = {{"speed", gamepadCursor.speed}, {"accelerationTime", gamepadCursor.accelerationTime},
                                          {"slowOverControls", gamepadCursor.slowOverControls}, {"scrollSpeed", gamepadCursor.scrollSpeed},
@@ -282,6 +285,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         config.version = in.value("version", "");
         config.startScene = in.value("startScene", 0u);
         config.localization = in.value("localization", std::string());
+        config.shaderForkAssetsDir = in.value("shaderForkAssetsDir", std::string());
         for (const json& scene : in.value("scenes", json::array())) {
             GameScene item;
             item.id = scene.at("id").get<uint32_t>();
@@ -326,6 +330,10 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.asyncLoading = loading->value("async", config.asyncLoading);
         }
         config.particleWorldBudget = in.value("particleWorldBudget", config.particleWorldBudget);
+        if (const auto effects = in.find("vfx"); effects != in.end() && effects->is_object()) {
+            const float reduce = effects->value("reduceFlashing", 1.0f);
+            config.vfxReduceFlashing = std::isfinite(reduce) ? std::clamp(reduce, 0.0f, 1.0f) : 1.0f;
+        }
         if (const auto threading = in.find("threading"); threading != in.end()) {
             config.threading.workers = threading->value("workers", config.threading.workers);
             config.threading.reservedFrameWorkers = threading->value("reservedFrameWorkers", config.threading.reservedFrameWorkers);

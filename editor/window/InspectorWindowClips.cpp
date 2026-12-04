@@ -56,6 +56,7 @@
 #include "util/FileDialogs.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
+#include "vfx/VfxAssetInspector.h"
 #include "Out.h"
 #include "Scene.h"
 #include "Theme.h"
@@ -1703,6 +1704,14 @@ bool editor::InspectorWindow::drawInspectedAsset(){
         if (vectorFont) drawFontAsset(asset);
         if (!bitmapFontInspector) bitmapFontInspector = std::make_shared<BitmapFontInspector>(project);
         bitmapFontInspector->draw(asset, !vectorFont);
+        return true;
+    }
+    // a .vfx: its asset page (vfx/VfxAssetInspector.cpp)
+    if (Util::isVfxFile(file)){
+        std::error_code ec;
+        if (!fs::is_regular_file(asset, ec)) return false;
+        drawAssetHeader(ICON_FA_WAND_MAGIC_SPARKLES, asset, "Visual Effect");
+        vfxedit::drawVfxAssetPage(project, asset);
         return true;
     }
     // a .fogprofile: its fields and users (InspectorFogProfiles.cpp)

@@ -323,6 +323,12 @@ namespace particletest {
         d.pixelArt.wobbleFrequency = Vector2(0.5f, 0.75f);
         d.pixelArt.flickerBelow = 0.25f;
 
+        // VFX R11's Follow Path
+        d.followPath.present = true;
+        d.followPath.travel = MinMaxCurve::fromCurve(Curve::linear(0.25f, 0.75f));
+        d.followPath.radius = MinMaxCurve::twoConstants(0.5f, 1.0f);
+        d.followPath.orbit = 2.0f;
+
         d.renderer.renderMode = RenderMode::Mesh;
         d.renderer.cameraScale = 0.5f;
         d.renderer.speedScale = 0.25f;

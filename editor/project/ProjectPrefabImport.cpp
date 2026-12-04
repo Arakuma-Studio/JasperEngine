@@ -22,6 +22,7 @@
 #include "component/MeshComponent.h"
 #include "Catalog.h"
 #include "DocumentFile.h"
+#include "vfx/VisualEffectOverrides.h"
 #include <cstdlib>
 
 #include <algorithm>
@@ -198,7 +199,11 @@ namespace jasperengine::editor::prefabinternal {
         for (auto it = names.begin(); it != names.end();) {
             const PropertyData source = Catalog::findProperty(from.registry.get(), from.entity, type, *it);
             const PropertyData destination = Catalog::findProperty(target, entity, type, *it);
-            if (!source.ref || !destination.ref) {
+            // a Visual Effect's override entry is made to match by copyPropertyValue: the prefab
+            // need not have the entry its instance overrides (VFX R30)
+            std::string overrideName;
+            const bool vfxOverride = type == ComponentType::VisualEffectComponent && splitVisualEffectOverrideProperty(*it, overrideName);
+            if (!source.ref || (!destination.ref && !vfxOverride)) {
                 Out::warning("Prefab override of %s.%s on '%s' (%s) no longer matches a property, dropped",
                     componentKey(type).c_str(), it->c_str(), target->getEntityName(entity).c_str(), context.c_str());
                 it = names.erase(it);

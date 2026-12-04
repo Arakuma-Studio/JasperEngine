@@ -320,6 +320,7 @@ bool VideoTextureConverter::convert(){
     m.pass.setColorActions(covers ? LoadAction::DONTCARE : LoadAction::CLEAR, StoreAction::STORE, Vector4(0.0f, 0.0f, 0.0f, 0.0f));
     m.pass.setLabel("video conversion");
     m.pass.startRenderPass(&m.target->getRender());
+    bool drawn = !visible;
     if (visible){
         const int x = (int)std::floor(rect[0]), y = (int)std::floor(rect[1]);
         const int vw = std::max(1, (int)std::ceil(rect[0] + rect[2]) - x), vh = std::max(1, (int)std::ceil(rect[1] + rect[3]) - y);
@@ -340,6 +341,7 @@ bool VideoTextureConverter::convert(){
             VideoColorConvert::matrix(frame.color, frame.height, fs.colorMatrix);
             program.object.applyUniformBlock(program.fsSlot, sizeof(PostFs), &fs);
             program.object.draw(0, 3, 1);
+            drawn = true;
         }
         // nothing keeps a plane bound
         program.object.addTexture(program.texture, ShaderStageType::FRAGMENT, &m.placeholder);
@@ -347,6 +349,13 @@ bool VideoTextureConverter::convert(){
         program.object.addTexture(program.chromaV, ShaderStageType::FRAGMENT, &m.placeholder);
     }
     m.pass.endRenderPass();
+    // a pipeline still being made off the render thread (Vulkan, Metal) drew nothing: the frame
+    // waits for the next conversion instead of an empty target standing for it, which a held
+    // time (a paused player, a scrubbed card) would show for good
+    if (!drawn){
+        m.framePending = true;
+        return false;
+    }
     m.picture = true;
     m.conversions++;
     return true;

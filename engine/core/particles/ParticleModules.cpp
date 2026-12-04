@@ -116,7 +116,8 @@ namespace {
     const EnumOption kMeshAlignments[] = {{"simulation", "Simulation Space", 0}, {"view", "View", 1}, {"world", "World", 2},
                                           {"local", "Local", 3}, {"facing", "Facing", 4}, {"velocity", "Velocity", 5}};
     const EnumOption kShapeTypes[] = {{"sphere", "Sphere", 0}, {"hemisphere", "Hemisphere", 1}, {"cone", "Cone", 2}, {"box", "Box", 3},
-                                      {"circle", "Circle", 4}, {"donut", "Donut", 5}, {"edge", "Edge", 6}, {"rectangle", "Rectangle", 7}, {"mesh", "Mesh", 8}};
+                                      {"circle", "Circle", 4}, {"donut", "Donut", 5}, {"edge", "Edge", 6}, {"rectangle", "Rectangle", 7}, {"mesh", "Mesh", 8},
+                                      {"path", "Path", 9}};
     const EnumOption kEmitFrom[] = {{"volume", "Volume", 0}, {"shell", "Shell", 1}, {"edge", "Edge", 2}, {"base", "Base", 3}, {"vertex", "Vertex", 4}, {"triangle", "Triangle", 5}};
     const EnumOption kMeshSourceTypes[] = {{"primitive", "Primitive", 0}, {"model", "Model", 1}, {"gameObject", "This GameObject's Mesh", 2}};
     const EnumOption kPrimitives[] = {{"quad", "Quad", 0}, {"cube", "Cube", 1}, {"sphere", "Sphere", 2}, {"cylinder", "Cylinder", 3},
@@ -329,17 +330,20 @@ namespace {
         f.push_back(shownIf(ranged(field("angle", "Angle", FieldType::Float, JE_ACC(ShapeModule, angle), FieldFlag_Degrees), 0.0f, 90.0f), JE_IF(ShapeModule, m.shape == ShapeType::Cone)));
         f.push_back(shownIf(ranged(field("length", "Length", FieldType::Float, JE_ACC(ShapeModule, length)), 0.0f, 1.0e6f), JE_IF(ShapeModule, m.shape == ShapeType::Cone)));
         auto arced = JE_IF(ShapeModule, m.shape == ShapeType::Cone || m.shape == ShapeType::Circle || m.shape == ShapeType::Donut || m.shape == ShapeType::Sphere || m.shape == ShapeType::Hemisphere);
+        // the Path shape's place along the path takes the arc's mode, spread and speed (VFX R11)
+        auto arcModed = JE_IF(ShapeModule, m.shape == ShapeType::Cone || m.shape == ShapeType::Circle || m.shape == ShapeType::Donut ||
+                                           m.shape == ShapeType::Sphere || m.shape == ShapeType::Hemisphere || m.shape == ShapeType::Path);
         f.push_back(shownIf(ranged(field("arc", "Arc", FieldType::Float, JE_ACC(ShapeModule, arc), FieldFlag_Degrees), 0.0f, 360.0f), arced));
         f.push_back(shownIf(enumField("arcMode", "Arc Mode", JE_ACC(ShapeModule, arcMode), kShapeMultiModes, FieldFlag_None,
-                                      "where on the arc particles are born: at random, moving around it at Speed, or a burst spread evenly"),
-                            arced));
+                                      "where on the arc (the path) particles are born: at random, moving around it at Speed, or a burst spread evenly"),
+                            arcModed));
         f.push_back(shownIf(ranged(field("arcSpread", "Arc Spread", FieldType::Float, JE_ACC(ShapeModule, arcSpread), FieldFlag_None,
-                                         "angles only at multiples of this share of the arc (0: any)"), 0.0f, 1.0f), arced));
+                                         "angles (path positions) only at multiples of this share of the arc (0: any)"), 0.0f, 1.0f), arcModed));
         f.push_back(shownIf(field("arcSpeed", "Arc Speed", FieldType::MinMaxCurve, JE_ACC(ShapeModule, arcSpeed), FieldFlag_None,
-                                  "turns of the arc per second (Loop, Ping-Pong), over the emitter time"),
+                                  "turns of the arc (lengths of the path) per second (Loop, Ping-Pong), over the emitter time"),
                             JE_IF(ShapeModule, (m.arcMode == ShapeMultiMode::Loop || m.arcMode == ShapeMultiMode::PingPong) &&
                                                (m.shape == ShapeType::Cone || m.shape == ShapeType::Circle || m.shape == ShapeType::Donut ||
-                                                m.shape == ShapeType::Sphere || m.shape == ShapeType::Hemisphere))));
+                                                m.shape == ShapeType::Sphere || m.shape == ShapeType::Hemisphere || m.shape == ShapeType::Path))));
         f.push_back(shownIf(ranged(field("donutRadius", "Donut Radius", FieldType::Float, JE_ACC(ShapeModule, donutRadius)), 0.0f, 1.0e6f), JE_IF(ShapeModule, m.shape == ShapeType::Donut)));
         f.push_back(shownIf(field("boxThickness", "Box Thickness", FieldType::Vector3, JE_ACC(ShapeModule, boxThickness)), JE_IF(ShapeModule, m.shape == ShapeType::Box)));
         f.push_back(shownIf(structField("mesh", "Mesh", JE_ACC(ShapeModule, mesh), &meshSourceDesc()), JE_IF(ShapeModule, m.shape == ShapeType::Mesh)));
@@ -760,6 +764,19 @@ namespace {
         return d;
     }
 
+    ModuleDesc makeFollowPath(){
+        ModuleDesc d = module<FollowPathModule>(ModuleId::FollowPath, "followPath", "Follow Path", JE_DOC(followPath),
+                                                "Moves each particle along the effect's path over its life, in the path's frame");
+        auto& f = d.fields.fields;
+        f.push_back(field("travel", "Travel", FieldType::MinMaxCurve, JE_ACC(FollowPathModule, travel), FieldFlag_None,
+                          "how far along the path it has moved, by its normalized age (1: the whole path), from where the Path shape bore it"));
+        f.push_back(field("radius", "Radius", FieldType::MinMaxCurve, JE_ACC(FollowPathModule, radius), FieldFlag_None,
+                          "its distance from the path over its life (units), added to the Path shape's"));
+        f.push_back(ranged(field("orbit", "Orbit", FieldType::Float, JE_ACC(FollowPathModule, orbit), FieldFlag_None,
+                                 "turns around the path over its life"), -1000.0f, 1000.0f));
+        return d;
+    }
+
     StructDesc makeDocument(){
         StructDesc s = structOf<ParticleEffectDocument>("ParticleEffect");
         auto& f = s.fields;
@@ -927,7 +944,7 @@ const std::vector<ModuleDesc>& ParticleModules::all(){
     static const std::vector<ModuleDesc> modules = {
         makeMain(), makeEmission(), makeShape(), makeStartVelocity(), makeVelocityOverLifetime(), makeLimitVelocity(),
         makeForceOverLifetime(), makeColorOverLifetime(), makeColorBySpeed(), makeSizeOverLifetime(), makeSizeBySpeed(),
-        makeRotationOverLifetime(), makeRotationBySpeed(), makeExternalForces(), makeNoise(), makeOrbit(), makeCollision(),
+        makeRotationOverLifetime(), makeRotationBySpeed(), makeExternalForces(), makeNoise(), makeOrbit(), makeFollowPath(), makeCollision(),
         makeSubEmittersModule(), makeTextureSheet(), makeTrails(), makeCustomData(), makeSetOverAge(), makePixelArt(), makeRenderer()
     };
     return modules;

@@ -126,9 +126,10 @@ class Rules(unittest.TestCase):
         r = decide("pull_request", plan(["tools/mcp/harness.py"], mcp="all"))
         self.assertEqual((r["mcp"]["mode"], len(r["mcp"]["not_in_ci"])), ("ci", 3))
 
-    def test_merge_group_runs_every_lane_unfiltered_and_plans_mcp(self):
+    def test_merge_group_runs_every_lane_unfiltered_and_plans_mcp_while_affected_tests_are_off(self):
+        # the rollback (AFFECTED_TESTS=off): the queue's rule before the affected tests blocked
         r = decide("merge_group", plan(["editor/App.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []},
-                                       mcp=["test_b.py"]))
+                                       mcp=["test_b.py"]), affected=False)
         # (ios: only for an Apple-only input, test_the_queue_builds_ios_only_for_an_apple_only_input; the path
         # lanes only for theirs, test_the_path_lanes_run_for_their_inputs)
         self.assertEqual(runs(r), set(pl.LANES) - {"ios", *pl.PATH_LANES})
@@ -136,8 +137,76 @@ class Rules(unittest.TestCase):
         self.assertEqual(r["unit_run"], {"core": True, "editor": True})
         self.assertEqual(r["mcp"]["files"], ["tools/mcp/tests/test_b.py"])
         # no MCP file planned: the lane stays off, every other runs
-        r = decide("merge_group", plan(["editor/App.cpp"]))
+        r = decide("merge_group", plan(["editor/App.cpp"]), affected=False)
         self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES})
+
+    def test_the_queue_runs_and_blocks_the_affected_tests(self):
+        # the owner's rule (2026-12-03): a change must not land with the tests it affects red. The queue runs
+        # check-changed's selection of unit, HTML UI and MCP, and Check counts them though ADVISORY_LANES
+        # names them; ASan and smoke stay advisory (the advisory run on main runs them, and the whole suites)
+        p = plan(["engine/core/Foo.cpp"], builds=("linux", "unit-tests"),
+                 unit={"core": ["Foo"], "editor": ["Inspector"], "htmlui": ["Css"]}, mcp=["test_a.py", "test_long.py"])
+        r = decide("merge_group", p, advisory=ADVISORY)
+        self.assertEqual(runs(r) & {"unit", "htmlui", "mcp", "asan", "smoke"}, {"unit", "htmlui", "mcp"})
+        self.assertEqual(r["blocking"], ["unit", "htmlui", "mcp"])
+        self.assertEqual(r["advisory_off"], ["asan", "smoke", "windows-editor-tests"])
+        self.assertEqual(r["unit_run"], {"core": True, "editor": True})
+        self.assertEqual(r["unit_filter"], {"core": "Foo.*:*/Foo.*:Foo/*.*", "editor": "Inspector.*:*/Inspector.*:Inspector/*.*"})
+        self.assertEqual(r["htmlui_filter"], "Css.*:*/Css.*:Css/*.*")
+        self.assertEqual(r["mcp"]["files"], ["tools/mcp/tests/test_a.py"])
+        self.assertEqual(r["queue_off"], ["ios", "prebuilt-enginelib-linux"])
+        for name in ("unit", "htmlui", "mcp"):
+            self.assertIn("the merge queue: ", r["lanes"][name]["why"], name)
+            self.assertNotIn("ADVISORY_LANES", r["lanes"][name]["why"], name)
+        self.assertEqual(r["lanes"]["unit"]["why"], "the merge queue: the change's unit tests (core: 1 suite(s); editor: 1 suite(s))")
+        # a lane the selection leaves empty is a planned skip that says why (queue_off: Check accepts it)
+        r = decide("merge_group", plan(["editor/App.cpp"], unit={"core": [], "editor": ["App"], "htmlui": []}), advisory=ADVISORY)
+        self.assertEqual((r["unit_run"], r["lanes"]["htmlui"]["run"], r["lanes"]["mcp"]["run"]),
+                         ({"core": False, "editor": True}, False, False))
+        self.assertIn("htmlui", r["queue_off"])
+        self.assertNotIn("unit", r["queue_off"])
+        self.assertEqual(r["lanes"]["htmlui"]["why"], "the merge queue: no HTML UI test sees the change (tools/check-changed selects none)")
+        self.assertEqual(r["lanes"]["mcp"]["why"], "the merge queue: no MCP test sees the change (tools/check-changed selects none)")
+        r = decide("merge_group", plan(["tools/foo.py"]), advisory=ADVISORY)
+        self.assertEqual([n for n in r["queue_off"] if n in pl.AFFECTED_LANES], ["unit", "htmlui"])
+        self.assertIn("no unit test sees the change", r["lanes"]["unit"]["why"])
+        # everything (a widely included header, CMake, tools/build.sh, .github/): every test of the three, the
+        # whole MCP CI suite (its shards capped at MAX_PLANNED_SHARDS, main), still blocking
+        for q in (plan(["engine/core/Scene.h"], unit="all", mcp="all"), plan(["CMakeLists.txt"], unit="all", mcp="ci"),
+                  plan([".github/workflows/nightly.yml"], builds=())):
+            r = decide("merge_group", q, advisory=ADVISORY)
+            self.assertEqual((r["unit_run"], r["unit_filter"], r["htmlui_filter"], r["mcp"]["mode"]),
+                             ({"core": True, "editor": True}, {"core": "", "editor": ""}, "", "ci"), q["files"])
+            self.assertTrue(r["lanes"]["htmlui"]["run"] and r["lanes"]["mcp"]["run"], q["files"])
+            self.assertEqual(r["blocking"], ["unit", "htmlui", "mcp"], q["files"])
+            sel = pl.selection("merge_group", q, r, CI)
+            self.assertEqual((sel["unit"]["core"]["mode"], sel["unit"]["core"]["kind"]), ("all", "fallback"), q["files"])
+        # what nothing reads (docs): none of them, nor anything else
+        for event in ("merge_group", "pull_request"):
+            r = decide(event, plan(["docs/specs/S1.md"], builds=()), advisory=ADVISORY)
+            self.assertEqual(runs(r), {"changes"}, event)
+            self.assertIn("nothing reads", r["lanes"]["unit"]["why"])
+        # the advisory run still runs the whole unit and HTML UI suites, and none of it blocks
+        r = decide("advisory", p, advisory=ADVISORY)
+        self.assertEqual((r["unit_filter"], r["htmlui_filter"], r["blocking"]), ({"core": "", "editor": ""}, "", []))
+        self.assertEqual(r, decide("advisory", p, advisory=ADVISORY, affected=False))
+        for event in ("push", "full", "nightly", "workflow_dispatch"):
+            self.assertEqual(decide(event, p, advisory=ADVISORY)["blocking"], [], event)
+
+    def test_a_pr_plans_the_queues_selection_of_the_affected_tests(self):
+        # authors see before they queue what the queue will run of unit, HTML UI and MCP, blocking alike
+        for p in (plan(["engine/core/Foo.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": ["Css"]}, mcp=["test_b.py"]),
+                  plan(["editor/App.cpp"], unit={"core": [], "editor": ["App"], "htmlui": []}),
+                  plan(["engine/core/Scene.h"], unit="all", mcp="all"), plan(["tools/foo.py"]),
+                  plan([".github/workflows/ci.yml"], builds=())):
+            q = decide("merge_group", p, advisory=ADVISORY)
+            for kw in ({}, {"pr_advisory": False}):
+                r = decide("pull_request", p, advisory=ADVISORY, **kw)
+                for key in ("unit_run", "unit_filter", "htmlui_filter", "mcp", "blocking"):
+                    self.assertEqual(r[key], q[key], (p["files"], kw, key))
+                for name in pl.AFFECTED_LANES:
+                    self.assertEqual(r["lanes"][name]["run"], q["lanes"][name]["run"], (p["files"], kw, name))
+                    self.assertNotIn(name, r["advisory_off"], (p["files"], kw))
 
     def test_the_queue_builds_no_editor_tests_binary_on_windows(self):
         # their run is advisory in the queue, and the binary was a quarter of the editor leg's 110 min (run
@@ -162,8 +231,12 @@ class Rules(unittest.TestCase):
     def test_merge_group_leaves_the_advisory_lanes_out(self):
         # an advisory lane cannot block a merge, so the queue does not wait hours for it (queue runs
         # of #124-#126: 217-276 min, ASan the longest, the slowest blocking job 96-137)
+        # (with AFFECTED_TESTS off: the affected tests' lanes go too; test_the_queue_runs_and_blocks_the_affected_tests)
         p = plan(["editor/App.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []}, mcp=["test_b.py"])
         r = decide("merge_group", p, advisory=ADVISORY)
+        self.assertEqual(runs(r), {"changes", "lint", "unit", "mcp", *pl.PLATFORM_LANES} - {"ios"})
+        self.assertEqual(r["advisory_off"], ["asan", "smoke", "windows-editor-tests"])
+        r = decide("merge_group", p, advisory=ADVISORY, affected=False)
         self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES} - {"ios"})
         self.assertEqual(r["advisory_off"], ["unit", "asan", "htmlui", "mcp", "smoke", "windows-editor-tests"])
         # the windows editor leg still builds, without its advisory test run
@@ -172,21 +245,24 @@ class Rules(unittest.TestCase):
             self.assertIn("ADVISORY_LANES", r["lanes"][name]["why"], name)
         self.assertEqual(r["mcp"], {"mode": "none", "files": [], "not_in_ci": []})
         # it follows the list: a lane taken off it runs in the queue again
-        r = decide("merge_group", p, advisory=("unit", "htmlui", "mcp", "smoke"))
+        r = decide("merge_group", p, advisory=("unit", "htmlui", "mcp", "smoke"), affected=False)
         self.assertEqual(runs(r), set(pl.LANES) - {"unit", "htmlui", "mcp", "smoke", "ios", *pl.PATH_LANES})
         self.assertEqual((r["advisory_off"], r["build_only"]), (["unit", "htmlui", "mcp", "smoke"], []))
         self.assertEqual(pl.asan_job_names(pl.planned_asan_run(r["lanes"], r["asan_run"])), ["core", "editor"])
         self.assertEqual(decide("merge_group", p, advisory=()), decide("merge_group", p))
-        self.assertEqual(runs(decide("merge_group", p)), set(pl.LANES) - {"ios", *pl.PATH_LANES})
+        self.assertEqual(runs(decide("merge_group", p, affected=False)), set(pl.LANES) - {"ios", *pl.PATH_LANES})
         # only the lanes the push to main runs instead: lint and the platform builds stay in the queue
-        r = decide("merge_group", p, advisory=("lint", "linux", "windows", "mcp"))
+        r = decide("merge_group", p, advisory=("lint", "linux", "windows", "mcp"), affected=False)
         self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES})
         self.assertEqual(r["advisory_off"], ["mcp"])
         # however the queue widened: a .github change (no Apple-only input: no ios), no plan (fail open: ios too);
         # the path lanes too, which are not QUEUE_DEFERRABLE
         for q, ios in ((plan([".github/workflows/ci.yml"], builds=()), False), (None, True)):
-            r = decide("merge_group", q, "exit 2", advisory=ADVISORY)
+            r = decide("merge_group", q, "exit 2", advisory=ADVISORY, affected=False)
             self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES, *pl.PATH_LANES} - ({"ios"} if not ios else set()), q)
+            r = decide("merge_group", q, "exit 2", advisory=ADVISORY)
+            self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES, *pl.PATH_LANES, *pl.AFFECTED_LANES}
+                             - ({"ios"} if not ios else set()), q)
         # a group nothing reads runs nothing, and leaves nothing out for being advisory
         r = decide("merge_group", plan(["README.md"], builds=()), advisory=ADVISORY)
         self.assertEqual((runs(r), r["advisory_off"], r["build_only"]), ({"changes"}, [], []))
@@ -196,7 +272,9 @@ class Rules(unittest.TestCase):
                          ("pull_request", plan([".github/workflows/ci.yml"])), ("full", None), ("nightly", None),
                          ("workflow_dispatch", plan(["editor/App.cpp"], mcp=["test_a.py"]))):
             r = decide(event, p, advisory=ADVISORY)
-            self.assertEqual(r, decide(event, p), event)
+            # (but which of them a pull request counts: its affected tests, blocking)
+            self.assertEqual(r["blocking"], ["unit", "htmlui", "mcp"] if event == "pull_request" else [], event)
+            self.assertEqual(dict(r, blocking=[]), decide(event, p), event)
             self.assertEqual((r["advisory_off"], r["build_only"]), ([], []), event)
 
     def test_push_runs_the_builds_only(self):
@@ -471,10 +549,11 @@ class Rules(unittest.TestCase):
                 self.assertTrue(decide("pull_request", plan(files), full_selection=True)["lanes"][name]["run"], (files, name))
         self.assertTrue(decide("push", plan(["editor/App.cpp"]))["lanes"]["macos"]["run"])
 
-    def test_the_queue_builds_macos_only_for_a_macos_only_input(self):
-        # macOS caps the queue (5 hosted runners and je-mac, a macos job a group)
+    def test_the_queue_builds_macos_for_what_its_build_compiles_or_links(self):
+        # macOS caps the queue (5 hosted runners and je-mac, a macos job a group): a change the macOS build
+        # does not read leaves it out
         for mac in ("", None):
-            r = decide("merge_group", plan(["editor/App.cpp"], unit="all"), macos_inputs=mac)
+            r = decide("merge_group", plan(["tools/mcp/tests/test_a.py"], unit="all"), macos_inputs=mac)
             self.assertEqual(r["lanes"]["macos"]["run"], mac is None, mac)           # (None: not read: it runs)
             self.assertEqual("macos" in r["queue_off"], mac == "")
         for f in ("editor/util/ClipboardMac.mm", "engine/platform/mac/MacViewMetal.mm", "editor/platform/MacBundle.cpp",
@@ -484,16 +563,32 @@ class Rules(unittest.TestCase):
             r = decide("merge_group", plan([f, "editor/App.cpp"]), macos_inputs="")
             self.assertTrue(r["lanes"]["macos"]["run"], f)
             self.assertNotIn("macos", r["queue_off"])
-        for f in ("editor/StateMachine.cpp", "engine/core/Foo.cpp", "editor/App.cpp"):
-            self.assertFalse(decide("merge_group", plan([f]), macos_inputs="")["lanes"]["macos"]["run"], f)
-        r = decide("merge_group", plan(["engine/core/Engine.cpp"]), macos_inputs="engine/core/Engine.cpp (it names __APPLE__)")
-        self.assertIn("__APPLE__", r["lanes"]["macos"]["why"])
+        # anything else the macOS build compiles or links: a mac-only break in plain C++ reached main while
+        # the queue left those out (#744: a Linux-pinned hash in a test; #649: std::to_chars's availability)
+        for f in ("editor/App.cpp", "engine/core/Foo.h", "engine/tests/core/physics/TilemapColliderLanding.cpp",
+                  "engine/core/Foo.inc", "libs/lua/lua.c", "engine/libs/dav1d/src/x86/mc.asm", "CMakeLists.txt",
+                  "engine/cmake/JasperSanitizers.cmake", "CMakePresets.json", "engine/shaderlib/lit.glsl",
+                  "engine/project/main.cpp.in", "tools/fixtures/post-processing/Main Scene.scene"):
+            r = decide("merge_group", plan([f]), macos_inputs="")
+            self.assertTrue(r["lanes"]["macos"]["run"], f)
+            self.assertIn(f, r["lanes"]["macos"]["why"])
+            self.assertNotIn("macos", r["queue_off"])
+        self.assertIn("compiles or links", decide("merge_group", plan(["editor/App.cpp"]), macos_inputs="")["lanes"]["macos"]["why"])
+        # what it does not read: docs, Python tooling, MCP tests, another fixture's assets
+        for files in (["docs/specs/S1.md"], ["docs/testing.md", "tools/ci/report.py", "tools/mcp/tests/test_a.py"],
+                      ["tools/fixtures/pixel-fonts/assets/font.png"]):
+            r = decide("merge_group", plan(files), macos_inputs="")
+            self.assertFalse(r["lanes"]["macos"]["run"], files)
+            if r["lanes"]["linux"]["run"]:
+                self.assertIn("nothing the macOS build compiles or links", r["lanes"]["macos"]["why"])
+                self.assertIn("macos", r["queue_off"])
         # a push: the whole lane when the queue left it out; its build only when the queue ran it
-        self.assertTrue(decide("push", plan(["editor/App.cpp"]), macos_inputs="")["macos_full"])
+        self.assertTrue(decide("push", plan(["tools/mcp/tests/test_a.py"]), macos_inputs="")["macos_full"])
         self.assertFalse(decide("push", plan(["editor/Mac.mm"]), macos_inputs="")["macos_full"])
-        self.assertFalse(decide("push", plan(["editor/App.cpp"]), macos_inputs="editor/App.cpp (it names __APPLE__)")["macos_full"])
-        # a pull request keeps its own rule, full runs and the nightly build it
-        self.assertFalse(decide("pull_request", plan(["engine/core/Engine.cpp"]), macos_inputs="x")["lanes"]["macos"]["run"])
+        self.assertFalse(decide("push", plan(["editor/App.cpp"]), macos_inputs="")["macos_full"])
+        # a pull request keeps its own rule (APPLE_INPUTS), full runs and the nightly build it
+        for f in ("engine/core/Engine.cpp", "CMakeLists.txt"):
+            self.assertFalse(decide("pull_request", plan([f]), macos_inputs="x")["lanes"]["macos"]["run"], f)
         for event in ("full", "nightly"):
             self.assertTrue(decide(event, None)["lanes"]["macos"]["run"])
         # ci.yml runs the push's tests and the call CLI then (its Compile build on every push: the macos
@@ -520,27 +615,11 @@ class Rules(unittest.TestCase):
             self.assertIn('if [[ "$EXTRA_GATES" == true ]]; then', step[:step.index(f"web-{project}-gate")], project)
 
     def test_the_macos_inputs_are_read_from_the_change(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
-            def commit(path, text):
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).write_text(text)
-                subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-                subprocess.run(["git", "-C", str(root), "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", path], check=True)
-                return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-            cm = "cmake_minimum_required(VERSION 3.20)\n" + "".join(f"set(A{i} {i})\n" for i in range(40)) + \
-                 "if(APPLE)\n  set(MAC 1)\nendif()\n" + "".join(f"set(B{i} {i})\n" for i in range(40))
-            base = commit("CMakeLists.txt", cm)
-            commit("engine/core/Plain.cpp", "int a;\n")
-            commit("engine/core/Thread.cpp", "#if defined(__APPLE__)\nint b;\n#endif\n")
-            self.assertEqual(pl.macos_inputs(root, base, ["engine/core/Plain.cpp"]), "")
-            self.assertIn("names __APPLE__", pl.macos_inputs(root, base, ["engine/core/Thread.cpp"]))
-            # a CMake change near an Apple setting counts, one far from it does not
-            far = commit("CMakeLists.txt", cm.replace("set(A2 2)", "set(A2 3)"))
-            self.assertEqual(pl.macos_inputs(root, base, ["CMakeLists.txt"]), "")
-            near = commit("CMakeLists.txt", cm.replace("set(MAC 1)", "set(MAC 2)"))
-            self.assertIn("a change near APPLE", pl.macos_inputs(root, far, ["CMakeLists.txt"]))
+        root = Path(tempfile.gettempdir())     # (no ci.yml in the change: definition_change reads nothing)
+        self.assertIn("compiles or links", pl.macos_inputs(root, "base", ["docs/a.md", "engine/core/Plain.cpp"]))
+        self.assertIn("compiles or links", pl.macos_inputs(root, "base", ["CMakeLists.txt"]))
+        self.assertIn("Apple build alone", pl.macos_inputs(root, "base", ["engine/core/Plain.cpp", "editor/Mac.mm"]))
+        self.assertEqual(pl.macos_inputs(root, "base", ["tools/ci/report.py", "tools/mcp/tests/test_a.py"]), "")
 
     def test_the_queue_builds_ios_only_for_an_apple_only_input(self):
         # a compile check with the Apple compiler the queue's macos lane runs on every change; macOS runners
@@ -554,7 +633,7 @@ class Rules(unittest.TestCase):
         for f in ("engine/platform/apple/Renderer.mm", "engine/workspaces/xcode/ios/Info.plist", "tools/ci/macos.sh"):
             r = decide("merge_group", plan([f, "editor/App.cpp"]))
             self.assertTrue(r["lanes"]["ios"]["run"] and r["lanes"]["macos"]["run"], f)
-            self.assertEqual([n for n in r["queue_off"] if n not in pl.PATH_LANES], [])
+            self.assertEqual([n for n in r["queue_off"] if n not in (*pl.PATH_LANES, *pl.AFFECTED_LANES)], [])
         # push keeps no ios (no cache); full and nightly build it; the rollback runs everything
         self.assertFalse(decide("push", plan(["editor/App.cpp"]))["lanes"]["ios"]["run"])
         for event in ("full", "nightly"):
@@ -577,9 +656,14 @@ class Rules(unittest.TestCase):
         p = plan(["engine/core/Foo.cpp", "engine/platform/apple/Renderer.mm"], unit="all", mcp=["test_a.py"])
         on = decide("pull_request", p, advisory=ADVISORY)
         self.assertTrue(all(on["lanes"][n]["run"] for n in ("unit", "asan", "htmlui", "mcp", "smoke")))
-        off = decide("pull_request", p, advisory=ADVISORY, pr_advisory=False)
+        off = decide("pull_request", p, advisory=ADVISORY, pr_advisory=False, affected=False)
         self.assertEqual(runs(off), {"changes", "lint", "linux-clang", *pl.PLATFORM_LANES})
         self.assertEqual(off["advisory_off"], ["unit", "asan", "htmlui", "mcp", "smoke", "windows-editor-tests"])
+        # the affected tests run and block whatever the variable says (AFFECTED_TESTS, unless off)
+        blocking = decide("pull_request", p, advisory=ADVISORY, pr_advisory=False)
+        self.assertEqual(runs(blocking), {"changes", "lint", "linux-clang", *pl.PLATFORM_LANES, *pl.AFFECTED_LANES})
+        self.assertEqual((blocking["advisory_off"], blocking["blocking"]), (["asan", "smoke", "windows-editor-tests"],
+                                                                            ["unit", "htmlui", "mcp"]))
         self.assertEqual(off["build_only"], ["windows-editor-tests"])
         self.assertIn(pl.PR_ADVISORY_VARIABLE, off["lanes"]["unit"]["why"])
         self.assertEqual(off["mcp"]["mode"], "none")
@@ -587,7 +671,7 @@ class Rules(unittest.TestCase):
         for event in ("merge_group", "push", "advisory", "full"):
             self.assertEqual(decide(event, p, advisory=ADVISORY, pr_advisory=False), decide(event, p, advisory=ADVISORY), event)
         # a lane taken off ADVISORY_LANES blocks, so it runs
-        self.assertTrue(decide("pull_request", p, advisory=("mcp",), pr_advisory=False)["lanes"]["unit"]["run"])
+        self.assertTrue(decide("pull_request", p, advisory=("mcp",), pr_advisory=False, affected=False)["lanes"]["unit"]["run"])
 
     def test_the_queue_the_advisory_run_and_the_rollback_keep_asan(self):
         p = plan(["tools/ci/report.py"], unit="all")
@@ -1499,9 +1583,12 @@ class Selection(unittest.TestCase):
         self.assertIn("| MCP | all 3 files |", md)
         self.assertIn("fallback: no coverage map", md)
         self.assertIn("coverage map of abcdef123456 (run 9", md)
-        # the merge queue and a full run: the whole suites by rule, not by a fallback
-        r = decide("merge_group", plan(["engine/core/Foo.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []}))
-        sel = pl.selection("merge_group", plan(["engine/core/Foo.cpp"]), r, CI)
+        # the merge queue selects as a pull request (its affected tests); with them off, and a full run: the
+        # whole suites by rule, not by a fallback
+        q = plan(["engine/core/Foo.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []})
+        sel = pl.selection("merge_group", q, decide("merge_group", q), CI)
+        self.assertEqual((sel["unit"]["core"]["mode"], sel["unit"]["editor"]["mode"]), ("suites", "none"))
+        sel = pl.selection("merge_group", q, decide("merge_group", q, affected=False), CI)
         self.assertEqual((sel["unit"]["editor"]["mode"], sel["unit"]["editor"]["kind"]), ("all", "full"))
         sel = pl.selection("full", None, decide("full", None), CI)
         self.assertEqual((sel["mcp"]["mode"], sel["mcp"]["kind"]), ("ci", "full"))
@@ -1628,11 +1715,11 @@ class Runs(unittest.TestCase):
                   "--runner-state", str(st), "--repo", REPO, "--head-repo", REPO)
         # the runner state as ci.yml fetches it, fresh: macOS saturated, je-mac idle
         st.write_text(json.dumps(dict(state(saturated=("macos",)), t=time.time() - 30)))
-        # (the merge queue without a macOS-only input runs neither macOS lane)
+        # (the merge queue with no input of the macOS build runs neither macOS lane)
         code, doc, out = self.run_main("--event", "merge_group", "--trigger", "merge_group", *common)
         self.assertEqual(code, 0, out)
         self.assertEqual(overflowed(doc["runs_on"]), {}, doc["routing"])
-        self.assertEqual(doc["queue_off"], ["ios", "macos", *pl.PATH_LANES])
+        self.assertEqual(doc["queue_off"], ["ios", "macos", *pl.PATH_LANES, "unit", "htmlui"])
         # with one, macos runs there, on the Mac
         head = self.commit("engine/platform/mac/Window.mm", "// mac\n")
         common = ("--base", self.base, "--head", head, *common[4:])
@@ -1878,14 +1965,26 @@ class Runs(unittest.TestCase):
         gh = self.tmp / "gh.txt"
         code, doc, out = self.run_main("--event", "merge_group", "--base", self.base, "--head", head,
                                        "--out-dir", str(self.tmp / "out"), "--github-output", str(gh),
-                                       "--advisory", " ".join(ADVISORY))
+                                       "--advisory", " ".join(ADVISORY), "--affected-tests", "off")
         self.assertEqual(code, 0, out)
         self.assertEqual(doc["advisory_off"], ["unit", "asan", "htmlui", "mcp", "smoke", "windows-editor-tests"])
-        self.assertEqual((doc["mcp"]["mode"], doc["mcp"]["shards"], doc["asan_jobs"]), ("none", [], []))
+        self.assertEqual((doc["mcp"]["mode"], doc["mcp"]["shards"], doc["asan_jobs"], doc["blocking"]), ("none", [], [], []))
         lines = gh.read_text().splitlines()
         for line in ("run_unit=false", "run_asan=false", "run_mcp=false", "run_linux=true", "asan_jobs=[]", "mcp_shards=[]",
                      'build_only=["windows-editor-tests"]'):
             self.assertIn(line, lines)
+        # the affected tests (the default): the planned MCP file runs, in its shard, and counts in Check
+        gh.unlink()
+        code, doc, out = self.run_main("--event", "merge_group", "--base", self.base, "--head", head,
+                                       "--out-dir", str(self.tmp / "out"), "--github-output", str(gh),
+                                       "--advisory", " ".join(ADVISORY))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((doc["advisory_off"], doc["blocking"]), (["asan", "smoke", "windows-editor-tests"], ["unit", "htmlui", "mcp"]))
+        self.assertEqual((doc["mcp"]["mode"], doc["mcp"]["files"], doc["mcp"]["shards"]), ("planned", ["tools/mcp/tests/test_a.py"], ["1"]))
+        lines = gh.read_text().splitlines()
+        for line in ("run_unit=false", "run_htmlui=false", "run_mcp=true", 'mcp_shards=["1"]', "run_asan=false"):
+            self.assertIn(line, lines)
+        self.assertEqual([n for n in doc["queue_off"] if n in pl.AFFECTED_LANES], ["unit", "htmlui"])
 
     def test_a_push_steps_aside_for_a_newer_push_that_builds(self):
         head = self.commit("engine/core/Foo.cpp", "int foo = 3;\n")

@@ -60,10 +60,11 @@ namespace jasperengine {
         FogProfile = 41,            // a .fogprofile Fog Profile (docs/specs/S101-vapor.md R1; its GUID in its .meta)
         LightBake = 42,             // a scene's baked .lightbake (docs/specs/S105-baked-dynamic-lighting.md R84; its GUID in its .meta)
         TileRules = 43,             // a .tilerules Tile Rules asset (docs/specs/S106-level-design.md R10; its GUID in its .meta)
-        MapSource = 44              // an .ldtk / .tmj / .tmx map an import reads (S106 R143; its GUID and import settings in its .meta)
+        MapSource = 44,             // an .ldtk / .tmj / .tmx map an import reads (S106 R143; its GUID and import settings in its .meta)
+        VisualEffect = 45           // a .vfx Visual Effect (docs/specs/VFX-visual-effects.md R104; its GUID in its JSON)
     };
     // the highest value present (a sibling's reserved value below it may still be missing)
-    inline constexpr uint8_t kLastAssetType = static_cast<uint8_t>(AssetType::MapSource);
+    inline constexpr uint8_t kLastAssetType = static_cast<uint8_t>(AssetType::VisualEffect);
 
     // The lowercase names used by Lua (AssetRef.type), MCP and the editor ("texture", "model", ...)
     inline const char* assetTypeName(AssetType type) {
@@ -112,6 +113,7 @@ namespace jasperengine {
             case AssetType::LightBake: return "light_bake";
             case AssetType::TileRules: return "tile_rules";
             case AssetType::MapSource: return "map_source";
+            case AssetType::VisualEffect: return "visual_effect";
             case AssetType::Unknown: break;
         }
         return "unknown";

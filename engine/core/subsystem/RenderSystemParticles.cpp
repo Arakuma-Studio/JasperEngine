@@ -295,6 +295,8 @@ RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particl
     // S49: pixel boxes, shapes and dither ('Pxl'); each particle from its slot ('Ana')
     flags.pixel = rp.pixel.active != 0;
     flags.analytic = effect.program.analytic;
+    // an Analytic effect on the bound path: its second block (VFX R11, D5)
+    flags.path = effect.program.analytic && (effect.program.pathShape || effect.program.followPath);
     // every particle blend is a blend: written to depth, the clear corners of a quad would hide
     // what draws after it behind them
     flags.alphaClip = r.depthWrite;
@@ -304,6 +306,7 @@ RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particl
     meshFlags.stretch = false;
     meshFlags.pixel = false;
     meshFlags.analytic = false;
+    meshFlags.path = false;
     set.meshProperties = ShaderPool::getParticlesProperties(meshFlags);
     ParticlesShaderFlags trailFlags;
     trailFlags.trail = true;
@@ -354,7 +357,8 @@ uint64_t RenderSystem::particleRenderKey(const particles::CompiledEffect& effect
     h = mix(h, (uint64_t)rp.frameBlending);
     h = mix(h, (uint64_t)rp.customData);
     // S49: the Pixel and Analytic variants, and the slot stream an Analytic draw binds
-    h = mix(h, (uint64_t)rp.pixel.active | ((uint64_t)rp.pixel.shapes << 1) | ((uint64_t)effect.program.analytic << 2));
+    h = mix(h, (uint64_t)rp.pixel.active | ((uint64_t)rp.pixel.shapes << 1) | ((uint64_t)effect.program.analytic << 2) |
+               ((uint64_t)(effect.program.pathShape || effect.program.followPath) << 3));
     h = mix(h, effect.program.analytic ? (uint64_t)particleSlotCapacity : 0u);
     h = mix(h, (uint64_t)effect.program.trails.enabled);
     h = mix(h, (uint64_t)hasFog);
@@ -540,6 +544,8 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
     const bool customData = rp.customData != 0;
     const bool sixWay = r.lighting == particles::LightingMode::SixWay;
     const bool receiveShadows = r.receiveShadows;
+    // the quads of an Analytic effect on the bound path bind its block (VFX R11)
+    const bool analyticPath = prog.analytic && (prog.pathShape || prog.followPath);
 
     auto shaderFor = [&](uint64_t properties, uint16_t id) -> std::shared_ptr<ShaderRender> {
         std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::PARTICLES, properties, id);
@@ -576,6 +582,7 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
         slots.vsParams = shaderData.getUniformBlockIndex(UniformBlockType::PARTICLES_VS_PARAMS);
         slots.fsParams = shaderData.getUniformBlockIndex(UniformBlockType::PARTICLES_FS_PARAMS);
         slots.fsShadowData = receiveShadows && !trail ? shaderData.getUniformBlockIndexByName("u_fs_shadow_data") : -1;
+        slots.vsPath = analyticPath && !trail ? shaderData.getUniformBlockIndexByName("u_vs_particlesPath") : -1;
         slots.customVS.resolve(shaderData, "u_vs_customParams");
         slots.customFS.resolve(shaderData, "u_fs_customParams");
         slots.customVS.writeValues(rd.shaderUniforms, nullptr, manifest.get());
@@ -673,7 +680,8 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
                         case particles::MeshSourceType::Primitive: particles::ParticleMeshes::primitive(source.primitive, data); break;
                         case particles::MeshSourceType::Model: ok = particles::ParticleMeshes::model(source.model, source.submesh, data); break;
                         case particles::MeshSourceType::GameObject: {
-                            MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+                            // (an emitter with no entity, a Visual Effect's, has no GameObject mesh: a cube)
+                            MeshComponent* mesh = entity != NULL_ENTITY ? scene->findComponent<MeshComponent>(entity) : nullptr;
                             ok = mesh && particles::ParticleMeshes::meshComponent(*mesh, source.submesh, data);
                             break;
                         }
@@ -786,6 +794,9 @@ void RenderSystem::setParticleSceneInputUser(Entity entity, uint32_t inputs){
     for (const auto& user : sceneInputMeshes) usage |= user.second;
     for (const auto& user : sceneInputPoints) usage |= user.second;
     for (const auto& user : sceneInputParticles) usage |= user.second;
+#if JASPERENGINE_VFX_ENABLED
+    usage |= vfxSceneInputUsage;
+#endif
     sceneInputUsage = usage;
 }
 
@@ -1108,6 +1119,10 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
             size += sizeof(particles::AnalyticBlock);
         }
         render.applyUniformBlock(slots.vsParams, (unsigned int)size, vsBlock);
+        if ((properties & (1u << 15)) && slots.vsPath != -1){     // 'Pth': the bound path (VFX R11)
+            particles::PathBlock pathBlock = runtime.analytic()->path;
+            render.applyUniformBlock(slots.vsPath, (unsigned int)sizeof(pathBlock), &pathBlock);
+        }
         render.applyUniformBlock(slots.fsParams, (properties & (1u << 12)) ? (unsigned int)sizeof(fs) : (unsigned int)kFsParticlesBaseSize, &fs);
         if (slots.fsShadowData != -1){
             render.applyUniformBlock(slots.fsShadowData, sizeof(fs_shadow_data_t), &ps().fs_shadow_data);
@@ -1214,3 +1229,50 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
         sorted = true;
     return drawn;
 }
+
+// ---------------------------------------------------------------- Visual Effects' emitters
+
+#if JASPERENGINE_VFX_ENABLED
+
+bool RenderSystem::loadVfxParticles(particles::ParticleSystemState& state){
+    if (!state.effect)
+        return false;
+    // the pipelines of this update (the ones the scene's own particle systems load with)
+    const uint16_t pipelines = vfxPipelines != 0 ? vfxPipelines : getScenePipelines();
+    particles::ParticleRenderData& rd = state.render;
+    if (!rd.loaded || rd.needReload || rd.loadedKey != particleRenderKey(*state.effect))
+        loadParticleEmitter(NULL_ENTITY, state.runtime, *state.effect, rd, pipelines);
+    if (state.runtime.childCount() > 0 || !rd.children.empty())
+        updateParticleChildren(NULL_ENTITY, state.runtime, rd, pipelines);
+    return rd.loaded;
+}
+
+uint32_t RenderSystem::drawVfxEmitter(particles::ParticleSystemState& state, Transform& layerTransform, CameraComponent& camera, Transform& camTransform,
+                                      PipelineType pipType){
+    if (!loadVfxParticles(state) || state.runtime.isPrewarming())
+        return 0;
+    bool hasParticles = false, hasTrails = false;
+    drawablesOf(state.runtime, true, hasParticles, hasTrails);
+    if (!hasParticles && !hasTrails)
+        return 0;
+    // the instance's item was culled by its bounds already: state bounds its owner never set
+    // keep it drawn
+    const bool boundsVisible = !state.hasBounds || particleBoundsVisible(state, camera);
+    if (!boundsVisible && !hasTrails)
+        return 0;
+    uint32_t drawn = 0;
+    bool sorted = false;
+    drawParticleTree(state, state.runtime, state.render, layerTransform, camera, camTransform, pipType, boundsVisible, drawn, sorted);
+    state.drawnViews += drawn;
+    return drawn;
+}
+
+void RenderSystem::releaseVfxParticles(particles::ParticleSystemState& state){
+    destroyParticleRender(state.render);
+}
+
+uint32_t RenderSystem::getVfxParticleSceneInputs(const particles::ParticleSystemState& state){
+    return particleSceneInputs(state.render);
+}
+
+#endif // JASPERENGINE_VFX_ENABLED

@@ -20,6 +20,7 @@
 #include "native/NativeBridge.h"
 #include "navigation/NavTypes.h"
 #include "net/Http.h"
+#include "object/VisualEffect.h"
 #include "particles/ParticleWorld.h"
 #include "pixelart/BitmapTextCache.h"
 #include "pixelart/ScreenTransition.h"
@@ -34,6 +35,7 @@
 #include "script/LuaBinding.h"
 #include "serialization/CookedScene.h"
 #include "shader/ShaderGlobals.h"
+#include "shader/ShaderManifest.h"
 #include "subsystem/GamepadCursor.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/UIDocumentSystem.h"
@@ -228,6 +230,8 @@ void applySettings(const PlayerConfig& game) {
     Engine::setFoliageQualityDefaults(game.foliageQuality[0], game.foliageQuality[1], game.foliageQuality[2], game.foliageQualityUncapped);
     Engine::setFoliageDistanceScaleDefaults(game.foliageDistanceScale[0], game.foliageDistanceScale[1], game.foliageDistanceScale[2]);
     if (game.inputDeadzone != 0.15f) InputActions::setDefaultDeadzone(game.inputDeadzone);
+    // Visual Effects > Reduce Flashing (VFX R35); a script's VisualEffect.reduceFlashing overrides it
+    if (game.vfxReduceFlashing != 1.0f) VisualEffect::setReduceFlashing(game.vfxReduceFlashing);
     // Project Settings > Time and Input > Simulate Touch From Mouse, before the first scene's init (S95 REQ-12, REQ-13)
     Engine::setProjectUpdateTime(game.fixedTimestep);
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));
@@ -319,6 +323,8 @@ void applySettings(const PlayerConfig& game) {
     if (!game.buildProfile.empty()) System::setBuildInfo(game.buildProfile, game.defines);
     // declared with their defaults before any scene draws
     if (!game.shaderGlobals.empty()) ShaderGlobals::declare(game.shaderGlobals);
+    // before any material reads a fork's manifest (an older game.json: the project root)
+    ShaderManifests::setForkAssetsDir(game.shaderForkAssetsDir);
     // Project Settings > Debug, before the first scene (its scripts may read DebugOverlay)
 #if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
     Engine::setDevelopmentBuild(true);

@@ -41,7 +41,8 @@ namespace jasperengine::editor {
         ShaderInclude,      // shader #include
         ModelUri,           // a glTF's external buffer/image URI
         TitleArtAsset,      // a font, image, SVG or map a .titleart reads (field: its JSON path)
-        TitleArtOutput      // a .titleart's baked PNG (field: outputs[i])
+        TitleArtOutput,     // a .titleart's baked PNG (field: outputs[i])
+        VisualEffectAsset   // an emitter, title, texture, video, shake or sound a .vfx names (field: its JSON path)
     };
 
     const char* depEdgeKindName(DepEdgeKind kind);

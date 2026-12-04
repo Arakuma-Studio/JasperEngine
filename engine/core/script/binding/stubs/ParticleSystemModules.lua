@@ -470,3 +470,14 @@
 ---@field wobbleRandomPhase boolean
 ---@field flickerBelow number
 ---@field flickerRate number
+
+---The followPath module of a Particle System (ps.followPath): a live view of its effect (an inline one;
+---an asset is copied inline first), its fields read and write it now with Unity's names (angles in
+---radians, as Unity's).
+---@class ParticleSystemFollowPathModule: ParticleSystemModule
+---@field enabled boolean
+---@field travel MinMaxCurve|number|{min: number, max: number}
+---@field travelMultiplier number
+---@field radius MinMaxCurve|number|{min: number, max: number}
+---@field radiusMultiplier number
+---@field orbit number

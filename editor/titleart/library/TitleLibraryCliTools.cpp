@@ -9,10 +9,14 @@
 #include "TitleLibraryImports.h"
 #include "TitleLibraryProvider.h"
 #include "TitleLibraryVerify.h"
+#include "TitleSfx.h"
 #include "io/AtomicFile.h"
 #include "texsynth/SynthImage.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtOps.h"
+#include "titleart/anim/TitleAnimOps.h"
+#include "titleart/anim/TitleAnimPresets.h"
+#include "titleart/fonts/FontTables.h"
 #include "util/FileUtils.h"
 
 #include "miniz.h"
@@ -538,6 +542,9 @@ int titlelibrary::runGenDocsCommand(const std::vector<std::string>& args) {
 }
 
 bool titlelibrary::buildTemplateFromRecipe(const Json& r, TitleTemplate& t, std::string& error) {
+    // recipes that animate (the `sfx` family) use S85's ops, which the CLI does not register at start
+    registerTitleAnimOps();
+    registerTitleAnimPresetOp();
     const std::string id = r.value("id", std::string());
     const Json texts = r.contains("texts") ? r["texts"] : Json::object();
     const std::string language = r.value("language", std::string("en"));
@@ -580,7 +587,12 @@ bool titlelibrary::buildTemplateFromRecipe(const Json& r, TitleTemplate& t, std:
                   {"description", r.value("description", Json::object())}, {"family", r.value("family", std::string("custom"))},
                   {"tags", r.value("tags", Json::array())}, {"synonyms", r.value("synonyms", Json::object())}, {"placeholders", placeholders},
                   {"canvas_note", r.value("canvas_note", std::string())}, {"provenance", r.value("provenance", Json{{"source", "jasperengine"}})}};
-    for (const char* key : {"background", "cjk", "check_allow", "lint_allow"}) if (r.contains(key)) t.meta[key] = r[key];
+    for (const char* key : {"background", "cjk", "check_allow", "lint_allow", "sfx"}) if (r.contains(key)) t.meta[key] = r[key];
+    // an sfx template's stored text scatters as apply_template scatters any text it is given
+    SfxStyle style;
+    if (sfxStyleOf(t, style)) {
+        if (Json* layer = sfxTextLayer(t.doc)) (*layer)["chars"] = sfxChaosChars(style, titlefonts::utf8CodePoints(layer->value("text", std::string())).size());
+    }
     return true;
 }
 

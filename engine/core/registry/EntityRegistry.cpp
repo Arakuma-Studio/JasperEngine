@@ -32,6 +32,7 @@
 #include "component/FogZoneComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/VisualEffectComponent.h"
 #include "component/ForceFieldComponent.h"
 #include "component/ImageComponent.h"
 #include "component/InputFieldComponent.h"
@@ -280,6 +281,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<LevelWorldComponent>(ComponentOrder::Insertion, "LevelWorldComponent");
     registerComponent<ObjectLayerComponent>(ComponentOrder::Insertion, "ObjectLayerComponent");
     registerComponent<MapImportComponent>(ComponentOrder::Insertion, "MapImportComponent");
+    // docs/specs/VFX-visual-effects.md R24, R104: appended, so no ComponentType moves (registered without the module too)
+    registerComponent<VisualEffectComponent>(ComponentOrder::Insertion, "VisualEffectComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

@@ -208,11 +208,16 @@ async def test_ship_all_ships_all_but_the_excluded(ed: Editor):
 
 async def test_shader_shipped_once(ed: Editor):
     """AC10: with assetsDir: assets a custom shader ships once, at its project-relative path (where the
-    runtime reads a fork's customShader), not also at its assets-relative one"""
+    runtime reads a fork's customShader, and below the assets directory for one named relative to it),
+    not also at its assets-relative one"""
     job = await source_export(ed, "export-shader")
     assets = job["out"] / "project" / "assets"
     copies = sorted(p.relative_to(assets).as_posix() for p in assets.rglob("Plain.frag"))
     ed.check_eq(copies, ["assets/shaders/Plain.frag"], "one copy of the shader source")
+    # a fork named relative to the assets directory ("shaders/Plain", as a Lua script may) is read
+    # below the directory game.json names (ShaderManifests::setForkAssetsDir)
+    game = json.loads((job["out"] / "project" / "content" / "game.json").read_text())
+    ed.check_eq(game.get("shaderForkAssetsDir"), "assets", "game.json names the assets directory")
 
 
 # ---- a Development Build names a stripped asset (REQ-10) ----

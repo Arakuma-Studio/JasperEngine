@@ -9,6 +9,10 @@
 //
 // The motion under gravity and linear drag (fly, flyV) and the seamless cycle follow pixelfx's
 // src/core/particles.js, MIT License, Copyright (c) 2026 Patch. See NOTICE.md.
+//
+// PARTICLE_PATH ('Pth', docs/specs/VFX-visual-effects.md R11, D5): the Path shape and Follow Path
+// read the bound path from particlesPath; analyticPathFrame is particles/ParticlePath.cpp's
+// pathFrame, the rest AnalyticParticles.cpp's path functions, operation for operation.
 
 #ifndef PARTICLES_ANALYTIC_VS_GLSL
 #define PARTICLES_ANALYTIC_VS_GLSL
@@ -111,8 +115,158 @@ void analyticFly(vec3 p0, vec3 v0, vec3 g, float k, float t, out vec3 position, 
     velocity = v0 * e + g * f;
 }
 
-// the shape's start position and direction (S20's spawnShape for Analytic's shapes)
-void analyticShape(uint key, uint index, out vec3 p, out vec3 d){
+#ifdef PARTICLE_PATH
+// a sample's normal, packed octahedral at 12 bits a component (unpackPathNormal)
+vec3 analyticPathNormal(float code){
+    uint word = uint(code);
+    float px = float(word & 4095u) * (2.0 / 4095.0) - 1.0;
+    float py = float(word >> 12u) * (2.0 / 4095.0) - 1.0;
+    vec3 n = vec3(px, py, 1.0 - abs(px) - abs(py));
+    float t = max(-n.z, 0.0);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return n * (1.0 / sqrt(dot(n, n)));
+}
+
+// the frame at path position u (pathFrame): a uniform Catmull-Rom cubic through the samples, its
+// derivative the tangent, the samples' normals blended and made perpendicular to it
+void analyticPathFrame(float u, out vec3 position, out vec3 tangent, out vec3 normal){
+    int n = int(particlesPath.pathInfo.x + 0.5);
+    tangent = vec3(1.0, 0.0, 0.0);
+    normal = vec3(0.0, 1.0, 0.0);
+    if (n < 2){
+        position = n == 1 ? particlesPath.pathSamples[0].xyz : vec3(0.0);
+        return;
+    }
+    vec4 s1, s2;
+    vec3 p0, p3;
+    float f;
+    if (particlesPath.pathInfo.y > 0.5){
+        // closed: segment i joins sample i to i + 1, the last one back to the first
+        float x = (u - floor(u)) * float(n);
+        int i = min(int(floor(x)), n - 1);
+        f = x - float(i);
+        int i0 = i + n - 1;
+        int i2 = i + 1;
+        int i3 = i + 2;
+        s1 = particlesPath.pathSamples[i];
+        s2 = particlesPath.pathSamples[i2 - (i2 / n) * n];
+        p0 = particlesPath.pathSamples[i0 - (i0 / n) * n].xyz;
+        p3 = particlesPath.pathSamples[i3 - (i3 / n) * n].xyz;
+    }else{
+        // open: the ends continue straight (mirrored neighbours)
+        float x = clamp(u, 0.0, 1.0) * float(n - 1);
+        int i = min(int(floor(x)), n - 2);
+        f = x - float(i);
+        s1 = particlesPath.pathSamples[i];
+        s2 = particlesPath.pathSamples[i + 1];
+        vec3 before = particlesPath.pathSamples[max(i - 1, 0)].xyz;
+        vec3 after = particlesPath.pathSamples[min(i + 2, n - 1)].xyz;
+        p0 = i > 0 ? before : s1.xyz * 2.0 - s2.xyz;
+        p3 = i + 2 < n ? after : s2.xyz * 2.0 - s1.xyz;
+    }
+    vec3 p1 = s1.xyz;
+    vec3 p2 = s2.xyz;
+    vec3 b = p2 - p0;
+    vec3 c = p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3;
+    vec3 d = (p1 - p2) * 3.0 + p3 - p0;
+    position = (p1 * 2.0 + (b + (c + d * f) * f) * f) * 0.5;
+    vec3 slope = b + (c * 2.0 + d * (3.0 * f)) * f;
+    float slopeLength = sqrt(dot(slope, slope));
+    if (slopeLength > 1.0e-12){
+        tangent = slope * (1.0 / slopeLength);
+    }else{
+        vec3 chord = p2 - p1;
+        float chordLength = sqrt(dot(chord, chord));
+        if (chordLength > 1.0e-12)
+            tangent = chord * (1.0 / chordLength);
+    }
+    vec3 n1 = analyticPathNormal(s1.w);
+    vec3 n2 = analyticPathNormal(s2.w);
+    vec3 blend = n1 + (n2 - n1) * f;
+    blend = blend - tangent * dot(blend, tangent);
+    float blendLength = sqrt(dot(blend, blend));
+    if (blendLength > 1.0e-6){
+        normal = blend * (1.0 / blendLength);
+    }else{
+        vec3 up = abs(tangent.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 q = up - tangent * dot(up, tangent);
+        normal = q * (1.0 / sqrt(dot(q, q)));
+    }
+}
+
+// the Path shape's ring around the path (analyticPathRing): its angle and distance
+void analyticPathRing(uint key, uint index, out float angle, out float ringDistance){
+    angle = analyticRandom(key ^ (2u * 0x27d4eb2fu), index) * ANALYTIC_TWO_PI;
+    float inner = particlesParams.analyticShape.z;
+    float inner2 = inner * inner;
+    ringDistance = sqrt((1.0 - inner2) * analyticRandom(key ^ (3u * 0x27d4eb2fu), index) + inner2) * particlesParams.analyticShape.y;
+}
+
+// the Path shape's place along the path (analyticPathSpawn): Loop and Ping-Pong at the phase of
+// the birth, Burst Spread at the particle's share of its burst (spread < 0: at random)
+float analyticPathSpawn(float random, float birth, float spread){
+    int mode = int(particlesPath.pathSpawn.x + 0.5);
+    float phase = birth * particlesPath.pathSpawn.z;
+    float v = random;
+    if (mode == 1){
+        v = phase - floor(phase);
+    }else if (mode == 2){
+        float m = phase - floor(phase * 0.5) * 2.0;
+        v = m > 1.0 ? 2.0 - m : m;
+    }else if (mode == 3 && spread >= 0.0){
+        v = spread;
+    }
+    float stepSize = min(particlesPath.pathSpawn.y, 1.0);
+    if (stepSize > 0.0)
+        v = min(floor(v / stepSize + 1.0e-4) * stepSize, 1.0);
+    return v;
+}
+
+// Travel (0) and Radius (1): 32 samples, 12 bits over the curve's range, two to a float
+float analyticPathCurveSample(int curve, int i){
+    int j = i / 2;
+    vec4 row = particlesPath.pathCurves[curve * 4 + j / 4];
+    uint word = uint(row[j - (j / 4) * 4]);
+    uint q = (i - (i / 2) * 2) == 1 ? (word >> 12u) : (word & 4095u);
+    vec4 range = particlesPath.pathCurveRange;
+    return (curve == 0 ? range.x : range.z) + (curve == 0 ? range.y : range.w) * float(q);
+}
+
+float analyticPathCurve(int curve, float t){
+    float x = clamp(t, 0.0, 1.0) * 31.0;
+    int i = min(int(x), 30);
+    float f = x - float(i);
+    float a = analyticPathCurveSample(curve, i);
+    float b = analyticPathCurveSample(curve, i + 1);
+    return a + (b - a) * f;
+}
+
+// Follow Path's place in the path's frame at normalized age t (analyticFollowRider)
+vec3 analyticFollowRider(float u0, float around, float r0, float t){
+    float travel = analyticPathCurve(0, t);
+    float ringDistance = r0 + analyticPathCurve(1, t);
+    vec3 centre, tangent, normal;
+    analyticPathFrame(u0 + travel, centre, tangent, normal);
+    vec3 binormal = cross(tangent, normal);
+    float angle = around + particlesPath.pathFollow.z * t;
+    return centre + (normal * cos(angle) + binormal * sin(angle)) * ringDistance;
+}
+
+// a move in the shape's space through its rotation and scale (analyticShapeDir)
+vec3 analyticShapeDir(vec3 v){
+    vec3 o = vec3(0.0);
+    for (int r = 0; r < 3; r++){
+        vec4 m = particlesParams.analyticShapeXform[r];
+        o[r] = m.x * v.x + m.y * v.y + m.z * v.z;
+    }
+    return o;
+}
+#endif
+
+// the shape's start position and direction (S20's spawnShape for Analytic's shapes); the Path
+// shape at path position pathU
+void analyticShape(uint key, uint index, float pathU, out vec3 p, out vec3 d){
     #define RND(stream) analyticRandom(key ^ (uint(stream) * 0x27d4eb2fu), index)
     int kind = int(particlesParams.analyticShape.x + 0.5);
     float radius = particlesParams.analyticShape.y;
@@ -212,6 +366,17 @@ void analyticShape(uint key, uint index, out vec3 p, out vec3 d){
         // Edge
         p = vec3((RND(2) * 2.0 - 1.0) * radius, 0.0, 0.0);
     }
+    #ifdef PARTICLE_PATH
+    else if (kind == 10){
+        // Path: a ring around the bound path, leaving outward
+        vec3 centre, tangent, normal;
+        analyticPathFrame(pathU, centre, tangent, normal);
+        float around, ringDistance;
+        analyticPathRing(key, index, around, ringDistance);
+        d = normal * cos(around) + cross(tangent, normal) * sin(around);
+        p = centre + d * ringDistance;
+    }
+    #endif
     if (particlesParams.analyticShape4.w > 0.0){
         vec3 r = analyticUnitSphere(RND(10), RND(11));
         p = p + r * (RND(12) * particlesParams.analyticShape4.w);
@@ -238,10 +403,13 @@ void analyticShape(uint key, uint index, out vec3 p, out vec3 d){
     #undef RND
 }
 
-// Which particle the slot holds now (D3): its identity and age; false when it holds none
-bool analyticSlotParticle(uint slot, out uint index, out float age){
+// Which particle the slot holds now (D3): its identity and age, its birth in the emitter's cycle and
+// its share of its burst (-1: a rate particle); false when it holds none
+bool analyticSlotParticle(uint slot, out uint index, out float age, out float birth, out float spread){
     index = 0u;
     age = 0.0;
+    birth = 0.0;
+    spread = -1.0;
     uint rateSlots = uint(particlesParams.analyticSlots.x + 0.5);
     uint nLoop = uint(particlesParams.analyticSlots.z + 0.5);
     float rate = particlesParams.analyticTiming.x;
@@ -266,6 +434,7 @@ bool analyticSlotParticle(uint slot, out uint index, out float age){
                 return false;
             index = m;
             age = a;
+            birth = float(m) / rate;
             return true;
         }
         float tr = phase * rate;
@@ -280,7 +449,8 @@ bool analyticSlotParticle(uint slot, out uint index, out float age){
         if (n < 0)
             return false;
         index = uint(n);
-        age = phase - float(n) / rate;
+        birth = float(n) / rate;
+        age = phase - birth;
         return age >= 0.0;
     }
     uint s = slot - rateSlots;
@@ -328,6 +498,8 @@ bool analyticSlotParticle(uint slot, out uint index, out float age){
             return false;
         index = 0x40000000u + uint(bi) * 0x01000000u + ((uint(cycle) * countMax + j) & 0x00ffffffu);
         age = tEff - fired;
+        birth = fired;
+        spread = float(j) / count;
         return true;
     }
     return false;
@@ -346,7 +518,9 @@ bool analyticParticle(float slotValue){
     uint slot = uint(slotValue + 0.5);
     uint index;
     float age;
-    if (!analyticSlotParticle(slot, index, age))
+    float birth;
+    float spread;
+    if (!analyticSlotParticle(slot, index, age, birth, spread))
         return false;
     float lifeMin = particlesParams.analyticTiming.z;
     float lifeMax = particlesParams.analyticTiming.w;
@@ -372,12 +546,38 @@ bool analyticParticle(float slotValue){
         rotation = -rotation;
     rotation += start2.w * age;
 
-    // the flight
+    // the flight, from the Path shape's place on the path when it has one
+    uint shapeKey = analyticKey(1, 1);
+    float pathU = 0.0;
+    #ifdef PARTICLE_PATH
+        bool onPath = int(particlesParams.analyticShape.x + 0.5) == 10;
+        if (onPath)
+            pathU = analyticPathSpawn(analyticRandom(shapeKey ^ 0x27d4eb2fu, index), birth, spread);
+    #endif
     vec3 p0, dir;
-    analyticShape(analyticKey(1, 1), index, p0, dir);
+    analyticShape(shapeKey, index, pathU, p0, dir);
     vec3 v0 = dir * speed + particlesParams.analyticVelocity.xyz;
     vec3 position, velocity;
     analyticFly(p0, v0, particlesParams.analyticMotion.xyz, particlesParams.analyticMotion.w, age, position, velocity);
+    #ifdef PARTICLE_PATH
+        // Follow Path: the move in the path's frame since birth, the velocity over a step ahead
+        if (particlesPath.pathSpawn.w > 0.5){
+            float around = 0.0;
+            float r0 = 0.0;
+            if (onPath){
+                analyticPathRing(shapeKey, index, around, r0);
+            }else{
+                uint angleKey = uint(particlesPath.pathFollow.x) | (uint(particlesPath.pathFollow.y) << 16u);
+                around = analyticRandom(angleKey, index) * ANALYTIC_TWO_PI;
+            }
+            float stepAge = particlesPath.pathFollow.w;
+            vec3 from = analyticFollowRider(pathU, around, r0, 0.0);
+            vec3 now = analyticFollowRider(pathU, around, r0, normAge);
+            vec3 ahead = analyticFollowRider(pathU, around, r0, normAge + stepAge);
+            position += analyticShapeDir(now - from);
+            velocity += analyticShapeDir(ahead - now) * (1.0 / (stepAge * life));
+        }
+    #endif
 
     if (particlesParams.analyticRamp.w > 0.5)
         size *= analyticCurve(normAge, false);

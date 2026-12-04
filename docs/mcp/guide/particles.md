@@ -59,7 +59,7 @@ for a given seed and frame-rate independent.
 - Modules (Unity's names and order): main, emission, shape, startVelocity,
   velocityOverLifetime, limitVelocity, forceOverLifetime, colorOverLifetime, colorBySpeed,
   sizeOverLifetime, sizeBySpeed, rotationOverLifetime, rotationBySpeed, externalForces, noise,
-  orbit, collision, subEmitters, textureSheetAnimation, trails, customData, setOverAge, renderer.
+  orbit, followPath, collision, subEmitters, textureSheetAnimation, trails, customData, setOverAge, renderer.
   Main and Renderer are always there; the others are present or not, each with `enabled`.
 - Limit Velocity's defaults are `limit` 1 and `dampen` 1 (clamped): every particle is held at 1
   unit/s. For drag only, set `dampen: 0` (the effect's diagnostics warn otherwise).
@@ -76,6 +76,16 @@ for a given seed and frame-rate independent.
   `octaves`; Texture Sheet `flipU`/`flipV`; burst counts as curves over the emitter's time; the
   gradient mode `randomColor`; Renderer `velocityAligned` billboards, `meshAlignment`
   (simulation, view, world, local, facing, velocity) and `textureTiling` [x, y, offset x, offset y].
+- Shape `shape: path` emits along the effect's path, which the host binds per system (a Visual
+  Effect layer; `ParticleSystem::setPath` in C++); an effect alone runs on the unit segment from the
+  origin along +X. `radius` and `radiusThickness` make a ring around the path (particles leave
+  outward); `arcMode` picks where along it: random, `loop`/`pingPong` at `arcSpeed` path lengths a
+  second (the phase of the birth in the cycle: a loop repeats when speed x duration is whole), or
+  `burstSpread`; `arcSpread` holds it to steps. The **Follow Path** module (`followPath`) moves each
+  particle along the path over its life: `travel` (path lengths by normalized age, added to where
+  it was born; default 0 to 1), `radius` (units from the path, by normalized age) and `orbit`
+  (turns around it over the life), on top of its own motion. Both work in Analytic mode (`travel`
+  and `radius` a constant or a curve over normalized age).
 - Renderer `renderMode: ring` draws a flat ring as a mesh particle (`ringOuterRadius`,
   `ringInnerRadius` (0: a disc), `ringArc` degrees, `ringSegments`; `meshAlignment: view` faces the
   camera); the particle's size, rotation and colour apply as on any mesh.
@@ -273,9 +283,10 @@ For pixel-art games (docs/particles-pixel.md has the walkthrough).
 - `collision.settleSpeed`: a hit slower than it rests the particle until it dies.
 - `{"simulationMode": "analytic"}`: every particle computed on the GPU from its slot and the time
   (exact loops and seeks, no CPU cost per particle). It takes constant start values, constant
-  rate, at most 4 bursts, the simple shapes, constant velocity, force and drag, colour and size
-  over lifetime, constant rotation speed, a Grid sheet, Pixel Art and the billboard and Pixel
-  renderers; anything else is refused as `analytic_unsupported` with its path. No events.
+  rate, at most 4 bursts, the simple shapes and the Path shape (every arc mode), constant velocity,
+  force and drag, colour and size over lifetime, constant rotation speed, Follow Path, a Grid sheet,
+  Pixel Art and the billboard and Pixel renderers; anything else is refused as
+  `analytic_unsupported` with its path. No events.
 - `preview_particle_effect {path or entity, view: "pixel", scale}`: the run on the project's
   base-pixel grid from the front, cells at an integer scale; its checks add `off_grid` (base pixels
   drawn between grid lines) and S48's `off_palette`, `partial_alpha`, `spill`, `one_shot_end`,

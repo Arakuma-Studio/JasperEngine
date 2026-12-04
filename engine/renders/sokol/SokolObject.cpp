@@ -1298,6 +1298,7 @@ bool SokolObject::beginDraw(const PipelineState& state){
     SokolDrawBatch::flush();
     lastPipelineIndex = -1;
     SokolPipelineCache::apply(pipeline);
+    appliedPipeline = pipeline.id;
     return true;
 }
 

@@ -6,6 +6,7 @@
 #include "util/TextFit.h"
 #include "titleart/runtime/TitleArtCreate.h"
 #include "command/type/LightPresetCmd.h"
+#include "vfx/VisualEffectCreate.h"
 #include "pixelart/PaletteUse.h"
 #include "pixelart/PixelSnap.h"
 #include "pixelart/particles/PixelParticlePresets.h"
@@ -645,6 +646,8 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"2D Object", "Object Layer", ICON_FA_OBJECT_GROUP, T::OBJECT_LAYER, "Objects", CREATE_IN_WORLD},
 
         {"Effects", "Particle System", ICON_FA_FIRE, T::PARTICLE_SYSTEM, "Particle System", CREATE_IN_WORLD},
+        // VFX R24: a Visual Effect to pick a .vfx for (or drop one on the Scene view or here)
+        {"Effects", "Visual Effect", ICON_FA_BURST, T::VISUAL_EFFECT, "Visual Effect", CREATE_IN_WORLD},
         {"Effects", "Force Field", ICON_FA_WIND, T::FORCE_FIELD, "Force Field", CREATE_IN_3D},
         {"Effects", "Line Renderer", ICON_FA_GRIP_LINES, T::LINE_RENDERER, "Line", CREATE_IN_WORLD},
         // on the selected GameObject when it has none, else as a child (createGameObject)
@@ -4005,7 +4008,8 @@ void editor::HierarchyWindow::show(bool covered){
                     std::string path(data + offset);
                     if (!path.empty()) {
                         if (Util::isSceneFile(path) || Util::isPrefabFile(path) || acceptsModelDrop(path) || Util::isTilemapImportFile(path) || Util::isTitleArtFile(path) ||
-                            Util::isMeshAssetFile(path) || Util::isTilesetFile(path) || Util::isTileRulesFile(path) || Util::isImageFile(path)) {
+                            Util::isMeshAssetFile(path) || Util::isTilesetFile(path) || Util::isTileRulesFile(path) || Util::isImageFile(path) ||
+                            vfxedit::isVisualEffectFile(path)) {
                             allowResourceDragDrop = true;
                             break;
                         }
@@ -4041,6 +4045,14 @@ void editor::HierarchyWindow::show(bool covered){
                     std::string error;
                     if (createTitleArtObject(project, project->getSelectedSceneId(), path, NULL_ENTITY, &error) == NULL_ENTITY) {
                         Out::warning("Title Art drop: %s", error.c_str());
+                    }
+                }
+                // a .vfx (VFX R24): a GameObject with a Visual Effect playing it
+                for (const std::string& path : droppedPaths) {
+                    if (!vfxedit::isVisualEffectFile(path)) continue;
+                    std::string error;
+                    if (vfxedit::createVisualEffectObject(project, project->getSelectedSceneId(), path, NULL_ENTITY, &error) == NULL_ENTITY) {
+                        Out::warning("Visual Effect drop: %s", error.c_str());
                     }
                 }
                 // a .mesh (S98 F1): a GameObject whose Mesh Renderer shows it

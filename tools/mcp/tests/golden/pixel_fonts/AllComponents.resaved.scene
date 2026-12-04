@@ -3218,3 +3218,111 @@ entities:
         roomSize: 3.1
         damp: 3.9
         width: 1
+  - type: Entity
+    entity: 1116
+    name: LevelComponent
+    components:
+      transform:
+        position: [115, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      level:
+        size: [640, 352]
+        depth: 2
+        color: [0.85, 0.42, 0.31, 1]
+  - type: Entity
+    entity: 1117
+    name: LevelWorldComponent
+    components:
+      transform:
+        position: [116, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      levelworld:
+        layout: vertical
+        cellSize: [160, 88]
+        spacing: 8
+        streaming: neighbours
+        neighbourSteps: 2
+        focus:
+          - 1116
+        confineCamera: true
+  - type: Entity
+    entity: 1118
+    name: ObjectLayerComponent
+    components:
+      transform:
+        position: [117, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      objectlayer:
+        snap: cellbottom
+  - type: Entity
+    entity: 1119
+    name: MapImportComponent
+    components:
+      transform:
+        position: [118, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      mapimport:
+        linked: true
+        autoLayers: rules
+        ids:
+          - id: a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3
+            entity: 1116
+  - type: Entity
+    entity: 1120
+    name: VisualEffectComponent
+    components:
+      transform:
+        position: [119, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      visualeffect:
+        enabled: false
+        playOnAwake: false
+        loop: off
+        speed: 2.5
+        time: 0.4
+        driveTime: true
+        useUnscaledTime: true
+        autoRandomSeed: false
+        seed: 7
+        stopAction: callback
+        screenEffects: false
+        renderMode: auto
+        paths:
+          - path: flight
+            mode: endpoints
+            from: [1, 2, 3]
+            to: [4, 5, 6]
+        overrides:
+          - name: power
+            type: float
+            value: 1.5

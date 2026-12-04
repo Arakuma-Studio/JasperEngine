@@ -17,6 +17,7 @@
 #include "htmlui/HtmlUIDependencies.h"
 #include "vat/VatDocument.h"
 #include "titleart/TitleArtDocument.h"
+#include "vfx/VisualEffectDocument.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
 #include "util/ScriptReloadService.h"
@@ -221,6 +222,8 @@ bool McpAutoSync::isTrackedFile(const std::string& path) {
     if (Util::isVertexAnimationFile(path)) return true;
     // Title Art documents: their open documents reload, previews redraw, Auto Bake rebakes (S80 R6)
     if (Util::isTitleArtFile(path)) return true;
+    // Visual Effects: their open documents reload, previews and live instances follow (VFX AC43)
+    if (Util::isVfxFile(path)) return true;
     // particle effects and the files of any graph kind: their problems are reported, what uses them reloads
     if (Util::isParticleEffectFile(path) || graph::GraphRegistry::get().kindForFile(path)) return true;
     // models and glTF buffers: the clips made from their animations reload (picked up, not reported)
@@ -412,6 +415,10 @@ void McpAutoSync::prepare(McpContext& ctx) {
         });
         // and .titleart documents' (edit_title, the Title Designer, their undo and redo; relinks)
         TitleArtDocument::setFilesWrittenHook([target](const std::vector<fs::path>& changed) {
+            w4::syncFiles(*target, changed, false);
+        });
+        // and .vfx documents' (edit_vfx, the Visual Effect Designer, the Inspector, their undo and redo)
+        vfxedit::VisualEffectDocuments::setFilesWrittenHook([target](const std::vector<fs::path>& changed) {
             w4::syncFiles(*target, changed, false);
         });
         // and graph files' (the Graph Editor's steps, their undo and redo)
@@ -836,7 +843,7 @@ void McpAutoSync::beforeCall(McpContext& ctx, const CallPtr& call, const std::st
             // reload their documents now too (phase 5); so do clip and pose animation documents
             // (players see a clip's new pool generation; their problems are reported now)
             if (isUiCodeFile(rel) || (isAssetFile(rel) && !Util::isImageFile(rel)) || lowerExtension(rel) == ".glsl" ||
-                Util::isGuidJsonAssetFile(rel) || Util::isPoseAnimationFile(rel) || Util::isTitleArtFile(rel) ||
+                Util::isGuidJsonAssetFile(rel) || Util::isPoseAnimationFile(rel) || Util::isTitleArtFile(rel) || Util::isVfxFile(rel) ||
                 (lowerExtension(rel) == ".frag" && (pending.kind == 'r' || ProjectChecks::isUiEffectFile(path)))) {
                 uiPaths.push_back(path);
                 if (pending.sequence != 0) uiSync.sequences[path] = pending.sequence;

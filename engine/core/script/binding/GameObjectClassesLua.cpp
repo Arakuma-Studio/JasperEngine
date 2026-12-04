@@ -1253,7 +1253,7 @@ bool luaShakeVectorField(lua_State* L, int index, const char* key, Vector3& out,
 
 // preset: a built-in name or a .shake path, or a table {type = "one_shot"|"sustained"|"kick",
 // strength, roughness, fadeIn, fadeOut, positionInfluence = Vector3, rotationInfluence = Vector3,
-// units = "view"|"pixels", tick} whose missing keys take the .shake defaults
+// units = "view"|"pixels", tick, envelope = AnimationCurve} whose missing keys take the .shake defaults
 bool luaShakeSourceArg(lua_State* L, int index, ShakeSource& out, const char* function, ShakeArgError& error){
     index = lua_absindex(L, index);
     if (lua_type(L, index) == LUA_TSTRING){
@@ -1295,6 +1295,12 @@ bool luaShakeSourceArg(lua_State* L, int index, ShakeSource& out, const char* fu
         !luaShakeVectorField(L, index, "rotationInfluence", preset.rotationInfluence, function, error)){
         return false;
     }
+    lua_getfield(L, index, "envelope");
+    if (!lua_isnil(L, -1) && !luaValueArg<Curve>(L, -1, preset.envelope)){
+        lua_pop(L, 1);
+        return error.set(function, "preset envelope must be an AnimationCurve");
+    }
+    lua_pop(L, 1);
     out = ShakeSource(preset);
     return true;
 }

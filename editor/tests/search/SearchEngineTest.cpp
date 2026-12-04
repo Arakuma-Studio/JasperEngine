@@ -107,6 +107,23 @@ TEST(SearchEngine, ScopesRanksRecents) {
     EXPECT_EQ(SearchEngine::query(snapshot, "@").size(), 2u);
 }
 
+// Equal matches keep the order they were gathered in (the menus' order, then the catalog's): Edit >
+// Duplicate before Assets > Duplicate, whatever the number of other entries. An unstable sort's
+// order of equal matches changed with the count of entries (S106's commands moved Assets > Duplicate,
+// which shows no shortcut, ahead of Edit > Duplicate: test_search_organisation's palette search).
+TEST(SearchEngine, EqualMatchesKeepTheirGatheredOrder) {
+    SearchSnapshot snapshot;
+    std::vector<std::string> expected;
+    for (int i = 0; i < 40; i++) {
+        const std::string key = "command:duplicate." + std::to_string(i);
+        snapshot.entries.push_back(searchEngineEntry(SearchKind::Command, key, "Duplicate", "Menu " + std::to_string(i)));
+        expected.push_back(key);
+    }
+    snapshot.prepare();
+    const std::vector<SearchResult> results = SearchEngine::query(snapshot, ">dup");
+    EXPECT_EQ(searchEngineKeys(snapshot, results), expected);
+}
+
 TEST(SearchEngine, DeduplicatesAndCaps) {
     SearchSnapshot snapshot;
     for (int i = 0; i < 300; i++) {

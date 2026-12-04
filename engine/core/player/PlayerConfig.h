@@ -104,6 +104,9 @@ namespace jasperengine::player {
         // Quality > Foliage Distance (desktop, mobile, web)
         std::array<float, 3> foliageDistanceScale = {1.0f, 1.0f, 1.0f};
         float inputDeadzone = 0.15f;
+        // Project Settings > Graphics > Visual Effects > Reduce Flashing (VFX R35): what
+        // VisualEffect.reduceFlashing starts from; "vfx" written only when below 1
+        float vfxReduceFlashing = 1.0f;
         std::string inputActions;
         // Input > Simulate Touch From Mouse (Engine::callTouchInMouseEvent)
         bool simulateTouchFromMouse = false;
@@ -112,6 +115,9 @@ namespace jasperengine::player {
         double maximumDeltaTime = 0.25;
         // the String Tables' manifest ("l10n/manifest.json") when the game has any (game-ui-localization.md D5)
         std::string localization;
+        // the project's assets directory, project-relative ("assets"; empty: the project root),
+        // below which a shader fork named relative to it is read (ShaderManifests::setForkAssetsDir)
+        std::string shaderForkAssetsDir;
         GamepadCursorSettings gamepadCursor;
         nav::NavigationSettings navigation;
         // Project Settings > Voxels (T6 R7): what the project lowers of the platform's limits, 0: nothing

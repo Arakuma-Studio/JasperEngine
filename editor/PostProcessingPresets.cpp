@@ -1,17 +1,28 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+// vfx_looks.h is generated from editor/resources/vfx/looks by CMakeLists.txt; this is its only
+// includer.
+
 #include "PostProcessingPresets.h"
 
+#include "Log.h"
 #include "Project.h"
 #include "command/CommandGroup.h"
+#include "command/CommandHandle.h"
+#include "command/CommandHistory.h"
 #include "command/CommandNames.h"
 #include "command/type/ScenePropertyCmd.h"
 #include "pixelart/BuiltinPalettes.h"
 #include "pixelart/Palette.h"
 #include "pixelart/PaletteUse.h"
 #include "pool/ShaderPool.h"
+#include "shader/ShaderManifest.h"
 #include "subsystem/RenderSystem.h"
+#include "util/Color.h"
+
+#include "json.hpp"
+#include "vfx_looks.h"
 
 #include <algorithm>
 #include <cctype>
@@ -24,6 +35,267 @@ namespace {
 std::string lowerCase(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     return text;
+}
+
+// the preset of `presets` with this id or name (any case), an alias of a built-in one, or a
+// Look by its slug (an effect's preview.look), else null
+const PostProcessingPreset* presetIn(const std::vector<PostProcessingPreset>& presets, const std::string& idOrName) {
+    const std::string wanted = lowerCase(idOrName);
+    for (const PostProcessingPreset& preset : presets) {
+        if (preset.id == wanted || lowerCase(preset.name) == wanted) return &preset;
+    }
+    // "stylized", "crt", "crt retro"
+    std::string alias;
+    if (wanted == "stylized") alias = "stylised";
+    else if (wanted == "crt" || wanted == "crt-retro") alias = "crt_retro";
+    else if (wanted == "vhs tape" || wanted == "vhs_tape") alias = "vhs";
+    else if (wanted == "mobile-adaptive" || wanted == "adaptive") alias = "mobile_adaptive";
+    else if (!wanted.empty() && wanted.compare(0, 5, "look/") != 0) alias = "look/" + wanted;
+    if (alias.empty()) return nullptr;
+    for (const PostProcessingPreset& preset : presets) {
+        if (preset.id == alias) return &preset;
+    }
+    return nullptr;
+}
+
+// one pass of a preset and one of a scene alike (data presets have no textures)
+bool presetPassesEqual(const std::vector<PostProcessPass>& a, const std::vector<PostProcessPass>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); i++) {
+        const PostProcessPass& x = a[i];
+        const PostProcessPass& y = b[i];
+        if (x.shader.path != y.shader.path || x.enabled != y.enabled || x.getAppliedScale() != y.getAppliedScale() ||
+            x.textures.size() != y.textures.size() || x.shaderGlobalBindings != y.shaderGlobalBindings ||
+            x.uniforms.size() != y.uniforms.size())
+            return false;
+        for (const auto& uniform : x.uniforms) {
+            const auto found = std::find_if(y.uniforms.begin(), y.uniforms.end(),
+                                            [&](const std::pair<std::string, Vector4>& other) { return other.first == uniform.first; });
+            if (found == y.uniforms.end() || found->second != uniform.second) return false;
+        }
+    }
+    return true;
+}
+
+// ---- data presets (VFX R39, R41): the JSON codec
+
+const char* const kPresetFormat = "jasperengine.post_processing_preset";
+constexpr int kPresetVersion = 1;
+
+// "#RRGGBB" or "#RRGGBBAA" as 0..1 components; false otherwise
+bool presetJsonHex(const std::string& text, Vector4& out) {
+    if ((text.size() != 7 && text.size() != 9) || text[0] != '#') return false;
+    float components[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    for (size_t i = 1; i < text.size(); i += 2) {
+        int value = 0;
+        for (size_t j = i; j < i + 2; j++) {
+            const char c = (char)std::tolower((unsigned char)text[j]);
+            int digit = -1;
+            if (c >= '0' && c <= '9') digit = c - '0';
+            else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+            if (digit < 0) return false;
+            value = value * 16 + digit;
+        }
+        components[(i - 1) / 2] = (float)value / 255.0f;
+    }
+    out = Vector4(components[0], components[1], components[2], components[3]);
+    return true;
+}
+
+bool presetJsonSetting(const std::string& key, const nlohmann::json& value, PostProcessingSettings& settings, std::string& error) {
+    using FT = PostProcessingSettings::FieldType;
+    const PostProcessingSettings::Field* field = PostProcessingSettings::findField(key);
+    if (!field) {
+        error = "settings: no post_processing field \"" + key + "\"";
+        return false;
+    }
+    const std::string name = std::string("settings.") + field->snakeName;
+    void* ref = field->ref(settings);
+    switch (field->type) {
+        case FT::Bool:
+            if (!value.is_boolean()) { error = name + " must be true or false"; return false; }
+            *(bool*)ref = value.get<bool>();
+            return true;
+        case FT::Int: {
+            if (!value.is_number_integer()) { error = name + " must be an integer"; return false; }
+            const long long v = value.get<long long>();
+            if (v < (long long)field->minValue || v > (long long)field->maxValue) { error = name + " is out of its range"; return false; }
+            *(int*)ref = (int)v;
+            return true;
+        }
+        case FT::Float: {
+            if (!value.is_number()) { error = name + " must be a number"; return false; }
+            const float v = value.get<float>();
+            if (!(v >= field->minValue && v <= field->maxValue)) { error = name + " is out of its range"; return false; }
+            *(float*)ref = v;
+            return true;
+        }
+        case FT::Vector3: {
+            Vector3 v;
+            Vector4 hex;
+            if (value.is_string() && presetJsonHex(value.get<std::string>(), hex)) {
+                v = Vector3(hex.x, hex.y, hex.z);
+            } else if (value.is_array() && value.size() == 3 && value[0].is_number() && value[1].is_number() && value[2].is_number()) {
+                v = Vector3(value[0].get<float>(), value[1].get<float>(), value[2].get<float>());
+            } else {
+                error = name + " must be [x, y, z] or \"#RRGGBB\"";
+                return false;
+            }
+            for (int i = 0; i < 3; i++) {
+                if (!(v[i] >= field->minValue && v[i] <= field->maxValue)) { error = name + " is out of its range"; return false; }
+            }
+            *(Vector3*)ref = v;
+            return true;
+        }
+        case FT::Enum: {
+            if (value.is_string()) {
+                const std::string text = lowerCase(value.get<std::string>());
+                for (int i = 0; field->enumNames[i]; i++) {
+                    if (text == field->enumNames[i]) { *(int*)ref = i; return true; }
+                }
+            }
+            error = name + " must be one of its value names";
+            return false;
+        }
+        case FT::String:
+        case FT::Asset:
+            if (!value.is_string()) { error = name + " must be a path"; return false; }
+            if (field->type == FT::Asset) *(AssetRef*)ref = AssetRef(value.get<std::string>());
+            else *(std::string*)ref = value.get<std::string>();
+            return true;
+    }
+    error = name + " cannot be read";
+    return false;
+}
+
+nlohmann::json presetJsonSettingValue(const PostProcessingSettings& settings, const PostProcessingSettings::Field& field) {
+    using FT = PostProcessingSettings::FieldType;
+    const void* ref = settings.getFieldRef(field);
+    switch (field.type) {
+        case FT::Bool: return *(const bool*)ref;
+        case FT::Int: return *(const int*)ref;
+        case FT::Float: return *(const float*)ref;
+        case FT::Vector3: {
+            const Vector3& v = *(const Vector3*)ref;
+            return nlohmann::json::array({v.x, v.y, v.z});
+        }
+        case FT::Enum: return std::string(field.enumNames[*(const int*)ref]);
+        case FT::String: return *(const std::string*)ref;
+        case FT::Asset: return ((const AssetRef*)ref)->path;
+    }
+    return nullptr;
+}
+
+bool presetJsonUniform(const std::string& member, const nlohmann::json& value, Vector4& out, std::string& error) {
+    if (value.is_number()) {
+        out = Vector4(value.get<float>(), 0.0f, 0.0f, 0.0f);
+        return true;
+    }
+    if (value.is_string()) {
+        Vector4 hex;
+        if (presetJsonHex(value.get<std::string>(), hex)) {
+            // a colour property is edited as sRGB and stored linear (ShaderManifestProperty)
+            out = Color::sRGBToLinear(hex);
+            return true;
+        }
+    }
+    if (value.is_array() && !value.empty() && value.size() <= 4) {
+        float components[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (size_t i = 0; i < value.size(); i++) {
+            if (!value[i].is_number()) {
+                error = "uniform \"" + member + "\" must hold numbers";
+                return false;
+            }
+            components[i] = value[i].get<float>();
+        }
+        out = Vector4(components[0], components[1], components[2], components[3]);
+        return true;
+    }
+    error = "uniform \"" + member + "\" must be a number, [x, y, z, w] or \"#RRGGBB\"";
+    return false;
+}
+
+bool presetJsonPass(const nlohmann::json& item, size_t index, PostProcessPass& pass, std::string& error) {
+    const std::string where = "passes[" + std::to_string(index) + "]";
+    if (!item.is_object()) {
+        error = where + " must be an object";
+        return false;
+    }
+    for (auto it = item.begin(); it != item.end(); ++it) {
+        if (it.key() != "shader" && it.key() != "enabled" && it.key() != "scale" && it.key() != "uniforms") {
+            error = where + ": unknown member \"" + it.key() + "\"";
+            return false;
+        }
+    }
+    if (!item.contains("shader") || !item["shader"].is_string()) {
+        error = where + ".shader must be \"library:<post shader>\"";
+        return false;
+    }
+    // a data preset ships with the editor: it can name only what every build has
+    const std::string shader = item["shader"].get<std::string>();
+    std::shared_ptr<const ShaderManifest> manifest = shader.compare(0, 8, "library:") == 0 ? ShaderManifests::get(shader) : nullptr;
+    if (!manifest || manifest->type != ShaderType::POSTPROCESS) {
+        error = where + ".shader \"" + shader + "\" is not a library post-process shader";
+        return false;
+    }
+    pass.shader = shader;
+    if (item.contains("enabled")) {
+        if (!item["enabled"].is_boolean()) { error = where + ".enabled must be true or false"; return false; }
+        pass.enabled = item["enabled"].get<bool>();
+    }
+    if (item.contains("scale")) {
+        const nlohmann::json& scale = item["scale"];
+        if (!scale.is_number() || !(scale.get<float>() >= 0.1f && scale.get<float>() <= 1.0f)) {
+            error = where + ".scale must be a number from 0.1 to 1";
+            return false;
+        }
+        pass.scale = scale.get<float>();
+    }
+    if (item.contains("uniforms")) {
+        const nlohmann::json& uniforms = item["uniforms"];
+        if (!uniforms.is_object()) { error = where + ".uniforms must be an object"; return false; }
+        for (auto it = uniforms.begin(); it != uniforms.end(); ++it) {
+            if (!manifest->findProperty(it.key())) {
+                error = where + ": " + shader + " has no property \"" + it.key() + "\"";
+                return false;
+            }
+            Vector4 value;
+            if (!presetJsonUniform(it.key(), it.value(), value, error)) {
+                error = where + ": " + error;
+                return false;
+            }
+            pass.setUniform(it.key(), value);
+        }
+    }
+    return true;
+}
+
+bool presetJsonCostClass(const std::string& name, PostProcessingCostClass& out) {
+    for (PostProcessingCostClass costClass : {PostProcessingCostClass::LIGHT, PostProcessingCostClass::MODERATE, PostProcessingCostClass::HEAVY}) {
+        if (name == getPostProcessingCostClassName(costClass)) {
+            out = costClass;
+            return true;
+        }
+    }
+    return false;
+}
+
+// an id: lower-case letters, digits, '_' and one optional "<group>/" prefix
+bool presetJsonValidId(const std::string& id) {
+    if (id.empty() || id.front() == '/' || id.back() == '/' || std::count(id.begin(), id.end(), '/') > 1) return false;
+    return std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/'; });
+}
+
+void appendEmbeddedLooks(std::vector<PostProcessingPreset>& presets) {
+    std::vector<std::pair<std::string, std::string>> files;
+    for (const VfxLookEmbeddedFile& file : vfx_look_embedded_files) {
+        if (!file.name) continue;   // the terminator
+        files.emplace_back(file.name, std::string(reinterpret_cast<const char*>(file.data), file.size));
+    }
+    std::vector<std::string> errors;
+    addPostProcessingPresetFiles(presets, files, errors);
+    // the unit tests read every shipped Look; a broken one is left out rather than shown
+    for (const std::string& error : errors) Log::error("[Post-processing] built-in Look %s", error.c_str());
 }
 
 std::vector<PostProcessingPreset> makePostProcessingPresets() {
@@ -218,26 +490,52 @@ void total(PostProcessingCostSide& side) {
 
 } // namespace
 
+const char* getPostProcessingCostClassName(PostProcessingCostClass costClass) {
+    switch (costClass) {
+        case PostProcessingCostClass::LIGHT: return "light";
+        case PostProcessingCostClass::MODERATE: return "moderate";
+        case PostProcessingCostClass::HEAVY: return "heavy";
+    }
+    return "light";
+}
+
 const std::vector<PostProcessingPreset>& getPostProcessingPresets() {
-    static const std::vector<PostProcessingPreset> presets = makePostProcessingPresets();
+    // the coded presets, then the Looks embedded from editor/resources/vfx/looks (read once, on
+    // the first use: the Inspector's or an agent's first listing)
+    static const std::vector<PostProcessingPreset> presets = []() {
+        std::vector<PostProcessingPreset> list = makePostProcessingPresets();
+        appendEmbeddedLooks(list);
+        return list;
+    }();
     return presets;
 }
 
-const PostProcessingPreset* findPostProcessingPreset(const std::string& idOrName) {
-    const std::string wanted = lowerCase(idOrName);
+std::vector<const PostProcessingPreset*> listPostProcessingPresets(PostProcessingPresetFilter filter) {
+    std::vector<const PostProcessingPreset*> list;
     for (const PostProcessingPreset& preset : getPostProcessingPresets()) {
-        if (preset.id == wanted || lowerCase(preset.name) == wanted) return &preset;
+        if (filter == PostProcessingPresetFilter::LOOKS && !preset.isLook()) continue;
+        if (filter == PostProcessingPresetFilter::BUILT_IN && preset.isLook()) continue;
+        list.push_back(&preset);
     }
-    // "stylized", "crt", "crt retro"
-    if (wanted == "stylized") return findPostProcessingPreset("stylised");
-    if (wanted == "crt" || wanted == "crt-retro") return findPostProcessingPreset("crt_retro");
-    if (wanted == "vhs tape" || wanted == "vhs_tape") return findPostProcessingPreset("vhs");
-    if (wanted == "mobile-adaptive" || wanted == "adaptive") return findPostProcessingPreset("mobile_adaptive");
-    return nullptr;
+    return list;
 }
 
-const PostProcessingPreset* matchPostProcessingPreset(const PostProcessingSettings& settings, const Project* project) {
+const PostProcessingPreset* findPostProcessingPreset(const std::string& idOrName) {
+    return presetIn(getPostProcessingPresets(), idOrName);
+}
+
+bool resolvePostProcessingLook(const std::string& idOrName, PostProcessingSettings& settings, std::vector<PostProcessPass>& passes) {
+    const PostProcessingPreset* preset = findPostProcessingPreset(idOrName);
+    if (!preset) return false;
+    settings = preset->settings;
+    passes = preset->passes;
+    return true;
+}
+
+const PostProcessingPreset* matchPostProcessingPreset(const PostProcessingSettings& settings, const Project* project,
+                                                      const std::vector<PostProcessPass>* passes) {
     for (const PostProcessingPreset& preset : getPostProcessingPresets()) {
+        if (passes && preset.hasPasses && !presetPassesEqual(preset.passes, *passes)) continue;
         if (preset.settings == settings) return &preset;
         const std::string& named = preset.settings.palette.path;
         if (!project || settings.palette.empty() || named.rfind(pixelart::kBuiltinPrefix, 0) != 0) continue;
@@ -385,6 +683,205 @@ Command* makePostProcessingCommand(Project* project, uint32_t sceneId, const Pos
     std::vector<std::unique_ptr<Command>> commands;
     commands.emplace_back(command);
     return new CommandGroup(std::move(commands), label + " (" + CommandNames::scene(project, sceneId) + ")", false);
+}
+
+Command* makePostProcessingPresetCommand(Project* project, uint32_t sceneId, const PostProcessingPreset& preset,
+                                         const PostProcessingSettings& resolved, const std::string& label) {
+    if (!preset.hasPasses) return makePostProcessingCommand(project, sceneId, resolved, label);
+    // the settings and the pass list are separate scene properties: one group, one undo step
+    std::vector<std::unique_ptr<Command>> commands;
+    commands.emplace_back(new ScenePropertyCmd<PostProcessingSettings>(project, sceneId, "post_processing", resolved));
+    commands.emplace_back(new ScenePropertyCmd<std::vector<PostProcessPass>>(project, sceneId, "post_process", preset.passes));
+    const std::string name = label.empty() ? "Apply " + preset.name + " Preset" : label;
+    return new CommandGroup(std::move(commands), name + " (" + CommandNames::scene(project, sceneId) + ")", false);
+}
+
+bool applyPostProcessingPresetToScene(Project& project, uint32_t sceneId, const PostProcessingPreset& preset, std::string& error) {
+    CommandHistory* history = CommandHandle::get(sceneId);
+    if (!project.getScene(sceneId) || !history) {
+        error = "The scene is not open.";
+        return false;
+    }
+    PostProcessingSettings settings;
+    bool wroteCopy = false;
+    if (!resolvePostProcessingPreset(project, preset, settings, wroteCopy, error)) {
+        error = "The " + preset.name + " preset's palette: " + error;
+        return false;
+    }
+    if (!history->addCommandNoMerge(makePostProcessingPresetCommand(&project, sceneId, preset, settings, "Apply " + preset.name + " Preset"))) {
+        error = "The " + preset.name + " preset did not apply.";
+        return false;
+    }
+    // the built-in palette's copy and the preset: one undo step
+    if (wroteCopy)
+        pixelart::linkPaletteCopy(project, sceneId);
+    return true;
+}
+
+bool readPostProcessingPreset(const std::string& text, PostProcessingPreset& preset, std::string& error) {
+    preset = PostProcessingPreset();
+    const nlohmann::json root = nlohmann::json::parse(text, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        error = "not a JSON object";
+        return false;
+    }
+    static const char* const members[] = {"format", "version", "id", "name", "description", "tags", "provenance", "cost", "settings", "passes"};
+    for (auto it = root.begin(); it != root.end(); ++it) {
+        if (std::find_if(std::begin(members), std::end(members), [&](const char* member) { return it.key() == member; }) == std::end(members)) {
+            error = "unknown member \"" + it.key() + "\"";
+            return false;
+        }
+    }
+    if (!root.contains("format") || !root["format"].is_string() || root["format"].get<std::string>() != kPresetFormat) {
+        error = std::string("format must be \"") + kPresetFormat + "\"";
+        return false;
+    }
+    if (!root.contains("version") || !root["version"].is_number_integer() || root["version"].get<int>() < 1) {
+        error = "version must be a whole number from 1";
+        return false;
+    }
+    if (root["version"].get<int>() > kPresetVersion) {
+        error = "version " + std::to_string(root["version"].get<int>()) + " is newer than this editor reads (" + std::to_string(kPresetVersion) + ")";
+        return false;
+    }
+    if (!root.contains("id") || !root["id"].is_string() || !presetJsonValidId(root["id"].get<std::string>())) {
+        error = "id must be lower-case letters, digits and '_', with one optional \"<group>/\" prefix";
+        return false;
+    }
+    preset.id = root["id"].get<std::string>();
+
+    const nlohmann::json name = root.contains("name") ? root["name"] : nlohmann::json();
+    if (name.is_string()) {
+        preset.name = name.get<std::string>();
+    } else if (name.is_object() && name.contains("en") && name["en"].is_string()) {
+        preset.name = name["en"].get<std::string>();
+        if (name.contains("ja")) {
+            if (!name["ja"].is_string()) { error = "name.ja must be a string"; return false; }
+            preset.nameJa = name["ja"].get<std::string>();
+        }
+    }
+    if (preset.name.empty()) {
+        error = "name must be a string or {\"en\": ..., \"ja\": ...}";
+        return false;
+    }
+    if (root.contains("description")) {
+        if (!root["description"].is_string()) { error = "description must be a string"; return false; }
+        preset.description = root["description"].get<std::string>();
+    }
+    if (root.contains("provenance")) {
+        if (!root["provenance"].is_string()) { error = "provenance must be a string"; return false; }
+        preset.provenance = root["provenance"].get<std::string>();
+    }
+    preset.tags.clear();
+    if (root.contains("tags")) {
+        if (!root["tags"].is_array()) { error = "tags must be a list of strings"; return false; }
+        for (const nlohmann::json& tag : root["tags"]) {
+            if (!tag.is_string()) { error = "tags must be a list of strings"; return false; }
+            preset.tags.push_back(tag.get<std::string>());
+        }
+    }
+
+    // a cost class for every device tier
+    const nlohmann::json cost = root.contains("cost") ? root["cost"] : nlohmann::json();
+    if (!cost.is_object() || cost.size() != (size_t)DEVICE_TIER_COUNT) {
+        error = "cost must name a class for each device tier (low, medium, high, ultra)";
+        return false;
+    }
+    for (auto it = cost.begin(); it != cost.end(); ++it) {
+        DeviceTier tier = DeviceTier::Low;
+        if (!DeviceNames::tierFromName(it.key().c_str(), tier)) {
+            error = "cost: no device tier \"" + it.key() + "\" (low, medium, high, ultra)";
+            return false;
+        }
+        if (!it.value().is_string() || !presetJsonCostClass(it.value().get<std::string>(), preset.cost[(size_t)tier])) {
+            error = "cost." + it.key() + " must be light, moderate or heavy";
+            return false;
+        }
+    }
+
+    preset.settings = PostProcessingSettings();
+    if (root.contains("settings")) {
+        const nlohmann::json& settings = root["settings"];
+        if (!settings.is_object()) { error = "settings must be an object"; return false; }
+        for (auto it = settings.begin(); it != settings.end(); ++it) {
+            if (!presetJsonSetting(it.key(), it.value(), preset.settings, error)) return false;
+        }
+    }
+
+    preset.hasPasses = root.contains("passes");
+    preset.passes.clear();
+    if (preset.hasPasses) {
+        const nlohmann::json& passes = root["passes"];
+        if (!passes.is_array()) { error = "passes must be a list"; return false; }
+        for (size_t i = 0; i < passes.size(); i++) {
+            PostProcessPass pass;
+            if (!presetJsonPass(passes[i], i, pass, error)) return false;
+            preset.passes.push_back(std::move(pass));
+        }
+    }
+    return true;
+}
+
+std::string writePostProcessingPreset(const PostProcessingPreset& preset) {
+    nlohmann::json root;
+    root["format"] = kPresetFormat;
+    root["version"] = kPresetVersion;
+    root["id"] = preset.id;
+    if (preset.nameJa.empty()) root["name"] = preset.name;
+    else root["name"] = {{"en", preset.name}, {"ja", preset.nameJa}};
+    if (!preset.description.empty()) root["description"] = preset.description;
+    if (!preset.tags.empty()) root["tags"] = preset.tags;
+    if (!preset.provenance.empty()) root["provenance"] = preset.provenance;
+    nlohmann::json cost = nlohmann::json::object();
+    for (int tier = 0; tier < DEVICE_TIER_COUNT; tier++)
+        cost[DeviceNames::tier((DeviceTier)tier)] = getPostProcessingCostClassName(preset.cost[(size_t)tier]);
+    root["cost"] = cost;
+
+    static const PostProcessingSettings defaults;
+    nlohmann::json settings = nlohmann::json::object();
+    for (const PostProcessingSettings::Field& field : PostProcessingSettings::getFields()) {
+        nlohmann::json value = presetJsonSettingValue(preset.settings, field);
+        if (value != presetJsonSettingValue(defaults, field)) settings[field.snakeName] = value;
+    }
+    root["settings"] = settings;
+
+    if (preset.hasPasses) {
+        nlohmann::json passes = nlohmann::json::array();
+        for (const PostProcessPass& pass : preset.passes) {
+            nlohmann::json item = {{"shader", pass.shader.path}};
+            if (!pass.enabled) item["enabled"] = false;
+            if (pass.scale != 1.0f) item["scale"] = pass.scale;
+            nlohmann::json uniforms = nlohmann::json::object();
+            for (const auto& uniform : pass.uniforms)
+                uniforms[uniform.first] = nlohmann::json::array({uniform.second.x, uniform.second.y, uniform.second.z, uniform.second.w});
+            if (!uniforms.empty()) item["uniforms"] = uniforms;
+            passes.push_back(item);
+        }
+        root["passes"] = passes;
+    }
+    return root.dump(2) + "\n";
+}
+
+void addPostProcessingPresetFiles(std::vector<PostProcessingPreset>& presets,
+                                  const std::vector<std::pair<std::string, std::string>>& files, std::vector<std::string>& errors) {
+    for (const auto& file : files) {
+        PostProcessingPreset preset;
+        std::string error;
+        if (!readPostProcessingPreset(file.second, preset, error)) {
+            errors.push_back(file.first + ": " + error);
+            continue;
+        }
+        // lookup matches an id or a name (and a Look's slug): none may name two presets
+        const PostProcessingPreset* taken = presetIn(presets, preset.id);
+        if (!taken) taken = presetIn(presets, preset.name);
+        if (!taken && preset.isLook()) taken = presetIn(presets, preset.id.substr(5));
+        if (taken) {
+            errors.push_back(file.first + ": \"" + preset.id + "\" (" + preset.name + ") takes the id or name of the preset \"" +
+                             taken->id + "\" (" + taken->name + ")");
+            continue;
+        }
+        presets.push_back(std::move(preset));
+    }
 }
 
 std::string describeColorLut(const CubeLut* lut, const std::string& error) {

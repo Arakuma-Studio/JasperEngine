@@ -9,6 +9,7 @@
 #include "Exporter.h"
 
 #include <filesystem>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -46,6 +47,18 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
+        static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.copyAssets();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons
         static bool writeAppleAppIcon(Exporter& exporter, Project* project, const std::filesystem::path& appIconSetDir, std::string& error) {
             exporter.project = project;
@@ -54,6 +67,17 @@ namespace jasperengine::editor {
             error = exporter.getProgress().errorMessage;
             return ok;
         }
+
+        // VFX AC44: the Visual Effect shaders' notice of a build of `shaderKeys` into targetDir
+        // (its shaderlib/ there); the export's error on failure
+        static bool writeVfxLicense(Exporter& exporter, const std::set<ShaderKey>& shaderKeys, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.config.selectedShaderKeys = shaderKeys;
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.writeVfxLicense();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+        static const char* vfxLicensePath() { return Exporter::vfxLicensePath(); }
 
         // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
         static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {

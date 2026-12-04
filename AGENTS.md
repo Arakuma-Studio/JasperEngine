@@ -78,6 +78,9 @@ Run the generator and commit its output:
 | `docs/mcp/guide/html-ui-effects.md`, `docs/mcp/guide/img/effects/`, `engine/shaderlib/effects/LICENSE.shaders-com.txt` | `tools/htmlui/gen_effects_docs.py` |
 | `engine/core/htmlui/effects/BuiltinEffectManifests.gen.cpp` | `tools/htmlui/gen_effect_manifests.py` |
 | `engine/core/render/BlueNoise64.h` | `tools/gen_blue_noise.py` |
+| `editor/resources/vfx/patterns/`, `editor/resources/vfx/sprites/` | `python3 -I tools/vfx/gen_patterns.py` |
+| `editor/resources/vfx/thumbnails/*.png` | `tools/with-xvfb.sh jasperengine-editor vfx-library bake-thumbnails` |
+| `editor/resources/titleart/templates/sfx/*.titletemplate` | `jasperengine-editor title-library build-templates --recipes tools/titleart/templates/sfx.json` |
 | `editor/toolchains/ToolchainHashes.gen.h` | `python3 -I tools/toolchains/gen_toolchain_hashes.py` (from `tools/toolchains/*.json`; `--resolve --cache <dir>` refreshes them from the official sources) |
 | `engine/core/localization/PluralRules.gen.inc`, `engine/core/localization/LICENSE.cldr.txt`, `engine/tests/core/localization/PluralSamples.gen.inc` | `python3 tools/l10n/gen_plural_rules.py` |
 | `engine/core/render/LtcLut.h` | `python3 -I tools/gen_ltc_lut.py --source <clone of selfshadow/ltc_code at its recorded commit>` |
@@ -152,8 +155,9 @@ Run the generator and commit its output:
   nightly. Never dispatch it by hand (`-f full=true`, `-f advisory=true`): one run takes more runner
   capacity than the whole quota. Don't run the full unit, MCP or smoke suites locally unless asked.
 - **A PR is done when `Check` is green on its latest commit** and its body meets Evidence.
-- During rollout `Check` ignores the lanes in the CI workflow's `ADVISORY_LANES`; fix what your change
-  broke there.
+- During rollout `Check` ignores the lanes in the CI workflow's `ADVISORY_LANES`, except the change's
+  affected tests (the unit, HTML UI and MCP tests `tools/check-changed` selects), which block; fix what
+  your change broke there.
 - What CI runs, and how to reproduce a lane: `docs/testing.md`, "CI".
 - check-changed runs the area lints for the paths you changed, before the builds: `tools/check_raw_writes.py`,
   `tools/check_stream_keys.py`, `tools/check_event_clears.py`, `tools/check_text_encoding.py` and

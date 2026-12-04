@@ -57,6 +57,7 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/VisualEffectComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
@@ -965,6 +966,17 @@ void prepare<TitleArtRendererComponent>(TitleArtRendererComponent& title, Entity
 }
 
 template<>
+void prepare<VisualEffectComponent>(VisualEffectComponent& effect, Entity, CloneContext& ctx) {
+    // a Spline binding names a GameObject of the copied tree; the copy gets its own instance
+    // (VfxSystem keys them by GameObject) at its first update
+    for (VisualEffectPathBinding& binding : effect.paths) {
+        binding.spline = ctx.remap(binding.spline);
+    }
+    effect.needUpdate = true;
+    effect.timeKeyed = false;
+}
+
+template<>
 void prepare<DialogueRunnerComponent>(DialogueRunnerComponent& runner, Entity, CloneContext& ctx) {
     runner.view = ctx.remap(runner.view);
     // a copy has not started: its own runner is made on its first use; the events are the original's
@@ -1535,6 +1547,7 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<AudioSnapshotComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioListenerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioReverbZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<VisualEffectComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TitleArtRendererComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteSkinComponent>(source, sourceEntity, signature, target, targetEntity, ctx);

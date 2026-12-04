@@ -41,6 +41,7 @@ std::string reload::kindOf(const fs::path& path) {
     if (Util::isTileRulesFile(text)) return "tilerules";
     if (Util::isMeshAssetFile(text)) return "mesh";
     if (Util::isFogProfileFile(text)) return "fogprofile";
+    if (Util::isVfxFile(text)) return "vfx";
     if (Util::isShaderFile(text)) return "shader";
     if (Util::isAudioFile(text)) return "audio";
     if (Util::isFontFile(text)) return "font";

@@ -210,19 +210,23 @@ TEST(CurvePresets, Libraries) {
     const fs::path user = curvepresets::userDirectory(dir.path() / "settings");
     const fs::path project = curvepresets::projectDirectory(dir.path() / "Game");
     std::vector<CurvePresetLibrary> all = curvepresets::loadAll(user, project);
-    ASSERT_EQ(all.size(), 2u);   // built-in and the seeded "My Presets"
-    EXPECT_EQ(all[1].name, "My Presets");
+    // the two built-in groups (Built-in, Visual Effects) and the seeded "My Presets"
+    ASSERT_EQ(all.size(), 3u);
+    EXPECT_EQ(all[1].name, "Visual Effects");
+    EXPECT_TRUE(all[1].readOnly);
+    EXPECT_EQ(all[2].name, "My Presets");
     std::string error;
-    EXPECT_EQ(curvepresets::nextPresetName(all[1]), "My Preset 1");
-    ASSERT_TRUE(curvepresets::addPreset(all[1], "", Curve::linear(0.0f, 0.5f), error)) << error;
-    EXPECT_EQ(curvepresets::nextPresetName(all[1]), "My Preset 2");
+    EXPECT_EQ(curvepresets::nextPresetName(all[2]), "My Preset 1");
+    ASSERT_TRUE(curvepresets::addPreset(all[2], "", Curve::linear(0.0f, 0.5f), error)) << error;
+    EXPECT_EQ(curvepresets::nextPresetName(all[2]), "My Preset 2");
     EXPECT_FALSE(curvepresets::addPreset(all[0], "X", Curve(), error));   // built in: read-only
+    EXPECT_FALSE(curvepresets::addPreset(all[1], "X", Curve(), error));
     all = curvepresets::loadAll(user, project);
-    ASSERT_EQ(all[1].presets.size(), 1u);
-    EXPECT_EQ(all[1].presets[0].name, "My Preset 1");
-    EXPECT_EQ(all[1].presets[0].curve, Curve::linear(0.0f, 0.5f));
-    ASSERT_TRUE(curvepresets::removePreset(all[1], 0, error));
-    EXPECT_TRUE(curvepresets::loadAll(user, project)[1].presets.empty());
+    ASSERT_EQ(all[2].presets.size(), 1u);
+    EXPECT_EQ(all[2].presets[0].name, "My Preset 1");
+    EXPECT_EQ(all[2].presets[0].curve, Curve::linear(0.0f, 0.5f));
+    ASSERT_TRUE(curvepresets::removePreset(all[2], 0, error));
+    EXPECT_TRUE(curvepresets::loadAll(user, project)[2].presets.empty());
     // an unknown version: read-only
     CurvePresetLibrary future;
     ASSERT_TRUE(curvepresets::fromJson(R"({"version": 3, "presets": []})", future, error));

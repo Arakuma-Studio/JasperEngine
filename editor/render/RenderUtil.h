@@ -26,6 +26,8 @@ namespace jasperengine::editor{
     constexpr uint32_t CONTACT_SHEET_VIEW_ID = 6;
     // the Title Designer's canvas (TitleCanvasView: a scene of its own)
     constexpr uint32_t TITLE_DESIGNER_VIEW_ID = 7;
+    // the Visual Effect previews (VfxPreviewScene: the renderer's, each stage's, a scene of its own)
+    constexpr uint32_t VFX_PREVIEW_VIEW_ID = 8;
 
     // Ray through (x, y), in pixels of a view of viewWidth x viewHeight that viewProjection
     // covers. An orthographic ray spans the whole near-far range.

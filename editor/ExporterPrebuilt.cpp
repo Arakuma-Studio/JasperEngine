@@ -31,6 +31,7 @@
 #include "publish/Notices.h"
 #include "publish/PayloadValidator.h"
 #include "serialization/CookedScene.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "util/FileUtils.h"
 #include "util/ApplePrivacy.h"
 #include "util/NativePlugins.h"
@@ -586,6 +587,7 @@ bool editor::Exporter::runPrebuilt() {
     if (!cookModels()) return false;
     if (cancelled()) return false;
     if (!copyAssets()) return false;
+    if (!writeVisualEffects()) return false;
     if (!writeTitleArtRuntime()) return false;
     if (!writeAudioImports()) return false;
     if (!writeLocalization()) return false;
@@ -727,6 +729,10 @@ bool editor::Exporter::writeGameConfig() {
     player::PlayerConfig game = cook::makeGameConfig(*project, target);
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
+    // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
+    // to the assets directory, as the editor finds it too (Project::findShaderFile), is read below it
+    const std::string assetsDir = project->getAssetRoots().assetsDir;
+    if (ShaderVariantCompiler::isSafeRelativePath(assetsDir)) game.shaderForkAssetsDir = assetsDir;
     // R17: the profile and its Scripting Define Symbols (absent without one)
     if (buildProfile) {
         game.buildProfile = buildProfile->name;

@@ -23,6 +23,7 @@
 #include "window/GameWindow.h"
 #include "window/SpriteNormalsWindow.h"
 #include "window/TitleDesignerWindow.h"
+#include "window/VisualEffectDesignerWindow.h"
 #include "titleart/anim/TitleAnimationPanel.h"
 #include "window/NoiseGraphWindow.h"
 #include "window/TerrainEditWindow.h"
@@ -312,7 +313,7 @@ void editor::App::registerCommands(){
     // nor while the Pose Animation window (or a Scene view posing its character) or the
     // Animation window editing a clip has the keys: their letters are theirs
     // (the Sprite Normal Map window, focused, has its letters too: handleShortcuts)
-    auto toolKeys = [this, noDrag]() { return noDrag() && !animationOrPoseOwnsLetterKeys() && !spriteNormalsWindow->isFocused() && !pixelArtCleanupWindow->isFocused() && !titleDesignerWindow->isFocused(); };
+    auto toolKeys = [this, noDrag]() { return noDrag() && !animationOrPoseOwnsLetterKeys() && !spriteNormalsWindow->isFocused() && !pixelArtCleanupWindow->isFocused() && !titleDesignerWindow->isFocused() && !vfxDesignerWindow->isFocused(); };
     auto tool = [this, &bind, toolKeys](const char* id, MainToolbar::Tool which) {
         bind(id, [this, which](const CommandArgs&) { mainToolbar->setTool(which); },
              [this, which]() { return mainToolbar->canUseTool(which); }, toolKeys);
@@ -556,6 +557,17 @@ void editor::App::registerCommands(){
              });
     }
 
+    // ---- The Visual Effect Designer, while it has focus (VFX R77): a text field keeps its typing;
+    // every command goes through the window's scripted API
+    for (const char* id : {"vfxDesigner.playPause", "vfxDesigner.orbitTool", "vfxDesigner.drawPathTool", "vfxDesigner.stepBack",
+                           "vfxDesigner.stepForward", "vfxDesigner.home", "vfxDesigner.end", "vfxDesigner.addMarker",
+                           "vfxDesigner.deleteSelection", "vfxDesigner.duplicate", "vfxDesigner.copy", "vfxDesigner.paste",
+                           "vfxDesigner.selectAll", "vfxDesigner.frameSelection"}) {
+        const std::string command = id;
+        bind(id, [this, command](const CommandArgs&) { vfxDesignerWindow->runCommand(command); },
+             [this, command]() { return vfxDesignerWindow->canRunCommand(command); }, [this]() { return !vfxDesignerWindow->typing(); });
+    }
+
     // ---- the Title Designer's Animation panel, while it has focus (S85 §6.10)
     for (const char* id : {"titleAnimation.playPause", "titleAnimation.stop", "titleAnimation.addKey", "titleAnimation.addKeyModified",
                            "titleAnimation.previousFrame", "titleAnimation.nextFrame", "titleAnimation.previousKey", "titleAnimation.nextKey",
@@ -664,6 +676,10 @@ void editor::App::registerPanelClaims(){
                 {{Verb::Delete, own("titleDesigner.delete")}, {Verb::Duplicate, own("titleDesigner.duplicate")}, {Verb::Copy, own("titleDesigner.copy")},
                  {Verb::Cut, own("titleDesigner.cut")}, {Verb::Paste, own("titleDesigner.paste")}, {Verb::SelectAll, own("titleDesigner.selectAll")},
                  {Verb::Rename, own("titleDesigner.rename")}, {Verb::Frame, own("titleDesigner.frameSelected")}}});
+    // the Visual Effect Designer's layers, knots and markers (VFX R77): its own commands shadow the broad ones
+    claims.add({"Visual Effect Designer", [this]() { return vfxDesignerWindow->isFocused(); },
+                {{Verb::Delete, own("vfxDesigner.deleteSelection")}, {Verb::Duplicate, own("vfxDesigner.duplicate")}, {Verb::Copy, own("vfxDesigner.copy")},
+                 {Verb::Paste, own("vfxDesigner.paste")}, {Verb::SelectAll, own("vfxDesigner.selectAll")}, {Verb::Frame, own("vfxDesigner.frameSelection")}}});
     claims.add({"Sprite Normal Map", [this]() { return spriteNormalsWindow->isFocused(); },
                 {{Verb::Frame, {{}, nullptr, [this]() { spriteNormalsWindow->requestFit(); }}}}});
     claims.add({"Pixel Art Cleanup", [this]() { return pixelArtCleanupWindow->isFocused(); },
@@ -769,6 +785,7 @@ editor::ShortcutState editor::App::shortcutState() const{
     // the Animation panel's keys are its own while it has the focus (Delete deletes keys, not layers)
     if (titledesigner::titleAnimationPanelFocused()) state.panels.push_back(ShortcutContext::TitleAnimation);
     else if (titleDesignerWindow->isFocused()) state.panels.push_back(ShortcutContext::TitleDesigner);
+    if (vfxDesignerWindow->isFocused()) state.panels.push_back(ShortcutContext::VfxDesigner);
     if (paletteWindow->takesKeys() || applyPaletteDialog->takesKeys()) state.panels.push_back(ShortcutContext::Palette);
     if (pixelArtCheckWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCheck);
     if (pixelArtCleanupWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCleanup);

@@ -7,13 +7,15 @@
 // - Thread-safety: pure functions of their arguments: any thread.
 // - Format: UTF-8 JSON {"format": "jasperengine.shake", "version": 1, "guid"?, "type", "strength",
 //   "roughness", "fade_in", "fade_out", "position_influence": [x, y, z],
-//   "rotation_influence": [x, y, z], "units"?, "tick"?, unknown keys...}. "units" ("view" or
-//   "pixels", S48 R22) and "tick" (Hz) are written only when they differ from their defaults
-//   ("view", 0), so a file without them re-saves byte for byte.
+//   "rotation_influence": [x, y, z], "units"?, "tick"?, "envelope"?, unknown keys...}. "units"
+//   ("view" or "pixels", S48 R22), "tick" (Hz) and "envelope" (a curve in math/CurveJson.h's
+//   encoding, VFX R34) are written only when they differ from their defaults ("view", 0, no
+//   curve), so a file without them re-saves byte for byte.
 // - Lenient: parseShakePreset fails (file empty, error set) only for text that is not JSON (with
 //   the line/column), a non-object root, a missing or different "format", a missing or newer
 //   "version". A bad value is repaired (negative strength, roughness or fade -> 0; an unknown
-//   type -> one_shot; a bad vector -> the default) and a missing key takes its default, each with
+//   type -> one_shot; a bad vector -> the default; an envelope that is not a curve -> none) and a
+//   missing key takes its default, each with
 //   a warning naming the key. Unknown keys are kept, verbatim, and written back.
 // - writeShakePreset is canonical and deterministic: 2-space indent, the key order above, one
 //   key per line, %.6g numbers; writeShakePreset(parse(writeShakePreset(f))) == writeShakePreset(f).
@@ -22,6 +24,7 @@
 #define SHAKE_PRESET_H
 
 #include "Export.h"
+#include "math/Curve.h"
 #include "math/Vector3.h"
 
 #include <cstdint>
@@ -70,6 +73,9 @@ namespace jasperengine::camera{
         // the offset changes only on ticks of 1 / tick s of the shake's clock (0: every frame);
         // a kick's step rate (0: 60)
         float tick = 0.0f;
+        // VFX R34: the amplitude over the shake's life (0 to 1, ShakeInstance.h), in place of
+        // the linear fades; no keys: the fades. A kick ignores it
+        Curve envelope;
 
         bool operator==(const ShakePreset& other) const;
         bool operator!=(const ShakePreset& other) const { return !(*this == other); }
@@ -108,9 +114,16 @@ namespace jasperengine::camera{
     // An unnamed pixel kick (CameraShake.kick, HitStop's {amplitude, seconds}): `amplitudePx`
     // art pixels decaying over `seconds`
     JASPERENGINE_API ShakePreset makeKickPreset(float amplitudePx, float seconds);
+    // A shake started from code without a .shake (VFX R15, R34): a one-shot of `duration`
+    // seconds whose amplitude follows `envelope` over its life, strength `amplitude` (view units:
+    // world units in 3D), roughness `frequency` (noise lattice cells per second), moving the view
+    // in x and y only (position influence (1, 1, 0), no rotation). An empty envelope is the
+    // linear fade out over `duration`
+    JASPERENGINE_API ShakePreset makeEnvelopeShakePreset(float amplitude, float frequency, float duration, const Curve& envelope);
 
-    // Clamps negative strength, roughness and fades to 0 (non-finite values to the defaults);
-    // what it changed is appended to `warnings` ("strength: ..."), when given
+    // Clamps negative strength, roughness and fades to 0 (non-finite values to the defaults) and
+    // drops the envelope's keys with a non-finite time or value (Curve::normalize); what it
+    // changed is appended to `warnings` ("strength: ..."), when given
     JASPERENGINE_API void sanitizeShakePreset(ShakePreset& preset, std::vector<std::string>* warnings = nullptr);
 
     // The span the editor graph and the MCP peaks sample: fade_in + 1 s + fade_out, or 3 s when

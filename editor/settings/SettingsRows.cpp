@@ -3367,6 +3367,47 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+        // the thresholds of the Visual Effect checks (VFX R96)
+        for (const vfxedit::VfxQaField& field : vfxedit::vfxQaFields()) {
+            Setting s;
+            s.key = field.key;
+            s.type = field.real ? "number" : "int";
+            s.description = field.help;
+            s.get = [&field](SettingsContext& ctx) {
+                const vfxedit::VfxQaSettings& qa = ctx.project()->getVfxQaSettings();
+                return field.real ? Json(qa.*field.real) : Json(qa.*field.whole);
+            };
+            s.set = [&field](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_number() || value.get<double>() < field.minimum || value.get<double>() > field.maximum ||
+                    (field.whole && !value.is_number_integer())) {
+                    error = "must be a number from " + std::to_string(field.minimum) + " to " + std::to_string(field.maximum);
+                    return false;
+                }
+                if (apply) {
+                    vfxedit::VfxQaSettings settings = ctx.project()->getVfxQaSettings();
+                    if (field.real) settings.*field.real = value.get<float>();
+                    else settings.*field.whole = value.get<int>();
+                    ctx.project()->setVfxQaSettings(settings);
+                }
+                return true;
+            };
+            add(std::move(s));
+        }
+        {
+            Setting s;
+            s.key = "vfx.reduce_flashing";
+            s.type = "number";
+            s.description = "Scales every Visual Effect Flash and Impact Frame in Play and in builds (0 removes them, 1 as authored); "
+                            "a script's VisualEffect.reduceFlashing overrides it at run time.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getVfxReduceFlashing()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                double v;
+                if (!readNumber(value, 0.0, 1.0, v, error)) return false;
+                if (apply) ctx.project()->setVfxReduceFlashing(static_cast<float>(v));
+                return true;
+            };
+            add(std::move(s));
+        }
         // ---- physics
         add(boolSetting("physics.enabled", "3D physics (Jolt). Off leaves Rigidbodies and joints out of builds.",
                         [](Project& p) { return p.isPhysics3DEnabled(); }, [](Project& p, bool v) { p.setPhysics3DEnabled(v); }));
@@ -5090,6 +5131,25 @@ const Placement placements[] = {
     {"materials.qa.roughness_min_range", "Graphics", "Material Checks", "Roughness Min Range", "procedural material check roughness flat"},
     {"materials.qa.metallic_mid_percent", "Graphics", "Material Checks", "Metallic Mid (%)", "procedural material check metal"},
     {"materials.qa.fix_rounds", "Graphics", "Material Checks", "Fix Rounds", "procedural material check agent"},
+    {"vfx.reduce_flashing", "Graphics", "Visual Effects", "Reduce Flashing", "visual effect vfx flash photosensitive epilepsy impact frame accessibility"},
+    {"vfx.qa.overdraw_mobile", "Graphics", "Visual Effect Checks", "Overdraw Layers Mobile", "visual effect vfx check overdraw fill rate"},
+    {"vfx.qa.overdraw_web", "Graphics", "Visual Effect Checks", "Overdraw Layers Web", "visual effect vfx check overdraw fill rate"},
+    {"vfx.qa.overdraw_desktop", "Graphics", "Visual Effect Checks", "Overdraw Layers Desktop", "visual effect vfx check overdraw fill rate"},
+    {"vfx.qa.draw_calls_mobile", "Graphics", "Visual Effect Checks", "Draw Calls Mobile", "visual effect vfx check draws batches"},
+    {"vfx.qa.draw_calls_web", "Graphics", "Visual Effect Checks", "Draw Calls Web", "visual effect vfx check draws batches"},
+    {"vfx.qa.draw_calls_desktop", "Graphics", "Visual Effect Checks", "Draw Calls Desktop", "visual effect vfx check draws batches"},
+    {"vfx.qa.cpu_ms_mobile", "Graphics", "Visual Effect Checks", "CPU Budget Mobile (ms)", "visual effect vfx check platform budget cost"},
+    {"vfx.qa.cpu_ms_web", "Graphics", "Visual Effect Checks", "CPU Budget Web (ms)", "visual effect vfx check platform budget cost"},
+    {"vfx.qa.cpu_ms_desktop", "Graphics", "Visual Effect Checks", "CPU Budget Desktop (ms)", "visual effect vfx check platform budget cost"},
+    {"vfx.qa.blown_out_percent", "Graphics", "Visual Effect Checks", "Blown Out (%)", "visual effect vfx check additive saturated white"},
+    {"vfx.qa.invisible_percent", "Graphics", "Visual Effect Checks", "Invisible Below (%)", "visual effect vfx check blank empty"},
+    {"vfx.qa.loop_seam_percent", "Graphics", "Visual Effect Checks", "Loop Seam (%)", "visual effect vfx check loop seam wrap"},
+    {"vfx.qa.flash_rate", "Graphics", "Visual Effect Checks", "Flash Rate (per s)", "visual effect vfx check flash photosensitive epilepsy impact frame"},
+    {"vfx.qa.shake_amplitude", "Graphics", "Visual Effect Checks", "Shake Amplitude", "visual effect vfx check camera shake"},
+    {"vfx.qa.bake_mib_mobile", "Graphics", "Visual Effect Checks", "Bake Size Mobile (MiB)", "visual effect vfx check bake sprite sheet memory"},
+    {"vfx.qa.bake_mib_web", "Graphics", "Visual Effect Checks", "Bake Size Web (MiB)", "visual effect vfx check bake sprite sheet memory"},
+    {"vfx.qa.bake_mib_desktop", "Graphics", "Visual Effect Checks", "Bake Size Desktop (MiB)", "visual effect vfx check bake sprite sheet memory"},
+    {"vfx.qa.fix_rounds", "Graphics", "Visual Effect Checks", "Fix Rounds", "visual effect vfx check agent"},
     {"graphics.shadow_tier.windows", "Graphics", "Shadows", "Windows Shadow Tier", "shadow quality"},
     {"graphics.shadow_tier.linux", "Graphics", "Shadows", "Linux Shadow Tier", "shadow quality"},
     {"graphics.shadow_tier.macos", "Graphics", "Shadows", "macOS Shadow Tier", "shadow quality"},
