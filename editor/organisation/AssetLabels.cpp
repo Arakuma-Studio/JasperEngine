@@ -222,27 +222,39 @@ bool AssetLabels::readFileLabels(const fs::path& absoluteAsset, bool inFile, std
 bool AssetLabels::writeFileLabels(const fs::path& absoluteAsset, bool inFile, const std::vector<std::string>& labels,
                                   std::string* error, bool* written) {
     if (written) *written = false;
-    std::string text;
     const fs::path file = inFile ? absoluteAsset : AssetTypes::metaPathFor(absoluteAsset);
-    if (!assetio::readFile(file, text)) {
-        if (error) *error = "Could not read " + file.generic_string();
-        return false;
-    }
-    std::string updated;
-    if (inFile) {
-        updated = withInFileLabels(text, labels);
-    } else {
-        AssetMeta meta;
-        std::string why;
-        if (!AssetMeta::parse(text, meta, &why)) {
-            if (error) *error = file.generic_string() + " is not a meta file (" + why + ")";
+    // the labels are set into the file as it is when it is published: one another program writes
+    // meanwhile is read again, nothing of it lost (#704)
+    constexpr int ATTEMPTS = 5;
+    for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const assetio::ReadStamp read = assetio::stampOf(file);
+        std::string text;
+        if (!read.exists || !assetio::readFile(file, text)) {
+            if (error) *error = "Could not read " + file.generic_string();
             return false;
         }
-        if (labels.empty()) meta.removeSection("labels");
-        else meta.setSection("labels", formatList(labels));
-        updated = meta.serialize();
+        std::string updated;
+        if (inFile) {
+            updated = withInFileLabels(text, labels);
+        } else {
+            AssetMeta meta;
+            std::string why;
+            if (!AssetMeta::parse(text, meta, &why)) {
+                if (error) *error = file.generic_string() + " is not a meta file (" + why + ")";
+                return false;
+            }
+            if (labels.empty()) meta.removeSection("labels");
+            else meta.setSection("labels", formatList(labels));
+            updated = meta.serialize();
+        }
+        bool superseded = false;
+        const bool ok = assetio::rewriteFile(file, updated, assetio::Durability::Document, read, &superseded, error);
+        if (superseded) continue;
+        if (ok && written) *written = updated != text;
+        return ok;
     }
-    return assetio::writeFile(file, updated, assetio::Durability::Document, error, written);
+    if (error) *error = file.generic_string() + " kept changing while it was written";
+    return false;
 }
 
 // ---- colours

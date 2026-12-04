@@ -41,6 +41,12 @@ namespace jasperengine::editor::assetio {
     bool rewriteFile(const std::filesystem::path& target, std::string_view bytes, Durability durability, const ReadStamp& read,
                      bool* superseded, std::string* error = nullptr);
 
+    // writeFile for a file that did not exist when it was looked at (a new meta): published only
+    // while it is still absent (io::AtomicWriteOptions::createOnly). When another program created
+    // it meanwhile, nothing is written and *superseded is set: the caller reads that file instead
+    bool createFile(const std::filesystem::path& target, std::string_view bytes, Durability durability, bool* superseded,
+                    std::string* error = nullptr);
+
     // Refuses to replace an existing destination
     bool renameFile(const std::filesystem::path& from, const std::filesystem::path& to, std::string* error = nullptr);
 

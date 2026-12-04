@@ -134,6 +134,8 @@ namespace {
         int driftCount = 0;
         // MaterialOverride
         std::vector<OverriddenSlot> overridden;
+        int overriddenSubmesh = -1;                 // the targetSubmesh they were chosen by
+        Framebuffer* overriddenFramebuffer = nullptr;   // the texture put in them
         bool overrideWarned = false;
     };
 
@@ -212,6 +214,20 @@ void VideoPlayerSystem::onComponentAdded(Entity entity, ComponentId componentId)
 }
 
 namespace {
+
+    // the texture an overridden slot holds now, null when its renderer or slot is gone
+    Texture* overriddenTexture(Scene* scene, const OverriddenSlot& slot){
+        if (!scene->isEntityCreated(slot.entity))
+            return nullptr;
+        if (slot.submesh >= 0){
+            MeshComponent* mesh = scene->findComponent<MeshComponent>(slot.entity);
+            if (!mesh || slot.submesh >= (int)std::max(mesh->numSubmeshes, 1u))
+                return nullptr;
+            return meshSlot(mesh->submeshes[slot.submesh].material, slot.property, false);
+        }
+        UIComponent* ui = scene->findComponent<UIComponent>(slot.entity);
+        return ui ? uiSlot(*ui, slot.property, false) : nullptr;
+    }
 
     void restoreOverride(Scene* scene, std::vector<OverriddenSlot>& slots){
         for (OverriddenSlot& slot : slots){
@@ -606,16 +622,36 @@ namespace {
     void updateOverride(Scene* scene, Entity entity, VideoPlayerComponent& player, PlayerEntry& entry){
         const bool wanted = player.renderMode == VideoRenderMode::MATERIAL_OVERRIDE && player.output && player.output->hasPicture();
         const Entity targetEntity = player.targetMaterialRenderer == NULL_ENTITY ? entity : player.targetMaterialRenderer;
-        // already applied to this target and property
+        // an empty property (old scenes too) is the base map; the slots keep the resolved name
+        const std::string property = player.targetMaterialProperty.empty() ? std::string("baseColorTexture") : player.targetMaterialProperty;
+        Framebuffer* framebuffer = wanted ? player.output->getFramebuffer() : nullptr;
+        // already applied to this target, property and submesh: only a slot something else wrote
+        // (an Inspector edit or its undo in Play) takes the video again, and that texture is what
+        // it goes back to
         if (wanted && !entry.overridden.empty() && entry.overridden.front().entity == targetEntity &&
-            entry.overridden.front().property == player.targetMaterialProperty)
-            return;
+            entry.overridden.front().property == property && entry.overriddenSubmesh == player.targetSubmesh){
+            bool intact = entry.overriddenFramebuffer == framebuffer;
+            for (OverriddenSlot& slot : entry.overridden){
+                const Texture* now = overriddenTexture(scene, slot);
+                if (now && now->getFramebuffer() == entry.overriddenFramebuffer)
+                    continue;
+                intact = false;
+                if (now){
+                    slot.saved = *now;
+                    slot.reload = now->empty();
+                }
+            }
+            if (intact)
+                return;
+        }
         restoreOverride(scene, entry.overridden);
+        entry.overriddenFramebuffer = nullptr;
         if (!wanted || !scene->isEntityCreated(targetEntity))
             return;
         Texture video;
-        video.setFramebuffer(player.output->getFramebuffer());
-        const std::string& property = player.targetMaterialProperty.empty() ? std::string("baseColorTexture") : player.targetMaterialProperty;
+        video.setFramebuffer(framebuffer);
+        entry.overriddenSubmesh = player.targetSubmesh;
+        entry.overriddenFramebuffer = framebuffer;
         if (MeshComponent* mesh = scene->findComponent<MeshComponent>(targetEntity)){
             const unsigned int count = std::max(mesh->numSubmeshes, 1u);
             for (unsigned int s = 0; s < count; s++){

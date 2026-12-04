@@ -1041,7 +1041,10 @@ void RenderSystem::updateShadowBindings(){
 }
 
 void RenderSystem::loadShadowTextures(ShaderData& shaderData, ObjectRender& render, bool receiveLights, bool receiveShadows){
-    if (!(hasLights && receiveLights && hasShadows && receiveShadows))
+    // not the scene's hasLights or hasShadows: when the last shadowed light goes, the atlases are freed
+    // while the loaded variant draws on until the one without shadows is built, and it must sample the
+    // stand-ins then (a binding left on the freed atlas is a dead view, and the draw is dropped)
+    if (!(receiveLights && receiveShadows))
         return;
 
     // A fork declaring the legacy u_fs_point_shadows samples a packed colour atlas that is

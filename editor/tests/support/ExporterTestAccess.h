@@ -88,6 +88,21 @@ namespace jasperengine::editor {
             return exporter.getSharedBuildCacheDir();
         }
 
+        // a source export's iOS Xcode project (S102 R9) of `project` for those shader backends under that engine
+        // library choice, with the archives of `libsDir`: whether the export goes on
+        static bool applyIosEngineLibrary(Exporter& exporter, Project* project, EngineLibraryMode mode,
+                                          const std::set<ShaderBackend>& backends, const std::filesystem::path& libsDir,
+                                          const std::filesystem::path& xcodeDir) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::SourceCode;
+            exporter.config.engineLibrary = mode;
+            exporter.config.selectedBackends = backends;
+            exporter.config.engineLibsDir = libsDir;
+            std::string pbx;
+            return exporter.applyIosEngineLibrary(pbx, xcodeDir);
+        }
+
         // a Desktop build linking the prebuilt engine library `id` whose configure refused it (S102 R7) for `reason`,
         // under that engine library choice
         static void refusePrebuiltEngine(Exporter& exporter, EngineLibraryMode mode, const std::string& id, const std::string& reason) {

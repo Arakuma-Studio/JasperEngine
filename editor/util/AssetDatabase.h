@@ -51,6 +51,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace jasperengine::editor::assetio {
+    struct ReadStamp;
+}
+
 namespace jasperengine::editor {
 
     class AssetDatabase {
@@ -327,6 +331,9 @@ namespace jasperengine::editor {
         std::set<std::string> warnedLinks;                   // each link left out, warned about once
         std::unordered_map<std::string, std::string> hardLinks;   // key(a hard link's path) -> key of the tracked path of that file
         std::set<std::string> readOnlyLinked;                // key -> assets getReadOnlyLinkedAssets lists
+        // metas a write yielded to (another program wrote them meanwhile): read again by the next
+        // refresh, whatever their stamp says (#704)
+        mutable std::set<std::string> metasToReread;
         std::set<std::string> warnedReadOnly;                // the linked folders reported in the log
         // key -> when refresh may write again the meta of a tracked file found without it, the
         // file itself unchanged. Not at once: a folder deleted file by file (a file manager, rm -rf) may take the meta before the
@@ -415,8 +422,19 @@ namespace jasperengine::editor {
 
         // Reads what identity a file has on disk (in-file key, or its meta); false when none
         bool readIdentity(const std::string& relative, AssetType type, Entry& entry, const Entry* cached) const;
-        // Writes an entry's identity (in-file line or meta, keeping the meta's other sections)
-        bool writeIdentity(const Entry& entry) const;
+        // Writes an entry's identity (in-file line or meta, keeping the meta's other sections).
+        // A meta is never put over one another program wrote since it was read (#704): a new one
+        // is created only while still absent, an existing one replaced only while unchanged, and
+        // what changed meanwhile is read again and the identity put into it. `yieldToFile`: the
+        // caller decided the identity without a meta (identify, restoreIdentity), so a meta that is
+        // there now with another GUID (written by another program meanwhile), or one still being
+        // written, is not written over: false, *yielded set, and adoptFileIdentity reads it
+        bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr) const;
+        // After a yielded write: the identity the meta on disk gives, under the duplicate rule (a
+        // GUID another asset has makes this one a copy: a new GUID, the meta's other sections kept)
+        bool adoptFileIdentity(Entry& entry);
+        // A meta modified moments ago that does not parse: another program is writing it
+        static bool metaBeingWritten(const assetio::ReadStamp& read);
         // The file's stamp after writeIdentity (`written`: it returned true). An in-file
         // identity is read back: when the file no longer holds it (another program saved it
         // right after the write), the stamp is left unknown so the next refresh reads it again

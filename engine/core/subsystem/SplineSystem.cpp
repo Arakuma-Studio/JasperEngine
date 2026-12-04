@@ -274,6 +274,17 @@ namespace{
         }
     }
 
+    // an Extrude chunk's vertex layout (the shader list reads its variants from it:
+    // SplineSystem::prepareExtrudeChunkMesh)
+    void layoutChunkBuffer(InterleavedBuffer& buffer){
+        buffer.clear();
+        buffer.addAttribute(AttributeType::POSITION, 3);
+        buffer.addAttribute(AttributeType::TEXCOORD1, 2);
+        buffer.addAttribute(AttributeType::NORMAL, 3);
+        buffer.addAttribute(AttributeType::TANGENT, 4);
+        buffer.addAttribute(AttributeType::COLOR, 4);
+    }
+
     void writeMesh(MeshComponent& mesh, const ChunkMesh& chunk){
         // a submesh per material its triangles name (SplineProfilePoint::materialIndex): their
         // indices grouped by material, each submesh a range of them
@@ -289,12 +300,7 @@ namespace{
         }
         mesh.numSubmeshes = submeshes;
 
-        mesh.buffer.clear();
-        mesh.buffer.addAttribute(AttributeType::POSITION, 3);
-        mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
-        mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
-        mesh.buffer.addAttribute(AttributeType::TANGENT, 4);
-        mesh.buffer.addAttribute(AttributeType::COLOR, 4);
+        layoutChunkBuffer(mesh.buffer);
         Attribute* position = mesh.buffer.getAttribute(AttributeType::POSITION);
         Attribute* uv = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
         Attribute* normal = mesh.buffer.getAttribute(AttributeType::NORMAL);
@@ -712,6 +718,17 @@ void SplineSystem::releaseResolve(Resolve& resolve){
     resolve.pools.clear();
     resolve.prefabRoots.clear();
     resolve.chainBodies.clear();
+}
+
+void SplineSystem::prepareExtrudeChunkMesh(MeshComponent& chunk, const MeshComponent& owner){
+    // a submesh per material of the profile, which names up to the owner's last (copyMeshLook)
+    chunk.numSubmeshes = std::max(1u, owner.numSubmeshes);
+    for (unsigned int s = 0; s < chunk.numSubmeshes; s++){
+        chunk.submeshes[s].primitiveType = PrimitiveType::TRIANGLES;
+        chunk.submeshes[s].attributes.erase(AttributeType::INDEX);
+    }
+    layoutChunkBuffer(chunk.buffer);
+    copyMeshLook(owner, chunk);
 }
 
 Entity SplineSystem::createChunkEntity(Entity owner){

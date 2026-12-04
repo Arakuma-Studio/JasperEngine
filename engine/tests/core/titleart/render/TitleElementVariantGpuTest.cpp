@@ -8,14 +8,17 @@
 // - TitleElementVariant.BitsFollowTheBlock: the bits are what element.glsl branches on.
 // - TitleElementVariantGpu.CompileCostIsBounded: a title with every heavy member on one face (a
 //   relief pattern, a relief texture, glass, reflection, satin, per-character spans) and its rims
-//   plans its variants; what the largest costs the render thread (its creation's share there and
-//   its first draw: the driver's compiles) is at most 40 % of the whole program's (timed in one
-//   process, so the ratio holds under load) or under 1 s, a third of the hang threshold, where
-//   the driver compiles fast (a GPU). Red control in the test: the
-//   same title planned with TITLE_ART_TEST_ELEMENT_WHOLE (every element on the whole program, as
-//   before) is over the bound on llvmpipe.
+//   plans its variants, none of them the whole program (checked everywhere); what the largest costs
+//   the render thread (its creation's share there and its first draw: the driver's compiles) is at
+//   most 40 % of the whole program's or under 1 s, a third of the hang threshold, where the driver
+//   compiles fast (a GPU). The costs are wall-clock: printed always, the bound enforced where
+//   perfSlack() asks for it (the benchmark run; a loaded runner's compile threads broke the ratio).
+//   Red control there: the same title planned with TITLE_ART_TEST_ELEMENT_WHOLE (every element on
+//   the whole program, as before) is over the bound on llvmpipe.
 
 #include "TitleRenderTestSupport.h"
+
+#include "support/AllocationCounter.h"
 
 #include "pool/ShaderPool.h"
 #include "titleart/render/TitleElementVariant.h"
@@ -170,6 +173,9 @@ TEST_F(TitleElementVariantGpu, CompileCostIsBounded) {
         return std::bitset<32>(a & TITLE_ELEMENT_VARIANT_BITS).count() < std::bitset<32>(b & TITLE_ELEMENT_VARIANT_BITS).count();
     });
     EXPECT_TRUE(heavy & TITLE_ELEMENT_RELIEF) << "the face's variant has its relief: " << ShaderPool::getShaderStr(ShaderType::TITLE_ART, heavy);
+    for (uint32_t v : variants) {
+        EXPECT_FALSE(v & TITLE_ELEMENT_WHOLE) << "no element draws with the whole program: " << ShaderPool::getShaderStr(ShaderType::TITLE_ART, v);
+    }
 
     TargetKey key;
     key.width = 64;
@@ -199,10 +205,12 @@ TEST_F(TitleElementVariantGpu, CompileCostIsBounded) {
                 ShaderPool::getShaderStr(ShaderType::TITLE_ART, before[0]).c_str(), wholeCost.createMs, wholeCost.firstDrawMs);
     const double bound = std::max(MAX_SHARE_OF_WHOLE * whole, NO_STALL_MS);
     ::testing::Test::RecordProperty("largest", largestName + " " + std::to_string(largest) + " ms of the whole program's " + std::to_string(whole) + " ms");
-    EXPECT_LE(largest, bound) << largestName << " " << largest << " ms, the whole program " << whole << " ms";
-    // red control: planned as before, every element draws with the whole program, over the bound
-    const std::string device = SystemRender::getDeviceName();
-    if (device.find("llvmpipe") != std::string::npos) { EXPECT_GT(whole, bound) << "the bound tells the whole program from its variants"; }
+    if (testsupport::perfSlack() > 0.0) {
+        EXPECT_LE(largest, bound * testsupport::perfSlack()) << largestName << " " << largest << " ms, the whole program " << whole << " ms";
+        // red control: planned as before, every element draws with the whole program, over the bound
+        const std::string device = SystemRender::getDeviceName();
+        if (device.find("llvmpipe") != std::string::npos) { EXPECT_GT(whole, bound) << "the bound tells the whole program from its variants"; }
+    }
 }
 
 }  // namespace TitleElementVariantGpuTest_cpp

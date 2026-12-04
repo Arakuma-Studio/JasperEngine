@@ -17,6 +17,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/TextComponent.h"
+#include "pixelart/BitmapFont.h"
 #include "component/FogComponent.h"
 #include "component/InstancedMeshComponent.h"
 #include "component/Light2DComponent.h"
@@ -47,6 +48,9 @@
 #include "component/TilemapLayerComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SplineComponent.h"
+#include "component/SplineExtrudeComponent.h"
+#include "subsystem/SplineSystem.h"
 #include "component/TerrainComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "voxel/TransvoxelMesher.h"
@@ -813,6 +817,12 @@ namespace {
                         lentBaseColor = false;
                     }
                 }
+                if (const MeshComponent* owner = registry->findComponent<MeshComponent>(entity)){
+                    if (registry->isComponentRegistered<SplineExtrudeComponent>() && registry->findComponent<SplineExtrudeComponent>(entity) &&
+                            registry->findComponent<SplineComponent>(entity)){
+                        collectSplineExtrude(*owner);
+                    }
+                }
                 if (const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity)){
                     collectFoliage(*terrain);
                 }
@@ -1095,6 +1105,18 @@ namespace {
             }
         }
 
+        // S18: a Spline Extrude's chunks are GameObjects SplineSystem makes as the scene runs, never
+        // saved: their vertex layout and their owner's materials, as it gives them
+        void collectSplineExtrude(const MeshComponent& owner){
+            auto chunk = std::make_unique<MeshComponent>();
+            SplineSystem::prepareExtrudeChunkMesh(*chunk, owner);
+            const std::vector<const Buffer*> buffers{&chunk->buffer};
+            meshHasLevels = true;
+            for (unsigned int s = 0; s < chunk->numSubmeshes; s++){
+                collectSubmesh(*chunk, chunk->submeshes[s], &buffers, nullptr, nullptr, false);
+            }
+        }
+
         void collectMesh(EntityRegistry* registry, Entity entity, const MeshComponent& mesh){
             const bool outlinedBefore = outlineKeys;
             outlineKeys = outlinedEntity(registry, entity);
@@ -1301,6 +1323,10 @@ namespace {
             insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, true), id);
             insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false), id);
             if (text){
+                // a bitmap font's RGBA art (a coloured font, which its pixels may decide) draws as a
+                // texture, without a vertex colour unless it has a Text Effect (UISystem::createBitmapText)
+                if (pixelart::isBitmapFontPath(text->font[0].path))
+                    insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, false), id);
                 const bool sdf = (std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled;
                 if (textEffect)
                     insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, true), id);

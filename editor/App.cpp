@@ -5054,7 +5054,12 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
         const char* value = std::getenv("JASPER_EDITOR_PLAY_EARLY_UPDATE");
         return value && value[0] == '1';
     }();
-    if (earlyUpdateAlways || Engine::isSimulationHeld() || Engine::isPaused())
+    // A played scene a game load replaced is out of the Engine's frame, but the Scene view still
+    // picks through its editor camera: it is updated here, or a click in the view casts the ray of
+    // the camera as it was at the load
+    const std::vector<Scene*> frameScenes = Engine::getSceneLayers();
+    const bool frameUpdatesIt = std::find(frameScenes.begin(), frameScenes.end(), sceneProject.scene) != frameScenes.end();
+    if (earlyUpdateAlways || !frameUpdatesIt || Engine::isSimulationHeld() || Engine::isPaused())
         sceneRender->updateRenderSystem();
     // A held game (a recording waiting for a frame's loads, auto_pause) runs no scene update, and
     // the line above serves the played scene only: the other scenes the game runs (its layers, a

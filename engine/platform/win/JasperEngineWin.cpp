@@ -221,6 +221,7 @@ void endFrame() {
 bool createContext() {
     D3D11ContextConfig config;
     config.swapInterval = Engine::getFramePacing().swapInterval;
+    config.headless = platformConfig().headless;
     contextReady = D3D11Context::create(config);
     return contextReady;
 }

@@ -479,10 +479,39 @@ class Mcp(unittest.TestCase):
         p = self.plan(["editor/tests/FooTest.cpp", "engine/tests/core/BarTest.cpp"])          # unit tests: no MCP
         self.assertTrue(not p.mcp_ci and not p.mcp_files)
         self.assertTrue(self.plan(["tools/mcp/build_cache.py"]).mcp_all)
-        self.assertIn("days old", cc.map_staleness({"created": time.time() - 30 * 86400}, time.time()))
-        self.assertIn("commits behind", cc.map_staleness({"created": time.time(), "commit": "x"}, time.time(),
-                                                         lambda c: cc.MAP_MAX_COMMITS + 1))
+        self.assertIn("days old", cc.map_staleness({"created": time.time() - 4 * 86400}, time.time()))
+        self.assertIn("merges behind", cc.map_staleness({"created": time.time(), "commit": "x"}, time.time(),
+                                                        lambda c: cc.MAP_MAX_MERGES + 1))
         self.assertIsNone(cc.map_staleness({"created": time.time(), "commit": "x"}, time.time(), lambda c: 3))
+
+    def test_map_staleness_counts_merges_on_main_not_commits(self):
+        # main gets about ten commits per merge: a 1-day-old map 300 commits but 50 merges behind is
+        # fresh, and the 61st merge makes it stale
+        r = self.tmp / "repo"
+        r.mkdir()
+        sh(r, "git", "init", "-q", "-b", "main")
+        sh(r, "git", "config", "user.email", "t@example.com")
+        sh(r, "git", "config", "user.name", "t")
+        sh(r, "git", "commit", "-q", "--allow-empty", "-m", "map")
+        mapped = sh(r, "git", "rev-parse", "HEAD").strip()
+        tree = sh(r, "git", "rev-parse", "HEAD^{tree}").strip()
+
+        def merge(n: int) -> None:
+            for i in range(n):
+                tip = side = sh(r, "git", "rev-parse", "HEAD").strip()
+                for j in range(5):
+                    side = sh(r, "git", "commit-tree", tree, "-p", side, "-m", f"pr {i} commit {j}").strip()
+                merged = sh(r, "git", "commit-tree", tree, "-p", tip, "-p", side, "-m", f"merge {i}").strip()
+                sh(r, "git", "update-ref", "HEAD", merged)
+
+        cmap = {"created": time.time() - 86400, "commit": mapped}
+        merge(50)
+        self.assertEqual(sh(r, "git", "rev-list", "--count", f"{mapped}..HEAD").strip(), "300")
+        self.assertIsNone(cc.map_staleness(cmap, time.time(), cc.commits_since(r)))
+        merge(cc.MAP_MAX_MERGES + 1 - 50)
+        self.assertEqual(cc.map_staleness(cmap, time.time(), cc.commits_since(r)),
+                         f"the coverage map is {cc.MAP_MAX_MERGES + 1} merges behind on main (limit {cc.MAP_MAX_MERGES})")
+        self.assertIsNone(cc.commits_since(r)("0" * 40))                                    # a commit this clone lacks
 
     def test_each_file_says_what_kind_of_reason_selected_it(self):
         # owner (the test changed), dependency (it runs, calls or loads what changed), policy (a rule

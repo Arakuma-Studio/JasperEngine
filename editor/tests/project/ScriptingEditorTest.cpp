@@ -655,6 +655,10 @@ TEST_F(ScriptingEditor, AttributeMistakesAreScriptErrors) {
         {"{ name = 'a', type = 'enum', options = { 'A' }, default = 'B' }", "its default"},
         {"{ name = 'a', type = 'float', options = { 'A' } }", "go with type = \"enum\""},
         {"{ name = 'a', type = 'string', tooltip = 5 }", "`tooltip` must be a string"},
+        {"{ name = 'a', type = 'int', default = 'x' }", "default must be an integer, got string"},
+        {"{ name = 'a', type = 'vec2', default = { 1, 'x' } }", "default component 2 must be a number, got string"},
+        {"{ name = 'a', type = 'list', of = 'int', default = { 1, 2.5 } }", "default element 2 must be an integer, got 2.5"},
+        {"{ name = 'a', type = 'list' }", "`of` names the type of its elements"},
     };
     for (const auto& mistake : mistakes) {
         ScriptEntry entry = luaEntry("mistake.lua");

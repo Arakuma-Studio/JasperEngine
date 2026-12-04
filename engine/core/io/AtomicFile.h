@@ -48,7 +48,10 @@ namespace jasperengine::io {
         // locked, a read-only checkout): nothing was touched
         ReadOnlyTarget,
         Replace,
-        Cancelled
+        Cancelled,
+        // createOnly and the target exists (it did, or appeared before the publish): nothing was
+        // touched, what is there stays
+        Exists
     };
 
     struct AtomicWriteOptions {
@@ -66,6 +69,11 @@ namespace jasperengine::io {
         std::chrono::milliseconds retryDelay{200};
         // Polled before every rename attempt; true stops the write with Cancelled
         std::function<bool()> shouldCancel;
+        // Create the target, never replace it: the publish is a no-replace rename (a hard link of
+        // the temp, or renameat2 RENAME_NOREPLACE / renamex_np RENAME_EXCL / a Windows rename
+        // without replace), so a file another program creates at the same moment is not lost.
+        // Fails with Exists when the target is there
+        bool createOnly = false;
     };
 
     struct WriteResult {
