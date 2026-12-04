@@ -29,6 +29,8 @@
 #include "object/environment/Fog.h"
 #include "texture/TexturePrepare.h"
 
+#include "sokol_gfx.h"
+
 #include "GpuEnvironment.h"
 #include "ImageCompare.h"
 #include "LogCapture.h"
@@ -919,6 +921,24 @@ namespace {
             draws += count;
         return draws;
     }
+
+    // the shadow map views a loaded shadowed variant ('Shw') of the mesh binds that are no longer
+    // alive: its draw would be dropped (sokol's validation layer, on in Debug builds, reports it)
+    size_t deadShadowBindings(MeshComponent& mesh){
+        size_t dead = 0;
+        for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+            Submesh& submesh = mesh.submeshes[s];
+            if (!mesh.loaded || !submesh.shader || !(submesh.shaderProperties & (1u << 4)))
+                continue;
+            for (TextureShaderType type : {TextureShaderType::SHADOWATLAS, TextureShaderType::SHADOWATLASRAW, TextureShaderType::SHADOWPOINTATLAS}){
+                uint32_t view = 0, sampler = 0;
+                submesh.render.getTextureBinding(submesh.shader->shaderData.getTextureIndex(type), view, sampler);
+                if (view != 0 && sg_query_view_state(sg_view{view}) != SG_RESOURCESTATE_VALID)
+                    dead++;
+            }
+        }
+        return dead;
+    }
 }
 
 // AC14, R39: a moving caster (not a contributor) casts on the baked floor through the light's slot,
@@ -941,6 +961,10 @@ TEST_F(BakedLightingGpu, BakedDynamicCasterOnBakedFloor){
     EXPECT_GOLDEN("baked_dynamic_caster_on_baked_floor");
     const std::vector<uint8_t> shadowed = shot();
     light.setShadows(false);
+    // the last shadowed light gone, its atlas is freed while the shadowed variants draw on until the
+    // ones without shadows are built: they sample the stand-ins meanwhile
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(deadShadowBindings(floor.getComponent<MeshComponent>()) + deadShadowBindings(caster.getComponent<MeshComponent>()), 0u);
     ASSERT_TRUE(render());
     EXPECT_GT(darkerPixels(shadowed, shot(), 20), 1000u) << "no shadow of the caster on the baked floor";
     EXPECT_NO_ENGINE_ERRORS();
