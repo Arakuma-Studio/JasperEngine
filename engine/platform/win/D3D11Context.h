@@ -13,6 +13,9 @@ namespace jasperengine {
     struct D3D11ContextConfig {
         // Present's sync interval: 0 = no vsync, N = every Nth vblank (Engine.vSyncCount)
         int swapInterval = 1;
+        // --headless: where no swapchain can be made (a service session, as CI
+        // runners have, has no desktop to present to) frames render offscreen
+        bool headless = false;
     };
 
     // One window and one device per process, so the state is static like

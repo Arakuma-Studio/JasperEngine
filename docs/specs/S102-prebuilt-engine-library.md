@@ -785,3 +785,9 @@ with measurements.
   shards set it whenever they have archives. With it the shards' shared-tree builds use the pinned Clang too (R20).
   `test_audio_module_compile.py` joins AC8's files that compile locally: it checks that the engine compiled without
   the sound layer, which every archive variant holds.
+- **(r) A forced Prebuilt binds the iOS app of a source export only when the export is for iOS.** A source export
+  writes the Xcode project whatever its graphics APIs, so a Linux or Android source export forced to Prebuilt (the
+  project's Engine Library, or the nightly MCP shards' `JASPER_ENGINE_LIBRARY=prebuilt` of AC8) failed on the iOS
+  app when no iOS archive was in reach. Without Metal iOS among the export's graphics APIs the iOS app now takes R9's
+  rule as Auto does: it links the archive when it can and compiles the engine otherwise, saying why. An export for iOS
+  still fails with the reasons (R12).
