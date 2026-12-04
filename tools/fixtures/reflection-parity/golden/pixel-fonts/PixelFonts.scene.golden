@@ -37,6 +37,8 @@ sceneType: scene_ui
 mainCamera: 0
 shaderKeys:
   - type: ui
+    properties: 1
+  - type: ui
     properties: 2
   - type: ui
     properties: 8

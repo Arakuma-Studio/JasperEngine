@@ -35,6 +35,12 @@ scene:
 sceneType: scene_3d
 mainCamera: 0
 shaderKeys:
+  - type: mesh
+    properties: 1352
+  - type: mesh
+    properties: 68719478088
+  - type: mesh
+    properties: 17592186045768
   - type: blit
   - type: blit
     properties: 4096
