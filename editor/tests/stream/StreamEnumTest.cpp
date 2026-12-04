@@ -630,7 +630,7 @@ namespace {
     // what the static App's Project does when an exit() tears the editor down: an encode from a
     // function registered before the tables were first used, so it runs after them at exit
     void streamEnumTestEncodeAtExit() {
-        const std::string name = Stream::cameraTypeToString(CameraType::CAMERA_PERSPECTIVE);
+        const std::string name = StreamTestAccess::cameraTypeToString(CameraType::CAMERA_PERSPECTIVE);
         std::fprintf(stderr, "encoded at exit: %s\n", name.c_str());
         std::fflush(stderr);
         if (name.empty()) std::_Exit(3);
@@ -650,7 +650,7 @@ TEST(StreamEnum, TablesOutliveAnExit) {
     ASSERT_GE(child, 0);
     if (child == 0) {
         std::atexit(streamEnumTestEncodeAtExit);
-        if (Stream::cameraTypeToString(CameraType::CAMERA_ORTHO).empty()) std::_Exit(2);
+        if (StreamTestAccess::cameraTypeToString(CameraType::CAMERA_ORTHO).empty()) std::_Exit(2);
         std::exit(0);
     }
     // (the child runs the test binary's exit handlers: a hang there is reported, not waited for)
