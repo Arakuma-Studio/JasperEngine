@@ -15,6 +15,11 @@
 //
 // EngineEventDispatch (S95 REQ-34): the dispatch of 1 000 scripts' onUpdate.
 //
+// SceneScriptUpdateCosts (#104): what one scene script's onUpdate costs, over 10 000 scripts of a
+// scene (ScriptComponent entries, made and started as a scene's are): an empty handler, then the
+// issue's coin script built up call by call, against a bare Lua method call and the dispatch of
+// unguarded tables; ns per handler, the median of 7 dispatches.
+//
 // BulkTransforms (#104, docs/specs/lua-bulk-transforms.md AC3): 10 000 positions set by one
 // Scene:setPositions call against a loop of GameObject:setPosition; the ratio is printed, its
 // budget enforced through perfSlack().
@@ -27,6 +32,9 @@
 #include "object/Mesh.h"
 #include "math/Quaternion.h"
 #include "ecs/EcsTestUtil.h"
+#include "component/ScriptComponent.h"
+#include "util/FunctionSubscribe.h"
+#include "script/ScriptRuntime.h"
 #include "support/AllocationCounter.h"
 
 #include "lua.hpp"
@@ -363,6 +371,217 @@ TEST(LuaBindingBench, BulkTransforms){
     EXPECT_TRUE(position == Vector3((float)objects + 1.0f, 1.0f, -(float)objects) || position == Vector3((float)objects + 2.0f, 2.0f, -(float)objects)) << position.x;
 
     ASSERT_EQ(luaBindingBenchRunLua(L, "benchIds, benchGos, benchValues, benchTurn, benchScene = nil, nil, nil, nil, nil\ncollectgarbage()"), "");
+}
+
+namespace {
+
+    constexpr int SCENE_SCRIPTS = 10000;
+
+    // ns per handler of one Engine.onUpdate dispatch over the scene's scripts, the median of 7
+    double sceneDispatchNs(int scripts){
+        for (int i = 0; i < 5; i++) Engine::onUpdate.call();   // warm-up
+        std::vector<double> samples;
+        for (int run = 0; run < 7; run++){
+            const auto start = std::chrono::steady_clock::now();
+            Engine::onUpdate.call();
+            samples.push_back(std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / scripts);
+        }
+        std::sort(samples.begin(), samples.end());
+        return samples[3];
+    }
+
+    // a scene of `scripts` GameObjects, each with the module `code` (a ScriptComponent entry), its
+    // instances made, init and onEnable run and started, as a scene's at Play start
+    struct BenchScriptScene {
+        Scene scene;
+        std::vector<Entity> entities;
+
+        BenchScriptScene(lua_State* L, const std::string& path, const std::string& code, int scripts){
+            EXPECT_EQ(luaL_loadbuffer(L, code.data(), code.size(), ("@" + path).c_str()), LUA_OK) << lua_tostring(L, -1);
+            LuaBinding::setScriptChunk(L, path, -1);
+            lua_pop(L, 1);
+            for (int i = 0; i < scripts; i++){
+                const Entity entity = makeTransformEntity(scene);
+                scene.getComponent<Transform>(entity).position = Vector3((float)(i % 100) * 1.5f, 0.0f, (float)(i / 100) * 1.5f);
+                ScriptComponent component;
+                ScriptEntry entry;
+                entry.type = ScriptType::LUA;
+                entry.path = path;
+                entry.className = "Coin";
+                entry.enabled = true;
+                component.scripts.push_back(entry);
+                scene.addComponent<ScriptComponent>(entity, component);
+                entities.push_back(entity);
+            }
+            LuaBinding::initializeLuaScripts(&scene);
+            ScriptRuntime::flushStarts(&scene);
+        }
+
+        ~BenchScriptScene(){
+            LuaBinding::cleanupLuaScripts(&scene);
+        }
+    };
+
+}
+
+TEST(LuaBindingBench, SceneScriptUpdateCosts){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    struct Body { const char* name; const char* code; };
+    // the issue's coin (tools/mcp/tests/test_many_moving_objects.py), built up call by call
+    const Body bodies[] = {
+        {"empty onUpdate", ""},
+        {"+ a field write (self.n)", "self.n = self.n + 1"},
+        {"+ Time.time", "self.n = self.n + 1\nlocal t = Time.time"},
+        {"+ setRotation", "self.n = self.n + 1\nlocal t = Time.time\nself.go:setRotation(0, t * 90, 0)"},
+        {"+ Vector3 and position (the coin)", "self.n = self.n + 1\nlocal t = Time.time\nself.go:setRotation(0, t * 90, 0)\n"
+                                              "self.go.position = Vector3(self.x, math.sin(t * 2 + self.phase) * 0.5, self.z)"},
+    };
+    // each body in a scene of its own, forward then backward (an order effect shows as a
+    // difference between the two), the garbage collected before each
+    const int count = (int)std::size(bodies);
+    std::vector<std::vector<double>> results((size_t)count);
+    int sceneIndex = 0;
+    for (int pass = 0; pass < 2; pass++){
+        for (int k = 0; k < count; k++){
+            const int b = pass == 0 ? k : count - 1 - k;
+            const Body& body = bodies[b];
+            luaBindingBenchRunLua(L, "collectgarbage(); collectgarbage()");
+            const std::string code = std::string("local Coin = {}\n"
+                "function Coin:init()\n"
+                "    self.go = GameObject(self.scene, self.entity)\n"
+                "    local p = self.go.position\n"
+                "    self.x, self.z, self.n = p.x, p.z, 0\n"
+                "    self.phase = (p.x + p.z) * 0.1\n"
+                "    RegisterEngineEvent(self, 'onUpdate')\n"
+                "end\n"
+                "function Coin:onUpdate()\n") + body.code + "\nend\nreturn Coin\n";
+            BenchScriptScene bench(L, "bench/coin" + std::to_string(sceneIndex++) + ".lua", code, SCENE_SCRIPTS);
+            results[(size_t)b].push_back(sceneDispatchNs(SCENE_SCRIPTS));
+            // the handlers ran (the guard let them through)
+            if (std::string(body.code).find("self.n") != std::string::npos){
+                ScriptEntry& entry = bench.scene.getComponent<ScriptComponent>(bench.entities.back()).scripts[0];
+                lua_rawgeti(L, LUA_REGISTRYINDEX, (int)reinterpret_cast<intptr_t>(entry.instance));
+                lua_getfield(L, -1, "n");
+                EXPECT_GE(lua_tointeger(L, -1), 12) << body.name << ": every dispatch reached the last script";
+                lua_pop(L, 2);
+            }
+            if (pass == 0 && k == 0){
+                // the guard's own check, alone
+                const std::vector<Entity>& entities = bench.entities;
+                std::vector<void*> instances;
+                for (Entity entity : entities)
+                    instances.push_back(bench.scene.getComponent<ScriptComponent>(entity).scripts[0].instance);
+                const auto start = std::chrono::steady_clock::now();
+                int active = 0;
+                for (int repeat = 0; repeat < 10; repeat++){
+                    for (size_t i = 0; i < entities.size(); i++)
+                        active += isScriptActive(&bench.scene, entities[i], instances[i]) ? 1 : 0;
+                }
+                const double activeNs = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / (10.0 * entities.size());
+                EXPECT_EQ(active, 10 * (int)entities.size());
+                std::printf("[bench] scene script onUpdate, isScriptActive alone: %.1f ns per call\n", activeNs);
+            }
+        }
+    }
+    for (int b = 0; b < count; b++)
+        std::printf("[bench] scene script onUpdate, %s: %.1f ns per handler (forward), %.1f (backward), %d scripts\n",
+                    bodies[b].name, results[(size_t)b][0], results[(size_t)b][1], SCENE_SCRIPTS);
+
+    // LuaBridge's class identity check (engine/libs/luabridge3/PATCHES.md change 10) on, off, on
+    // again over the coin
+    {
+        luaBindingBenchRunLua(L, "collectgarbage(); collectgarbage()");
+        const std::string code = std::string("local Coin = {}\n"
+            "function Coin:init()\n"
+            "    self.go = GameObject(self.scene, self.entity)\n"
+            "    local p = self.go.position\n"
+            "    self.x, self.z, self.n = p.x, p.z, 0\n"
+            "    self.phase = (p.x + p.z) * 0.1\n"
+            "    RegisterEngineEvent(self, 'onUpdate')\n"
+            "end\n"
+            "function Coin:onUpdate()\n") + bodies[count - 1].code + "\nend\nreturn Coin\n";
+        BenchScriptScene bench(L, "bench/coin-identity.lua", code, SCENE_SCRIPTS);
+        double phases[3];
+        for (int phase = 0; phase < 3; phase++){
+            luabridge::detail::identityCheckEnabled() = phase != 1;
+            phases[phase] = sceneDispatchNs(SCENE_SCRIPTS);
+        }
+        luabridge::detail::identityCheckEnabled() = true;
+        std::printf("[bench] scene script onUpdate, the coin with the class identity check on / off / on again: %.1f / %.1f / %.1f ns per handler\n",
+                    phases[0], phases[1], phases[2]);
+    }
+
+    // the coin's engine calls alone, in a plain Lua loop (no handler)
+    {
+        Scene scene;
+        const Entity entity = makeTransformEntity(scene);
+        luabridge::setGlobal(L, &scene, "benchScene");
+        lua_pushinteger(L, entity);
+        lua_setglobal(L, "benchEntity");
+        const std::string setup = "local go = GameObject(benchScene, benchEntity)\nlocal self = { n = 0, x = 1, z = 2, phase = 0.5 }";
+        const BenchCase calls[] = {
+            {"self.n = self.n + 1 (a plain table)", "self.n = self.n + 1", 1},
+            {"Time.time", "local t = Time.time", 1},
+            {"Engine.deltatime", "local t = Engine.deltatime", 1},
+            {"math.sin", "local s = math.sin(i)", 1},
+            {"go:setRotation(0, y, 0)", "go:setRotation(0, i, 0)", 1},
+            {"Vector3(x, y, z)", "local v = Vector3(self.x, i, self.z)", 1},
+            {"go.position = Vector3(...)", "go.position = Vector3(self.x, i, self.z)", 1},
+        };
+        for (const BenchCase& c : calls)
+            std::printf("[bench] scene script onUpdate, alone in a loop: %s: %.1f ns\n", c.name, nsPerCall(L, setup, c.body));
+        lua_pushnil(L);
+        lua_setglobal(L, "benchScene");
+    }
+
+    // the references: a bare Lua method call of the same empty handler on 10 000 instances, and the
+    // dispatch of unguarded tables (not scene scripts)
+    ASSERT_EQ(luaBindingBenchRunLua(L, "local C = {}\nfunction C:onUpdate() end\nbenchBare = {}\n"
+                        "for i = 1, " + std::to_string(SCENE_SCRIPTS) + " do benchBare[i] = setmetatable({}, { __index = C }) end"), "");
+    const double bare = nsPerCall(L, "local bare = benchBare\nlocal n = #bare", "local o = bare[(i - 1) % n + 1]\no:onUpdate()");
+    std::printf("[bench] scene script onUpdate, reference: a bare Lua method call: %.1f ns per call\n", bare);
+    ASSERT_EQ(luaBindingBenchRunLua(L, "benchPlain = {}\nlocal C = {}\nfunction C:onUpdate() end\n"
+                        "for i = 1, " + std::to_string(SCENE_SCRIPTS) + " do\n"
+                        "  local instance = setmetatable({}, { __index = C })\n"
+                        "  RegisterEngineEvent(instance, 'onUpdate', 'benchPlain' .. i)\n"
+                        "  benchPlain[i] = instance\n"
+                        "end"), "");
+    const double plain = sceneDispatchNs(SCENE_SCRIPTS);
+    std::printf("[bench] scene script onUpdate, reference: unguarded tables' dispatch: %.1f ns per handler\n", plain);
+    ASSERT_EQ(luaBindingBenchRunLua(L, "for i = 1, " + std::to_string(SCENE_SCRIPTS) + " do Engine.onUpdate:remove('benchPlain' .. i) end\n"
+                        "benchPlain = nil; benchBare = nil; collectgarbage()"), "");
+}
+
+// Opt-in (--gtest_also_run_disabled_tests): the issue's coin dispatched for a minute, nothing else,
+// for a sampling profiler (perf record) to see where a handler's time goes
+TEST(LuaBindingBench, DISABLED_SceneScriptDispatchForAMinute){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const std::string code = "local Coin = {}\n"
+        "function Coin:init()\n"
+        "    self.go = GameObject(self.scene, self.entity)\n"
+        "    local p = self.go.position\n"
+        "    self.x, self.z, self.phase = p.x, p.z, (p.x + p.z) * 0.1\n"
+        "    RegisterEngineEvent(self, 'onUpdate')\n"
+        "end\n"
+        "function Coin:onUpdate()\n"
+        "    local t = Time.time\n"
+        "    self.go:setRotation(0, t * 90, 0)\n"
+        "    self.go.position = Vector3(self.x, math.sin(t * 2 + self.phase) * 0.5, self.z)\n"
+        "end\nreturn Coin\n";
+    BenchScriptScene bench(L, "bench/coin-profile.lua", code, SCENE_SCRIPTS);
+    std::printf("[bench] dispatching for a minute\n");
+    std::fflush(stdout);
+    const auto start = std::chrono::steady_clock::now();
+    int dispatches = 0;
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(60)){
+        Engine::onUpdate.call();
+        dispatches++;
+    }
+    std::printf("[bench] %d dispatches, %.1f ns per handler\n", dispatches,
+                std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / ((double)dispatches * SCENE_SCRIPTS));
 }
 
 }  // namespace LuaBindingBenchTest_cpp

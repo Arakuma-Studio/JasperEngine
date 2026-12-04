@@ -1247,6 +1247,10 @@ static void hardenClassTables(lua_State* L){
 
 void LuaBinding::registerClasses(lua_State *L){
 #ifndef DISABLE_LUA_BINDINGS
+    // JASPER_LUA_CLASS_IDENTITY=0: LuaBridge checks every object argument by its registry walk only
+    // (engine/libs/luabridge3/PATCHES.md change 10; a benchmark's comparison)
+    if (const char* identity = std::getenv("JASPER_LUA_CLASS_IDENTITY"))
+        luabridge::detail::identityCheckEnabled() = identity[0] != '0';
     // luaL_openlibs() open all libraries: base, string, io, os, package, table, debug
     luaL_openlibs(L);
     // an input recording's replay starts from its seed (input/InputRecorder.h)
