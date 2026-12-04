@@ -248,6 +248,54 @@ TEST(AtomicFile, CancelStopsRetries){
     EXPECT_TRUE(temporarySiblings(dir.path()).empty());
 }
 
+// createOnly (#704): a file that must not exist yet is created, never put over one another program
+// created, even at the very moment of the publish
+TEST(AtomicFile, CreateOnlyCreatesAnAbsentFile){
+    TestTempDir dir("atomic");
+    const fs::path target = dir / "new.meta";
+    io::AtomicWriteOptions options;
+    options.createOnly = true;
+    const io::WriteResult result = io::writeFileAtomic(target, "guid: mine\n", options);
+    EXPECT_EQ(result.error, io::WriteError::None);
+    EXPECT_EQ(TestTempDir::read(target), "guid: mine\n");
+    EXPECT_TRUE(temporarySiblings(dir.path()).empty());
+}
+
+TEST(AtomicFile, CreateOnlyLeavesAnExistingFile){
+    TestTempDir dir("atomic");
+    const fs::path target = dir / "there.meta";
+    TestTempDir::write(target, "guid: theirs\nimport: {}\n");
+    io::AtomicWriteOptions options;
+    options.createOnly = true;
+    const io::WriteResult result = io::writeFileAtomic(target, "guid: mine\n", options);
+    EXPECT_EQ(result.error, io::WriteError::Exists);
+    EXPECT_FALSE(result.ok());
+    EXPECT_EQ(TestTempDir::read(target), "guid: theirs\nimport: {}\n");
+    EXPECT_TRUE(temporarySiblings(dir.path()).empty());
+    // the same bytes: nothing to do, as for any write
+    options.skipIfUnchanged = true;
+    EXPECT_EQ(io::writeFileAtomic(target, "guid: theirs\nimport: {}\n", options).error, io::WriteError::Unchanged);
+}
+
+TEST(AtomicFile, CreateOnlyLosesToAFileCreatedJustBeforeThePublish){
+    TestTempDir dir("atomic");
+    const fs::path target = dir / "race.meta";
+    // another program creates it after the check, right before the rename
+    io::setPrePublishListener([&](const fs::path& published){
+        if (published.filename() == target.filename()) TestTempDir::write(target, "guid: theirs\n");
+    });
+    io::AtomicWriteOptions options;
+    options.createOnly = true;
+    const io::WriteResult result = io::writeFileAtomic(target, "guid: mine\n", options);
+    io::setPrePublishListener(nullptr);
+    EXPECT_EQ(result.error, io::WriteError::Exists);
+    EXPECT_EQ(TestTempDir::read(target), "guid: theirs\n") << "what the other program wrote stays";
+    EXPECT_TRUE(temporarySiblings(dir.path()).empty());
+    // a plain write replaces it, as before
+    EXPECT_TRUE(io::writeFileAtomic(target, "guid: mine\n").ok());
+    EXPECT_EQ(TestTempDir::read(target), "guid: mine\n");
+}
+
 // AC3
 TEST(AtomicFile, ReadOnlyRefused){
     TestTempDir dir("atomic");

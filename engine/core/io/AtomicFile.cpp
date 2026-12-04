@@ -27,6 +27,9 @@
     #include <signal.h>
     #include <sys/stat.h>
     #include <unistd.h>
+    #if defined(__linux__)
+        #include <sys/syscall.h>
+    #endif
 #endif
 
 namespace fs = std::filesystem;
@@ -245,7 +248,7 @@ namespace {
     // replaced, where MoveFileExW's replace is refused (ERROR_ACCESS_DENIED) until the target is
     // closed. `unsupported`: the system or the volume has no such rename (FAT, exFAT, older
     // Windows, another volume), so MoveFileExW is to be used.
-    std::error_code renamePosix(const fs::path& from, const fs::path& to, bool& unsupported){
+    std::error_code renamePosix(const fs::path& from, const fs::path& to, bool& unsupported, bool replace){
         unsupported = false;
         // the entry itself: a link is renamed as a link, a folder as a folder, as MoveFileExW does
         HANDLE handle = ::CreateFileW(from.c_str(), DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -265,7 +268,8 @@ namespace {
         const std::wstring name = to.wstring();
         std::vector<unsigned char> buffer(sizeof(RenameInfo) + name.size() * sizeof(WCHAR));
         RenameInfo* info = reinterpret_cast<RenameInfo*>(buffer.data());
-        info->Flags = 0x1 | 0x2;   // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
+        // FILE_RENAME_FLAG_REPLACE_IF_EXISTS (unless creating only) | FILE_RENAME_FLAG_POSIX_SEMANTICS
+        info->Flags = (replace ? 0x1 : 0x0) | 0x2;
         info->RootDirectory = nullptr;
         info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(WCHAR));
         std::copy(name.begin(), name.end(), info->FileName);
@@ -285,10 +289,52 @@ namespace {
     // One rename attempt. A publish replaces through RENAME_SWAP on Apple (the swapped-out old
     // file is then unlinked); on Windows a POSIX-semantics rename, else MoveFileExW (write-through
     // for a publish); rename(2) elsewhere.
+    // One no-replace rename (createOnly): file_exists when the target is there
+    std::error_code renameNoReplace(const fs::path& from, const fs::path& to){
+#if defined(_WIN32)
+        bool unsupported = false;
+        std::error_code ec = renamePosix(from, to, unsupported, false);
+        if (unsupported){
+            ec.clear();
+            if (!::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH))
+                ec = lastError();
+        }
+        if (ec.category() == std::system_category() && (ec.value() == ERROR_ALREADY_EXISTS || ec.value() == ERROR_FILE_EXISTS))
+            return std::make_error_code(std::errc::file_exists);
+        return ec;
+#else
+        // A hard link of the temp at the target fails with EEXIST when it is there, atomically;
+        // then the temp's own name goes. Where the file system has no hard links: the system's
+        // no-replace rename, else a check right before a plain rename (the window left is that rename)
+        if (::link(from.c_str(), to.c_str()) == 0){
+            ::unlink(from.c_str());
+            return {};
+        }
+        if (errno == EEXIST)
+            return std::make_error_code(std::errc::file_exists);
+    #if defined(__APPLE__)
+        if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) == 0)
+            return {};
+        if (errno == EEXIST)
+            return std::make_error_code(std::errc::file_exists);
+    #elif defined(__linux__) && defined(SYS_renameat2)
+        if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0)
+            return {};
+        if (errno == EEXIST)
+            return std::make_error_code(std::errc::file_exists);
+    #endif
+        if (targetExists(to))
+            return std::make_error_code(std::errc::file_exists);
+        if (::rename(from.c_str(), to.c_str()) != 0)
+            return lastError();
+        return {};
+#endif
+    }
+
     std::error_code renameOnce(const fs::path& from, const fs::path& to, bool publish){
 #if defined(_WIN32)
         bool unsupported = false;
-        const std::error_code posix = renamePosix(from, to, unsupported);
+        const std::error_code posix = renamePosix(from, to, unsupported, true);
         if (!unsupported)
             return posix;
         DWORD flags = MOVEFILE_REPLACE_EXISTING;
@@ -337,9 +383,11 @@ namespace {
             attempts++;
             error = injectedFault("rename", to);
             if (!error)
-                error = renameOnce(from, to, publish);
+                error = publish && options.createOnly ? renameNoReplace(from, to) : renameOnce(from, to, publish);
             if (!error)
                 return true;
+            if (error == std::errc::file_exists)
+                return false;
             // A missing source or a move across volumes cannot clear by waiting
             if (!isRetryableRenameError(error))
                 return false;
@@ -350,6 +398,10 @@ namespace {
     // The rest of a publish once the temp is complete (and synced when synced is true)
     WriteResult publishPrepared(const fs::path& temp, const fs::path& realTarget, const AtomicWriteOptions& options, bool synced){
         const bool exists = targetExists(realTarget);
+        if (exists && options.createOnly){
+            removeQuietly(temp);
+            return failure(WriteError::Exists, std::make_error_code(std::errc::file_exists), "create", realTarget);
+        }
         if (exists && isReadOnly(realTarget)){
             removeQuietly(temp);
             return failure(WriteError::ReadOnlyTarget, std::make_error_code(std::errc::permission_denied), "replace", realTarget);
@@ -373,7 +425,8 @@ namespace {
         bool cancelled = false;
         if (!renameRetrying(temp, realTarget, options, true, ec, attempts, cancelled)){
             removeQuietly(temp);
-            WriteResult result = failure(cancelled ? WriteError::Cancelled : WriteError::Replace, ec, "replace", realTarget);
+            const WriteError error = cancelled ? WriteError::Cancelled : ec == std::errc::file_exists ? WriteError::Exists : WriteError::Replace;
+            WriteResult result = failure(error, ec, error == WriteError::Exists ? "create" : "replace", realTarget);
             result.attempts = attempts;
             return result;
         }
@@ -776,6 +829,7 @@ const char* writeErrorName(WriteError error){
         case WriteError::SyncTemp: return "sync_temp";
         case WriteError::ReadOnlyTarget: return "read_only_target";
         case WriteError::Replace: return "replace";
+        case WriteError::Exists: return "exists";
         case WriteError::Cancelled: return "cancelled";
     }
     return "unknown";
@@ -790,6 +844,8 @@ std::string describeWriteError(const WriteResult& result){
         return "the write was cancelled";
     if (result.error == WriteError::MissingDirectory)
         return "its folder does not exist";
+    if (result.error == WriteError::Exists)
+        return "the file exists already (another program wrote it meanwhile)";
     if (result.code == std::errc::no_space_on_device)
         return "the disk is full";
     switch (result.error){

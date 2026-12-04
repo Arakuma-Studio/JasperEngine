@@ -1381,7 +1381,8 @@ void editor::AssetDatabase::stampAfterIdentityWrite(Entry& entry, bool written) 
     }
 }
 
-bool editor::AssetDatabase::writeIdentity(const Entry& entry) const {
+bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, bool* yielded) const {
+    if (yielded) *yielded = false;
     // read-only: the identity lives in memory (a legacy file's GUID is the one an editor
     // upgrading it writes, R3)
     if (readOnly) {
@@ -1404,38 +1405,105 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry) const {
         return writeInFileIdentity(projectPath / entry.path, entry.guid, entry.formerGuids);
     }
 
+    // The meta is read, its identity set, and published only if it is still what was read: a
+    // meta another program writes at the same moment (a hand edit, a checkout, a sync tool) is
+    // read again, its import settings, labels and GUID kept (#704)
     const fs::path metaPath = projectPath / AssetTypes::metaPathFor(entry.path);
-    AssetMeta meta;
-    std::string text;
-    if (assetio::readFile(metaPath, text) && !AssetMeta::parse(text, meta)) {
-        // a sidecar written before its GUID (an importer's settings set while the asset was being
-        // imported) keeps its sections: the GUID goes in front of them
-        if (text.find("guid:") != std::string::npos || !AssetMeta::parse("guid: " + entry.guid.str() + "\n" + text, meta)) {
-            meta = AssetMeta();
+    constexpr int ATTEMPTS = 5;
+    for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const assetio::ReadStamp read = assetio::stampOf(metaPath);
+        AssetMeta meta;
+        std::string text;
+        const bool hadText = read.exists && assetio::readFile(metaPath, text);
+        const bool parsed = hadText && AssetMeta::parse(text, meta);
+        if (hadText && !parsed) {
+            // being written by another program (a non-atomic writer truncates, then writes): the
+            // next walk reads it whole, instead of giving its asset a new identity now
+            if ((yieldToFile || attempt > 0) && metaBeingWritten(read)) {
+                if (yielded) *yielded = true;
+                metasToReread.insert(relativeKeyOf(entry.path));
+                return false;
+            }
+            // a sidecar written before its GUID (an importer's settings set while the asset was being
+            // imported) keeps its sections: the GUID goes in front of them
+            if (text.find("guid:") != std::string::npos || !AssetMeta::parse("guid: " + entry.guid.str() + "\n" + text, meta)) {
+                meta = AssetMeta();
+            }
         }
+        // what another program wrote names another asset: its GUID wins
+        if (parsed && !meta.guid.isNull() && meta.guid != entry.guid && (yieldToFile || attempt > 0)) {
+            if (yielded) *yielded = true;
+            metasToReread.insert(relativeKeyOf(entry.path));
+            return false;
+        }
+        meta.guid = entry.guid;
+        meta.formerGuids.clear();
+        for (const Guid& former : entry.formerGuids) {
+            meta.addFormerGuid(former);
+        }
+        std::vector<AssetMeta::SubAsset> subAssets;
+        for (const SubAsset& sub : entry.subAssets) {
+            subAssets.push_back({sub.key, sub.guid, sub.name});
+        }
+        meta.setSubAssets(std::move(subAssets));
+        // A new meta holding only what its path derives (the legacy GUID, sub-asset GUIDs derived
+        // from it) is written again identically if a crash loses it: no sync for it, which keeps the
+        // first open of a large project written before GUIDs fast (thousands of metas)
+        const bool reproducible = text.empty() && entry.formerGuids.empty() &&
+                                  entry.guid == Guid::parse(legacyGuid(entry.path));
+        const assetio::Durability durability = reproducible ? assetio::Durability::Cache : assetio::Durability::Document;
+        std::string error;
+        bool superseded = false;
+        const bool ok = read.exists ? assetio::rewriteFile(metaPath, meta.serialize(), durability, read, &superseded, &error)
+                                    : assetio::createFile(metaPath, meta.serialize(), durability, &superseded, &error);
+        if (superseded) {
+            continue;
+        }
+        if (!ok) {
+            // under a link out of the project: a read-only target, reported as one (noteIdentityWrite)
+            if (!isLinkedOut(entry.path)) Out::warning("Could not write %s: %s", metaPath.string().c_str(), error.c_str());
+            return false;
+        }
+        return true;
     }
-    meta.guid = entry.guid;
-    meta.formerGuids.clear();
-    for (const Guid& former : entry.formerGuids) {
-        meta.addFormerGuid(former);
-    }
-    std::vector<AssetMeta::SubAsset> subAssets;
-    for (const SubAsset& sub : entry.subAssets) {
-        subAssets.push_back({sub.key, sub.guid, sub.name});
-    }
-    meta.setSubAssets(std::move(subAssets));
-    // A new meta holding only what its path derives (the legacy GUID, sub-asset GUIDs derived
-    // from it) is written again identically if a crash loses it: no sync for it, which keeps the
-    // first open of a large project written before GUIDs fast (thousands of metas)
-    const bool reproducible = text.empty() && entry.formerGuids.empty() &&
-                              entry.guid == Guid::parse(legacyGuid(entry.path));
-    std::string error;
-    if (!assetio::writeFile(metaPath, meta.serialize(),
-                            reproducible ? assetio::Durability::Cache : assetio::Durability::Document, &error)) {
-        // under a link out of the project: a read-only target, reported as one (noteIdentityWrite)
-        if (!isLinkedOut(entry.path)) Out::warning("Could not write %s: %s", metaPath.string().c_str(), error.c_str());
+    Out::warning("Could not write %s: another program kept changing it while it was written", metaPath.string().c_str());
+    if (yielded) *yielded = true;
+    metasToReread.insert(relativeKeyOf(entry.path));
+    return false;
+}
+
+bool editor::AssetDatabase::metaBeingWritten(const assetio::ReadStamp& read) {
+    // modified moments ago (the file system's clock, as the stamp)
+    const auto age = fs::file_time_type::clock::now() - read.modified;
+    return read.exists && age < std::chrono::seconds(2);
+}
+
+bool editor::AssetDatabase::adoptFileIdentity(Entry& entry) {
+    const std::string relative = entry.path;
+    Entry found;
+    if (!readIdentity(relative, entry.type, found, nullptr)) {
+        // still unreadable (being written): the next walk reads it; the identity stays in memory
         return false;
     }
+    // the duplicate rule (refresh's copies): a GUID another asset has makes this file a copy, with
+    // a new GUID of its own, the meta's other sections kept
+    const auto owner = byGuid.find(found.guid);
+    const bool duplicate = (owner != byGuid.end() && owner->second != relativeKeyOf(relative)) ||
+                           (owner == byGuid.end() && (byFormer.count(found.guid) || bySubAsset.count(found.guid)));
+    found.writeTime = entry.writeTime;
+    found.size = entry.size;
+    found.hasContentHash = entry.hasContentHash;
+    found.contentHash = entry.contentHash;
+    if (duplicate) {
+        found.guid = freshGuid();
+        found.subAssets.clear();
+        found.subAssetIndices.clear();
+        refreshSubAssets(found, nullptr);
+        entry = std::move(found);
+        return writeIdentity(entry);
+    }
+    metasToReread.erase(relativeKeyOf(relative));
+    entry = std::move(found);
     return true;
 }
 
@@ -1537,8 +1605,13 @@ editor::AssetDatabase::Entry editor::AssetDatabase::identify(const std::string& 
     // R3: the legacy GUID when nothing uses it, so two machines upgrading the same commit agree
     entry.guid = freshGuid(preferredGuid);
     refreshSubAssets(entry, nullptr);
-    const bool written = writeIdentity(entry);
-    if (!written && !isLinkedOut(relative)) {
+    bool yielded = false;
+    bool written = writeIdentity(entry, true, &yielded);
+    if (yielded) {
+        // another program wrote its meta meanwhile: that meta's GUID and settings are the asset's
+        written = adoptFileIdentity(entry);
+    }
+    if (!written && !yielded && !isLinkedOut(relative)) {
         // a clip that does not parse (a Unity YAML .anim, broken JSON) is reported by the clip
         // checks, not here
         std::string text;
@@ -2381,9 +2454,25 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             updated.hasContentHash = false;
             refreshSubAssets(updated, &known);
         }
-        const bool written = writeIdentity(updated);
+        bool yielded = false;
+        bool written = writeIdentity(updated, true, &yielded);
+        if (yielded) {
+            // a meta another program wrote meanwhile (or is still writing) is the asset's
+            written = adoptFileIdentity(updated);
+        }
         stampAfterIdentityWrite(updated, written);
         noteIdentityWrite(updated, written);
+        if (updated.guid != known.guid) {
+            // another asset now, as a checkout that replaced it
+            const Guid knownGuid = known.guid;
+            const std::string knownPath = known.path;
+            changes.push_back({Change::Type::Removed, knownGuid.str(), knownPath, {}});
+            erase(relative);
+            changes.push_back({Change::Type::Added, updated.guid.str(), relative, {}});
+            insert(std::move(updated));
+            if (!fileSame) queueHash(relative);
+            return;
+        }
         changes.push_back({Change::Type::Modified, updated.guid.str(), relative, {}});
         insert(std::move(updated));
         if (!fileSame) queueHash(relative);
@@ -2433,7 +2522,9 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
         const bool sidecar = AssetTypes::info(type).identity == AssetIdentity::Sidecar;
         const bool metaPresent = file.metaPresent;
         const bool fileSame = time == known.writeTime && size == known.size;
-        const bool metaSame = !sidecar || (metaPresent == known.hasMeta && metaTime == known.metaWriteTime && metaSize == known.metaSize);
+        const bool metaSame = !sidecar || (metaPresent == known.hasMeta && metaTime == known.metaWriteTime && metaSize == known.metaSize &&
+                                           !metasToReread.count(k));
+        if (!metaSame) metasToReread.erase(k);
         if (fileSame && metaSame) {
             continue;
         }
