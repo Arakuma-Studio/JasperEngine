@@ -6,7 +6,8 @@
 #   - twice by this editor: byte-identical (the re-export determinism of the native-bridge guide);
 #   - once by the editor before the change (the previous nightly's): byte-identical to this one's, unless an input
 #     of the exports changed between the two commits (EXPORT_INPUTS), which is then listed and the difference shown,
-#     not failed: a deliberate export change shows once, on the night it lands.
+#     not failed: a deliberate export change shows once, on the night it lands. One the editor before cannot export
+#     (a fix since) is listed with its error, not failed; one only the editor before exports fails.
 # The comparisons leave out build-report.json (the run's time and id). A fixture neither editor exports is listed, not
 # compared.
 #
@@ -19,7 +20,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # what an exported Android or Xcode project is made from: a change here may change an export on purpose
 EXPORT_INPUTS=(editor/Exporter.cpp editor/ExporterPrebuilt.cpp editor/util/NativeExport* editor/util/NativePlugins* engine/workspaces/)
@@ -79,7 +80,7 @@ fi
 
 # (build-report.json records when and as which run the export was made: it differs every time)
 compare() { diff -r -x build-report.json "$1" "$2"; }
-failures=0 differences=0 skipped=0
+failures=0 differences=0 skipped=0 improved=0
 for project in "${projects[@]}"; do
     name="$(basename "$(dirname "$project")")"
     [[ "$(basename "$project")" != project ]] && name="$(basename "$project")"
@@ -101,7 +102,13 @@ for project in "${projects[@]}"; do
             echo "FAIL: $name $platform: two exports by one editor differ (determinism):"; head -n 20 "$dir/determinism.diff"
             failures=$((failures + 1)); continue
         fi
-        export_one "$BEFORE" "$project" "$platform" "$dir/before" || { echo "FAIL: $name $platform: the editor before failed to export"; failures=$((failures + 1)); continue; }
+        # (an export only this editor makes is a fix, e.g. a fixture the editor before refused: shown, not failed)
+        if ! export_one "$BEFORE" "$project" "$platform" "$dir/before" > "$dir/before.err"; then
+            improved=$((improved + 1))
+            echo "note: $name $platform: exported only by this editor (the editor before failed, an improvement; its error):"
+            tail -n 5 "$dir/before.err"
+            continue
+        fi
         if compare "$dir/before" "$dir/after-1" > "$dir/before-after.diff"; then
             echo "ok: $name $platform: byte-identical twice, and as the editor before exported it"
         elif [[ -n "$explained" ]]; then
@@ -113,6 +120,6 @@ for project in "${projects[@]}"; do
         fi
     done
 done
-echo "export_parity: ${#projects[@]} project(s) x android, ios: $failures failure(s), $differences explained difference(s), $skipped not exportable by either editor"
+echo "export_parity: ${#projects[@]} project(s) x android, ios: $failures failure(s), $differences explained difference(s), $improved exported only by this editor, $skipped not exportable by either editor"
 [[ $skipped -lt $((${#projects[@]} * 2)) ]] || fail "no project exported: nothing was compared"
 [[ $failures == 0 ]]

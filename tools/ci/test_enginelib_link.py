@@ -451,6 +451,24 @@ class Fetch(unittest.TestCase):
             self.assertEqual(ef.game_binary(out, "android").read_bytes(), b"64")
             self.assertEqual(ef.sha256sums(self.sums(Path(d))), {"a.zip": "ab" * 32, "b.zip": "cd" * 32})
 
+    def test_the_macos_game_binary_outside_an_app(self):
+        # `build --platform macos` writes a bare executable, its dSYM under symbols/ (the 12-04 nightly's AC6 found none)
+        def macho(filetype: int, size: int = 64) -> bytes:
+            return b"\xcf\xfa\xed\xfe" + (0x0100000C).to_bytes(4, "little") + bytes(4) + filetype.to_bytes(4, "little") + bytes(size)
+
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "game-out"
+            (out / "symbols/Game.dSYM/Contents/Resources/DWARF").mkdir(parents=True)
+            (out / "symbols/Game.dSYM/Contents/Resources/DWARF/Game").write_bytes(macho(10, 4096))   # MH_DSYM
+            (out / "libextra.dylib").write_bytes(macho(6, 4096))                                     # MH_DYLIB
+            slice_ = macho(2)                                                                         # MH_EXECUTE
+            fat = b"\xca\xfe\xba\xbe" + (1).to_bytes(4, "big") + bytes(8) + (4096).to_bytes(4, "big") + bytes(4096 - 20) + slice_
+            (out / "Game").write_bytes(fat)
+            (out / "content-manifest.json").write_text("{}")
+            self.assertEqual(ef.game_binary(out, "macos"), out / "Game")
+            (out / "Game").write_bytes(slice_)
+            self.assertEqual(ef.game_binary(out, "macos"), out / "Game")
+
     def sums(self, d: Path) -> Path:
         p = d / "SHA256SUMS"
         p.write_text(f"{'ab' * 32}  a.zip\n{'cd' * 32} *b.zip\n")
