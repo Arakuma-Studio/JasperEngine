@@ -151,6 +151,35 @@ TEST_P(ParallelAlgorithms, ParallelForUnitThrowReachesTheCaller){
     EXPECT_LT(after.load(), 1000);
 }
 
+namespace{
+    std::atomic<int> unitErrorsAlive{0};
+    struct UnitError : std::runtime_error {
+        explicit UnitError(const char* message): std::runtime_error(message) { unitErrorsAlive++; }
+        UnitError(const UnitError& other): std::runtime_error(other) { unitErrorsAlive++; }
+        ~UnitError() override { unitErrorsAlive--; }
+    };
+}
+
+TEST(JobsParallelForThrow, TheCaughtExceptionEndsWithTheCallersCatch){
+    // the only worker is busy, so the helper stays queued while the caller runs every claim
+    JobSystem system(configFor(1));
+    testsupport::WorkerBlocker blocker(system);
+    unitErrorsAlive = 0;
+    try{
+        system.parallelFor(1000, [](size_t i){
+            if (i == 0)
+                throw UnitError("unit 0");
+        });
+        FAIL() << "the exception did not reach the caller";
+    }catch(const UnitError& e){
+        EXPECT_STREQ(e.what(), "unit 0");
+    }
+    // the queued helper still holds the run: it must not hold (and later free on its worker)
+    // the exception the caller already caught
+    EXPECT_EQ(unitErrorsAlive.load(), 0);
+    blocker.unblock();
+}
+
 TEST_P(ParallelAlgorithms, ParallelForChunkedCoversEveryElementOnce){
     JobSystem system(configFor(GetParam()));
     for (size_t count : {1u, 7u, 63u, 64u, 65u, 1000u, 4097u}){
