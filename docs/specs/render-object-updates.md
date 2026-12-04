@@ -71,6 +71,34 @@ Why these numbers:
 - AC4 `test_many_moving_objects.py` before and after, per variant (per-object scripts or bulk, shadows on or
   off, still), on then off then on again in one session.
 
+## 6. Editor Play: one update a frame
+
+- R7 In Play, the editor updates the played scene's systems before the Engine's frame (`SceneRender::updateRenderSystem`)
+  only when that frame does not update the scene: a held simulation (`auto_pause`, the Recorder waiting) or a
+  paused app. The frame's own update runs the same systems before it draws, and the Scene view's gizmos follow
+  after it, so the early one did every object's work twice a frame.
+  - Edit mode keeps its update for the gizmos' latency.
+  - `JASPER_EDITOR_PLAY_EARLY_UPDATE=1` keeps the early update in every Play frame (benchmarks).
+- AC5 (R7) In Play, `Render Objects` runs once a frame (`get_cpu_profile`, 10 frames; two with the variable set).
+  The Game view after 20 fixed steps of a scripted box with a shadowed sun is the same, pixel for pixel, in an
+  editor with the variable set (`test_render_perf.py::test_play_updates_the_scene_once_a_frame`).
+
+## 7. A dirty list instead of the scan: the owner's decision
+
+Not done; written down so the owner can decide with a number.
+
+- The change: every field the scan polls gets a setter that marks its mesh, and C++ scripts must use it.
+  - The polled fields are the material's `alphaMode`, `lighting`, blend, cull and depth state,
+    `shaderFeatures` and textures, and the mesh's `autoTransparency`.
+  - Lua bindings and editor commands write through engine functions, which could mark the mesh. C++ scripts
+    and generated code write the fields directly today.
+  - The scan would then read only the marked meshes, and the loop would visit only them and the moved ones.
+- What it saves: the scan's cost for unchanged objects. With 10,000 meshes that is 0.3 to 0.8 ms of job-worker
+  time a frame (`Render Object Scan`), during which the main thread waits. On a phone with fewer workers it is
+  several times that.
+- What it costs: an API change for C++ scripts. A direct write would no longer be seen, a behaviour change
+  without an error. Old projects' scripts would compile and then silently miss the update.
+
 ## Deviations
 
 - Not a dirty list. A material's fields are written without a setter (the branch's own comment: "Alpha mode

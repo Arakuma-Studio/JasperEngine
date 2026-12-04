@@ -20,6 +20,10 @@ particle systems, the rest cubes) under 12 groups, the Hierarchy fully expanded,
   8 ms; in Play with the Game view maximised, the Hierarchy and the Scene view within 1 ms. Both
   are budgets: reported through harness.over_budget, enforced in the benchmark run.
 - A light's icon is still picked where it is drawn.
+
+Play updates the played scene's render system once a frame (#104): the frame's own update, not
+also the editor's early one (kept for a held or paused game), and the Game view draws the same
+frame as with the early update.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import harness
 from harness import Editor, over_budget
 
 HERE = Path(__file__).resolve().parent
@@ -325,3 +330,80 @@ async def test_play_maximized_budget(ed: Editor):
     finally:
         await ed.call("play", action="stop")
         await ed.call("configure_game_view", maximize_on_play=False)
+
+
+SPIN = """
+local Spin = {}
+
+function Spin:init()
+    self.go = GameObject(self.scene, self.entity)
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function Spin:onUpdate()
+    local t = Time.time
+    self.go:setRotation(0, t * 90, 0)
+    self.go.position = Vector3(math.sin(t * 2), 0.5, -2.5)
+end
+
+return Spin
+"""
+
+
+async def spun_frame(ed: Editor, scene: int, label: str) -> tuple[bytes, list[int]]:
+    """The Game view after 20 fixed steps of the spinning box from Play's start (held between
+    calls: the same frames in every editor), then each frame's Render Objects passes in a Play
+    that runs freely"""
+    await ed.call("play", action="start", scene=scene, fixed_fps=30, auto_pause=True)
+    try:
+        await ed.call("play", action="pause")
+        await ed.call("play", action="step", frames=20)
+        shot = await ed.screenshot(view="game", path=shots(ed) / f"spin-{label}.png", max_width=640)
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("play", action="start", scene=scene, fixed_fps=30, auto_pause=False)
+    try:
+        await ed.call("wait", frames=5)
+        capture = await ed.call("capture_profile", frames=10, gpu=False)
+        passes = []
+        for index in range(capture["first_frame"], capture["first_frame"] + capture["frames"]):
+            flat = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], view="flat", frame=index,
+                                 filter="Render Objects", max_rows=5)
+            passes.append(sum(row["calls"] for row in flat.get("rows", []) if row["name"] == "Render Objects"))
+    finally:
+        await ed.call("play", action="stop")
+    return shot, passes
+
+
+async def test_play_updates_the_scene_once_a_frame(ed: Editor):
+    """#104: in Play the played scene's render system updates once a frame (the Engine's frame),
+    and the Game view after the same 20 steps is the frame drawn with the editor's early update
+    (an editor with JASPER_EDITOR_PLAY_EARLY_UPDATE=1), pixel for pixel."""
+    sid = (await ed.call("create_scene", name="PlaySpin", type="3D", path="scenes/PlaySpin", overwrite=True))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="plane", name="Ground", scale=[10, 1, 10])
+    await ed.call("create_entity", scene=sid, type="cube", name="Box", position=[0, 0.5, -2.5])
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[0, 3, 6], rotation={"euler": [-20, 0, 0]})
+    await ed.call("set_main_camera", scene=sid, entity="Main Camera")
+    await ed.call("set_properties", scene=sid, entity="Directional Light", values={"light": {"direction": [0.3, -1.0, -0.4], "shadows": True}})
+    await ed.call("create_script", kind="lua", name="Spin", content=SPIN)
+    await ed.call("attach_script", scene=sid, entity="Box", path="Spin.lua")
+    await ed.call("save_scene", scene=sid)
+    # two editors on copies of the saved project, alike but for the variable (an editor that made the
+    # scene itself draws its sky from other state than one that opened it)
+    runs = {}
+    for label, env in (("once", {}), ("early", {"JASPER_EDITOR_PLAY_EARLY_UPDATE": "1"})):
+        async with Editor(project=ed.project, env=env, label=f"play-{label}") as run:
+            opened = (await run.call("open_scene", scene="scenes/PlaySpin.scene"))["scene"]["id"]
+            await run.call("configure_game_view", aspect="16:9")
+            runs[label] = await spun_frame(run, opened, label)
+    (shot, passes), (before, early_passes) = runs["once"], runs["early"]
+    evidence = harness.REPO / "build" / "test-results"
+    evidence.mkdir(parents=True, exist_ok=True)
+    (evidence / "play-once.png").write_bytes(shot)
+    (evidence / "play-early.png").write_bytes(before)
+    width, height, a = pngdiff.decode(shot)
+    _, _, b = pngdiff.decode(before)
+    differing = sum(1 for i in range(0, min(len(a), len(b)), 4) if a[i:i + 3] != b[i:i + 3])
+    ed.check(len(a) == len(b) and differing == 0, f"the Game view after 20 steps differs in {differing} of {width * height} pixels")
+    ed.check(early_passes and all(p == 2 for p in early_passes), f"the control: two passes a frame with the early update: {early_passes}")
+    ed.check(passes and all(p == 1 for p in passes), f"one Render Objects pass a frame in Play: {passes}")
