@@ -190,6 +190,8 @@ namespace jasperengine::editor::mcp {
         void handleMessage(const SessionPtr& session, const Json& message, const ReplyPtr& reply);
         // The stdio client went away (stdin EOF): the editor quits.
         void onStdioClosed();
+        // Why the editor is closing, for the calls stop() fails ("MCP client disconnected"; empty: not said)
+        void setShutdownReason(const std::string& reason) { shutdownReason = reason; }
         // Cancels the in-flight request with this JSON-RPC id (notifications/cancelled, or a
         // 2026-07-28 HTTP client closing the connection). Any thread.
         void cancelRequest(const std::string& sessionId, const Json& requestId);
@@ -287,6 +289,7 @@ namespace jasperengine::editor::mcp {
         McpJobs jobList;
 
         std::unique_ptr<McpTransportStdio> stdioTransport;
+        std::string shutdownReason;
         std::unique_ptr<McpTransportHttp> httpTransport;
         // this editor's file in the instance registry while HTTP serves (McpInstances.h)
         InstanceRecord instanceRecord;

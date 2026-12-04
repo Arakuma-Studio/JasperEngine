@@ -92,6 +92,9 @@ namespace jasperengine::editor::cli {
         std::string stderrTail(size_t lines = 20) const;
         // The spawned editor exited (with its code in exitCode)
         bool exited(int& exitCode);
+        // Why the editor stopped answering (#706): "exited with code N" or "was killed by SIGSEGV",
+        // then its crash and hang lines, then the last lines of its stderr
+        std::string lossText();
 
     protected:
         Json exchange(const Json& message, bool isRequest, double timeoutSeconds, const NotificationSink& sink) override;
@@ -107,6 +110,8 @@ namespace jasperengine::editor::cli {
         std::string buffer;        // stdout bytes not yet split into lines
         bool finished = false;
         int finishedCode = 0;
+        int finishedSignal = 0;    // POSIX: the signal that ended it (0: it exited)
+        bool outputClosed = false; // its stdout reached EOF
         bool readLine(std::string& line, int timeoutMs);
         void writeLine(const std::string& line);
     };

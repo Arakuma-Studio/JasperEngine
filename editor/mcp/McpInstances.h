@@ -41,6 +41,8 @@ namespace jasperengine::editor::mcp {
 
     // The editors whose files name a running process, by pid; the other files are deleted
     std::vector<InstanceInfo> liveInstances();
+    // The editor of this pid still runs (a reaped-or-zombie one does not)
+    bool editorProcessAlive(int pid);
 
     // Paths compare as canonical directories (symlinks, "..", a trailing separator, case on Windows)
     bool sameProjectPath(const std::string& a, const std::string& b);

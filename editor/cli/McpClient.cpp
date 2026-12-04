@@ -495,6 +495,7 @@ bool StdioClient::exited(int& exitCode) {
     if (::waitpid(static_cast<pid_t>(childPid), &status, WNOHANG) != static_cast<pid_t>(childPid)) return false;
     finished = true;
     finishedCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    finishedSignal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     exitCode = finishedCode;
     return true;
 }
@@ -518,6 +519,7 @@ bool StdioClient::readLine(std::string& line, int timeoutMs) {
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
             // EOF: the editor closed its stdout (it is exiting)
+            outputClosed = true;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             return false;
         }
@@ -579,23 +581,50 @@ std::string StdioClient::stderrTail(size_t lines) const {
     return out;
 }
 
+std::string StdioClient::lossText() {
+    int code = 0;
+    std::string text = "the editor (pid " + std::to_string(childPid) + ")";
+    if (!exited(code)) {
+        text += " is still running but closed its output";
+    } else if (finishedSignal != 0) {
+#ifndef _WIN32
+        const char* name = finishedSignal == SIGKILL ? "SIGKILL" : finishedSignal == SIGSEGV ? "SIGSEGV" : finishedSignal == SIGABRT ? "SIGABRT"
+                         : finishedSignal == SIGTERM ? "SIGTERM" : finishedSignal == SIGBUS ? "SIGBUS" : finishedSignal == SIGFPE ? "SIGFPE"
+                         : finishedSignal == SIGILL ? "SIGILL" : nullptr;
+        text += " was killed by " + (name ? std::string(name) : "signal " + std::to_string(finishedSignal));
+        // no crash handler runs on SIGKILL: say who sends it
+        if (finishedSignal == SIGKILL) text += " (a kill -9 or the out-of-memory killer)";
+#endif
+    } else {
+        text += " exited with code " + std::to_string(code);
+    }
+    const std::string tail = stderrTail();
+    // the crash handler's line ("JASPERENGINE CRASH: <reason> report=<folder>") first: the model sees the error text only
+    std::istringstream lines(tail);
+    std::string line, crash;
+    while (std::getline(lines, line)) {
+        if (line.find("JASPERENGINE CRASH:") != std::string::npos || line.find("JASPERENGINE HANG:") != std::string::npos) crash += "\n" + line;
+    }
+    return text + crash + (tail.empty() ? std::string() : "\nits stderr ends:\n" + tail);
+}
+
 Json StdioClient::exchange(const Json& message, bool isRequest, double timeoutSeconds, const NotificationSink& sink) {
     int code = 0;
-    if (exited(code)) {
-        throw ClientError(Connection, "the editor (pid " + std::to_string(childPid) + ") exited with code " +
-                          std::to_string(code) + "\n" + stderrTail());
-    }
+    if (exited(code)) throw ClientError(Connection, lossText());
     writeLine(message.dump(-1, ' ', false, Json::error_handler_t::replace));
     if (!isRequest) return Json::object();
     const Json id = message["id"];
     const Clock::time_point deadline = deadlineAfter(timeoutSeconds);
+    Clock::time_point closedAt{};
     while (true) {
         if (stopRequested() || Clock::now() >= deadline) return Json(Json::value_t::discarded);
         std::string line;
         if (!readLine(line, 100)) {
-            if (exited(code)) {
-                throw ClientError(Connection, "the editor (pid " + std::to_string(childPid) + ") exited with code " +
-                                  std::to_string(code) + " before answering\n" + stderrTail());
+            if (exited(code)) throw ClientError(Connection, lossText());
+            // its output closed but it has not exited: give the exit a moment, then say so
+            if (outputClosed) {
+                if (closedAt == Clock::time_point{}) closedAt = Clock::now();
+                else if (Clock::now() - closedAt > std::chrono::seconds(5)) throw ClientError(Connection, lossText());
             }
             continue;
         }

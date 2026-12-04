@@ -3,8 +3,9 @@
 get_editor_health answers off the main thread while debug_crash hangs it; the hang becomes a
 report of this session; a runaway Lua function in Play is interrupted and Play goes on; a
 session killed without a clean exit is reported at the next start (the notice, Lua
-Crash.setReportHook, dismiss_crash_notice). Editors that need flags or a shared report root
-start their own.
+Crash.setReportHook, dismiss_crash_notice). An editor that crashes during a session is named as
+such in the harness's error and the CLI's, one-shot or HTTP (#706). Editors that need flags or a
+shared report root start their own.
 
 shipped-game-diagnostics AC20, AC21: get_crash_reports reads a game's reports root (folder), filters
 kinds, inlines files and groups the shared fixtures of tools/crash/fixtures/group as
@@ -308,6 +309,77 @@ async def test_notice_after_crash():
             ed.check(notice.get("id") != session, f"dismissed crash stays dismissed after restart: {reports}")
             crashed = [r for r in reports["reports"] if r["id"] == session]
             ed.check(crashed and crashed[0]["handled"], f"it stays handled: {reports['reports']}")
+
+
+def cli_batch(args: list[str], lines: list[dict], env: dict[str, str], cwd: Path) -> "subprocess.CompletedProcess":
+    import subprocess
+    text = "".join(json.dumps(line) + "\n" for line in lines)
+    return subprocess.run(harness.editor_command() + ["batch", "--json", *args], input=text, capture_output=True,
+                          text=True, timeout=600, env=env, cwd=str(cwd))
+
+
+async def test_a_lost_editor_says_why():
+    """#706: an editor that crashes during a session is named as such wherever the call came from: the
+    harness's error has the signal and the crash handler's line, `batch` against a one-shot editor
+    the same, and `batch` against an HTTP editor says it no longer runs (its stderr is not the
+    CLI's to read), instead of a bare "Connection closed"."""
+    crash_env = {"JASPERENGINE_CRASH_REPORT_DIR": tempfile.mkdtemp(prefix="jasper-lost-root-")}
+    lines = [{"tool": "debug_crash", "arguments": {"mode": "segv"}}, {"tool": "wait", "arguments": {"frames": 30}},
+             {"tool": "editor_status", "arguments": {}}]
+    work = Path(tempfile.mkdtemp(prefix="jasper-lost-"))
+    kept: list[Path] = []
+    try:
+        # the harness: the next call after the crash
+        made = Editor(create=True, name="Lost Harness CI", env=crash_env, extra_args=["--allow-debug-crash"], keep=True)
+        await made.__aenter__()
+        try:
+            await made.call("debug_crash", mode="segv")
+            try:
+                for _ in range(50):
+                    await made.call("editor_status")
+                    await asyncio.sleep(0.2)
+                made.fail("the editor kept answering after debug_crash segv")
+            except harness.ProtocolError as error:
+                text = str(error)
+            print(f"[lost] harness: {text[:600]}")
+            made.check("killed by SIGSEGV" in text and "JASPERENGINE CRASH:" in text and "tools/call editor_status" in text,
+                       f"the harness names the crash: {text[:2000]}")
+            project = made.project
+        finally:
+            await made.close()
+            if made.scratch:
+                kept.append(made.scratch.root)
+
+        # a one-shot editor the CLI starts on that project
+        env = dict(os.environ, HOME=str(work), JASPERENGINE_ALLOW_DEBUG_CRASH="1", **crash_env)
+        for key in ("JASPER_MCP_URL", "JASPER_MCP_TOKEN", "DISPLAY", "WAYLAND_DISPLAY", "XDG_CONFIG_HOME"):
+            env.pop(key, None)
+        run = await asyncio.to_thread(cli_batch, ["--project", str(project)], lines, env, work)
+        out = run.stdout + run.stderr
+        print(f"[lost] one-shot: exit {run.returncode}: {out[-600:]}")
+        if run.returncode != 3 or "was killed by SIGSEGV" not in out or "JASPERENGINE CRASH:" not in out:
+            raise AssertionError(f"one-shot batch: exit 3 naming SIGSEGV and the crash line, got {run.returncode}: {out[-3000:]}")
+
+        # an HTTP editor the CLI attaches to (its instance file, so its HOME)
+        port = harness.free_port()
+        http = Editor(create=True, name="Lost Http CI", env=crash_env, extra_args=["--http-port", str(port), "--allow-debug-crash"])
+        await http.__aenter__()
+        try:
+            await harness.wait_for_port(port)
+            env = dict(env, HOME=str(http.scratch.home))
+            env.pop("JASPERENGINE_ALLOW_DEBUG_CRASH", None)
+            run = await asyncio.to_thread(cli_batch, ["--port", str(port), "--token", harness.HTTP_TOKEN], lines, env, work)
+            out = run.stdout + run.stderr
+            print(f"[lost] http: exit {run.returncode}: {out[-600:]}")
+            http.check(run.returncode == 3 and "is no longer running" in out,
+                       f"http batch: exit 3 saying the editor no longer runs, got {run.returncode}: {out[-3000:]}")
+        finally:
+            await http.close()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(crash_env["JASPERENGINE_CRASH_REPORT_DIR"], ignore_errors=True)
+        for root in kept:
+            shutil.rmtree(root, ignore_errors=True)
 
 
 # -- the Gameplay Journal and user reports (docs/specs/shipped-game-diagnostics.md) ----------------

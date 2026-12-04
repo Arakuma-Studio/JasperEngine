@@ -135,6 +135,11 @@ A version mismatch between the CLI and the editor is a warning on stderr.
 | 3 | connection: refused, wrong token (401/403), unknown session, timeout (after `notifications/cancelled`), Ctrl-C, the one-shot editor failed to start, `project_locked` |
 | 4 | internal: malformed JSON-RPC, an unsupported protocol version, an unexpected error |
 
+When the editor stops answering during a call, the exit-3 message says why: a one-shot editor's exit
+code or the signal that killed it, the crash handler's `JASPERENGINE CRASH:` line and the end of its
+stderr, or that it closed its output while it still runs; an attached (HTTP) editor whether it still
+runs, and when it does not, the end of its `editor.log` (its stderr is not the CLI's to read).
+
 A tool can set the exit code of a successful call: an integer `cli_exit` (1 to 125) in its
 `structuredContent` (or in a `--wait-job` job's result) becomes the exit code. `apply_palette
 --measure-only` sets it from its verdict, as the pixel-art checks do: 0 `clean`, 3 `fixable`, 4

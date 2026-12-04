@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -282,6 +283,7 @@ struct Session {
     StdioClient* spawned = nullptr;   // the client, when this call started the editor
     fs::path scratch;
     Json editor;                       // the envelope's editor object
+    fs::path editorLog;                // an attached editor's editor.log (beside its settings.yaml), when known
     Catalog catalog;
     bool quiet = false;
 
@@ -394,6 +396,7 @@ void attach(Session& session, int port, const std::string& path, const std::stri
                           {"project", instance ? Json(instance->project) : Json(nullptr)},
                           {"spawned", false},
                           {"version", instance ? Json(instance->version) : Json(nullptr)}};
+    if (instance && !instance->settingsPath.empty()) session.editorLog = fs::path(instance->settingsPath).parent_path() / "editor.log";
 }
 
 // the last call's editor was one it started, which stopped or never answered before it had the project
@@ -647,8 +650,36 @@ NotificationSink progressSink(const Options& o) {
     };
 }
 
+// An attached editor that stopped answering (#706): whether it still runs, and when it does not, the
+// end of its editor.log (the crash handler writes its FATAL line and backtrace there). A spawned
+// editor's client says that itself (StdioClient::lossText).
+std::string attachedEditorState(const Session& session) {
+    const Json& pid = session.editor.is_object() && session.editor.contains("pid") ? session.editor["pid"] : Json();
+    if (!pid.is_number_integer()) return {};
+    const int id = pid.get<int>();
+    if (mcp::editorProcessAlive(id)) return "\nthe editor (pid " + std::to_string(id) + ") is still running";
+    std::string text = "\nthe editor (pid " + std::to_string(id) + ") is no longer running";
+    std::ifstream log(session.editorLog);
+    std::deque<std::string> tail;
+    std::string line;
+    while (log && std::getline(log, line)) {
+        tail.push_back(line);
+        if (tail.size() > 15) tail.pop_front();
+    }
+    if (!tail.empty()) {
+        text += "; " + session.editorLog.generic_string() + " ends:";
+        for (const std::string& item : tail) text += "\n" + item;
+    }
+    return text;
+}
+
 Json toolCall(Session& session, const Options& o, const std::string& tool, const Json& args) {
-    return session.client->request("tools/call", Json{{"name", tool}, {"arguments", args}}, o.timeout, progressSink(o));
+    try {
+        return session.client->request("tools/call", Json{{"name", tool}, {"arguments", args}}, o.timeout, progressSink(o));
+    } catch (const ClientError& e) {
+        if (e.exitCode != Connection || session.spawned || std::string(e.what()).find("interrupted") != std::string::npos) throw;
+        throw ClientError(Connection, std::string(e.what()) + attachedEditorState(session));
+    }
 }
 
 bool isRunningJob(const Json& structured) {

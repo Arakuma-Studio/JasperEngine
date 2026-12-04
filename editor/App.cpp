@@ -4367,6 +4367,8 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
 }
 
 void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved) {
+    // the MCP calls still waiting when the server stops say why (#706)
+    mcp::McpServer::get().setShutdownReason(reason);
     // Nothing is saved for the agent: report what is left unsaved instead
     std::vector<std::string> unsaved;
     for (const SceneProject& sceneProject : project.getScenes()) {

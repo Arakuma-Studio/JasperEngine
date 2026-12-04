@@ -291,7 +291,8 @@ void McpServer::stop() {
     pending.swap(deferred);
     for (Deferred& item : pending) {
         item.call->requestCancel();
-        item.call->fail("The editor is shutting down.");
+        item.call->fail(shutdownReason.empty() ? std::string("The editor is shutting down.")
+                                               : "The editor is shutting down: " + shutdownReason + ".");
     }
     // Answers still waiting for their settle go out now; what completes after this answers at once
     {
