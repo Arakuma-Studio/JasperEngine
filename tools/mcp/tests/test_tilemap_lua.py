@@ -291,12 +291,15 @@ return {tostring(ma), tostring(mb), tostring(mc)}
         ed.check("unknown_value" in errors[1] and "Solid, Water" in errors[1], f"an unknown value name lists the values: {errors[1]}")
         ed.check("values_layer" in errors[2], f"R2: a terrain write on a Values layer: {errors[2]}")
 
-        # R91 (positive control): a value written every frame solves every frame, under its own scope
+        # R91 (positive control): a value written every frame solves every frame, under its own scope.
+        # Each write changes its cell (a cell rewritten with its own value solves nothing), past the
+        # first round of the 10 cells too: the capture below starts after it.
         await ed.call("eval_lua", code=VALUES_HEAD + """
 local n = 0
-local function tick() n = n + 1; values:setValue(50 + n % 10, 0, (n % 2) + 1); Timer.nextFrame(tick) end
+local function tick() n = n + 1; values:setValue(50 + n % 10, 0, (n // 10) % 2 + 1); Timer.nextFrame(tick) end
 Timer.nextFrame(tick)
 return true""")
+        await ed.call("wait", frames=12)
         r = await ed.call("capture_profile", frames=10, gpu=False)
         tree = await ed.call("get_cpu_profile", capture_id=r["capture_id"], frame="median", filter="TileRules", view="flat")
         ed.check(any(row["name"] == "TileRules.Solve" for row in tree["rows"]), f"the solve shows in the profiler: {tree['rows']}")
