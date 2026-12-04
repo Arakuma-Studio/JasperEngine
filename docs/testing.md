@@ -566,7 +566,7 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   game when what the compile path reads changes (`COMPILE_PATHS`), and the guard of what a save
   writes (`test_saved_output_determinism.py`, spec S63) when serialization or code generation
   changes (`SAVED_OUTPUT_PATHS`).
-  No map, a map older than 14 days or 400 commits, or a changed source the map does not know (new
+  No map, a map older than 3 days or 60 merges on `main`, or a changed source the map does not know (new
   code), or a file no test names adds the CI suite; code the map knows that no test executes
   selects nothing, and the summary says so. A selected test that skips
   could not run: that fails the check.
@@ -1635,8 +1635,12 @@ none), and each missing input widened its lane to everything. `tools/ci/plan_inp
   branch or no input fetches nothing, and the plan widens as before. Locally:
   `python3 tools/ci/plan_inputs.py fetch --out /tmp/inputs`, then `tools/check-changed --deps-from
   /tmp/inputs/deps` with `JASPER_MCP_COVERAGE_MAP=/tmp/inputs/coverage-map.json`.
-- Freshness: the map is remade every night and a map older than 14 days or 400 commits still widens
-  (`MAP_MAX_AGE_DAYS`, `MAP_MAX_COMMITS`); the deps dumps on every push to `main`.
+- Freshness: the map is remade every night and a map older than 3 days or 60 merges still widens
+  (`MAP_MAX_AGE_DAYS`, `MAP_MAX_MERGES`): at today's rate one missed nightly stays inside both.
+  The merges are `git rev-list --first-parent --count <map commit>..HEAD`: `main` gets about 25
+  merges and 230 commits a day, so a count of commits passed its limit after one missed nightly. A
+  branch that merged `main` in has `main`'s merges off its first-parent line; the age limit covers
+  it. The deps dumps are remade on every push to `main`.
 
 ### Why a test runs
 

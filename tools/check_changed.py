@@ -41,7 +41,7 @@ unit and MCP tests that can see it; the full gate is CI's (the merge queue and t
    prebuilt game when the engine changes, and those that compile a game when what the compile
    path reads changes (COMPILE_PATHS), and the guard of what a save writes when serialization or
    code generation changes (SAVED_OUTPUT_PATHS, spec S63). Fallbacks: no map, a
-   map older than MAP_MAX_AGE_DAYS or MAP_MAX_COMMITS, or a changed source the map does not know
+   map older than MAP_MAX_AGE_DAYS or MAP_MAX_MERGES, or a changed source the map does not know
    (new) or file no test names add the CI suite; a harness change runs the whole suite.
 5. A pass is cached (build/.cache/check-changed.json) by a hash of the base, the diff, the
    untracked files, the build images' Dockerfiles, the map's version and this script; the same
@@ -101,8 +101,12 @@ EDITOR_TREE = ROOT / "build" / "linux" / "editor"
 HTMLUI_TREE = ROOT / "build" / "linux" / "htmlui-tests-glcore"
 COMMON_SHARE = 0.8      # of the files with an editor: a function that many execute is any editor's
 COMMON_SAMPLE = 10      # the quickest of those that a change of such a function selects
-MAP_MAX_AGE_DAYS = 14
-MAP_MAX_COMMITS = 400
+# a map is remade every night: these let one nightly fail. Merges on main, not commits: a merge brings
+# about ten, so a count of commits passed a limit after one missed nightly. The age catches what the
+# count misses: a branch that merged main in (main's merges are off its first-parent line) and a map
+# commit the clone does not have
+MAP_MAX_AGE_DAYS = 3
+MAP_MAX_MERGES = 60
 GAP = ("coverage gap: this is the change's own selection; the full gate is CI's: a pull request's Check and "
        "the merge queue (every build, and this selection's unit, HTML UI and MCP tests), then main's advisory run "
        "and the nightly (the whole suites)")
@@ -731,11 +735,11 @@ def map_path() -> Path:
 def map_staleness(cmap: dict, now: float, commits_since=None) -> str | None:
     age = (now - float(cmap.get("created", 0))) / 86400
     if age > MAP_MAX_AGE_DAYS:
-        return f"the coverage map is {age:.0f} days old (limit {MAP_MAX_AGE_DAYS})"
+        return f"the coverage map is {age:.1f} days old (limit {MAP_MAX_AGE_DAYS})"
     if commits_since is not None:
         n = commits_since(cmap.get("commit", ""))
-        if n is not None and n > MAP_MAX_COMMITS:
-            return f"the coverage map is {n} commits behind (limit {MAP_MAX_COMMITS})"
+        if n is not None and n > MAP_MAX_MERGES:
+            return f"the coverage map is {n} merges behind on main (limit {MAP_MAX_MERGES})"
     return None
 
 
@@ -1357,7 +1361,8 @@ def commits_since(root: Path):
     def count(commit: str):
         if not commit:
             return None
-        r = subprocess.run(["git", "rev-list", "--count", f"{commit}..HEAD"], cwd=str(root), capture_output=True, text=True, errors="replace")
+        r = subprocess.run(["git", "rev-list", "--first-parent", "--count", f"{commit}..HEAD"], cwd=str(root), capture_output=True,
+                           text=True, errors="replace")
         return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
     return count
 
