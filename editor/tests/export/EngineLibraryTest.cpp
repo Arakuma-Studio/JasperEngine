@@ -426,6 +426,37 @@ TEST(EngineLibrary, AFingerprintRefusalFailsAForcedPrebuiltBuildAndFallsBackInAu
     EXPECT_EQ(automatic.getResult().fallbacks[0].reason, reason);
 }
 
+TEST(EngineLibrary, AForcedPrebuiltBindsTheIosAppOnlyInAnExportForIos) {
+    TestTempDir dir("enginelib");
+    fs::create_directories(dir / "assets");
+    fs::create_directories(dir / "libs");
+    TestTempDir::write(dir / "project.yaml", "name: enginelib\nassetsDir: assets\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+
+    // a Linux source export (the nightly's MCP shards force prebuilt and bring no iOS archive): its iOS app compiles
+    Exporter forLinux;
+    EXPECT_TRUE(ExporterTestAccess::applyIosEngineLibrary(forLinux, &project, EngineLibraryMode::Prebuilt, {ShaderBackend::GLCore},
+                                                          dir / "libs", dir / "xcode"))
+        << forLinux.getProgress().errorMessage;
+    EXPECT_FALSE(forLinux.getProgress().failed);
+    EXPECT_EQ(forLinux.getResult().engineLibrary, "local");
+    ASSERT_FALSE(forLinux.getResult().engineLibraryReasons.empty());
+    EXPECT_NE(forLinux.getResult().engineLibraryReasons.front().find("no prebuilt engine library ios-arm64-metal-release"), std::string::npos)
+        << forLinux.getResult().engineLibraryReasons.front();
+
+    // an export for iOS still fails with the reasons (R12)
+    Exporter forIos;
+    EXPECT_FALSE(ExporterTestAccess::applyIosEngineLibrary(forIos, &project, EngineLibraryMode::Prebuilt, {ShaderBackend::MetalIOS},
+                                                           dir / "libs", dir / "xcode"));
+    EXPECT_TRUE(forIos.getProgress().failed);
+    EXPECT_NE(forIos.getProgress().errorMessage.find("the iOS Xcode project cannot link a prebuilt engine library:\n  - no prebuilt engine "
+                                                     "library ios-arm64-metal-release"),
+              std::string::npos)
+        << forIos.getProgress().errorMessage;
+}
+
 // ---------------------------------------------------------------- libs dir and the R17 flag
 
 TEST(EngineLibrary, ALibsDirServesADevelopmentEditorOfItsVersion) {

@@ -55,8 +55,24 @@ namespace {
     }
 
     bool createRenderTarget(int width, int height) {
-        HRESULT result = gSwapChain->GetBuffer(
-            0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&gRenderTarget));
+        HRESULT result;
+        if (gSwapChain) {
+            result = gSwapChain->GetBuffer(
+                0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&gRenderTarget));
+        } else {
+            // offscreen (a headless run without a swapchain): the back buffer
+            // nothing presents
+            D3D11_TEXTURE2D_DESC colorDesc{};
+            colorDesc.Width = static_cast<UINT>(width);
+            colorDesc.Height = static_cast<UINT>(height);
+            colorDesc.MipLevels = 1;
+            colorDesc.ArraySize = 1;
+            colorDesc.Format = COLOR_FORMAT;
+            colorDesc.SampleDesc.Count = 1;
+            colorDesc.Usage = D3D11_USAGE_DEFAULT;
+            colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            result = gDevice->CreateTexture2D(&colorDesc, nullptr, &gRenderTarget);
+        }
         if (FAILED(result)) {
             std::fprintf(stderr, "Error: Could not get the D3D11 back buffer (0x%08lx).\n", result);
             return false;
@@ -156,6 +172,24 @@ namespace {
             result = createDeviceAndSwapChain(
                 width, height, flags, DXGI_SWAP_EFFECT_DISCARD, 1);
         }
+        // A session without a desktop (session 0, where services and CI runners
+        // run) makes devices but no swapchain, whatever the driver: a headless
+        // run, which shows nothing, renders offscreen there instead
+        if (result == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE && gConfig.headless) {
+            release(gSwapChain);
+            release(gDeviceContext);
+            release(gDevice);
+            const D3D_FEATURE_LEVEL featureLevels[] = {
+                D3D_FEATURE_LEVEL_11_1,
+                D3D_FEATURE_LEVEL_11_0
+            };
+            D3D_FEATURE_LEVEL obtainedLevel{};
+            result = D3D11CreateDevice(
+                nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, featureLevels, 2,
+                D3D11_SDK_VERSION, &gDevice, &obtainedLevel, &gDeviceContext);
+            if (SUCCEEDED(result))
+                std::fprintf(stderr, "No D3D11 swapchain in this session: the headless run renders offscreen.\n");
+        }
         return result;
     }
 
@@ -206,7 +240,7 @@ void D3D11Context::destroy() {
 }
 
 void D3D11Context::beginFrame() {
-    if (!gSwapChain) return;
+    if (!gDevice) return;
 
     int width = 0;
     int height = 0;
@@ -220,17 +254,24 @@ void D3D11Context::beginFrame() {
     if (gValid && width == gWidth && height == gHeight) return;
 
     destroyRenderTarget();
-    const HRESULT result = gSwapChain->ResizeBuffers(
-        gBufferCount, static_cast<UINT>(width), static_cast<UINT>(height), COLOR_FORMAT, 0);
-    if (FAILED(result)) {
-        std::fprintf(stderr, "Error: Could not resize the D3D11 swapchain (0x%08lx).\n", result);
-        return;
+    if (gSwapChain) {
+        const HRESULT result = gSwapChain->ResizeBuffers(
+            gBufferCount, static_cast<UINT>(width), static_cast<UINT>(height), COLOR_FORMAT, 0);
+        if (FAILED(result)) {
+            std::fprintf(stderr, "Error: Could not resize the D3D11 swapchain (0x%08lx).\n", result);
+            return;
+        }
     }
     createRenderTarget(width, height);
 }
 
 void D3D11Context::endFrame() {
     if (!gValid) return;
+    // offscreen: nothing to present, but the frame's commands still go to the GPU
+    if (!gSwapChain) {
+        gDeviceContext->Flush();
+        return;
+    }
     const HRESULT result = gSwapChain->Present(static_cast<UINT>(gConfig.swapInterval), 0);
     if (FAILED(result))
         std::fprintf(stderr, "Error: Could not present the D3D11 swapchain (0x%08lx).\n", result);

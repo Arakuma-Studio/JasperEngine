@@ -116,15 +116,20 @@ bool editor::Exporter::applyIosEngineLibrary(std::string& xcodeProject, const fs
     // a previous export's framework goes unless this one links it
     const fs::path framework = xcodeDir / "ios" / "JasperEngine.xcframework";
     std::error_code ec;
+    // Prebuilt binds the iOS app only in an export for iOS (its Metal iOS shaders): another export writes the app
+    // too, which can link the archive but otherwise compiles the engine, as R9 has it, rather than fail that export
+    const EngineLibraryMode mode = config.engineLibrary == EngineLibraryMode::Prebuilt && !config.selectedBackends.count(ShaderBackend::MetalIOS)
+                                       ? EngineLibraryMode::Auto
+                                       : config.engineLibrary;
     EngineLibraryRequest request = engineLibraryRequestFor(project, BuildPlatform::IOS, "metal", config.developmentBuild);
     request.modules = compiledModules();
-    request.mode = config.engineLibrary;
+    request.mode = mode;
     // the Xcode project builds without ProjectBuild.cmake or extra CMake arguments
     request.projectBuildCmake = false;
     EngineLibraryEnvironment environment = EngineLibraryEnvironment::current(config.engineLibsDir);
     // Away from a Mac the Xcode rule cannot be checked here: Prebuilt, the user's choice, leaves it to the
     // project's own check phase (applyXcodeEngineLibrary); Auto compiles the engine as before
-    if (hostBuildPlatform() != BuildPlatform::MacOS && config.engineLibrary == EngineLibraryMode::Prebuilt)
+    if (hostBuildPlatform() != BuildPlatform::MacOS && mode == EngineLibraryMode::Prebuilt)
         environment.probe = [](BuildPlatform, const toolchains::ProbeContext&) { return std::vector<toolchains::Probe>{}; };
     EngineLibrarySelection selection = EngineLibrary::select(request, environment);
     std::string error;
@@ -153,7 +158,7 @@ bool editor::Exporter::applyIosEngineLibrary(std::string& xcodeProject, const fs
     if (selection.use != EngineLibraryUse::Prebuilt) {
         const std::string reason = selection.use == EngineLibraryUse::Blocked ? selection.block.message
                                    : selection.reasons.empty() ? std::string("Compile Locally chosen") : selection.reasons.front();
-        if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
+        if (mode == EngineLibraryMode::Prebuilt) {
             std::string reasons;
             for (const std::string& item : selection.reasons) reasons += "\n  - " + item;
             setError("the iOS Xcode project cannot link a prebuilt engine library:" + (reasons.empty() ? "\n  - " + reason : reasons));
