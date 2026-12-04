@@ -4878,36 +4878,11 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
                         meshProperties = probeMeshProperties(entity, mesh, mesh.submeshes[s], sceneMeshShader);
                     }
                     insertKeys(ShaderType::MESH, meshProperties, customShaderId);
-                    // The runtime only computes depthShaderProperties while
-                    // shadows or SSAO are active (or a depth fork is set), so the
-                    // stored value can be a stale 0 for scenes whose shadow lights
-                    // arrive at runtime (scripts spawning them). Derive the props
-                    // from the same submesh flags RenderSystem::loadMesh uses, and
-                    // keep the stored key too (identical when it was computed).
-                    bool isTerrain = signature.test(scene->getComponentId<TerrainComponent>());
-                    bool isInstanced = signature.test(scene->getComponentId<InstancedMeshComponent>());
-                    // From the components, not the stored word, for the same reason.
-                    bool instancedFade = isInstanced && scene->getComponent<InstancedMeshComponent>(entity).distanceFade;
-                    const Material& material = mesh.submeshes[s].material;
-                    bool depthAlphaMask = RenderSystem::usesAlphaMask(material, mesh.submeshes[s].textureShadow);
-                    bool depthTexture = depthAlphaMask && mesh.submeshes[s].hasTexCoord1 && !material.baseColorTexture.empty();
-                    // its alpha clip samples as the colour pass's Stochastic Tiling ('Sto', which
-                    // the colour variant has when the material's maps take it); a mesh loaded with
-                    // its lattice variant: its depth one too, with the vertex colour a lattice mask reads
-                    bool depthStochastic = depthTexture && (meshProperties & shaderPropertyBit(5)) != 0;
-                    bool lattice = mesh.lattice.variantActive && !isTerrain;
-                    // and its Vertex Animation variant (the skinning and morph flags of a mesh
-                    // loaded with one are off already)
-                    const VatVariant vat = isTerrain ? VatVariant::NONE : mesh.vat.variantActive;
-                    uint64_t depthProperties = ShaderPool::getDepthMeshProperties(
-                        depthTexture, mesh.submeshes[s].hasSkinning,
-                        mesh.submeshes[s].hasMorphTarget, mesh.submeshes[s].hasMorphNormal,
-                        mesh.submeshes[s].hasMorphTangent, isTerrain, isInstanced, depthAlphaMask,
-                        instancedFade, false, lattice && mesh.submeshes[s].hasVertexColor3,
-                        lattice && mesh.submeshes[s].hasVertexColor4, false, false, depthStochastic, lattice,
-                        vat != VatVariant::NONE, vat == VatVariant::BONES);
-                    insertKeys(ShaderType::DEPTH, depthProperties, customDepthShaderId);
-                    insertKeys(ShaderType::DEPTH, mesh.submeshes[s].depthShaderProperties, customDepthShaderId);
+                    // the depth program a pass loaded it with (shadows, SSAO, a depth fork): what a closed
+                    // scene's list derives for the same passes (ShaderVariantCollector); none without one
+                    if (mesh.submeshes[s].depthShader) {
+                        insertKeys(ShaderType::DEPTH, mesh.submeshes[s].depthShaderProperties, customDepthShaderId);
+                    }
                     if (mesh.submeshes[s].gbufferShader) {
                         keys.insert(ShaderPool::getShaderKey(ShaderType::GBUFFER, mesh.submeshes[s].gbufferShaderProperties));
                     }
