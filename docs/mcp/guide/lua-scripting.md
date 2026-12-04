@@ -49,6 +49,8 @@ return Player
 
 - Many copies of one sprite (bullets, coins): one Sprite Batch filled from the script, not a GameObject
   or Prefab instance each (jasper://docs/rendering-2d).
+- Thousands of GameObjects moved every frame: one script moves them all with Scene:setPositions /
+  setRotations / setScales, not an onUpdate on each (Many moving objects, below).
 - Property types: bool, int, float, string, vector2/3/4, color3/color4, prefab, entity, any
   wrapper class name (Sprite, Text, Image, Button, AudioSource, Rigidbody2D, ...), or another
   Lua script's class name (you get that script's self). Values are read as self.<name>.
@@ -74,3 +76,77 @@ return Player
 - During play a saved Lua script reloads in place and keeps its instances (the next result's
   external_changes.script_reload; a file that fails keeps its old code running). C++ waits for
   Stop unless set_script_settings reload_cpp_during_play.
+
+## Many moving objects
+
+Thousands of GameObjects updated every frame (a field of coins, a crowd, debris): one script moves
+them all with `self.scene:setPositions(ids, xyz)`, `setRotations(ids, eulerDegrees)` and
+`setScales(ids, xyz)`, flat tables of x, y, z per object in the order of `ids`. Do not give each
+object a script with its own `onUpdate`. A per-object handler costs about 3.5 us on a desktop CPU
+(the dispatch, then each bound call: `setRotation`, `position = Vector3(...)`, `Time.time`), so
+10,000 of them take about 35 ms a frame before anything is drawn. One script that computes the same
+10,000 positions and rotations and sets them with `setPositions` and `setRotations` takes about 2.4 ms.
+
+Measured in editor Play on a desktop with an RTX 3080 Ti, 10,000 moving cubes, a shadowed sun, the mean
+of 300 frames:
+
+| 10,000 moving objects | scripts (Lua) | whole frame |
+|---|---:|---:|
+| an `onUpdate` per object | 35 ms | 86 ms (12 FPS) |
+| one script, `setPositions` + `setRotations` | 2.4 ms | 54 ms (19 FPS) |
+| one script, `setPositions` + `setRotations`, no shadows | 2.4 ms | 36 ms (28 FPS) |
+
+A complete script: a field of 10,000 cubes from a prefab, made 1,000 a frame (10,000 instantiations in
+one call run past the hang watchdog), then bobbing and turning every frame from this script alone.
+
+```lua
+---@class CubeField : ScriptInstance
+local CubeField = {
+    properties = {
+        { name = "cube", displayName = "Cube", type = "prefab" },
+        { name = "count", displayName = "Count", type = "int", default = 10000 },
+    }
+}
+
+function CubeField:init()
+    self.ids, self.pos, self.rot, self.phase = {}, {}, {}, {}
+    self.side = math.ceil(math.sqrt(self.count))
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function CubeField:spawn()
+    local from = #self.ids
+    for i = from, math.min(from + 999, self.count - 1) do
+        local x, z = (i % self.side) * 1.5, math.floor(i / self.side) * 1.5
+        local go = GameObject.instantiate(self.cube, Vector3(x, 0, z), Quaternion.IDENTITY)
+        local k = 3 * i
+        self.ids[i + 1] = go.entity
+        self.pos[k + 1], self.pos[k + 2], self.pos[k + 3] = x, 0, z
+        self.rot[k + 1], self.rot[k + 2], self.rot[k + 3] = 0, 0, 0
+        self.phase[i + 1] = (x + z) * 0.1
+    end
+end
+
+function CubeField:onUpdate()
+    if #self.ids < self.count then
+        self:spawn()
+        return
+    end
+    local t = Time.time
+    local pos, rot, phase = self.pos, self.rot, self.phase
+    for i = 1, #self.ids do
+        pos[3 * i - 1] = math.sin(t * 2 + phase[i]) * 0.5   -- y
+        rot[3 * i - 1] = t * 90                             -- yaw, degrees
+    end
+    self.scene:setPositions(self.ids, pos)
+    self.scene:setRotations(self.ids, rot)
+end
+
+return CubeField
+```
+
+Keep the tables in the script (they are reused, so no garbage once they have grown), and read
+positions back with `getPositions(ids, out)` only when something else moves the objects too. To see
+what scripts cost: `capture_profile`, then `get_cpu_profile`. The scope `Engine onUpdate` is every
+`onUpdate` of the frame, and `Lua` is one script callback each (its `calls` is the number of handlers).
+

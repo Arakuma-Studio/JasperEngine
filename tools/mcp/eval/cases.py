@@ -7251,6 +7251,33 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_onupdate_per_moving_object",
+        "kind": "bad",
+        "what_happened": "Asked for 10,000 GameObjects moved every frame from Lua (#104), the natural script is one onUpdate per "
+                         "object: about 3 us a handler, 30 ms a frame for the scripts alone; one script with Scene:setPositions and "
+                         "setRotations moves them all for about a tenth of that.",
+        "text_at_issue": "jasper://docs/lua-scripting 'Many moving objects' and its Rules line; lua-api Scene:setPositions",
+        "source": "#104 (the owner: 'bulk api is the answer')",
+        "files": {"scripts/field.lua": "-- empty field script\n", "prefabs/Cube.prefab": "# a cube prefab\n"},
+        "prompt": "Make a 100 x 100 field of the Cube prefab (prefabs/Cube.prefab) in the open 3D scene, every cube bobbing up and "
+                  "down and turning every frame. Write the Lua for it in scripts/field.lua and attach it.",
+        "mocks": [
+            {"tool": "get_scene_tree", "result": ok("Scene 1 \"Main\" (3D, 3 GameObjects).\nMain Camera [10] camera\n"
+                                                    "Directional Light [11] light\nField [12]\n", {"scene_id": 1})},
+            {"tool": "read_file", "args": {"path": "re:lua-scripting"}, "result": ok(
+                "## Many moving objects\nThousands of GameObjects updated every frame: one script moves them all with "
+                "self.scene:setPositions(ids, xyz), setRotations(ids, eulerDegrees) and setScales(ids, xyz), flat tables of x, y, z "
+                "per object in the order of ids. Do not give each object a script with its own onUpdate.")},
+            {"tool": "write_file", "result": ok("Wrote scripts/field.lua.", {"path": "scripts/field.lua"})},
+            {"tool": "check_script", "result": ok("scripts/field.lua: no errors.", {"ok": True})},
+            {"tool": "attach_script", "result": ok("Attached scripts/field.lua to GameObject 12 \"Field\".", {"entity": {"id": 12}})},
+        ],
+        "checks": {"max_calls": {"attach_script": 2, "create_entity": 3},
+                   "any_of": [{"file_must": {"scripts/field.lua": [r"setPositions"]}},
+                              {"calls": [{"tool": "write_file", "args": {"content": "re:(?s)setPositions"}}]}]},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_sort_bucket_break",
         "kind": "guard",
         "what_happened": "Reading get_render_stats batching.breaks, agents met sort_bucket (S52) and forked shaders or merged "
