@@ -66,7 +66,8 @@ bool assetio::createFile(const fs::path& target, std::string_view bytes, Durabil
     options.durability = durability == Durability::Document ? io::Durability::Document : io::Durability::Cache;
     options.createOnly = true;
     const io::WriteResult result = io::writeFileAtomic(target, bytes, options);
-    if (result.error == io::WriteError::Exists) {
+    std::error_code ec;
+    if (result.error == io::WriteError::Exists && fs::is_regular_file(target, ec)) {
         if (superseded) *superseded = true;
         return false;
     }
