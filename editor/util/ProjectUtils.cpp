@@ -133,7 +133,7 @@
 
 using namespace jasperengine;
 
-static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry);
+static bool parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry, std::string& error);
 static bool parseLuaPropertiesTableProtected(lua_State* L, ScriptEntry& entry, std::string* error);
 
 namespace {
@@ -1720,17 +1720,27 @@ editor::ProjectUtils::LuaPropertiesResult editor::ProjectUtils::runLuaScriptProp
 }
 
 namespace {
+    // Lua is compiled as C: lua_error longjmps over C++ frames, running no destructor, so a raise inside
+    // the parse leaked its strings and vectors. The parse returns its mistake instead; this pushes it
+    // once every C++ value of the parse is gone.
+    bool parseLuaPropertiesPushingError(lua_State* L, ScriptEntry& entry) {
+        std::string error;
+        if (parseLuaPropertiesTable(L, entry, error)) return true;
+        lua_pushlstring(L, error.data(), error.size());
+        return false;
+    }
+
     int parseLuaPropertiesThunk(lua_State* L) {
         ScriptEntry* entry = static_cast<ScriptEntry*>(lua_touserdata(L, 1));
         lua_settop(L, 2);   // the script table on top, as parseLuaPropertiesTable wants it
-        parseLuaPropertiesTable(L, *entry);
+        if (!parseLuaPropertiesPushingError(L, *entry)) return lua_error(L);
         return 0;
     }
 }
 
-// parseLuaPropertiesTable in a protected call: a property default luaL_opt* can't convert
-// raises a Lua error, which unprotected would abort the editor. Pops the script table at the
-// top of the stack, like parseLuaPropertiesTable. entry is left unchanged on failure.
+// parseLuaPropertiesTable in a protected call: an authoring mistake becomes a Lua error, which
+// unprotected would abort the editor. Pops the script table at the top of the stack, like
+// parseLuaPropertiesTable. entry is left unchanged on failure.
 static bool parseLuaPropertiesTableProtected(lua_State* L, ScriptEntry& entry, std::string* error) {
     const std::vector<ScriptProperty> previous = entry.properties;
     lua_pushcfunction(L, parseLuaPropertiesThunk);
@@ -1792,19 +1802,19 @@ static bool resolveLuaPropertyEnum(const std::string& written, std::string& modu
     return true;
 }
 
-// the attribute keys of the entry at the top of the stack; an authoring mistake raises a Lua error (the
-// script keeps its last properties, as for a default of the wrong type)
-static void readLuaPropertyAttributes(lua_State* L, ScriptProperty& prop) {
-    std::string error;
-    if (!readScriptPropertyAttributes(L, lua_gettop(L), prop.type, prop.elementType, resolveLuaPropertyEnum, prop.attributes, error)) {
-        luaL_error(L, "property '%s': %s", prop.name.c_str(), error.c_str());
-    }
+// the attribute keys of the entry at the top of the stack; false on an authoring mistake (the script
+// keeps its last properties, as for a default of the wrong type)
+static bool readLuaPropertyAttributes(lua_State* L, ScriptProperty& prop, std::string& error) {
+    std::string mistake;
+    if (readScriptPropertyAttributes(L, lua_gettop(L), prop.type, prop.elementType, resolveLuaPropertyEnum, prop.attributes, mistake)) return true;
+    error = "property '" + prop.name + "': " + mistake;
+    return false;
 }
 
 // Without a default, an enum takes its first name and a number the nearest value of its range; a
 // default written outside the range or not one of the names is an authoring mistake (a stored value
 // that is, is kept and flagged instead)
-static void checkLuaPropertyDefault(lua_State* L, ScriptProperty& prop) {
+static bool checkLuaPropertyDefault(lua_State* L, ScriptProperty& prop, std::string& error) {
     const ScriptPropertyAttributes& a = prop.attributes;
     lua_getfield(L, -1, "default");
     const bool none = lua_isnil(L, -1);
@@ -1814,15 +1824,55 @@ static void checkLuaPropertyDefault(lua_State* L, ScriptProperty& prop) {
     for (const ScriptPropertyIssue& issue : scriptPropertyIssues(prop.name, prop.type, prop.elementType, a, prop.defaultValue)) {
         const bool enumUnchecked = issue.kind == ScriptPropertyIssueKind::InvalidEnum && !a.enumError.empty();
         if (issue.kind != ScriptPropertyIssueKind::RequiredUnset && !enumUnchecked) {
-            luaL_error(L, "property '%s': its default: %s", prop.name.c_str(), issue.message.c_str());
+            error = "property '" + prop.name + "': its default: " + issue.message;
+            return false;
         }
     }
     prop.value = prop.defaultValue;
+    return true;
+}
+
+// what luaValueToScriptPropertyValue's luaL_opt* would raise on, checked first so the parse never raises:
+// a number component (or an int or float) that is neither nil nor a number of the kind
+static bool luaDefaultNumbersConvert(lua_State* L, int idx, ScriptPropertyType type, const std::string& what, std::string& error) {
+    idx = lua_absindex(L, idx);
+    int components = 0;
+    switch (type) {
+        case ScriptPropertyType::Int:
+        case ScriptPropertyType::Float: components = 0; break;
+        case ScriptPropertyType::Vector2: components = 2; break;
+        case ScriptPropertyType::Vector3:
+        case ScriptPropertyType::Color3: components = 3; break;
+        case ScriptPropertyType::Vector4:
+        case ScriptPropertyType::Color4: components = 4; break;
+        default: return true;
+    }
+    const bool isInt = type == ScriptPropertyType::Int;
+    const auto converts = [&](int at, const std::string& label) {
+        if (lua_isnoneornil(L, at)) return true;
+        int convertible = 0;
+        if (isInt) lua_tointegerx(L, at, &convertible);
+        else lua_tonumberx(L, at, &convertible);
+        if (convertible) return true;
+        const char* got = lua_isnumber(L, at) ? lua_tostring(L, at) : luaL_typename(L, at);
+        error = label + " must be " + (isInt ? "an integer" : "a number") + ", got " + got;
+        return false;
+    };
+    if (components == 0) return converts(idx, what);
+    if (!lua_istable(L, idx)) return true;
+    for (int i = 1; i <= components; i++) {
+        lua_rawgeti(L, idx, i);
+        const bool ok = converts(lua_gettop(L), what + " component " + std::to_string(i));
+        lua_pop(L, 1);
+        if (!ok) return false;
+    }
+    return true;
 }
 
 // ---- end of S106 R43 to R45 ----
 
-static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
+// false with the mistake in error, the stack then left as it was at the mistake (the protected call drops it)
+static bool parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry, std::string& error) {
 
     lua_getfield(L, -1, "properties");  // Stack: script_table, properties_table
 
@@ -1854,12 +1904,14 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
                 if (prop.type == ScriptPropertyType::List) {
                     lua_getfield(L, -1, "of");
                     if (!lua_isstring(L, -1)) {
-                        luaL_error(L, "property '%s' (list): `of` names the type of its elements (of = \"int\", \"ItemData\", ...)", prop.name.c_str());
+                        error = "property '" + prop.name + "' (list): `of` names the type of its elements (of = \"int\", \"ItemData\", ...)";
+                        return false;
                     }
                     std::string elementAssetType;
                     readLuaPropertyType(lua_tostring(L, -1), prop.elementType, prop.ptrTypeName, elementAssetType);
                     if (prop.elementType == ScriptPropertyType::List) {
-                        luaL_error(L, "property '%s': a list cannot hold lists", prop.name.c_str());
+                        error = "property '" + prop.name + "': a list cannot hold lists";
+                        return false;
                     }
                     if (!elementAssetType.empty()) prop.assetType = elementAssetType;
                     lua_pop(L, 1);
@@ -1874,7 +1926,7 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
                 }
                 lua_pop(L, 1);
 
-                readLuaPropertyAttributes(L, prop);
+                if (!readLuaPropertyAttributes(L, prop, error)) return false;
 
                 if (prop.type == ScriptPropertyType::List) {
                     lua_getfield(L, -1, "default");
@@ -1884,6 +1936,9 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
                         const lua_Integer count = static_cast<lua_Integer>(lua_rawlen(L, defaultIndex));
                         for (lua_Integer i = 1; i <= count; i++) {
                             lua_rawgeti(L, defaultIndex, i);
+                            if (!luaDefaultNumbersConvert(L, -1, prop.elementType, "property '" + prop.name + "': default element " + std::to_string(i), error)) {
+                                return false;
+                            }
                             list.items.push_back(scriptPropertyElementOf(
                                 editor::ProjectUtils::luaValueToScriptPropertyValue(L, -1, prop.elementType)));
                             lua_pop(L, 1);
@@ -1892,28 +1947,20 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
                     prop.defaultValue = list;
                     prop.value = prop.defaultValue;
                     lua_pop(L, 1);
-                    checkLuaPropertyDefault(L, prop);
+                    if (!checkLuaPropertyDefault(L, prop, error)) return false;
                     entry.properties.push_back(std::move(prop));
                     lua_pop(L, 1);  // pop value, keep key
                     continue;
                 }
 
                 lua_getfield(L, -1, "default");
-                if (!lua_isnoneornil(L, -1) && (prop.type == ScriptPropertyType::Int || prop.type == ScriptPropertyType::Float)) {
-                    const bool isInt = prop.type == ScriptPropertyType::Int;
-                    int convertible = 0;
-                    if (isInt) lua_tointegerx(L, -1, &convertible);
-                    else lua_tonumberx(L, -1, &convertible);
-                    if (!convertible) {
-                        const char* got = lua_isnumber(L, -1) ? lua_tostring(L, -1) : luaL_typename(L, -1);
-                        luaL_error(L, "property '%s' (%s): default must be %s, got %s", prop.name.c_str(),
-                                   isInt ? "int" : "float", isInt ? "an integer" : "a number", got);
-                    }
-                }
+                const char* typeName = prop.type == ScriptPropertyType::Int ? "int" : prop.type == ScriptPropertyType::Float ? "float" : nullptr;
+                const std::string what = typeName ? "property '" + prop.name + "' (" + typeName + "): default" : "property '" + prop.name + "': default";
+                if (!luaDefaultNumbersConvert(L, -1, prop.type, what, error)) return false;
                 prop.defaultValue = editor::ProjectUtils::luaValueToScriptPropertyValue(L, -1, prop.type);
                 prop.value = prop.defaultValue;
                 lua_pop(L, 1);
-                checkLuaPropertyDefault(L, prop);
+                if (!checkLuaPropertyDefault(L, prop, error)) return false;
 
                 entry.properties.push_back(std::move(prop));
             }
@@ -1922,6 +1969,7 @@ static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
     }
 
     lua_pop(L, 2);  // pop properties_table and script_table
+    return true;
 }
 
 void editor::ProjectUtils::collectEntities(const YAML::Node& entityNode, std::vector<Entity>& allEntities) {
