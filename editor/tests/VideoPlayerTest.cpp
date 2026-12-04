@@ -364,6 +364,121 @@ TEST_F(VideoPlayerSystemTest, MaterialOverrideIsRestored){
     EXPECT_EQ(slot.getPath(), "tv.png");
 }
 
+// Found in the #646 crash audit: an empty Target Property (the base map) was compared unresolved
+// with the slots' "baseColorTexture", so every update gave the slot back and took it again. A
+// restore or an apply marks the submesh's textures for update: a still player marks none, and
+// each change of target restores once and applies once.
+TEST_F(VideoPlayerSystemTest, MaterialOverrideIsAppliedOnceUntilItsTargetChanges){
+    const Entity screen = scene.createUserEntity();
+    scene.addComponent<Transform>(screen, {});
+    MeshComponent mesh;
+    mesh.numSubmeshes = 2;
+    mesh.submeshes[0].material.baseColorTexture.setPath("tv.png");
+    mesh.submeshes[1].material.baseColorTexture.setPath("frame.png");
+    mesh.submeshes[1].material.emissiveTexture.setPath("glow.png");
+    scene.addComponent<MeshComponent>(screen, mesh);
+    const Entity entity = makePlayer();
+    VideoPlayerComponent& component = scene.getComponent<VideoPlayerComponent>(entity);
+    component.renderMode = VideoRenderMode::MATERIAL_OVERRIDE;
+    component.targetMaterialRenderer = screen;
+    // cleared in the Inspector (the default names it): the base map too
+    component.targetMaterialProperty.clear();
+    run(4, 0.05);
+    component.output->setPictureForTesting(4, 4);
+    Framebuffer* video = component.output->getFramebuffer();
+    MeshComponent& renderer = scene.getComponent<MeshComponent>(screen);
+    Material& first = renderer.submeshes[0].material;
+    Material& second = renderer.submeshes[1].material;
+
+    auto marked = [&](){
+        std::string out;
+        for (int s = 0; s < 2; s++){
+            out += renderer.submeshes[s].needUpdateTexture ? "1" : "0";
+            renderer.submeshes[s].needUpdateTexture = false;
+        }
+        return out;
+    };
+    // updates after which a texture was marked for update
+    auto churn = [&](int frames){
+        int count = 0;
+        for (int i = 0; i < frames; i++){
+            run(1, 0.05);
+            if (marked() != "00")
+                count++;
+        }
+        return count;
+    };
+
+    run(1, 0.05);
+    EXPECT_EQ(marked(), "11") << "applied to both submeshes";
+    EXPECT_EQ(first.baseColorTexture.getFramebuffer(), video);
+    EXPECT_EQ(second.baseColorTexture.getFramebuffer(), video);
+    EXPECT_EQ(churn(10), 0) << "an empty property: applied once, not given back and taken every update";
+
+    // the same property named: nothing to do
+    component.targetMaterialProperty = "baseColorTexture";
+    EXPECT_EQ(churn(5), 0);
+
+    // another submesh: the first one gets its texture back, once
+    component.targetSubmesh = 1;
+    run(1, 0.05);
+    EXPECT_EQ(marked(), "11");
+    EXPECT_EQ(first.baseColorTexture.getPath(), "tv.png");
+    EXPECT_EQ(first.baseColorTexture.getFramebuffer(), nullptr);
+    EXPECT_EQ(second.baseColorTexture.getFramebuffer(), video);
+    EXPECT_EQ(churn(5), 0);
+
+    // another property of that submesh
+    component.targetMaterialProperty = "emissiveTexture";
+    run(1, 0.05);
+    EXPECT_EQ(marked(), "01");
+    EXPECT_EQ(second.baseColorTexture.getPath(), "frame.png");
+    EXPECT_EQ(second.emissiveTexture.getFramebuffer(), video);
+    EXPECT_EQ(churn(5), 0);
+
+    // an edit of the slot in Play (the Inspector, its undo): the video again, and the edit is
+    // what the slot goes back to
+    second.emissiveTexture.setPath("neon.png");
+    run(1, 0.05);
+    EXPECT_EQ(marked(), "01");
+    EXPECT_EQ(second.emissiveTexture.getFramebuffer(), video);
+    EXPECT_EQ(churn(5), 0);
+
+    // disabled and enabled again: it holds, nothing given back or taken
+    component.enabled = false;
+    EXPECT_EQ(churn(3), 0);
+    EXPECT_EQ(second.emissiveTexture.getFramebuffer(), video);
+    component.enabled = true;
+    EXPECT_EQ(churn(3), 0);
+
+    // another renderer: this one gets the edit back, once
+    const Entity other = scene.createUserEntity();
+    scene.addComponent<Transform>(other, {});
+    MeshComponent otherMesh;
+    otherMesh.numSubmeshes = 2;
+    otherMesh.submeshes[1].material.emissiveTexture.setPath("sign.png");
+    scene.addComponent<MeshComponent>(other, otherMesh);
+    MeshComponent& otherRenderer = scene.getComponent<MeshComponent>(other);
+    otherRenderer.submeshes[1].needUpdateTexture = false;
+    component.targetMaterialRenderer = other;
+    run(1, 0.05);
+    EXPECT_EQ(marked(), "01");
+    EXPECT_EQ(second.emissiveTexture.getPath(), "neon.png");
+    EXPECT_EQ(second.emissiveTexture.getFramebuffer(), nullptr);
+    EXPECT_TRUE(otherRenderer.submeshes[1].needUpdateTexture);
+    EXPECT_EQ(otherRenderer.submeshes[1].material.emissiveTexture.getFramebuffer(), video);
+    otherRenderer.submeshes[1].needUpdateTexture = false;
+    for (int i = 0; i < 5; i++){
+        run(1, 0.05);
+        EXPECT_FALSE(otherRenderer.submeshes[1].needUpdateTexture) << "update " << i;
+    }
+
+    // the scene reset for another Play: given back once
+    system()->resetPlayers();
+    EXPECT_EQ(otherRenderer.submeshes[1].material.emissiveTexture.getPath(), "sign.png");
+    EXPECT_EQ(otherRenderer.submeshes[1].material.emissiveTexture.getFramebuffer(), nullptr);
+}
+
 // ---------------------------------------------------------------- editor side
 
 TEST(VideoPlayerComponent, CatalogAndNames){
