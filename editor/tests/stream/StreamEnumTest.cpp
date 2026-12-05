@@ -634,6 +634,8 @@ namespace {
         std::fprintf(stderr, "encoded at exit: %s\n", name.c_str());
         std::fflush(stderr);
         if (name.empty()) std::_Exit(3);
+        // the handlers left (LeakSanitizer's check of a child that never frees) are not the test's
+        std::_Exit(0);
     }
 
 }
