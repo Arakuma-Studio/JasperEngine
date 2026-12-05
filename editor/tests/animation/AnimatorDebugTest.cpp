@@ -277,6 +277,51 @@ TEST_F(AnimatorDebugTest, RootMotionSpeedYawAndTotal){
     EXPECT_FALSE(rootMotion.contains("foot_speed_mps"));
 }
 
+// #646: a paused or held Play frame updates the Animator with a zero step, which measures no
+// velocity: the rates (root speed and yaw, a foot's velocity, its slide and Foot Speed) stay what the
+// last step that advanced time measured, so a paused Animator reads the same in the Inspector and
+// get_animator whichever of them read after such a frame (they read 0 then)
+TEST_F(AnimatorDebugTest, AZeroStepKeepsTheRates){
+    ClipData data;
+    data.wrap = ClipWrapMode::Loop;
+    data.tracks = {debugTrack("Hips", {debugKey(0, {0, 1, 0}), debugKey(1, {0, 1, 2})})};
+    AnimatorComponent& component = animator(data);
+    component.applyRootMotion = true;
+    AnimatorIKConstraint lock = leg("Lock", AnimatorIKType::FootLock);
+    lock.contactParameter = "Contact";
+    component.ik = {lock};
+    step(0.0f);
+    Animator(&scene, root).setFloat("Contact", 1.0f);
+    // root motion carries it forward 2 m/s and the game sideways 1 cm a frame: the foot moves
+    // 0.5 m/s relative to the root
+    for (int i = 0; i < 6; i++){
+        scene.getComponent<Transform>(root).position.x += 0.01f;
+        scene.getComponent<Transform>(root).needUpdate = true;
+        step(0.02f);
+    }
+    const AnimatorDebugSnapshot before = snapshot();
+    ASSERT_EQ(before.ik.size(), 1u);
+    ASSERT_TRUE(before.rootMotion.active);
+    ASSERT_GT(before.rootMotion.speedMps, 1.0f);
+    ASSERT_GT(before.ik[0].footVelocity.length(), 0.1f);
+    ASSERT_GT(before.footSpeedMps, 0.1f);
+    for (int i = 0; i < 3; i++) step(0.0f);
+    const AnimatorDebugSnapshot paused = snapshot();
+    ASSERT_EQ(paused.ik.size(), 1u);
+    EXPECT_TRUE(paused.rootMotion.active);
+    EXPECT_FLOAT_EQ(paused.rootMotion.speedMps, before.rootMotion.speedMps);
+    EXPECT_FLOAT_EQ(paused.rootMotion.yawDegS, before.rootMotion.yawDegS);
+    EXPECT_FLOAT_EQ(paused.ik[0].footVelocity.x, before.ik[0].footVelocity.x);
+    EXPECT_FLOAT_EQ(paused.ik[0].footVelocity.z, before.ik[0].footVelocity.z);
+    EXPECT_FLOAT_EQ(paused.ik[0].slideMmS, before.ik[0].slideMmS);
+    EXPECT_FLOAT_EQ(paused.footSpeedMps, before.footSpeedMps);
+    // and the field table the Inspector draws equals the live JSON's
+    Json a = Json::object(), b = Json::object();
+    addAnimatorDebugRootMotionJson(before, a);
+    addAnimatorDebugRootMotionJson(paused, b);
+    EXPECT_EQ(a.dump(), b.dump());
+}
+
 TEST(AnimatorDebug, FootIKPelvisOffsetIsTheStacksDrop){
     AnimatorInstance instance;
     instance.controller = std::make_shared<CompiledController>();

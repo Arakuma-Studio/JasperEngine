@@ -116,16 +116,16 @@ AnimatorDebugSnapshot makeSnapshot(const AnimatorInstance& instance, const Anima
     }
     if (!pelvisFound) pelvisOffset = 0.0f;
 
-    // the root's velocity from this update's root motion, as AnimatorSystem applies it
-    const AnimatorOutput& output = instance.output;
+    // the root's velocity from the root motion of the last update that advanced time, as
+    // AnimatorSystem applies it (a paused Play's zero steps keep the rate it had)
     Vector3 rootVelocity(0, 0, 0);
-    if (output.hasRootMotion){
+    if (instance.rateRootMotion){
         AnimatorDebugRootMotion& rm = snapshot.rootMotion;
         rm.active = true;
-        const Vector3 worldDelta = root.rotation * (root.scale * output.rootDeltaPosition);
-        if (output.deltaTime > 0.0f){
-            rootVelocity = worldDelta * (1.0f / output.deltaTime);
-            rm.yawDegS = output.rootDeltaYaw / output.deltaTime * kDebugRadToDeg;
+        const Vector3 worldDelta = root.rotation * (root.scale * instance.rateRootDelta);
+        if (instance.rateDeltaTime > 0.0f){
+            rootVelocity = worldDelta * (1.0f / instance.rateDeltaTime);
+            rm.yawDegS = instance.rateRootYaw / instance.rateDeltaTime * kDebugRadToDeg;
         }
         rm.velocity = rootVelocity;
         rm.speedMps = rootVelocity.length();

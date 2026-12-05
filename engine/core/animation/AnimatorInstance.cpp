@@ -345,6 +345,8 @@ void anim::AnimatorInstance::bind(Scene* scene, Entity root, const AnimatorCompo
     hierarchyRevision = scene->hierarchyRevision();
     rootMotionTotal = Vector3(0, 0, 0);
     rootMotionTotalYaw = 0.0f;
+    rateRootMotion = false;
+    rateDeltaTime = 0.0f;
 
     const size_t boneCount = rig.bones.size();
     const size_t channelCount = rig.channels.size();
@@ -2007,16 +2009,23 @@ void anim::AnimatorInstance::update(const AnimatorComponent& component, const An
             rootMotionTotalYaw += yaw;
         }
     }
+    if (output.deltaTime > 0.0f){
+        rateRootMotion = output.hasRootMotion;
+        rateRootDelta = output.rootDeltaPosition;
+        rateRootYaw = output.rootDeltaYaw;
+        rateDeltaTime = output.deltaTime;
+    }
 }
 
 void anim::AnimatorInstance::runIK(const AnimatorComponent& component, const AnimatorUpdateContext& context){
     RigSpace space{spaceWorld.data(), spacePosition.data(), spaceRotation.data(), spaceScale.data()};
     poseToRigSpace(finalPose, rig.parents.data(), space);
-    clearIKResults();
+    const float frameTime = std::fabs(context.dt);     // the debug velocities are per real second
+    // a zero step (a paused or held Play frame) measures no velocity: the last one stays
+    clearIKResults(frameTime > 0.0f);
     if (component.ik.empty() || ik.size() != component.ik.size()) return;
     IKContext ctx{&finalPose, rig.parents.data(), space, &context.rootWorld};
     const float dt = std::fabs(context.dt * component.speed);
-    const float frameTime = std::fabs(context.dt);     // the debug velocities are per real second
     const Quaternion rootRotationInverse = context.rootWorldRotation.inverse();
     auto toRig = [&](const Vector3& world){ return context.rootWorldInverse * world; };
     auto toWorld = [&](const Vector3& rigPosition){ return context.rootWorld * rigPosition; };
@@ -2083,7 +2092,7 @@ void anim::AnimatorInstance::runIK(const AnimatorComponent& component, const Ani
                     if (f.type != AnimatorIKType::FootIK || foot.boneCount < 3 || foot.bones[2] < 0) continue;
                     const Vector3 footPosition = spacePosition[(size_t)foot.bones[2]];
                     const Vector3 footWorld = toWorld(footPosition);
-                    foot.footVelocity = foot.hasFoot && frameTime > 0.0f ? (footWorld - foot.footWorld) * (1.0f / frameTime) : Vector3(0, 0, 0);
+                    if (frameTime > 0.0f) foot.footVelocity = foot.hasFoot ? (footWorld - foot.footWorld) * (1.0f / frameTime) : Vector3(0, 0, 0);
                     foot.footWorld = footWorld;
                     foot.hasFoot = true;
                     foot.contact = foot.hit && footPosition.y - f.footHeight <= kFootContactLift;
@@ -2133,7 +2142,7 @@ void anim::AnimatorInstance::runIK(const AnimatorComponent& component, const Ani
                     const float speed = run.hadPrevious && dt > 0.0f ? (world - run.previousWorld).length() / dt : 1e9f;
                     contact = speed < c.speedThreshold;
                 }
-                run.footVelocity = run.hadPrevious && frameTime > 0.0f ? (world - run.previousWorld) * (1.0f / frameTime) : Vector3(0, 0, 0);
+                if (frameTime > 0.0f) run.footVelocity = run.hadPrevious ? (world - run.previousWorld) * (1.0f / frameTime) : Vector3(0, 0, 0);
                 run.contact = contact;
                 run.previousWorld = world;
                 run.hadPrevious = true;
@@ -2160,13 +2169,13 @@ void anim::AnimatorInstance::runIK(const AnimatorComponent& component, const Ani
     }
 }
 
-void anim::AnimatorInstance::clearIKResults(){
+void anim::AnimatorInstance::clearIKResults(bool velocities){
     for (AnimatorIKRun& run : ik){
         run.reached = false;
         run.reachError = 0.0f;
         run.solvedWeight = 0.0f;
         run.contact = false;
-        run.footVelocity = Vector3(0, 0, 0);
+        if (velocities) run.footVelocity = Vector3(0, 0, 0);
     }
 }
 
