@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: 3f4ea746607a2f27008dc8ba3c2be1b8
-id: 1857248326
+guid: b55918638b5b6b77ff7548fa159db70f
+id: 260405581
 name: Main
 scene:
   backgroundColor: [0.231, 0.298, 0.475, 1]
@@ -28,6 +28,8 @@ scene:
   ssrBlur: 0
   gravity2D: [0, -9.81]
   gravity3D: [0, -9.81, 0]
+  physics2DContinuousChains: true
+  physics2DContinuousPairs: true
   fixedResolutionEnabled: false
   fixedResolutionWidth: 640
   fixedResolutionHeight: 360

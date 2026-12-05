@@ -1155,6 +1155,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
         m_paletteFiles.push_back({entry.path, entry.palette.name});
     m_physics3DWorld = project->getPhysics3DWorldSettings();
     m_physicsQueries = project->getPhysicsQuerySettings();
+    m_physics2DNewScenes = project->getPhysics2DNewSceneSettings();
     m_particleWorldBudget = (int)project->getParticleWorldBudget();
     m_particleQa = project->getParticleQaSettings();
     m_procMatQa = project->getProcMatQaSettings();
@@ -3693,6 +3694,31 @@ void ProjectSettingsWindow::drawPhysics2DSettings() {
             drawSectionNote("Rigidbody 2D colliders on layers whose box is cleared pass through each other and report no contacts or triggers. "
                 "Scripts change it with Physics2D.ignoreLayerCollision; collider category, mask and group still apply to the checked pairs.");
             if (settingsui::beginRow("physics2d.layer_collision_matrix")) drawLayerCollisionMatrix("##LayerCollisionMatrix2D", m_layerCollision2D);
+        }
+
+        if (settingsFoldout("New Scenes", ImGuiTreeNodeFlags_DefaultOpen)) {
+            drawSectionNote("The 2D world settings a scene created in this project starts with. Existing scenes keep their own "
+                "(Inspector > Scene > Physics 2D > World).");
+            if (beginSettingsTable("##NewScenesTable")) {
+                if (settingsui::beginRow("physics2d.new_scene_continuous_chains")) {
+                    if (projectBeginSettingsRow("Continuous Chains", m_physics2DNewScenes.continuousChains)) {
+                        m_physics2DNewScenes.continuousChains = false;
+                    }
+                    ImGui::Checkbox("##NewSceneContinuousChains", &m_physics2DNewScenes.continuousChains);
+                    endSettingsRow("New scenes start with Continuous Chains on: fast bodies landing on an Edge, Chain or Tilemap Collider 2D "
+                                   "outline stop at its surface instead of sinking in for a step. On in new projects; off in projects "
+                                   "made before the setting, so their new scenes play as their existing ones.");
+                }
+                if (settingsui::beginRow("physics2d.new_scene_continuous_pairs")) {
+                    if (projectBeginSettingsRow("Continuous Pairs", m_physics2DNewScenes.continuousPairs)) {
+                        m_physics2DNewScenes.continuousPairs = false;
+                    }
+                    ImGui::Checkbox("##NewSceneContinuousPairs", &m_physics2DNewScenes.continuousPairs);
+                    endSettingsRow("New scenes start with Continuous Pairs on: two Continuous bodies are swept against each other. On in new "
+                                   "projects; off in projects made before the setting, so their new scenes play as their existing ones.");
+                }
+                ImGui::EndTable();
+            }
         }
     }
     endSettingsPanel();
@@ -7275,6 +7301,22 @@ bool ProjectSettingsWindow::applySettings() {
         (is2D ? changed.hitTriggers2D : changed.hitTriggers3D) = is2D ? m_physicsQueries.hitTriggers2D : m_physicsQueries.hitTriggers3D;
         if (changed != m_project->getPhysicsQuerySettings()) {
             auto* command = new PhysicsQuerySettingsCmd(m_project, m_project->getPhysicsQuerySettings(), changed);
+            command->setNoMerge();
+            m_project->getProjectCommandHistory()->addCommand(command);
+        }
+    }
+
+    // Physics 2D > New Scenes: one undoable step per row changed
+    {
+        const Physics2DNewSceneSettings& current = m_project->getPhysics2DNewSceneSettings();
+        const std::pair<const char*, bool> rows[] = {
+            {"physics2d.new_scene_continuous_chains", m_physics2DNewScenes.continuousChains != current.continuousChains},
+            {"physics2d.new_scene_continuous_pairs", m_physics2DNewScenes.continuousPairs != current.continuousPairs}};
+        const bool values[] = {m_physics2DNewScenes.continuousChains, m_physics2DNewScenes.continuousPairs};
+        for (size_t i = 0; i < 2; i++) {
+            if (!rows[i].second) continue;
+            auto* command = new ProjectSettingsValuesCmd(m_project, {{rows[i].first, mcp::Json(values[i])}},
+                                                         i == 0 ? "Change New Scene Continuous Chains" : "Change New Scene Continuous Pairs");
             command->setNoMerge();
             m_project->getProjectCommandHistory()->addCommand(command);
         }

@@ -208,6 +208,20 @@ namespace jasperengine::editor{
         bool operator!=(const PhysicsQuerySettings& other) const { return !(*this == other); }
     };
 
+    // Project Settings > Physics 2D > New Scenes (project.yaml physics2DNewScenes, written only when one
+    // is on): the 2D world settings a scene created in this project starts with. A project without the
+    // key (every project before it) makes its new scenes as before: off, like its existing ones; a new
+    // project writes both on (docs/specs/physics2d-new-scene-defaults.md)
+    struct Physics2DNewSceneSettings {
+        bool continuousChains = false;
+        bool continuousPairs = false;
+
+        bool operator==(const Physics2DNewSceneSettings& other) const {
+            return continuousChains == other.continuousChains && continuousPairs == other.continuousPairs;
+        }
+        bool operator!=(const Physics2DNewSceneSettings& other) const { return !(*this == other); }
+    };
+
     // project.yaml held an older editor's Project Settings > Input (Unity's Input Manager as a flat
     // list, `input: {version: 1, actions: [...]}`): its actions as the Input Manager map of an
     // .inputactions asset (InputManagerFormat), written into the assets directory when the
@@ -1134,6 +1148,7 @@ namespace jasperengine::editor{
         LayerCollisionRows layerCollisionMatrix2D = allLayersCollide();
         Physics3DWorldSettings physics3DWorld;
         PhysicsQuerySettings physicsQueries;
+        Physics2DNewSceneSettings physics2DNewScenes;
         // an input node of project.yaml that could not be read (an older editor's Input Manager
         // actions with a typo made by hand): written back as it was until an actions asset is
         // set, so nothing is lost
@@ -2296,6 +2311,8 @@ namespace jasperengine::editor{
         // Physics / Physics2D.queriesHitTriggers (Play starts from them; exports carry them)
         void setPhysicsQuerySettings(const PhysicsQuerySettings& settings);
         const PhysicsQuerySettings& getPhysicsQuerySettings() const;
+        void setPhysics2DNewSceneSettings(const Physics2DNewSceneSettings& settings) { physics2DNewScenes = settings; }
+        const Physics2DNewSceneSettings& getPhysics2DNewSceneSettings() const { return physics2DNewScenes; }
         // Puts the project's values back into the engine, undoing what scripts changed in a Play
         void applyPhysicsQuerySettings() const;
 
