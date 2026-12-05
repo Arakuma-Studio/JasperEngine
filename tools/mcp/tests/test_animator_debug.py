@@ -78,8 +78,9 @@ async def test_live_fields_equal_the_inspector(ed: Editor):
         await ed.call("wait", game_seconds=0.3)
         await ed.call("play", action="pause")
         state = await live(ed)
-        # #646: paused, the Animator holds: its state time and its numbers stay what the last frame left
-        await ed.call("wait", frames=5)
+        # #646: paused, the Animator holds: its state time and its numbers stay what the last frame
+        # left while the editor draws (wait's seconds; its frames would step the paused game)
+        await ed.call("wait", seconds=0.3)
         held = await live(ed)
         ed.check_eq(held["layers"][0]["normalized_time"], state["layers"][0]["normalized_time"], "paused: the state time holds")
         ed.check_eq(held["ik"], state["ik"], "paused: the IK numbers hold")
@@ -96,7 +97,8 @@ async def test_live_fields_equal_the_inspector(ed: Editor):
         ed.check(rm["contact_source"] == "foot_goals", f"the Foot Lock is the contact: {rm}")
 
         await ed.call("select_entities", entities=["Hero"])
-        await ed.call("wait", frames=5)
+        # the Inspector draws the selection; the game stays on the frame the tool read
+        await ed.call("wait", seconds=0.3)
         cells = {"##ik_weight_0": fmt("weight", arm["weight"]),
                  "##ik_reach_0": fmt("reach_error_mm", arm["reach_error_mm"]),
                  "##ik_weight_1": fmt("weight", lock["weight"]),
@@ -116,7 +118,7 @@ async def test_live_fields_equal_the_inspector(ed: Editor):
                 items = (await ed.call("find_ui_item", label=label, window="Inspector")).get("items", [])
             ed.check(items, f"{label} is drawn in the Inspector")
             ed.check_eq(text_of(items[0]), expected, f"the Inspector's {label} is the tool's value")
-        await ed.call("wait", frames=4)
+        await ed.call("wait", seconds=0.2)
         await ed.screenshot("editor", path=str(evidence(ed) / "ac17-inspector-live.png"))
 
         # the overlays: on through the tool, drawn by the Scene view
