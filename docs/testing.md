@@ -109,8 +109,9 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
 
 - `tools/build.sh htmlui-tests`: about 3,300 tests, 74 of them skipped on purpose (the gate allows
   exactly those). `HTMLUI_TEST_ARGS` filters, `JASPER_HTMLUI_PERF_SLACK` relaxes the performance
-  targets on a loaded host; `MarkdownHtml.Perf20KB` is enforced only when it is set
-  (below, Writing load-robust tests).
+  targets on a loaded host; `MarkdownHtml.Perf20KB` and the CPU budgets of `HtmlUIRenderPerf.B1Examples`
+  and `GatherCost` are enforced only when it is set (below, Writing load-robust tests). CI's htmlui
+  lanes set it to 3: run `JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests` to see what they see.
 - The HTML UI rendering suites of S16 (`docs/specs/S16-ui-render-text.md`): `RenderBatch.*`,
   `RenderClip.*`, `RenderPrimitive.*`, `TextSharpness.*`, `TestFontEngine.AtlasBudget*` and, in
   Release builds, the benchmark `HtmlUIRenderPerf.*` (`fixtures/bench/`; results in
