@@ -177,16 +177,22 @@ async def test_shader_fork_property_removed_in_one_write(ed: Editor):
 async def test_added_removed_and_ignored_files(ed: Editor):
     extra = ed.project / "scripts/new-folder/Added.lua"
     touch_write(extra, "return {}\n")
+    # a folder a user names Trash is watched; the desktop's trash is not
+    trash = ed.project / "scripts/Trash/Can.lua"
+    touch_write(trash, "return {}\n")
+    touch_write(ed.project / ".Trash-1000/files/Old.lua", "return {}\n")
     touch_write(ed.project / "assets/notes.txt", "not tracked\n")
     touch_write(ed.project / "Unlisted.scene", "not tracked\n")
     report = external(await status_call(ed))
     ed.check(report is not None, "a new nested script is discovered")
-    ed.check_eq(report["changed"], ["scripts/new-folder/Added.lua"], "untracked/editor-owned extensions are excluded")
-    ed.check_eq(report.get("added"), ["scripts/new-folder/Added.lua"])
+    expected = ["scripts/Trash/Can.lua", "scripts/new-folder/Added.lua"]
+    ed.check_eq(sorted(report["changed"]), expected, "untracked/editor-owned extensions and hidden folders are excluded")
+    ed.check_eq(sorted(report.get("added") or []), expected)
     shutil.rmtree(extra.parent)
+    shutil.rmtree(trash.parent)
     removed = external(await status_call(ed))
     ed.check(removed is not None, "deleting a watched folder is discovered")
-    ed.check_eq(removed.get("removed"), ["scripts/new-folder/Added.lua"])
+    ed.check_eq(sorted(removed.get("removed") or []), expected)
 
 
 async def test_open_clean_buffer_reloads(ed: Editor):

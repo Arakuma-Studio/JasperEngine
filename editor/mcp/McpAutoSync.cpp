@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "McpAutoSync.h"
+#include "io/watch/FileWatcher.h"
 #include "io/watch/LinkedFolders.h"
 
 #include "McpContext.h"
@@ -257,10 +258,7 @@ bool McpAutoSync::tracks(const std::string& rel) {
 }
 
 bool McpAutoSync::isSkippedDirName(const std::string& name) {
-    if (name.empty() || name[0] == '.') return true;   // .jasperengine, .git, .vscode, .trash...
-    std::string lower = name;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return lower == "build" || lower == "node_modules" || lower == "trash";
+    return watch::isExcludedName(name);
 }
 
 bool McpAutoSync::insideSkippedDir(const std::string& rel) const {
