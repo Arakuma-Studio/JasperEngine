@@ -264,7 +264,7 @@ TEST_F(ProjectFileListTest, FoldersNamedTrashAnswerAsAColdWalkDoes) {
     ASSERT_TRUE(FileWatchService::get().isAttached());
     ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
     FileWatchService::get().pump(0.0);
-    (void)project->findProjectFiles([](const std::string&) { return true; });
+    (void)project->findSceneFiles();
     projectFileListWrite(dir.path() / "props" / "Trash" / "Bin.prefab", projectFileListRead(dir.path() / "prefabs" / "Bullet.prefab"));
     expectTheSame("the Trash folders excluded");
     EXPECT_FALSE(listed("trash/Can.lua"));
