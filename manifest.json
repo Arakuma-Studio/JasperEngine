@@ -1,0 +1,32 @@
+{
+ "coverage-map": {
+  "commit": "2be6cfd6a21957ea35ba02225118030d186580ad",
+  "created": 1796449408,
+  "run": "47472376013"
+ },
+ "deps/core-tests": {
+  "commit": "8f2ad7f55522d6279a2a7febb34066765e9cf2ac",
+  "created": 1796513187,
+  "run": "47579734884"
+ },
+ "deps/editor-tests": {
+  "commit": "8f2ad7f55522d6279a2a7febb34066765e9cf2ac",
+  "created": 1796513187,
+  "run": "47579734884"
+ },
+ "deps/htmlui-tests": {
+  "commit": "8f2ad7f55522d6279a2a7febb34066765e9cf2ac",
+  "created": 1796513187,
+  "run": "47579734884"
+ },
+ "enginelib-gate": {
+  "commit": "2be6cfd6a21957ea35ba02225118030d186580ad",
+  "created": 1796452018,
+  "run": "47472376013"
+ },
+ "shadow": {
+  "commit": "2be6cfd6a21957ea35ba02225118030d186580ad",
+  "created": 1796449362,
+  "run": "47472376013"
+ }
+}
