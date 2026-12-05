@@ -129,7 +129,7 @@ namespace jasperengine::editor::mcp {
         static bool isUiCodeFile(const std::string& path);
         // images (.svg included), .ttf/.otf, .json/.lottie: the rotating assets tier
         static bool isAssetFile(const std::string& path);
-        // Folders the scan skips: hidden (.jasperengine, .git...), build, node_modules, trash
+        // Folders the scan skips: the file watcher's (watch::isExcludedName)
         static bool isSkippedDirName(const std::string& name);
         // Files the editor writes from its own state (terrain_maps/terrain_edit_*.png): not tracked
         static bool isEditorOwnedFile(const std::string& rel);

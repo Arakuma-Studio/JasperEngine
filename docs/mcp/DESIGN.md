@@ -435,7 +435,7 @@ the same work and reports it itself):
   Animations `.vat`, Title Art `.titleart`; models `.gltf/.glb/.obj/.fbx` and glTF `.bin` buffers, picked up but not
   reported; assets: images (`.svg` included), fonts `.ttf/.otf`, `.json/.lottie`) and folders
   (mtime: an added, removed or renamed entry), skipping hidden folders (`.jasperengine`,
-  `.git`...), `build`, `node_modules` and `trash`. `.scene`, `.prefab`, `project.yaml` and the
+  `.git`...), `build` and `node_modules`. `.scene`, `.prefab`, `project.yaml` and the
   terrain maps the editor writes from its in-memory terrain (`terrain_maps/terrain_edit_*.png`)
   are not tracked: the editor owns them. Files changed this session, folders and code files (HTML
   UI included) are checked whole on every call (up to 2000 of each); assets rotate within a ~2 ms

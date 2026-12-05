@@ -258,7 +258,7 @@ TEST_P(FileWatcherTests, OverflowEmitsRescan) {
 TEST_P(FileWatcherTests, ExcludedFoldersCostNothing) {
     startWatching(true);
     const size_t watchesBefore = service.stats().watches;
-    for (const char* name : {".git", "build", "node_modules", "Trash", ".jasperengine"}) {
+    for (const char* name : {".git", "build", "node_modules", ".jasperengine", ".trash", ".Trash-1000", ".Trashes"}) {
         writeText(dir.path / name / "deep" / "x.png", "ignored");
     }
     ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
@@ -266,6 +266,28 @@ TEST_P(FileWatcherTests, ExcludedFoldersCostNothing) {
     EXPECT_TRUE(got.empty()) << fileWatcherDescribe(got);
     // no watch was added under them (inotify: one per folder)
     EXPECT_EQ(service.stats().watches, watchesBefore);
+}
+
+// A folder a user names Trash is an asset folder like any other (owner decision 2026-12-05): the
+// desktop's and the editor's trash are hidden names, left out above. One there before the watch
+// starts (its watch added with the tree's) and ones made after are both seen, at any depth and case
+TEST_P(FileWatcherTests, FoldersNamedTrashAreWatched) {
+    const fs::path before = dir.path / "assets" / "Props" / "Trash" / "Bottle.png";
+    writeText(before, "old");
+    startWatching();
+
+    const std::vector<fs::path> added = {dir.path / "Trash" / "a.png", dir.path / "assets" / "trash" / "deep" / "b.png",
+                                         dir.path / "assets" / "TRASH" / "c.png"};
+    for (const fs::path& file : added) writeText(file, "new");
+    writeText(before, "written, longer");
+    ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
+    const std::vector<FileChange> got = take();
+    for (const fs::path& file : added) {
+        EXPECT_TRUE(std::any_of(got.begin(), got.end(), [&](const FileChange& c) { return c.kind == FileChangeKind::Added && c.path == file; }))
+            << file.generic_string() << "\n" << fileWatcherDescribe(got);
+    }
+    EXPECT_TRUE(std::any_of(got.begin(), got.end(), [&](const FileChange& c) { return c.kind == FileChangeKind::Modified && c.path == before; }))
+        << fileWatcherDescribe(got);
 }
 
 // The application's own exclusions (the editor's Excluded Folders, docs/specs/excluded-folders.md):
@@ -466,7 +488,11 @@ TEST(FileWatcherRules, Exclusions) {
     EXPECT_TRUE(watch::isExcludedPath(root, "/project/.git/HEAD"));
     EXPECT_TRUE(watch::isExcludedPath(root, "/project/assets/Build/x.png"));
     EXPECT_TRUE(watch::isExcludedPath(root, "/project/node_modules/a.js"));
-    EXPECT_TRUE(watch::isExcludedPath(root, "/project/TRASH/a.png"));
+    EXPECT_FALSE(watch::isExcludedPath(root, "/project/TRASH/a.png"));
+    EXPECT_FALSE(watch::isExcludedPath(root, "/project/assets/Props/Trash/a.png"));
+    EXPECT_TRUE(watch::isExcludedPath(root, "/project/.trash/a.png"));
+    EXPECT_TRUE(watch::isExcludedPath(root, "/project/.Trash-1000/files/a.png"));
+    EXPECT_TRUE(watch::isExcludedPath(root, "/project/.Trashes/501/a.png"));
     EXPECT_TRUE(watch::isExcludedPath(root, "/project/assets/.a.png.12-1.je-tmp"));
     EXPECT_TRUE(watch::isExcludedPath(root, "/elsewhere/a.png"));
     EXPECT_TRUE(watch::isExcludedPath(root, "/projectile/a.png"));

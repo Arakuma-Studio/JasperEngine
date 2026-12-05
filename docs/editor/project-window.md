@@ -78,7 +78,8 @@ watch them, the Code Editor, the project checks and the script and asset tools d
 and builds never ship them. Their files get no asset identity: no `.meta` is written next to them,
 and the ones already there are left as they are (never deleted, never read). A scene or prefab that
 references a file there lists it in Missing Assets with the entry that covers it, and the Console
-says so once. A change applies at once (the editor rescans), one undo step. Stored in
+says so once. A change applies at once (the editor rescans), one undo step. A folder named `Trash`
+is an asset folder like any other: list it here (`**/Trash`, as cased) to leave it out. Stored in
 `project.yaml` as `excludedFolders`; agents set `editor.excluded_folders` with `set_project_settings`.
 
 ## Shortcuts

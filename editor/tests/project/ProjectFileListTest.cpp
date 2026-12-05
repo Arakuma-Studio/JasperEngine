@@ -242,7 +242,33 @@ TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
     EXPECT_GT(project->getProjectFileList()->stats().changesApplied, 0u);
 }
 
-// Links (the nightly of 12-03: a folder moved and a link put in its place was listed under both
+// A folder named Trash is an asset folder like any other (owner decision 2026-12-05): the journal
+// follows it (no walk) and answers as a cold walk does; listed in Excluded Folders it is left out
+TEST_F(ProjectFileListTest, FoldersNamedTrashAnswerAsAColdWalkDoes) {
+    ProjectFileList& list = *project->getProjectFileList();
+    (void)list.files();
+    projectFileListWrite(dir.path() / "props" / "Trash" / "Bottle" / "Bottle.prefab", projectFileListRead(dir.path() / "prefabs" / "Bullet.prefab"));
+    projectFileListWrite(dir.path() / "trash" / "Can.lua", "-- Transition createMeshCollider\n");
+    expectTheSame("folders named Trash and trash added");
+    EXPECT_TRUE(listed("props/Trash/Bottle/Bottle.prefab"));
+    EXPECT_TRUE(listed("trash/Can.lua"));
+
+    projectFileListWrite(dir.path() / "trash" / "Can.lua", "-- Outline\n");
+    fs::remove(dir.path() / "props" / "Trash" / "Bottle" / "Bottle.prefab");
+    expectTheSame("written and deleted inside them");
+    EXPECT_FALSE(listed("props/Trash/Bottle/Bottle.prefab"));
+
+    // the old behaviour, for whoever wants it: the folder in Excluded Folders
+    project->setExcludedFolders({"docs", "**/Trash", "trash"});
+    FileWatchService::get().pump(0.0);
+    (void)list.files();
+    projectFileListWrite(dir.path() / "props" / "Trash" / "Bin.prefab", projectFileListRead(dir.path() / "prefabs" / "Bullet.prefab"));
+    expectTheSame("the Trash folders excluded");
+    EXPECT_FALSE(listed("trash/Can.lua"));
+    EXPECT_FALSE(listed("props/Trash/Bin.prefab"));
+}
+
+// Links (the nightly of 12-03:a folder moved and a link put in its place was listed under both
 // names): the walk lists what a link leads to once, by its real path; a link arriving makes the list
 // walk, a hard link is a file of its own, and once the links are gone the journal answers again
 TEST_F(ProjectFileListTest, LinksAnswerAsAColdWalkDoes) {
