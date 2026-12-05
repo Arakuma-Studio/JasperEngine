@@ -5,6 +5,7 @@
 #include "Stream.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/PointsComponent.h"
+#include "ecs/EntityManager.h"
 #include "particles/LegacyParticleConverter.h"
 #include "pool/ShaderPool.h"
 #include "stream/CurveCodec.h"
@@ -908,6 +909,98 @@ namespace {
         logRootDrift(keepRootDrift(root["members"]), log);
     }
 
+    // ---------------------------------------------------------------- 2D Main Camera (no-camera spec)
+
+    // every GameObject id the scene's records name, and whether `wanted` is one with a Camera
+    // (a plain record's), or a prefab instance's member (whose components the prefab holds)
+    struct SceneIds {
+        uint64_t highest = 0;
+        bool cameraFound = false;
+        bool instanceMember = false;
+    };
+
+    void collectSceneIds(const YAML::Node& records, uint64_t wanted, SceneIds& ids){
+        if (!records || !records.IsSequence())
+            return;
+        for (const YAML::Node& record : records){
+            if (!record.IsMap())
+                continue;
+            if (record["entity"] && record["entity"].IsScalar()){
+                const uint64_t id = editor::YamlNumbers::as<uint64_t>(record["entity"]);
+                ids.highest = std::max(ids.highest, id);
+                const YAML::Node components = record["components"];
+                if (id == wanted && components && components.IsMap() && components["camera"])
+                    ids.cameraFound = true;
+            }
+            std::function<void(const YAML::Node&)> members = [&](const YAML::Node& block){
+                if (!block || !block.IsMap())
+                    return;
+                if (block["memberIds"] && block["memberIds"].IsSequence()){
+                    for (const YAML::Node& pair : block["memberIds"]){
+                        if (!pair.IsSequence() || pair.size() < 2 || !pair[1].IsScalar())
+                            continue;
+                        const uint64_t id = editor::YamlNumbers::as<uint64_t>(pair[1]);
+                        ids.highest = std::max(ids.highest, id);
+                        if (id == wanted)
+                            ids.instanceMember = true;
+                    }
+                }
+                if (block["nested"] && block["nested"].IsSequence()){
+                    for (const YAML::Node& nested : block["nested"])
+                        members(nested);
+                }
+            };
+            members(record["prefabInstance"]);
+            collectSceneIds(record["children"], wanted, ids);
+        }
+    }
+
+    // Scene 11 -> 12: a 2D scene drew, in the editor's Game view and in a build, through a default
+    // orthographic camera when it had no main camera of its own (none set, or the set one gone or
+    // without its Camera component). That camera is gone (Unity's "No cameras rendering"): such a
+    // scene gets a real "Main Camera" holding exactly that camera's values, so it draws the same.
+    // A main camera that is a prefab instance's member cannot be told from the scene file: left.
+    void sceneMain2DCamera(YAML::Node& root, MigrationLog& log){
+        const YAML::Node type = root["sceneType"];
+        if (!type || !type.IsScalar() || type.Scalar() != "scene_2d")
+            return;
+        uint64_t main = 0;
+        if (root["mainCamera"] && root["mainCamera"].IsScalar())
+            main = editor::YamlNumbers::as<uint64_t>(root["mainCamera"]);
+        SceneIds ids;
+        collectSceneIds(root["entities"], main, ids);
+        if (main != 0 && ids.cameraFound)
+            return;
+        if (main != 0 && ids.instanceMember){
+            log.info("Main Camera " + std::to_string(main) + " is in a prefab instance: kept as it is (if that GameObject has "
+                     "no Camera, the scene now draws no world: add a Camera)");
+            return;
+        }
+        // above every id the file names, the gone main camera's too
+        const uint64_t id = std::max<uint64_t>(std::max(ids.highest, main) + 1, EntityManager::firstUserEntity());
+        YAML::Node transform(YAML::NodeType::Map);
+        transform["position"] = std::vector<float>{0.0f, 0.0f, 1.0f};
+        transform["position"].SetStyle(YAML::EmitterStyle::Flow);
+        YAML::Node camera(YAML::NodeType::Map);
+        camera["enabled"] = true;
+        camera["type"] = "camera_ortho";
+        camera["transparentSort"] = false;
+        camera["depthTest"] = false;
+        YAML::Node components(YAML::NodeType::Map);
+        components["transform"] = transform;
+        components["camera"] = camera;
+        YAML::Node record(YAML::NodeType::Map);
+        record["type"] = "Entity";
+        record["entity"] = id;
+        record["name"] = "Main Camera";
+        record["components"] = components;
+        if (!root["entities"] || !root["entities"].IsSequence())
+            root["entities"] = YAML::Node(YAML::NodeType::Sequence);
+        root["entities"].push_back(record);
+        root["mainCamera"] = id;
+        log.info("Main Camera: the default camera this 2D scene drew through, as a GameObject (scenes draw no world without a camera now)");
+    }
+
 }
 
 const char* StreamMigrations::versionKey(DocumentKind kind){
@@ -916,7 +1009,7 @@ const char* StreamMigrations::versionKey(DocumentKind kind){
 
 int StreamMigrations::currentVersion(DocumentKind kind){
     switch (kind){
-        case DocumentKind::Scene: return 11;
+        case DocumentKind::Scene: return 12;
         case DocumentKind::Project: return 2;
         case DocumentKind::Material: return 1;
         // Prefab::FILE_VERSION
@@ -964,6 +1057,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {8, 9, "mesh assets (an older scene holds its meshes' buffers), FBX import ids name the Used Materials submesh order", sceneV8ToV9},
         {9, 10, "HTML UI render mode: older scenes keep Screen Space - Camera", sceneV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", sceneTextAnchorAndRootDrift},
+        {11, 12, "a 2D scene without a camera gets a Main Camera (the default camera it drew through)", sceneMain2DCamera},
     };
     static const std::vector<Migration> project = {
         {0, 1, "stamp the project format version", projectV0ToV1},

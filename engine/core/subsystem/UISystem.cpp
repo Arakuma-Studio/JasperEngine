@@ -2952,6 +2952,31 @@ void UISystem::applyAnchorPreset(RectTransformComponent& layout){
     }
 }
 
+void UISystem::rebuildForCameraFlip(){
+    const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
+    if (!camera)
+        return;
+    const int flip = camera->type == CameraType::CAMERA_UI ? 0 : 1;
+    const bool changed = builtCameraFlip >= 0 && builtCameraFlip != flip;
+    builtCameraFlip = flip;
+    if (!changed)
+        return;
+    auto rebuild = [this](auto* array, auto mark){
+        for (size_t i = 0; i < array->size(); i++){
+            const Entity entity = array->getEntity(i);
+            UIComponent* ui = scene->findComponent<UIComponent>(entity);
+            if (ui && ui->automaticFlipY)
+                mark(array->getComponentFromIndex(i));
+        }
+    };
+    if (scene->isComponentRegistered<TextComponent>())
+        rebuild(scene->getComponentArray<TextComponent>(), [](TextComponent& text){ text.needUpdateText = true; });
+    if (scene->isComponentRegistered<ImageComponent>())
+        rebuild(scene->getComponentArray<ImageComponent>(), [](ImageComponent& image){ image.needUpdatePatches = true; });
+    if (scene->isComponentRegistered<PolygonComponent>())
+        rebuild(scene->getComponentArray<PolygonComponent>(), [](PolygonComponent& polygon){ polygon.needUpdatePolygon = true; });
+}
+
 void UISystem::changeFlipY(UIComponent& ui, CameraComponent& camera){
     // framebuffer textures need no special case: offscreen passes render with a
     // Y-flipped projection on GL, so they are top-left origin on every backend
@@ -3280,6 +3305,8 @@ void UISystem::update(double dt){
     if (paused) {
         return;
     }
+
+    rebuildForCameraFlip();
 
     // what a Canvas Group change or a finished fade calls back, outside any draw or raycast
     processInteractabilityLost();

@@ -6,6 +6,16 @@ drawn. The full reference, written for coding agents but useful to anyone, is
 [docs/mcp/guide/camera.md](mcp/guide/camera.md). The Lua API is in
 [lua-api.md](mcp/guide/lua-api.md), section 4.9.1.
 
+## A scene without a camera
+
+As in Unity, a 2D or 3D scene draws its world only through a Camera of its own. Without one (or
+with its main camera deleted) the game draws its Background Color and its UI, and the Game view,
+in edit mode and in Play, shows the same with the notice "Display 1 / No cameras rendering". Add a
+camera with GameObject > Camera: the scene's first camera becomes its main camera. A UI scene needs
+none. New scenes made with File > New Scene, and the 3D, 2D and Empty templates, start with a
+"Main Camera". A 2D scene saved by an earlier version without a camera gets its "Main Camera" when
+it opens, with the values of the default camera it used to draw through, so it looks the same.
+
 ## Orthographic bounds
 
 An orthographic camera's **Auto Resize** (on by default) gives it the canvas's pixels as bounds.

@@ -420,6 +420,8 @@ void addFindings(const CaptureJobPtr& job, Json& info, std::string& note) {
         request.camera = camera->getEntity();
         request.layerMask = sp->viewState.layerFilter.visible;
     } else {
+        // no camera renders (the next says so): nothing to frame
+        if (project->isNoCameraRendering(sp->id)) return;
         request.cameraScene = sp->scene;
         request.camera = project->getGameCamera(sp->id);
     }
@@ -804,11 +806,6 @@ void captureGame(const CaptureJobPtr& job) {
     }
     if (!sp || !sp->scene) {
         job->fail("No scene is open: the Game view has nothing to show.");
-        return;
-    }
-    if (project->getGameCamera(sp->id) == NULL_ENTITY) {
-        job->fail("Scene \"" + sp->name + "\" has no camera rendering (the Game view shows 'No cameras rendering'). "
-                  "Add a Camera GameObject or set the scene's main camera.");
         return;
     }
     if (!gw->isVisible()) {
@@ -1244,6 +1241,13 @@ void screenshotTool(const CallPtr& call) {
         float fixedDpi = 0.0f;
         const int asked = call->args().value("max_width", 1024);
         GameWindow* gw = call->ctx().gameWindow();
+        // an image of the Background Color and the UI alone: say why
+        if (result.info.value("view", std::string()) == "game" && !result.info.contains("next")) {
+            Project* project = call->ctx().project();
+            const uint32_t shown = project->getPlaySessionSceneId() != NULL_PROJECT_SCENE ? project->getPlaySessionSceneId()
+                                                                                           : project->getSelectedSceneId();
+            if (project->isNoCameraRendering(shown)) result.info["next"] = McpValues::noCameraNext(project->getScene(shown));
+        }
         if (result.info.value("view", std::string()) == "game" && !result.info.contains("next") && gw &&
             !gw->getFixedResolution(fixedWidth, fixedHeight, fixedDpi) && (asked == 0 || result.info.value("source_width", 0) < asked)) {
             result.info["next"] = "The image is the Game view's size (" + std::to_string(result.info.value("source_width", 0)) + "x" +

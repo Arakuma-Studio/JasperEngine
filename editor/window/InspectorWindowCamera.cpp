@@ -770,7 +770,7 @@ void editor::InspectorWindow::drawShakePresetAsset(const fs::path& asset){
     // Test: the scene's main camera (the edit-mode preview, or live while it plays)
     ImGui::SameLine();
     SceneProject* sceneProject = project->getSelectedScene();
-    const Entity mainCamera = sceneProject ? project->getGameCamera(sceneProject->id) : NULL_ENTITY;
+    const Entity mainCamera = sceneProject ? project->getMainCamera(sceneProject->id) : NULL_ENTITY;
     std::shared_ptr<CameraControlSystem> system = sceneProject && sceneProject->scene ? sceneProject->scene->findSystem<CameraControlSystem>() : nullptr;
     ImGui::BeginDisabled(!system || mainCamera == NULL_ENTITY);
     if (ImGui::Button(ICON_FA_BURST " Test##shake_test")){

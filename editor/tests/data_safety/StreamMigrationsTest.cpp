@@ -15,6 +15,7 @@
 #include "model/ModelImportSettings.h"
 #include "reflect/Reflect.h"
 #include "registry/SortingLayers.h"
+#include "ecs/EntityManager.h"
 
 #include <gtest/gtest.h>
 
@@ -126,8 +127,8 @@ TEST(StreamMigrations, SceneV1ToV2ShadowBiasInTexels){
     // values: none here), 4 -> 5 (S18's splines: identity), 5 -> 6 (S21's Animation Player
     // controllers: none here), 6 -> 7 (S27's curve form: no lines), 7 -> 8 (S44's sheet sprites:
     // identity), 8 -> 9 (S98's mesh assets: identity), 9 -> 10 (S92's) and 10 -> 11 (S94's Text
-    // alignment: no texts)
-    ASSERT_EQ(result.applied.size(), 10u);
+    // alignment: no texts) and 11 -> 12 (the no-camera spec's 2D Main Camera: not a 2D scene)
+    ASSERT_EQ(result.applied.size(), 11u);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     EXPECT_EQ(root["scene"]["shadowQuality"].as<std::string>(), "auto");
     EXPECT_FLOAT_EQ(root["entities"][0]["components"]["light"]["shadowBias"].as<float>(), 1.0f);
@@ -182,8 +183,8 @@ TEST(StreamMigrations, SceneV2ToV3ParticleSystemsMoveToTheirTargets){
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
     EXPECT_EQ(result.versionRead, 2);
     // 2 -> 3, then S29's 3 -> 4, S18's identity 4 -> 5, S21's 5 -> 6, S27's curve form 6 -> 7, the
-    // identities 7 -> 8 (S44) and 8 -> 9 (S98), S92's 9 -> 10 and S94's 10 -> 11
-    ASSERT_EQ(result.applied.size(), 9u);
+    // identities 7 -> 8 (S44) and 8 -> 9 (S98), S92's 9 -> 10, S94's 10 -> 11 and the 2D Main Camera's 11 -> 12
+    ASSERT_EQ(result.applied.size(), 10u);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
 
     const YAML::Node fire = root["entities"][0]["components"];
@@ -286,7 +287,7 @@ TEST(StreamMigrations, SceneV5ToV6AnimationPlayerControllersMoveToAnimators){
         " components: {animationplayer: {controller: anim/other.controller, controllerGuid: 0000111122223333444455556666aaaa}}}]}}]}");
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
     EXPECT_EQ(result.versionRead, 5);
-    ASSERT_EQ(result.applied.size(), 6u) << "5 -> 6, S27's curve form 6 -> 7 (no lines), S44's sheet sprites 7 -> 8, S98's mesh assets 8 -> 9, S92's 9 -> 10, then S94's 10 -> 11";
+    ASSERT_EQ(result.applied.size(), 7u) << "5 -> 6, S27's curve form 6 -> 7 (no lines), S44's sheet sprites 7 -> 8, S98's mesh assets 8 -> 9, S92's 9 -> 10, S94's 10 -> 11, then the 2D Main Camera's 11 -> 12";
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
 
     const YAML::Node granjero = root["entities"][0]["components"];
@@ -500,7 +501,7 @@ TEST(StreamMigrations, SceneV9ToV10KeepsTheCameraRenderMode){
     // its screen documents in the camera pass, so it keeps Screen Space - Camera
     YAML::Node root = YAML::Load("{formatVersion: 9, scene: {backgroundColor: [0, 0, 0, 1]}, entities: []}");
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
-    ASSERT_EQ(result.applied.size(), 2u) << "S92's 9 -> 10, then S94's 10 -> 11 (no texts or animators)";
+    ASSERT_EQ(result.applied.size(), 3u) << "S92's 9 -> 10, S94's 10 -> 11 (no texts or animators), then 11 -> 12 (no 2D scene)";
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     EXPECT_EQ(root["scene"]["htmlUiRenderMode"].as<std::string>(), "camera");
     ASSERT_EQ(result.log.lines.size(), 1u);
@@ -521,6 +522,65 @@ TEST(StreamMigrations, SceneV9ToV10KeepsTheCameraRenderMode){
                                     ", scene: {backgroundColor: [0, 0, 0, 1]}, entities: []}");
     EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Scene, current).migrated());
     EXPECT_FALSE(current["scene"]["htmlUiRenderMode"]);
+}
+
+// no-camera spec: a 2D scene without a camera of its own drew through a default orthographic camera,
+// which is gone; it gets that camera as a "Main Camera" GameObject, and only where the old rule drew
+// through the default one (no main camera, or one gone or without its Camera component)
+TEST(StreamMigrations, SceneV11To12Gives2DScenesTheirMainCamera){
+    auto migrated = [](const std::string& text, MigrationResult* out = nullptr){
+        YAML::Node root = YAML::Load(text);
+        const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
+        if (out) *out = result;
+        return root;
+    };
+    MigrationResult result;
+    YAML::Node none = migrated("{formatVersion: 11, sceneType: scene_2d, mainCamera: 0, entities: ["
+                               "{type: Entity, entity: 1001, name: Hero, children: [{type: Entity, entity: 1007, name: Hat}]},"
+                               "{type: Entity, entity: 1003, name: Ship}]}", &result);
+    EXPECT_EQ(none["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
+    ASSERT_EQ(none["entities"].size(), 3u);
+    const YAML::Node camera = none["entities"][2];
+    EXPECT_EQ(camera["entity"].as<uint64_t>(), 1008u) << "above every id the scene holds, nested ones too";
+    EXPECT_EQ(none["mainCamera"].as<uint64_t>(), 1008u);
+    EXPECT_EQ(camera["name"].as<std::string>(), "Main Camera");
+    EXPECT_EQ(camera["components"]["camera"]["type"].as<std::string>(), "camera_ortho");
+    EXPECT_FALSE(camera["components"]["camera"]["transparentSort"].as<bool>());
+    EXPECT_FALSE(camera["components"]["camera"]["depthTest"].as<bool>());
+    ASSERT_EQ(result.log.lines.size(), 1u);
+    EXPECT_NE(result.log.lines[0].find("Main Camera"), std::string::npos) << result.log.lines[0];
+
+    // an empty 2D scene: the first user id
+    YAML::Node empty = migrated("{formatVersion: 11, sceneType: scene_2d, entities: []}");
+    EXPECT_EQ(empty["mainCamera"].as<uint64_t>(), (uint64_t)EntityManager::firstUserEntity());
+
+    // a main camera gone, or without its Camera component: the old rule drew through the default one
+    YAML::Node gone = migrated("{formatVersion: 11, sceneType: scene_2d, mainCamera: 1005, entities: [{type: Entity, entity: 1001}]}");
+    EXPECT_EQ(gone["mainCamera"].as<uint64_t>(), 1006u);
+    YAML::Node bare = migrated("{formatVersion: 11, sceneType: scene_2d, mainCamera: 1001, entities: "
+                               "[{type: Entity, entity: 1001, components: {transform: {position: [0, 0, 0]}}}]}");
+    EXPECT_EQ(bare["mainCamera"].as<uint64_t>(), 1002u);
+
+    // a main camera of its own, a 3D or a UI scene: left as they are
+    const std::string own = "{formatVersion: 11, sceneType: scene_2d, mainCamera: 1001, entities: "
+                            "[{type: Entity, entity: 1001, components: {camera: {type: camera_ortho}}}]}";
+    EXPECT_EQ(migrated(own)["entities"].size(), 1u);
+    EXPECT_EQ(migrated(own)["mainCamera"].as<uint64_t>(), 1001u);
+    EXPECT_EQ(migrated("{formatVersion: 11, sceneType: scene_3d, mainCamera: 0, entities: []}")["entities"].size(), 0u);
+    EXPECT_EQ(migrated("{formatVersion: 11, sceneType: scene_ui, mainCamera: 0, entities: []}")["entities"].size(), 0u);
+
+    // a main camera in a prefab instance: its components are the prefab's, not the file's
+    YAML::Node member = migrated("{formatVersion: 11, sceneType: scene_2d, mainCamera: 1004, entities: [{type: Entity, entity: 1002, "
+                                 "prefabInstance: {version: 3, memberIds: [[1002, 1004]]}}]}", &result);
+    EXPECT_EQ(member["entities"].size(), 1u);
+    EXPECT_EQ(member["mainCamera"].as<uint64_t>(), 1004u);
+    ASSERT_EQ(result.log.lines.size(), 1u);
+    EXPECT_NE(result.log.lines[0].find("prefab instance"), std::string::npos) << result.log.lines[0];
+
+    // a current 2D scene without a camera is not touched: it draws no world now
+    YAML::Node current = migrated("{formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) +
+                                  ", sceneType: scene_2d, mainCamera: 0, entities: []}");
+    EXPECT_EQ(current["entities"].size(), 0u);
 }
 
 }  // namespace StreamMigrationsTest_cpp

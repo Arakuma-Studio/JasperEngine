@@ -20,6 +20,7 @@
 #include "component/Transform.h"
 #include "component/UIComponent.h"
 #include "cook/SceneCooker.h"
+#include "ecs/EntityManager.h"
 #include "serialization/CookedScene.h"
 #include "reflect/Reflect.h"
 #include "serialization/CookStream.h"
@@ -32,6 +33,9 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <span>
+#include <cstdio>
+#include <map>
 #include <new>
 #include <set>
 #include <string>
@@ -201,6 +205,88 @@ TEST(CookDeterminism, AnOpenSceneCooksItsReferencesBoundOrNot) {
     }
     EXPECT_EQ(cook(), bound) << "the build depends on whether the open scene's references were bound yet";
 
+    editor::test::closeProject(*project);
+}
+
+// no-camera spec: the old build wrote a default orthographic camera into every 2D scene of the build
+// without a main camera of its own, the start scene and the child scenes it loads alike; a UI scene
+// got its UI camera. Those 2D scenes, saved before (format 11), get a "Main Camera" GameObject on
+// load, and the build writes it with exactly the old camera's values: the game draws the same.
+TEST(CookDeterminism, A2DSceneWithoutACameraCooksTheCameraItDrewThrough) {
+    editor::test::ensureEngine();
+    Engine::pauseGameEvents(true);
+    Engine::setAsyncLoading(false);
+    jasperengine::test::TempDir dir;
+    const std::filesystem::path root = dir.path() / "project";
+    std::filesystem::copy(std::filesystem::path(JASPER_TEST_REPO_DIR) / "editor/tests/fixtures/migrations/no-camera-2d", root,
+                          std::filesystem::copy_options::recursive);
+    auto project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(root, false));
+    std::set<uint32_t> ids;
+    std::map<std::string, uint32_t> byName;
+    for (const char* name : {"Main", "Overlay", "Hud", "Cam2D"}) {
+        const uint32_t id = project->findSceneByPath(root / "scenes" / (std::string(name) + ".scene"));
+        ASSERT_NE(id, NULL_PROJECT_SCENE) << name;
+        if (!project->getScene(id)->scene) project->loadScene(project->getScene(id)->filepath, true, false, true);
+        ASSERT_NE(project->getScene(id)->scene, nullptr) << name;
+        ids.insert(id);
+        byName[name] = id;
+    }
+    std::vector<editor::cook::CookedFileBytes> files;
+    std::vector<editor::cook::CookedPrefabInfo> prefabs;
+    std::string error;
+    ASSERT_TRUE(editor::cook::SceneCooker::cookProject(project.get(), files, prefabs, error, &ids)) << error;
+
+    // the camera the old build wrote: a default CameraComponent made orthographic, without depth test
+    // or transparent sort, at (0, 0, 1)
+    CameraComponent old;
+    old.type = CameraType::CAMERA_ORTHO;
+    old.transparentSort = false;
+    old.depthTest = false;
+    for (const auto& [name, id] : byName) {
+        const editor::cook::CookedFileBytes* file = nullptr;
+        for (const editor::cook::CookedFileBytes& f : files)
+            if (f.relativePath == "scenes/" + std::to_string(id) + ".jscn") file = &f;
+        ASSERT_NE(file, nullptr) << name;
+        Scene cooked;
+        ASSERT_TRUE(CookedSceneLoader::loadScene(&cooked, std::span<const uint8_t>(file->bytes.data(), file->bytes.size()), &error)) << name << error;
+        const Entity camera = cooked.getCamera();
+        ASSERT_NE(camera, NULL_ENTITY) << name << ": the build wrote a camera";
+        const CameraComponent& c = cooked.getComponent<CameraComponent>(camera);
+        const Transform& t = cooked.getComponent<Transform>(camera);
+        std::printf("[cooked camera] %s: entity %u (%s) '%s' type %d\n", name.c_str(), (unsigned)camera,
+                    camera >= EntityManager::firstUserEntity() ? "GameObject" : "system", cooked.getEntityName(camera).c_str(), (int)c.type);
+        if (name == "Hud") {
+            EXPECT_EQ(c.type, CameraType::CAMERA_UI) << "a UI scene keeps its UI camera";
+            continue;
+        }
+        if (name == "Cam2D") {
+            EXPECT_EQ(cooked.getEntityName(camera), "Main Camera") << "its own camera";
+            continue;
+        }
+        EXPECT_EQ(c.type, old.type) << name;
+        EXPECT_EQ(c.transparentSort, old.transparentSort) << name;
+        EXPECT_EQ(c.depthTest, old.depthTest) << name;
+        EXPECT_EQ(c.useTarget, old.useTarget) << name;
+        EXPECT_EQ(c.autoResize, old.autoResize) << name;
+        EXPECT_EQ(c.cullingMask, old.cullingMask) << name;
+        EXPECT_EQ(c.enabled, old.enabled) << name;
+        EXPECT_EQ(c.renderToTexture, old.renderToTexture) << name;
+        EXPECT_FLOAT_EQ(c.nearClip, old.nearClip) << name;
+        EXPECT_FLOAT_EQ(c.farClip, old.farClip) << name;
+        EXPECT_FLOAT_EQ(c.yfov, old.yfov) << name;
+        EXPECT_FLOAT_EQ(c.orthographicSize, old.orthographicSize) << name;
+        EXPECT_EQ(c.target, old.target) << name;
+        EXPECT_EQ(t.position, Vector3(0.0f, 0.0f, 1.0f)) << name;
+        EXPECT_EQ(t.rotation, Quaternion()) << name;
+        // what changed: the camera is the scene's own GameObject now, named as Unity's
+        EXPECT_GE(camera, EntityManager::firstUserEntity()) << name << ": a GameObject of the scene";
+        EXPECT_EQ(cooked.getEntityName(camera), "Main Camera") << name;
+    }
+    // (a component outside any scene: its framebuffer is its own to free)
+    delete old.framebuffer;
+    old.framebuffer = nullptr;
     editor::test::closeProject(*project);
 }
 

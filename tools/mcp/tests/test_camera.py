@@ -4,13 +4,27 @@ undo step, so the bound survives Play and a canvas resize (R46: the canvas overw
 gives both back. Unity's Orthographic Size centres the bounds on the canvas's aspect and follows a
 resize; a bound written by hand turns it off; Lua's Camera.orthographicSize drives it in Play.
 
-#52: a perspective camera's yfov set in a script's init draws from the first recorded frame."""
+#52: a perspective camera's yfov set in a script's init draws from the first recorded frame.
 
+No camera (owner decision 2026-12-05, Unity's "No cameras rendering"): the Game view of a 3D or 2D scene
+with no camera of its own draws what an export draws, its Background Color and its UI, never the
+world through the Scene view's camera; in edit mode and in Play the view shows the notice, and the
+screenshot's next says why the image is empty. The exported prebuilt player draws the same image.
+A 2D scene saved before (format 11) without a camera gets its Main Camera on load, and Play / Stop
+do not write it (#89)."""
+
+import asyncio
+import shutil
+import time
+
+import build_cache
 import pngdiff
-from harness import Editor
+from harness import REPO, Editor
 
-EDITOR = {"create": True, "name": "Camera Bounds"}
+PREBUILT_PLAYERS = ["glcore-development"]
+EDITOR = {"create": True, "name": "Camera Bounds", "ui_probe": True, "env": build_cache.player_env("glcore", "development")}
 CI = True
+TIMEOUT = 1800
 
 S: dict = {}
 
@@ -186,3 +200,142 @@ async def test_target_turns_use_target_on(ed: Editor):
     await ed.call("set_properties", scene=s["scene"], entity=plain, values={"camera": {"target": [1, 0, 0], "useTarget": False}})
     ed.check((await camera(plain))["useTarget"] is False, "an explicit useTarget false holds")
     await ed.call("delete_entities", scene=s["scene"], entities=[aim, plain])
+
+
+# ---------------------------------------------------------------- no camera
+
+def rgb_at(png: bytes, fx: float, fy: float) -> tuple:
+    width, height, rgba = pngdiff.decode(png)
+    x, y = min(width - 1, int(width * fx)), min(height - 1, int(height * fy))
+    i = (y * width + x) * 4
+    return tuple(rgba[i:i + 3])
+
+
+def rgb_near(a: tuple, b: tuple, tolerance: int = 6) -> bool:
+    return all(abs(x - y) <= tolerance for x, y in zip(a, b))
+
+
+async def no_camera_scene(ed: Editor, type_: str, name: str) -> int:
+    """A scene with no camera: a cube at the origin (a sprite there in 2D, where a UI camera's view
+    starts), and a green UI Image in the top-left corner."""
+    sid = (await ed.call("create_scene", name=name, type=type_, path=f"scenes/{name}"))["scene"]["id"]
+    if type_ == "3D":
+        await ed.call("create_entity", scene=sid, type="cube", name="Crate", scale=[3, 3, 3])
+    else:
+        art = await ed.call("generate_placeholder_art", path=f"sprites/{name}.png", width=64, height=64, shape="rounded_rect",
+                            corner_radius=1, color="#E02020")
+        await ed.call("create_entity", scene=sid, type="sprite", name="Crate", position=[0, 0, 0],
+                      values={"sprite": {"width": 256, "height": 256}, "mesh": {"submeshes[0].material.baseColorTexture": art["path"]}})
+    await ed.call("create_entity", scene=sid, type="image", name="Badge", values={"ui": {"color": [0.1, 0.9, 0.1, 1]}})
+    await ed.call("create_entity", scene=sid, type="text", name="Label", position=[200, 300, 0])
+    await ed.call("save_scene", scene=sid)
+    return sid
+
+
+async def shot(ed: Editor, sid: int, label: str) -> tuple[bytes, dict]:
+    raw = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 0})
+    ed.check(not raw.is_error and raw.images, f"{label}: {raw.text[:300]}")
+    png = raw.images[0][0]
+    if ed.scratch:
+        (ed.scratch.root / f"nocam-{label}.png").write_bytes(png)
+    return png, raw.value
+
+
+def check_no_world(ed: Editor, png: bytes, label: str) -> None:
+    background = rgb_at(png, 0.9, 0.9)
+    for fx, fy in ((0.5, 0.5), (0.3, 0.6), (0.7, 0.4), (0.15, 0.85), (0.85, 0.15)):
+        ed.check(rgb_near(rgb_at(png, fx, fy), background), f"{label}: no world at ({fx}, {fy}): {rgb_at(png, fx, fy)} vs the background {background}")
+
+
+async def test_no_camera_game_view_draws_what_a_game_draws(ed: Editor):
+    await ed.call("configure_game_view", resolution="1280x720")
+    sid = await no_camera_scene(ed, "3D", "NoCam3D")
+    png, info = await shot(ed, sid, "3d-edit")
+    check_no_world(ed, png, "edit mode")
+    ed.check("No camera renders" in info.get("next", ""), f"next says why: {info.get('next')}")
+    ed.check("game.noCameraNotice" in ed.ui_items(), "the Game view shows No cameras rendering")
+
+    await ed.call("play", action="start", scene=sid, fixed_fps=30)
+    try:
+        await ed.call("wait", frames=10)
+        played, info = await shot(ed, sid, "3d-play")
+        check_no_world(ed, played, "Play")
+        ed.check("No camera renders" in info.get("next", ""), f"Play: {info.get('next')}")
+        ed.check("game.noCameraNotice" in ed.ui_items(), "the notice in Play")
+    finally:
+        await ed.call("play", action="stop")
+    ed.check(rgb_near(rgb_at(png, 0.02, 0.02), rgb_at(played, 0.02, 0.02)) and rgb_at(png, 0.02, 0.02)[1] > 150,
+             f"the UI draws in both: {rgb_at(png, 0.02, 0.02)}, {rgb_at(played, 0.02, 0.02)}")
+
+    # the exported game draws the same image
+    await build_cache.player_runtime(ed, "glcore", "development")
+    await ed.call("edit_build_scenes", action="add", scene=sid)
+    await ed.call("edit_build_scenes", action="set_start", scene=sid)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "nocam-export"), method="prebuilt",
+                        development=True, start_scene=sid, timeout_seconds=600, wait=False)
+    deadline = time.monotonic() + 1200
+    while job.get("status") == "running":
+        ed.check(time.monotonic() < deadline, f"the export: {job}")
+        await asyncio.sleep(3)
+        job = await ed.call("get_job", job_id=job["job_id"])
+    ed.check_eq(job["status"], "succeeded", f"{job}")
+    ran = await ed.call_raw("run_build", {"headless": True, "fixed_fps": 30, "screenshot_frame": 20, "quit_after": 30, "seconds": 60,
+                                          "max_width": 1280})
+    ed.check(not ran.is_error and ran.images, f"the player's frame: {ran.text[:500]}")
+    player = ran.images[0][0]
+    if ed.scratch:
+        (ed.scratch.root / "nocam-player.png").write_bytes(player)
+    check_no_world(ed, player, "the player")
+    # the whole frame, the UI's text the right way up included
+    a, b = pngdiff.decode(played), pngdiff.decode(player)
+    ed.check_eq((a[0], a[1]), (b[0], b[1]), "the Game view at the player's 1280x720")
+    same, fraction, _ = pngdiff.compare(a, b, 24, 0.01)
+    ed.check(same, f"the player draws the Game view's image ({fraction * 100:.2f}% of the pixels differ)")
+
+    # a camera of its own: the world again, no notice, no next
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[0, 2, 10])
+    png, info = await shot(ed, sid, "3d-camera")
+    ed.check(not rgb_near(rgb_at(png, 0.5, 0.5), rgb_at(png, 0.9, 0.9)), "the crate through the camera")
+    ed.check("No camera renders" not in info.get("next", ""), f"no note: {info.get('next')}")
+    ed.check("game.noCameraNotice" not in ed.ui_items(), "the notice goes")
+    await ed.call("configure_game_view", resolution="free")
+
+
+async def test_no_camera_2d_draws_no_sprite(ed: Editor):
+    await ed.call("configure_game_view", resolution="1280x720")
+    sid = await no_camera_scene(ed, "2D", "NoCam2D")
+    png, info = await shot(ed, sid, "2d-edit")
+    check_no_world(ed, png, "2D")
+    ed.check(not any(rgb_near(rgb_at(png, fx, fy), (224, 32, 32), 40) for fx in (0.02, 0.1, 0.18) for fy in (0.02, 0.1, 0.18, 0.82, 0.9, 0.98)),
+             "the sprite at the origin is not drawn")
+    ed.check("No camera renders" in info.get("next", ""), f"{info.get('next')}")
+    await ed.call("configure_game_view", resolution="free")
+
+
+async def test_old_2d_scene_gets_its_main_camera(ed: Editor):
+    """A 2D scene saved by the editor before (format 11), without a camera: on load it has a Main Camera
+    holding the default camera's values, draws its sprite, shows no notice, and Play / Stop leave its
+    file as it was (#89)."""
+    src = REPO / "editor/tests/fixtures/migrations/no-camera-2d"
+    shutil.copytree(src / "scenes", ed.project / "old2d" / "scenes", dirs_exist_ok=True)
+    # where its references point, so nothing in it needs writing again
+    shutil.copytree(src / "assets" / "sprites", ed.project / "assets" / "sprites", dirs_exist_ok=True)
+    await ed.call("sync_files")
+    path = "old2d/scenes/Main.scene"
+    before = (ed.project / path).read_bytes()
+    opened = await ed.call("open_scene", scene=path)
+    sid = opened["scene"]["id"]
+    tree = await ed.call("get_scene_tree", scene=sid)
+    ed.check("Main Camera" in str(tree), f"the migrated Main Camera: {str(tree)[:600]}")
+    scenes = (await ed.call("list_scenes"))["scenes"]
+    entry = [s for s in scenes if s["id"] == sid][0]
+    ed.check(entry.get("main_camera"), f"it is the main camera: {entry}")
+    png, info = await shot(ed, sid, "old2d")
+    ed.check("No camera renders" not in info.get("next", ""), f"no note: {info.get('next')}")
+    await ed.call("play", action="start", scene=sid, fixed_fps=30)
+    try:
+        await ed.call("wait", frames=10)
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("wait", frames=10)
+    ed.check_eq((ed.project / path).read_bytes(), before, "Play and Stop leave the migrated file as it was (#89)")

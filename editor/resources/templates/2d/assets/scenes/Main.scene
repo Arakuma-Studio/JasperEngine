@@ -1,6 +1,6 @@
-formatVersion: 11
-guid: 3f4ea746607a2f27008dc8ba3c2be1b8
-id: 1857248326
+formatVersion: 12
+guid: fe9f9a229e4f086027e3caee4c1eeb22
+id: 2202070832
 name: Main
 scene:
   backgroundColor: [0.231, 0.298, 0.475, 1]
@@ -34,7 +34,7 @@ scene:
   fixedResolutionFilter: nearest
   enableUIEvents: not_set
 sceneType: scene_2d
-mainCamera: 0
+mainCamera: 1001
 shaderKeys:
   - type: mesh
     properties: 3075
@@ -44,6 +44,36 @@ shaderKeys:
 entities:
   - type: Entity
     entity: 1001
+    name: Main Camera
+    components:
+      transform:
+        position: [0, 0, 1]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      camera:
+        enabled: true
+        type: camera_ortho
+        cullingMask: 4294967295
+        target: [0, 0, 0]
+        up: [0, 1, 0]
+        yfov: 0.75
+        nearClip: -10
+        farClip: 10
+        renderToTexture: false
+        transparentSort: false
+        depthTest: false
+        useTarget: false
+        autoResize: true
+        framebufferWidth: 512
+        framebufferHeight: 512
+        framebufferFilter: linear
+  - type: Entity
+    entity: 1002
     name: Player
     components:
       transform:

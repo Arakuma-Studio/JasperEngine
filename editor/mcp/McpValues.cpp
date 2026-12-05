@@ -1243,6 +1243,11 @@ Json McpValues::toJson(const Quaternion& value) {
                 {"euler", toJson(eulerDegrees(value))}};
 }
 
+std::string McpValues::noCameraNext(const SceneProject* scene) {
+    return "No camera renders scene \"" + (scene ? scene->name : std::string()) +
+           "\": the game, as an export, draws only its Background Color and UI. create_entity {type: \"camera\"} adds one.";
+}
+
 std::string McpValues::assetPathToJson(Project* project, const std::string& stored) {
     if (stored.empty() || !project) return FileUtils::pathToGenericUtf8(fs::path(stored));
     return FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->resolveAssetPath(stored)));

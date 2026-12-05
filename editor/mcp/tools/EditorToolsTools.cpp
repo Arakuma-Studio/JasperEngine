@@ -32,6 +32,7 @@
 #include "mcp/McpRefs.h"
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
+#include "mcp/McpValues.h"
 #include "math/CurveJson.h"
 #include "particles/ParticleEffectCodec.h"
 #include "recorder/InputCapture.h"
@@ -246,11 +247,17 @@ void recordGameTool(const CallPtr& call) {
                      recorder::estimateRecordingBytes(session.settings(), outputWidth, outputHeight, frames));
     for (const JobFallback& fallback : clamped) job->addFallback(fallback);
     job->setCancelHandler([]() { recorder::RecorderSession::get().stop(); });
+    // the take of a scene with no camera rendering (the Background Color and the UI alone): said in `next`
+    auto noCamera = std::make_shared<std::string>();
+    Project* project = ctx.project();
     // get_job's progress: the frames recorded of those asked for
-    session.setOnProgress([job, frames](int64_t recorded) {
+    session.setOnProgress([job, frames, noCamera, project](int64_t recorded) {
         job->setProgress(std::min(1.0, (double)recorded / (double)frames), std::to_string(recorded) + " of " + std::to_string(frames) + " frames");
+        const uint32_t playing = project->getPlaySessionSceneId();
+        if (noCamera->empty() && playing != NULL_PROJECT_SCENE && project->isNoCameraRendering(playing))
+            *noCamera = McpValues::noCameraNext(project->getScene(playing));
     });
-    session.setOnFinished([job, settings](const recorder::Result& result) {
+    session.setOnFinished([job, settings, noCamera](const recorder::Result& result) {
         for (const recorder::Result::Downgrade& d : result.downgrades) job->addFallback({d.step, d.from, d.to, d.reason});
         Json data = result.sidecarJson();
         Json files = Json::array();
@@ -295,6 +302,8 @@ void recordGameTool(const CallPtr& call) {
                 const std::string next = errors + ". Check the frames, read_console for the rest.";
                 data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
             }
+            if (!noCamera->empty())
+                data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + *noCamera : *noCamera;
             job->succeed(message, data);
             return;
         }

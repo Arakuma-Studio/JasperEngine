@@ -5,18 +5,30 @@
 // Orthographic Size: the bounds a frame draws with are the ones it gives without the Size. And
 // without one, the Size's bounds are what a frame draws with (the camera loop applies a Size set
 // between canvas changes). glcore and Vulkan.
+//
+// A scene without a camera of its own draws through its default camera, which draws the UI only
+// (Unity's "No cameras rendering"): no mesh or sprite, even where a UI camera's view, the default
+// camera's kind, shows them (canvas pixels).
 
 #include "Engine.h"
 #include "Scene.h"
 #include "component/CameraComponent.h"
 #include "object/Camera.h"
 #include "object/PixelPerfectCamera.h"
+#include "object/Primitive.h"
+#include "object/Sprite.h"
+#include "object/ui/Image.h"
+#include "texture/TextureData.h"
 #include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
+#include "Readback.h"
 
 #include <gtest/gtest.h>
+
+#include <cstdint>
+#include <vector>
 
 namespace CameraGpuTest_cpp {
 
@@ -84,6 +96,92 @@ TEST_F(CameraGpu, PixelPerfectWinsOverOrthographicSize){
     EXPECT_FLOAT_EQ(c.rightClip, right);
     EXPECT_FLOAT_EQ(c.bottomClip, bottom);
     EXPECT_FLOAT_EQ(c.topClip, top);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // a 4 x 4 white texture: the sprite's and the image's colour is their own
+    TextureData whiteTexture(){
+        static const std::vector<uint8_t> pixels(4 * 4 * 4, 255);
+        return TextureData(4, 4, 4 * 4 * 4, ColorFormat::RGBA, 4, (void*)pixels.data());
+    }
+
+    struct Counts {
+        int red = 0;
+        int green = 0;
+    };
+
+    Counts countColours(){
+        Counts counts;
+        Framebuffer& target = GpuEnvironment::target();
+        std::vector<uint8_t> rgba;
+        if (!readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba))
+            return counts;
+        for (size_t i = 0; i + 3 < rgba.size(); i += 4){
+            if (rgba[i] > 200 && rgba[i + 1] < 60 && rgba[i + 2] < 60) counts.red++;
+            if (rgba[i] < 60 && rgba[i + 1] > 200 && rgba[i + 2] < 60) counts.green++;
+        }
+        return counts;
+    }
+
+    // a scene with no camera: the world at the default UI camera's origin, and a UI Image
+    class NoCameraGpu : public ::testing::Test {
+    protected:
+        Scene scene;
+
+        void SetUp() override{
+            GpuEnvironment::setView(320, 180, 320, 180, Scaling::STRETCH);
+            scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+
+        void TearDown() override{
+            Engine::removeScene(&scene);
+            GpuEnvironment::resetView();
+        }
+
+        void frames(){
+            Scene* current = &scene;
+            ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+            GpuEnvironment::drawFrames(2);
+        }
+    };
+
+}
+
+TEST_F(NoCameraGpu, TheDefaultCameraDrawsTheUIAndNoWorld){
+    JASPER_REQUIRE_GPU();
+    Sprite sprite(&scene);
+    sprite.setTexture("nocamera|white", whiteTexture());
+    sprite.setSize(64, 64);
+    sprite.setColor(1.0f, 0.0f, 0.0f);
+    sprite.setPosition(100.0f, 60.0f, 0.0f);
+    Primitive box(&scene);
+    box.createBox(32.0f, 32.0f, 1.0f);
+    box.setColor(1.0f, 0.0f, 0.0f);
+    box.setPosition(60.0f, 120.0f, 0.0f);
+    Image image(&scene);
+    image.setTexture("nocamera|white", whiteTexture());
+    image.setSize(40, 40);
+    image.setColor(0.0f, 1.0f, 0.0f);
+    image.setPosition(240.0f, 20.0f, 0.0f);
+    // as a game loads a scene that has no camera
+    Engine::setScene(&scene);
+    frames();
+    const Counts none = countColours();
+    EXPECT_EQ(none.red, 0) << "no world through the default camera";
+    EXPECT_GT(none.green, 300) << "the UI still draws";
+
+    // a camera of its own of the same kind (a UI camera at the default camera's place): the world
+    // again (and the default camera's rule costs it nothing)
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_UI);
+    camera.setPosition(0.0f, 0.0f, 1.0f);
+    camera.activate();
+    frames();
+    const Counts own = countColours();
+    EXPECT_GT(own.red, 300) << "the world, through a camera of its own";
+    EXPECT_GT(own.green, 300);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

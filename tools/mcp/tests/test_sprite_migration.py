@@ -167,8 +167,8 @@ async def test_undo_keeps_saves_made_since(ed: Editor):
     file = ed.project / "scenes" / "Kept.scene"
     # a Windows checkout (CRLF) of a file from before sheet sprites (scene format 7: no sheet sprite in it)
     text = file.read_bytes().replace(b"\r\n", b"\n")
-    check(b"formatVersion: 11" in text, f"saved at format 11: {text[:80]}")
-    file.write_bytes(text.replace(b"formatVersion: 11", b"formatVersion: 7").replace(b"\n", b"\r\n"))
+    check(b"formatVersion: 12" in text, f"saved at format 12: {text[:80]}")
+    file.write_bytes(text.replace(b"formatVersion: 12", b"formatVersion: 7").replace(b"\n", b"\r\n"))
     await ed.call("sync_files", paths=["scenes/Kept.scene"])
     await ed.call("set_sprite_frames", scene=S["main"], create={"name": "K0"}, texture=KEPT, frames=KEPT_FRAMES, frame=1, inline=True)
 
@@ -178,7 +178,7 @@ async def test_undo_keeps_saves_made_since(ed: Editor):
     check("k_0 2" in meta, f"the second k_0 is unique in the Sprite Mode: {meta}")
     converted = file.read_bytes()
     check(b"\r\n" in converted and b"\n" not in converted.replace(b"\r\n", b""), "the converted file keeps CRLF")
-    check(b"formatVersion: 11" in converted, f"the file holding sheet sprites now says format 11: {converted[:80]}")
+    check(b"formatVersion: 12" in converted, f"the file holding sheet sprites now says format 12: {converted[:80]}")
     k2 = next(c for c in r["converted"] if c["game_object"] == "K2")
     check(k2["frame"] == 2, f"K2's rect is kept as a third frame: {r['converted']}")
     k0 = (await ed.call("get_entity", scene=S["main"], entity="K0", components=["sprite"]))["components"]["sprite"]
@@ -233,6 +233,8 @@ async def test_three_hundred_inline_frames_play(ed: Editor):
     await ed.call("sync_files", paths=[strip])
     frames = [{"name": f"f{i}", "rect": [(i % 20) * 8, (i // 20) * 8, 8, 8]} for i in range(300)]
     sid = (await ed.call("create_scene", name="Many", type="2d", path="scenes/Many.scene"))["scene"]["id"]
+    # a 2D scene draws its sprites through a camera of its own (no-camera spec)
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera")
     await ed.call("set_sprite_frames", scene=sid, create={"name": "Many", "position": [100, 100, 0]}, texture=strip, frames=frames, frame=0,
                   size=[64, 64], inline=True)
     await ed.call("set_sprite_animation", scene=sid, sprite="Many", fps=60, loop=True)
