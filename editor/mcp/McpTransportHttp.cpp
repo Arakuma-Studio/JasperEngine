@@ -460,8 +460,7 @@ Json McpTransportHttp::checkModernHeaders(const std::map<std::string, std::strin
         return mismatch("Mcp-Method header value '" + methodHeader + "' does not match body value '" + method + "'.");
     }
     if (const char* source = nameHeaderSource(method)) {
-        static const Json noParams;    // (a reference to it: no copy of the request's params)
-        const Json& params = message.contains("params") ? message["params"] : noParams;
+        const Json& params = message.contains("params") ? message["params"] : Json();
         const std::string body = params.is_object() && params.contains(source) && params[source].is_string()
             ? params[source].get<std::string>() : std::string();
         const std::string nameHeader = header("mcp-name", present);

@@ -142,8 +142,7 @@ void McpRegistry::addTool(ToolDef def) {
     }
     // additionalProperties: false is enforced here (a misspelled argument fails, naming the nearest
     // valid one and listing them) instead of being sent in tools/list (see toolToJson)
-    static const Json noProperties;    // (a reference to it: no copy of the schema's properties)
-    const Json& props = def.inputSchema.contains("properties") ? def.inputSchema["properties"] : noProperties;
+    const Json& props = def.inputSchema.contains("properties") ? def.inputSchema["properties"] : Json();
     if (def.handler && props.is_object() && def.inputSchema.value("additionalProperties", true) == false) {
         def.handler = [inner = def.handler, name = def.name, schema = def.inputSchema](CallPtr call) {
             const std::string problem = argumentProblem(name, schema, call->args());

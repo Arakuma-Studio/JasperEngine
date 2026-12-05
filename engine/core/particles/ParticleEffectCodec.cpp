@@ -1151,8 +1151,7 @@ bool ParticleEffectCodec::applyMergePatch(ParticleEffectDocument& document, cons
 
     // back to the stored form: modules as an array in the registry's order
     Json modules = Json::array();
-    static const Json noModules = Json::object();    // (a reference to it: no copy of the modules)
-    const Json& keyedModules = keyed.contains("modules") && keyed["modules"].is_object() ? keyed["modules"] : noModules;
+    const Json& keyedModules = keyed.contains("modules") && keyed["modules"].is_object() ? keyed["modules"] : Json::object();
     for (auto it = keyedModules.begin(); it != keyedModules.end(); ++it){
         if (!ParticleModules::find(it.key())){
             std::vector<std::string> known;
