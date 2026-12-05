@@ -791,3 +791,9 @@ with measurements.
   app when no iOS archive was in reach. Without Metal iOS among the export's graphics APIs the iOS app now takes R9's
   rule as Auto does: it links the archive when it can and compiles the engine otherwise, saying why. An export for iOS
   still fails with the reasons (R12).
+- **(s) AC6's section sizes: within 1 % or 4 KiB.** The first macOS comparison (nightly-20261205) drew the same frame,
+  exported the same symbols, named the same ld and had `__text` within 0.28 %, but `__TEXT,__eh_frame` was 3,020 bytes
+  prebuilt against 2,228 local (26 %). On arm64 that section holds only the DWARF FDEs of the few functions compact
+  unwind cannot describe (42 against 32 here; 12 archive members carry one), so it moves by whole entries with the
+  codegen differences `__text`'s 1 % already allows. `tools/ci/enginelib_link.py` passes a section within 1 % or
+  4,096 bytes; a section apart by more than both still fails.
