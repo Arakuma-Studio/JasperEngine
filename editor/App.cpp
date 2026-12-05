@@ -2186,8 +2186,10 @@ void editor::App::showFooter(){
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(3);
 
-    // Reserve space from the viewport work area so dockspace doesn't overlap
-    viewport->WorkSize.y -= footerHeight;
+    // Reserve the footer's height as a side bar does (ImGui::BeginViewportSideBar), so the dockspace
+    // ends above it and the status bar, a side bar drawn after it, stacks on top of it instead of
+    // under it
+    static_cast<ImGuiViewportP*>(viewport)->BuildWorkInsetMax.y += footerHeight;
 }
 
 void editor::App::showCrashNotice(){
@@ -3345,8 +3347,8 @@ void editor::App::show(){
         EditorDiagnostics::pollNotices();
         showCrashNotice();
         mainToolbar->show();
-        // the footer takes the window's bottom edge first: the status bar, a side bar of what is left,
-        // goes above it (drawn first, it lay under the footer and nothing of it showed)
+        // the footer takes the window's bottom edge first and the status bar stacks above it (drawn
+        // first, it lay under the footer and nothing of it showed)
         showFooter();
         statusBar->show();
         showHangToast();
