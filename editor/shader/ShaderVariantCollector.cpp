@@ -1325,7 +1325,7 @@ namespace {
             if (text){
                 // a bitmap font's RGBA art (a coloured font, which its pixels may decide) draws as a
                 // texture, without a vertex colour unless it has a Text Effect (UISystem::createBitmapText)
-                if (pixelart::isBitmapFontPath(text->font[0].path))
+                if (::jasperengine::pixelart::isBitmapFontPath(text->font[0].path))
                     insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, false), id);
                 const bool sdf = (std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled;
                 if (textEffect)
