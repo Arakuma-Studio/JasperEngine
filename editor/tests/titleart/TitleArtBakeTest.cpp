@@ -12,6 +12,7 @@
 #include "titleart/runtime/TitleArtScheduler.h"
 #include "texsynth/SynthImage.h"
 #include "titleart/TitleArtBake.h"
+#include "titleart/TitleArtBuiltinChecks.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtRefs.h"
 #include "titleart/TitleArtRenderHost.h"
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 
 namespace TitleArtBakeTest_cpp {
 
@@ -216,6 +218,33 @@ TEST(TitleArtBakeTest, PixelGridIsWholePixelateCells) {
     doc.root["layers"][1]["effects"][0]["params"]["align"] = "layer";
     EXPECT_FALSE(titleArtPixelGrid(doc, &why));
     EXPECT_NE(why.find("Align: Layer"), std::string::npos) << why;
+}
+
+// #646: a missing asset names its layer and field, also for a layer inside a group. The layer's id
+// was read through a pointer into a copy of the document's layers that was gone by then (a
+// heap-use-after-free under ASan: get_title and check_title on a title with a missing font)
+TEST(TitleArtBakeTest, MissingAssetsNameTheirLayer) {
+    const fs::path dir = titleArtBakeScratch("missing");
+    FolderAssets assets(dir);
+    titleart::TitleArtDoc doc = titleart::makeNewTitleArt();
+    doc.root["layers"][0]["font"] = TJson{{"path", "fonts/missing.ttf"}, {"guid", ""}};
+    TJson child = doc.root["layers"][0];
+    child.erase("id");
+    child["name"] = "Inner";
+    child["font"] = TJson{{"path", "fonts/also-missing.ttf"}, {"guid", ""}};
+    doc.root["layers"].push_back(TJson{{"type", "group"}, {"name", "Group"}, {"children", TJson::array({child})}});
+    titleart::normalizeTitleArt(doc, nullptr);
+    const std::string top = doc.root["layers"][0].value("id", std::string());
+    const std::string inner = doc.root["layers"][1]["children"][0].value("id", std::string());
+    ASSERT_FALSE(top.empty());
+    ASSERT_FALSE(inner.empty());
+    const std::vector<titleart::TitleProblem> problems = titleArtMissingAssets(doc, assets);
+    std::map<std::string, std::string> byLayer;
+    for (const titleart::TitleProblem& p : problems) {
+        if (p.code == "asset_missing") byLayer[p.layer] = p.path;
+    }
+    EXPECT_EQ(byLayer[top], "font") << "the top-level layer's missing font";
+    EXPECT_EQ(byLayer[inner], "font") << "the grouped layer's missing font";
 }
 
 TEST(TitleArtBakeTest, BleedReach) {

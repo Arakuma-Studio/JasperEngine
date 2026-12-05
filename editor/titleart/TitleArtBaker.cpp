@@ -303,7 +303,7 @@ void TitleArtBakeJob::finishLanguages() {
 bool TitleArtBakeJob::setUp() {
     if (!languagesPlanned) planLanguages();
     status = titleArtStatusOf(project, documentPath, *doc, language);
-    const TJson& outputs = doc->root.contains("outputs") ? doc->root["outputs"] : TJson::array();
+    const TJson& outputs = doc->root.contains("outputs") ? doc->root["outputs"] : titleart::emptyJsonArray();
     std::vector<std::string> ids;
     for (const TJson& o : outputs) ids.push_back(str(o, "id"));
     for (const std::string& wanted : options.outputs) {

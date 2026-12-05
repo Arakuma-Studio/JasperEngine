@@ -74,7 +74,7 @@ namespace {
         const TJson* layer = nullptr;
         size_t i = 0;
         if (segments.size() >= 2 && segments[0].key == "layers" && segments[1].isIndex) {
-            const TJson& layers = root.contains("layers") ? root["layers"] : TJson::array();
+            const TJson& layers = root.contains("layers") ? root["layers"] : titleart::emptyJsonArray();
             if (segments[1].index >= layers.size()) return false;
             layer = &layers[segments[1].index];
             i = 2;
@@ -334,7 +334,7 @@ namespace {
         TJson list = TJson::array(), ops = TJson::array();
         for (const titleart::TitleProblem& p : missing) {
             list.push_back(p.toJson());
-            const TJson& fonts = p.detail.contains("fonts_with_it") ? p.detail["fonts_with_it"] : TJson::array();
+            const TJson& fonts = p.detail.contains("fonts_with_it") ? p.detail["fonts_with_it"] : titleart::emptyJsonArray();
             if (fonts.empty()) continue;
             const TJson* layer = titleart::findLayer(ctx.doc.root, p.layer);
             TJson fallbacks = layer && layer->contains("fallback_fonts") ? (*layer)["fallback_fonts"] : TJson::array();
@@ -417,7 +417,7 @@ namespace {
         }
         TJson list = TJson::array(), ops = TJson::array();
         std::set<std::string> names;
-        const TJson& exposed = ctx.doc.root.contains("exposed") ? ctx.doc.root["exposed"] : TJson::array();
+        const TJson& exposed = ctx.doc.root.contains("exposed") ? ctx.doc.root["exposed"] : titleart::emptyJsonArray();
         for (const titleart::TitleProblem& p : missing) {
             list.push_back(p.toJson());
             // "exposed[i].targets[t]"
@@ -933,7 +933,7 @@ namespace {
         struct Candidate { std::string layer, effect, type; size_t index; };
         std::vector<Candidate> candidates;
         titleart::forEachLayer(ctx.doc.root, [&](const TJson& layer, const TJson*, int) {
-            const TJson& effects = layer.contains("effects") ? layer["effects"] : TJson::array();
+            const TJson& effects = layer.contains("effects") ? layer["effects"] : titleart::emptyJsonArray();
             for (size_t i = 0; i < effects.size() && candidates.size() < 16; i++) {
                 if (effects[i].value("enabled", true)) candidates.push_back({str(layer, "id"), str(effects[i], "id"), str(effects[i], "type"), i});
             }
@@ -1003,7 +1003,7 @@ namespace {
         texsynth::Image image;
         std::string method = "faint edge pixels (0 < alpha < 16/255) whose colour differs from the nearest opaque colour by over 96 codes";
         int outputIndex = -1;
-        const TJson& outputs = ctx.doc.root.contains("outputs") ? ctx.doc.root["outputs"] : TJson::array();
+        const TJson& outputs = ctx.doc.root.contains("outputs") ? ctx.doc.root["outputs"] : titleart::emptyJsonArray();
         if (!ctx.file.empty() && !outputs.empty()) {
             const fs::path png = titleArtOutputPath(ctx.file, outputs[0]);
             texsynth::Image loaded;
