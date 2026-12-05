@@ -5,9 +5,9 @@ User docs: `docs/rendering/2d-sorting.md` and `docs/rendering/sprite-batch.md`.
 
 ## Defaults
 
-- A 2D scene without a Camera draws through its default orthographic camera (canvas pixels from
-  the bottom-left, y up; `jasper://docs/camera`, "A scene without a Camera"). Add a Camera for a
-  framing that does not follow the Game view's size.
+- A 2D scene draws its sprites through a Camera of its own: without one it draws no world ("No
+  cameras rendering", `jasper://docs/camera`). `create_entity {type: "camera"}` makes an orthographic
+  one in canvas pixels from the bottom-left, y up.
 - Sprite pivots: `create_entity {type: "sprite"}` makes a Bottom Left one (the Sprite's default),
   `set_sprite_frames {sheet}` the frame's own (From Frame), a Fluid Simulation Center. Set
   `sprite.pivotPreset` for another.
