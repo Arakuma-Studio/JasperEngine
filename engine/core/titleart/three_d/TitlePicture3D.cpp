@@ -5,6 +5,7 @@
 
 #include "TitlePicture3D.h"
 
+#include "titleart/TitleArtDoc.h"
 #include "titleart/render/TitleContent.h"
 
 #include <algorithm>
@@ -138,7 +139,7 @@ std::shared_ptr<TitlePicture3D> titleart::makeTitlePicture3D(const Json& layer, 
         for (int c = 0; c < 3; c++) out->face[i + c] = (uint8_t)((out->face[i + c] * a + 127) / 255);
     }
     // the edge: the nearest inside colours at <= 1024 px
-    const Json& trace = layer.contains("trace") && layer["trace"].is_object() ? layer["trace"] : Json::object();
+    const Json& trace = layer.contains("trace") && layer["trace"].is_object() ? layer["trace"] : titleart::emptyJsonObject();
     const int threshold = std::clamp(trace.value("threshold", 128), 1, 255);
     out->edgeAlpha = threshold / 255.0;
     const int factor = std::max(1, (int)std::ceil(std::max(image.width, image.height) / (double)EDGE_TEX_MAX));

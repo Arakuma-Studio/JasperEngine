@@ -3,6 +3,7 @@
 
 #include "TitleGlbWriter.h"
 
+#include "titleart/TitleArtDoc.h"
 #include "titleart/render/TitleContent.h"
 #include "titleart/render/TitleRenderServices.h"
 #include "titleart/three_d/Title3DMath.h"
@@ -342,7 +343,7 @@ TitleGlbResult editor::writeTitleGlb(const titleart::TitleArtDoc& doc, const tit
         w.model.nodes.push_back(node);
         w.model.scenes[0].nodes.push_back(nodeIndex);
         // rigged glyphs: children whose matrix is the rig about its pivot
-        const Json& chars = layer.contains("chars") ? layer["chars"] : Json::object();
+        const Json& chars = layer.contains("chars") ? layer["chars"] : titleart::emptyJsonObject();
         for (auto& [rig, rmesh] : riggedMeshes) {
             const titleart::TitleMeshRig& info = mesh->rigs[rig - 1];
             const std::string key = std::to_string(info.charIndex);
