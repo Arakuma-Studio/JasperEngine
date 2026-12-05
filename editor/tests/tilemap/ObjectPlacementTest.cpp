@@ -6,8 +6,9 @@
 // rectangle, isometric and hexagon Grids; values become per-property overrides; references by name
 // resolve to objects of the same operation, and an unresolved one fails the whole operation; one
 // undo step; Move Existing and Prevent per Level and per scene; the chain; the prefab's placement
-// block in its file (no key without one, a variant using its base's) and its undo. Each test runs a
-// headless project of its own. (AC13's Referenced By and delete-undo part is the field gizmos'.)
+// block in its file (no key without one, a variant using its base's), its undo, and a rewrite the
+// file's time and size do not show. Each test runs a headless project of its own. (AC13's
+// Referenced By and delete-undo part is the field gizmos'.)
 
 #include <gtest/gtest.h>
 
@@ -493,6 +494,22 @@ TEST_F(ObjectPlacement, PlacementBlockInTheFileVariantsAndUndo) {
     EXPECT_EQ(op::defaultPlacement("prefabs/Coin.prefab"), op::defaultPlacement("other/Coin.prefab"));
     const std::vector<Vector4>& colors = op::placementColors();
     EXPECT_NE(std::find(colors.begin(), colors.end(), op::defaultPlacement("prefabs/Coin.prefab").color), colors.end());
+}
+
+// R49: a block written again within one tick of a coarse file clock (NTFS's) and at the same size
+// is read again, not taken from what the file held before
+TEST_F(ObjectPlacement, PlacementBlockRewrittenInTheSameTickIsReadAgain) {
+    PrefabPlacement block;
+    const fs::path key = makePrefab("Key", {}, block);
+    ASSERT_EQ(op::placementOf(project.get(), key), block);
+    const fs::file_time_type written = fs::last_write_time(root / key);
+    const std::uintmax_t size = fs::file_size(root / key);
+    block.maxPerLevel = 1;
+    std::string error;
+    ASSERT_TRUE(op::setPlacement(project.get(), key, block, "Set Placement", error)) << error;
+    ASSERT_EQ(fs::file_size(root / key), size) << "maxPerLevel 0 and 1 are the same width";
+    fs::last_write_time(root / key, written);
+    EXPECT_EQ(op::placementOf(project.get(), key), block);
 }
 
 }
