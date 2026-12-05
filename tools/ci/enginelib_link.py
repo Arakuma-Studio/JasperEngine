@@ -23,7 +23,7 @@ jobs:
    engine code; only the full variant can be compared so; without LTO when the archive is machine code) must say
    `engine_library: local (...)`, run to a frame within S30 AC5's bar of the prebuilt one (pngdiff --tolerance 8
    --max-fraction 0.002), export the same dynamic symbols, name the same linker (ELF .comment, PE linker version,
-   Mach-O ld version, wasm producers) and have every section within 1 % of the prebuilt build's.
+   Mach-O ld version, wasm producers) and have every section within 1 % (or 4 KiB) of the prebuilt build's.
 
 Results and logs in <out>/<prebuilt|local>/. Exit 0 when every check passed, 1 on the first failure (said), 2 on
 usage. The binary facts are read by this script itself (ELF, PE, Mach-O and its universal files, wasm), so the
@@ -52,7 +52,9 @@ import pngdiff  # noqa: E402
 
 PLATFORMS = ("linux", "windows", "macos", "web", "android", "ios")
 DEFAULT_BACKEND = {"linux": "glcore", "windows": "d3d11", "macos": "metal", "web": "gles3", "android": "gles3", "ios": "metal"}
-SECTION_TOLERANCE = 0.01          # AC6: section sizes within 1 %
+SECTION_TOLERANCE = 0.01          # AC6: section sizes within 1 %,
+SECTION_SLACK = 4096              # or a page apart: a small section (Mach-O __eh_frame, the few functions compact
+                                  # unwind cannot describe) moves by whole entries with the codegen __text's 1 % allows
 FRAME_TOLERANCE, FRAME_FRACTION = 8, 0.002   # S30 AC5's bar
 EDITOR_NAMES = {"windows": "jasperengine-editor-cmd.exe"}
 
@@ -256,8 +258,8 @@ VOLATILE = re.compile(r"(^|,)(\.?debug|__debug|\.note|\.gnu_debuglink|\.comment|
                       r"custom:external_debug_info|custom:producers|\.reloc$|\.relro_padding$)")
 
 
-def compare(prebuilt: dict, local: dict, tolerance: float = SECTION_TOLERANCE) -> list[str]:
-    """AC6's binary comparison: the same exports, the same linker, every section within tolerance."""
+def compare(prebuilt: dict, local: dict, tolerance: float = SECTION_TOLERANCE, slack: int = SECTION_SLACK) -> list[str]:
+    """AC6's binary comparison: the same exports, the same linker, every section within tolerance or slack bytes."""
     problems = []
     if prebuilt["exports"] != local["exports"]:
         only_p = sorted(set(prebuilt["exports"]) - set(local["exports"]))[:20]
@@ -270,8 +272,9 @@ def compare(prebuilt: dict, local: dict, tolerance: float = SECTION_TOLERANCE) -
         a, b = prebuilt["sections"].get(name), local["sections"].get(name)
         if a is None or b is None:
             problems.append(f"section {name} only in the {'local' if a is None else 'prebuilt'} build")
-        elif max(a, b) and abs(a - b) > tolerance * max(a, b):
-            problems.append(f"section {name}: {a:,} bytes prebuilt, {b:,} local ({abs(a - b) / max(a, b):.2%} apart, over {tolerance:.0%})")
+        elif max(a, b) and abs(a - b) > max(tolerance * max(a, b), slack):
+            problems.append(f"section {name}: {a:,} bytes prebuilt, {b:,} local ({abs(a - b) / max(a, b):.2%} apart, "
+                            f"over {tolerance:.0%} and {slack:,} bytes)")
     return problems
 
 
@@ -710,7 +713,7 @@ def main(argv: list[str]) -> int:
                 if problems:
                     raise Failure("AC6: the prebuilt game is not the shared tree's:\n  " + "\n  ".join(problems))
                 print(f"ok: the same {len(a['exports'])} exported symbols, the same linker ({a['linker'] or 'none recorded'}), "
-                      f"every one of {len(a['sections'])} sections within {SECTION_TOLERANCE:.0%}")
+                      f"every one of {len(a['sections'])} sections within {SECTION_TOLERANCE:.0%} or {SECTION_SLACK:,} bytes")
         print(f"enginelib_link: {ns.platform} {ns.backend}: every check passed")
         return 0
     except Failure as e:

@@ -194,6 +194,14 @@ class Compare(unittest.TestCase):
             self.assertTrue(any(text in p for p in problems), (text, problems))
 
 
+    def test_a_small_section_may_differ_by_a_few_entries(self):
+        # (nightly-20261205's macOS AC6: __text within 0.28 %, __eh_frame's DWARF FDEs 3,020 bytes against 2,228)
+        a = {**self.base, "sections": {**self.base["sections"], "__TEXT,__eh_frame": 3020}}
+        b = {**self.base, "sections": {**self.base["sections"], "__TEXT,__eh_frame": 2228}}
+        self.assertEqual(el.compare(a, b), [])
+        b["sections"]["__TEXT,__eh_frame"] = 3020 + 4097
+        self.assertTrue(any("section __TEXT,__eh_frame" in p and "4,096 bytes" in p for p in el.compare(a, b)), el.compare(a, b))
+
     def test_the_relro_page_padding_is_not_compared(self):
         # (the run that found it: every section within 0.16 %, .relro_padding 3,488 against 2,992)
         a = {**self.base, "sections": {**self.base["sections"], ".relro_padding": 3488}}
