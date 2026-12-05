@@ -6159,8 +6159,12 @@ bool RenderSystem::loadBloomProgram(BloomProgramKind kind){
     const uint32_t* properties = BLOOM_PROGRAM_PROPERTIES;
     // the variant may still be building (async in the editor, at runtime without precompiled ones)
     std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLOOM, properties[kind]);
-    if (!shader || !shader->isCreated())
+    if (!shader || !shader->isCreated()){
+        // (a variant that failed to build is not waited for: the chain stays out)
+        if (!ShaderPool::isShaderBuildFailed(ShaderType::BLOOM, properties[kind]))
+            postChainWaits++;
         return false;
+    }
     program.shader = shader;
 
     ShaderData& shaderData = shader.get()->shaderData;

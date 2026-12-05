@@ -655,6 +655,9 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
     // a texture still loading (a particle sprite the effect draws for the first time) draws
     // nothing of itself: that frame is not the effect's, and a second run would differ (AC29)
     const uint32_t loadingBefore = Texture::getLoadingAnswerCount();
+    // a Look's bloom (blur, halation) chain whose program still builds is left out of the frame:
+    // the first Look sheet of a session showed its first row without the glow (AC29)
+    const uint32_t chainWaitsBefore = render.getPostChainWaitCount();
     if (screen.impactLive()){
         // an Impact Frame reads the frame: a second draw of it, only while one is live (R53)
         if (!frameCopy.isCreated() || (int)frameCopy.getWidth() != width || (int)frameCopy.getHeight() != height){
@@ -678,6 +681,10 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
     // a frame drawn before lacks them (Ink and Paper showed its dark scene, not its paper)
     if (lookOn && !render.isPostProcessChainLoaded()){
         waitingFor = "the Look's passes";
+        return Status::Wait;
+    }
+    if (render.getPostChainWaitCount() != chainWaitsBefore){
+        waitingFor = "the Look's bloom and blur programs";
         return Status::Wait;
     }
     if (Texture::getLoadingAnswerCount() != loadingBefore){
