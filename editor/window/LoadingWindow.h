@@ -11,18 +11,17 @@ namespace jasperengine::editor {
 
     class LoadingWindow {
     private:
-        bool wasShowing = false;
         bool logoLoaded = false;
         Texture logo;
 
     public:
         void show();
-        // The build progress popup, for this frame's state of the builds (show gives it)
-        void showBuilds(bool hasBuilds);
+        // The background builds' progress on the status bar, for this frame's state of the builds:
+        // count, bar and their list in its tooltip. Nothing when none runs
+        static void showBuilds(bool hasBuilds);
 
     private:
         void drawProjectOverlay(const std::string& status);
-        void drawProgressModal(const OverallBuildProgress& progress);
     };
 
 }

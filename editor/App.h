@@ -526,7 +526,7 @@ namespace jasperengine::editor{
         void showImGuiMenu(const PlatformMenuModel& menu);
         void showMenu();
         void showAlert();
-        void showFooter();
+        float showFooter();
         // "JasperEngine closed unexpectedly last time" under the menu bar, after the S03
         // recovery modal (Preferences > Diagnostics > Show Crash Notice On Startup)
         void showCrashNotice();

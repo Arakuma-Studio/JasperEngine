@@ -10,8 +10,13 @@
 #include "window/EditorFilePicker.h"
 #include "window/EditorModal.h"
 #include "window/LoadingWindow.h"
+#include "shortcuts/Chord.h"
+#include "shortcuts/CommandCatalog.h"
+#include "shortcuts/ShortcutDispatcher.h"
+#include "shortcuts/ShortcutTestSupport.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "thread/ResourceProgress.h"
 
 #include <atomic>
@@ -493,12 +498,13 @@ TEST(EditorModalTest, ChoiceOfALabel) {
     EXPECT_EQ(EditorModal::choiceOf("Open##id"), "open");
 }
 
-// ------------------------------------------------------------------ the Loading popup
+// ------------------------------------------------------------------ the background builds' progress
 
 namespace {
 
-    // A popup opened once, as most dialogs are, and the build progress, in one frame's order
-    struct DialogAndBuilds {
+    // A focused panel, a dialog when asked for, and the status bar with the builds' progress, in one
+    // frame's order (App::show)
+    struct PanelAndBuilds {
         ModalContext ui;
         LoadingWindow loading;
         bool ask = false;
@@ -506,6 +512,8 @@ namespace {
 
         void frame() {
             ui.frame([this]() {
+                ImGui::Begin("Panel");
+                ImGui::End();
                 if (ask) {
                     ImGui::OpenPopup("Question");
                     ask = false;
@@ -515,18 +523,28 @@ namespace {
                     answered = false;
                     ImGui::EndPopup();
                 }
+                ImGui::Begin("##StatusBar", nullptr, ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
                 loading.showBuilds(ResourceProgress::hasActiveBuilds());
+                ImGui::End();
             });
         }
 
-        bool loadingIsOpen() {
-            bool open = false;
-            ui.frame([&]() {
-                open = ImGui::IsPopupOpen("Loading");
-                if (EditorModal::begin("Question")) ImGui::EndPopup();
-                loading.showBuilds(ResourceProgress::hasActiveBuilds());
+        void focusPanel() {
+            ui.frame([]() {
+                ImGui::Begin("Panel");
+                ImGui::End();
+                ImGui::SetWindowFocus("Panel");
             });
-            return open;
+        }
+
+        // what App::shortcutState reads
+        static bool popupOpen() {
+            return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        }
+
+        static std::string focused() {
+            const ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow;
+            return nav && nav->RootWindow ? std::string(nav->RootWindow->Name) : std::string();
         }
 
         std::string reported() {
@@ -539,60 +557,49 @@ namespace {
 
 }
 
-TEST(EditorModalLoadingTest, ADialogAskedForOnceSurvivesABuildThatStartsAfterIt) {
-    DialogAndBuilds editor;
-    editor.ask = true;
+// owner decision 2026-12-05: the progress was a modal that took the keys from the focused window
+// (#765's R went to it) and dimmed the editor; now it is a status bar segment
+TEST(EditorModalLoadingTest, ABuildInProgressTakesNeitherTheFocusNorTheKeys) {
+    PanelAndBuilds editor;
     editor.frame();
-    EXPECT_EQ(editor.reported(), "Question");
-
+    editor.focusPanel();
     ResourceProgress::startBuild(TEST_BUILD, ResourceType::Shader, "s69");
     for (int i = 0; i < 4; i++) {
         editor.frame();
-        EXPECT_EQ(editor.reported(), "Question") << "frame " << i << ": the progress must not take its place";
+        EXPECT_FALSE(PanelAndBuilds::popupOpen()) << "frame " << i << ": no popup while it builds";
+        EXPECT_EQ(PanelAndBuilds::focused(), "Panel") << "frame " << i << ": the panel keeps the keys";
     }
-    EXPECT_FALSE(editor.loadingIsOpen()) << "the progress waits for the dialog";
 
-    // answered: the progress the builds still owe comes up, and ends with them
-    editor.answered = true;
-    editor.frame();
-    editor.frame();
-    EXPECT_TRUE(editor.loadingIsOpen());
-    EXPECT_EQ(editor.reported(), "") << "a progress popup is not a dialog";
+    // a shortcut pressed meanwhile runs (the dispatcher stops every key while a popup is open)
+    test::RecordingCatalog recording;
+    ShortcutDispatcher dispatcher(recording.catalog);
+    ShortcutState state;
+    state.popupOpen = PanelAndBuilds::popupOpen();
+    const Chord save = Chord::parse("Ctrl+S").value();
+    EXPECT_EQ(dispatcher.process(test::FakeKeys::press(save), state), std::vector<std::string>{"file.save"});
+
     ResourceProgress::completeBuild(TEST_BUILD);
     editor.frame();
-    editor.frame();
-    EXPECT_FALSE(editor.loadingIsOpen());
-
-    // nothing of it is left to hold back the next builds' progress
-    ResourceProgress::startBuild(TEST_BUILD + 2, ResourceType::Shader, "s69");
-    editor.frame();
-    EXPECT_TRUE(editor.loadingIsOpen());
-    ResourceProgress::completeBuild(TEST_BUILD + 2);
-    editor.frame();
-    editor.frame();
-    EXPECT_FALSE(editor.loadingIsOpen());
+    EXPECT_EQ(PanelAndBuilds::focused(), "Panel");
 }
 
-TEST(EditorModalLoadingTest, ADialogAskedForDuringABuildOpensAndTheProgressComesBack) {
-    DialogAndBuilds editor;
+TEST(EditorModalLoadingTest, ADialogAskedForDuringABuildIsTheOneReported) {
+    PanelAndBuilds editor;
     ResourceProgress::startBuild(TEST_BUILD + 1, ResourceType::Shader, "s69");
     editor.frame();
-    EXPECT_TRUE(editor.loadingIsOpen());
+    EXPECT_EQ(editor.reported(), "") << "a build's progress is not a dialog";
 
     editor.ask = true;
     editor.frame();
     editor.frame();
     EXPECT_EQ(editor.reported(), "Question") << "asked for while shaders build";
-    EXPECT_FALSE(editor.loadingIsOpen());
 
     editor.answered = true;
     editor.frame();
     editor.frame();
-    EXPECT_TRUE(editor.loadingIsOpen()) << "the builds are not done";
+    EXPECT_EQ(editor.reported(), "");
+    EXPECT_FALSE(PanelAndBuilds::popupOpen()) << "the builds are not done, and nothing comes back over the editor";
     ResourceProgress::completeBuild(TEST_BUILD + 1);
-    editor.frame();
-    editor.frame();
-    EXPECT_FALSE(editor.loadingIsOpen());
 }
 
 // ------------------------------------------------------------------ file pickers
