@@ -3345,8 +3345,10 @@ void editor::App::show(){
         EditorDiagnostics::pollNotices();
         showCrashNotice();
         mainToolbar->show();
-        statusBar->show();
+        // the footer takes the window's bottom edge first: the status bar, a side bar of what is left,
+        // goes above it (drawn first, it lay under the footer and nothing of it showed)
         showFooter();
+        statusBar->show();
         showHangToast();
     }
 
