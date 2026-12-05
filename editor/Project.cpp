@@ -7476,6 +7476,10 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     scene->getSystem<CullingSystem>()->setPaused(pause);
     scene->getSystem<ActionSystem>()->setPaused(pause);
     scene->getSystem<PoseAnimatorSystem>()->setPaused(pause);
+    // the Animators hold with the game: a paused Play's frames still update the scene, and an
+    // Animator advanced by them while every other animation held (#646); edit mode previews one
+    // through AnimatorSystem::preview
+    scene->getSystem<AnimatorSystem>()->setPaused(pause);
     scene->getSystem<AudioSystem>()->setPaused(pause);
     // Edit mode: only the previewed (selected) Particle Systems simulate, driven by the editor
     scene->getSystem<ParticleSubsystem>()->setPaused(pause);

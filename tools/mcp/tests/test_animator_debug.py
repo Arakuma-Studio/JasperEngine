@@ -78,6 +78,12 @@ async def test_live_fields_equal_the_inspector(ed: Editor):
         await ed.call("wait", game_seconds=0.3)
         await ed.call("play", action="pause")
         state = await live(ed)
+        # #646: paused, the Animator holds: its state time and its numbers stay what the last frame left
+        await ed.call("wait", frames=5)
+        held = await live(ed)
+        ed.check_eq(held["layers"][0]["normalized_time"], state["layers"][0]["normalized_time"], "paused: the state time holds")
+        ed.check_eq(held["ik"], state["ik"], "paused: the IK numbers hold")
+        ed.check_eq(held["root_motion"], state["root_motion"], "paused: the root motion numbers hold")
         arm, lock = state["ik"]
         ed.check(arm["weight"] == 1 and arm["reached"] is False and arm["reach_error_mm"] > 1000,
                  f"the arm's target is 40 m up: not reached, the miss in mm: {arm}")
