@@ -20,7 +20,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <deque>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -653,24 +652,11 @@ NotificationSink progressSink(const Options& o) {
 // An attached editor that stopped answering (#706): whether it still runs, and when it does not, the
 // end of its editor.log (the crash handler writes its FATAL line and backtrace there). A spawned
 // editor's client says that itself (StdioClient::lossText).
-std::string attachedEditorState(const Session& session) {
+// A call that timed out has a live editor by definition: it is not waited for.
+std::string attachedEditorState(const Session& session, bool timedOut) {
     const Json& pid = session.editor.is_object() && session.editor.contains("pid") ? session.editor["pid"] : Json();
     if (!pid.is_number_integer()) return {};
-    const int id = pid.get<int>();
-    if (mcp::editorProcessAlive(id)) return "\nthe editor (pid " + std::to_string(id) + ") is still running";
-    std::string text = "\nthe editor (pid " + std::to_string(id) + ") is no longer running";
-    std::ifstream log(session.editorLog);
-    std::deque<std::string> tail;
-    std::string line;
-    while (log && std::getline(log, line)) {
-        tail.push_back(line);
-        if (tail.size() > 15) tail.pop_front();
-    }
-    if (!tail.empty()) {
-        text += "; " + session.editorLog.generic_string() + " ends:";
-        for (const std::string& item : tail) text += "\n" + item;
-    }
-    return text;
+    return mcp::lostEditorState(pid.get<int>(), session.editorLog, timedOut ? std::chrono::milliseconds(0) : mcp::kLostEditorExitWait);
 }
 
 Json toolCall(Session& session, const Options& o, const std::string& tool, const Json& args) {
@@ -678,7 +664,8 @@ Json toolCall(Session& session, const Options& o, const std::string& tool, const
         return session.client->request("tools/call", Json{{"name", tool}, {"arguments", args}}, o.timeout, progressSink(o));
     } catch (const ClientError& e) {
         if (e.exitCode != Connection || session.spawned || std::string(e.what()).find("interrupted") != std::string::npos) throw;
-        throw ClientError(Connection, std::string(e.what()) + attachedEditorState(session));
+        const std::string what = e.what();
+        throw ClientError(Connection, what + attachedEditorState(session, what.find(" timed out after ") != std::string::npos));
     }
 }
 
