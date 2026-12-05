@@ -1709,7 +1709,7 @@ it; the next run's `changes` reads it.
   both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
-  labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
+  labelled `nightly`, and the first green run of `main` closes it. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
   are kept); the slow lanes do not hold it back.
 - **Who starts the scheduled workflows**: GitHub's `schedule` is best effort (a 03:17 nightly fired 10 h late,
   the next not at all), so a cron job on the CI host (`trigger-scheduled.sh`, outside the repository) dispatches
@@ -1781,7 +1781,8 @@ it; the next run's `changes` reads it.
 - **Advisory run**: its report heads the job summary; a failing, cancelled or missing job opens or
   comments on the issue labelled `advisory-red`, and the first green run closes it (above).
 - **`main`**: a failed push opens or updates the issue labelled `ci-red`, and comments on the PR that
-  made the commit.
+  made the commit; the first green push closes it with a link to its run (not a push a newer one
+  superseded, which built nothing).
 - **Each run**: the same text in the job summaries; per lane the artifacts `ci-report-<lane>` (JSON:
   failures, test counts, commands, timings, disk) and `test-results-<lane>`, kept 14 days.
 
