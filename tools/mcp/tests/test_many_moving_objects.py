@@ -13,6 +13,13 @@ same frames. Each variant runs in three editors one after another: the change on
 again. Each measures 300 frames after a warm-up: the frame times (mean, p5, p50, p95, FPS), then a
 300-frame profile capture, per stage the main thread's mean, p50 and p95. The numbers are a benchmark
 ([bench] lines): the checks only hold what every renderer must give (the coins exist and move).
+
+That is the benchmark run: JASPER_MCP_PERF_SLACK set (the benchmark run's marker, docs/testing.md) or any
+JASPER_BENCH_* variable, on a quiet machine, for example
+  JASPER_MCP_PERF_SLACK=1 MCP_SUITE=all tools/build.sh mcp-tests tools/mcp/tests/test_many_moving_objects.py
+(the GPU lane for a GPU's numbers). Any other run (the nightly's full suite, on a software renderer) is a smoke
+run of the same scene and scripts: 300 coins, a few frames, one phase in the file's editor; the checks are
+the same.
 """
 
 from __future__ import annotations
@@ -20,15 +27,20 @@ from __future__ import annotations
 import os
 import statistics
 
+import harness
 from harness import Editor
 
 EDITOR = {"create": True}
-CI_EXCLUDED = "a benchmark of 10,000 GameObjects, five variants in three editors each (about an hour): run by hand on a quiet machine"
+CI_EXCLUDED = ("a benchmark of 10,000 GameObjects in three editors per variant (an hour) when JASPER_MCP_PERF_SLACK or a "
+               "JASPER_BENCH_* variable is set; else a smoke run of 300 (the nightly's full suite)")
 TIMEOUT = 5400
 
-COUNT = int(os.environ.get("JASPER_BENCH_OBJECTS", "10000"))
-FRAMES = int(os.environ.get("JASPER_BENCH_FRAMES", "300"))
-WARMUP = int(os.environ.get("JASPER_BENCH_WARMUP", "120"))
+# the benchmark run (the module docstring), else a smoke run of the same code
+BENCH_VARIABLES = ("JASPER_BENCH_OBJECTS", "JASPER_BENCH_FRAMES", "JASPER_BENCH_WARMUP", "JASPER_BENCH_OFF_ENV")
+BENCHMARK = harness.perf_slack() > 0 or any(os.environ.get(name) for name in BENCH_VARIABLES)
+COUNT = int(os.environ.get("JASPER_BENCH_OBJECTS", "10000" if BENCHMARK else "300"))
+FRAMES = int(os.environ.get("JASPER_BENCH_FRAMES", "300" if BENCHMARK else "10"))
+WARMUP = int(os.environ.get("JASPER_BENCH_WARMUP", "120" if BENCHMARK else "5"))
 # the stages reported (the main thread's time per frame, scopes included in their parents)
 STAGES = ("Engine onUpdate", "Lua", "Render Transforms", "Render Objects", "Render Object Scan", "Render Frame Lights", "Render Shadow Casters",
           "Render Instance Views", "Render Instance Buffers", "Render Shadow Maps", "Render Shadow Caster List",
@@ -216,6 +228,8 @@ def phase_env() -> list[tuple[str, dict]]:
         if "=" in item:
             name, value = item.split("=", 1)
             off[name.strip()] = value.strip()
+    if not BENCHMARK:
+        return [("smoke", {})]
     return [("on", {}), ("off" if off else "on (no switch)", off), ("on again", {})]
 
 
@@ -230,9 +244,13 @@ async def measure(ed: Editor, mode: str, shadows: bool) -> dict:
     results = []
     for phase, env in phase_env():
         load = os.getloadavg()
-        async with Editor(project=ed.project, env=env, label=f"bench-{mode}-{phase.replace(' ', '-')}") as run:
-            opened = (await run.call("open_scene", scene="scenes/ManyMoving.scene"))["scene"]["id"]
-            result = await measure_one(run, opened, mode)
+        if BENCHMARK:
+            async with Editor(project=ed.project, env=env, label=f"bench-{mode}-{phase.replace(' ', '-')}") as run:
+                opened = (await run.call("open_scene", scene="scenes/ManyMoving.scene"))["scene"]["id"]
+                result = await measure_one(run, opened, mode)
+        else:
+            # (the smoke run: the file's editor, which made the scene)
+            result = await measure_one(ed, scene, mode)
         result.update(phase=phase, env=env, load=[round(x, 2) for x in load])
         results.append(result)
         f, c = result["frame_ms"], result["cpu_ms"]
