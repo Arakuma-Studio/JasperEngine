@@ -3192,6 +3192,15 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         root["physicsQueries"] = queriesNode;
     }
 
+    // Project Settings > Physics 2D > New Scenes: only when one is on (missing: off, every project before it)
+    if (project->getPhysics2DNewSceneSettings() != Physics2DNewSceneSettings()) {
+        const Physics2DNewSceneSettings& newScenes = project->getPhysics2DNewSceneSettings();
+        YAML::Node newScenesNode;
+        newScenesNode["continuousChains"] = newScenes.continuousChains;
+        newScenesNode["continuousPairs"] = newScenes.continuousPairs;
+        root["physics2DNewScenes"] = newScenesNode;
+    }
+
 
     {
         YAML::Node exportNode;
@@ -4362,6 +4371,19 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             Out::warning("Ignoring physicsQueries in project settings: not a map");
         }
         project->setPhysicsQuerySettings(queries);
+    }
+
+    {
+        // Project Settings > Physics 2D > New Scenes; missing: off
+        Physics2DNewSceneSettings newScenes;
+        const YAML::Node newScenesNode = node["physics2DNewScenes"];
+        if (newScenesNode && newScenesNode.IsMap()) {
+            if (newScenesNode["continuousChains"]) newScenes.continuousChains = YamlNumbers::as<bool>(newScenesNode["continuousChains"]);
+            if (newScenesNode["continuousPairs"]) newScenes.continuousPairs = YamlNumbers::as<bool>(newScenesNode["continuousPairs"]);
+        } else if (newScenesNode) {
+            Out::warning("Ignoring physics2DNewScenes in project settings: not a map");
+        }
+        project->setPhysics2DNewSceneSettings(newScenes);
     }
 
 

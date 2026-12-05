@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: 1ea057d808155377dc83e6b664bb85d6
-id: 1007629996
+guid: a4e678f23179ce4a03218b7b2412a963
+id: 425599879
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -28,6 +28,8 @@ scene:
   ssrBlur: 0
   gravity2D: [0, -9.81]
   gravity3D: [0, -9.81, 0]
+  physics2DContinuousChains: true
+  physics2DContinuousPairs: true
   fixedResolutionEnabled: false
   fixedResolutionWidth: 640
   fixedResolutionHeight: 360
@@ -245,7 +247,7 @@ entities:
               emissiveTexCoord: 0
               normalTexCoord: 0
               name: assets/materials/Ground.material
-              nameGuid: 2e78d3ffd44939fa8598823e3e6c5ad3
+              nameGuid: 6df43d398f3c8ed23cb6d55c0980e245
             textureRect: [0, 0, 1, 1]
             primitiveType: triangles
             vertexCount: 6

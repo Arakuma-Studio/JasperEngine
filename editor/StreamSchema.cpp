@@ -83,6 +83,8 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             "audio", "physics3DWorld", "playerCrash", "presentation", "shaderGlobals", "uiScale",
             // Project Settings > Physics / Physics 2D > Queries Hit Triggers (spatial queries)
             "physicsQueries",
+            // Project Settings > Physics 2D > New Scenes (physics2d-new-scene-defaults)
+            "physics2DNewScenes",
             // S87: Project Settings > Localization
             "localization",
             // S95: Project Settings > Time and Input > Simulate Touch From Mouse

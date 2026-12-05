@@ -146,6 +146,7 @@ namespace jasperengine::editor {
         std::unique_ptr<PixelArtPresetDialog> m_presetDialog;
         Physics3DWorldSettings m_physics3DWorld;
         PhysicsQuerySettings m_physicsQueries;
+        Physics2DNewSceneSettings m_physics2DNewScenes;
         int m_particleWorldBudget = 0;
         ParticleQaSettings m_particleQa;
         procmat::ProcMatQaSettings m_procMatQa;
