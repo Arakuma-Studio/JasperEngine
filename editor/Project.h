@@ -1629,6 +1629,8 @@ namespace jasperengine::editor{
         void clearPlayPrefabTemplates();
 
         void pauseEngineScene(Scene* scene, bool pause) const;
+        // a running Play's pause, resume and step: pauseEngineScene and the Animators
+        void holdPlayScene(Scene* scene, bool hold) const;
         // Edit mode: every Vertex Animator previewing in an open scene or prefab stage goes back
         // to its start with Preview off (play, saves: vertex animation spec 3.6)
         void stopVertexAnimatorPreviews();

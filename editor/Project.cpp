@@ -7468,6 +7468,14 @@ std::vector<editor::SceneScriptSource> editor::Project::collectAllSceneCppScript
     return mergedScripts;
 }
 
+void editor::Project::holdPlayScene(Scene* scene, bool hold) const{
+    pauseEngineScene(scene, hold);
+    // the Animators hold with a paused Play: its frames still update the scene, and an Animator
+    // went on advancing while every other animation held (#646). Not in edit mode, where the
+    // system's update loads the clips the Inspector and get_animator bind with
+    scene->getSystem<AnimatorSystem>()->setPaused(hold);
+}
+
 void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     // the scene clock (the water's waves) holds with the bodies; a stopped scene's moves by the
     // Scene view's Always Refresh (updateSceneRender)
@@ -7905,6 +7913,7 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         // and the Animators' runtimes: parameters, layer weights and states start from the
         // controller's at the next Play (the snapshot below decodes over the live components)
         sceneProject->scene->getSystem<AnimatorSystem>()->resetAnimators();
+        sceneProject->scene->getSystem<AnimatorSystem>()->setPaused(false);
         // and the Animation Players (animation clips spec 3.3)
         sceneProject->scene->getSystem<ActionSystem>()->resetPlayers();
         // and the Vertex Animators (vertex animation spec 3.4)
@@ -12598,7 +12607,7 @@ void editor::Project::pause(uint32_t sceneId) {
 
             for (const auto& entry : runtimeScenesCopy) {
                 if (!runtimeSceneOf(entry)) continue;
-                pauseEngineScene(runtimeSceneOf(entry), true);
+                holdPlayScene(runtimeSceneOf(entry), true);
             }
             Engine::pauseGameEvents(true);
             sceneProject->playState = ScenePlayState::PAUSED;
@@ -12630,7 +12639,7 @@ void editor::Project::resume(uint32_t sceneId) {
 
             for (const auto& entry : runtimeScenesCopy) {
                 if (!runtimeSceneOf(entry)) continue;
-                pauseEngineScene(runtimeSceneOf(entry), false);
+                holdPlayScene(runtimeSceneOf(entry), false);
             }
             Engine::pauseGameEvents(false);
             sceneProject->playState = ScenePlayState::PLAYING;
@@ -12947,7 +12956,7 @@ bool editor::Project::beginStepFrame(uint32_t sceneId) {
     // Unpaused for this one draw only: no onResume/onPause, like a single frame
     // of a game that never stopped
     for (const auto& entry : runtimeScenesCopy) {
-        if (runtimeSceneOf(entry)) pauseEngineScene(runtimeSceneOf(entry), false);
+        if (runtimeSceneOf(entry)) holdPlayScene(runtimeSceneOf(entry), false);
     }
     Engine::pauseGameEvents(false);
 
@@ -12972,7 +12981,7 @@ void editor::Project::endStepFrame(uint32_t sceneId) {
         }
     }
     for (const auto& entry : runtimeScenesCopy) {
-        if (runtimeSceneOf(entry)) pauseEngineScene(runtimeSceneOf(entry), true);
+        if (runtimeSceneOf(entry)) holdPlayScene(runtimeSceneOf(entry), true);
     }
     Engine::pauseGameEvents(true);
 }
@@ -13139,7 +13148,7 @@ Scene* editor::Project::createPersistentRuntimeScene() {
     setRuntimeCamera(entry);
     prepareRuntimeScene(entry);
     if (mainSceneProject->playState == ScenePlayState::PAUSED) {
-        pauseEngineScene(entry.copy->scene, true);
+        holdPlayScene(entry.copy->scene, true);
     }
     {
         std::scoped_lock lock(playSessionMutex);

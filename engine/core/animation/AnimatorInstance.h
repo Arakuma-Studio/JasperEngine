@@ -337,6 +337,13 @@ namespace jasperengine::anim{
         // the bind (each delta turned by the yaw before it): debug readouts (S77 R36)
         Vector3 rootMotionTotal = Vector3(0, 0, 0);
         float rootMotionTotalYaw = 0.0f;                // radians
+        // the root motion of the last update that advanced time, for the debug rates (m/s, deg/s):
+        // an update with a zero step (a paused or held Play frame) keeps it, as it keeps the IK
+        // runs' footVelocity, so a paused Animator reads the rates it had, not zero
+        bool rateRootMotion = false;
+        Vector3 rateRootDelta = Vector3(0, 0, 0);       // rig space
+        float rateRootYaw = 0.0f;                       // radians
+        float rateDeltaTime = 0.0f;                     // seconds (unscaled)
         // the values of the property rows that wait for the main thread (RigProperty::inWave
         // false), by rig channel: sized at bind, filled by the wave, applied by AnimatorSystem
         std::vector<float> deferredProperties;
@@ -475,8 +482,9 @@ namespace jasperengine::anim{
         bool isInTransition(int layer) const;
         float transitionProgress(int layer) const;
 
-        // nothing solves this frame (disabled, culled): no constraint reports a stale outcome
-        void clearIKResults();
+        // nothing solves this frame (disabled, culled): no constraint reports a stale outcome;
+        // velocities false keeps the feet's velocities (a zero step measures none)
+        void clearIKResults(bool velocities = true);
 
         // true the first time a message is given (the caller logs it): one warning per name
         bool warnOnce(const std::string& message);
