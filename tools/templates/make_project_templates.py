@@ -128,16 +128,29 @@ async def main_scene(ed: Editor, type_: str) -> int:
     return sid
 
 
+async def main_camera(ed: Editor, sid: int, type_: str) -> None:
+    """The scene's "Main Camera", as Unity's new scene has: a 3D one at Unity's pose and lens (10 m
+    back, 1 m up, facing the origin; 60 degrees, 0.3 to 1000 m), a 2D one spanning the canvas in
+    pixels, as the editor's 2D cameras do. Without one a scene draws no world (No cameras rendering)."""
+    if type_ == "3D":
+        await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[0, 1, -10],
+                      rotation={"euler": [0, 180, 0]}, values={"camera": {"yfov": 1.0472, "near": 0.3, "far": 1000}})
+    else:
+        await ed.call("create_entity", scene=sid, type="camera", name="Main Camera")
+
+
 async def build_empty(ed: Editor) -> None:
     sid = await main_scene(ed, "3D")
     tree = await ed.call("get_scene_tree", scene=sid, format="json")
     doomed = [n["id"] for n in nodes_of(tree) if n["name"] in ("Directional Light", "Skybox")]
     if doomed:
         await ed.call("delete_entities", scene=sid, entities=doomed)
+    await main_camera(ed, sid, "3D")
 
 
 async def build_3d(ed: Editor) -> None:
     sid = await main_scene(ed, "3D")
+    await main_camera(ed, sid, "3D")
     ground = (await ed.call("create_entity", scene=sid, type="plane", name="Ground", scale=[2, 1, 2]))["entity_id"]
     await ed.call("create_material", path=ASSETS + "materials/Ground", scene=sid, entity=ground,
                   values={"baseColorFactor": [0.42, 0.45, 0.4, 1.0], "roughnessFactor": 0.9})
@@ -149,6 +162,7 @@ async def build_2d(ed: Editor) -> None:
     await ed.call("set_project_settings", values={"graphics.canvas_width": 1280, "graphics.canvas_height": 720,
                                                    "graphics.scaling_mode": "letterbox"})
     sid = await main_scene(ed, "2D")
+    await main_camera(ed, sid, "2D")
     art = await ed.call("generate_placeholder_art", path=ASSETS + "sprites/player.png", width=64, height=64, shape="rounded_rect",
                         corner_radius=12, color="#F2B33D", outline_color="#5C3B0A", outline_width=3)
     player = (await ed.call("create_entity", scene=sid, type="sprite", name="Player", position=[608, 328, 0],

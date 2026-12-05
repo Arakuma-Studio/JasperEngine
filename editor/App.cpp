@@ -1085,11 +1085,11 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
         }
         case AppMenuCommand::NewScene3D:
             if (!project.isAnyScenePlaying())
-                project.createNewScene("New Scene", SceneType::SCENE_3D);
+                project.createNewScene("New Scene", SceneType::SCENE_3D, true);
             break;
         case AppMenuCommand::NewScene2D:
             if (!project.isAnyScenePlaying())
-                project.createNewScene("New Scene", SceneType::SCENE_2D);
+                project.createNewScene("New Scene", SceneType::SCENE_2D, true);
             break;
         case AppMenuCommand::NewSceneUI:
             if (!project.isAnyScenePlaying())
