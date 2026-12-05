@@ -523,6 +523,7 @@ editor::Project::~Project(){
     // after the engine's own statics), leaves them to the process exit; a CLI command releases
     // them before its engine guard shuts the engine down
     if (jobs::hasSystem() && !jobs::system().isShuttingDown()){
+        destroying = true;
         deleteScenes();
     }
     if (shaderForkReaderProject == this){
@@ -7118,7 +7119,7 @@ void editor::Project::deleteSceneProject(SceneProject* sceneProject){
         editor::getEditorHost().sceneDeleting(sceneProject->id);
     }
 
-    if (sceneProject->sceneRender) {
+    if (sceneProject->sceneRender && !destroying) {
         Camera* editorCam = sceneProject->sceneRender->getCamera();
         if (editorCam) {
             float zoom = 0.0f;

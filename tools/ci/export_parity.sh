@@ -5,7 +5,8 @@
 # (`build_project mode: source`, through `call`):
 #   - twice by this editor: byte-identical (the re-export determinism of the native-bridge guide);
 #   - once by the editor before the change (the previous nightly's): byte-identical to this one's, unless an input
-#     of the exports changed between the two commits (EXPORT_INPUTS), which is then listed and the difference shown,
+#     of the exports changed between the two commits (EXPORT_INPUTS), or every differing file is an engine source
+#     the export ships (engine/<its path>) that changed between them, which is then listed and the difference shown,
 #     not failed: a deliberate export change shows once, on the night it lands. One the editor before cannot export
 #     (a fix since) is listed with its error, not failed; one only the editor before exports fails.
 # The comparisons leave out build-report.json (the run's time and id). A fixture neither editor exports is listed, not
@@ -20,7 +21,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # what an exported Android or Xcode project is made from: a change here may change an export on purpose
 EXPORT_INPUTS=(editor/Exporter.cpp editor/ExporterPrebuilt.cpp editor/util/NativeExport* editor/util/NativePlugins* engine/workspaces/)
@@ -80,6 +81,30 @@ fi
 
 # (build-report.json records when and as which run the export was made: it differs every time)
 compare() { diff -r -x build-report.json "$1" "$2"; }
+# The files of export $2 that differ from export $1 (or are in one only), relative to the export, one a line
+differing() {
+    local before="$1" after="$2" line
+    { diff -rq -x build-report.json "$before" "$after" || true; } | while IFS= read -r line; do
+        case "$line" in
+            "Files $before/"*" and $after/"*" differ") line="${line#"Files $before/"}"; echo "${line%%" and $after/"*}" ;;
+            "Only in $before: "*) echo "${line#"Only in $before: "}" ;;
+            "Only in $after: "*) echo "${line#"Only in $after: "}" ;;
+            "Only in $before/"*": "*) line="${line#"Only in $before/"}"; echo "${line%%": "*}/${line#*": "}" ;;
+            "Only in $after/"*": "*) line="${line#"Only in $after/"}"; echo "${line%%": "*}/${line#*": "}" ;;
+            *) echo "$line" ;;
+        esac
+    done
+}
+# A source export ships the engine's tree (core, libs, platform, ...: Exporter's copyDir) as it is: a differing file
+# whose engine/<path> changed between the two commits is that change, not the exporter's. Prints the files that are
+# not (none: every difference is explained).
+unexplained_by_engine() {
+    local rel rc
+    while IFS= read -r rel; do
+        rc=0; git diff --quiet "$BEFORE_COMMIT" HEAD -- "engine/$rel" || rc=$?
+        [[ $rc == 1 ]] || echo "$rel"
+    done
+}
 failures=0 differences=0 skipped=0 improved=0
 for project in "${projects[@]}"; do
     name="$(basename "$(dirname "$project")")"
@@ -115,8 +140,17 @@ for project in "${projects[@]}"; do
             differences=$((differences + 1))
             echo "note: $name $platform differs from the editor before ($explained):"; head -n 20 "$dir/before-after.diff"
         else
-            echo "FAIL: $name $platform: the export changed though no export input did (S103 AC12):"; head -n 20 "$dir/before-after.diff"
-            failures=$((failures + 1))
+            files="$(differing "$dir/before" "$dir/after-1")"
+            unexplained="$(unexplained_by_engine <<< "$files")"
+            if [[ -n "$files" && -z "$unexplained" ]]; then
+                differences=$((differences + 1))
+                echo "note: $name $platform differs from the editor before (engine sources changed since $BEFORE_COMMIT: $(paste -sd' ' <<< "$files")):"
+                head -n 20 "$dir/before-after.diff"
+            else
+                echo "FAIL: $name $platform: the export changed though no export input did (S103 AC12): $(paste -sd' ' <<< "${unexplained:-$files}" | cut -c1-400)"
+                head -n 20 "$dir/before-after.diff"
+                failures=$((failures + 1))
+            fi
         fi
     done
 done

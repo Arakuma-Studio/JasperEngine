@@ -311,6 +311,46 @@ async def test_notice_after_crash():
             ed.check(crashed and crashed[0]["handled"], f"it stays handled: {reports['reports']}")
 
 
+async def test_a_lost_display_ends_like_a_crash():
+    """#646: when the X display goes (an X server crash, a dropped SSH display, a test's Xvfb ended
+    first) Xlib's default handler called exit(1) under the running editor: its static destructors
+    ran while it still worked (under ASan a heap-use-after-free in the static App's teardown). Now
+    the editor ends as its crash handler ends it: the line naming the cause (which the harness
+    shows), a report of the session, the session left unclean so the next start reports it, and no
+    destructor run (an ASan editor prints no report)."""
+    with tempfile.TemporaryDirectory(prefix="jasper-display-root-") as root_text:
+        root = Path(root_text)
+        env = {"JASPERENGINE_CRASH_REPORT_DIR": str(root)}
+        first = Editor(create=True, name="Display Lost CI", env=env, xvfb="harness", keep=True)
+        await first.__aenter__()
+        try:
+            session = (await first.call("get_crash_reports"))["session"]
+            # an open scene, as a user's session has: its editor camera is what the old exit encoded
+            await first.call("create_scene", name="Lost", type="3D", path="scenes/Lost")
+            first._xvfb.stop()
+            try:
+                for _ in range(100):
+                    await first.call("editor_status")
+                    await asyncio.sleep(0.1)
+                first.fail("the editor kept answering after its display went")
+            except harness.ProtocolError as error:
+                text = str(error)
+            print(f"[display] {text[:800]}")
+            first.check("JASPERENGINE CRASH: the X display connection was lost" in text, f"the harness names the cause: {text[:2000]}")
+            stderr = first.stderr_text()
+            first.check("AddressSanitizer" not in stderr and "runtime error" not in stderr, f"no sanitizer report: {stderr[-3000:]}")
+            report = root / "reports" / session / "crash.txt"
+            first.check(report.is_file() and "reason: the X display connection was lost" in report.read_text(),
+                        f"the session's report: {sorted(p.name for p in (root / 'reports').rglob('*'))}")
+        finally:
+            await first.close()
+        async with Editor(create=True, name="Display Lost Restart CI", env=env) as ed:
+            reports = await ed.call("get_crash_reports")
+            lost = [r for r in reports["reports"] if r["id"] == session]
+            ed.check(lost and lost[0]["kind"] == "crash" and "display connection was lost" in lost[0].get("reason", ""),
+                     f"the next start lists the session with its reason: {reports['reports'][:3]}")
+
+
 def cli_batch(args: list[str], lines: list[dict], env: dict[str, str], cwd: Path) -> "subprocess.CompletedProcess":
     import subprocess
     text = "".join(json.dumps(line) + "\n" for line in lines)

@@ -138,7 +138,7 @@ std::vector<fs::path> editor::titleArtDerivedFiles(const fs::path& document, con
     auto add = [&](const fs::path& path) {
         if (fs::is_regular_file(path, ec) && std::find(out.begin(), out.end(), path) == out.end()) out.push_back(path);
     };
-    const TJson& outputs = doc->root.contains("outputs") ? doc->root["outputs"] : TJson::array();
+    const TJson& outputs = doc->root.contains("outputs") ? doc->root["outputs"] : titleart::emptyJsonArray();
     if (outputs.is_array() && !outputs.empty()) {
         // the source set, then each language's (S87 R16)
         std::vector<std::string> languages = {""};
@@ -685,7 +685,7 @@ TitleBakeStatus editor::titleArtBakeStatus(const fs::path& document, const title
     std::map<std::string, std::string> current;
     for (const TitleBakeAsset& a : status.assets) current[assetKey(a)] = a.sha256;
 
-    const TJson& outputs = doc.root.contains("outputs") ? doc.root["outputs"] : TJson::array();
+    const TJson& outputs = doc.root.contains("outputs") ? doc.root["outputs"] : titleart::emptyJsonArray();
     for (const TJson& output : outputs) {
         TitleOutputState state;
         state.id = str(output, "id");

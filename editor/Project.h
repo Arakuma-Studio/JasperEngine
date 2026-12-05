@@ -2694,6 +2694,8 @@ namespace jasperengine::editor{
         // and was not generated here
         bool writeVersionControlMetadata();
         void deleteSceneProject(SceneProject* sceneProject);
+        // ~Project: the scenes go without keeping their editor state (nothing reads it after)
+        bool destroying = false;
         // A closed scene read from its file into a scene of its own, neither opened nor drawn (the
         // pixel-art validator's view of the build list, S42 D3); release it with
         // releaseSceneProbe. Null when the scene is open, unknown or unreadable.

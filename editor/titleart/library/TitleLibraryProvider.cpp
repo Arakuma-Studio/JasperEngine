@@ -9,6 +9,7 @@
 #include "TitleLibrarySearch.h"
 #include "io/AtomicFile.h"
 #include "texture/Texture.h"
+#include "titleart/TitleArtDoc.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/designer/TitleDesignerState.h"
 
@@ -180,7 +181,7 @@ namespace {
         }
 
         std::string titleLayer(const titleart::TitleArtDoc& doc) override {
-            const titleart::Json& exposed = doc.root.contains("exposed") ? doc.root["exposed"] : titleart::Json::array();
+            const titleart::Json& exposed = doc.root.contains("exposed") ? doc.root["exposed"] : titleart::emptyJsonArray();
             for (const titleart::Json& e : exposed) {
                 if (str(e, "type") == "text" && str(e, "name") == "text" && e.contains("targets") && !e["targets"].empty()) return str(e["targets"][0], "layer");
             }
