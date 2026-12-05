@@ -181,19 +181,22 @@ bool StreamSchema::findComponentType(const std::string& name, ComponentType& typ
 }
 
 // ---- enum tables (the names written first, older spellings as aliases) ----
+// Never destroyed (a reference to a table made with new): a Project torn down by an exit() while
+// the editor still runs (Xlib's fatal IO error) encodes with them after the function-local statics
+// made later than the static App are gone (#646: a heap-use-after-free at exit under ASan)
 
 const EnumTable<ActionState>& StreamSchema::actionState() {
-    static const EnumTable<ActionState> table(reflect::enums::kActionState);
+    static const EnumTable<ActionState>& table = *new EnumTable<ActionState>(reflect::enums::kActionState);
     return table;
 }
 
 const EnumTable<AnchorPreset>& StreamSchema::anchorPreset() {
-    static const EnumTable<AnchorPreset> table(reflect::enums::kAnchorPreset);
+    static const EnumTable<AnchorPreset>& table = *new EnumTable<AnchorPreset>(reflect::enums::kAnchorPreset);
     return table;
 }
 
 const EnumTable<AttributeDataType>& StreamSchema::attributeDataType() {
-    static const EnumTable<AttributeDataType> table("AttributeDataType", {
+    static const EnumTable<AttributeDataType>& table = *new EnumTable<AttributeDataType>("AttributeDataType", {
         {AttributeDataType::BYTE, "byte"},
         {AttributeDataType::UNSIGNED_BYTE, "unsigned_byte"},
         {AttributeDataType::SHORT, "short"},
@@ -207,7 +210,7 @@ const EnumTable<AttributeDataType>& StreamSchema::attributeDataType() {
 }
 
 const EnumTable<AttributeType>& StreamSchema::attributeType() {
-    static const EnumTable<AttributeType> table("AttributeType", {
+    static const EnumTable<AttributeType>& table = *new EnumTable<AttributeType>("AttributeType", {
         {AttributeType::INDEX, "index"},
         {AttributeType::POSITION, "position"},
         {AttributeType::TEXCOORD1, "texcoord1"},
@@ -273,22 +276,22 @@ const EnumTable<AttributeType>& StreamSchema::attributeType() {
 }
 
 const EnumTable<AudioSourceAttenuation>& StreamSchema::audioSourceAttenuation() {
-    static const EnumTable<AudioSourceAttenuation> table(reflect::enums::kAudioSourceAttenuation);
+    static const EnumTable<AudioSourceAttenuation>& table = *new EnumTable<AudioSourceAttenuation>(reflect::enums::kAudioSourceAttenuation);
     return table;
 }
 
 const EnumTable<AudioSourceState>& StreamSchema::audioSourceState() {
-    static const EnumTable<AudioSourceState> table(reflect::enums::kAudioSourceState);
+    static const EnumTable<AudioSourceState>& table = *new EnumTable<AudioSourceState>(reflect::enums::kAudioSourceState);
     return table;
 }
 
 const EnumTable<BodyType>& StreamSchema::bodyType() {
-    static const EnumTable<BodyType> table(reflect::enums::kBodyType);
+    static const EnumTable<BodyType>& table = *new EnumTable<BodyType>(reflect::enums::kBodyType);
     return table;
 }
 
 const EnumTable<BufferType>& StreamSchema::bufferType() {
-    static const EnumTable<BufferType> table("BufferType", {
+    static const EnumTable<BufferType>& table = *new EnumTable<BufferType>("BufferType", {
         {BufferType::VERTEX_BUFFER, "vertex_buffer"},
         {BufferType::INDEX_BUFFER, "index_buffer"},
         {BufferType::STORAGE_BUFFER, "storage_buffer"},
@@ -297,7 +300,7 @@ const EnumTable<BufferType>& StreamSchema::bufferType() {
 }
 
 const EnumTable<BufferUsage>& StreamSchema::bufferUsage() {
-    static const EnumTable<BufferUsage> table("BufferUsage", {
+    static const EnumTable<BufferUsage>& table = *new EnumTable<BufferUsage>("BufferUsage", {
         {BufferUsage::IMMUTABLE, "immutable"},
         {BufferUsage::DYNAMIC, "dynamic"},
         {BufferUsage::STREAM, "stream"},
@@ -306,143 +309,143 @@ const EnumTable<BufferUsage>& StreamSchema::bufferUsage() {
 }
 
 const EnumTable<CameraType>& StreamSchema::cameraType() {
-    static const EnumTable<CameraType> table(reflect::enums::kCameraType);
+    static const EnumTable<CameraType>& table = *new EnumTable<CameraType>(reflect::enums::kCameraType);
     return table;
 }
 
 const EnumTable<Collider2DType>& StreamSchema::collider2DType() {
-    static const EnumTable<Collider2DType> table(reflect::enums::kCollider2DType);
+    static const EnumTable<Collider2DType>& table = *new EnumTable<Collider2DType>(reflect::enums::kCollider2DType);
     return table;
 }
 
 const EnumTable<Collider3DType>& StreamSchema::collider3DType() {
-    static const EnumTable<Collider3DType> table(reflect::enums::kCollider3DType);
+    static const EnumTable<Collider3DType>& table = *new EnumTable<Collider3DType>(reflect::enums::kCollider3DType);
     return table;
 }
 
 const EnumTable<CullingMode>& StreamSchema::cullingMode() {
-    static const EnumTable<CullingMode> table(reflect::enums::kCullingMode);
+    static const EnumTable<CullingMode>& table = *new EnumTable<CullingMode>(reflect::enums::kCullingMode);
     return table;
 }
 
 const EnumTable<LodFadeMode>& StreamSchema::lodFadeMode() {
-    static const EnumTable<LodFadeMode> table(reflect::enums::kLodFadeMode);
+    static const EnumTable<LodFadeMode>& table = *new EnumTable<LodFadeMode>(reflect::enums::kLodFadeMode);
     return table;
 }
 
 const EnumTable<EaseType>& StreamSchema::easeType() {
-    static const EnumTable<EaseType> table(reflect::enums::kEaseType);
+    static const EnumTable<EaseType>& table = *new EnumTable<EaseType>(reflect::enums::kEaseType);
     return table;
 }
 
 const EnumTable<FluidOutput>& StreamSchema::fluidOutput() {
-    static const EnumTable<FluidOutput> table(reflect::enums::kFluidOutput);
+    static const EnumTable<FluidOutput>& table = *new EnumTable<FluidOutput>(reflect::enums::kFluidOutput);
     return table;
 }
 
 const EnumTable<FogType>& StreamSchema::fogType() {
-    static const EnumTable<FogType> table(reflect::enums::kFogType);
+    static const EnumTable<FogType>& table = *new EnumTable<FogType>(reflect::enums::kFogType);
     return table;
 }
 
 const EnumTable<FogColorMode>& StreamSchema::fogColorMode() {
-    static const EnumTable<FogColorMode> table(reflect::enums::kFogColorMode);
+    static const EnumTable<FogColorMode>& table = *new EnumTable<FogColorMode>(reflect::enums::kFogColorMode);
     return table;
 }
 
 // ---- navigation (S19): from their reflection tables (editor/reflect/components/NavigationReflect.cpp)
 const EnumTable<NavCollectObjects>& StreamSchema::navCollectObjects() {
-    static const EnumTable<NavCollectObjects> table(reflect::enums::kNavCollectObjects);
+    static const EnumTable<NavCollectObjects>& table = *new EnumTable<NavCollectObjects>(reflect::enums::kNavCollectObjects);
     return table;
 }
 
 const EnumTable<NavUseGeometry>& StreamSchema::navUseGeometry() {
-    static const EnumTable<NavUseGeometry> table(reflect::enums::kNavUseGeometry);
+    static const EnumTable<NavUseGeometry>& table = *new EnumTable<NavUseGeometry>(reflect::enums::kNavUseGeometry);
     return table;
 }
 
 const EnumTable<nav::NavPlane>& StreamSchema::navPlane() {
-    static const EnumTable<nav::NavPlane> table(reflect::enums::kNavPlane);
+    static const EnumTable<nav::NavPlane>& table = *new EnumTable<nav::NavPlane>(reflect::enums::kNavPlane);
     return table;
 }
 
 const EnumTable<nav::AvoidanceQuality>& StreamSchema::navAvoidanceQuality() {
-    static const EnumTable<nav::AvoidanceQuality> table(reflect::enums::kNavAvoidanceQuality);
+    static const EnumTable<nav::AvoidanceQuality>& table = *new EnumTable<nav::AvoidanceQuality>(reflect::enums::kNavAvoidanceQuality);
     return table;
 }
 
 const EnumTable<NavAgentDriver>& StreamSchema::navAgentDriver() {
-    static const EnumTable<NavAgentDriver> table(reflect::enums::kNavAgentDriver);
+    static const EnumTable<NavAgentDriver>& table = *new EnumTable<NavAgentDriver>(reflect::enums::kNavAgentDriver);
     return table;
 }
 
 const EnumTable<NavObstacleShape>& StreamSchema::navObstacleShape() {
-    static const EnumTable<NavObstacleShape> table(reflect::enums::kNavObstacleShape);
+    static const EnumTable<NavObstacleShape>& table = *new EnumTable<NavObstacleShape>(reflect::enums::kNavObstacleShape);
     return table;
 }
 
 const EnumTable<NavModifierInclusion>& StreamSchema::navModifierInclusion() {
-    static const EnumTable<NavModifierInclusion> table(reflect::enums::kNavModifierInclusion);
+    static const EnumTable<NavModifierInclusion>& table = *new EnumTable<NavModifierInclusion>(reflect::enums::kNavModifierInclusion);
     return table;
 }
 
 const EnumTable<nav::GridLayout>& StreamSchema::navGridLayout() {
-    static const EnumTable<nav::GridLayout> table(reflect::enums::kNavGridLayout);
+    static const EnumTable<nav::GridLayout>& table = *new EnumTable<nav::GridLayout>(reflect::enums::kNavGridLayout);
     return table;
 }
 
 const EnumTable<nav::GridMovement>& StreamSchema::navGridMovement() {
-    static const EnumTable<nav::GridMovement> table(reflect::enums::kNavGridMovement);
+    static const EnumTable<nav::GridMovement>& table = *new EnumTable<nav::GridMovement>(reflect::enums::kNavGridMovement);
     return table;
 }
 
 const EnumTable<NavGridSource>& StreamSchema::navGridSource() {
-    static const EnumTable<NavGridSource> table(reflect::enums::kNavGridSource);
+    static const EnumTable<NavGridSource>& table = *new EnumTable<NavGridSource>(reflect::enums::kNavGridSource);
     return table;
 }
 
 const EnumTable<WaterVolumeWaves>& StreamSchema::waterVolumeWaves() {
-    static const EnumTable<WaterVolumeWaves> table(reflect::enums::kWaterVolumeWaves);
+    static const EnumTable<WaterVolumeWaves>& table = *new EnumTable<WaterVolumeWaves>(reflect::enums::kWaterVolumeWaves);
     return table;
 }
 
 const EnumTable<BuoyancyColumns>& StreamSchema::buoyancyColumns() {
-    static const EnumTable<BuoyancyColumns> table(reflect::enums::kBuoyancyColumns);
+    static const EnumTable<BuoyancyColumns>& table = *new EnumTable<BuoyancyColumns>(reflect::enums::kBuoyancyColumns);
     return table;
 }
 
 const EnumTable<ForceFieldShapeType>& StreamSchema::forceFieldShape() {
-    static const EnumTable<ForceFieldShapeType> table(reflect::enums::kForceFieldShape);
+    static const EnumTable<ForceFieldShapeType>& table = *new EnumTable<ForceFieldShapeType>(reflect::enums::kForceFieldShape);
     return table;
 }
 
 const EnumTable<ForceFieldKind>& StreamSchema::forceFieldKind() {
-    static const EnumTable<ForceFieldKind> table(reflect::enums::kForceFieldKind);
+    static const EnumTable<ForceFieldKind>& table = *new EnumTable<ForceFieldKind>(reflect::enums::kForceFieldKind);
     return table;
 }
 
 const EnumTable<FogVolumeShape>& StreamSchema::fogVolumeShape() {
-    static const EnumTable<FogVolumeShape> table(reflect::enums::kFogVolumeShape);
+    static const EnumTable<FogVolumeShape>& table = *new EnumTable<FogVolumeShape>(reflect::enums::kFogVolumeShape);
     return table;
 }
 
 const EnumTable<FogVolumeFalloff>& StreamSchema::fogVolumeFalloff() {
-    static const EnumTable<FogVolumeFalloff> table(reflect::enums::kFogVolumeFalloff);
+    static const EnumTable<FogVolumeFalloff>& table = *new EnumTable<FogVolumeFalloff>(reflect::enums::kFogVolumeFalloff);
     return table;
 }
 
 const EnumTable<CloudsPreset>& StreamSchema::cloudsPreset() {
-    static const EnumTable<CloudsPreset> table(reflect::enums::kCloudsPreset);
+    static const EnumTable<CloudsPreset>& table = *new EnumTable<CloudsPreset>(reflect::enums::kCloudsPreset);
     return table;
 }
 
 const EnumTable<CloudsRendering>& StreamSchema::cloudsRendering() {
-    static const EnumTable<CloudsRendering> table(reflect::enums::kCloudsRendering);
+    static const EnumTable<CloudsRendering>& table = *new EnumTable<CloudsRendering>(reflect::enums::kCloudsRendering);
     return table;
 }
 
 const EnumTable<FoliageQuality>& StreamSchema::foliageQuality() {
-    static const EnumTable<FoliageQuality> table("FoliageQuality", {
+    static const EnumTable<FoliageQuality>& table = *new EnumTable<FoliageQuality>("FoliageQuality", {
         {FoliageQuality::LOW, "low"},
         {FoliageQuality::MEDIUM, "medium"},
         {FoliageQuality::HIGH, "high"},
@@ -451,7 +454,7 @@ const EnumTable<FoliageQuality>& StreamSchema::foliageQuality() {
 }
 
 const EnumTable<AtmosphereQuality>& StreamSchema::atmosphereQuality() {
-    static const EnumTable<AtmosphereQuality> table("AtmosphereQuality", {
+    static const EnumTable<AtmosphereQuality>& table = *new EnumTable<AtmosphereQuality>("AtmosphereQuality", {
         {AtmosphereQuality::OFF, "off"},
         {AtmosphereQuality::LOW, "low"},
         {AtmosphereQuality::MEDIUM, "medium"},
@@ -461,57 +464,57 @@ const EnumTable<AtmosphereQuality>& StreamSchema::atmosphereQuality() {
 }
 
 const EnumTable<AtmosphereQualityOverride>& StreamSchema::atmosphereQualityOverride() {
-    static const EnumTable<AtmosphereQualityOverride> table(reflect::enums::kAtmosphereQualityOverride);
+    static const EnumTable<AtmosphereQualityOverride>& table = *new EnumTable<AtmosphereQualityOverride>(reflect::enums::kAtmosphereQualityOverride);
     return table;
 }
 
 const EnumTable<Joint2DType>& StreamSchema::joint2DType() {
-    static const EnumTable<Joint2DType> table(reflect::enums::kJoint2DType);
+    static const EnumTable<Joint2DType>& table = *new EnumTable<Joint2DType>(reflect::enums::kJoint2DType);
     return table;
 }
 
 const EnumTable<Joint3DType>& StreamSchema::joint3DType() {
-    static const EnumTable<Joint3DType> table(reflect::enums::kJoint3DType);
+    static const EnumTable<Joint3DType>& table = *new EnumTable<Joint3DType>(reflect::enums::kJoint3DType);
     return table;
 }
 
 const EnumTable<LatticeInterpolation>& StreamSchema::latticeInterpolation() {
-    static const EnumTable<LatticeInterpolation> table(reflect::enums::kLatticeInterpolation);
+    static const EnumTable<LatticeInterpolation>& table = *new EnumTable<LatticeInterpolation>(reflect::enums::kLatticeInterpolation);
     return table;
 }
 
 const EnumTable<LatticeJiggleAnchor>& StreamSchema::latticeJiggleAnchor() {
-    static const EnumTable<LatticeJiggleAnchor> table(reflect::enums::kLatticeJiggleAnchor);
+    static const EnumTable<LatticeJiggleAnchor>& table = *new EnumTable<LatticeJiggleAnchor>(reflect::enums::kLatticeJiggleAnchor);
     return table;
 }
 
 const EnumTable<LatticeMaskChannel>& StreamSchema::latticeMaskChannel() {
-    static const EnumTable<LatticeMaskChannel> table(reflect::enums::kLatticeMaskChannel);
+    static const EnumTable<LatticeMaskChannel>& table = *new EnumTable<LatticeMaskChannel>(reflect::enums::kLatticeMaskChannel);
     return table;
 }
 
 const EnumTable<LatticeOutside>& StreamSchema::latticeOutside() {
-    static const EnumTable<LatticeOutside> table(reflect::enums::kLatticeOutside);
+    static const EnumTable<LatticeOutside>& table = *new EnumTable<LatticeOutside>(reflect::enums::kLatticeOutside);
     return table;
 }
 
 const EnumTable<LatticeStage>& StreamSchema::latticeStage() {
-    static const EnumTable<LatticeStage> table(reflect::enums::kLatticeStage);
+    static const EnumTable<LatticeStage>& table = *new EnumTable<LatticeStage>(reflect::enums::kLatticeStage);
     return table;
 }
 
 const EnumTable<LayoutGroupType>& StreamSchema::layoutGroupType() {
-    static const EnumTable<LayoutGroupType> table(reflect::enums::kLayoutGroupType);
+    static const EnumTable<LayoutGroupType>& table = *new EnumTable<LayoutGroupType>(reflect::enums::kLayoutGroupType);
     return table;
 }
 
 const EnumTable<LightShading>& StreamSchema::lightShading() {
-    static const EnumTable<LightShading> table(reflect::enums::kLightShading);
+    static const EnumTable<LightShading>& table = *new EnumTable<LightShading>(reflect::enums::kLightShading);
     return table;
 }
 
 const EnumTable<LightState>& StreamSchema::lightState() {
-    static const EnumTable<LightState> table("LightState", {
+    static const EnumTable<LightState>& table = *new EnumTable<LightState>("LightState", {
         {LightState::OFF, "off"},
         {LightState::ON, "on"},
         {LightState::AUTO, "auto"},
@@ -520,12 +523,12 @@ const EnumTable<LightState>& StreamSchema::lightState() {
 }
 
 const EnumTable<LightUnit>& StreamSchema::lightUnit() {
-    static const EnumTable<LightUnit> table(reflect::enums::kLightUnit);
+    static const EnumTable<LightUnit>& table = *new EnumTable<LightUnit>(reflect::enums::kLightUnit);
     return table;
 }
 
 const EnumTable<LitQuality>& StreamSchema::litQuality() {
-    static const EnumTable<LitQuality> table("LitQuality", {
+    static const EnumTable<LitQuality>& table = *new EnumTable<LitQuality>("LitQuality", {
         {LitQuality::STANDARD, "standard"},
         {LitQuality::HIGH, "high"},
     }, LitQuality::STANDARD);
@@ -533,7 +536,7 @@ const EnumTable<LitQuality>& StreamSchema::litQuality() {
 }
 
 const EnumTable<AmbientMode>& StreamSchema::ambientMode() {
-    static const EnumTable<AmbientMode> table("AmbientMode", {
+    static const EnumTable<AmbientMode>& table = *new EnumTable<AmbientMode>("AmbientMode", {
         {AmbientMode::COLOR, "color"},
         {AmbientMode::GRADIENT, "gradient"},
     }, AmbientMode::COLOR);
@@ -541,7 +544,7 @@ const EnumTable<AmbientMode>& StreamSchema::ambientMode() {
 }
 
 const EnumTable<PbrTier>& StreamSchema::pbrTier() {
-    static const EnumTable<PbrTier> table("PbrTier", {
+    static const EnumTable<PbrTier>& table = *new EnumTable<PbrTier>("PbrTier", {
         {PbrTier::FULL, "full"},
         {PbrTier::REDUCED, "reduced"},
     }, PbrTier::REDUCED);
@@ -549,117 +552,117 @@ const EnumTable<PbrTier>& StreamSchema::pbrTier() {
 }
 
 const EnumTable<LightType>& StreamSchema::lightType() {
-    static const EnumTable<LightType> table(reflect::enums::kLightType);
+    static const EnumTable<LightType>& table = *new EnumTable<LightType>(reflect::enums::kLightType);
     return table;
 }
 
 const EnumTable<MaterialAlphaMode>& StreamSchema::materialAlphaMode() {
-    static const EnumTable<MaterialAlphaMode> table(reflect::enums::kMaterialAlphaMode);
+    static const EnumTable<MaterialAlphaMode>& table = *new EnumTable<MaterialAlphaMode>(reflect::enums::kMaterialAlphaMode);
     return table;
 }
 
 const EnumTable<MaterialBlendMode>& StreamSchema::materialBlendMode() {
-    static const EnumTable<MaterialBlendMode> table(reflect::enums::kMaterialBlendMode);
+    static const EnumTable<MaterialBlendMode>& table = *new EnumTable<MaterialBlendMode>(reflect::enums::kMaterialBlendMode);
     return table;
 }
 
 const EnumTable<MaterialBlendFactor>& StreamSchema::materialBlendFactor() {
-    static const EnumTable<MaterialBlendFactor> table(reflect::enums::kMaterialBlendFactor);
+    static const EnumTable<MaterialBlendFactor>& table = *new EnumTable<MaterialBlendFactor>(reflect::enums::kMaterialBlendFactor);
     return table;
 }
 
 const EnumTable<MaterialBlendOp>& StreamSchema::materialBlendOp() {
-    static const EnumTable<MaterialBlendOp> table(reflect::enums::kMaterialBlendOp);
+    static const EnumTable<MaterialBlendOp>& table = *new EnumTable<MaterialBlendOp>(reflect::enums::kMaterialBlendOp);
     return table;
 }
 
 const EnumTable<MaterialCullMode>& StreamSchema::materialCullMode() {
-    static const EnumTable<MaterialCullMode> table(reflect::enums::kMaterialCullMode);
+    static const EnumTable<MaterialCullMode>& table = *new EnumTable<MaterialCullMode>(reflect::enums::kMaterialCullMode);
     return table;
 }
 
 const EnumTable<MaterialDepthTest>& StreamSchema::materialDepthTest() {
-    static const EnumTable<MaterialDepthTest> table(reflect::enums::kMaterialDepthTest);
+    static const EnumTable<MaterialDepthTest>& table = *new EnumTable<MaterialDepthTest>(reflect::enums::kMaterialDepthTest);
     return table;
 }
 
 const EnumTable<MaterialDepthWrite>& StreamSchema::materialDepthWrite() {
-    static const EnumTable<MaterialDepthWrite> table(reflect::enums::kMaterialDepthWrite);
+    static const EnumTable<MaterialDepthWrite>& table = *new EnumTable<MaterialDepthWrite>(reflect::enums::kMaterialDepthWrite);
     return table;
 }
 
 const EnumTable<MaterialLighting>& StreamSchema::materialLighting() {
-    static const EnumTable<MaterialLighting> table(reflect::enums::kMaterialLighting);
+    static const EnumTable<MaterialLighting>& table = *new EnumTable<MaterialLighting>(reflect::enums::kMaterialLighting);
     return table;
 }
 
 const EnumTable<TerrainQualitySetting>& StreamSchema::terrainQualitySetting() {
-    static const EnumTable<TerrainQualitySetting> table(reflect::enums::kTerrainQualitySetting);
+    static const EnumTable<TerrainQualitySetting>& table = *new EnumTable<TerrainQualitySetting>(reflect::enums::kTerrainQualitySetting);
     return table;
 }
 
 const EnumTable<TerrainOffscreenShadows>& StreamSchema::terrainOffscreenShadows() {
-    static const EnumTable<TerrainOffscreenShadows> table(reflect::enums::kTerrainOffscreenShadows);
+    static const EnumTable<TerrainOffscreenShadows>& table = *new EnumTable<TerrainOffscreenShadows>(reflect::enums::kTerrainOffscreenShadows);
     return table;
 }
 
 const EnumTable<TerrainMacroMode>& StreamSchema::terrainMacroMode() {
-    static const EnumTable<TerrainMacroMode> table(reflect::enums::kTerrainMacroMode);
+    static const EnumTable<TerrainMacroMode>& table = *new EnumTable<TerrainMacroMode>(reflect::enums::kTerrainMacroMode);
     return table;
 }
 
 const EnumTable<TerrainCliffProjection>& StreamSchema::terrainCliffProjection() {
-    static const EnumTable<TerrainCliffProjection> table(reflect::enums::kTerrainCliffProjection);
+    static const EnumTable<TerrainCliffProjection>& table = *new EnumTable<TerrainCliffProjection>(reflect::enums::kTerrainCliffProjection);
     return table;
 }
 
 const EnumTable<MaterialPassOrder>& StreamSchema::materialPassOrder() {
-    static const EnumTable<MaterialPassOrder> table(reflect::enums::kMaterialPassOrder);
+    static const EnumTable<MaterialPassOrder>& table = *new EnumTable<MaterialPassOrder>(reflect::enums::kMaterialPassOrder);
     return table;
 }
 
 const EnumTable<MaterialStencilCompare>& StreamSchema::materialStencilCompare() {
-    static const EnumTable<MaterialStencilCompare> table(reflect::enums::kMaterialStencilCompare);
+    static const EnumTable<MaterialStencilCompare>& table = *new EnumTable<MaterialStencilCompare>(reflect::enums::kMaterialStencilCompare);
     return table;
 }
 
 const EnumTable<MaterialStencilOp>& StreamSchema::materialStencilOp() {
-    static const EnumTable<MaterialStencilOp> table(reflect::enums::kMaterialStencilOp);
+    static const EnumTable<MaterialStencilOp>& table = *new EnumTable<MaterialStencilOp>(reflect::enums::kMaterialStencilOp);
     return table;
 }
 
 const EnumTable<ParticleEmitterShape>& StreamSchema::particleEmitterShape() {
-    static const EnumTable<ParticleEmitterShape> table(reflect::enums::kParticleEmitterShape);
+    static const EnumTable<ParticleEmitterShape>& table = *new EnumTable<ParticleEmitterShape>(reflect::enums::kParticleEmitterShape);
     return table;
 }
 
 const EnumTable<SpriteDrawMode>& StreamSchema::spriteDrawMode() {
-    static const EnumTable<SpriteDrawMode> table(reflect::enums::kSpriteDrawMode);
+    static const EnumTable<SpriteDrawMode>& table = *new EnumTable<SpriteDrawMode>(reflect::enums::kSpriteDrawMode);
     return table;
 }
 
 const EnumTable<PivotPreset>& StreamSchema::pivotPreset() {
-    static const EnumTable<PivotPreset> table(reflect::enums::kPivotPreset);
+    static const EnumTable<PivotPreset>& table = *new EnumTable<PivotPreset>(reflect::enums::kPivotPreset);
     return table;
 }
 
 const EnumTable<PrimitiveType>& StreamSchema::primitiveType() {
-    static const EnumTable<PrimitiveType> table(reflect::enums::kPrimitiveType);
+    static const EnumTable<PrimitiveType>& table = *new EnumTable<PrimitiveType>(reflect::enums::kPrimitiveType);
     return table;
 }
 
 const EnumTable<ProgressbarType>& StreamSchema::progressbarType() {
-    static const EnumTable<ProgressbarType> table(reflect::enums::kProgressbarType);
+    static const EnumTable<ProgressbarType>& table = *new EnumTable<ProgressbarType>(reflect::enums::kProgressbarType);
     return table;
 }
 
 const EnumTable<RigidbodyMotionQuality>& StreamSchema::rigidbodyMotionQuality() {
-    static const EnumTable<RigidbodyMotionQuality> table(reflect::enums::kRigidbodyMotionQuality);
+    static const EnumTable<RigidbodyMotionQuality>& table = *new EnumTable<RigidbodyMotionQuality>(reflect::enums::kRigidbodyMotionQuality);
     return table;
 }
 
 const EnumTable<Scaling>& StreamSchema::scalingMode() {
-    static const EnumTable<Scaling> table("Scaling", {
+    static const EnumTable<Scaling>& table = *new EnumTable<Scaling>("Scaling", {
         {Scaling::FITWIDTH, "fitwidth"},
         {Scaling::FITHEIGHT, "fitheight"},
         {Scaling::LETTERBOX, "letterbox"},
@@ -673,7 +676,7 @@ const EnumTable<Scaling>& StreamSchema::scalingMode() {
 }
 
 const EnumTable<UIRenderMode>& StreamSchema::uiRenderMode() {
-    static const EnumTable<UIRenderMode> table("UIRenderMode", {
+    static const EnumTable<UIRenderMode>& table = *new EnumTable<UIRenderMode>("UIRenderMode", {
         {UIRenderMode::OVERLAY, "overlay"},
         {UIRenderMode::CAMERA, "camera"},
         {UIRenderMode::OVERLAY_ABOVE_LAYERS, "overlay_above_layers"},
@@ -682,7 +685,7 @@ const EnumTable<UIRenderMode>& StreamSchema::uiRenderMode() {
 }
 
 const EnumTable<SceneColorScale>& StreamSchema::sceneColorScale() {
-    static const EnumTable<SceneColorScale> table("SceneColorScale", {
+    static const EnumTable<SceneColorScale>& table = *new EnumTable<SceneColorScale>("SceneColorScale", {
         {SceneColorScale::FULL, "full"},
         {SceneColorScale::HALF, "half"},
     }, SceneColorScale::HALF);
@@ -690,7 +693,7 @@ const EnumTable<SceneColorScale>& StreamSchema::sceneColorScale() {
 }
 
 const EnumTable<WaterWakeResolution>& StreamSchema::waterWakeResolution() {
-    static const EnumTable<WaterWakeResolution> table("WaterWakeResolution", {
+    static const EnumTable<WaterWakeResolution>& table = *new EnumTable<WaterWakeResolution>("WaterWakeResolution", {
         {WaterWakeResolution::AUTO, "auto"},
         {WaterWakeResolution::LOW, "low"},
         {WaterWakeResolution::MEDIUM, "medium"},
@@ -700,7 +703,7 @@ const EnumTable<WaterWakeResolution>& StreamSchema::waterWakeResolution() {
 }
 
 const EnumTable<PlanarReflectionResolution>& StreamSchema::planarReflectionResolution() {
-    static const EnumTable<PlanarReflectionResolution> table("PlanarReflectionResolution", {
+    static const EnumTable<PlanarReflectionResolution>& table = *new EnumTable<PlanarReflectionResolution>("PlanarReflectionResolution", {
         {PlanarReflectionResolution::OFF, "off"},
         {PlanarReflectionResolution::QUARTER, "quarter"},
         {PlanarReflectionResolution::HALF, "half"},
@@ -710,7 +713,7 @@ const EnumTable<PlanarReflectionResolution>& StreamSchema::planarReflectionResol
 }
 
 const EnumTable<SceneType>& StreamSchema::sceneType() {
-    static const EnumTable<SceneType> table("SceneType", {
+    static const EnumTable<SceneType>& table = *new EnumTable<SceneType>("SceneType", {
         {SceneType::SCENE_3D, "scene_3d"},
         {SceneType::SCENE_2D, "scene_2d"},
         {SceneType::SCENE_UI, "scene_ui"},
@@ -719,7 +722,7 @@ const EnumTable<SceneType>& StreamSchema::sceneType() {
 }
 
 const EnumTable<ScriptPropertyType>& StreamSchema::scriptPropertyType() {
-    static const EnumTable<ScriptPropertyType> table("ScriptPropertyType", {
+    static const EnumTable<ScriptPropertyType>& table = *new EnumTable<ScriptPropertyType>("ScriptPropertyType", {
         {ScriptPropertyType::Bool, "Bool"},
         {ScriptPropertyType::Int, "Int"},
         {ScriptPropertyType::Float, "Float"},
@@ -739,22 +742,22 @@ const EnumTable<ScriptPropertyType>& StreamSchema::scriptPropertyType() {
 }
 
 const EnumTable<ScriptType>& StreamSchema::scriptType() {
-    static const EnumTable<ScriptType> table(reflect::enums::kScriptType);
+    static const EnumTable<ScriptType>& table = *new EnumTable<ScriptType>(reflect::enums::kScriptType);
     return table;
 }
 
 const EnumTable<ScrollbarType>& StreamSchema::scrollbarType() {
-    static const EnumTable<ScrollbarType> table(reflect::enums::kScrollbarType);
+    static const EnumTable<ScrollbarType>& table = *new EnumTable<ScrollbarType>(reflect::enums::kScrollbarType);
     return table;
 }
 
 const EnumTable<ShadowCaster2DShape>& StreamSchema::shadowCaster2DShape() {
-    static const EnumTable<ShadowCaster2DShape> table(reflect::enums::kShadowCaster2DShape);
+    static const EnumTable<ShadowCaster2DShape>& table = *new EnumTable<ShadowCaster2DShape>(reflect::enums::kShadowCaster2DShape);
     return table;
 }
 
 const EnumTable<ShadowQuality>& StreamSchema::shadowQuality() {
-    static const EnumTable<ShadowQuality> table("ShadowQuality", {
+    static const EnumTable<ShadowQuality>& table = *new EnumTable<ShadowQuality>("ShadowQuality", {
         {ShadowQuality::NONE, "none"},
         {ShadowQuality::LOW, "low"},
         {ShadowQuality::MEDIUM, "medium"},
@@ -766,17 +769,17 @@ const EnumTable<ShadowQuality>& StreamSchema::shadowQuality() {
 }
 
 const EnumTable<ShadowUpdateMode>& StreamSchema::shadowUpdateMode() {
-    static const EnumTable<ShadowUpdateMode> table(reflect::enums::kShadowUpdateMode);
+    static const EnumTable<ShadowUpdateMode>& table = *new EnumTable<ShadowUpdateMode>(reflect::enums::kShadowUpdateMode);
     return table;
 }
 
 const EnumTable<CascadeSplitMode>& StreamSchema::cascadeSplitMode() {
-    static const EnumTable<CascadeSplitMode> table(reflect::enums::kCascadeSplitMode);
+    static const EnumTable<CascadeSplitMode>& table = *new EnumTable<CascadeSplitMode>(reflect::enums::kCascadeSplitMode);
     return table;
 }
 
 const EnumTable<ShadowTier>& StreamSchema::shadowTier() {
-    static const EnumTable<ShadowTier> table("ShadowTier", {
+    static const EnumTable<ShadowTier>& table = *new EnumTable<ShadowTier>("ShadowTier", {
         {ShadowTier::LOW, "low"},
         {ShadowTier::MEDIUM, "medium"},
         {ShadowTier::HIGH, "high"},
@@ -786,7 +789,7 @@ const EnumTable<ShadowTier>& StreamSchema::shadowTier() {
 }
 
 const EnumTable<TerrainBrushFalloff>& StreamSchema::terrainBrushFalloff() {
-    static const EnumTable<TerrainBrushFalloff> table("TerrainBrushFalloff", {
+    static const EnumTable<TerrainBrushFalloff>& table = *new EnumTable<TerrainBrushFalloff>("TerrainBrushFalloff", {
         {TerrainBrushFalloff::Smooth, "Smooth"},
         {TerrainBrushFalloff::Linear, "Linear"},
         {TerrainBrushFalloff::Constant, "Constant"},
@@ -795,7 +798,7 @@ const EnumTable<TerrainBrushFalloff>& StreamSchema::terrainBrushFalloff() {
 }
 
 const EnumTable<TerrainBrushMode>& StreamSchema::terrainBrushMode() {
-    static const EnumTable<TerrainBrushMode> table("TerrainBrushMode", {
+    static const EnumTable<TerrainBrushMode>& table = *new EnumTable<TerrainBrushMode>("TerrainBrushMode", {
         {TerrainBrushMode::Raise, "Raise"},
         {TerrainBrushMode::Lower, "Lower"},
         {TerrainBrushMode::Smooth, "Smooth"},
@@ -823,7 +826,7 @@ const EnumTable<TerrainBrushMode>& StreamSchema::terrainBrushMode() {
 }
 
 const EnumTable<TerrainBrushShape>& StreamSchema::terrainBrushShape() {
-    static const EnumTable<TerrainBrushShape> table("TerrainBrushShape", {
+    static const EnumTable<TerrainBrushShape>& table = *new EnumTable<TerrainBrushShape>("TerrainBrushShape", {
         {TerrainBrushShape::Circle, "Circle"},
         {TerrainBrushShape::Square, "Square"},
     }, TerrainBrushShape::Circle);
@@ -831,17 +834,17 @@ const EnumTable<TerrainBrushShape>& StreamSchema::terrainBrushShape() {
 }
 
 const EnumTable<TextureAlphaBorder>& StreamSchema::textureAlphaBorder() {
-    static const EnumTable<TextureAlphaBorder> table(reflect::enums::kTextureAlphaBorder);
+    static const EnumTable<TextureAlphaBorder>& table = *new EnumTable<TextureAlphaBorder>(reflect::enums::kTextureAlphaBorder);
     return table;
 }
 
 const EnumTable<TextureFilter>& StreamSchema::textureFilter() {
-    static const EnumTable<TextureFilter> table(reflect::enums::kTextureFilter);
+    static const EnumTable<TextureFilter>& table = *new EnumTable<TextureFilter>(reflect::enums::kTextureFilter);
     return table;
 }
 
 const EnumTable<TextureStrategy>& StreamSchema::textureStrategy() {
-    static const EnumTable<TextureStrategy> table("TextureStrategy", {
+    static const EnumTable<TextureStrategy>& table = *new EnumTable<TextureStrategy>("TextureStrategy", {
         {TextureStrategy::FIT, "fit"},
         {TextureStrategy::RESIZE, "resize"},
         {TextureStrategy::NONE, "none"},
@@ -850,27 +853,27 @@ const EnumTable<TextureStrategy>& StreamSchema::textureStrategy() {
 }
 
 const EnumTable<TextureWrap>& StreamSchema::textureWrap() {
-    static const EnumTable<TextureWrap> table(reflect::enums::kTextureWrap);
+    static const EnumTable<TextureWrap>& table = *new EnumTable<TextureWrap>(reflect::enums::kTextureWrap);
     return table;
 }
 
 const EnumTable<UIDocumentRenderMode>& StreamSchema::uiDocumentRenderMode() {
-    static const EnumTable<UIDocumentRenderMode> table(reflect::enums::kUIDocumentRenderMode);
+    static const EnumTable<UIDocumentRenderMode>& table = *new EnumTable<UIDocumentRenderMode>(reflect::enums::kUIDocumentRenderMode);
     return table;
 }
 
 const EnumTable<UIEventState>& StreamSchema::uiEventState() {
-    static const EnumTable<UIEventState> table(reflect::enums::kUIEventState);
+    static const EnumTable<UIEventState>& table = *new EnumTable<UIEventState>(reflect::enums::kUIEventState);
     return table;
 }
 
 const EnumTable<WindingOrder>& StreamSchema::windingOrder() {
-    static const EnumTable<WindingOrder> table(reflect::enums::kWindingOrder);
+    static const EnumTable<WindingOrder>& table = *new EnumTable<WindingOrder>(reflect::enums::kWindingOrder);
     return table;
 }
 
 const EnumTable<WindowMode>& StreamSchema::windowMode() {
-    static const EnumTable<WindowMode> table("WindowMode", {
+    static const EnumTable<WindowMode>& table = *new EnumTable<WindowMode>("WindowMode", {
         {WindowMode::WINDOWED, "windowed"},
         {WindowMode::MAXIMIZED, "maximized"},
         {WindowMode::FULLSCREEN, "fullscreen"},

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Backend.h"
+#include "diag/CrashHandler.h"
 #include "diag/HangWatchdog.h"
 #include "EditorHost.h"
 #include "EditorFrame.h"
@@ -15,6 +16,9 @@
 #include "util/PointerGestures.h"
 
 #include "Engine.h"
+#include "EditorVersion.h"
+#include "Log.h"
+#include "log/Logger.h"
 
 #include "imgui_internal.h"
 #if defined(SOKOL_VULKAN)
@@ -2784,10 +2788,35 @@ editor::RendererPlatform rendererPlatform() {
 
 #endif
 
+// The X server went away (it crashed, a forwarded SSH display dropped, a test's Xvfb ended
+// first): Xlib cannot go on, and its default handler calls exit(1). That would run the static
+// destructors under a running editor (its engine threads, its open scenes, the static App's
+// Project encoding with tables already destroyed: #646, a heap-use-after-free at exit). The editor
+// ends here instead as its crash handler ends it: the reason in the log, on stderr (the line MCP
+// clients and the CLI show) and in a report, the session marker left so the next start reports
+// the session and offers the scenes' Auto Save backups (docs/data-safety.md), and no destructors.
+// Deliberately not done: saving scenes or making new backups (what is modified is in the last
+// Auto Save backup, at most one interval old; a save now would run the editor's code on a dead
+// display, from inside an Xlib call), shutting the engine down, any further X call.
+// XSetIOErrorExitHandler (libX11 1.8) would let the editor go on after this, but the build
+// image's libX11 is 1.7 and every window and GL context lives on that display anyway.
+int onDisplayLost(Display* display) {
+    const char* name = display ? DisplayString(display) : nullptr;
+    const std::string reason = std::string("the X display connection was lost") + (name && *name ? std::string(" (") + name + ")" : std::string());
+    Log::error("%s: the editor stops without saving; modified scenes keep their Auto Save backups, offered at the next start", reason.c_str());
+    Logger::flush();
+    const std::filesystem::path report = diag::crash::writeSessionFile(
+        "crash.txt", "reason: " + reason + "\nproduct: JasperEngine Editor\nversion: " + std::string(JASPERENGINE_EDITOR_VERSION) + "\n");
+    std::fprintf(stderr, "JASPERENGINE CRASH: %s report=%s\n", reason.c_str(), report.empty() ? "" : report.parent_path().string().c_str());
+    std::fflush(stderr);
+    std::_Exit(1);
+}
+
 // Takes the App rather than a size: the saved size converts to this desktop's
 // scale only once the display is open, which is the first thing this does.
 bool initializeX11(editor::App& app) {
     XInitThreads();
+    XSetIOErrorHandler(onDisplayLost);
     backend->display = XOpenDisplay(nullptr);
     if (!backend->display) {
         std::fprintf(stderr, "Error: Could not open the X11 display. "
