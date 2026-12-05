@@ -3444,12 +3444,12 @@ std::vector<Setting> mcpSettingsTable() {
         add(layerCollisionSetting("physics2d.layer_collision_matrix", false));
         add(queriesHitTriggersSetting("physics2d.queries_hit_triggers", true));
         add(boolSetting("physics2d.new_scene_continuous_chains",
-                        "The Continuous Chains world setting a scene created in this project starts with (a new project: on; a "
+                        "The Continuous Chains world setting a scene created in this project (in the editor or by a script at runtime) starts with (a new project: on; a "
                         "project from before the setting: off, as its scenes). Existing scenes keep theirs: set_scene_settings.",
                         [](Project& p) { return p.getPhysics2DNewSceneSettings().continuousChains; },
                         [](Project& p, bool v) { Physics2DNewSceneSettings n = p.getPhysics2DNewSceneSettings(); n.continuousChains = v; p.setPhysics2DNewSceneSettings(n); }));
         add(boolSetting("physics2d.new_scene_continuous_pairs",
-                        "The Continuous Pairs world setting a scene created in this project starts with (a new project: on; a "
+                        "The Continuous Pairs world setting a scene created in this project (in the editor or by a script at runtime) starts with (a new project: on; a "
                         "project from before the setting: off, as its scenes). Existing scenes keep theirs: set_scene_settings.",
                         [](Project& p) { return p.getPhysics2DNewSceneSettings().continuousPairs; },
                         [](Project& p, bool v) { Physics2DNewSceneSettings n = p.getPhysics2DNewSceneSettings(); n.continuousPairs = v; p.setPhysics2DNewSceneSettings(n); }));

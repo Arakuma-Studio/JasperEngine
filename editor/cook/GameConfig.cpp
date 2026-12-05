@@ -125,6 +125,8 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     }
     game.queriesHitTriggers3D = settings.getPhysicsQuerySettings().hitTriggers3D;
     game.queriesHitTriggers2D = settings.getPhysicsQuerySettings().hitTriggers2D;
+    game.newSceneContinuousChains = settings.getPhysics2DNewSceneSettings().continuousChains;
+    game.newSceneContinuousPairs = settings.getPhysics2DNewSceneSettings().continuousPairs;
     const Physics3DWorldSettings& world = settings.getPhysics3DWorldSettings();
     game.hasPhysics3DCapacity = true;
     game.maxBodies3D = world.maxBodies;

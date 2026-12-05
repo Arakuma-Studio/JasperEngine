@@ -502,6 +502,8 @@ editor::Project::~Project(){
     if (settingsSnapshot) return;
     // the importer's process-wide FBX Submesh Order is the open project's: a closed one leaves the default
     FbxImporter::setDefaultUsedMaterialsOrder(false);
+    // and its New Scenes physics: a scene made with no project open starts off
+    Physics2D::setNewSceneSweeps(false, false);
     // closing the project: a map waiting for its debounce reaches its file (T1 R30)
     TerrainMapPersistence::get().flushAll();
     // the poller and the worker read nothing of the project, but its backups go with it
@@ -2680,6 +2682,12 @@ void editor::Project::setPhysicsQuerySettings(const PhysicsQuerySettings& settin
 
 const editor::PhysicsQuerySettings& editor::Project::getPhysicsQuerySettings() const{
     return physicsQueries;
+}
+
+void editor::Project::setPhysics2DNewSceneSettings(const Physics2DNewSceneSettings& settings){
+    physics2DNewScenes = settings;
+    // a Build Profile's settings snapshot leaves the engine to the open project
+    if (!settingsSnapshot) Physics2D::setNewSceneSweeps(settings.continuousChains, settings.continuousPairs);
 }
 
 void editor::Project::applyPhysicsQuerySettings() const{
@@ -7351,7 +7359,7 @@ void editor::Project::resetConfigs() {
     setLayerCollisionMatrices(allLayersCollide(), allLayersCollide());
     setPhysics3DWorldSettings(Physics3DWorldSettings());
     setPhysicsQuerySettings(PhysicsQuerySettings());
-    physics2DNewScenes = Physics2DNewSceneSettings();
+    setPhysics2DNewSceneSettings(Physics2DNewSceneSettings());
     unreadableInputNode.clear();
     inputMigration = InputActionsMigration();
     setShaderGlobals({});
@@ -8195,8 +8203,7 @@ bool editor::Project::createProjectInDirectory(const std::filesystem::path& path
             vcsProjectSettings.lfs = true;
             // and its scenes sweep fast bodies against chains and against each other (owner decision
             // 2026-12-05): every scene it makes, the first one below included
-            physics2DNewScenes.continuousChains = true;
-            physics2DNewScenes.continuousPairs = true;
+            setPhysics2DNewSceneSettings({true, true});
             // ... and places a model of many clips without an Animation entity per clip (S77 R38)
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)

@@ -159,6 +159,14 @@ namespace jasperengine{
         static bool hitsTriggers(const QueryOptions& options);
         static bool startsInColliders(const QueryOptions& options);
 
+        // the project's Physics 2D > New Scenes (off unless the project sets them; a player reads them
+        // from game.json, the editor from the open project): the Continuous Chains and Continuous Pairs
+        // world settings a Scene made at runtime (Lua Scene(), C++ new Scene) starts with. A scene
+        // loaded from a file takes the file's
+        static void setNewSceneSweeps(bool continuousChains, bool continuousPairs);
+        static bool getNewSceneContinuousChains();
+        static bool getNewSceneContinuousPairs();
+
 #ifdef JASPERENGINE_PHYSICS_2D
         // A collider containing the origin is hit (at distance 0) only with startInColliders
         static RayReturn raycast(Scene* scene, const Ray& ray, uint32_t layerMask = DEFAULT_RAYCAST_LAYERS);

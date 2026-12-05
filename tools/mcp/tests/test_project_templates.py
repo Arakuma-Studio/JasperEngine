@@ -101,12 +101,24 @@ async def check_project(ed: Editor, what: str, on: bool) -> None:
     ed.check_eq(await sweeps(ed, made), [on, on], f"{what}: a scene made in it")
 
 
+async def runtime_scene_sweeps(ed: Editor) -> list:
+    # a scene a game script makes in Play (Lua Scene())
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=5)
+        got = (await ed.call("eval_lua", code="local s = Scene(); return s.physics2DContinuousChains, s.physics2DContinuousPairs"))["values"]
+    finally:
+        await ed.call("play", action="stop")
+    return [bool(v) for v in got]
+
+
 # Owner decision 2026-12-05 (docs/specs/physics2d-new-scene-defaults.md): a new project, made by
 # `mcp --create` or from any built-in template, has Continuous Chains and Continuous Pairs on in the
 # scene it starts with and in every scene made in it; an old project (a committed fixture, no
 # physics2DNewScenes) keeps them off in its scenes and in the scenes made in it. Red: main before it
 async def test_new_projects_start_their_scenes_with_both_sweeps(ed: Editor):
     await check_project(ed, "mcp --create", True)
+    ed.check_eq(await runtime_scene_sweeps(ed), [True, True], "mcp --create: a scene a script makes in Play")
     templates = [t["id"] for t in (await ed.call("list_project_templates"))["templates"] if t.get("category") == "Core"]
     ed.check(len(templates) >= 5, f"the built-in templates: {templates}")
     for template in templates:
@@ -121,3 +133,4 @@ async def test_new_projects_start_their_scenes_with_both_sweeps(ed: Editor):
     await ed.call("open_project", path=str(old), unsaved="discard")
     await open_at(ed, old)
     await check_project(ed, "an old project", False)
+    ed.check_eq(await runtime_scene_sweeps(ed), [False, False], "an old project: a scene a script makes in Play")

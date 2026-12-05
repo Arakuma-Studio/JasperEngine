@@ -157,6 +157,12 @@ namespace {
 // Continuous Chains and Continuous Pairs on; the scene file carries them. Red: main before it (the
 // project has no such setting, its scenes start off)
 TEST(ProjectPhysicsSettings, NewProjectScenesStartWithBothSweeps) {
+    // a scene file from before (no keys), written with no project open
+    std::string oldSceneYaml;
+    {
+        Scene old;
+        oldSceneYaml = YAML::Dump(Stream::encodeScene(&old));
+    }
     jasperengine::test::TestTempDir dir("physics2d-new-project");
     const std::filesystem::path root = dir.path() / "Game";
     Project project;
@@ -175,6 +181,18 @@ TEST(ProjectPhysicsSettings, NewProjectScenesStartWithBothSweeps) {
     ASSERT_TRUE(sweepsOn(&project.getScenes().front(), chains, pairs));
     EXPECT_TRUE(chains) << "the project's first scene";
     EXPECT_TRUE(pairs);
+
+    // a scene made at runtime in Play (Lua Scene()) starts with them too; a scene file read in this
+    // project keeps what it says (an old level stays off)
+    {
+        Scene runtime;
+        EXPECT_TRUE(runtime.isPhysics2DContinuousChains()) << "a scene a script makes in Play";
+        EXPECT_TRUE(runtime.isPhysics2DContinuousPairs());
+        Scene read;
+        Stream::decodeScene(&read, YAML::Load(oldSceneYaml));
+        EXPECT_FALSE(read.isPhysics2DContinuousChains()) << "a scene file without the keys";
+        EXPECT_FALSE(read.isPhysics2DContinuousPairs());
+    }
 
     for (SceneType type : {SceneType::SCENE_2D, SceneType::SCENE_3D}) {
         const uint32_t made = project.createSceneNow(type == SceneType::SCENE_2D ? "Level 2D" : "Level 3D", type);
@@ -210,6 +228,10 @@ TEST(ProjectPhysicsSettings, OldProjectScenesStayOff) {
     ASSERT_TRUE(sweepsOn(project.getScene(made), chains, pairs));
     EXPECT_FALSE(chains) << "a new scene in an old project plays as its old scenes";
     EXPECT_FALSE(pairs);
+    {
+        Scene runtime;
+        EXPECT_FALSE(runtime.isPhysics2DContinuousChains()) << "a scene a script makes in Play, in an old project";
+    }
     EXPECT_EQ(YAML::Dump(Stream::encodeScene(project.getScene(made)->scene)).find("physics2DContinuous"), std::string::npos);
 
     SettingsContext ctx;
