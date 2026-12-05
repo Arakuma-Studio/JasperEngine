@@ -259,7 +259,10 @@ TEST_F(ProjectFileListTest, FoldersNamedTrashAnswerAsAColdWalkDoes) {
     EXPECT_FALSE(listed("props/Trash/Bottle/Bottle.prefab"));
 
     // the old behaviour, for whoever wants it: the folder in Excluded Folders
+    // (the watcher registers again without them: its tree is read before the journal vouches)
     project->setExcludedFolders({"docs", "**/Trash", "trash"});
+    ASSERT_TRUE(FileWatchService::get().isAttached());
+    ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
     FileWatchService::get().pump(0.0);
     (void)list.files();
     projectFileListWrite(dir.path() / "props" / "Trash" / "Bin.prefab", projectFileListRead(dir.path() / "prefabs" / "Bullet.prefab"));
