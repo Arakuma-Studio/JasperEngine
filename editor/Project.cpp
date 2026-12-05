@@ -1822,8 +1822,11 @@ Entity editor::Project::createDefaultCamera(SceneType type, Scene* scene) const 
     if (!scene) {
         return NULL_ENTITY;
     }
-    if (type == SceneType::SCENE_3D){
-        return NULL_ENTITY; // 3D scenes use Camera entity created in SceneRender3D
+    // a 2D or 3D scene draws through a Camera GameObject of its own, else the world draws nowhere
+    // (Unity's "No cameras rendering"; an older 2D scene got its "Main Camera" by migration). A UI
+    // scene draws through this UI camera, as an overlay canvas needs none
+    if (type != SceneType::SCENE_UI){
+        return NULL_ENTITY;
     }
 
     Entity defaultCamera = scene->createSystemEntity();
@@ -1834,16 +1837,7 @@ Entity editor::Project::createDefaultCamera(SceneType type, Scene* scene) const 
     camera.transparentSort = false;
     camera.depthTest = false;
 
-    switch (type) {
-        case SceneType::SCENE_UI:
-            camera.type = CameraType::CAMERA_UI;
-            break;
-        case SceneType::SCENE_2D:
-            camera.type = CameraType::CAMERA_ORTHO;
-            break;
-        default:
-            break;
-    }
+    camera.type = CameraType::CAMERA_UI;
 
     Transform& cameratransform = scene->getComponent<Transform>(defaultCamera);
     cameratransform.position = Vector3(0.0, 0.0, 1.0);
