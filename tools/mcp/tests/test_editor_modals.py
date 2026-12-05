@@ -72,7 +72,6 @@ SITES = {
     ("window/PoseAnimationWindow.cpp", "Map Bones###PoseMapBones"): "not driven: needs a skinned model (test_pose_animation_window opens it)",
     ("window/CodeEditor.cpp", "Files Changed###FilesChanged"): "not driven: needs an unsaved buffer and an external change at once; code_editor resolves it for agents",
     ("htmlui/HtmlUiImportPanel.cpp", "Remove unused imports##htmlui"): "not driven: its button shows on a document with imports (network fixture); the HTML UI tools remove them for agents",
-    ("window/LoadingWindow.cpp", "Loading"): "not driven: Role::Progress, never reported (EditorModalTest); that it no longer closes a dialog: test_save_template_fields, EditorModalLoadingTest",
     ("window/AvatarWindow.cpp", "Unsaved Avatar###AvatarClose"): "not driven: needs a humanoid model with edits in the Avatar window",
     ("window/PoseAnimationWindowTemplates.cpp", "New Pose Animation from Template###PoseTemplateCreate"): "not driven: from a card of the Pose window's template panel, which needs a bound rig",
     ("window/PoseAnimationWindowTemplates.cpp", "Delete Template###PoseTemplateDelete"): "not driven: as above",
@@ -219,8 +218,9 @@ async def test_sites_table_is_complete(ed: Editor):
     # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99;
     # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101; S106's
     # Create Tilemap and Choose Tileset, and the Tile Rules window's four: 107; the Lighting window's Clear
-    # Baked Data? (an ImGui modal before, which the lint refused): 108
-    ed.check_eq(sum(found.values()), 108, "the 108 sites")
+    # Baked Data? (an ImGui modal before, which the lint refused): 108; the Loading progress, a status bar
+    # segment now (owner decision 2026-12-05): 107
+    ed.check_eq(sum(found.values()), 107, "the 107 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):
@@ -280,6 +280,29 @@ async def test_focus_window_drives_preferences_under_itself(ed: Editor):
     ed.check(not r.is_error, f"close: {r.text[:300]}")
     await ed.call("find_ui_item", label="##frame pacer")
     ed.check_eq(await dialog(ed), None, "closed")
+
+
+@clean
+async def test_a_background_build_leaves_the_keys_where_they_are(ed: Editor):
+    """Owner decision 2026-12-05: assets preparing in the background show on the status bar, not as a
+    modal that took the keys (and focus_window said "Focused" meanwhile)"""
+    build = "ResourceProgress.%s(0x53690000 + 7%s)"
+    await ed.call("eval_lua", code=build % ("startBuild", ", ResourceType.Shader, 'modals_probe'"), allow_edit_mode=True)
+    try:
+        await ui_input.frames(ed, 4)
+        r = await ed.call("focus_window", window="console")
+        await ui_input.frames(ed)
+        focused = (await ed.call("editor_status"))["windows"]["focused"]
+        ed.check_eq(focused, "Console", f"the Console has the keys while an asset builds: {r}")
+        ed.check(r.get("focused", True) and "next" not in r, f"focus_window says what editor_status says: {r}")
+        # a real shortcut meanwhile: Ctrl+K opens Search All
+        helper = ui(ed)
+        await helper.key("ctrl+k")
+        palette = (await ed.call("editor_status"))["ui"]["search_palette"]
+        ed.check(palette["open"], f"Ctrl+K reached the editor while an asset builds: {palette}")
+        await helper.key("Escape")
+    finally:
+        await ed.call("eval_lua", code=build % ("completeBuild", ""), allow_edit_mode=True)
 
 
 @clean

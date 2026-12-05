@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "StatusBar.h"
+#include "LoadingWindow.h"
 #include "util/TextFit.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "render/SystemRender.h"
@@ -116,6 +117,8 @@ void StatusBar::show() {
             }
             ImGui::SameLine();
         }
+        // shaders, textures, models and sounds preparing in the background (no modal: the editor stays usable)
+        LoadingWindow::showBuilds(ResourceProgress::hasActiveBuilds());
         if (versionControlSegment) versionControlSegment();
         const FileWatchService::Stats stats = FileWatchService::get().stats();
         HotReloadService& reloads = HotReloadService::get();

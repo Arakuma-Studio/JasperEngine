@@ -55,6 +55,36 @@ async def wait_item(ed: Editor, helper: ui_input.Ui, item: str, frames: int = 12
     ed.fail(f"the UI item {item} never showed: {sorted(i for i in ed.ui_items() if 'sprite' in i.lower() or 'texture' in i.lower())}")
 
 
+async def reveal_section(ed: Editor, helper: ui_input.Ui, header: str, room: int = 120) -> dict:
+    """reveal() a section's header, then the Inspector scrolled on until `room` pixels under it are
+    in view too: reveal() stops at the first frame the header shows, at the window's bottom edge
+    when it had to scroll, and the lines the section draws under it are clipped there (a clipped
+    line reports no UI item). Stops where the window scrolls no further."""
+    item = await helper.reveal(header, "Inspector")
+    for _ in range(40):
+        area, rect = item["window_rect"], item["rect"]
+        if area["y"] + area["height"] - (rect["y"] + rect["height"]) >= room:
+            return item
+        await ui_input.Ui.wheel(helper, helper.centre(area), 1)
+        items = sorted((await ed.call("find_ui_item", label=header, window="Inspector")).get("items", []),
+                       key=lambda i: (i["rect"]["y"], i["rect"]["x"]))
+        if not items or items[0]["rect"]["y"] == rect["y"]:
+            return item
+        item = items[0]
+    return item
+
+
+async def wait_packed(ed: Editor, member: str, atlas: str) -> None:
+    """Until the atlas builder says `member` is packed in `atlas`: what the importer's Packed in line
+    shows (the build_state of the atlas can be built while its pages still load)"""
+    for _ in range(150):
+        got = await ed.call("get_sprite_atlas", path=member)
+        if got.get("packed_in") == atlas:
+            return
+        await ed.call("wait", seconds=0.2)
+    ed.fail(f"{member} is never packed in {atlas}: {got}")
+
+
 async def shot(ed: Editor, name: str) -> None:
     png = await ed.screenshot("editor", path=ed.scratch.root / f"{name}.png", max_width=0)
     check(png and not pngdiff.flat(pngdiff.decode(png)), f"{name}: the editor window draws")
@@ -96,12 +126,13 @@ async def test_atlas_inspector(ed: Editor):
 async def test_texture_importer_sprite_mode(ed: Editor):
     helper = ui_input.Ui(ed)
     await select_entry(ed, helper, "coin@8x8.png")
-    await helper.reveal("Sprite Mode", "Inspector")
+    await reveal_section(ed, helper, "Sprite Mode")
     await wait_item(ed, helper, "textureImporter.spriteMode")
     await wait_item(ed, helper, "textureImporter.gridFromFileName")
     await shot(ed, "texture-sprite-mode")
+    await wait_packed(ed, "a.png", "icons.spriteatlas")
     await select_entry(ed, helper, "a.png")
-    await helper.reveal("Sprite Mode", "Inspector")
+    await reveal_section(ed, helper, "Sprite Mode")
     await wait_item(ed, helper, "textureImporter.packedIn")
     await shot(ed, "texture-packed-in")
 

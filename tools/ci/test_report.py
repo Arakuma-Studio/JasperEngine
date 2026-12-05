@@ -1040,5 +1040,86 @@ class GhTest(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+def workflow_step(workflow: str, job: str, needle: str) -> tuple[str, str]:
+    """The job's text up to its steps, and the text of its step whose text holds needle."""
+    text = (HERE.parent.parent / ".github" / "workflows" / workflow).read_text()
+    start = text.index(f"\n  {job}:\n")
+    end = text.find("\n  ", start + 1)
+    while end != -1 and text[end + 3] == " ":
+        end = text.find("\n  ", end + 1)
+    block = text[start:end if end != -1 else None]
+    head, steps = block.split("\n    steps:\n", 1)
+    found = [s for s in steps.split("\n      - ") if needle in s]
+    if len(found) != 1:
+        raise AssertionError(f"{workflow} {job}: {len(found)} steps hold {needle!r}")
+    return head, found[0]
+
+
+class IssueWiringTest(unittest.TestCase):
+    """The workflows' issue steps: a red run opens or comments on the issue, a green one closes it. Each step's
+    run script, run by bash with GREEN as its env expression would set it, against the fake gh."""
+    setUp, tearDown = GhTest.setUp, GhTest.tearDown
+
+    def run_step(self, step: str, green: bool, responses, files=None):
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        work = self.dir / "work"
+        shutil.rmtree(work, ignore_errors=True)
+        (work / "tools").mkdir(parents=True)
+        (work / "tools" / "ci").symlink_to(HERE)
+        for name, text in {"comment.md": "red\n", "build/comment.md": "red\n", **(files or {})}.items():
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_text(text)
+        self.responses.write_text(json.dumps(responses))
+        self.log.unlink(missing_ok=True)
+        env = dict(self.env, GREEN="true" if green else "false", GITHUB_SHA="e" * 40,
+                   RUN_URL="https://github.com/o/r/actions/runs/99")
+        p = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=work, env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [c["args"] for c in calls], calls
+
+    def test_a_green_push_to_main_closes_the_ci_red_issue(self):
+        head, step = workflow_step("ci.yml", "report", "--label ci-red")
+        self.assertIn("issues: write", head)
+        self.assertIn("if: github.event_name == 'push'\n", step)
+        self.assertIn("GREEN: ${{ needs.check.result == 'success' }}", step)
+        plan = {"plan/lanes.json": json.dumps({"superseded_by": None})}
+        # red: open or comment, and link it on the PR that landed the commit (as before)
+        args, _ = self.run_step(step, False, [["issue list", "42\n", 0], ["/pulls", "12\n", 0]], plan)
+        self.assertEqual([a[:2] for a in args if a[0] != "label"],
+                         [["issue", "list"], ["issue", "comment"], ["api", f"repos/o/r/commits/{'e' * 40}/pulls"], ["pr", "comment"]])
+        # green: a comment linking the run, then closed
+        args, calls = self.run_step(step, True, [["issue list", "42\n", 0]], plan)
+        self.assertEqual([a[:3] for a in args], [["issue", "list", "--repo"], ["issue", "comment", "42"], ["issue", "close", "42"]])
+        self.assertIn("https://github.com/o/r/actions/runs/99", calls[1]["--body-file"])
+        self.assertIn("`eeeeeee`", calls[1]["--body-file"])
+        # green, none open: nothing to close
+        args, _ = self.run_step(step, True, [["issue list", "", 0]], plan)
+        self.assertEqual([a[:2] for a in args], [["issue", "list"]])
+        # green but superseded by a newer push: it built nothing, so it closes nothing
+        args, _ = self.run_step(step, True, [["issue list", "42\n", 0]],
+                                {"plan/lanes.json": json.dumps({"superseded_by": "f" * 40})})
+        self.assertEqual(args, [])
+
+    def test_a_green_nightly_closes_the_nightly_issue(self):
+        head, step = workflow_step("nightly.yml", "report", "--label nightly")
+        self.assertIn("issues: write", head)
+        # the job runs on a green run of main too, not only on a failure; never on one decide skipped
+        cond = " ".join(head.split("\n    if: >-\n", 1)[1].split("\n    runs-on:", 1)[0].split())
+        self.assertEqual(cond, "${{ always() && !inputs.dry_run && (contains(needs.*.result, 'failure') "
+                               "|| contains(needs.*.result, 'cancelled') "
+                               "|| github.ref == 'refs/heads/main' && needs.decide.outputs.skip != 'true') }}")
+        self.assertIn("GREEN: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}", step)
+        self.assertIn("RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", step)
+        args, calls = self.run_step(step, False, [["issue list", "36\n", 0]])
+        self.assertEqual([a[:3] for a in args if a[0] != "label"], [["issue", "list", "--repo"], ["issue", "comment", "36"]])
+        self.assertTrue(calls[-1]["--body-file"].endswith("\nred\n"))
+        args, calls = self.run_step(step, True, [["issue list", "36\n", 0]])
+        self.assertEqual([a[:3] for a in args], [["issue", "list", "--repo"], ["issue", "comment", "36"], ["issue", "close", "36"]])
+        self.assertIn("is green: https://github.com/o/r/actions/runs/99", calls[1]["--body-file"])
+        args, _ = self.run_step(step, True, [["issue list", "", 0]])
+        self.assertEqual([a[:2] for a in args], [["issue", "list"]])
+
+
 if __name__ == "__main__":
     unittest.main()

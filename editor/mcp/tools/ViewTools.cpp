@@ -2449,7 +2449,7 @@ void focusWindowTool(const CallPtr& call) {
     // A window opened just now exists after its next draw.
     call->afterFrames(1, [call, imguiName, frontName, window]() {
         if (window != "game") ImGui::SetWindowFocus(frontName.c_str());
-        call->afterFrames(2, [call, imguiName, window]() {
+        call->afterFrames(2, [call, imguiName, frontName, window]() {
             ImGuiWindow* w = ImGui::FindWindowByName(imguiName.c_str());
             const bool shown = w && w->WasActive && !w->Hidden;
             Json data = {{"window", window}, {"shown", shown}};
@@ -2493,6 +2493,19 @@ void focusWindowTool(const CallPtr& call) {
             }
             if (!w) {
                 call->fail("The " + window + " window does not exist (closed panel?).", data);
+                return;
+            }
+            // the keys may be elsewhere: a modal, or a window that took them back after the focus
+            // (the Game view takes none: its keys go to the game)
+            const ImGuiWindow* front = ImGui::FindWindowByName(frontName.c_str());
+            const ImGuiWindow* nav = GImGui->NavWindow;
+            if (window != "game" && front && (!nav || nav->RootWindow != front->RootWindow)) {
+                const std::string holder = call->ctx().app().focusedWindowName();
+                const std::string keys = holder.empty() ? std::string("no window") : "'" + holder + "'";
+                data["focused"] = false;
+                data["next"] = "The keyboard focus is on " + keys + ", not this window: keys sent now go there. Close it, or wait "
+                               "until editor_status windows.focused names this window.";
+                call->ok("The " + window + " window is shown; the keyboard focus is on " + keys + ".", data);
                 return;
             }
             call->ok("Focused the " + window + " window" + (shown ? "." : " (it is not shown: minimized editor?)."), data);

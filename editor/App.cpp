@@ -1957,10 +1957,10 @@ void editor::App::showMenu(){
     showImGuiMenu(menu);
 }
 
-void editor::App::showFooter(){
+float editor::App::showFooter(){
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     if (!viewport) {
-        return;
+        return 0.0f;
     }
 
     // Unity greys the whole editor while in Play mode. Set here, before the
@@ -2188,6 +2188,7 @@ void editor::App::showFooter(){
 
     // Reserve space from the viewport work area so dockspace doesn't overlap
     viewport->WorkSize.y -= footerHeight;
+    return footerHeight;
 }
 
 void editor::App::showCrashNotice(){
@@ -3345,8 +3346,15 @@ void editor::App::show(){
         EditorDiagnostics::pollNotices();
         showCrashNotice();
         mainToolbar->show();
+        // the status bar stacks above the footer: its side bar is placed in ImGui's build work rect,
+        // which the footer's height is not part of, so it lay under the footer and nothing of it
+        // showed. The footer's height is lent to that rect while the bar is placed only: the
+        // dockspace keeps its size
+        const float footerHeight = showFooter();
+        ImGuiViewportP* mainViewport = static_cast<ImGuiViewportP*>(ImGui::GetMainViewport());
+        mainViewport->BuildWorkInsetMax.y += footerHeight;
         statusBar->show();
-        showFooter();
+        mainViewport->BuildWorkInsetMax.y -= footerHeight;
         showHangToast();
     }
 
