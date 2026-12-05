@@ -5,6 +5,9 @@
 // down and +-size x aspect sideways, and follows each canvas (1920 x 1080, then 1080 x 1920) ahead
 // of Auto Resize; 0 leaves the bounds to Auto Resize as before; a bound set by hand turns both off
 // (Camera's setters, R46). Pixel Perfect precedence is CameraGpu's (it needs the renderer's frame).
+//
+// The display camera (no-camera spec): a scene without a camera of its own draws through its default
+// camera, which draws no world; the editor's Game view switches to it and back without making it again.
 
 #include "Scene.h"
 #include "component/CameraComponent.h"
@@ -89,6 +92,36 @@ TEST_F(CameraTest, ClipSetterTurnsSizeAndAutoResizeOff){
 
     camera.setOrthographicSize(-1.0f);
     EXPECT_FLOAT_EQ(camera.getOrthographicSize(), 0.0f);
+}
+
+TEST(DisplayCamera, OwnCameraElseTheDefaultWhichDrawsNoWorld){
+    Scene scene;
+    const Entity fallback = scene.resolveDisplayCamera(NULL_ENTITY);
+    ASSERT_NE(fallback, NULL_ENTITY);
+    EXPECT_TRUE(scene.isDefaultCamera(fallback));
+    EXPECT_FALSE(scene.drawsWorldThrough(fallback));
+    EXPECT_EQ(scene.getComponent<CameraComponent>(fallback).type, CameraType::CAMERA_UI);
+    EXPECT_EQ(scene.resolveDisplayCamera(NULL_ENTITY), fallback) << "made once";
+    EXPECT_EQ(scene.getCamera(), NULL_ENTITY) << "resolving does not set the scene's camera";
+
+    Camera own(&scene);
+    EXPECT_EQ(scene.resolveDisplayCamera(own.getEntity()), own.getEntity());
+    EXPECT_TRUE(scene.drawsWorldThrough(own.getEntity()));
+    EXPECT_TRUE(scene.drawsWorldThrough(NULL_ENTITY)) << "a view's own camera";
+    const Entity plain = scene.createEntity();
+    EXPECT_EQ(scene.resolveDisplayCamera(plain), fallback) << "a GameObject without a Camera is none";
+
+    // a view alternating between the default camera and its own keeps it
+    scene.switchCamera(fallback);
+    scene.switchCamera(own.getEntity());
+    EXPECT_TRUE(scene.isEntityCreated(fallback));
+    EXPECT_EQ(scene.resolveDisplayCamera(NULL_ENTITY), fallback);
+    // a game setting a camera of its own frees it, as before
+    scene.setCamera(fallback);
+    EXPECT_EQ(scene.getCamera(), fallback);
+    scene.setCamera(own.getEntity());
+    EXPECT_FALSE(scene.isEntityCreated(fallback));
+    EXPECT_FALSE(scene.isDefaultCamera(fallback));
 }
 
 }  // namespace CameraTest_cpp

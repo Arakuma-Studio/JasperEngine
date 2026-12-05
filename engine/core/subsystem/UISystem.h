@@ -360,6 +360,11 @@ namespace jasperengine{
         // a Safe Area component's anchors: the safe area relative to its anchor reference
         void applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent& layout, const Transform& transform);
         void changeFlipY(UIComponent& ui, CameraComponent& camera);
+        // the scene camera's kind the flipped geometry was built for (-1: none yet; 0: a UI
+        // camera; 1: another): a scene drawn through cameras of both kinds in turn (the editor's
+        // Scene view and the Game view of a scene with no camera of its own) builds it again
+        int builtCameraFlip = -1;
+        void rebuildForCameraFlip();
 
         void destroyText(TextComponent& text);
         void destroyButton(ButtonComponent& button);
