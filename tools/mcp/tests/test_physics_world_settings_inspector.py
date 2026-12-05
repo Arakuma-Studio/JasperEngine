@@ -57,18 +57,19 @@ async def test_scene_world_foldout_and_fast_rotation(ed: Editor):
     await ed.call("undo")
     got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_warm_starting"])
     ed.check_eq(got["settings"]["physics_2d_warm_starting"], True, "one undo step")
-    # the Box2D sweeps that change how existing levels play: off until a scene turns them on
+    # the Box2D sweeps: a scene of a new project starts with both on (its project's New Scenes,
+    # physics2d-new-scene-defaults); the checkbox turns one off, one undo step
     got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_continuous_chains", "physics_2d_continuous_pairs"])
-    ed.check_eq(got["settings"]["physics_2d_continuous_chains"], False, "Continuous Chains off by default")
-    ed.check_eq(got["settings"]["physics_2d_continuous_pairs"], False, "Continuous Pairs off by default")
+    ed.check_eq(got["settings"]["physics_2d_continuous_chains"], True, "Continuous Chains on in a new project's scene")
+    ed.check_eq(got["settings"]["physics_2d_continuous_pairs"], True, "Continuous Pairs on in a new project's scene")
     await ui.click_revealed("##physics_2d_continuous_chains", INSPECTOR)
     got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_continuous_chains"])
-    ed.check_eq(got["settings"]["physics_2d_continuous_chains"], True, "the Continuous Chains checkbox turned it on")
+    ed.check_eq(bool(got["settings"].get("physics_2d_continuous_chains", False)), False, "the Continuous Chains checkbox turned it off")
     await ui.reveal("##physics_2d_continuous_pairs", INSPECTOR)
     await shot(ed, "physics-2d-world-continuous-sweeps.png")
     await ed.call("undo")
     got = await ed.call("get_scene_settings", scene=sid, names=["physics_2d_continuous_chains"])
-    ed.check_eq(got["settings"]["physics_2d_continuous_chains"], False, "one undo step")
+    ed.check_eq(got["settings"]["physics_2d_continuous_chains"], True, "one undo step")
 
     wheel = (await ed.call("create_entity", scene=sid, name="Wheel", type="rigidbody2d"))["entity_id"]
     await ed.call("edit_colliders", scene=sid, entity=wheel, body_type="dynamic", add=[{"shape": "circle", "radius": 32}])
