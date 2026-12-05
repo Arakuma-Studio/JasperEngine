@@ -271,13 +271,14 @@ TEST_P(FileWatcherTests, ExcludedFoldersCostNothing) {
 // A folder a user names Trash is an asset folder like any other (owner decision 2026-12-05): the
 // desktop's and the editor's trash are hidden names, left out above. One there before the watch
 // starts (its watch added with the tree's) and ones made after are both seen, at any depth and case
+// (each in its own parent: macOS and Windows folder names ignore case)
 TEST_P(FileWatcherTests, FoldersNamedTrashAreWatched) {
     const fs::path before = dir.path / "assets" / "Props" / "Trash" / "Bottle.png";
     writeText(before, "old");
     startWatching();
 
     const std::vector<fs::path> added = {dir.path / "Trash" / "a.png", dir.path / "assets" / "trash" / "deep" / "b.png",
-                                         dir.path / "assets" / "TRASH" / "c.png"};
+                                         dir.path / "levels" / "TRASH" / "c.png"};
     for (const fs::path& file : added) writeText(file, "new");
     writeText(before, "written, longer");
     ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
