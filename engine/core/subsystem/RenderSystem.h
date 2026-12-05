@@ -2457,6 +2457,9 @@ namespace jasperengine{
 			int slotDofParams = -1;
 		};
 		BloomProgram bloomPrograms[BLOOM_PROGRAMS];
+		// the chains left out of a frame because a program of theirs was still building
+		// (getPostChainWaitCount)
+		uint32_t postChainWaits = 0;
 		// MSAA of the post-processed camera (PostProcessingSettings::msaaSamples, as the device
 		// has it): the sample count the objects' PIP_MSAA pipelines are made with (1: none)
 		int msaaPipelineSamples = 1;
@@ -4477,6 +4480,10 @@ namespace jasperengine{
 		// the scene's post-process passes are loaded (none enabled: true); a frame drawn before
 		// leaves them out while their shaders build (the draw asks for them)
 		bool isPostProcessChainLoaded() const;
+		// how many bloom, blur, halation or depth of field chains a frame left out because a
+		// program of theirs was still building (the uber pass then composites none of it): a frame
+		// that must show the Look compares it around its draw
+		uint32_t getPostChainWaitCount() const { return postChainWaits; }
 		// the frame's own view draws without the scene's post-processing (the editor's edit-mode
 		// Scene view): the colour passes bypass the post colour (no variant change), no uber pass
 		void setDisablePostProcessing(bool disablePostProcessing);
