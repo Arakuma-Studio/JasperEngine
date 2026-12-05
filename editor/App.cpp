@@ -887,7 +887,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
     // Camera Shaker on the scene's main camera (camera shake spec 9), after the create items
     std::vector<PlatformMenuItem> gameObjectItems = gameObjectMenuItems(selectedScene, canCreate);
     {
-        const Entity mainCamera = hasSelectedScene ? project.getGameCamera(selectedSceneId) : NULL_ENTITY;
+        const Entity mainCamera = hasSelectedScene ? project.getMainCamera(selectedSceneId) : NULL_ENTITY;
         const bool canAddShaker = hasSelectedScene && !isProjectBusy && mainCamera != NULL_ENTITY && selectedScene->scene &&
                                   !selectedScene->scene->findComponent<CameraShakerComponent>(mainCamera);
         gameObjectItems.push_back(menuSeparator());
@@ -1587,7 +1587,7 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::AddCameraShakerToMainCamera: {
             SceneProject* scene = project.getSelectedScene();
-            const Entity mainCamera = scene ? project.getGameCamera(scene->id) : NULL_ENTITY;
+            const Entity mainCamera = scene ? project.getMainCamera(scene->id) : NULL_ENTITY;
             if (scene && scene->scene && !project.isAnyScenePlaying() && mainCamera != NULL_ENTITY &&
                 !scene->scene->findComponent<CameraShakerComponent>(mainCamera)) {
                 CommandHandle::get(scene->id)->addCommandNoMerge(
@@ -5345,7 +5345,7 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
             childScene->sceneRender->hideAllGizmos();
         }
         childCameras.push_back({childScene->scene, childScene->scene->getCamera()});
-        childScene->scene->setCamera(childCamera);
+        childScene->scene->switchCamera(childCamera);
         childLayers.push_back(childScene->scene);
         // its own view draws its editor camera again
         childScene->needUpdateRender = true;
@@ -5394,7 +5394,7 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
 
     sceneRender->endGameViewPass();
     for (const auto& [childScene, editorCamera] : childCameras) {
-        childScene->setCamera(editorCamera);
+        childScene->switchCamera(editorCamera);
     }
     gameWindow->markEditPassRendered(sceneProject.id);
     renderedSceneThisFrame = true;

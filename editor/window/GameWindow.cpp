@@ -432,8 +432,7 @@ bool editor::GameWindow::wantsEditPass(uint32_t sceneId) const {
         return false;
     }
     const SceneProject* sceneProject = project->getScene(sceneId);
-    return sceneProject && sceneProject->playState == ScenePlayState::STOPPED
-        && project->getGameCamera(sceneId) != NULL_ENTITY;
+    return sceneProject && sceneProject->playState == ScenePlayState::STOPPED;
 }
 
 bool editor::GameWindow::isEditPassDirty() const {
@@ -1637,8 +1636,6 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             message = "Stopping...";
         } else if (project->getPlaySessionSceneId() != NULL_PROJECT_SCENE) {
             message = "Starting...";
-        } else if (project->getGameCamera(sceneId) == NULL_ENTITY) {
-            message = "No cameras rendering";
         } else if (editPassRendered && editPassSceneId == sceneId && framebuffer.isCreated()) {
             texture = Backend::getImGuiTexture(&framebuffer.getRender().getColorTexture());
         }
@@ -1714,6 +1711,19 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
                 drawList->AddRectFilled(badgeMin, badgeMax, IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
                 drawList->AddText(ImVec2(badgeMin.x + pad.x, badgeMin.y + pad.y), IM_COL32(255, 200, 80, 255), badge);
             }
+        }
+
+        // Unity's notice: the game draws no world (no camera of its own), only the scene's
+        // Background Color and its UI, drawn under it as an export draws them
+        if (!message && sceneProject && sceneProject->scene && project->isNoCameraRendering(sceneId)) {
+            static const char* const notice = "Display 1\nNo cameras rendering";
+            const ImVec2 size = ImGui::CalcTextSize(notice);
+            const ImVec2 at(canvasMin.x + (avail.x - size.x) * 0.5f, canvasMin.y + (avail.y - size.y) * 0.5f);
+            const ImVec2 pad = Theme::dpi(ImVec2(10.0f, 6.0f));
+            drawList->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + size.x + pad.x, at.y + size.y + pad.y),
+                                    IM_COL32(20, 20, 20, 200), Theme::dpi(3.0f));
+            drawList->AddText(at, IM_COL32(235, 235, 235, 255), notice);
+            UIProbe::rect("game.noCameraNotice", at.x, at.y, at.x + size.x, at.y + size.y);
         }
 
         if (message) {

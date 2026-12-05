@@ -3930,8 +3930,13 @@ namespace jasperengine::editor{
 
         // Main scene of the active play session, or NULL_PROJECT_SCENE
         uint32_t getPlaySessionSceneId() const;
-        // Camera the game renders through: the main camera, else the scene default
+        // Camera the game draws the display through: the main camera, else a 2D or UI scene's
+        // default camera, else the scene's default UI camera (Scene::resolveDisplayCamera)
         Entity getGameCamera(uint32_t sceneId) const;
+        // the scene's own camera (what a build writes): none for a 3D scene without one
+        Entity getMainCamera(uint32_t sceneId) const;
+        // the game draws no world for the display (Unity's "No cameras rendering"): the Game view's notice
+        bool isNoCameraRendering(uint32_t sceneId) const;
         // the Camera Shaker Inspector's edit-mode shake preview (CameraControlSystem::stopPreview) of every
         // stopped scene: Play, a save
         void stopCameraShakePreviews();

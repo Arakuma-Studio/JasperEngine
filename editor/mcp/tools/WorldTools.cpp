@@ -5101,10 +5101,8 @@ const std::vector<std::pair<const char*, AnchorPreset>>& anchorPresets() {
 // scenes, both ways. Layout groups still stack bottom-up there: no mapping fixes that.
 bool uiMirrored(const Target& target) {
     Scene* scene = target.engineScene();
-    // the camera the scene renders through (as Project::getSceneCamera, which is private)
-    Entity camera = target.scene->mainCamera;
-    if (camera == NULL_ENTITY || !scene->isEntityCreated(camera)) camera = target.scene->defaultCamera;
-    if (camera == NULL_ENTITY) camera = scene->getCamera();
+    // the camera the game draws the scene through (a 3D scene without one: its default UI camera)
+    const Entity camera = target.project ? target.project->getGameCamera(target.sceneId()) : NULL_ENTITY;
     CameraComponent* cc = camera != NULL_ENTITY ? scene->findComponent<CameraComponent>(camera) : nullptr;
     return cc && cc->type != CameraType::CAMERA_UI;
 }

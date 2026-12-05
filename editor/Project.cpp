@@ -5357,15 +5357,15 @@ void editor::Project::invalidateCustomShaders(const std::function<bool(const std
 }
 
 Entity editor::Project::getSceneCamera(const SceneProject* sceneProject) const {
-    // a main camera whose Camera component was removed is none (undo brings it back)
+    // what a build writes as the scene's camera: its main camera (one whose Camera component was
+    // removed is none; undo brings it back), else a UI scene's UI camera. None for a 2D or 3D scene
+    // without one: the game draws it through the scene's default camera, which draws the UI only
+    // (Scene::resolveDisplayCamera), never through the Scene view's
     if (sceneProject->mainCamera != NULL_ENTITY && sceneProject->scene->isEntityCreated(sceneProject->mainCamera) &&
         sceneProject->scene->findComponent<CameraComponent>(sceneProject->mainCamera)) {
         return sceneProject->mainCamera;
-    } else if (sceneProject->defaultCamera != NULL_ENTITY) {
-        return sceneProject->defaultCamera;
-    } else {
-        return sceneProject->scene->getCamera();
     }
+    return sceneProject->defaultCamera;
 }
 
 namespace {
@@ -5402,14 +5402,13 @@ void editor::Project::setRuntimeCamera(const PlayRuntimeScene& entry) {
 
     // an export resolves it as it loads the scene; until now the edit-time scene held the Scene
     // view's camera. A 3D scene without one draws through the engine's default camera, in the
-    // export too (Unity's "No cameras rendering"): said once, not set to nothing
-    Entity camera = getSceneCamera(runtime);
-    if (camera != NULL_ENTITY) {
-        runtime->scene->setCamera(camera);
-    } else if (runtime->sceneType == SceneType::SCENE_3D) {
+    // export too (Unity's "No cameras rendering"): said once
+    const Entity camera = getSceneCamera(runtime);
+    if (camera == NULL_ENTITY && runtime->sceneType != SceneType::SCENE_UI) {
         Out::warning("Scene \"%s\" has no camera: add a Camera or set its main camera (the game draws it through the default camera)",
                      runtime->name.c_str());
     }
+    runtime->scene->setCamera(runtime->scene->resolveDisplayCamera(camera));
 }
 
 void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
@@ -9178,8 +9177,8 @@ void editor::Project::applyFirstDrawSettings(SceneProject* sceneProject) const {
         MeshSystem::applyTerrainMapSettings(terrains->getComponentFromIndex(i));
     }
     // a 3D scene without a Camera generates the Scene view's, with the view's projection
-    if (sceneProject->sceneRender && sceneProject->sceneRender->getCamera() &&
-        getSceneCamera(sceneProject) == sceneProject->sceneRender->getCamera()->getEntity()) {
+    if (sceneProject->sceneRender && sceneProject->sceneRender->getCamera() && getSceneCamera(sceneProject) == NULL_ENTITY &&
+        sceneProject->scene->getCamera() == sceneProject->sceneRender->getCamera()->getEntity()) {
         SceneViewController::projectCamera(*sceneProject, sceneProject->sceneRender->getViewWidth(), sceneProject->sceneRender->getViewHeight(), false);
     }
 }
@@ -12992,6 +12991,14 @@ uint32_t editor::Project::getPlaySessionSceneId() const {
 }
 
 Entity editor::Project::getGameCamera(uint32_t sceneId) const {
+    const SceneProject* sceneProject = getScene(sceneId);
+    if (!sceneProject || !sceneProject->scene) {
+        return NULL_ENTITY;
+    }
+    return sceneProject->scene->resolveDisplayCamera(getSceneCamera(sceneProject));
+}
+
+Entity editor::Project::getMainCamera(uint32_t sceneId) const {
     const SceneProject* sceneProject = getScene(sceneId);
     if (!sceneProject || !sceneProject->scene) {
         return NULL_ENTITY;
