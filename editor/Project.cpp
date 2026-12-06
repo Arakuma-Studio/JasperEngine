@@ -13033,7 +13033,7 @@ bool editor::Project::isNoCameraRendering(uint32_t sceneId) const {
     // while it plays, the camera the game set (a script may set one); stopped, the one it starts with
     const bool running = sceneProject->playState == ScenePlayState::PLAYING || sceneProject->playState == ScenePlayState::PAUSED;
     const Entity camera = running ? sceneProject->scene->getCamera() : getGameCamera(sceneId);
-    return sceneProject->scene->isDefaultCamera(camera);
+    return !sceneProject->scene->drawsWorldThrough(camera);
 }
 
 void editor::Project::waitForPlaySessionToFinish() {
