@@ -3,6 +3,7 @@
 
 #include "project/ProjectFileList.h"
 
+#include "asset/ExcludedFolders.h"
 #include "io/watch/FileWatchService.h"
 #include "io/watch/LinkedFolders.h"
 #include "jobs/JobSystem.h"
@@ -121,13 +122,8 @@ void ProjectFileList::setProject(const fs::path& rootIn, const Walk& walkIn, con
     walk = walkIn;
     keeps = keepsIn;
     clear();
+    rules = ExcludedFolders::version();
     projectFileListOpen = root.empty() ? (projectFileListOpen == this ? nullptr : projectFileListOpen) : this;
-}
-
-void ProjectFileList::setRulesVersion(uint64_t version) {
-    if (version == rules) return;
-    rules = version;
-    valid = false;
 }
 
 void ProjectFileList::clear() {
@@ -311,6 +307,13 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
     if (root.empty() || !walk) {
         sorted.clear();
         return sorted;
+    }
+    // the Excluded Folders decide what the walk keeps: a change (the setting, its undo, the MCP
+    // tool, project.yaml reloaded) is read here, by every caller, not left to the next listing
+    const uint64_t excludedVersion = ExcludedFolders::version();
+    if (excludedVersion != rules) {
+        rules = excludedVersion;
+        valid = false;
     }
     const bool usable = journalUsable();
     if (!usable || linked) {

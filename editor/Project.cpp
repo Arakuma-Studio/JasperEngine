@@ -11462,7 +11462,6 @@ void editor::Project::startProjectFileList() {
             }
             return true;
         });
-    projectFileList->setRulesVersion(ExcludedFolders::version());
     projectFileList->prime();
 }
 
@@ -11515,7 +11514,6 @@ std::vector<std::filesystem::path> editor::Project::findProjectFiles(const std::
         return files;
     }
     if (projectFileList && jobs::isMainThread()) {
-        projectFileList->setRulesVersion(ExcludedFolders::version());
         for (const std::string& file : projectFileList->files()) {
             if (matches((projectPath / FileUtils::pathFromUtf8(file)).string())) files.push_back(FileUtils::pathFromUtf8(file));
         }

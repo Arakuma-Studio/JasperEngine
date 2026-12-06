@@ -13,6 +13,7 @@
 #include "support/TestTempDir.h"
 
 #include "Project.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
 #include "io/watch/FileWatchService.h"
 #include "model/ModelUsage.h"
 #include "project/ProjectFileList.h"
@@ -32,6 +33,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ProjectFileListTest_cpp {
@@ -276,6 +278,44 @@ TEST_F(ProjectFileListTest, FoldersNamedTrashAnswerAsAColdWalkDoes) {
     expectTheSame("the Trash folders excluded");
     EXPECT_FALSE(listed("trash/Can.lua"));
     EXPECT_FALSE(listed("props/Trash/Bin.prefab"));
+}
+
+// An Excluded Folders change reaches every reader of the list from its next call, with no listing in
+// between (owner decision 2026-12-06, found by #790): the model usage's background refresh and
+// ProjectChecks' file lookup honour the new setting, and its undo
+TEST_F(ProjectFileListTest, AnExcludedFoldersChangeReachesEveryReaderAtOnce) {
+    ProjectFileList& list = *project->getProjectFileList();
+    FileWatchService::get().pump(0.0);
+    (void)list.files();
+    ASSERT_TRUE(list.vouched());
+    const auto readers = [&]() {
+        ModelUsageIndex& index = ModelUsageIndex::get();
+        for (int i = 0; i < 500 && !index.refreshInBackground(*project); i++) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return index.scriptReaders();
+    };
+    const auto checked = [&]() {
+        const std::vector<fs::path> lua = ProjectChecks::findProjectFiles(dir.path(), {".lua"});
+        return std::find(lua.begin(), lua.end(), dir.path() / "docs" / "notes.lua") != lua.end();
+    };
+    const auto reads = [](const std::vector<std::string>& scripts) {
+        return std::any_of(scripts.begin(), scripts.end(), [](const std::string& s) { return s.rfind("docs/notes.lua", 0) == 0; });
+    };
+    EXPECT_FALSE(reads(readers()));
+    EXPECT_FALSE(checked());
+
+    // docs/ no longer excluded: the watcher registers again, then nothing lists before the readers
+    ProjectSettingsValuesCmd include(project.get(), {{"editor.excluded_folders", mcp::Json::array()}}, "Change Excluded Folders");
+    ASSERT_TRUE(include.execute()) << include.failure();
+    ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+    FileWatchService::get().pump(0.0);
+    EXPECT_TRUE(reads(readers())) << "the background refresh reads the new setting";
+    EXPECT_TRUE(checked()) << "ProjectChecks' lookup reads the new setting";
+
+    include.undo();
+    ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+    FileWatchService::get().pump(0.0);
+    EXPECT_FALSE(reads(readers())) << "undone: excluded again";
+    EXPECT_FALSE(checked());
 }
 
 // Links (the nightly of 12-03:a folder moved and a link put in its place was listed under both

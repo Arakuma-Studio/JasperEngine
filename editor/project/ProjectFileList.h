@@ -27,7 +27,8 @@ namespace jasperengine::editor {
     // walked on a worker (prime(), when the project opens). A watcher overflow costs no walk here
     // (the service rescans that folder and journals what it found); falling behind the journal, a
     // changed project.yaml or tests.yaml below the root (they decide which folders are walked) and a
-    // change of the rules (Excluded Folders) walk again.
+    // change of the Excluded Folders (ExcludedFolders::version, read on every call, whoever calls:
+    // findProjectFiles, the model usage's background refresh, ProjectChecks) walk again.
     //
     // The project walk leaves out the folders the watcher does (watch::isExcludedName). When the
     // walk met a link, the whole project is walked on every call (a link's events come under another
@@ -53,9 +54,8 @@ namespace jasperengine::editor {
         ProjectFileList(const ProjectFileList&) = delete;
         ProjectFileList& operator=(const ProjectFileList&) = delete;
 
-        // The project (and the rules' version: a change walks again)
+        // The project
         void setProject(const std::filesystem::path& root, const Walk& walk, const Keeps& keeps);
-        void setRulesVersion(uint64_t version);
         // Walks the project on a worker now, so the first files() takes no walk
         void prime();
         void clear();
