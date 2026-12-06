@@ -301,6 +301,8 @@ TEST_F(VfxGpu, RingWithRampAndPatternDraws){
     EXPECT_GT(countChanged(rgba, black), 1000u) << "the ring shows";
     EXPECT_LT(pixelAt(rgba, 0.0f, 0.0f)[2], 12) << "its hole is empty";
     EXPECT_GOLDEN("vfx_ring");
+    // the texture pool keeps the pattern's pixels by id, and they are this test's
+    pattern->destroy();
     vfx::PatternCache::clear();
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
