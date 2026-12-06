@@ -583,14 +583,14 @@ std::string ClipSceneActions::humanoidClipPath(Project* project, const std::stri
         directory = subClipDirectory(project, source);
         name = parsed.clip;
     }else{
-        const fs::path file = project->resolveAssetPath(fs::u8path(source));
+        const fs::path file = project->resolveAssetPath(jasperengine::editor::FileUtils::pathFromUtf8(source));
         directory = projectRelative(project, file.parent_path());
         name = editor::FileUtils::pathToUtf8(file.stem());
     }
     const std::string base = (directory.empty() ? std::string() : directory + "/") + name + " (Humanoid)";
     std::string path = base + ".anim";
     std::error_code ec;
-    for (int k = 2; fs::exists(project->getProjectPath() / fs::u8path(path), ec) && k < 1000; k++){
+    for (int k = 2; fs::exists(project->getProjectPath() / jasperengine::editor::FileUtils::pathFromUtf8(path), ec) && k < 1000; k++){
         path = base + " " + std::to_string(k) + ".anim";
     }
     return path;
@@ -611,7 +611,7 @@ bool ClipSceneActions::convertToHumanoid(Project* project, uint32_t sceneId, Ent
     if (anim::isSubClipReference(reference)){
         if (!anim::buildModelSubClip(reference, data, result.warnings, &failure)) return fail(error, failure);
     }else{
-        std::shared_ptr<AnimationClipDocument> document = AnimationClipDocument::open(project, projectRelative(project, project->resolveAssetPath(fs::u8path(reference))), &failure);
+        std::shared_ptr<AnimationClipDocument> document = AnimationClipDocument::open(project, projectRelative(project, project->resolveAssetPath(jasperengine::editor::FileUtils::pathFromUtf8(reference))), &failure);
         if (!document) return fail(error, failure);
         data = document->data();
     }

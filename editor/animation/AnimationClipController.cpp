@@ -913,7 +913,7 @@ std::vector<std::string> AnimationClipController::maskedTracks() const{
     anim::HumanoidSlots slots;
     if (mask.usesHumanoid()) slots = anim::resolveHumanoidSlots(scene, root);
     const std::vector<Entity> entries = anim::bindMaskPaths(mask, scene, root);
-    const std::string reason = "masked out by " + fs::u8path(layers[(size_t)layer].mask).filename().string() + " on layer " + layers[(size_t)layer].name;
+    const std::string reason = "masked out by " + jasperengine::editor::FileUtils::pathFromUtf8(layers[(size_t)layer].mask).filename().string() + " on layer " + layers[(size_t)layer].name;
     masked.assign(trackCount, std::string());
     for (size_t t = 0; t < trackCount; t++){
         // humanoid tracks: their slot's bone on the root's rig

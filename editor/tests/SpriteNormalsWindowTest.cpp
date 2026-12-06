@@ -46,6 +46,7 @@
 #include "SymlinkSupport.h"
 
 #include "support/PosixCompat.h"
+#include "util/FileUtils.h"
 
 #include <atomic>
 #include <cmath>
@@ -267,7 +268,7 @@ namespace {
         CommandHistory* projectHistory() const { return p->getProjectCommandHistory(); }
         Scene* sceneObject() const { return p->getScene(sceneId)->scene; }
         Material& material(Entity e) const { return sceneObject()->getComponent<MeshComponent>(e).submeshes[0].material; }
-        fs::path file(const std::string& rel) const { return dir / fs::u8path(rel); }
+        fs::path file(const std::string& rel) const { return dir / jasperengine::editor::FileUtils::pathFromUtf8(rel); }
     };
 
     Entity spriteNormalsWindowCreate(SpriteNormalsWindowWorld& w, const std::string& name, EntityCreationType type) {

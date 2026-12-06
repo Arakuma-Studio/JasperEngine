@@ -27,6 +27,7 @@
 
 #include "support/PosixCompat.h"
 #include "support/EditorTestSupport.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -125,7 +126,7 @@ namespace {
     void spriteNormalsPaintSessionWritePng(const std::string& rel, const sn::Image& image) {
         std::vector<uint8_t> png;
         ASSERT_TRUE(ts::encodePng(image, png));
-        spriteNormalsPaintSessionWriteBytes(spriteNormalsPaintSessionRoot() / fs::u8path(rel), png);
+        spriteNormalsPaintSessionWriteBytes(spriteNormalsPaintSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel), png);
     }
 
     std::vector<sn::PaintOp> ops(const char* text) {

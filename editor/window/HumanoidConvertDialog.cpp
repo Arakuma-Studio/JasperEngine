@@ -55,7 +55,7 @@ void HumanoidConvertDialog::open(Project* project, const std::string& source, ui
     ClipData data;
     if (!anim::isSubClipReference(reference)){
         std::string error;
-        const fs::path file = project->resolveAssetPath(fs::u8path(reference));
+        const fs::path file = project->resolveAssetPath(jasperengine::editor::FileUtils::pathFromUtf8(reference));
         const std::string relative = FileUtils::pathToGenericUtf8(file.lexically_normal().lexically_relative(project->getProjectPath()));
         if (std::shared_ptr<AnimationClipDocument> document = AnimationClipDocument::open(project, relative, &error)){
             data = document->data();

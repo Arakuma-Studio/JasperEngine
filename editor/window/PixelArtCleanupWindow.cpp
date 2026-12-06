@@ -71,7 +71,7 @@ namespace {
     }
 
     bool isCleanupSourceFile(const std::string& file) {
-        const fs::path path = fs::u8path(file);
+        const fs::path path = jasperengine::editor::FileUtils::pathFromUtf8(file);
         return isCleanupAsepritePath(path) || (Util::isImageFile(file) && lowerOf(FileUtils::pathToUtf8(path.extension())) != ".svg");
     }
 
@@ -379,7 +379,7 @@ bool PixelArtCleanupWindow::openOutput(const fs::path& output, std::string& erro
     }
     const std::string name = ready->sourcePath;
     const std::string writtenAt = ready->rerunOutput;
-    const bool aseprite = isCleanupAsepritePath(fs::u8path(writtenAt));
+    const bool aseprite = isCleanupAsepritePath(jasperengine::editor::FileUtils::pathFromUtf8(writtenAt));
     adopt(std::move(*ready), name, false);
     outputPath = writtenAt;
     outputFormat = aseprite ? cu::OutputFormat::Aseprite : cu::OutputFormat::Png;
@@ -442,7 +442,7 @@ void PixelArtCleanupWindow::tickReruns() {
             continue;
         }
         rerun->task.get();
-        const std::string name = FileUtils::pathToUtf8(fs::u8path(rerun->output).filename());
+        const std::string name = FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(rerun->output).filename());
         PixelProblem problem = rerun->problem;
         if (rerun->encoded && cu::writeUndoable(project, rerun->files, problem)) {
             Out::info("Pixel Art Cleanup: re-ran %s.", name.c_str());
@@ -723,7 +723,7 @@ bool PixelArtCleanupWindow::write(std::string& error, bool confirmed) {
     PixelProblem problem;
     if (!cu::encodeOutputs(*prepared, shown->result, files, problem)) {
         if (problem.kind == "output_exists" || problem.kind == "output_edited") {
-            const std::string name = FileUtils::pathToUtf8(fs::u8path(outputPath).filename());
+            const std::string name = FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(outputPath).filename());
             const bool editedSince = problem.kind == "output_edited";
             confirm(editedSince ? "Replace Edited Output?" : "Replace Existing File?",
                     editedSince ? name + " was edited after this cleanup. Replace it and lose those edits?\n\nUndo in the Project window brings it back."
@@ -1187,7 +1187,7 @@ void PixelArtCleanupWindow::acceptDrop() {
             offset += file.size() + 1;
             if (file.empty() || !isCleanupSourceFile(file)) continue;
             std::string error;
-            if (!open(fs::u8path(file), error)) setStatus(error, true);
+            if (!open(jasperengine::editor::FileUtils::pathFromUtf8(file), error)) setStatus(error, true);
             break;
         }
     }
@@ -1210,7 +1210,7 @@ void PixelArtCleanupWindow::drawEmptyState(const ImVec2& area) {
                                                                        "png,jpg,jpeg,bmp,tga,psd,gif,aseprite,ase");
         if (!chosen.empty()) {
             std::string error;
-            if (!open(fs::u8path(chosen), error)) setStatus(error, true);
+            if (!open(jasperengine::editor::FileUtils::pathFromUtf8(chosen), error)) setStatus(error, true);
         }
     }
     ImGui::SameLine();

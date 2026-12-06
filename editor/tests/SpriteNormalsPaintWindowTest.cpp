@@ -35,6 +35,7 @@
 #include "SymlinkSupport.h"
 
 #include "support/PosixCompat.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <chrono>
@@ -155,7 +156,7 @@ namespace {
         uint32_t sceneId = 0;
         Entity walker = NULL_ENTITY;
         Scene* sceneObject() const { return p->getScene(sceneId)->scene; }
-        fs::path file(const std::string& rel) const { return dir / fs::u8path(rel); }
+        fs::path file(const std::string& rel) const { return dir / jasperengine::editor::FileUtils::pathFromUtf8(rel); }
     };
 
     void spriteNormalsPaintWindowRunInEditor(const std::string& name, const std::function<void(SpriteNormalsPaintWindowWorld&)>& body) {

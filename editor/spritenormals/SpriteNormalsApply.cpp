@@ -56,11 +56,11 @@ namespace jasperengine::editor::spritenormals {
             bool added = false;
         };
 
-        std::string normalized(const std::string& path) { return jasperengine::editor::FileUtils::pathToGenericUtf8(fs::u8path(path).lexically_normal()); }
+        std::string normalized(const std::string& path) { return jasperengine::editor::FileUtils::pathToGenericUtf8(jasperengine::editor::FileUtils::pathFromUtf8(path).lexically_normal()); }
 
         // A project-relative image's pixel size from its header
         bool imageSize(Project* project, const std::string& rel, int& width, int& height) {
-            return !rel.empty() && texsynth::probeImage(project->getProjectPath() / fs::u8path(rel), width, height) && width > 0 && height > 0;
+            return !rel.empty() && texsynth::probeImage(project->getProjectPath() / jasperengine::editor::FileUtils::pathFromUtf8(rel), width, height) && width > 0 && height > 0;
         }
 
         std::string sizeText(int w, int h) { return std::to_string(w) + "x" + std::to_string(h); }

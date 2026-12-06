@@ -75,7 +75,7 @@ namespace jasperengine::editor::cleanupentry {
     }
 
     inline std::string sourceFileName(const OutputStatus& status) {
-        return FileUtils::pathToUtf8(fs::u8path(status.source).filename());
+        return FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(status.source).filename());
     }
 
     // The Project window's tooltip text for a cleanup output

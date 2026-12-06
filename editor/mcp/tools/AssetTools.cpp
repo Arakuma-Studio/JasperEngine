@@ -4307,7 +4307,7 @@ void importUnityParticlesTool(const CallPtr& call) {
         return;
     }
     unity::ImportOptions options;
-    options.file = fs::u8path(args["path"].get<std::string>()).lexically_normal();
+    options.file = jasperengine::editor::FileUtils::pathFromUtf8(args["path"].get<std::string>()).lexically_normal();
     if (!options.file.is_absolute()) {
         call->fail("path must be absolute (the Unity project is outside the engine project).");
         return;
@@ -4315,7 +4315,7 @@ void importUnityParticlesTool(const CallPtr& call) {
     if (args.contains("object") && args["object"].is_string()) options.object = args["object"].get<std::string>();
     if (args.contains("dest") && args["dest"].is_string()) options.dest = args["dest"].get<std::string>();
     if (args.contains("unity_project") && args["unity_project"].is_string()) {
-        options.unityProject = fs::u8path(args["unity_project"].get<std::string>()).lexically_normal();
+        options.unityProject = jasperengine::editor::FileUtils::pathFromUtf8(args["unity_project"].get<std::string>()).lexically_normal();
     }
     options.dryRun = args.value("dry_run", false);
     options.overwrite = args.value("overwrite", false);

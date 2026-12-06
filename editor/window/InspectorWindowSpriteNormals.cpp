@@ -338,19 +338,19 @@ bool editor::InspectorWindow::drawSpriteNormalsAsset(const fs::path& asset) {
     std::string atlas;
     if (s.recipe.is_object() && s.recipe.contains("outputs") && s.recipe["outputs"].is_object() && s.recipe["outputs"].contains("atlas") &&
         s.recipe["outputs"]["atlas"].is_string()) {
-        atlas = jasperengine::editor::FileUtils::pathToGenericUtf8(fs::u8path(s.recipe["outputs"]["atlas"].get<std::string>()).lexically_normal());
+        atlas = jasperengine::editor::FileUtils::pathToGenericUtf8(jasperengine::editor::FileUtils::pathFromUtf8(s.recipe["outputs"]["atlas"].get<std::string>()).lexically_normal());
     }
     const uint32_t sceneId = project->getSelectedSceneId();
     SceneProject* sceneProject = project->getScene(sceneId);
     std::vector<sn::ApplyRequest> requests;
     if (sceneProject && sceneProject->scene && normalHead.role == "normal") {
-        const std::string source = jasperengine::editor::FileUtils::pathToGenericUtf8(fs::u8path(normalHead.source).lexically_normal());
+        const std::string source = jasperengine::editor::FileUtils::pathToGenericUtf8(jasperengine::editor::FileUtils::pathFromUtf8(normalHead.source).lexically_normal());
         const std::string normalRel = sn::projectRelative(root, normal);
         for (Entity e : project->getSelectedEntities(sceneId)) {
             MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(e);
             if (!mesh || !sceneProject->scene->findComponent<SpriteComponent>(e)) continue;
             const std::string base = jasperengine::editor::FileUtils::pathToGenericUtf8(
-                fs::u8path(mcp::McpValues::assetPathToJson(project, mesh->submeshes[0].material.baseColorTexture.getPath())).lexically_normal());
+                jasperengine::editor::FileUtils::pathFromUtf8(mcp::McpValues::assetPathToJson(project, mesh->submeshes[0].material.baseColorTexture.getPath())).lexically_normal());
             if (base.empty() || (base != source && base != atlas)) continue;
             sn::ApplyRequest request;
             request.sceneId = sceneId;

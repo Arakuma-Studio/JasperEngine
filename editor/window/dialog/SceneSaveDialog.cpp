@@ -193,7 +193,7 @@ void SceneSaveDialog::show() {
         // an agent gives the folder as a path, a human clicks it in the tree above
         std::string folder = FileUtils::pathToGenericUtf8(fs::relative(m_selectedPath, m_projectPath));
         if (EditorModal::pathField("folder", folder)) {
-            const fs::path chosen = fs::u8path(folder);
+            const fs::path chosen = jasperengine::editor::FileUtils::pathFromUtf8(folder);
             m_selectedPath = (chosen.is_absolute() ? chosen : m_projectPath / chosen).string();
         }
         ImGui::TextUnformatted("Scene Name");
