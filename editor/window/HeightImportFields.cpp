@@ -75,7 +75,7 @@ bool editor::drawHeightImportFields(const std::string& path, const std::vector<u
         ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.2f, 1.0f), ICON_FA_CIRCLE_QUESTION);
         ImGui::SetItemTooltip("Detected from the file");
     };
-    ImGui::TextUnformatted(FileUtils::pathToUtf8(std::filesystem::u8path(path).filename()).c_str());
+    ImGui::TextUnformatted(FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(path).filename()).c_str());
 
     int depth = static_cast<int>(options.format);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);

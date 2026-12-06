@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "animation/ClipReport.h"
+#include "io/watch/FileWatcher.h"
 #include "component/Transform.h"
 #include "animation/ClipOptimize.h"
 #include "animation/ClipStatistics.h"
@@ -2983,7 +2984,7 @@ fs::path findServedCopy(const fs::path& assets, const std::string& url) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string entry = it->path().filename().string();
-        if (it->is_directory(ec) && !entry.empty() && (entry[0] == '.' || entry == "build" || ExcludedFolders::isExcluded(it->path()))) {
+        if (it->is_directory(ec) && (watch::isExcludedName(entry) || ExcludedFolders::isExcluded(it->path()))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -3034,7 +3035,7 @@ VideoCheck checkVideoPlayers(const fs::path& root) {
                 }
                 continue;
             }
-            const fs::path video = fs::path(value).is_absolute() ? fs::u8path(value) : (assets / fs::u8path(value)).lexically_normal();
+            const fs::path video = fs::path(value).is_absolute() ? jasperengine::editor::FileUtils::pathFromUtf8(value) : (assets / jasperengine::editor::FileUtils::pathFromUtf8(value)).lexically_normal();
             std::error_code ec;
             if (!fs::is_regular_file(video, ec)) {
                 check.findings.push_back({"videos", rel, 0, 0, "warning", "a Video Player's " + std::string(url ? "url" : "clip") + " '" + value +
@@ -3138,7 +3139,7 @@ void checkAnimAssetFiles(const fs::path& root, const std::vector<fs::path>& mask
         anim::ControllerClipInfo info;
         anim::SubClipReference reference;
         const bool subClip = anim::parseSubClipReference(clip, reference);
-        const fs::path target = (assets / fs::u8path(subClip ? reference.model : clip)).lexically_normal();
+        const fs::path target = (assets / jasperengine::editor::FileUtils::pathFromUtf8(subClip ? reference.model : clip)).lexically_normal();
         std::error_code ec;
         if (!fs::is_regular_file(target, ec)) {
             info.error = subClip ? "the model " + reference.model + " does not exist" : "the file does not exist (paths are relative to the assets folder)";
@@ -3189,7 +3190,7 @@ void checkAnimAssetFiles(const fs::path& root, const std::vector<fs::path>& mask
         auto follow = [&](std::string& stored, const std::string& guid, const std::string& what) {
             if (stored.empty() || guid.empty() || anim::isSubClipReference(stored)) return;
             const auto found = projectGuids.find(guid);
-            const fs::path target = (assets / fs::u8path(stored)).lexically_normal();
+            const fs::path target = (assets / jasperengine::editor::FileUtils::pathFromUtf8(stored)).lexically_normal();
             if (found == projectGuids.end() || found->second == target) return;
             const std::string foundRel = ProjectChecks::projectRelative(root, found->second);
             std::error_code ec;
@@ -3212,7 +3213,7 @@ void checkAnimAssetFiles(const fs::path& root, const std::vector<fs::path>& mask
         for (size_t l = 0; l < data.layers.size(); l++) {
             const anim::LayerDef& layer = data.layers[l];
             const std::string& mask = layer.mask.path;
-            const fs::path maskFile = (assets / fs::u8path(mask)).lexically_normal();
+            const fs::path maskFile = (assets / jasperengine::editor::FileUtils::pathFromUtf8(mask)).lexically_normal();
             std::error_code ec;
             if (!mask.empty() && !fs::is_regular_file(maskFile, ec)) {
                 check.findings.push_back({"anim", rel, 0, 0, "error", "layers[" + std::to_string(l) + "].mask: '" + mask +
@@ -3351,7 +3352,7 @@ ClipCheck checkClipFiles(const fs::path& root, const std::vector<fs::path>& file
         std::set<std::tuple<std::string, std::string, std::string>> assetsReported;
         for (const PlayerAssetReference& reference : assetReferences) {
             if (!assetsReported.insert({reference.what, reference.path, reference.guid}).second) continue;
-            const fs::path target = (assets / fs::u8path(reference.path)).lexically_normal();
+            const fs::path target = (assets / jasperengine::editor::FileUtils::pathFromUtf8(reference.path)).lexically_normal();
             const std::string what = "an Animation Player's " + reference.what + " '" + reference.path + "'";
             auto named = reference.guid.empty() ? assetGuids.end() : assetGuids.find(reference.guid);
             std::error_code ec;
@@ -4209,7 +4210,7 @@ namespace {
                 break;
             const fs::path& path = it->path();
             const std::string name = path.filename().string();
-            if (it->is_directory(ec) && (name == "build" || name == "out" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path))) {
+            if (it->is_directory(ec) && (watch::isExcludedName(name) || name == "out" || ExcludedFolders::isExcluded(path))) {
                 it.disable_recursion_pending();
                 continue;
             }

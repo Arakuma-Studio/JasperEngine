@@ -18,6 +18,7 @@
 #include "util/Sha256.h"
 #include "util/Util.h"
 #include "util/StringUtils.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -998,7 +999,7 @@ Json SoundSearch::toJson(const Entry& entry, int n, const Project* project) {
         Json clips = Json::array();
         for (const std::string& clip : entry.clips) {
             if (project) {
-                clips.push_back(project->resolveAssetPath(fs::u8path(clip)).lexically_normal().lexically_relative(
+                clips.push_back(project->resolveAssetPath(jasperengine::editor::FileUtils::pathFromUtf8(clip)).lexically_normal().lexically_relative(
                     project->getProjectPath()).generic_string());
             } else {
                 clips.push_back(clip);

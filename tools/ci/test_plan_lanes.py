@@ -132,13 +132,13 @@ class Rules(unittest.TestCase):
                                        mcp=["test_b.py"]), affected=False)
         # (ios: only for an Apple-only input, test_the_queue_builds_ios_only_for_an_apple_only_input; the path
         # lanes only for theirs, test_the_path_lanes_run_for_their_inputs)
-        self.assertEqual(runs(r), set(pl.LANES) - {"ios", *pl.PATH_LANES})
+        self.assertEqual(runs(r), set(pl.LANES) - {"ios", *pl.PATH_LANES, "website"})
         self.assertEqual((r["unit_filter"], r["htmlui_filter"]), ({"core": "", "editor": ""}, ""))
         self.assertEqual(r["unit_run"], {"core": True, "editor": True})
         self.assertEqual(r["mcp"]["files"], ["tools/mcp/tests/test_b.py"])
         # no MCP file planned: the lane stays off, every other runs
         r = decide("merge_group", plan(["editor/App.cpp"]), affected=False)
-        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES})
+        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES, "website"})
 
     def test_the_queue_runs_and_blocks_the_affected_tests(self):
         # the owner's rule (2026-12-03): a change must not land with the tests it affects red. The queue runs
@@ -154,7 +154,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(r["unit_filter"], {"core": "Foo.*:*/Foo.*:Foo/*.*", "editor": "Inspector.*:*/Inspector.*:Inspector/*.*"})
         self.assertEqual(r["htmlui_filter"], "Css.*:*/Css.*:Css/*.*")
         self.assertEqual(r["mcp"]["files"], ["tools/mcp/tests/test_a.py"])
-        self.assertEqual(r["queue_off"], ["ios", "prebuilt-enginelib-linux"])
+        self.assertEqual(r["queue_off"], ["ios", "prebuilt-enginelib-linux", "website"])
         for name in ("unit", "htmlui", "mcp"):
             self.assertIn("the merge queue: ", r["lanes"][name]["why"], name)
             self.assertNotIn("ADVISORY_LANES", r["lanes"][name]["why"], name)
@@ -246,23 +246,22 @@ class Rules(unittest.TestCase):
         self.assertEqual(r["mcp"], {"mode": "none", "files": [], "not_in_ci": []})
         # it follows the list: a lane taken off it runs in the queue again
         r = decide("merge_group", p, advisory=("unit", "htmlui", "mcp", "smoke"), affected=False)
-        self.assertEqual(runs(r), set(pl.LANES) - {"unit", "htmlui", "mcp", "smoke", "ios", *pl.PATH_LANES})
+        self.assertEqual(runs(r), set(pl.LANES) - {"unit", "htmlui", "mcp", "smoke", "ios", *pl.PATH_LANES, "website"})
         self.assertEqual((r["advisory_off"], r["build_only"]), (["unit", "htmlui", "mcp", "smoke"], []))
         self.assertEqual(pl.asan_job_names(pl.planned_asan_run(r["lanes"], r["asan_run"])), ["core", "editor"])
         self.assertEqual(decide("merge_group", p, advisory=()), decide("merge_group", p))
-        self.assertEqual(runs(decide("merge_group", p, affected=False)), set(pl.LANES) - {"ios", *pl.PATH_LANES})
+        self.assertEqual(runs(decide("merge_group", p, affected=False)), set(pl.LANES) - {"ios", *pl.PATH_LANES, "website"})
         # only the lanes the push to main runs instead: lint and the platform builds stay in the queue
         r = decide("merge_group", p, advisory=("lint", "linux", "windows", "mcp"), affected=False)
-        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES})
+        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES, "website"})
         self.assertEqual(r["advisory_off"], ["mcp"])
-        # however the queue widened: a .github change (no Apple-only input: no ios), no plan (fail open: ios too);
-        # the path lanes too, which are not QUEUE_DEFERRABLE
-        for q, ios in ((plan([".github/workflows/ci.yml"], builds=()), False), (None, True)):
+        # however the queue widened: a .github change (no Apple-only input: no ios), no plan (fail open: ios and
+        # the website too); the path lanes too, which are not QUEUE_DEFERRABLE
+        for q, more in ((plan([".github/workflows/ci.yml"], builds=()), set()), (None, {"ios", "website"})):
             r = decide("merge_group", q, "exit 2", advisory=ADVISORY, affected=False)
-            self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES, *pl.PATH_LANES} - ({"ios"} if not ios else set()), q)
+            self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES, *pl.PATH_LANES} - {"ios"} | more, q)
             r = decide("merge_group", q, "exit 2", advisory=ADVISORY)
-            self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES, *pl.PATH_LANES, *pl.AFFECTED_LANES}
-                             - ({"ios"} if not ios else set()), q)
+            self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES, *pl.PATH_LANES, *pl.AFFECTED_LANES} - {"ios"} | more, q)
         # a group nothing reads runs nothing, and leaves nothing out for being advisory
         r = decide("merge_group", plan(["README.md"], builds=()), advisory=ADVISORY)
         self.assertEqual((runs(r), r["advisory_off"], r["build_only"]), ({"changes"}, [], []))
@@ -390,7 +389,7 @@ class Rules(unittest.TestCase):
         self.assertEqual((r["mcp"]["mode"], len(r["mcp"]["files"])), ("ci", 3))
         self.assertEqual(len(r["mcp"]["not_in_ci"]), 3)
         r = decide("nightly", None)
-        self.assertEqual(runs(r), set(pl.LANES))
+        self.assertEqual(runs(r), set(pl.LANES) - {"website"})
         self.assertEqual(r["mcp"]["mode"], "nightly")
         self.assertEqual(r["mcp"]["files"], [f"tools/mcp/tests/{f}" for f in ("test_a.py", "test_b.py", "test_c.py", "test_long.py")])
         self.assertEqual(r["mcp"]["not_in_ci"], [{"file": f"tools/mcp/tests/{n}", "reason": w} for n, w in sorted(NIGHTLY_OUT.items())])
@@ -403,10 +402,10 @@ class Rules(unittest.TestCase):
             self.assertTrue(any("no merge base" in f for f in r["fallbacks"]))
         r = decide("push", None, "exit 2")
         self.assertNotIn("mcp", runs(r))
-        # CI itself: every lane but ASan, which a workflow change outside its own job does not reach, and the
-        # Apple lanes, which a ci.yml change alone does not (the merge queue builds them)
+        # CI itself: every lane but ASan, which a workflow change outside its own job does not reach, the
+        # Apple lanes, which a ci.yml change alone does not (the merge queue builds them), and the website
         r = decide("pull_request", plan([".github/workflows/ci.yml"], builds=()))
-        self.assertEqual(runs(r), set(pl.LANES) - {"asan", "macos", "ios"})
+        self.assertEqual(runs(r), set(pl.LANES) - {"asan", "macos", "ios", "website"})
         self.assertEqual(r["mcp"]["mode"], "ci")
         self.assertTrue(any(".github/workflows/ci.yml" in f for f in r["fallbacks"]))
 
@@ -416,7 +415,7 @@ class Rules(unittest.TestCase):
                  mcp=["test_a.py"])
         for event in ("pull_request", "merge_group"):
             r = pl.decide(event, p, "", CI, LEFT_OUT, NIGHTLY_OUT, full_selection=True)
-            self.assertEqual(runs(r), set(pl.LANES), event)
+            self.assertEqual(runs(r), set(pl.LANES) - {"website"}, event)
             self.assertEqual((r["unit_run"], r["unit_filter"], r["htmlui_filter"]),
                              ({"core": True, "editor": True}, {"core": "", "editor": ""}, ""))
             self.assertEqual((r["mcp"]["mode"], len(r["mcp"]["files"])), ("ci", 3))
@@ -628,19 +627,19 @@ class Rules(unittest.TestCase):
             r = decide("merge_group", plan(files, unit="all"))
             self.assertFalse(r["lanes"]["ios"]["run"], files)
             self.assertIn("nightly", r["lanes"]["ios"]["why"])
-            self.assertEqual([n for n in r["queue_off"] if n not in pl.PATH_LANES], ["ios"])
+            self.assertEqual([n for n in r["queue_off"] if n not in pl.PATH_LANES], ["ios", "website"])
             self.assertTrue(r["lanes"]["macos"]["run"], files)
         for f in ("engine/platform/apple/Renderer.mm", "engine/workspaces/xcode/ios/Info.plist", "tools/ci/macos.sh"):
             r = decide("merge_group", plan([f, "editor/App.cpp"]))
             self.assertTrue(r["lanes"]["ios"]["run"] and r["lanes"]["macos"]["run"], f)
-            self.assertEqual([n for n in r["queue_off"] if n not in (*pl.PATH_LANES, *pl.AFFECTED_LANES)], [])
+            self.assertEqual([n for n in r["queue_off"] if n not in (*pl.PATH_LANES, *pl.AFFECTED_LANES)], ["website"])
         # push keeps no ios (no cache); full and nightly build it; the rollback runs everything
         self.assertFalse(decide("push", plan(["editor/App.cpp"]))["lanes"]["ios"]["run"])
         for event in ("full", "nightly"):
             self.assertTrue(decide(event, None)["lanes"]["ios"]["run"], event)
         r = decide("merge_group", plan(["editor/App.cpp"]), full_selection=True)
         self.assertTrue(r["lanes"]["ios"]["run"])
-        self.assertEqual(r["queue_off"], [])
+        self.assertEqual(r["queue_off"], ["website"])
         # nightly.yml builds the Xcode project for iOS every night, whatever changed
         nightly = (HERE.parent.parent / ".github/workflows/nightly.yml").read_text()
         start = nightly.index("\n  ios:\n")
@@ -790,6 +789,101 @@ class Rules(unittest.TestCase):
         self.assertEqual(pl.asan_job_names({"core": True, "editor": True}), ["core", "editor"])
         self.assertEqual(pl.asan_job_names({"core": False, "editor": True}), ["editor"])
         self.assertEqual(pl.asan_job_names({"core": False, "editor": False}), [])
+
+
+SITE = ["website/src/App.tsx", "website/package-lock.json", "website/public/CNAME"]
+ENGINE = ["engine/core/Foo.cpp"]
+
+
+class Website(unittest.TestCase):
+    """The website lane (the owner, 2026-12-06): website/ plans it alone, nothing else plans it but its own
+    definition, a push to main, the advisory run and the nightly never run it."""
+
+    def test_website_only_plans_the_website_lane_alone(self):
+        for event in ("pull_request", "merge_group", "workflow_dispatch"):
+            r = decide(event, plan(SITE, builds=()), advisory=ADVISORY)
+            self.assertEqual(runs(r), {"changes", "website"}, event)
+            self.assertIn("website/src/App.tsx changed", r["lanes"]["website"]["why"])
+            self.assertIn("only the website changed", r["lanes"]["linux"]["why"])
+            self.assertEqual((r["mcp"]["mode"], r["unit_run"]), ("none", {"core": False, "editor": False}), event)
+        # the queue's Check accepts every other lane's skip (check_gate.py: the queue skips no lane else)
+        r = decide("merge_group", plan(SITE, builds=()), advisory=ADVISORY)
+        self.assertEqual(sorted(r["queue_off"]), sorted(n for n in pl.LANES[1:] if n != "website"))
+        # a push to main: nothing (website.yml deploys the site), so no advisory run; the advisory run and the nightly neither
+        r = decide("push", plan(SITE, builds=()), advisory=ADVISORY)
+        self.assertEqual(runs(r), {"changes"})
+        self.assertIn(pl.WEBSITE_WORKFLOW, r["lanes"]["website"]["why"])
+        self.assertFalse(r["dispatch_advisory"])
+        self.assertEqual(runs(decide("advisory", plan(SITE, builds=()), advisory=ADVISORY)), {"changes"})
+        self.assertFalse(decide("nightly", None)["lanes"]["website"]["run"])
+
+    def test_engine_only_plans_no_website_lane(self):
+        for event in ("pull_request", "merge_group", "workflow_dispatch", "push"):
+            r = decide(event, plan(ENGINE, unit="all", mcp=["test_a.py"]), advisory=ADVISORY)
+            self.assertFalse(r["lanes"]["website"]["run"], event)
+            self.assertTrue(r["lanes"]["linux"]["run"], event)
+            self.assertEqual("website" in r["queue_off"], event == "merge_group", event)
+        self.assertIn("nothing of the website changed", decide("pull_request", plan(ENGINE))["lanes"]["website"]["why"])
+        # nor a .github/ change, which runs every other lane (fail open)
+        r = decide("pull_request", plan([".github/workflows/ci.yml"], builds=()))
+        self.assertFalse(r["lanes"]["website"]["run"])
+        self.assertTrue(r["lanes"]["lint"]["run"] and r["lanes"]["linux"]["run"])
+
+    def test_a_mixed_change_plans_both(self):
+        for event in ("pull_request", "merge_group"):
+            engine = decide(event, plan(ENGINE, unit="all", mcp=["test_a.py"]), advisory=ADVISORY)
+            mixed = decide(event, plan(ENGINE + SITE, unit="all", mcp=["test_a.py"]), advisory=ADVISORY)
+            self.assertEqual(runs(mixed), runs(engine) | {"website"}, event)
+            self.assertNotIn("website", mixed["queue_off"], event)
+            self.assertEqual(mixed["mcp"], engine["mcp"], event)
+        # a push builds the engine's lanes, never the site's
+        r = decide("push", plan(ENGINE + SITE))
+        self.assertEqual(runs(r), runs(decide("push", plan(ENGINE))))
+
+    def test_its_own_definition_plans_it(self):
+        # ci.yml's website job or its rule in plan_lanes.py (website_inputs reads them: Runs)
+        for files, found in (([pl.WORKFLOW], f"{pl.WORKFLOW} (the website job)"),
+                             ([pl.PLANNER], f"{pl.PLANNER} (the website lane's rule)")):
+            r = decide("pull_request", plan(files, builds=()), website_inputs=found)
+            self.assertTrue(r["lanes"]["website"]["run"], files)
+            self.assertIn(found, r["lanes"]["website"]["why"])
+            r = decide("merge_group", plan(files, builds=()), website_inputs=found)
+            self.assertTrue(r["lanes"]["website"]["run"], files)
+            self.assertNotIn("website", r["queue_off"])
+            self.assertFalse(decide("pull_request", plan(files, builds=()), website_inputs="")["lanes"]["website"]["run"])
+
+    def test_the_deploy_workflow_plans_lint_alone(self):
+        # actionlint is all that reads .github/workflows/website.yml: not every lane, as another .github/ change
+        for event in ("pull_request", "merge_group"):
+            r = decide(event, plan([pl.WEBSITE_WORKFLOW], builds=()))
+            self.assertEqual(runs(r), {"changes", "lint"}, event)
+            self.assertIn("actionlint", r["lanes"]["lint"]["why"])
+        r = decide("merge_group", plan([pl.WEBSITE_WORKFLOW], builds=()))
+        self.assertEqual(sorted(r["queue_off"]), sorted(n for n in pl.LANES[1:] if n != "lint"))
+        self.assertEqual(runs(decide("push", plan([pl.WEBSITE_WORKFLOW], builds=()))), {"changes"})
+        # and with the site: lint and the website lane
+        self.assertEqual(runs(decide("pull_request", plan([pl.WEBSITE_WORKFLOW, *SITE], builds=()))), {"changes", "lint", "website"})
+
+    def test_full_runs_it_and_no_plan_fails_open(self):
+        self.assertTrue(decide("full", None)["lanes"]["website"]["run"])
+        for event in ("pull_request", "merge_group", "workflow_dispatch"):
+            self.assertTrue(decide(event, None, "no merge base")["lanes"]["website"]["run"], event)
+        self.assertFalse(decide("push", None, "no merge base")["lanes"]["website"]["run"])
+
+    def test_ci_yml_runs_the_lane_as_planned(self):
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        job = text[text.index("\n  website:\n"):]
+        job = job[:job.index("\n  # ---")]
+        self.assertIn("if: needs.changes.outputs.run_website == 'true'", job)
+        self.assertIn("node-version-file: website/.nvmrc", job)
+        self.assertIn("hashFiles('website/package-lock.json')", job)
+        for command in ("npm ci", "npm run check", "npm run build"):
+            self.assertIn(f"cd website && {command}'", job, command)
+        self.assertIn("run_website: ${{ steps.plan.outputs.run_website }}", text)
+        # a push of the site alone starts no run; the deploy workflow runs for exactly those paths
+        self.assertIn('paths-ignore: ["website/**", ".github/workflows/website.yml"]', text)
+        deploy = (HERE.parent.parent / pl.WEBSITE_WORKFLOW).read_text()
+        self.assertIn('paths: ["website/**", ".github/workflows/website.yml"]', deploy)
 
 
 TEST_FILE = """CI = True
@@ -1063,7 +1157,7 @@ class Routing(unittest.TestCase):
         for guard in ("github.event_name != 'push'", "github.run_attempt == 1",
                       "github.event.pull_request.head.repo.full_name == github.repository", "|| 'ubuntu-latest'"):
             self.assertIn(guard, changes)
-        for key in ("'linux'", "'macos'", "'ios'", "'linux-clang'", "'prebuilt-enginelib-linux'", "format('unit-{0}', matrix.job)", "format('asan-{0}', matrix.job)",
+        for key in ("'linux'", "'macos'", "'ios'", "'linux-clang'", "'prebuilt-enginelib-linux'", "'website'", "format('unit-{0}', matrix.job)", "format('asan-{0}', matrix.job)",
                     "format('mcp-{0}', matrix.shard)", "format('windows-{0}', matrix.part)", "'windows-compile'"):
             self.assertIn(f"fromJSON(needs.changes.outputs.runs_on)[{key}] ||", text, key)
         # the windows matrix is the plan's legs
@@ -1081,7 +1175,7 @@ class Routing(unittest.TestCase):
 
 
 EVERY_JOB = {**JOBS, "unit-editor-2": "linux", "asan-core": "linux", "htmlui": "linux", "smoke": "linux", "web": "linux",
-             "android": "linux", "mcp-2": "linux"}
+             "android": "linux", "mcp-2": "linux", "website": "linux"}
 
 
 # the shapes Namespace's docs list (namespace.so/docs/architecture/compute/machine-shapes) at no more memory
@@ -1719,7 +1813,7 @@ class Runs(unittest.TestCase):
         code, doc, out = self.run_main("--event", "merge_group", "--trigger", "merge_group", *common)
         self.assertEqual(code, 0, out)
         self.assertEqual(overflowed(doc["runs_on"]), {}, doc["routing"])
-        self.assertEqual(doc["queue_off"], ["ios", "macos", *pl.PATH_LANES, "unit", "htmlui"])
+        self.assertEqual(doc["queue_off"], ["ios", "macos", *pl.PATH_LANES, "unit", "htmlui", "website"])
         # with one, macos runs there, on the Mac
         head = self.commit("engine/platform/mac/Window.mm", "// mac\n")
         common = ("--base", self.base, "--head", head, *common[4:])
@@ -2008,6 +2102,38 @@ class Runs(unittest.TestCase):
         self.assertEqual([n for n, e in doc["lanes"].items() if e["run"]], ["changes"])
         self.assertIn("engine/core/Bar.cpp", doc["lanes"]["linux"]["why"])
         self.assertIn("run_linux=false", gh.read_text().splitlines())
+
+    def test_the_website_lane_is_planned_from_the_diff(self):
+        workflow = ("name: CI\nenv:\n  KEEP_GOING: 1\n\njobs:\n  lint:\n    runs-on: ubuntu-latest\n\n"
+                    "  website:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci\n\n"
+                    "  check:\n    runs-on: ubuntu-slim\n")
+        self.commit(pl.WORKFLOW, workflow)
+        base = self.commit(pl.PLANNER, "WEBSITE_PATHS = ('website/*',)\nOTHER = 1\n")
+        # the website job is its definition; the workflow's env and another job are not
+        for path, old, new, want in ((pl.WORKFLOW, "npm ci", "npm ci --no-audit", True), (pl.WORKFLOW, "KEEP_GOING: 1", "KEEP_GOING: 0", False),
+                                     (pl.WORKFLOW, "ubuntu-slim", "ubuntu-latest", False),
+                                     (pl.PLANNER, "('website/*',)", "('website/*', 'site/*')", True),
+                                     (pl.PLANNER, "OTHER = 1", "OTHER = 2", False)):
+            text = (self.root / path).read_text()
+            head = self.commit(path, text.replace(old, new))
+            gh = self.tmp / "gh.txt"
+            gh.write_text("")
+            code, doc, out = self.run_main("--event", "pull_request", "--base", base, "--head", head,
+                                           "--out-dir", str(self.tmp / "out"), "--github-output", str(gh))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(doc["lanes"]["website"]["run"], want, (path, old, doc["lanes"]["website"]["why"]))
+            self.assertIn(f"run_website={'true' if want else 'false'}", gh.read_text().splitlines())
+            base = head
+        # a site path is its input, and nothing else's
+        head = self.commit("website/src/main.ts", "export {};\n")
+        code, doc, out = self.run_main("--event", "pull_request", "--base", base, "--head", head, "--out-dir", str(self.tmp / "out"))
+        self.assertEqual([n for n, e in doc["lanes"].items() if e["run"]], ["changes", "website"], out)
+        self.assertEqual(pl.website_inputs(self.root, base, ["website/src/main.ts"]), "website/src/main.ts")
+        self.assertEqual(pl.website_inputs(self.root, base, ["engine/core/Foo.cpp"]), "")
+        # a newer push of the site alone does not supersede a push that builds
+        engine = self.commit("engine/core/Foo.cpp", "int foo = 4;\n")
+        site = self.commit("website/src/main.ts", "export const a = 1;\n")
+        self.assertIsNone(pl.newer_push(self.root, engine, site))
 
     def test_a_push_is_planned_against_the_last_push_run_that_finished(self):
         # a push run waiting for the one before it is replaced by a newer push's and never runs: the newer

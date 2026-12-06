@@ -37,6 +37,7 @@
 #include "util/Util.h"
 
 #include "imgui.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -324,10 +325,10 @@ void editor::InspectorWindow::drawAnimationPlayerController(ComponentType cpType
             const std::string directory = project->normalizeToProjectRelative(project->getAssetsPath()).generic_string();
             const std::string name = scene->getEntityName(entity);
             const std::string suggested = animlayersui::freeAssetPath(project, directory, name.empty() ? "New Animator Controller" : name, anim::CONTROLLER_EXTENSION);
-            const std::string chosen = FileDialogs::saveFileDialog(project->getAssetsPath().string(), fs::u8path(suggested).filename().string(),
+            const std::string chosen = FileDialogs::saveFileDialog(project->getAssetsPath().string(), jasperengine::editor::FileUtils::pathFromUtf8(suggested).filename().string(),
                                                                    FILE_DIALOG_ANIMATOR_CONTROLLER);
             if (!chosen.empty()){
-                std::string path = project->normalizeToProjectRelative(fs::u8path(chosen)).generic_string();
+                std::string path = project->normalizeToProjectRelative(jasperengine::editor::FileUtils::pathFromUtf8(chosen)).generic_string();
                 if (!Util::isAnimatorControllerFile(path)) path += anim::CONTROLLER_EXTENSION;
                 std::string error;
                 if (!animlayersui::createControllerFromClips(project, sceneId, entity, path, error)) state.error = error;
@@ -449,10 +450,10 @@ void editor::InspectorWindow::drawAnimationPlayerLayers(ComponentType cpType, Sc
             if (ImGui::MenuItem("Create Mask from Selection...", nullptr, false, stopped)){
                 const std::string directory = project->normalizeToProjectRelative(project->getAssetsPath()).generic_string();
                 const std::string suggested = animlayersui::freeAssetPath(project, directory, layer.name, anim::MASK_EXTENSION);
-                const std::string chosen = FileDialogs::saveFileDialog(project->getAssetsPath().string(), fs::u8path(suggested).filename().string(),
+                const std::string chosen = FileDialogs::saveFileDialog(project->getAssetsPath().string(), jasperengine::editor::FileUtils::pathFromUtf8(suggested).filename().string(),
                                                                        FILE_DIALOG_AVATAR_MASK);
                 if (!chosen.empty()){
-                    std::string path = project->normalizeToProjectRelative(fs::u8path(chosen)).generic_string();
+                    std::string path = project->normalizeToProjectRelative(jasperengine::editor::FileUtils::pathFromUtf8(chosen)).generic_string();
                     if (!Util::isAvatarMaskFile(path)) path += anim::MASK_EXTENSION;
                     if (!animlayersui::createMaskFromSelection(project, sceneId, entity, index, path, project->getSelectedEntities(sceneId), error)){
                         state.error = error;

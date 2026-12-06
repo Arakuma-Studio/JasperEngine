@@ -28,6 +28,7 @@
 
 #include "support/PosixCompat.h"
 #include "support/EditorTestSupport.h"
+#include "util/FileUtils.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -95,7 +96,7 @@ namespace {
         for (size_t i = 0; i < image.data.size(); i++) image.data[i] = static_cast<uint8_t>(i * 13);
         std::vector<uint8_t> png;
         ASSERT_TRUE(ts::encodePng(image, png));
-        const fs::path path = spriteNormalsApplyRoot() / fs::u8path(rel);
+        const fs::path path = spriteNormalsApplyRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel);
         fs::create_directories(path.parent_path());
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));

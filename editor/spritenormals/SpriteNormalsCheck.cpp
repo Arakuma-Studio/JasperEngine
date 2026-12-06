@@ -219,7 +219,7 @@ namespace jasperengine::editor::spritenormals {
             // the file a recipe's source.path names: project-relative, or (written outside a
             // project) relative to the PNG's directory
             fs::path sourceOf(const json& recipe, const fs::path& png) const {
-                const fs::path recorded = fs::u8path(recipe["source"]["path"].get<std::string>());
+                const fs::path recorded = jasperengine::editor::FileUtils::pathFromUtf8(recipe["source"]["path"].get<std::string>());
                 if (recorded.is_absolute()) return recorded.lexically_normal();
                 const fs::path fromProject = (root / recorded).lexically_normal();
                 const fs::path fromPng = (png.parent_path() / recorded).lexically_normal();
@@ -246,7 +246,7 @@ namespace jasperengine::editor::spritenormals {
                 // an atlas or height map: its normal map reports the set (unless that one is gone)
                 if (!reportAllRoles && role != "normal" && recipe.contains("outputs") && recipe["outputs"].contains("normal") &&
                     recipe["outputs"]["normal"].is_string()) {
-                    const fs::path normal = (root / fs::u8path(recipe["outputs"]["normal"].get<std::string>())).lexically_normal();
+                    const fs::path normal = (root / jasperengine::editor::FileUtils::pathFromUtf8(recipe["outputs"]["normal"].get<std::string>())).lexically_normal();
                     std::error_code ec;
                     if (normal != path.lexically_normal() && fs::is_regular_file(normal, ec)) return;
                 }
@@ -298,7 +298,7 @@ namespace jasperengine::editor::spritenormals {
                 for (auto it = cache.pngs.begin(); it != cache.pngs.end(); ++it) {
                     const json& recipe = it.value().is_object() && it.value().contains("recipe") ? it.value()["recipe"] : json();
                     if (!recipe.is_object()) continue;
-                    const std::string source = rel(sourceOf(recipe, root / fs::u8path(it.key())));
+                    const std::string source = rel(sourceOf(recipe, root / jasperengine::editor::FileUtils::pathFromUtf8(it.key())));
                     if (!cacheable(source)) continue;
                     index[source].push_back(it.key());
                 }
@@ -440,7 +440,7 @@ namespace jasperengine::editor::spritenormals {
                     const std::string sheet = sprite["sheet"].as<std::string>("");
                     if (SpriteSheetSources::isTexturePath(sheet)) {
                         sheetTexture = sheet;
-                        const fs::path texture = (assets / fs::u8path(sheet)).lexically_normal();
+                        const fs::path texture = (assets / jasperengine::editor::FileUtils::pathFromUtf8(sheet)).lexically_normal();
                         const sprite::TextureSheetInfo info = sprite::textureSheetSettings(texture);
                         const sprite::TextureSheetBuild built = sprite::buildTextureSheet(texture, sheet, info.settings);
                         for (const SpriteFrame& f : built.sheet.frames) {
@@ -468,7 +468,7 @@ namespace jasperengine::editor::spritenormals {
                     const std::string normalStored = texturePath(normalNode);
                     if (normalStored.empty()) continue;
                     use.mapped++;
-                    const fs::path normal = (assets / fs::u8path(normalStored)).lexically_normal();
+                    const fs::path normal = (assets / jasperengine::editor::FileUtils::pathFromUtf8(normalStored)).lexically_normal();
                     std::error_code ec;
                     if (lowerExt(normal) != ".png" || !fs::is_regular_file(normal, ec)) continue;
                     if (seenMaps.insert(rel(normal)).second) result.maps++;
@@ -476,7 +476,7 @@ namespace jasperengine::editor::spritenormals {
                     const YAML::Node baseNode = material["baseColorTexture"];
                     // (a sheet sprite saves no colour texture path: its sheet's texture is it)
                     const std::string baseStored = i == 0 && !sheetTexture.empty() ? sheetTexture : texturePath(baseNode);
-                    const fs::path base = baseStored.empty() ? fs::path() : (assets / fs::u8path(baseStored)).lexically_normal();
+                    const fs::path base = baseStored.empty() ? fs::path() : (assets / jasperengine::editor::FileUtils::pathFromUtf8(baseStored)).lexically_normal();
                     const PngInfo info = png(normal);
                     int bw = 0, bh = 0;
                     const bool baseKnown = !base.empty() && texsynth::probeImage(base, bw, bh) && bw > 0 && bh > 0;
@@ -598,7 +598,7 @@ namespace jasperengine::editor::spritenormals {
         // <stem>_normal.png, <stem>_sheet_normal.png beside an image
         std::vector<fs::path> defaultMaps(const fs::path& image) {
             const std::string stem = jasperengine::editor::FileUtils::pathToUtf8(image.stem());
-            return {image.parent_path() / fs::u8path(stem + "_normal.png"), image.parent_path() / fs::u8path(stem + "_sheet_normal.png")};
+            return {image.parent_path() / jasperengine::editor::FileUtils::pathFromUtf8(stem + "_normal.png"), image.parent_path() / jasperengine::editor::FileUtils::pathFromUtf8(stem + "_sheet_normal.png")};
         }
 
     }
@@ -662,7 +662,7 @@ namespace jasperengine::editor::spritenormals {
         const std::string key = ProjectChecks::projectRelative(projectRoot, source);
         if (!cache.index.contains(key) || !cache.index[key].is_array()) return out;
         for (const json& png : cache.index[key]) {
-            if (png.is_string()) out.push_back((projectRoot / fs::u8path(png.get<std::string>())).lexically_normal());
+            if (png.is_string()) out.push_back((projectRoot / jasperengine::editor::FileUtils::pathFromUtf8(png.get<std::string>())).lexically_normal());
         }
         return out;
     }

@@ -69,7 +69,7 @@ namespace {
     }
 
     std::string fileName(const std::string& path) {
-        const std::string name = jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(path).filename());
+        const std::string name = jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(path).filename());
         return name.empty() ? path : name;
     }
 
@@ -117,7 +117,7 @@ namespace {
 
     // the image a project-relative path names, absolute
     fs::path absoluteOf(Project* project, const std::string& rel) {
-        const fs::path path = fs::u8path(rel);
+        const fs::path path = jasperengine::editor::FileUtils::pathFromUtf8(rel);
         return path.is_absolute() ? path.lexically_normal() : (project->getProjectPath() / path).lexically_normal();
     }
 
@@ -132,7 +132,7 @@ namespace {
         const std::string rel = mcp::McpValues::assetPathToJson(project, base.getPath());
         std::error_code ec;
         if (!Util::isImageFile(rel) || !fs::is_regular_file(absoluteOf(project, rel), ec)) return std::string();
-        return jasperengine::editor::FileUtils::pathToGenericUtf8(fs::u8path(rel).lexically_normal());
+        return jasperengine::editor::FileUtils::pathToGenericUtf8(jasperengine::editor::FileUtils::pathFromUtf8(rel).lexically_normal());
     }
 
     // Whether the ImGui frame belongs to the real editor (a platform backend): the Project
@@ -730,8 +730,8 @@ bool SpriteNormalsWindow::openForEntity(uint32_t sceneId, Entity entity, unsigne
             const std::optional<nlohmann::json> recipe = sn::readRecipeHead(png);
             std::string invalid;
             if (!recipe || !sn::validateRecipe(*recipe, invalid)) return false;
-            const fs::path recorded = fs::u8path((*recipe)["source"]["path"].get<std::string>());
-            if (recorded.lexically_normal() != fs::u8path(texture).lexically_normal()) return false;
+            const fs::path recorded = jasperengine::editor::FileUtils::pathFromUtf8((*recipe)["source"]["path"].get<std::string>());
+            if (recorded.lexically_normal() != jasperengine::editor::FileUtils::pathFromUtf8(texture).lexically_normal()) return false;
             if (recipeOut) *recipeOut = *recipe;
             return true;
         };
@@ -1475,7 +1475,7 @@ void SpriteNormalsWindow::tickQuickJobs() {
             } else if (project->isAnyScenePlaying()) {
                 targetProblem = "a scene is playing";
             } else if (baseTextureOf(project, sp->scene, job.target.entity, job.target.submesh) !=
-                       jasperengine::editor::FileUtils::pathToGenericUtf8(fs::u8path(prepared.sourcePath).lexically_normal())) {
+                       jasperengine::editor::FileUtils::pathToGenericUtf8(jasperengine::editor::FileUtils::pathFromUtf8(prepared.sourcePath).lexically_normal())) {
                 targetProblem = "\"" + job.target.name + "\" no longer draws " + fileName(prepared.sourcePath);
             }
         }
@@ -2318,12 +2318,12 @@ bool SpriteNormalsWindow::targetDraws(const Item& item) const {
     if (!sp || !sp->scene) return false;
     const std::string base = baseTextureOf(project, sp->scene, target.entity, target.submesh);
     if (base.empty()) return false;
-    if (base == jasperengine::editor::FileUtils::pathToGenericUtf8(fs::u8path(item.texturePath).lexically_normal())) return true;
+    if (base == jasperengine::editor::FileUtils::pathToGenericUtf8(jasperengine::editor::FileUtils::pathFromUtf8(item.texturePath).lexically_normal())) return true;
     // an animation's atlas (a GIF assigned before draws its sheet)
     sn::Spec spec = specOf(item);
     if (spec.hasSprite()) spec.source = item.texturePath;
     for (const sn::PlannedOutput& out : sn::plannedOutputs(project->getProjectPath(), spec, item.info.kind)) {
-        if (out.role == "atlas" && jasperengine::editor::FileUtils::pathToGenericUtf8(fs::u8path(out.path).lexically_normal()) == base) return true;
+        if (out.role == "atlas" && jasperengine::editor::FileUtils::pathToGenericUtf8(jasperengine::editor::FileUtils::pathFromUtf8(out.path).lexically_normal()) == base) return true;
     }
     return false;
 }
@@ -2377,7 +2377,7 @@ std::string SpriteNormalsWindow::sourceSummary() const {
         }
         return text;
     }
-    std::string ext = lower(jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(item.texturePath).extension()));
+    std::string ext = lower(jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(item.texturePath).extension()));
     if (!ext.empty() && ext[0] == '.') ext = ext.substr(1);
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
     std::string text = size + " " + ext;
@@ -2657,7 +2657,7 @@ void SpriteNormalsWindow::drawSource() {
             while (offset < static_cast<size_t>(payload->DataSize)) {
                 const std::string file(data + offset, strnlen(data + offset, static_cast<size_t>(payload->DataSize) - offset));
                 offset += file.size() + 1;
-                if (file.empty() || !Util::isImageFile(file) || lower(jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(file).extension())) == ".svg") continue;
+                if (file.empty() || !Util::isImageFile(file) || lower(jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(file).extension())) == ".svg") continue;
                 if (!setSourcePath(file, error)) setStatus(error, true);
                 break;
             }
@@ -4254,7 +4254,7 @@ fs::path SpriteNormalsWindow::plannedNormalFor(const Item& item, const std::stri
 
 void SpriteNormalsWindow::recordPaintStamp() {
     std::error_code ec;
-    const fs::path target = fs::u8path(paintTarget);
+    const fs::path target = jasperengine::editor::FileUtils::pathFromUtf8(paintTarget);
     paintStampExists = !paintTarget.empty() && fs::is_regular_file(target, ec);
     paintStampTime = paintStampExists ? fs::last_write_time(target, ec) : fs::file_time_type{};
     paintStampSize = paintStampExists ? fs::file_size(target, ec) : 0;
@@ -4266,7 +4266,7 @@ void SpriteNormalsWindow::checkPaintTarget() {
     if (paintStampCheckedAt >= 0.0 && t - paintStampCheckedAt < 0.5 && t >= paintStampCheckedAt) return;
     paintStampCheckedAt = t;
     std::error_code ec;
-    const fs::path target = fs::u8path(paintTarget);
+    const fs::path target = jasperengine::editor::FileUtils::pathFromUtf8(paintTarget);
     const bool exists = fs::is_regular_file(target, ec);
     const fs::file_time_type time = exists ? fs::last_write_time(target, ec) : fs::file_time_type{};
     const uintmax_t size = exists ? fs::file_size(target, ec) : 0;

@@ -73,6 +73,7 @@
 #include "vertexcolor/VertexPaintTool.h"
 
 #include "imgui_internal.h"
+#include "util/FileUtils.h"
 
 using namespace jasperengine;
 
@@ -582,7 +583,7 @@ void editor::App::registerCommands(){
     // S94 F35, F36: Assets > Import Unity Animation...
     bind("assets.importUnityAnimation", [this](const CommandArgs&) {
         const std::string file = FileDialogs::openFileDialog("", FILE_DIALOG_UNITY_ANIMATION);
-        if (!file.empty()) projectWindow->importUnityAnimations({std::filesystem::u8path(file)}, projectWindow->createTargetDirectory());
+        if (!file.empty()) projectWindow->importUnityAnimations({jasperengine::editor::FileUtils::pathFromUtf8(file)}, projectWindow->createTargetDirectory());
     }, [this]() { return !project.getProjectPath().empty(); });
 
     // S87 R57: Assets > Import Title Art...

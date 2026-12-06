@@ -9,6 +9,7 @@
 
 #include "util/CppIdentifier.h"
 #include "Exporter.h"
+#include "io/watch/FileWatcher.h"
 #include "test/GameTests.h"
 
 #include "EditorHost.h"
@@ -158,7 +159,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
              !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
             const std::string name = it->path().filename().string();
             // an earlier export left in the project holds the engine's sources: none of them is the game's
-            if (it->is_directory(ec) && (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path()) ||
+            if (it->is_directory(ec) && (watch::isExcludedName(name) || ExcludedFolders::isExcluded(it->path()) ||
                                          !exportfiles::exportFolderMarker(it->path(), appName).empty())) {
                 it.disable_recursion_pending();
                 continue;

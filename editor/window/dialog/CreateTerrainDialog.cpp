@@ -28,6 +28,7 @@
 #include "window/HeightImportFields.h"
 
 #include "imgui.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -136,7 +137,7 @@ bool editor::CreateTerrainDialog::createGenerated(Project* project, uint32_t sce
 void editor::CreateTerrainDialog::chooseImportFile(){
     const std::string chosen = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Heightmaps", "raw,r16,r8,r32,f32,png,exr");
     if (chosen.empty()) return;
-    std::ifstream file(std::filesystem::u8path(chosen), std::ios::binary);
+    std::ifstream file(jasperengine::editor::FileUtils::pathFromUtf8(chosen), std::ios::binary);
     importBytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     importPath = chosen;
     importOptions = HeightImportOptions();

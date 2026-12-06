@@ -6259,7 +6259,7 @@ void editor::App::importUnityParticles() {
     const std::string file = FileDialogs::openFileDialog("", FILE_DIALOG_UNITY_PREFAB_SCENE);
     if (file.empty()) return;
     unity::ImportOptions options;
-    options.file = fs::u8path(file);
+    options.file = jasperengine::editor::FileUtils::pathFromUtf8(file);
     const unity::ImportResult result = unity::importParticlesIntoProject(&project, options);
     if (!result.ok) {
         Out::error("Import Unity Particle System: %s", result.error.c_str());

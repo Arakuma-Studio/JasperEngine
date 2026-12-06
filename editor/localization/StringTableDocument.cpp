@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "StringTableDocument.h"
+#include "io/watch/FileWatcher.h"
 
 #include "dialogue/DialogueProgram.h"
 #include "graph/Graph.h"
@@ -371,7 +372,7 @@ std::vector<fs::path> findTables(const fs::path& projectPath) {
     for (fs::recursive_directory_iterator it(fs::exists(assets, ec) ? assets : projectPath, fs::directory_options::skip_permission_denied, ec), end;
             !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
-        if (it->is_directory(ec) && (name == ".jasperengine" || name == "build" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(it->path()))) {
+        if (it->is_directory(ec) && (watch::isExcludedName(name) || ExcludedFolders::isExcluded(it->path()))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -388,7 +389,7 @@ std::vector<fs::path> findOwners(const fs::path& projectPath) {
     for (fs::recursive_directory_iterator it(fs::exists(assets, ec) ? assets : projectPath, fs::directory_options::skip_permission_denied, ec), end;
             !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
-        if (it->is_directory(ec) && (name == ".jasperengine" || name == "build" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(it->path()))) {
+        if (it->is_directory(ec) && (watch::isExcludedName(name) || ExcludedFolders::isExcluded(it->path()))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -601,7 +602,7 @@ namespace {
         for (fs::recursive_directory_iterator it(projectPath, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = it->path().filename().string();
             if (it->is_directory(ec)) {
-                if (name == "build" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(it->path())) it.disable_recursion_pending();
+                if (watch::isExcludedName(name) || ExcludedFolders::isExcluded(it->path())) it.disable_recursion_pending();
                 continue;
             }
             const std::string extension = lower(it->path().extension().string());

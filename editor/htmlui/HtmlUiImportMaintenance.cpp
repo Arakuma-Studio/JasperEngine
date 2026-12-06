@@ -3,6 +3,7 @@
 
 #include "HtmlUiImportMaintenance.h"
 #include "util/FileUtils.h"
+#include "io/watch/FileWatcher.h"
 #include "util/SafeWrite.h"
 
 #include "ImportManifestWriter.h"
@@ -30,8 +31,7 @@ namespace {
     }
 
     bool skippedDirectory(const fs::path& name){
-        const std::string text = name.string();
-        return text.empty() || text[0] == '.' || text == "build";
+        return watch::isExcludedName(name.string());
     }
 
 }

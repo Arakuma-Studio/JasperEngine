@@ -36,6 +36,7 @@
 #include "SymlinkSupport.h"
 #include "ScriptDataTestSupport.h"
 #include "support/EditorTestSupport.h"
+#include "util/FileUtils.h"
 
 namespace SpriteNormalsWatcherTest_cpp {
 
@@ -148,7 +149,7 @@ namespace {
     void spriteNormalsWatcherWritePng(const std::string& rel, const ts::Image& image) {
         std::vector<uint8_t> png;
         ASSERT_TRUE(ts::encodePng(image, png));
-        const fs::path path = spriteNormalsWatcherRoot() / fs::u8path(rel);
+        const fs::path path = spriteNormalsWatcherRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel);
         fs::create_directories(path.parent_path());
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
@@ -178,7 +179,7 @@ namespace {
 
     // a file's mtime moved into the past (a source that has rested)
     void age(const std::string& rel, int seconds) {
-        const fs::path path = spriteNormalsWatcherRoot() / fs::u8path(rel);
+        const fs::path path = spriteNormalsWatcherRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel);
         fs::last_write_time(path, fs::last_write_time(path) - std::chrono::seconds(seconds));
     }
 

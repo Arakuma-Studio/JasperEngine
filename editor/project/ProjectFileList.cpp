@@ -3,6 +3,7 @@
 
 #include "project/ProjectFileList.h"
 
+#include "asset/ExcludedFolders.h"
 #include "io/watch/FileWatchService.h"
 #include "io/watch/LinkedFolders.h"
 #include "jobs/JobSystem.h"
@@ -121,22 +122,15 @@ void ProjectFileList::setProject(const fs::path& rootIn, const Walk& walkIn, con
     walk = walkIn;
     keeps = keepsIn;
     clear();
+    rules = ExcludedFolders::version();
     projectFileListOpen = root.empty() ? (projectFileListOpen == this ? nullptr : projectFileListOpen) : this;
-}
-
-void ProjectFileList::setRulesVersion(uint64_t version) {
-    if (version == rules) return;
-    rules = version;
-    valid = false;
 }
 
 void ProjectFileList::clear() {
     valid = false;
     barrierTaken = false;
     entries.clear();
-    blind.clear();
     checksOnly.clear();
-    blindEntries.clear();
     sorted.clear();
     sortedDirty = true;
     linked = false;
@@ -181,9 +175,7 @@ bool ProjectFileList::takePrime() {
 void ProjectFileList::adopt(Walked walked, uint64_t journalCursor) {
     entries.clear();
     for (std::string& file : walked.files) entries.emplace(std::move(file), nextSerial++);
-    blind = std::move(walked.blindFolders);
     checksOnly = std::move(walked.checksOnlyFolders);
-    blindEntries.clear();
     linked = walked.linked;
     cursor = journalCursor;
     valid = true;
@@ -202,10 +194,8 @@ void ProjectFileList::touched() {
 }
 
 uint64_t ProjectFileList::serialOf(const std::string& relative) const {
-    auto it = entries.find(relative);
-    if (it != entries.end()) return it->second;
-    it = blindEntries.find(relative);
-    return it != blindEntries.end() ? it->second : 0;
+    const auto it = entries.find(relative);
+    return it != entries.end() ? it->second : 0;
 }
 
 void ProjectFileList::eraseUnder(const std::string& relative) {
@@ -226,8 +216,8 @@ void ProjectFileList::addFolder(const std::string& relative) {
         return;
     }
     Walked walked = walk(relative);
-    if (walked.linked || !walked.blindFolders.empty()) {
-        // a link or a folder the watcher does not see arrived: from now on the whole walk decides
+    if (walked.linked) {
+        // a link arrived: from now on the whole walk decides
         valid = false;
         return;
     }
@@ -313,26 +303,17 @@ bool ProjectFileList::applyJournal(bool barrier) {
     return true;
 }
 
-void ProjectFileList::walkBlind() {
-    std::map<std::string, uint64_t> found;
-    for (const std::string& folder : blind) {
-        for (std::string& file : walk(folder).files) {
-            // the same content keeps its serial only while the file is unchanged: no journal here
-            found.emplace(std::move(file), nextSerial++);
-        }
-    }
-    if (found.size() != blindEntries.size() || !std::equal(found.begin(), found.end(), blindEntries.begin(),
-                                                           [](const auto& a, const auto& b) { return a.first == b.first; })) {
-        touched();
-    }
-    blindEntries = std::move(found);
-    if (!blind.empty()) touched();
-}
-
 const std::vector<std::string>& ProjectFileList::files(bool barrier) {
     if (root.empty() || !walk) {
         sorted.clear();
         return sorted;
+    }
+    // the Excluded Folders decide what the walk keeps: a change (the setting, its undo, the MCP
+    // tool, project.yaml reloaded) is read here, by every caller, not left to the next listing
+    const uint64_t excludedVersion = ExcludedFolders::version();
+    if (excludedVersion != rules) {
+        rules = excludedVersion;
+        valid = false;
     }
     const bool usable = journalUsable();
     if (!usable || linked) {
@@ -355,14 +336,11 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
         walkNow();
     }
     if (valid) journalVouched = !linked;
-    walkBlind();
     if (sortedDirty) {
+        // (a map: sorted and unique already)
         sorted.clear();
-        sorted.reserve(entries.size() + blindEntries.size());
+        sorted.reserve(entries.size());
         for (const auto& [path, serial] : entries) sorted.push_back(path);
-        for (const auto& [path, serial] : blindEntries) sorted.push_back(path);
-        std::sort(sorted.begin(), sorted.end());
-        sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
         sortedDirty = false;
     }
     return sorted;

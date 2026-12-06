@@ -44,6 +44,7 @@
 #include "pixelart/BitmapFont.h"
 #include "component/MeshPolygonComponent.h"
 #include "io/watch/LinkedFolders.h"
+#include "io/watch/FileWatcher.h"
 #include "diag/HangWatchdog.h"
 #include "diag/Journal.h"
 #include "util/ProjectChecks.h"
@@ -6761,13 +6762,12 @@ bool editor::Project::saveSceneNow(uint32_t sceneId, const fs::path& pathIfUntit
 }
 
 bool editor::Project::isNonAssetTopLevelDir(const std::string& name) {
-    return name.empty() || name[0] == '.' || name == "build" || name == "Recordings" || name == "EditorSettings" ||
-           ExcludedFolders::isExcludedRelative(name);
+    return watch::isExcludedName(name) || name == "Recordings" || name == "EditorSettings" || ExcludedFolders::isExcludedRelative(name);
 }
 
 bool editor::Project::isNonAssetDir(const fs::path& dir) const {
     const std::string name = FileUtils::pathToUtf8(dir.filename());
-    if (name.empty() || name[0] == '.' || name == "build") return true;
+    if (watch::isExcludedName(name)) return true;
     // Project Settings > Editor > Excluded Folders
     if (dir.is_absolute() && ExcludedFolders::isExcluded(dir)) return true;
     std::error_code ec;
@@ -11398,10 +11398,9 @@ bool editor::Project::refreshScriptEntries(const std::string& owner, std::vector
 namespace {
 
     // The project walk findProjectFiles makes, of `folder` ("" = the project): every regular file it
-    // keeps, project-relative. Folders the file watcher leaves out by name that the walk enters
-    // (node_modules, a "Build") are not entered but listed, walked on their own (no journal
-    // there); a link met is said (its events come under another path)
-    editor::ProjectFileList::Walked projectWalk(const editor::Project& project, const fs::path& projectPath, const std::string& folder, bool inBlind) {
+    // keeps, project-relative. It leaves out what the file watcher does (watch::isExcludedName), so
+    // the journal follows all of it; a link met is said (its events come under another path)
+    editor::ProjectFileList::Walked projectWalk(const editor::Project& project, const fs::path& projectPath, const std::string& folder) {
         editor::ProjectFileList::Walked walked;
         std::error_code ec;
         const fs::path start = folder.empty() ? projectPath : projectPath / editor::FileUtils::pathFromUtf8(folder);
@@ -11413,22 +11412,16 @@ namespace {
             // Recordings and EditorSettings no assets either (S27 R31)
             const std::string filename = entry.path().filename().string();
             const bool directory = entry.is_directory(ec);
-            if (filename.rfind('.', 0) == 0 || filename == "build" || (directory && project.isNonAssetDir(entry.path()))) {
+            if (watch::isExcludedName(filename) || (directory && project.isNonAssetDir(entry.path()))) {
                 if (directory) it.disable_recursion_pending();
-                // (ProjectChecks' walk leaves out only hidden, build and Excluded folders)
-                if (directory && filename.rfind('.', 0) != 0 && filename != "build" && !editor::ExcludedFolders::isExcluded(entry.path())) {
+                // (ProjectChecks' walk leaves out only watch::isExcludedName's and Excluded folders)
+                if (directory && !watch::isExcludedName(filename) && !editor::ExcludedFolders::isExcluded(entry.path())) {
                     walked.checksOnlyFolders.push_back(editor::FileUtils::pathToGenericUtf8(entry.path().lexically_relative(projectPath)));
                 }
                 continue;
             }
             std::error_code linkEc;
             if (entry.is_symlink(linkEc)) walked.linked = true;
-            if (directory && !inBlind && watch::isExcludedName(filename)) {
-                const fs::path relative = project.normalizeToProjectRelative(entry.path());
-                if (!relative.empty() && !relative.is_absolute()) walked.blindFolders.push_back(editor::FileUtils::pathToGenericUtf8(relative));
-                it.disable_recursion_pending();
-                continue;
-            }
             if (!entry.is_regular_file(ec)) {
                 continue;
             }
@@ -11438,14 +11431,6 @@ namespace {
             }
         }
         return walked;
-    }
-
-    // inside a folder the file watcher leaves out by name (its events never come)
-    bool projectWalkBlind(const std::string& folder) {
-        for (const fs::path& part : editor::FileUtils::pathFromUtf8(folder)) {
-            if (watch::isExcludedName(editor::FileUtils::pathToUtf8(part))) return true;
-        }
-        return false;
     }
 
     void projectWalkSorted(std::vector<fs::path>& files) {
@@ -11461,7 +11446,7 @@ void editor::Project::startProjectFileList() {
     if (!projectFileList) projectFileList = std::make_unique<ProjectFileList>();
     const fs::path root = projectPath;
     projectFileList->setProject(root,
-        [this, root](const std::string& folder) { return projectWalk(*this, root, folder, !folder.empty() && projectWalkBlind(folder)); },
+        [this, root](const std::string& folder) { return projectWalk(*this, root, folder); },
         [this, root](const std::string& relative) {
             // the walk's rules, for one path the journal names
             // (MSVC's path iterator is not bidirectional: the parts in a vector)
@@ -11470,14 +11455,13 @@ void editor::Project::startProjectFileList() {
             fs::path dir = root;
             for (size_t i = 0; i < parts.size(); i++) {
                 const std::string name = FileUtils::pathToUtf8(parts[i]);
-                if (name.empty() || name[0] == '.' || name == "build") return false;
+                if (watch::isExcludedName(name)) return false;
                 if (i + 1 == parts.size()) break;
                 dir /= parts[i];
                 if (isNonAssetDir(dir)) return false;
             }
             return true;
         });
-    projectFileList->setRulesVersion(ExcludedFolders::version());
     projectFileList->prime();
 }
 
@@ -11530,7 +11514,6 @@ std::vector<std::filesystem::path> editor::Project::findProjectFiles(const std::
         return files;
     }
     if (projectFileList && jobs::isMainThread()) {
-        projectFileList->setRulesVersion(ExcludedFolders::version());
         for (const std::string& file : projectFileList->files()) {
             if (matches((projectPath / FileUtils::pathFromUtf8(file)).string())) files.push_back(FileUtils::pathFromUtf8(file));
         }
@@ -11539,11 +11522,7 @@ std::vector<std::filesystem::path> editor::Project::findProjectFiles(const std::
         return files;
     }
     // another thread, or no project list: the walk itself
-    ProjectFileList::Walked walked = projectWalk(*this, projectPath, "", false);
-    for (const std::string& folder : walked.blindFolders) {
-        const ProjectFileList::Walked inner = projectWalk(*this, projectPath, folder, true);
-        walked.files.insert(walked.files.end(), inner.files.begin(), inner.files.end());
-    }
+    ProjectFileList::Walked walked = projectWalk(*this, projectPath, "");
     for (const std::string& file : walked.files) {
         if (matches((projectPath / FileUtils::pathFromUtf8(file)).string())) files.push_back(FileUtils::pathFromUtf8(file));
     }

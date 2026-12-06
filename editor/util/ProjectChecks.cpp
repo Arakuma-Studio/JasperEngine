@@ -7,6 +7,7 @@
 #include "component/ScriptComponent.h"
 #include "io/AtomicFile.h"
 #include "io/watch/LinkedFolders.h"
+#include "io/watch/FileWatcher.h"
 #include "component/ActionComponent.h"
 #include "component/PointsComponent.h"
 #include "component/ParticleSystemComponent.h"
@@ -188,7 +189,7 @@ std::string editor::ProjectChecks::projectRelative(const fs::path& projectRoot, 
 
 bool editor::ProjectChecks::isSkippedDir(const fs::path& dir) {
     const std::string name = editor::FileUtils::pathToUtf8(dir.filename());
-    if (name.empty() || name[0] == '.' || name == "build") return true;
+    if (watch::isExcludedName(name)) return true;
     // Excluded Folders: a walker gives the full path (a bare name says nothing about where it is)
     return dir.is_absolute() && ExcludedFolders::isExcluded(dir);
 }

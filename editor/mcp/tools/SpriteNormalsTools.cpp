@@ -72,13 +72,13 @@ std::string number(double v) {
 }
 
 std::string lowerExtension(const std::string& path) {
-    std::string ext = jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(path).extension());
+    std::string ext = jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return ext;
 }
 
 std::string fileName(const std::string& path) {
-    const std::string name = jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(path).filename());
+    const std::string name = jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(path).filename());
     return name.empty() ? path : name;
 }
 
@@ -472,7 +472,7 @@ bool submeshTexture(Project* project, SceneProject* scene, Entity entity, unsign
     }
     rel = McpValues::assetPathToJson(project, stored);
     std::error_code ec;
-    if (!fs::is_regular_file(project->getProjectPath() / fs::u8path(rel), ec)) {
+    if (!fs::is_regular_file(project->getProjectPath() / jasperengine::editor::FileUtils::pathFromUtf8(rel), ec)) {
         why = "its texture is not a file (got " + stored + ")";
         return false;
     }
@@ -748,7 +748,7 @@ Json applyArgs(Project* project, const NormalsCall& state, const std::vector<std
             for (const sn::Delay& d : p.source.delays) ms.push_back(d.playbackMs());
             calls.push_back({{"tool", "set_properties"}, {"arguments", {{"scene", scene->id}, {"entity", state.sourceEntity}, {"values", {{"mesh", values}}}}}});
             calls.push_back({{"tool", "set_sprite_animation"},
-                             {"arguments", {{"scene", scene->id}, {"sprite", state.sourceEntity}, {"name", jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(p.sourcePath).stem())},
+                             {"arguments", {{"scene", scene->id}, {"sprite", state.sourceEntity}, {"name", jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(p.sourcePath).stem())},
                                             {"frame_ms", ms}, {"loop", p.source.loopCount != 1}}}});
             return calls;
         }
@@ -936,7 +936,7 @@ void finishNormals(const NormalsCallPtr& state) {
                 request.frames = first.source.cells;
                 for (const sn::Delay& d : first.source.delays) request.frameMs.push_back(d.playbackMs());
                 request.loopCount = first.source.loopCount;
-                request.animationName = jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(first.sourcePath).stem());
+                request.animationName = jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(first.sourcePath).stem());
             }
             const sn::ApplyResult result = sn::applyToSprite(project, request);
             if (!result.ok) {
@@ -1339,7 +1339,7 @@ void generateSpriteNormalsTool(const CallPtr& call) {
             // what the spec writes (its explicit paths, else the default names of the source's kind)
             sn::SourceInfo info;
             std::vector<sn::Problem> probe;
-            sn::probeSource(state->root / fs::u8path(t.colorPath), info, probe);
+            sn::probeSource(state->root / jasperengine::editor::FileUtils::pathFromUtf8(t.colorPath), info, probe);
             const bool animated = info.kind == sn::SourceKind::Gif || info.kind == sn::SourceKind::Apng;
             rewordExisting(found, sn::plannedOutputs(state->root, t.spec, animated ? info.kind : sn::SourceKind::Image), existing);
         }
@@ -1367,10 +1367,10 @@ void generateSpriteNormalsTool(const CallPtr& call) {
         }
     }
     // outputs of different tilesets must differ, and never replace an input of the call (or the sheet)
-    const std::string sheetKey = state->savePath.empty() ? std::string() : jasperengine::editor::FileUtils::pathToGenericUtf8(sn::resolvedPath(state->root / fs::u8path(state->savePath)));
+    const std::string sheetKey = state->savePath.empty() ? std::string() : jasperengine::editor::FileUtils::pathToGenericUtf8(sn::resolvedPath(state->root / jasperengine::editor::FileUtils::pathFromUtf8(state->savePath)));
     for (size_t i = 0; state->write && i < prepared.size(); i++) {
         for (const sn::PlannedOutput& o : prepared[i].outputs) {
-            const std::string key = jasperengine::editor::FileUtils::pathToGenericUtf8(sn::resolvedPath(state->root / fs::u8path(o.path)));
+            const std::string key = jasperengine::editor::FileUtils::pathToGenericUtf8(sn::resolvedPath(state->root / jasperengine::editor::FileUtils::pathFromUtf8(o.path)));
             if (inputs.count(key) || !outputs.insert(key).second || (!sheetKey.empty() && key == sheetKey)) {
                 failCall(call, problem("output_invalid", "output." + o.role, o.path + " is an input of this call, or written twice by it",
                                        "an assets path ending in .png, or output: true"));
@@ -1496,7 +1496,7 @@ bool sameFile(const fs::path& a, const fs::path& b) {
 // The default-name normal maps of an image (contract 5): <stem>_normal.png, <stem>_sheet_normal.png
 std::vector<fs::path> defaultMapsOf(const fs::path& image) {
     const std::string stem = jasperengine::editor::FileUtils::pathToUtf8(image.stem());
-    return {image.parent_path() / fs::u8path(stem + "_normal.png"), image.parent_path() / fs::u8path(stem + "_sheet_normal.png")};
+    return {image.parent_path() / jasperengine::editor::FileUtils::pathFromUtf8(stem + "_normal.png"), image.parent_path() / jasperengine::editor::FileUtils::pathFromUtf8(stem + "_sheet_normal.png")};
 }
 
 }

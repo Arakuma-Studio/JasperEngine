@@ -1218,7 +1218,7 @@ void editor::InspectorWindow::drawAnimationPlayerClips(ComponentType cpType, Sce
                 }
                 anim::SubClipReference reference;
                 if (!humanoidClip && anim::parseSubClipReference(entry.clip, reference)){
-                    humanoidClip = PoseRigProvider::forModelFile(project, project->resolveAssetPath(fs::u8path(reference.model)).lexically_normal())->overrides.isHumanoid();
+                    humanoidClip = PoseRigProvider::forModelFile(project, project->resolveAssetPath(jasperengine::editor::FileUtils::pathFromUtf8(reference.model)).lexically_normal())->overrides.isHumanoid();
                 }
             }
             auto flagRow = [&](const char* label, const char* field, bool value, const char* tooltip){

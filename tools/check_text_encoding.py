@@ -18,6 +18,8 @@
 #     (NULL for a non-ASCII path: use UTF8String)
 #   - findVswherePath outside editor/util/CommandRunner: vswhere runs through
 #     CommandRunner::vswhere, which adds -utf8 (else it prints the console code page)
+#   - std::filesystem::u8path outside the UTF-8 path helpers (FileUtils::pathFromUtf8 in the editor):
+#     deprecated in C++20, and on Windows it throws on a name that is not UTF-8
 #
 # tools/text_encoding_allowlist.txt lists the lines that stay, one per line:
 #   <path> :: <code fragment found on the line> :: <reason>   (separated by " :: ")
@@ -44,6 +46,10 @@ ANSI_CALLS = (
     "FormatMessageA",
 )
 VSWHERE_HOME = ("editor/util/CommandRunner.cpp", "editor/util/CommandRunner.h")
+# the UTF-8 path helpers, each with its C++17 fallback branch (never compiled in C++20, where u8path
+# is deprecated): the editor converts through FileUtils::pathFromUtf8, the engine through these
+U8PATH_HOME = ("editor/util/FileUtils.h", "engine/core/io/AtomicFile.cpp", "engine/core/io/watch/FileWatcher.cpp",
+               "engine/core/pose/PoseFile.cpp")
 
 RULES = [
     ("CP_ACP: convert with CP_UTF8 (legacy text: StringUtils::legacyToUtf8)", re.compile(r"\bCP_ACP\b"), None),
@@ -54,6 +60,8 @@ RULES = [
      re.compile(r"cStringUsingEncoding\s*:\s*(?!NSUTF8StringEncoding\b)"), None),
     ("findVswherePath outside CommandRunner: run vswhere through CommandRunner::vswhere (it adds -utf8)",
      re.compile(r"\bfindVswherePath\b"), VSWHERE_HOME),
+    ("u8path (deprecated in C++20; on Windows it throws on a name that is not UTF-8): use FileUtils::pathFromUtf8",
+     re.compile(r"\bu8path\s*\("), U8PATH_HOME),
 ]
 
 
@@ -135,6 +143,7 @@ def self_test():
         "engine/platform/apple/Ascii.mm": "return [path cStringUsingEncoding:NSASCIIStringEncoding];\n",
         "engine/platform/apple/Latin.mm": "return [path cStringUsingEncoding:NSISOLatin1StringEncoding];\n",
         "editor/Kits.cpp": "std::string vswhere = CommandRunner::findVswherePath();\n",
+        "editor/U8.cpp": "const fs::path file = fs::u8path(name);\n",
     }
     root = tempfile.mkdtemp(prefix="check-text-encoding-")
     try:
@@ -148,6 +157,8 @@ def self_test():
         with open(os.path.join(root, "editor", "util", "CommandRunner.cpp"), "w") as handle:
             handle.write("std::string p = findVswherePath(); // CP_ACP is not used\n/* GetModuleFileNameA( */\n"
                          "const char* s = [path cStringUsingEncoding:NSUTF8StringEncoding];\n")
+        with open(os.path.join(root, "editor", "util", "FileUtils.h"), "w") as handle:
+            handle.write("return std::filesystem::u8path(text); // the helper's own fallback\n")
         command = [sys.executable, os.path.abspath(__file__), "--root", root, "--allowlist", os.path.join(root, "none.txt")]
         failing = subprocess.run(command, capture_output=True, text=True)
         for relative in plants:
