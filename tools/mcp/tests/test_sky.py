@@ -30,6 +30,9 @@ def near(pixel, color, tolerance=6) -> bool:
 async def test_skybox_visible_and_inactive(ed: Editor):
     ed.require_tools("create_scene", "find_entities", "set_properties", "set_scene_settings", "play", "eval_lua", "screenshot", "wait")
     scene = (await ed.call("create_scene", name="SkyVisible", type="3D"))["scene"]["id"]
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     await ed.call("set_scene_settings", scene=scene, settings={"background_color": [0, 0, 1, 1]})
     skies = harness.find_entities(await ed.call("find_entities", scene=scene, component="skybox"))
     if not skies:

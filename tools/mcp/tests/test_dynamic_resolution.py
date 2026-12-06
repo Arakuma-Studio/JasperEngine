@@ -70,6 +70,9 @@ async def test_dynamic_resolution_in_play(ed: Editor):
     listed = await ed.call("list_scenes")
     sid = listed["selected_scene_id"]
     await ed.call("create_entity", scene=sid, name="Ball", type="sphere")
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
 
     # off by default: nothing runs, the settings' scale applies
     got = await status(ed, sid)

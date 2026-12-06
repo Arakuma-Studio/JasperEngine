@@ -45,6 +45,7 @@ async def test_sprites_batch_and_report_breaks(ed: Editor):
     await ed.call("generate_placeholder_art", path=BLUE, width=16, height=16, shape="rect", color="#2040ff")
     made = await ed.call("create_scene", name="Batching", type="2D")
     S["scene"] = made["scene"]["id"]
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     await ed.call("select_scene", scene=S["scene"])
     # a 2D scene's world is its canvas in pixels, y up from the bottom left: the rows across its middle
     shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 320})

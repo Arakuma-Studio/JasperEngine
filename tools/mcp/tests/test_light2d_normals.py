@@ -127,6 +127,7 @@ async def lit_from_light_side(ed: Editor, label: str) -> None:
 async def test_created_light_2d_is_at_64(ed: Editor):
     made = await ed.call("create_scene", name="Light Heights", type="2D")
     sid = made["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     light = (await ed.call("create_entity", scene=sid, type="light_2d", name="Lamp"))["entity_id"]
     ed.check_eq(await light_height(ed, sid, light), 64.0, "create_entity light_2d: height 64")
     await ed.call("undo", scene=sid)
@@ -151,6 +152,7 @@ async def test_sprite_lit_from_the_light_side(ed: Editor):
     write_textures(ed)
     made = await ed.call("create_scene", name="Normals", type="2D")
     sid = S["scene"] = made["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     await ed.call("set_scene_settings", scene=sid, settings={
         "background_color": [c / 255 for c in BACKGROUND] + [1.0], "ambient_light_2d_intensity": 0.0})
     # a 2D scene's world is its canvas in pixels, y up from the bottom left: the sprite at its centre
@@ -241,6 +243,7 @@ async def test_light_low_over_a_large_sprite(ed: Editor):
     (ed.project / SMALL_WHITE).write_bytes(pngdiff.encode(16, 16, b"\xff" * (16 * 16 * 4)))
     made = await ed.call("create_scene", name="Light Low", type="2D")
     sid = made["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     await ed.call("set_scene_settings", scene=sid, settings={"ambient_light_2d_intensity": 0.2})
     await ed.call("select_scene", scene=sid)
     # drawn at their textures' sizes (a Sprite's Width and Height are what light_low measures)

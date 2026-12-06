@@ -35,6 +35,9 @@ async def spheres(ed: Editor) -> int:
     shutil.copy(SPHERE, ed.project / "assets" / "models" / "sphere.gltf")
     made = await ed.call("create_scene", name="Spheres", type="3D")
     scene = made["scene"]["id"]
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     S["balls"] = []
     for i in range(16):
         # each Model draws its sphere itself (no Preserve Hierarchy, which a new project places with): the
@@ -165,6 +168,9 @@ GROUP_LUA = ("cullingTest = CullingGroup(scene); cullingTest:setBoundingDistance
 async def test_culling_block(ed: Editor):
     scene = await culling_scene(ed)
     plain = (await ed.call("create_scene", name="NoCulling", type="3D"))["scene"]["id"]
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=plain, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     await ed.call("play", action="start", scene=plain, fixed_fps=60)
     try:
         await ed.call("wait", frames=5)

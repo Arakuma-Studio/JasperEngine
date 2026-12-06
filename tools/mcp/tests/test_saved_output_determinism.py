@@ -157,6 +157,7 @@ async def test_sprite_frames_generate_as_authored(ed: Editor):
     rel = "Frames.scene"
     path = ed.project / rel
     sid = (await ed.call("create_scene", name="Frames", type="2D", path=rel))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     await ed.call("set_sprite_frames", scene=sid, create={"name": "Hero"}, texture=SHEET,
                   frames=[{"name": "red", "rect": [0, 0, 32, 32]}, {"name": "green", "rect": [32, 0, 32, 32]}], frame=1, inline=True)
     await draw_with_assets(ed, sid)
@@ -187,6 +188,7 @@ async def test_a_save_while_the_texture_loads_generates_the_same(ed: Editor):
     rel = "Held.scene"
     path = ed.project / rel
     sid = (await ed.call("create_scene", name="Held", type="2D", path=rel))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     await ed.call("set_sprite_frames", scene=sid, create={"name": "Hero"}, texture=SHEET, frames=[{"rect": [32, 0, 32, 32]}], frame=0, inline=True)
     await draw_with_assets(ed, sid)
     await ed.call("save_scene", scene=sid)
@@ -286,6 +288,9 @@ async def test_weather_map_wrap_stays_authored(ed: Editor):
     rel = "Weather.scene"
     path = ed.project / rel
     sid = (await ed.call("create_scene", name="Weather", type="3D", path=rel))["scene"]["id"]
+    # a camera of its own, at the Scene view's start pose, so the clouds draw (no-camera spec)
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     clouds = (await ed.call("create_entity", scene=sid, type="volumetric_clouds", name="Clouds"))["entity_id"]
     await ed.call("set_properties", scene=sid, entity=clouds, values={"volumetricclouds": {"weatherMap": weather}})
     await ed.call("save_scene", scene=sid)

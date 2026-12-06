@@ -117,6 +117,9 @@ async def test_device_simulation_in_play(ed: Editor):
     sid = listed["selected_scene_id"]
     await ed.call("create_entity", scene=sid, name="Ball", type="sphere")
     await ed.call("create_entity", scene=sid, name="Floor", type="plane")
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
 
     out = await ed.call("set_device_simulation", tier="low", platform="mobile")
     ed.check_eq(out["playing"], False)

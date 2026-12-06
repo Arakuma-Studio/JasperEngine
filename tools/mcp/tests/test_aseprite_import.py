@@ -625,6 +625,8 @@ async def export_scene(ed: Editor) -> dict:
     await ed.call("set_project_settings", values={"graphics.canvas_width": 320, "graphics.canvas_height": 180})
     main = (await ed.call("save_scene", scene=S["main"], path="scenes/Main"))["scene"]["path"]
     sid = (await ed.call("create_scene", name="SpriteExport", type="2d"))["scene"]["id"]
+    # a 2D scene draws its sprites through a camera of its own (no-camera spec)
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera")
     await ed.call("set_sprite_frames", scene=sid, create={"name": "Shown", "position": [160, 90, 0]}, sheet=IDLE,
                   frame=3, clips=False, pivot="center")
     await ed.call("set_transform", scene=sid, entity="Shown", scale=[4, 4, 1])
