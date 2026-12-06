@@ -3,6 +3,7 @@
 
 #include "AssetTypes.h"
 #include "asset/ExcludedFolders.h"
+#include "io/watch/FileWatcher.h"
 
 #include <algorithm>
 #include <cctype>
@@ -173,7 +174,7 @@ fs::path editor::AssetTypes::identityFileOf(const fs::path& assetPath) {
 }
 
 bool editor::AssetTypes::isSkippedDirectory(const std::string& name) {
-    return name.rfind('.', 0) == 0 || name == "build";
+    return watch::isExcludedName(name);
 }
 
 bool editor::AssetTypes::isNestedProject(const fs::path& directory) {

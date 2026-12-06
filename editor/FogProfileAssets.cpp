@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "FogProfileAssets.h"
+#include "io/watch/FileWatcher.h"
 
 #include "Project.h"
 #include "Scene.h"
@@ -62,8 +63,8 @@ std::vector<fogprofiles::ProjectFogProfile> jasperengine::editor::fogprofiles::l
     for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, error), end; it != end; it.increment(error)) {
         if (error) break;
         const fs::path& file = it->path();
-        // hidden folders (.git, editor caches) hold no project profiles
-        if (it->is_directory(error) && ((!file.filename().empty() && file.filename().string()[0] == '.') || ExcludedFolders::isExcluded(file))) {
+        // hidden folders (.git, editor caches), build trees and node_modules hold no project profiles
+        if (it->is_directory(error) && (watch::isExcludedName(FileUtils::pathToUtf8(file.filename())) || ExcludedFolders::isExcluded(file))) {
             it.disable_recursion_pending();
             continue;
         }

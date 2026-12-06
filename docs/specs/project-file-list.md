@@ -26,9 +26,9 @@ It walks again, as before, whenever nothing vouches for the journal: no native w
 the project (off, polling, another root), a flush that timed out, a Rescan in the journal (an
 overflow, a restart), a `project.yaml` or `tests.yaml` below the root added or removed (they decide
 which folders the walk enters), the Excluded Folders changed, or a link met by the walk (its
-events come under another path). Folders the watcher leaves out by name that the walk enters
-(`node_modules`, `Trash`, a `Build`) are walked on every call. A thread other than the main one
-walks, as before.
+events come under another path). The walk leaves out what the watcher does (`watch::isExcludedName`:
+hidden names, `build` and `node_modules` as written, at any depth), so the journal covers every
+folder it lists. A thread other than the main one walks, as before.
 
 Each file has a serial, changed by every event about it: what reads a file keeps what it read
 while the serial is the same.

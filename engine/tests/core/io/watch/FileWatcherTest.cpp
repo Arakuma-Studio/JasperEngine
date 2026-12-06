@@ -256,11 +256,14 @@ TEST_P(FileWatcherTests, OverflowEmitsRescan) {
 }
 
 TEST_P(FileWatcherTests, ExcludedFoldersCostNothing) {
+    // (the folder holding a deeper build/ is there before: its own arrival is no exclusion's)
+    fs::create_directories(dir.path / "assets" / "level");
     startWatching(true);
     const size_t watchesBefore = service.stats().watches;
     for (const char* name : {".git", "build", "node_modules", ".jasperengine", ".trash", ".Trash-1000", ".Trashes"}) {
         writeText(dir.path / name / "deep" / "x.png", "ignored");
     }
+    writeText(dir.path / "assets" / "level" / "build" / "x.png", "ignored at any depth");
     ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
     const std::vector<FileChange> got = take();
     EXPECT_TRUE(got.empty()) << fileWatcherDescribe(got);
@@ -269,16 +272,19 @@ TEST_P(FileWatcherTests, ExcludedFoldersCostNothing) {
 }
 
 // A folder a user names Trash is an asset folder like any other (owner decision 2026-12-05): the
-// desktop's and the editor's trash are hidden names, left out above. One there before the watch
-// starts (its watch added with the tree's) and ones made after are both seen, at any depth and case
-// (each in its own parent: macOS and Windows folder names ignore case)
+// desktop's and the editor's trash are hidden names, left out above. So are Build and Node_Modules
+// (owner decision 2026-12-06: build and node_modules only as written, the rule every editor walk
+// uses). One there before the watch starts (its watch added with the tree's) and ones made after
+// are both seen, at any depth and case (each in its own parent: macOS and Windows folder names
+// ignore case)
 TEST_P(FileWatcherTests, FoldersNamedTrashAreWatched) {
     const fs::path before = dir.path / "assets" / "Props" / "Trash" / "Bottle.png";
     writeText(before, "old");
     startWatching();
 
     const std::vector<fs::path> added = {dir.path / "Trash" / "a.png", dir.path / "assets" / "trash" / "deep" / "b.png",
-                                         dir.path / "levels" / "TRASH" / "c.png"};
+                                         dir.path / "levels" / "TRASH" / "c.png", dir.path / "Build" / "d.png",
+                                         dir.path / "assets" / "BUILD" / "e.png", dir.path / "tools" / "Node_Modules" / "f.png"};
     for (const fs::path& file : added) writeText(file, "new");
     writeText(before, "written, longer");
     ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
@@ -487,8 +493,13 @@ INSTANTIATE_TEST_SUITE_P(Polling, FileWatcherPolling, ::testing::Values(WatchBac
 TEST(FileWatcherRules, Exclusions) {
     const fs::path root = "/project";
     EXPECT_TRUE(watch::isExcludedPath(root, "/project/.git/HEAD"));
-    EXPECT_TRUE(watch::isExcludedPath(root, "/project/assets/Build/x.png"));
+    EXPECT_FALSE(watch::isExcludedPath(root, "/project/assets/Build/x.png"));
+    EXPECT_FALSE(watch::isExcludedPath(root, "/project/BUILD/x.png"));
+    EXPECT_FALSE(watch::isExcludedPath(root, "/project/Node_Modules/a.js"));
+    EXPECT_TRUE(watch::isExcludedPath(root, "/project/build/x.png"));
+    EXPECT_TRUE(watch::isExcludedPath(root, "/project/assets/level/build/x.png"));
     EXPECT_TRUE(watch::isExcludedPath(root, "/project/node_modules/a.js"));
+    EXPECT_TRUE(watch::isExcludedPath(root, "/project/tools/node_modules/lib/a.js"));
     EXPECT_FALSE(watch::isExcludedPath(root, "/project/TRASH/a.png"));
     EXPECT_FALSE(watch::isExcludedPath(root, "/project/assets/Props/Trash/a.png"));
     EXPECT_TRUE(watch::isExcludedPath(root, "/project/.trash/a.png"));

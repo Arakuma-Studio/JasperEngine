@@ -25,6 +25,7 @@
 #include "cook/VoxelVolumeCook.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "io/watch/LinkedFolders.h"
+#include "io/watch/FileWatcher.h"
 
 #include "audio/SoundEventDocument.h"
 #include "dataasset/DataAssets.h"
@@ -5292,8 +5293,7 @@ bool editor::Exporter::copyCppScripts() {
             [atProjectRoot](const fs::directory_entry& entry, const fs::path& rel) {
                 const std::string name = FileUtils::pathToUtf8(entry.path().filename());
                 const bool topLevel = std::distance(rel.begin(), rel.end()) == 1;
-                if (name.empty() || name[0] == '.' || name == "build" ||
-                        (atProjectRoot && topLevel && Project::isNonAssetTopLevelDir(name))) {
+                if (watch::isExcludedName(name) || (atProjectRoot && topLevel && Project::isNonAssetTopLevelDir(name))) {
                     return exportfiles::DirAction::Skip;
                 }
                 return exportfiles::DirAction::Descend;

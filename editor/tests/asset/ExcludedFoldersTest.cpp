@@ -6,11 +6,14 @@
 // script: no asset identity (no .meta written), not listed, not found, not searched. The setting
 // applies at once and undoes as one step.
 
+#include "asset/AssetTypes.h"
 #include "asset/ExcludedFolders.h"
 
 #include "Project.h"
 #include "Stream.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
+#include "io/watch/FileWatcher.h"
+#include "mcp/McpAutoSync.h"
 #include "../command/UndoFakeCommand.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
@@ -240,6 +243,34 @@ TEST_F(ExcludedFoldersProject, NoWalkerEntersIt) {
     }
     EXPECT_EQ(search.findByPath("docs"), nullptr);
     EXPECT_EQ(search.findByPath("docs/shot.png"), nullptr);
+}
+
+// One rule for the folders no walk enters (owner decision 2026-12-06, found by #790): build and
+// node_modules as written, at any depth, and hidden names. The asset database, the shared walkers,
+// the file watcher and the MCP auto-sync agree on each folder; Build/ and BUILD/ are asset folders
+TEST_F(ExcludedFoldersProject, EveryWalkerLeavesOutTheSameFolders) {
+    struct Case {
+        const char* folder;   // the folder that decides, project-relative
+        bool left;
+    };
+    // (each spelling in its own parent: macOS and Windows folder names ignore case)
+    const std::vector<Case> cases = {{"node_modules", true}, {"assets/node_modules", true}, {"build", true},
+                                     {"assets/level/build", true}, {"art/Build", false}, {"assets/BUILD", false},
+                                     {"tools/Node_Modules", false}, {"assets/builder", false}};
+    for (const Case& c : cases) writeBytes(dir.path() / c.folder / "deep" / "pad.png", kPng, sizeof(kPng));
+    load();
+    const std::vector<fs::path> images = ProjectChecks::findProjectFiles(dir.path(), {".png"});
+    for (const Case& c : cases) {
+        const fs::path folder = dir.path() / c.folder;
+        const std::string file = std::string(c.folder) + "/deep/pad.png";
+        EXPECT_EQ(guidOf(file).empty(), c.left) << file << ": the asset database";
+        EXPECT_EQ(!hasPath(images, file), c.left) << file << ": ProjectChecks' walk";
+        EXPECT_EQ(ProjectChecks::isInSkippedDir(file), c.left) << file;
+        EXPECT_EQ(AssetTypes::isSkippedDirectoryAt(folder), c.left) << c.folder;
+        EXPECT_EQ(project->isNonAssetDir(folder), c.left) << c.folder;
+        EXPECT_EQ(watch::isExcludedPath(dir.path(), folder / "deep" / "pad.png"), c.left) << file << ": the file watcher";
+        EXPECT_EQ(mcp::McpAutoSync::isSkippedDirName(folder.filename().string()), c.left) << c.folder << ": the MCP auto-sync";
+    }
 }
 
 // The setting through its row (the Project Settings window and set_project_settings): applied at

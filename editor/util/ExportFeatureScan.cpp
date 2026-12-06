@@ -4,6 +4,7 @@
 #include "ExportFeatureScan.h"
 
 #include "io/watch/LinkedFolders.h"
+#include "io/watch/FileWatcher.h"
 
 #include <algorithm>
 #include <fstream>
@@ -64,7 +65,7 @@ void ExportFeatureScan::collect(const fs::path& root, const fs::path& dir, std::
          !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
         if (it->is_directory(ec)) {
-            if (!name.empty() && (name[0] == '.' || name == "build")) it.disable_recursion_pending();
+            if (watch::isExcludedName(name)) it.disable_recursion_pending();
             continue;
         }
         if (it->is_regular_file(ec)) files.push_back(it->path().lexically_relative(root));

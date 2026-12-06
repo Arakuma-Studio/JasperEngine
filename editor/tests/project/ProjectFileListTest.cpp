@@ -13,6 +13,7 @@
 #include "support/TestTempDir.h"
 
 #include "Project.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
 #include "io/watch/FileWatchService.h"
 #include "model/ModelUsage.h"
 #include "project/ProjectFileList.h"
@@ -32,6 +33,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ProjectFileListTest_cpp {
@@ -63,7 +65,8 @@ namespace {
         "      rigidbody:\n        colliders:\n          - {type: mesh, source: entity_mesh}\n";
 
     // tools/fixtures/prefab-runtime (Enemy nests Wheel) with two closed copies of its scene, the
-    // panel model's scenes, docs/ excluded and a node_modules folder (the watcher leaves it out)
+    // panel model's scenes, docs/ excluded, a node_modules folder (no walk enters it) and a Build
+    // folder (only build as written is left out: an asset folder like any other)
     void projectFileListFixture(const fs::path& root) {
         fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", root, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
         const std::string main = projectFileListRead(root / "Main Scene.scene");
@@ -77,6 +80,7 @@ namespace {
         projectFileListWrite(root / "levels" / "Models.scene", kModelScene);
         projectFileListWrite(root / "docs" / "notes.lua", "-- Transition createMeshCollider\n");
         projectFileListWrite(root / "node_modules" / "lib" / "util.lua", "return {}\n");
+        projectFileListWrite(root / "Build" / "scripts" / "Tool.lua", "-- Transition createMeshCollider\n");
         // what only ProjectChecks' walk enters: a nested project, Recordings
         projectFileListWrite(root / "sample" / "project.yaml", "name: Sample\n");
         projectFileListWrite(root / "sample" / "effects.lua", "-- effect(glow)\n");
@@ -206,11 +210,14 @@ TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
     expectTheSame("the project as it opened");
     EXPECT_TRUE(listed("prefabs/Wheel.prefab"));
     EXPECT_FALSE(listed("docs/notes.lua")) << "an Excluded Folder";
-    EXPECT_TRUE(listed("node_modules/lib/util.lua")) << "the walk enters it, the watcher does not";
+    EXPECT_FALSE(listed("node_modules/lib/util.lua")) << "no walk enters it (owner decision 2026-12-06)";
+    EXPECT_TRUE(listed("Build/scripts/Tool.lua")) << "only build as written is left out";
     EXPECT_FALSE(listed("sample/effects.lua")) << "a nested project";
     const std::vector<fs::path> checks = ProjectChecks::findProjectFiles(dir.path(), {".lua"});
     EXPECT_NE(std::find(checks.begin(), checks.end(), dir.path() / "sample" / "effects.lua"), checks.end()) << "ProjectChecks' walk enters it";
     EXPECT_NE(std::find(checks.begin(), checks.end(), dir.path() / "Recordings" / "take.lua"), checks.end());
+    EXPECT_EQ(std::find(checks.begin(), checks.end(), dir.path() / "node_modules" / "lib" / "util.lua"), checks.end());
+    EXPECT_NE(std::find(checks.begin(), checks.end(), dir.path() / "Build" / "scripts" / "Tool.lua"), checks.end());
 
     // added and written: a script the keys and the index read, a prefab, a scene, a nested prefab edited
     projectFileListWrite(dir.path() / "scripts" / "Fade.lua", "-- Transition.play()\nself.body:createMeshCollider()\n");
@@ -230,14 +237,16 @@ TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
     EXPECT_TRUE(listed("stages/Models.scene"));
     EXPECT_FALSE(listed("levels/Models.scene"));
 
-    // a folder arriving whole, the Excluded Folder and the one the watcher does not see written to
+    // a folder arriving whole, one holding a Build folder, the Excluded Folder and node_modules written to
     fs::copy(dir.path() / "stages", dir.path() / "copied", fs::copy_options::recursive);
+    projectFileListWrite(dir.path() / "kit" / "Build" / "Kit.lua", "-- Transition createMeshCollider\n");
     projectFileListWrite(dir.path() / "docs" / "more.lua", "-- Outline\n");
     projectFileListWrite(dir.path() / "node_modules" / "lib" / "fade.lua", "-- Transition createMeshCollider\n");
     projectFileListWrite(dir.path() / "Recordings" / "second.lua", "-- effect(glow)\n");
-    expectTheSame("a folder copied in, an excluded and an unwatched one written");
+    expectTheSame("a folder copied in, one holding Build, an excluded one and node_modules written");
     EXPECT_TRUE(listed("copied/More.scene"));
-    EXPECT_TRUE(listed("node_modules/lib/fade.lua"));
+    EXPECT_TRUE(listed("kit/Build/Kit.lua")) << "the journal follows a Build folder";
+    EXPECT_FALSE(listed("node_modules/lib/fade.lua"));
     EXPECT_FALSE(listed("docs/more.lua"));
     EXPECT_GT(project->getProjectFileList()->stats().changesApplied, 0u);
 }
@@ -269,6 +278,44 @@ TEST_F(ProjectFileListTest, FoldersNamedTrashAnswerAsAColdWalkDoes) {
     expectTheSame("the Trash folders excluded");
     EXPECT_FALSE(listed("trash/Can.lua"));
     EXPECT_FALSE(listed("props/Trash/Bin.prefab"));
+}
+
+// An Excluded Folders change reaches every reader of the list from its next call, with no listing in
+// between (owner decision 2026-12-06, found by #790): the model usage's background refresh and
+// ProjectChecks' file lookup honour the new setting, and its undo
+TEST_F(ProjectFileListTest, AnExcludedFoldersChangeReachesEveryReaderAtOnce) {
+    ProjectFileList& list = *project->getProjectFileList();
+    FileWatchService::get().pump(0.0);
+    (void)list.files();
+    ASSERT_TRUE(list.vouched());
+    const auto readers = [&]() {
+        ModelUsageIndex& index = ModelUsageIndex::get();
+        for (int i = 0; i < 500 && !index.refreshInBackground(*project); i++) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return index.scriptReaders();
+    };
+    const auto checked = [&]() {
+        const std::vector<fs::path> lua = ProjectChecks::findProjectFiles(dir.path(), {".lua"});
+        return std::find(lua.begin(), lua.end(), dir.path() / "docs" / "notes.lua") != lua.end();
+    };
+    const auto reads = [](const std::vector<std::string>& scripts) {
+        return std::any_of(scripts.begin(), scripts.end(), [](const std::string& s) { return s.rfind("docs/notes.lua", 0) == 0; });
+    };
+    EXPECT_FALSE(reads(readers()));
+    EXPECT_FALSE(checked());
+
+    // docs/ no longer excluded: the watcher registers again, then nothing lists before the readers
+    ProjectSettingsValuesCmd include(project.get(), {{"editor.excluded_folders", mcp::Json::array()}}, "Change Excluded Folders");
+    ASSERT_TRUE(include.execute()) << include.failure();
+    ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+    FileWatchService::get().pump(0.0);
+    EXPECT_TRUE(reads(readers())) << "the background refresh reads the new setting";
+    EXPECT_TRUE(checked()) << "ProjectChecks' lookup reads the new setting";
+
+    include.undo();
+    ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+    FileWatchService::get().pump(0.0);
+    EXPECT_FALSE(reads(readers())) << "undone: excluded again";
+    EXPECT_FALSE(checked());
 }
 
 // Links (the nightly of 12-03:a folder moved and a link put in its place was listed under both
