@@ -47,31 +47,7 @@ async def select_entry(ed: Editor, helper: ui_input.Ui, name: str) -> None:
 
 
 async def wait_item(ed: Editor, helper: ui_input.Ui, item: str, frames: int = 120) -> list:
-    for _ in range(frames // 4):
-        items = ed.ui_items()
-        if item in items:
-            return items[item]
-        await helper.frames(4)
-    ed.fail(f"the UI item {item} never showed: {sorted(i for i in ed.ui_items() if 'sprite' in i.lower() or 'texture' in i.lower())}")
-
-
-async def reveal_section(ed: Editor, helper: ui_input.Ui, header: str, room: int = 120) -> dict:
-    """reveal() a section's header, then the Inspector scrolled on until `room` pixels under it are
-    in view too: reveal() stops at the first frame the header shows, at the window's bottom edge
-    when it had to scroll, and the lines the section draws under it are clipped there (a clipped
-    line reports no UI item). Stops where the window scrolls no further."""
-    item = await helper.reveal(header, "Inspector")
-    for _ in range(40):
-        area, rect = item["window_rect"], item["rect"]
-        if area["y"] + area["height"] - (rect["y"] + rect["height"]) >= room:
-            return item
-        await ui_input.Ui.wheel(helper, helper.centre(area), 1)
-        items = sorted((await ed.call("find_ui_item", label=header, window="Inspector")).get("items", []),
-                       key=lambda i: (i["rect"]["y"], i["rect"]["x"]))
-        if not items or items[0]["rect"]["y"] == rect["y"]:
-            return item
-        item = items[0]
-    return item
+    return await helper.wait_probe(item, frames)
 
 
 async def wait_packed(ed: Editor, member: str, atlas: str) -> None:
@@ -126,13 +102,13 @@ async def test_atlas_inspector(ed: Editor):
 async def test_texture_importer_sprite_mode(ed: Editor):
     helper = ui_input.Ui(ed)
     await select_entry(ed, helper, "coin@8x8.png")
-    await reveal_section(ed, helper, "Sprite Mode")
+    await helper.reveal("Sprite Mode", "Inspector", room=ui_input.ROOM)
     await wait_item(ed, helper, "textureImporter.spriteMode")
     await wait_item(ed, helper, "textureImporter.gridFromFileName")
     await shot(ed, "texture-sprite-mode")
     await wait_packed(ed, "a.png", "icons.spriteatlas")
     await select_entry(ed, helper, "a.png")
-    await reveal_section(ed, helper, "Sprite Mode")
+    await helper.reveal("Sprite Mode", "Inspector", room=ui_input.ROOM)
     await wait_item(ed, helper, "textureImporter.packedIn")
     await shot(ed, "texture-packed-in")
 
