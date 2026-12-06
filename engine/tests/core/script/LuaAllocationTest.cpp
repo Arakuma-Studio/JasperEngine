@@ -30,14 +30,19 @@ using jasperengine::test::makeTransformEntity;
 
 namespace {
 
-    // garbage(f [, n]): the bytes n calls of f (1000) leave, after one warm-up call
+    // garbage(f [, n]): the bytes n calls of f (1000) leave, after a warm-up at the same stack layout
     const char* const kGarbagePrelude = R"lua(
         local function garbage(f, n)
             collectgarbage("collect")
             collectgarbage("stop")
-            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
-            f()
-            local before = collectgarbage("count")
+            -- after the collect: a full collection shrinks the Lua stack and the call infos, which the
+            -- first nested call regrows. The warm-up calls run where the measured ones do: inside the
+            -- loop, with `before` already on the stack (a call made a few slots lower could fit in the
+            -- shrunk stack that a measured call then doubles, once: what the tests before this one leave
+            -- decides where the stack ends)
+            local before
+            for _ = 1, 2 do f() end
+            before = collectgarbage("count")
             for _ = 1, n or 1000 do f() end
             local after = collectgarbage("count")
             collectgarbage("restart")

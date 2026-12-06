@@ -289,16 +289,24 @@ async def test_text_effect(ed: Editor):
     await ed.call("save_scene", scene=s["scene"])
     await ed.call("play", action="start", scene=s["scene"])
     try:
-        await ed.call("eval_lua", code="local fx = TextEffect(scene, scene:findEntity('Label')) "
+        # on scaled game time, so Engine.timeScale 0 holds it still for each image
+        await ed.call("eval_lua", code="local fx = TextEffect(scene, scene:findEntity('Label')) fx.useUnscaledTime = false "
                                        "fx:setLayer(1, {type = TextEffectType.Wave, amplitude = 0.3, duration = 1}) fx:play()")
         await ed.call("wait", frames=10)
+        # each image is taken held: shot() waits for two equal screenshots, which a moving wave never
+        # gives, so it spent its 12 tries (2.1 to 2.4 s of game time) and the images came 2.7 to 3.0 s
+        # apart instead of 0.5, the glyphs back where they were when that was whole cycles (#36). The
+        # editor's Pause is no hold: it shows the plain text and starts the effect again on Resume.
+        hold = "Engine.timeScale = 0 return Engine.gameTime"
+        before = (await ed.call("eval_lua", code=hold))["values"][0]
         _, _, a = await shot(ed)
+        await ed.call("eval_lua", code="Engine.timeScale = 1")
         # half the wave's one-second cycle of game time, not a count of frames: the headless editor's
-        # Play frames came about 0.1 s apart, so 20 of them were two whole cycles (measured 1.97 s:
-        # the glyphs back where they were, 15 to 19 runs in 25 on a 6-core host, before this effort too)
+        # Play frames came about 0.1 s apart, so 20 of them were two whole cycles
         await ed.call("wait", game_seconds=0.5)
+        after = (await ed.call("eval_lua", code=hold))["values"][0]
         _, _, b = await shot(ed)
-        ed.check(a != b, "the effect moves the glyphs")
+        ed.check(a != b, f"the effect moves the glyphs ({after - before:.3f} s of game time between the images)")
         for rows in (a, b):
             colours = {p for row in rows for p in row}
             ed.check(WHITE in colours and (255, 0, 0) in colours, "faces and outlines both draw while the effect plays")
