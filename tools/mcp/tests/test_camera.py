@@ -339,3 +339,39 @@ async def test_old_2d_scene_gets_its_main_camera(ed: Editor):
         await ed.call("play", action="stop")
     await ed.call("wait", frames=10)
     ed.check_eq((ed.project / path).read_bytes(), before, "Play and Stop leave the migrated file as it was (#89)")
+
+
+async def test_a_disabled_camera_renders_nothing(ed: Editor):
+    """A camera turned off from Lua in Play renders no world on the next frame (Unity), the scene keeps
+    it as its camera (scene.camera), Camera.rendering says so, and the Game view shows the notice;
+    turned on again, the world is back. A disabled camera in edit mode shows the notice too."""
+    await ed.call("configure_game_view", resolution="1280x720")
+    sid = await no_camera_scene(ed, "3D", "Disabled3D")
+    cam = (await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[0, 2, 10]))["entity_id"]
+    await ed.call("save_scene", scene=sid)
+    png, _ = await shot(ed, sid, "disabled-before")
+    ed.check(not rgb_near(rgb_at(png, 0.5, 0.5), rgb_at(png, 0.9, 0.9)), "the crate through the camera")
+    await ed.call("play", action="start", scene=sid, fixed_fps=30)
+    try:
+        await ed.call("wait", frames=5)
+        await ed.call("eval_lua", code="Camera(scene, scene.camera).enabled = false")
+        await ed.call("wait", frames=1)
+        values = (await ed.call("eval_lua", code=f"local c = Camera(scene, scene.camera) return scene.camera == {cam}, c.enabled, c.rendering"))["values"]
+        ed.check_eq(values, [True, False, False], "the scene keeps its disabled camera, which does not render")
+        off, info = await shot(ed, sid, "disabled-off")
+        check_no_world(ed, off, "a disabled camera")
+        ed.check("No camera renders" in info.get("next", ""), f"next: {info.get('next')}")
+        ed.check("game.noCameraNotice" in ed.ui_items(), "the notice")
+        await ed.call("eval_lua", code="Camera(scene, scene.camera).enabled = true")
+        await ed.call("wait", frames=1)
+        on, info = await shot(ed, sid, "disabled-on")
+        ed.check(not rgb_near(rgb_at(on, 0.5, 0.5), rgb_at(on, 0.9, 0.9)), "enabled again: the crate")
+        ed.check("No camera renders" not in info.get("next", ""), f"no note: {info.get('next')}")
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("set_properties", scene=sid, entity=cam, values={"camera": {"enabled": False}})
+    png, info = await shot(ed, sid, "disabled-edit")
+    check_no_world(ed, png, "a disabled camera in edit mode")
+    ed.check("No camera renders" in info.get("next", ""), f"edit mode: {info.get('next')}")
+    await ed.call("undo", scene=sid)
+    await ed.call("configure_game_view", resolution="free")

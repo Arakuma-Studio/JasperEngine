@@ -2391,6 +2391,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .deriveClass<Camera, GameObject>("Camera")
         .addConstructor(sceneconstructors::ofScene<Camera>(), sceneconstructors::ofEntity<Camera>())
         .addProperty("enabled", &Camera::isEnabled, &Camera::setEnabled)
+        .addProperty("rendering", &Camera::isRendering)
         // its Pixel Perfect Camera, nil without one (S41)
         .addFunction("getPixelPerfectCamera", +[](Camera* self) -> std::optional<PixelPerfectCamera> {
             Scene* scene = self->getScene();

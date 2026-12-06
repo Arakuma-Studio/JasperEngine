@@ -1926,7 +1926,7 @@ bool UISystem::createOrUpdatePolygon(PolygonComponent& polygon, UIComponent& ui,
     if (polygon.needUpdatePolygon){
         if (ui.automaticFlipY){
             // no camera yet (a scene drawn before it was loaded): built once it has one
-            CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
+            CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
             if (!camera){
                 return false;
             }
@@ -1945,7 +1945,7 @@ bool UISystem::createOrUpdateImage(ImageComponent& img, UIComponent& ui, RectTra
     if (img.needUpdatePatches){
         if (ui.automaticFlipY){
             // no camera yet (a scene drawn before it was loaded): built once it has one
-            CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
+            CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
             if (!camera){
                 return false;
             }
@@ -2060,7 +2060,7 @@ bool UISystem::createOrUpdateText(TextComponent& text, UIComponent& ui, RectTran
     if (text.needUpdateText){
         if (ui.automaticFlipY){
             // no camera yet (a scene drawn before it was loaded): built once it has one
-            CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
+            CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
             if (!camera){
                 return false;
             }
@@ -2281,7 +2281,7 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
     const float safeRight = (safe.getX() + safe.getWidth()) * sx;
     // Screen's rectangle is top-left; a 2D (y-up) camera puts layout's "top" at the screen's
     // bottom: there the screen's bottom edge is the smaller layout y
-    const Entity cameraEntity = scene->getCamera();
+    const Entity cameraEntity = scene->getDisplayCamera();
     const CameraComponent* camera = cameraEntity != NULL_ENTITY ? scene->findComponent<CameraComponent>(cameraEntity) : nullptr;
     const bool yUp = camera && camera->type != CameraType::CAMERA_UI;
     const float screenTop = safe.getY() * sy;
@@ -2953,7 +2953,7 @@ void UISystem::applyAnchorPreset(RectTransformComponent& layout){
 }
 
 void UISystem::rebuildForCameraFlip(){
-    const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
+    const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
     if (!camera)
         return;
     const int flip = camera->type == CameraType::CAMERA_UI ? 0 : 1;

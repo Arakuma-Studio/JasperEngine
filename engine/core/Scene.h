@@ -228,9 +228,14 @@ namespace jasperengine{
         // the default camera: the scene has no camera of its own rendering to the display
         bool isDefaultCamera(Entity camera) const;
         // The display gets a world through `camera` (the scene's camera, a view's): not through
-        // the default camera, which draws the UI only. The renderer's UI-only pass, the editor's
-        // "No cameras rendering" notice and the MCP tools' note all go by it.
+        // the default camera, which draws the UI only, nor through a disabled camera or one on an
+        // inactive GameObject. The renderer's UI-only pass, the editor's "No cameras rendering"
+        // notice and the MCP tools' note all go by it, every frame.
         bool drawsWorldThrough(Entity camera) const;
+        // The camera the display is drawn through this frame: the scene's camera while it renders,
+        // else the default camera (the UI only). What draws, and the UI's layout, read it; everything
+        // else (the audio listener, scripts' scene.camera, camera shakes) keeps the scene's camera.
+        Entity getDisplayCamera();
 
         void setBackgroundColor(Vector4 color);
         void setBackgroundColor(float red, float green, float blue);

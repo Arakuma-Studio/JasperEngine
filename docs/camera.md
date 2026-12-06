@@ -16,6 +16,9 @@ none. New scenes made with File > New Scene, and the 3D, 2D and Empty templates,
 "Main Camera". A 2D scene saved by an earlier version without a camera gets its "Main Camera" when
 it opens, with the values of the default camera it used to draw through, so it looks the same.
 
+A camera whose checkbox is off, or whose GameObject is inactive, renders nothing either: the Game view
+shows the notice until it is on again (Lua: `camera.enabled = true`; `camera.rendering` reads whether it renders).
+
 ## Orthographic bounds
 
 An orthographic camera's **Auto Resize** (on by default) gives it the canvas's pixels as bounds.

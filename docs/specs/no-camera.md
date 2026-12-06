@@ -45,7 +45,22 @@ has Unity's pose and lens: (0, 1, -10) facing the origin, 60 degrees, 0.3 to 100
 editor's 2D camera (orthographic in canvas pixels). The MCP `create_scene` result is unchanged, since
 tests add their own cameras.
 
-## Not in this change
+## A camera that is off
 
-A disabled main camera, and one that renders only to a texture, still draw the world. This is a
-separate change, with its table of the scene camera's readers.
+Owner decision 2026-12-05, Unity-exact: a camera that is disabled, or on an inactive GameObject (the
+engine's "active and enabled" rule), renders nothing. `Scene::drawsWorldThrough` is false for it, and
+`Scene::getDisplayCamera` hands the display to the default camera (the UI only, laid out for it) until
+it is on again; the change shows on the next frame, in a game and in the editor. The scene keeps it as
+its camera: `scene.camera` still names it, so a script turns it on again; `Camera.rendering` says whether
+it renders. What reads the scene camera:
+
+- follows the display camera (it draws, or decides what is drawn): the render passes and their culled
+  lists, shadow maps and post effects; the UI's layout and flip;
+- keeps the scene's camera (a position or an owner): the audio listener (no sudden silence; Unity mutes
+  a listener on an inactive GameObject), Lua's `scene.camera` and `Camera(...)`, camera shake and
+  follow, moving GameObjects between scenes, screen-to-world queries, culling groups, LOD and particle
+  updates.
+
+A main camera that renders to a texture draws its texture and nothing to the display, as Unity's: the
+display gets the default camera (the UI only) and the notice. Before, the exported game showed black and
+the editor's Game view the camera's world (probed).

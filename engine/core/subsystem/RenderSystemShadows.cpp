@@ -227,8 +227,8 @@ void RenderSystem::planShadowSlots(int numLights){
 
     // importance is judged from the scene camera
     Vector3 cameraPosition(0.0f, 0.0f, 0.0f);
-    CameraComponent* sceneCamera = scene->findComponent<CameraComponent>(scene->getCamera());
-    if (Transform* cameraTransform = scene->findComponent<Transform>(scene->getCamera()))
+    CameraComponent* sceneCamera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
+    if (Transform* cameraTransform = scene->findComponent<Transform>(scene->getDisplayCamera()))
         cameraPosition = cameraTransform->worldPosition;
 
     shadowRequests.clear();
@@ -2127,7 +2127,7 @@ void RenderSystem::fillShadowStats(){
     stats.lights.clear();
 
     const CameraShadows& frame = primaryView.shadows;
-    CameraComponent* sceneCamera = scene->findComponent<CameraComponent>(scene->getCamera());
+    CameraComponent* sceneCamera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
     auto lights = scene->getComponentArray<LightComponent>();
     for (int l = 0; l < (int)lights->size(); l++){
         const LightComponent& light = lights->getComponentFromIndex(l);

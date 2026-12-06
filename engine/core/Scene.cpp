@@ -222,8 +222,15 @@ Entity Scene::resolveDisplayCamera(Entity own){
     }
     if (defaultCamera == NULL_ENTITY || !isEntityCreated(defaultCamera)){
         defaultCamera = createDefaultCamera();
+        // (beside a scene camera that is off: sized as the scene's camera is, from the canvas)
+        if (camera != NULL_ENTITY && camera != defaultCamera)
+            getSystem<RenderSystem>()->updateCameraSize(defaultCamera);
     }
     return defaultCamera;
+}
+
+Entity Scene::getDisplayCamera(){
+    return drawsWorldThrough(camera) ? camera : resolveDisplayCamera(NULL_ENTITY);
 }
 
 bool Scene::isDefaultCamera(Entity camera) const{
@@ -231,7 +238,15 @@ bool Scene::isDefaultCamera(Entity camera) const{
 }
 
 bool Scene::drawsWorldThrough(Entity camera) const{
-    return !isDefaultCamera(camera);
+    if (camera == NULL_ENTITY)
+        return true;
+    if (isDefaultCamera(camera))
+        return false;
+    // a disabled camera, or one on an inactive GameObject, renders nothing (Unity): the scene keeps
+    // it as its camera (a script turns it on again), and the display gets the UI only meanwhile; one
+    // that renders to a texture draws there, never to the display
+    const CameraComponent* component = const_cast<Scene*>(this)->findComponent<CameraComponent>(camera);
+    return component && component->enabled && !component->renderToTexture && isEntityActiveInHierarchy(camera);
 }
 
 void Scene::useDefaultCamera(){
@@ -1653,10 +1668,16 @@ void Scene::updateCameraSize(){
     const Rect view = Engine::getViewRect();
     updateCanvasScale(view.getWidth(), view.getHeight(), (float)Engine::getCanvasWidth(), (float)Engine::getCanvasHeight(), Screen::getDpi());
 
+    // and the default camera the display falls back to while the scene's camera is off
+    const Entity fallback = (defaultCamera != NULL_ENTITY && defaultCamera != camera && isEntityCreated(defaultCamera)) ? defaultCamera : NULL_ENTITY;
     if (isUIScaled()){
         getSystem<RenderSystem>()->updateCameraSizeForCanvas(getCamera(), canvasScale.uiWidth, canvasScale.uiHeight);
+        if (fallback != NULL_ENTITY)
+            getSystem<RenderSystem>()->updateCameraSizeForCanvas(fallback, canvasScale.uiWidth, canvasScale.uiHeight);
     }else{
         getSystem<RenderSystem>()->updateCameraSize(getCamera());
+        if (fallback != NULL_ENTITY)
+            getSystem<RenderSystem>()->updateCameraSize(fallback);
     }
 }
 
