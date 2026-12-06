@@ -314,6 +314,38 @@ TEST(GameConfig, ApplySettingsAppliesTheCraftsmanSettings) {
     EXPECT_EQ(savegame::settings().backups, savegame::SaveSettings().backups);
 }
 
+// physics2d-new-scene-defaults: a project's Physics 2D > New Scenes reach every player (game.json,
+// player::applySettings, which the prebuilt player and a Compile build both run), so a scene a game
+// script makes at runtime starts with them; a game.json without them (an old project) makes scenes off,
+// and a scene loaded from its file keeps the file's. Red: main before it (no such keys, scenes off)
+TEST(GameConfig, NewSceneSweepsReachTheRuntimeScenes) {
+    Project project;
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    EXPECT_EQ(editor::cook::makeGameConfig(project, target).toJson().count("new_scene_continuous_chains"), 0u)
+        << "an old project writes nothing";
+    project.setPhysics2DNewSceneSettings({true, true});
+    const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
+    EXPECT_TRUE(game.newSceneContinuousChains);
+    EXPECT_TRUE(game.newSceneContinuousPairs);
+    // the editor's own project is closed in between: the player alone decides
+    Physics2D::setNewSceneSweeps(false, false);
+
+    player::applySettings(game);
+    {
+        Scene made;
+        EXPECT_TRUE(made.isPhysics2DContinuousChains()) << "a scene a script makes at runtime";
+        EXPECT_TRUE(made.isPhysics2DContinuousPairs());
+    }
+    player::applySettings(throughJson(player::PlayerConfig()));
+    {
+        Scene made;
+        EXPECT_FALSE(made.isPhysics2DContinuousChains()) << "a game.json without them";
+        EXPECT_FALSE(made.isPhysics2DContinuousPairs());
+    }
+    Physics2D::setNewSceneSweeps(false, false);
+}
+
 namespace {
 
     std::vector<Scene*> startedScenes;

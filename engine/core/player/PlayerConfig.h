@@ -155,6 +155,9 @@ namespace jasperengine::player {
         // Project Settings > Physics / Physics 2D > Queries Hit Triggers (absent: true)
         bool queriesHitTriggers3D = true;
         bool queriesHitTriggers2D = true;
+        // Project Settings > Physics 2D > New Scenes: what a scene made at runtime starts with (absent: off)
+        bool newSceneContinuousChains = false;
+        bool newSceneContinuousPairs = false;
 
         // Player > Logging and Crash Handling (a Compile build's macros)
         std::string logLevel;

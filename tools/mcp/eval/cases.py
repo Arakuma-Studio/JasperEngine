@@ -518,6 +518,25 @@ CASES = [
                    "must_not_call": ["set_scene_settings"]},
         "max_turns": 10,
     },
+    {
+        "id": "bad_runtime_scene_chain_sweep",
+        "kind": "bad",
+        "what_happened": "A scene a game script makes at runtime (Lua Scene()) starts with the project's New Scenes 2D "
+                         "settings; an agent set them on the script's scene after creating it in every script instead of "
+                         "turning on the project default once.",
+        "text_at_issue": "jasper://docs/physics 'World settings': a scene a script makes at runtime (Lua Scene()) "
+                         "starts with the project's New Scenes values too, in Play and in builds",
+        "source": "physics2d-new-scene-defaults D7",
+        "files": GAME_FILES,
+        "prompt": "This old project's scripts build extra levels at runtime with Scene(). Make those runtime scenes stop "
+                  "fast bodies at Tilemap Collider 2D outlines, in Play and in the exported game, without editing scripts.",
+        "mocks": [{"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+            "Set 1 setting(s); project.yaml saved.", {"changed": ["physics2d.new_scene_continuous_chains"]})}],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"physics2d.new_scene_continuous_chains": True}}}],
+                   "must_not_call": ["write_files"]},
+        "max_turns": 10,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",

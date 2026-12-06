@@ -40,6 +40,7 @@
 #include "subsystem/AnimatorSystem.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/PhysicsSystem.h"
+#include "registry/PhysicsLayers.h"
 #include "subsystem/CullingSystem.h"
 #include "subsystem/NavigationSystem.h"
 #if JASPERENGINE_TERRAIN_WORLD
@@ -139,6 +140,15 @@ void Scene::init(){
     // All persistent scene configuration (background, SSAO/SSR, gravity, default shaders, ...)
     // defaults through the SceneSettings member; see SceneSettings.h.
     uiEventState = UIEventState::NOT_SET;
+
+    // a scene made at runtime starts with its project's Physics 2D > New Scenes (off unless the
+    // project turns them on); a scene loaded from a file or a cooked record takes the file's
+    if (Physics2D::getNewSceneContinuousChains() || Physics2D::getNewSceneContinuousPairs()){
+        ScenePhysics2DSettings world = getPhysics2DWorldSettings();
+        world.continuousChains = Physics2D::getNewSceneContinuousChains();
+        world.continuousPairs = Physics2D::getNewSceneContinuousPairs();
+        setPhysics2DWorldSettings(world);
+    }
 }
 
 Scene::~Scene(){

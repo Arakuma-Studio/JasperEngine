@@ -260,6 +260,8 @@ namespace {
     std::atomic<bool> queriesHitBackfaces3D{false};
     std::atomic<bool> queriesHitTriggers2D{true};
     std::atomic<bool> queriesStartInColliders2D{false};
+    std::atomic<bool> newSceneContinuousChains2D{false};
+    std::atomic<bool> newSceneContinuousPairs2D{false};
 
 #if defined(JASPERENGINE_PHYSICS_2D) || defined(JASPERENGINE_PHYSICS_3D)
     QueryOptions layerMaskOptions(uint32_t layerMask){
@@ -305,6 +307,19 @@ bool Physics2D::getQueriesHitTriggers(){
 
 void Physics2D::setQueriesStartInColliders(bool startInColliders){
     queriesStartInColliders2D.store(startInColliders, std::memory_order_relaxed);
+}
+
+void Physics2D::setNewSceneSweeps(bool continuousChains, bool continuousPairs){
+    newSceneContinuousChains2D.store(continuousChains, std::memory_order_relaxed);
+    newSceneContinuousPairs2D.store(continuousPairs, std::memory_order_relaxed);
+}
+
+bool Physics2D::getNewSceneContinuousChains(){
+    return newSceneContinuousChains2D.load(std::memory_order_relaxed);
+}
+
+bool Physics2D::getNewSceneContinuousPairs(){
+    return newSceneContinuousPairs2D.load(std::memory_order_relaxed);
 }
 
 bool Physics2D::getQueriesStartInColliders(){

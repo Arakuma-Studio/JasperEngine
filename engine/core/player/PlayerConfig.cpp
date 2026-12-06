@@ -205,6 +205,9 @@ json PlayerConfig::toJson() const {
     // written only when off: an older player and a game.json without them read true
     if (!queriesHitTriggers3D) out["queries_hit_triggers_3d"] = false;
     if (!queriesHitTriggers2D) out["queries_hit_triggers_2d"] = false;
+    // written only when on: an older player and a game.json without them read off
+    if (newSceneContinuousChains) out["new_scene_continuous_chains"] = true;
+    if (newSceneContinuousPairs) out["new_scene_continuous_pairs"] = true;
     out["logging"] = {{"level", logLevel}, {"file", logFile}, {"backtrace", logBacktrace}};
     out["crash"] = {{"handler", crashHandler}, {"logTail", crashLogTail}, {"dumpWithHeap", crashDumpWithHeap},
                     {"hangWatchdog", hangWatchdog}, {"hangMs", hangMs}, {"webOverlay", crashWebOverlay},
@@ -479,6 +482,8 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         for (size_t i = 0; i < collision2D.size() && i < config.collision2D.size(); i++) config.collision2D[i] = collision2D[i];
         config.queriesHitTriggers3D = in.value("queries_hit_triggers_3d", config.queriesHitTriggers3D);
         config.queriesHitTriggers2D = in.value("queries_hit_triggers_2d", config.queriesHitTriggers2D);
+        config.newSceneContinuousChains = in.value("new_scene_continuous_chains", config.newSceneContinuousChains);
+        config.newSceneContinuousPairs = in.value("new_scene_continuous_pairs", config.newSceneContinuousPairs);
         if (const auto logging = in.find("logging"); logging != in.end()) {
             config.logLevel = logging->value("level", "");
             config.logFile = logging->value("file", config.logFile);

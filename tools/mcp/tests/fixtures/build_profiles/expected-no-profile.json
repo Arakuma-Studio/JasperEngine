@@ -82,6 +82,8 @@
     "navigation.crowdMaxAgents",
     "navigation.maxGridSolvesPerTick",
     "navigation.webBakeBudgetMs",
+    "new_scene_continuous_chains",
+    "new_scene_continuous_pairs",
     "pauseOnFocusLoss",
     "physics3D",
     "physics3D.maxBodies",
