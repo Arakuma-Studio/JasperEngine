@@ -293,8 +293,7 @@ TEST(PixelArtFix, AFixPlannedBeforeAnEditIsRefused) {
     EXPECT_NEAR(x, 10.2537f, 0.5f) << "moved onto whole pixels from where it is now";
 }
 
-// A sprite just created has its texture in submeshes[0] before a frame builds its quad (numSubmeshes
-// is still 0). The importer's Apply to N References and set_texture_import_settings's
+// A sprite just created has its texture in submeshes[0] before a frame builds its quad. The importer's Apply to N References and set_texture_import_settings's
 // apply_to_references (and the next hint that names what drifted) must see it then too: under load an
 // MCP call came before that frame, the reference was missed and the tool said nothing (#365)
 TEST(PixelArtFix, ASpriteWhoseQuadIsNotBuiltYetFollowsTheFilterMode) {
@@ -310,7 +309,7 @@ TEST(PixelArtFix, ASpriteWhoseQuadIsNotBuiltYetFollowsTheFilterMode) {
     CommandHandle::get(id)->addCommandNoMerge(cmd);
     Scene* scene = project->getScene(id)->scene;
     MeshComponent& mesh = scene->getComponent<MeshComponent>(cmd->getEntity());
-    ASSERT_EQ(mesh.numSubmeshes, 0u) << "no frame has built the quad";
+    ASSERT_EQ(mesh.buffer.getCount(), 0u) << "no frame has built the quad";
     // the texture as an assignment before that frame stores it, still bilinear
     Texture& base = mesh.submeshes[0].material.baseColorTexture;
     base = Texture("sprites/late.png");
@@ -341,7 +340,7 @@ TEST(PixelArtInput, ASpriteWhoseQuadIsNotBuiltYetIsADrawable) {
     CommandHandle::get(id)->addCommandNoMerge(cmd);
     Scene* scene = project->getScene(id)->scene;
     MeshComponent& mesh = scene->getComponent<MeshComponent>(cmd->getEntity());
-    ASSERT_EQ(mesh.numSubmeshes, 0u) << "no frame has built the quad";
+    ASSERT_EQ(mesh.buffer.getCount(), 0u) << "no frame has built the quad";
     Texture& base = mesh.submeshes[0].material.baseColorTexture;
     base = Texture("sprites/fresh.png");
     base.setMinFilter(TextureFilter::LINEAR);

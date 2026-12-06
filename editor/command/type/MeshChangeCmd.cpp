@@ -13,7 +13,8 @@ editor::MeshChangeCmd::MeshChangeCmd(Project* project, uint32_t sceneId, Entity 
     this->project = project;
     this->sceneId = sceneId;
     this->entity = entity;
-    this->newMesh = Stream::encodeMeshComponent(mesh);
+    this->newMesh = Stream::encodeMeshComponent(mesh, true, true, true, 1);
+    this->newSubmeshes = mesh.numSubmeshes;
 
     this->wasModified = project->getScene(sceneId)->isModified;
 }
@@ -21,11 +22,13 @@ editor::MeshChangeCmd::MeshChangeCmd(Project* project, uint32_t sceneId, Entity 
 bool editor::MeshChangeCmd::execute(){
     SceneProject* sceneProject = project->getScene(sceneId);
 
-    oldMesh = Stream::encodeMeshComponent(sceneProject->scene->getComponent<MeshComponent>(entity));
-    prefabUndo.capture(project, sceneId, entity);
     MeshComponent& mesh = sceneProject->scene->getComponent<MeshComponent>(entity);
+    oldMesh = Stream::encodeMeshComponent(mesh, true, true, true, 1);
+    oldSubmeshes = mesh.numSubmeshes;
+    prefabUndo.capture(project, sceneId, entity);
     ProjectUtils::releaseMeshResources(sceneProject->scene, entity, mesh);
     mesh = Stream::decodeMeshComponent(newMesh);
+    mesh.numSubmeshes = newSubmeshes;
 
     sceneProject->isModified = true;
 
@@ -41,6 +44,7 @@ void editor::MeshChangeCmd::undo(){
     MeshComponent& mesh = sceneProject->scene->getComponent<MeshComponent>(entity);
     ProjectUtils::releaseMeshResources(sceneProject->scene, entity, mesh);
     mesh = Stream::decodeMeshComponent(oldMesh);
+    mesh.numSubmeshes = oldSubmeshes;
 
     sceneProject->isModified = wasModified;
 
@@ -52,6 +56,7 @@ bool editor::MeshChangeCmd::mergeWith(editor::Command* otherCommand){
     if (otherCmd != nullptr){
         if (sceneId == otherCmd->sceneId && entity == otherCmd->entity){
             this->oldMesh = otherCmd->oldMesh;
+            this->oldSubmeshes = otherCmd->oldSubmeshes;
             prefabUndo.mergeOlder(otherCmd->prefabUndo);
 
             this->wasModified = this->wasModified && otherCmd->wasModified;
