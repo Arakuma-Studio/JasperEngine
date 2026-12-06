@@ -1,6 +1,6 @@
-formatVersion: 12
-guid: 243c3e9aa62adebfae8806597535ee67
-id: 2564646877
+formatVersion: 11
+guid: 4e25cf8f1a9b06ad932444759d2a3a72
+id: 3359701310
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -28,47 +28,19 @@ scene:
   ssrBlur: 0
   gravity2D: [0, -9.81]
   gravity3D: [0, -9.81, 0]
+  physics2DContinuousChains: true
+  physics2DContinuousPairs: true
   fixedResolutionEnabled: false
   fixedResolutionWidth: 640
   fixedResolutionHeight: 360
   fixedResolutionFilter: nearest
   enableUIEvents: not_set
 sceneType: scene_3d
-mainCamera: 1003
+mainCamera: 0
 shaderKeys:
   - type: sky
   - type: blit
   - type: blit
     properties: 4096
   - type: shadowcache
-entities:
-  - type: Entity
-    entity: 1003
-    name: Main Camera
-    components:
-      transform:
-        position: [0, 1, -10]
-        rotation: [-4.371139e-08, 0, 1, 0]
-        scale: [1, 1, 1]
-        visible: true
-        billboardRotation: [1, 0, 0, 0]
-        billboard: false
-        fakeBillboard: false
-        cylindricalBillboard: false
-      camera:
-        enabled: true
-        type: camera_perspective
-        cullingMask: 4294967295
-        target: [0, 0, 0]
-        up: [0, 1, 0]
-        yfov: 1.0472
-        nearClip: 0.3
-        farClip: 1000
-        renderToTexture: false
-        transparentSort: true
-        depthTest: true
-        useTarget: false
-        autoResize: true
-        framebufferWidth: 512
-        framebufferHeight: 512
-        framebufferFilter: linear
+entities: ~

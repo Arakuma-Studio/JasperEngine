@@ -137,9 +137,9 @@ bool watch::isRacyStamp(int64_t mtimeNs) {
 }
 
 bool watch::isExcludedName(const std::string& name) {
-    if (name.empty() || name[0] == '.') return true;   // .jasperengine, .git, .vscode, .trash, .#lock...
+    if (name.empty() || name[0] == '.') return true;   // .jasperengine, .git, .vscode, .trash, .Trash-1000, .#lock...
     const std::string lower = lowered(name);
-    return lower == "build" || lower == "node_modules" || lower == "trash";
+    return lower == "build" || lower == "node_modules";
 }
 
 bool watch::relativeTo(const fs::path& root, const fs::path& path, std::string& out) {

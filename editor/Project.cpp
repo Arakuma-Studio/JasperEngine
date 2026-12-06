@@ -4612,6 +4612,13 @@ uint32_t editor::Project::createNewSceneInternal(std::string sceneName, SceneTyp
     data.transientId = !keepsFileId;
     data.scene = new Scene();
     data.sceneType = type;
+    // the project's New Scenes 2D settings (a project before them: off, as its other scenes)
+    if (physics2DNewScenes != Physics2DNewSceneSettings()) {
+        ScenePhysics2DSettings world = data.scene->getPhysics2DWorldSettings();
+        world.continuousChains = physics2DNewScenes.continuousChains;
+        world.continuousPairs = physics2DNewScenes.continuousPairs;
+        data.scene->setPhysics2DWorldSettings(world);
+    }
     data.sceneRender = createSceneRender(data.sceneType, data.scene);
     data.defaultCamera = createDefaultCamera(data.sceneType, data.scene);
     data.isVisible = true;
@@ -7362,6 +7369,7 @@ void editor::Project::resetConfigs() {
     setLayerCollisionMatrices(allLayersCollide(), allLayersCollide());
     setPhysics3DWorldSettings(Physics3DWorldSettings());
     setPhysicsQuerySettings(PhysicsQuerySettings());
+    physics2DNewScenes = Physics2DNewSceneSettings();
     unreadableInputNode.clear();
     inputMigration = InputActionsMigration();
     setShaderGlobals({});
@@ -8203,6 +8211,10 @@ bool editor::Project::createProjectInDirectory(const std::filesystem::path& path
             modelLoaded = true;
             // a project this version creates keeps its binaries in Git LFS (R21)
             vcsProjectSettings.lfs = true;
+            // and its scenes sweep fast bodies against chains and against each other (owner decision
+            // 2026-12-05): every scene it makes, the first one below included
+            physics2DNewScenes.continuousChains = true;
+            physics2DNewScenes.continuousPairs = true;
             // ... and places a model of many clips without an Animation entity per clip (S77 R38)
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)
@@ -11380,7 +11392,7 @@ namespace {
 
     // The project walk findProjectFiles makes, of `folder` ("" = the project): every regular file it
     // keeps, project-relative. Folders the file watcher leaves out by name that the walk enters
-    // (node_modules, Trash, a "Build") are not entered but listed, walked on their own (no journal
+    // (node_modules, a "Build") are not entered but listed, walked on their own (no journal
     // there); a link met is said (its events come under another path)
     editor::ProjectFileList::Walked projectWalk(const editor::Project& project, const fs::path& projectPath, const std::string& folder, bool inBlind) {
         editor::ProjectFileList::Walked walked;

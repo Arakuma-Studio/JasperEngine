@@ -1,6 +1,6 @@
-formatVersion: 12
-guid: 7127d042de8909f55feee10f387f5954
-id: 1315194168
+formatVersion: 11
+guid: a4e678f23179ce4a03218b7b2412a963
+id: 425599879
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -28,13 +28,15 @@ scene:
   ssrBlur: 0
   gravity2D: [0, -9.81]
   gravity3D: [0, -9.81, 0]
+  physics2DContinuousChains: true
+  physics2DContinuousPairs: true
   fixedResolutionEnabled: false
   fixedResolutionWidth: 640
   fixedResolutionHeight: 360
   fixedResolutionFilter: nearest
   enableUIEvents: not_set
 sceneType: scene_3d
-mainCamera: 1003
+mainCamera: 0
 shaderKeys:
   - type: mesh
     properties: 1112
@@ -155,36 +157,6 @@ entities:
         visible: true
   - type: Entity
     entity: 1003
-    name: Main Camera
-    components:
-      transform:
-        position: [0, 1, -10]
-        rotation: [-4.371139e-08, 0, 1, 0]
-        scale: [1, 1, 1]
-        visible: true
-        billboardRotation: [1, 0, 0, 0]
-        billboard: false
-        fakeBillboard: false
-        cylindricalBillboard: false
-      camera:
-        enabled: true
-        type: camera_perspective
-        cullingMask: 4294967295
-        target: [0, 0, 0]
-        up: [0, 1, 0]
-        yfov: 1.0472
-        nearClip: 0.3
-        farClip: 1000
-        renderToTexture: false
-        transparentSort: true
-        depthTest: true
-        useTarget: false
-        autoResize: true
-        framebufferWidth: 512
-        framebufferHeight: 512
-        framebufferFilter: linear
-  - type: Entity
-    entity: 1004
     name: Ground
     components:
       transform:
@@ -275,7 +247,7 @@ entities:
               emissiveTexCoord: 0
               normalTexCoord: 0
               name: assets/materials/Ground.material
-              nameGuid: 649ad03d9e9a468a159da338c8f64c6f
+              nameGuid: 6df43d398f3c8ed23cb6d55c0980e245
             textureRect: [0, 0, 1, 1]
             primitiveType: triangles
             vertexCount: 6
@@ -316,7 +288,7 @@ entities:
         cullingMode: back
         windingOrder: ccw
   - type: Entity
-    entity: 1005
+    entity: 1004
     name: Cube
     components:
       transform:

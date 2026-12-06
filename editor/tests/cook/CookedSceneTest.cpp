@@ -1143,6 +1143,9 @@ TEST(CookedScene, SceneSettingsKeepPhysicsWorld) {
     scene->setPhysics2DMaxRotation(Angle::degToDefault(360.0f));
     scene->setPhysics2DBounceThreshold(5.0f);
     scene->setPhysics2DWarmStarting(false);
+    // a new project's scenes (physics2d-new-scene-defaults): the player reads the sweeps on
+    scene->setPhysics2DContinuousChains(true);
+    scene->setPhysics2DContinuousPairs(true);
     scene->setPhysics3DVelocityIterations(4);
     scene->setPhysics3DCollisionSteps(2);
     scene->setPhysics3DSpeculativeDistance(0.05f);
@@ -1156,6 +1159,8 @@ TEST(CookedScene, SceneSettingsKeepPhysicsWorld) {
     EXPECT_TRUE(loaded.getPhysics3DWorldSettings() == scene->getPhysics3DWorldSettings());
     EXPECT_FLOAT_EQ(loaded.getPhysics2DPointsPerMeter(), 100.0f);
     EXPECT_EQ(loaded.getPhysics3DCollisionSteps(), 2);
+    EXPECT_TRUE(loaded.isPhysics2DContinuousChains());
+    EXPECT_TRUE(loaded.isPhysics2DContinuousPairs());
 
     // the 1.5 record: the same bytes without the physics world tail (and the newer values)
     jasperengine::cook::StringTable strings;
