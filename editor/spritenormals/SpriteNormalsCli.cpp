@@ -209,7 +209,7 @@ namespace jasperengine::editor::spritenormals {
             if (value == "-") {
                 text.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
             } else {
-                std::ifstream file(CommandLine::absoluteArgPath(fs::u8path(value)), std::ios::binary);
+                std::ifstream file(CommandLine::absoluteArgPath(jasperengine::editor::FileUtils::pathFromUtf8(value)), std::ios::binary);
                 if (!file) {
                     error = "--cells-json: can't read " + value;
                     return false;
@@ -245,7 +245,7 @@ namespace jasperengine::editor::spritenormals {
             } else if (value == "-") {
                 text.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
             } else {
-                std::ifstream file(CommandLine::absoluteArgPath(fs::u8path(value)), std::ios::binary);
+                std::ifstream file(CommandLine::absoluteArgPath(jasperengine::editor::FileUtils::pathFromUtf8(value)), std::ios::binary);
                 if (!file) {
                     error = "--paint-json: can't read " + value;
                     return false;
@@ -306,7 +306,7 @@ namespace jasperengine::editor::spritenormals {
                     o.help = true;
                 } else if (arg == "-s" || arg == "--source") {
                     if (!need()) return false;
-                    o.sources.push_back(fs::u8path(value));
+                    o.sources.push_back(jasperengine::editor::FileUtils::pathFromUtf8(value));
                 } else if (arg == "--sprite") {
                     if (!need()) return false;
                     o.sprite = value;
@@ -315,7 +315,7 @@ namespace jasperengine::editor::spritenormals {
                     o.scene = value;
                 } else if (arg == "-p" || arg == "--project") {
                     if (!need()) return false;
-                    o.project = CommandLine::projectArgPath(fs::u8path(value));
+                    o.project = CommandLine::projectArgPath(jasperengine::editor::FileUtils::pathFromUtf8(value));
                 } else if (arg == "--preset") {
                     if (!need()) return false;
                     if (!parsePreset(value, o.preset)) {
@@ -623,7 +623,7 @@ namespace jasperengine::editor::spritenormals {
                 if (o.scene.empty() ? sp.id == project.getStartSceneId()
                                     : (sp.name == o.scene || jasperengine::editor::FileUtils::pathToUtf8(sp.filepath.filename()) == o.scene ||
                                        jasperengine::editor::FileUtils::pathToGenericUtf8(sp.filepath) == o.scene ||
-                                       CommandLine::absoluteArgPath(fs::u8path(o.scene)) ==
+                                       CommandLine::absoluteArgPath(jasperengine::editor::FileUtils::pathFromUtf8(o.scene)) ==
                                            CommandLine::absoluteArgPath(sp.filepath.is_absolute() ? sp.filepath : project.getProjectPath() / sp.filepath))) {
                     found = &sp;
                 }
@@ -684,7 +684,7 @@ namespace jasperengine::editor::spritenormals {
         // An output argument: absolute, relative to the current directory (when it is inside the
         // project, or without one), else to the project
         fs::path outputPath(const Options& o, const std::string& given) {
-            const fs::path path = fs::u8path(given);
+            const fs::path path = jasperengine::editor::FileUtils::pathFromUtf8(given);
             if (path.is_absolute() || o.project.empty() || below(CommandLine::invocationDirectory(), o.project)) return argPath(o, path);
             return argPath(o, o.project / path);
         }
@@ -706,7 +706,7 @@ namespace jasperengine::editor::spritenormals {
         }
 
         fs::path specAbsolute(const Options& o, const std::string& path) {
-            const fs::path p = fs::u8path(path);
+            const fs::path p = jasperengine::editor::FileUtils::pathFromUtf8(path);
             return o.project.empty() || p.is_absolute() ? p.lexically_normal() : (o.project / p).lexically_normal();
         }
 
@@ -932,7 +932,7 @@ namespace jasperengine::editor::spritenormals {
                     std::string texture;
                     std::vector<Cell> cells;
                     if (!framesFromSprite(scene, entity, i, texture, cells, why)) continue;
-                    const fs::path absolute = (o.project / fs::u8path(texture)).lexically_normal();
+                    const fs::path absolute = (o.project / jasperengine::editor::FileUtils::pathFromUtf8(texture)).lexically_normal();
                     if (!textures.insert(absolute).second) continue;
                     Item item;
                     item.source = absolute;
@@ -1018,7 +1018,7 @@ namespace jasperengine::editor::spritenormals {
                 if (!o.outputDir.empty()) {
                     const fs::path dir = outputPath(o, o.outputDir);
                     for (const PlannedOutput& d : defaultOutputs(sourcePath, item.info.kind, settings.height, o.framesJson)) {
-                        const std::string path = specPath(o, dir / fs::u8path(d.path).filename());
+                        const std::string path = specPath(o, dir / jasperengine::editor::FileUtils::pathFromUtf8(d.path).filename());
                         if (d.role == "normal") spec.output.normal = path;
                         if (d.role == "atlas" && o.atlas.empty()) spec.output.atlas = path;
                         if (d.role == "height") spec.output.height = path;
@@ -1120,7 +1120,7 @@ namespace jasperengine::editor::spritenormals {
                 }
                 std::string failedPath;
                 if (!writeOutputsDirect(all, failedPath, error)) {
-                    return state.fail(1, "write_failed", "could not write " + shown(o, fs::u8path(failedPath)) + ": " + error + "; nothing was written",
+                    return state.fail(1, "write_failed", "could not write " + shown(o, jasperengine::editor::FileUtils::pathFromUtf8(failedPath)) + ": " + error + "; nothing was written",
                                       "check that the output folders are writable and are not files");
                 }
             }

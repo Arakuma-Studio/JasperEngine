@@ -41,7 +41,7 @@ namespace {
     }
 
     std::string fileName(const std::string& path) {
-        const std::string name = jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(path).filename());
+        const std::string name = jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(path).filename());
         return name.empty() ? path : name;
     }
 
@@ -155,7 +155,7 @@ void SpriteNormalsWatcher::startScan() {
                 const nlohmann::json& source = (*recipe)["source"];
                 entry.role = recipe->contains("role") ? (*recipe)["role"].get<std::string>() : std::string("normal");
                 entry.sourcePath = source["path"].get<std::string>();
-                const fs::path rel = fs::u8path(entry.sourcePath);
+                const fs::path rel = jasperengine::editor::FileUtils::pathFromUtf8(entry.sourcePath);
                 entry.sourceAbsolute = rel.is_absolute() ? rel.lexically_normal() : (root / rel).lexically_normal();
                 entry.recipeSha1 = source.contains("sha1") ? source["sha1"].get<std::string>() : std::string();
             }

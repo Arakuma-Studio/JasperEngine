@@ -3188,7 +3188,7 @@ void editor::TerrainEditWindow::endStroke(){
         if (const char* log = terrainStrokeLogPath()){
             const std::string line = stroke.session->replayCall(stroke.logSamples);
             if (!line.empty()){
-                std::ofstream out(std::filesystem::u8path(log), std::ios::app);
+                std::ofstream out(jasperengine::editor::FileUtils::pathFromUtf8(log), std::ios::app);
                 out << line << '\n';
             }
         }

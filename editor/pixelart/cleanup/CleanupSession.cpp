@@ -193,10 +193,10 @@ namespace jasperengine::editor::pixelart::cleanup {
                 }
                 return true;
             }
-            std::vector<fs::path> candidates = {fs::u8path(name)};
+            std::vector<fs::path> candidates = {jasperengine::editor::FileUtils::pathFromUtf8(name)};
             if (!view.dir.empty()) {
-                candidates.push_back(view.dir / fs::u8path(name));
-                if (!view.assets.empty()) candidates.push_back(view.assets / fs::u8path(name));
+                candidates.push_back(view.dir / jasperengine::editor::FileUtils::pathFromUtf8(name));
+                if (!view.assets.empty()) candidates.push_back(view.assets / jasperengine::editor::FileUtils::pathFromUtf8(name));
             }
             std::error_code ec;
             for (const fs::path& candidate : candidates) {
@@ -425,7 +425,7 @@ namespace jasperengine::editor::pixelart::cleanup {
                 problems.push_back(sourceProblem(texture, {}));
                 return false;
             }
-            out.animationName = FileUtils::pathToUtf8(fs::u8path(texture).stem());
+            out.animationName = FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(texture).stem());
             if (cells.size() < 2) {
                 out.frames.push_back(std::move(image));
                 return true;
@@ -441,7 +441,7 @@ namespace jasperengine::editor::pixelart::cleanup {
         bool resolveInView(const ProjectView& view, const std::string& given, fs::path& absolute, std::string& shown, PixelProblem& problem) {
             shown = given;
             if (view.dir.empty()) {
-                absolute = fs::u8path(given);
+                absolute = jasperengine::editor::FileUtils::pathFromUtf8(given);
                 return true;
             }
             std::string error;
@@ -490,7 +490,7 @@ namespace jasperengine::editor::pixelart::cleanup {
         }
 
         fs::path absoluteFor(const fs::path& projectDir, const std::string& relative) {
-            const fs::path path = fs::u8path(relative);
+            const fs::path path = jasperengine::editor::FileUtils::pathFromUtf8(relative);
             return projectDir.empty() || path.is_absolute() ? path : projectDir / path;
         }
 
@@ -507,7 +507,7 @@ namespace jasperengine::editor::pixelart::cleanup {
             if (format == OutputFormat::Aseprite) {
                 std::string path = spec.aseprite;
                 if (path.empty()) {
-                    if (!prepared.rerunOutput.empty() && isAsepritePath(fs::u8path(prepared.rerunOutput))) {
+                    if (!prepared.rerunOutput.empty() && isAsepritePath(jasperengine::editor::FileUtils::pathFromUtf8(prepared.rerunOutput))) {
                         path = prepared.rerunOutput;
                     } else if (sheet) {
                         path = joinPath(dir, stem + ".aseprite");
@@ -518,11 +518,11 @@ namespace jasperengine::editor::pixelart::cleanup {
                     }
                 }
                 add("aseprite", path);
-                add("meta", FileUtils::pathToGenericUtf8(AssetTypes::metaPathFor(fs::u8path(path))));
+                add("meta", FileUtils::pathToGenericUtf8(AssetTypes::metaPathFor(jasperengine::editor::FileUtils::pathFromUtf8(path))));
                 return planned;
             }
             std::string png = spec.png;
-            if (png.empty()) png = !prepared.rerunOutput.empty() && !isAsepritePath(fs::u8path(prepared.rerunOutput)) ? prepared.rerunOutput : joinPath(dir, stem + "_clean.png");
+            if (png.empty()) png = !prepared.rerunOutput.empty() && !isAsepritePath(jasperengine::editor::FileUtils::pathFromUtf8(prepared.rerunOutput)) ? prepared.rerunOutput : joinPath(dir, stem + "_clean.png");
             add("png", png);
             if (sheet) {
                 const std::string json = spec.json.empty() ? joinPath(parentOf(png), stemOf(png) + ".json") : spec.json;
@@ -536,7 +536,7 @@ namespace jasperengine::editor::pixelart::cleanup {
             if (prepared.spec.format) return *prepared.spec.format;
             if (!prepared.spec.output.aseprite.empty()) return OutputFormat::Aseprite;
             if (!prepared.spec.output.png.empty()) return OutputFormat::Png;
-            if (!prepared.rerunOutput.empty()) return isAsepritePath(fs::u8path(prepared.rerunOutput)) ? OutputFormat::Aseprite : OutputFormat::Png;
+            if (!prepared.rerunOutput.empty()) return isAsepritePath(jasperengine::editor::FileUtils::pathFromUtf8(prepared.rerunOutput)) ? OutputFormat::Aseprite : OutputFormat::Png;
             if (prepared.recipe.format) return *prepared.recipe.format;
             return sheet ? OutputFormat::Aseprite : OutputFormat::Png;
         }
@@ -911,7 +911,7 @@ namespace jasperengine::editor::pixelart::cleanup {
                 return std::nullopt;
             }
             // recorded project-relative; a plain-file recipe is resolved next to the output, then as given
-            const fs::path recorded = fs::u8path(recipe.source.path);
+            const fs::path recorded = jasperengine::editor::FileUtils::pathFromUtf8(recipe.source.path);
             if (!view.dir.empty()) {
                 std::string error;
                 if (!spritenormals::resolveProjectFile(view.dir, recipe.source.path, out.sourceAbsolute, error)) {
@@ -1205,7 +1205,7 @@ namespace jasperengine::editor::pixelart::cleanup {
     // ---- writing
 
     bool outputExtensionFits(const std::string& role, const std::string& path) {
-        const std::string extension = sessionExtension(fs::u8path(path));
+        const std::string extension = sessionExtension(jasperengine::editor::FileUtils::pathFromUtf8(path));
         if (role == "png") return extension == ".png";
         if (role == "aseprite") return extension == ".aseprite" || extension == ".ase";
         if (role == "json") return extension == ".json";
@@ -1461,7 +1461,7 @@ namespace jasperengine::editor::pixelart::cleanup {
         }
         out.sourcePath = recipe->source.path;
         out.forced = recipe->forced;
-        const fs::path recorded = fs::u8path(recipe->source.path);
+        const fs::path recorded = jasperengine::editor::FileUtils::pathFromUtf8(recipe->source.path);
         out.sourceAbsolute = recorded.is_absolute() ? recorded : (projectDir.empty() ? output.parent_path() / recorded : projectDir / recorded);
         if (recipe->source.path.empty() || !fs::is_regular_file(out.sourceAbsolute, ec)) {
             out.state = Staleness::State::Missing;

@@ -77,7 +77,7 @@ namespace jasperengine::editor::spritenormalsentry {
             entry.head.role = recipe->contains("role") ? (*recipe)["role"].get<std::string>() : std::string("normal");
             entry.head.source = (*recipe)["source"]["path"].get<std::string>();
             if (recipe->contains("paint")) entry.head.painted = (*recipe)["paint"].value("painted", 0);
-            const fs::path rel = fs::u8path(entry.head.source);
+            const fs::path rel = jasperengine::editor::FileUtils::pathFromUtf8(entry.head.source);
             entry.head.sourceAbsolute = rel.is_absolute() ? rel.lexically_normal()
                                         : projectDir.empty() ? (png.parent_path() / rel).lexically_normal()
                                                              : (projectDir / rel).lexically_normal();
@@ -88,7 +88,7 @@ namespace jasperengine::editor::spritenormalsentry {
     }
 
     inline std::string fileName(const std::string& path) {
-        const std::string name = jasperengine::editor::FileUtils::pathToUtf8(fs::u8path(path).filename());
+        const std::string name = jasperengine::editor::FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(path).filename());
         return name.empty() ? path : name;
     }
 
@@ -97,7 +97,7 @@ namespace jasperengine::editor::spritenormalsentry {
     inline fs::path pairedOutput(const fs::path& projectDir, const fs::path& source) {
         const std::string stem = jasperengine::editor::FileUtils::pathToUtf8(source.stem());
         for (const char* suffix : {"_normal.png", "_sheet_normal.png"}) {
-            const fs::path candidate = source.parent_path() / fs::u8path(stem + suffix);
+            const fs::path candidate = source.parent_path() / jasperengine::editor::FileUtils::pathFromUtf8(stem + suffix);
             const RecipeHead head = recipeHead(projectDir, candidate);
             if (head.generated && head.sourceAbsolute == source.lexically_normal()) return candidate;
         }
@@ -127,7 +127,7 @@ namespace jasperengine::editor::spritenormalsentry {
         if (base.getPath().empty() || base.isFramebuffer()) return false;
         const std::string rel = mcp::McpValues::assetPathToJson(project, base.getPath());
         std::error_code ec;
-        return Util::isImageFile(rel) && lowerExtension(fs::u8path(rel)) != ".svg" && fs::is_regular_file(project->getProjectPath() / fs::u8path(rel), ec);
+        return Util::isImageFile(rel) && lowerExtension(jasperengine::editor::FileUtils::pathFromUtf8(rel)) != ".svg" && fs::is_regular_file(project->getProjectPath() / jasperengine::editor::FileUtils::pathFromUtf8(rel), ec);
     }
 
     // The Normal Texture row's wand (one square button of `size`), for the first selected entity
@@ -140,7 +140,7 @@ namespace jasperengine::editor::spritenormalsentry {
         if (MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity)) {
             const std::string stored = mesh->submeshes[submesh].material.normalTexture.getPath();
             if (!stored.empty()) {
-                hasRecipe = recipeHead(project->getProjectPath(), project->getProjectPath() / fs::u8path(mcp::McpValues::assetPathToJson(project, stored))).generated;
+                hasRecipe = recipeHead(project->getProjectPath(), project->getProjectPath() / jasperengine::editor::FileUtils::pathFromUtf8(mcp::McpValues::assetPathToJson(project, stored))).generated;
             }
         }
         ImGui::BeginDisabled(!stopped);

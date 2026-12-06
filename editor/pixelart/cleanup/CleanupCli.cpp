@@ -39,13 +39,13 @@ namespace jasperengine::editor::pixelart::cleanup {
         std::string projectRelativeArg(const fs::path& project, const std::string& given) {
             if (project.empty()) return given;
             std::error_code ec;
-            const fs::path relative = fs::relative(fs::absolute(fs::u8path(given), ec), fs::absolute(project, ec), ec);
+            const fs::path relative = fs::relative(fs::absolute(jasperengine::editor::FileUtils::pathFromUtf8(given), ec), fs::absolute(project, ec), ec);
             if (!ec && !relative.empty() && *relative.begin() != "..") return FileUtils::pathToGenericUtf8(relative);
             return given;
         }
 
         bool readJsonFile(const std::string& path, json& out, std::string& error) {
-            std::ifstream in(fs::u8path(path), std::ios::binary);
+            std::ifstream in(jasperengine::editor::FileUtils::pathFromUtf8(path), std::ios::binary);
             if (!in) {
                 error = "cannot read " + path;
                 return false;
@@ -207,7 +207,7 @@ namespace jasperengine::editor::pixelart::cleanup {
         }
         if (!recipe.empty()) spec.recipe = recipe;
 
-        spec.projectDir = project.empty() ? fs::path() : fs::u8path(project);
+        spec.projectDir = project.empty() ? fs::path() : jasperengine::editor::FileUtils::pathFromUtf8(project);
         spec.source = projectRelativeArg(spec.projectDir, input);
         if (!dryRun) {
             spec.output.write = true;
@@ -242,7 +242,7 @@ namespace jasperengine::editor::pixelart::cleanup {
         json data = toJson(*prepared, result);
         if (!imagePath.empty()) {
             const PixelImage preview = renderPreview(*prepared, result, PreviewKind::Compare);
-            if (preview.empty() || !preview.savePng(fs::u8path(imagePath))) {
+            if (preview.empty() || !preview.savePng(jasperengine::editor::FileUtils::pathFromUtf8(imagePath))) {
                 err << "could not write " << imagePath << "\n";
                 return kExitFailed;
             }
@@ -357,7 +357,7 @@ namespace jasperengine::editor::pixelart::cleanup {
                 }
             }
         }
-        spec.projectDir = project.empty() ? fs::path() : fs::u8path(project);
+        spec.projectDir = project.empty() ? fs::path() : jasperengine::editor::FileUtils::pathFromUtf8(project);
 
         Verdict worstVerdict = Verdict::Clean;
         bool failed = false;
@@ -384,7 +384,7 @@ namespace jasperengine::editor::pixelart::cleanup {
             entry["source"] = input;
             if (!imagePath.empty()) {
                 const PixelImage image = renderLintImage(*prepared, outcome);
-                if (!image.empty() && image.savePng(fs::u8path(imagePath))) entry["image"] = imagePath;
+                if (!image.empty() && image.savePng(jasperengine::editor::FileUtils::pathFromUtf8(imagePath))) entry["image"] = imagePath;
             }
             if (asText) {
                 out << input << ": " << outcome.summary << "\n";

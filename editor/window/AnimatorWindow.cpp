@@ -31,6 +31,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <chrono>
@@ -881,7 +882,7 @@ bool AnimatorWindow::resolveTypedAsset(const std::string& typed, bool clip, anim
     const bool isSubClip = clip && anim::parseSubClipReference(typed, subClip);
     const std::string file = isSubClip ? subClip.model : typed;
     // absolute, project-relative ("assets/anim/run.anim") or assets-relative ("anim/run.anim")
-    const fs::path given = fs::u8path(file);
+    const fs::path given = jasperengine::editor::FileUtils::pathFromUtf8(file);
     fs::path absolute = given.is_absolute() ? given : project->resolveAssetPath(given);
     std::error_code existsError;
     if (!given.is_absolute() && !fs::exists(absolute, existsError) && fs::exists(project->getProjectPath() / given, existsError)){

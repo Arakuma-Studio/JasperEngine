@@ -295,7 +295,7 @@ void editor::TerrainEditWindow::drawSettingsTool(SceneProject* sceneProject, Ter
             if (!chosen.empty()){
                 importRaw = ImportRawDialog();
                 importRaw.path = chosen;
-                std::ifstream file(std::filesystem::u8path(chosen), std::ios::binary);
+                std::ifstream file(jasperengine::editor::FileUtils::pathFromUtf8(chosen), std::ios::binary);
                 importRaw.bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
                 importRaw.preview = TerrainRawIO::decode(chosen, importRaw.bytes, importRaw.options);
                 importRaw.open = true;
@@ -457,7 +457,7 @@ void editor::TerrainEditWindow::drawImportRawDialog(SceneProject* sceneProject, 
     if (!EditorModal::begin("Import Raw Heightmap", &importRaw.open, ImGuiWindowFlags_AlwaysAutoResize)){
         return;
     }
-    EditorModal::message("Import " + FileUtils::pathToUtf8(std::filesystem::u8path(importRaw.path).filename()) +
+    EditorModal::message("Import " + FileUtils::pathToUtf8(jasperengine::editor::FileUtils::pathFromUtf8(importRaw.path).filename()) +
                          " as the height map: depth, resolution and byte order are detected, the marked ones guessed.");
     EditorModal::error(importRaw.preview.ok ? importRaw.message : importRaw.preview.error);
     drawHeightImportFields(importRaw.path, importRaw.bytes, importRaw.options, importRaw.preview, terrain.maxHeight, &importRaw.setHeightFromRange);
@@ -576,7 +576,7 @@ void editor::TerrainEditWindow::drawExportRawDialog(SceneProject* sceneProject, 
             }else{
                 std::vector<uint8_t> bytes;
                 written = TerrainRawIO::encode(heights, format.bounds.w, format.bounds.h, exportRaw.options, bytes, error);
-                if (written && !FileUtils::writeFileReplacing(std::filesystem::u8path(chosen), std::string(bytes.begin(), bytes.end()))){
+                if (written && !FileUtils::writeFileReplacing(jasperengine::editor::FileUtils::pathFromUtf8(chosen), std::string(bytes.begin(), bytes.end()))){
                     written = false;
                     error = std::strerror(errno);
                 }

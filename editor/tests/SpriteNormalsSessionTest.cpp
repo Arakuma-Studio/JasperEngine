@@ -150,14 +150,14 @@ namespace {
     void spriteNormalsSessionWritePng(const std::string& rel, const sn::Image& image) {
         std::vector<uint8_t> png;
         ASSERT_TRUE(ts::encodePng(image, png));
-        spriteNormalsSessionWriteBytes(spriteNormalsSessionRoot() / fs::u8path(rel), png);
+        spriteNormalsSessionWriteBytes(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel), png);
     }
 
     // walk.gif of the generator's fixtures (8 frames)
     void copyWalkGif(const std::string& rel) {
         const fs::path fixture = fs::path(JASPER_EDITOR_TEST_FIXTURES) / ".." / ".." / "spritenormals" / "tests" / "fixtures" / "inputs" / "walk.gif";
-        fs::create_directories((spriteNormalsSessionRoot() / fs::u8path(rel)).parent_path());
-        fs::copy_file(fixture, spriteNormalsSessionRoot() / fs::u8path(rel), fs::copy_options::overwrite_existing);
+        fs::create_directories((spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel)).parent_path());
+        fs::copy_file(fixture, spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel), fs::copy_options::overwrite_existing);
     }
 
     std::vector<std::string> kinds(const std::vector<sn::Problem>& problems) {
@@ -306,7 +306,7 @@ TEST(SpriteNormalsSession, CheckSpecKinds) {
     EXPECT_NE(p->message.find("hidden"), std::string::npos) << p->message;
     EXPECT_TRUE(spriteNormalsSessionFindKind(sn::checkSpec(spriteNormalsSessionRoot(), stillSpec("")), "invalid_source"));
     // not an image
-    std::ofstream(spriteNormalsSessionRoot() / fs::u8path(dir) / "notes.png") << "text";
+    std::ofstream(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "notes.png") << "text";
     EXPECT_TRUE(spriteNormalsSessionFindKind(sn::checkSpec(spriteNormalsSessionRoot(), stillSpec(dir + "/notes.png")), "invalid_source"));
 
     // a grid on a GIF
@@ -439,7 +439,7 @@ TEST(SpriteNormalsSession, OutputsThroughALinkOutOfTheAssetsAreRefused) {
     const fs::path outside = spriteNormalsSessionRoot().parent_path() / "outside-links";
     fs::remove_all(outside);
     fs::create_directories(outside);
-    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     fs::create_directory_symlink(outside, abs / "out");
     spriteNormalsSessionProject()->setAssetsDir("assets");
     auto refusal = [&](const sn::Spec& spec, const std::string& field) {
@@ -536,7 +536,7 @@ TEST(SpriteNormalsSession, OutputsThroughADanglingLinkAreRefused) {
     const std::string dir = spriteNormalsSessionFolder("dangling");
     spriteNormalsSessionWritePng(dir + "/hero.png", spriteNormalsSessionBalls(16, 16, 16, 6));
     copyWalkGif(dir + "/walk.gif");
-    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     const fs::path outside = spriteNormalsSessionRoot().parent_path() / "outside-dangling";
     fs::remove_all(outside);
     // file links to files that don't exist (yet) outside the project, and a folder link to a missing folder
@@ -591,7 +591,7 @@ TEST(SpriteNormalsSession, OutputsThroughADanglingLinkAreRefused) {
 TEST(SpriteNormalsSession, RedoAndUndoNeverGoThroughALinkMadeInBetween) {
     SKIP_WITHOUT_SYMLINKS();
     const std::string dir = spriteNormalsSessionFolder("redo");
-    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     fs::create_directories(abs / "sub");
     const fs::path outside = spriteNormalsSessionRoot().parent_path() / "outside-redo";
     fs::remove_all(outside);
@@ -655,7 +655,7 @@ TEST(SpriteNormalsSession, RedoAndUndoNeverGoThroughALinkMadeInBetween) {
 TEST(SpriteNormalsSession, ALinkPlantedAfterTheCheckIsNotFollowed) {
     SKIP_WITHOUT_SYMLINKS();
     const std::string dir = spriteNormalsSessionFolder("toctou");
-    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     fs::create_directories(abs / "sub");
     const fs::path outside = spriteNormalsSessionRoot().parent_path() / "outside-toctou";
     fs::remove_all(outside);
@@ -690,7 +690,7 @@ TEST(SpriteNormalsSession, ALinkPlantedAfterTheCheckIsNotFollowed) {
 // error says busy and why, not the filesystem guess an agent then chases (#607, a procmat bake)
 TEST(ProjectFileWrites, ABusyRefusalIsNotReportedAsAFileError) {
     const std::string dir = spriteNormalsSessionFolder("busywrite");
-    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     CommandHistory::beforeMutation = [](std::string& why) { why = "Play mode is starting"; return false; };
     std::string error;
     const bool written = ProjectFileWrites::writeUndoable(spriteNormalsSessionProject(), {{abs / "x.png", "bytes"}}, error);
@@ -707,7 +707,7 @@ TEST(ProjectFileWrites, ABusyRefusalIsNotReportedAsAFileError) {
 TEST(SpriteNormalsSession, TheSheetReplacesALinkInsteadOfWritingThroughIt) {
     SKIP_WITHOUT_SYMLINKS();
     const std::string dir = spriteNormalsSessionFolder("sheetlink");
-    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     const fs::path outside = spriteNormalsSessionRoot().parent_path() / "outside-sheet";
     fs::remove_all(outside);
     fs::create_directories(outside);
@@ -737,7 +737,7 @@ TEST(SpriteNormalsSession, AnOutputThatIsTheSourceThroughALinkIsRefused) {
     SKIP_WITHOUT_SYMLINKS();
     const std::string dir = spriteNormalsSessionFolder("alias");
     spriteNormalsSessionWritePng(dir + "/hero.png", spriteNormalsSessionBalls(16, 16, 16, 6));
-    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     fs::create_symlink("hero.png", abs / "hero_link.png");
     fs::create_directory_symlink(abs, abs.parent_path() / "alias_dir");
     sn::Spec spec = stillSpec(dir + "/hero.png");
@@ -768,7 +768,7 @@ TEST(SpriteNormalsSession, ALinkedAssetsDirectoryOrProjectKeepsWorking) {
     const fs::path real = spriteNormalsSessionRoot().parent_path() / "real-assets";
     fs::remove_all(real);
     fs::create_directories(real / "art");
-    fs::copy_file(spriteNormalsSessionRoot() / fs::u8path(dir) / "hero.png", real / "art" / "hero.png");
+    fs::copy_file(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "hero.png", real / "art" / "hero.png");
     fs::remove(spriteNormalsSessionRoot() / "linked");
     fs::create_directory_symlink(real, spriteNormalsSessionRoot() / "linked");
     spriteNormalsSessionProject()->setAssetsDir("linked");
@@ -840,8 +840,8 @@ TEST(SpriteNormalsSession, StillPrepareGenerateEncode) {
     EXPECT_EQ(normal["role"], "normal");
     EXPECT_EQ(normal["source"]["path"], dir + "/hero.png");
     EXPECT_EQ(normal["source"]["kind"], "image");
-    EXPECT_EQ(normal["source"]["sha1"], ts::sha1Hex(reinterpret_cast<const uint8_t*>(spriteNormalsSessionReadAll(spriteNormalsSessionRoot() / fs::u8path(dir) / "hero.png").data()),
-                                                    spriteNormalsSessionReadAll(spriteNormalsSessionRoot() / fs::u8path(dir) / "hero.png").size()));
+    EXPECT_EQ(normal["source"]["sha1"], ts::sha1Hex(reinterpret_cast<const uint8_t*>(spriteNormalsSessionReadAll(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "hero.png").data()),
+                                                    spriteNormalsSessionReadAll(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "hero.png").size()));
     EXPECT_EQ(normal["outputs"]["normal"], dir + "/hero_normal.png");
     EXPECT_EQ(normal["outputs"]["height"], dir + "/hero_height.png");
     EXPECT_TRUE(normal["outputs"]["atlas"].is_null());
@@ -919,10 +919,10 @@ TEST(SpriteNormalsSession, WriteOutputsDirectIsAllOrNothing) {
     std::vector<sn::OutputFile> files = generateFiles(stillSpec(dir + "/hero.png"));
     ASSERT_EQ(files.size(), 1u);
     // a second file under a path component that is a file: nothing is written
-    std::ofstream(spriteNormalsSessionRoot() / fs::u8path(dir) / "blocker") << "a file";
+    std::ofstream(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "blocker") << "a file";
     sn::OutputFile blocked = files[0];
     blocked.path = dir + "/blocker/x.png";
-    blocked.absolute = spriteNormalsSessionRoot() / fs::u8path(dir) / "blocker" / "x.png";
+    blocked.absolute = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "blocker" / "x.png";
     std::vector<sn::OutputFile> set = {files[0], blocked};
     std::string failed, error;
     EXPECT_FALSE(sn::writeOutputsDirect(set, failed, error));
@@ -1110,19 +1110,19 @@ TEST(SpriteNormalsSession, StalenessFreshChangedMissing) {
     EXPECT_EQ(s.state, sn::Staleness::State::Changed);
     EXPECT_EQ(s.message, "hero.png changed since this map was made.");
     EXPECT_STREQ(sn::toString(s.state), "changed");
-    fs::remove(spriteNormalsSessionRoot() / fs::u8path(dir) / "hero.png");
+    fs::remove(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "hero.png");
     s = sn::checkStaleness(spriteNormalsSessionRoot(), map);
     EXPECT_EQ(s.state, sn::Staleness::State::Missing);
     EXPECT_STREQ(sn::toString(s.state), "missing");
 
     // no recipe, a garbled one
     spriteNormalsSessionWritePng(dir + "/plain.png", spriteNormalsSessionBalls(8, 8, 8, 3));
-    EXPECT_EQ(sn::checkStaleness(spriteNormalsSessionRoot(), spriteNormalsSessionRoot() / fs::u8path(dir) / "plain.png").state, sn::Staleness::State::NoRecipe);
+    EXPECT_EQ(sn::checkStaleness(spriteNormalsSessionRoot(), spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "plain.png").state, sn::Staleness::State::NoRecipe);
     std::vector<uint8_t> png, garbled;
     ASSERT_TRUE(ts::encodePng(spriteNormalsSessionBalls(8, 8, 8, 3), png));
     ASSERT_TRUE(ts::insertRecipeChunk(png, R"({"format":"jasperengine.spritenormals","version":1,"source":{"path":5}})", garbled, error, sn::kRecipeKeyword));
-    spriteNormalsSessionWriteBytes(spriteNormalsSessionRoot() / fs::u8path(dir) / "garbled.png", garbled);
-    s = sn::checkStaleness(spriteNormalsSessionRoot(), spriteNormalsSessionRoot() / fs::u8path(dir) / "garbled.png");
+    spriteNormalsSessionWriteBytes(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "garbled.png", garbled);
+    s = sn::checkStaleness(spriteNormalsSessionRoot(), spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "garbled.png");
     EXPECT_EQ(s.state, sn::Staleness::State::Invalid);
     EXPECT_NE(s.message.find("source.path is a number"), std::string::npos) << s.message;
 }
@@ -1143,7 +1143,7 @@ TEST(SpriteNormalsSession, SpecFromRecipeRoundTrip) {
     std::string failed, error;
     ASSERT_TRUE(sn::writeOutputsDirect(files, failed, error)) << error;
 
-    const fs::path map = spriteNormalsSessionRoot() / fs::u8path(dir) / "sheet_normal.png";
+    const fs::path map = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "sheet_normal.png";
     const std::optional<json> recipe = sn::readRecipe(map, &error);
     ASSERT_TRUE(recipe) << error;
     sn::Spec back;
@@ -1366,7 +1366,7 @@ TEST(SpriteNormalsScene, FramesFromSpriteAndSpriteSources) {
     // back to a spec: the texture is the source, with a note
     sn::Spec back;
     std::vector<std::string> notes;
-    ASSERT_TRUE(sn::specFromRecipe(recipe, spriteNormalsSessionRoot() / fs::u8path(files[0].path), spriteNormalsSessionRoot(), back, notes, error)) << error;
+    ASSERT_TRUE(sn::specFromRecipe(recipe, spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(files[0].path), spriteNormalsSessionRoot(), back, notes, error)) << error;
     EXPECT_EQ(back.source, dir + "/sheet.png");
     EXPECT_FALSE(back.hasSprite());
     ASSERT_EQ(notes.size(), 1u);
@@ -1663,7 +1663,7 @@ TEST(SpriteNormalsScene, SubmeshSourcesAndSpriteFrameRules) {
     EXPECT_EQ(recipe["source"]["kind"], "sprite");
     sn::Spec back;
     std::vector<std::string> notes;
-    ASSERT_TRUE(sn::specFromRecipe(recipe, spriteNormalsSessionRoot() / fs::u8path(files[0].path), spriteNormalsSessionRoot(), back, notes, error)) << error;
+    ASSERT_TRUE(sn::specFromRecipe(recipe, spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(files[0].path), spriteNormalsSessionRoot(), back, notes, error)) << error;
     EXPECT_EQ(back.submesh, 1u);
     EXPECT_EQ(back.source, dir + "/b.png");
     spec.submesh = 0;
@@ -1687,13 +1687,13 @@ TEST(SpriteNormalsScene, SubmeshSourcesAndSpriteFrameRules) {
         const fs::path cwd = fs::current_path();
         fs::current_path(fs::temp_directory_path());
         sn::Spec loose = spec;
-        loose.output.normal = (spriteNormalsSessionRoot() / fs::u8path(dir) / "loose_normal.png").string();
+        loose.output.normal = (spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "loose_normal.png").string();
         sn::Prepared p0;
         std::vector<sn::Problem> problems;
         const bool ok = sn::prepare(fs::path(), loose, scene, p0, problems);
         fs::current_path(cwd);
         ASSERT_TRUE(ok) << (problems.empty() ? "" : problems[0].message);
-        EXPECT_EQ(p0.sourceAbsolute, (spriteNormalsSessionRoot() / fs::u8path(dir) / "a.png").lexically_normal());
+        EXPECT_EQ(p0.sourceAbsolute, (spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "a.png").lexically_normal());
         EXPECT_EQ(p0.request.color.width, 32);
         // plannedOutputs names the same files as prepare (the default normal beside the texture, the
         // height map, the frames JSON), from the same source path
@@ -1712,7 +1712,7 @@ TEST(SpriteNormalsScene, SubmeshSourcesAndSpriteFrameRules) {
         const std::vector<sn::PlannedOutput> planned = sn::plannedOutputs(fs::path(), defaults, sn::SourceKind::Image);
         EXPECT_EQ(paths(planned), paths(p0.outputs));
         ASSERT_FALSE(planned.empty());
-        EXPECT_EQ(planned[0].path, jasperengine::editor::FileUtils::pathToGenericUtf8((spriteNormalsSessionRoot() / fs::u8path(dir) / "a_normal.png").lexically_normal()));
+        EXPECT_EQ(planned[0].path, jasperengine::editor::FileUtils::pathToGenericUtf8((spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "a_normal.png").lexically_normal()));
     }
 
     // overlapping Sprite frames

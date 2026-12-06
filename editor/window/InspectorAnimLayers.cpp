@@ -25,6 +25,7 @@
 #include "util/Util.h"
 
 #include "yaml-cpp/yaml.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <fstream>
@@ -53,7 +54,7 @@ namespace {
     bool checkNewAssetPath(Project* project, std::string& path, bool (*isKind)(const std::string&), const char* kind, std::string& error){
         if (path.empty()) return fail(error, std::string("no ") + kind + " path given");
         const std::string given = path;
-        fs::path absolute = fs::u8path(path);
+        fs::path absolute = jasperengine::editor::FileUtils::pathFromUtf8(path);
         absolute = (absolute.is_absolute() ? absolute : project->getProjectPath() / absolute).lexically_normal();
         const fs::path relative = project->normalizeToProjectRelative(absolute);
         const std::string text = relative.generic_string();
@@ -76,7 +77,7 @@ namespace {
 
     // the stored (asset-relative) form of a project-relative path
     std::string storedForm(Project* project, const std::string& projectRelative){
-        return project->normalizeToAssetsRelative(project->getProjectPath() / fs::u8path(projectRelative)).generic_string();
+        return project->normalizeToAssetsRelative(project->getProjectPath() / jasperengine::editor::FileUtils::pathFromUtf8(projectRelative)).generic_string();
     }
 
     // the name of a path's last segment (its "#k" dropped)
@@ -225,14 +226,14 @@ anim::ControllerDef animlayersui::controllerFromClips(const AnimationPlayerCompo
 }
 
 std::string animlayersui::freeAssetPath(Project* project, const std::string& directory, const std::string& stem, const std::string& extension){
-    const fs::path dir = fs::u8path(directory);
+    const fs::path dir = jasperengine::editor::FileUtils::pathFromUtf8(directory);
     std::error_code ec;
     for (int k = 1; k < 10000; k++){
         const std::string name = stem + (k == 1 ? std::string() : " " + std::to_string(k)) + extension;
-        const fs::path relative = dir / fs::u8path(name);
+        const fs::path relative = dir / jasperengine::editor::FileUtils::pathFromUtf8(name);
         if (!fs::exists(project->getProjectPath() / relative, ec)) return relative.generic_string();
     }
-    return (dir / fs::u8path(stem + extension)).generic_string();
+    return (dir / jasperengine::editor::FileUtils::pathFromUtf8(stem + extension)).generic_string();
 }
 
 bool animlayersui::createMaskFromSelection(Project* project, uint32_t sceneId, Entity entity, int layer, const std::string& maskPathIn,
@@ -350,7 +351,7 @@ bool animlayersui::previewHierarchyFromModel(Project* project, const std::string
     out.registry.reset(new EntityRegistry());
     EntityRegistry* registry = out.registry.get();
     out.root = registry->createEntity();
-    registry->setEntityName(out.root, fs::u8path(modelPath).stem().string());
+    registry->setEntityName(out.root, jasperengine::editor::FileUtils::pathFromUtf8(modelPath).stem().string());
     registry->addComponent<Transform>(out.root, {});
     // parents before children: sorted by depth, then the file's order
     std::vector<size_t> order(paths.size());
