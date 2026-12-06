@@ -13,7 +13,15 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <thread>
+#include <deque>
 #include <sstream>
+
+#if defined(__APPLE__)
+#include <sys/proc.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -33,6 +41,13 @@ bool editorAlive(int pid) {
         const size_t close = line.rfind(')');
         if (close != std::string::npos && close + 2 < line.size() && line[close + 2] == 'Z') return false;
     }
+#elif defined(__APPLE__)
+    // no /proc: the kernel's process table says it (kill(pid, 0) succeeds for a zombie here too).
+    // (Windows needs nothing: GetExitCodeProcess, io::isProcessRunning's, sees an exited process.)
+    int query[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    struct kinfo_proc info {};
+    size_t size = sizeof(info);
+    if (::sysctl(query, 4, &info, &size, nullptr, 0) == 0 && size > 0 && info.kp_proc.p_stat == SZOMB) return false;
 #endif
     return true;
 }
@@ -71,6 +86,30 @@ std::string canonical(const std::string& path) {
 
 bool editorProcessAlive(int pid) {
     return pid > 0 && editorAlive(pid);
+}
+
+std::string lostEditorState(int pid, const std::filesystem::path& editorLog, std::chrono::milliseconds wait) {
+    const std::string who = "\nthe editor (pid " + std::to_string(pid) + ")";
+    const auto until = std::chrono::steady_clock::now() + wait;
+    while (editorProcessAlive(pid)) {
+        if (std::chrono::steady_clock::now() >= until) {
+            return who + " is still running" + (wait.count() > 0 ? " " + std::to_string(wait.count() / 1000) + " s after the connection closed" : std::string());
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    std::string text = who + " is no longer running";
+    std::ifstream log(editorLog);
+    std::deque<std::string> tail;
+    std::string line;
+    while (log && std::getline(log, line)) {
+        tail.push_back(line);
+        if (tail.size() > 15) tail.pop_front();
+    }
+    if (!tail.empty()) {
+        text += "; " + editorLog.generic_string() + " ends:";
+        for (const std::string& item : tail) text += "\n" + item;
+    }
+    return text;
 }
 
 Json InstanceInfo::toJson() const {

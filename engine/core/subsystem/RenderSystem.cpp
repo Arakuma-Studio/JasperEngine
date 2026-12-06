@@ -3456,6 +3456,12 @@ void RenderSystem::renderReflectionProbeCapture(){
     ReflectionProbeRuntime& runtime = *runtimeIt->second;
     if (!runtime.captureInProgress || !probe->needUpdate)
         return;
+    // A first capture is kept (a static probe's until it is refreshed; a dynamic one's is
+    // sampled while the next is drawn): a face drawn while the scene still loads leaves out for
+    // good what is not loaded yet (a mesh, a texture's stand-in), and how much of it depends on
+    // the load's timing. It waits for the scene as the ready line does.
+    if (!runtime.ready && (!isAllLoaded() || TextureDataPool::getLoadingCount() > 0))
+        return;
     unsigned int resolution = std::max(16u, std::min(probe->resolution, 1024u));
     if (!runtime.captureFramebuffer.isCreated() || runtime.resolution != resolution){
         runtime.captureFramebuffer.destroyFramebuffer();

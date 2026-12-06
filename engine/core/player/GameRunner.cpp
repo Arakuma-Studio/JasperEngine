@@ -310,6 +310,7 @@ void applySettings(const PlayerConfig& game) {
     }
     Physics::setQueriesHitTriggers(game.queriesHitTriggers3D);
     Physics2D::setQueriesHitTriggers(game.queriesHitTriggers2D);
+    Physics2D::setNewSceneSweeps(game.newSceneContinuousChains, game.newSceneContinuousPairs);
 #ifdef JASPERENGINE_PHYSICS_3D
     // before any scene (and its world) is made
     if (game.hasPhysics3DCapacity) PhysicsSystem::setWorldCapacity3D(game.maxBodies3D, game.maxBodyPairs3D, game.maxContactConstraints3D);

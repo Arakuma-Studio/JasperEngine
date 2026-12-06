@@ -22,8 +22,19 @@ Owner decision 2026-12-05: the 2D world settings Continuous Chains and Continuou
   the physics guide's World settings row. The values reach builds through the scenes (scene file and the cooked
   record's field table), not through the project.
 
-## Not covered
+## Every path that makes a scene
 
-- A scene a game script makes at runtime is an engine `Scene` with the struct defaults (off): the project setting
-  is the editor's.
-- Scenes an importer writes (Unity, Tiled) are not created through `createNewSceneInternal`.
+- **D7 Runtime scenes.** A `Scene` a game makes at runtime (Lua `Scene()`, a C++ script's `new Scene`) starts
+  with the project's New Scenes values. They reach the runtime by the route the other project-level physics
+  settings take (Queries Hit Triggers, the layer matrix): the editor sets them on the engine from the open
+  project (`Physics2D::setNewSceneSweeps`, reset when the project closes); a build carries them in game.json
+  (`new_scene_continuous_chains`, `new_scene_continuous_pairs`: optional, written only when on, absent = off; no
+  version bump) and `player::applySettings` sets them, in the prebuilt player and a Compile build alike.
+  `Scene::init` applies them; a scene read from a file or a cooked record then takes the file's values, so an
+  old level stays off in any project.
+- **D8 Importers.** The map importers (Tiled .tmj/.tmx, LDtk) write into an existing scene or into prefabs and
+  never make a scene; the Unity importer (`import_unity_particles`) makes prefabs. None touches a scene's World
+  settings, so an imported map keeps its scene's values (made by D5), a re-import does not change them and a
+  value set by hand stays. There is no importer that turns a whole Unity project into a JasperEngine project.
+- **D9 Copies.** A duplicated scene (Project window copy, AssetOps) is a copy: it keeps its source's values.
+  Scene files are not written by the generic file tools (write_files refuses .scene).

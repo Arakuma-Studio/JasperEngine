@@ -8,6 +8,7 @@
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/TilemapCollider2DComponent.h"
+#include "component/TilemapComponent.h"
 #include "component/AnimatorComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/CameraComponent.h"
@@ -23,6 +24,7 @@
 #include "component/RagdollComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/SpriteComponent.h"
 #include "component/TextComponent.h"
 #include "component/UIDocumentComponent.h"
 #include "component/VertexAnimatorComponent.h"
@@ -831,7 +833,12 @@ std::string editor::Catalog::getShaderReferenceForProperty(Scene* scene, Entity 
             if (!mesh) return std::string();
             size_t submesh = 0;
             size_t pos = 10;
-            if (propertyName.compare(0, 10, "submeshes[") == 0 && parseIndex(propertyName, pos, submesh) && submesh < mesh->numSubmeshes) {
+            // a sprite or tilemap just created holds its material in submeshes[0] before a frame
+            // builds its quad (numSubmeshes 0 until its texture has loaded): what it will draw with
+            const bool unbuiltSlot = mesh->numSubmeshes == 0 &&
+                                     (scene->findComponent<SpriteComponent>(entity) || scene->findComponent<TilemapComponent>(entity));
+            if (propertyName.compare(0, 10, "submeshes[") == 0 && parseIndex(propertyName, pos, submesh) &&
+                (submesh < mesh->numSubmeshes || (submesh == 0 && unbuiltSlot))) {
                 // the extra pass draws with its own shader only
                 if (propertyName.compare(pos, 21, "].material.extraPass.") == 0)
                     return mesh->submeshes[submesh].material.extraPass->shader;

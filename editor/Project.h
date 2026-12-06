@@ -2311,7 +2311,8 @@ namespace jasperengine::editor{
         // Physics / Physics2D.queriesHitTriggers (Play starts from them; exports carry them)
         void setPhysicsQuerySettings(const PhysicsQuerySettings& settings);
         const PhysicsQuerySettings& getPhysicsQuerySettings() const;
-        void setPhysics2DNewSceneSettings(const Physics2DNewSceneSettings& settings) { physics2DNewScenes = settings; }
+        // also what a scene made at runtime in Play starts with (Physics2D::setNewSceneSweeps)
+        void setPhysics2DNewSceneSettings(const Physics2DNewSceneSettings& settings);
         const Physics2DNewSceneSettings& getPhysics2DNewSceneSettings() const { return physics2DNewScenes; }
         // Puts the project's values back into the engine, undoing what scripts changed in a Play
         void applyPhysicsQuerySettings() const;

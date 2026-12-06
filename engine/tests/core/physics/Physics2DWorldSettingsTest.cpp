@@ -13,6 +13,7 @@
 #include "component/Transform.h"
 #include "object/physics/Rigidbody2D.h"
 #include "physics/WorldSettings.h"
+#include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/Angle.h"
@@ -523,6 +524,33 @@ TEST_F(Physics2DWorldSettingsTest, WorldCenterOfMassAndPointVelocity){
     const Vector2 moved = (plankBody.getPosition() - origin) / step;
     EXPECT_NEAR(moved.x, atOrigin.x, 0.03f * std::hypot(atOrigin.x, atOrigin.y));
     EXPECT_NEAR(moved.y, atOrigin.y, 0.03f * std::hypot(atOrigin.x, atOrigin.y));
+}
+
+// physics2d-new-scene-defaults: a Scene made at runtime (Lua Scene(), C++ new Scene) starts with the
+// project's New Scenes sweeps (Physics2D::setNewSceneSweeps: the editor's open project, a player's
+// game.json) and reaches the world with them; off by default, as every scene before them. Red: main
+// before it (no such setting: a runtime scene starts off)
+TEST(Physics2DNewScenes, ARuntimeSceneStartsWithTheProjectsSweeps) {
+    {
+        Scene before;
+        EXPECT_FALSE(before.isPhysics2DContinuousChains()) << "off unless a project turns them on";
+        EXPECT_FALSE(before.isPhysics2DContinuousPairs());
+    }
+    Physics2D::setNewSceneSweeps(true, false);
+    {
+        Scene made;
+        EXPECT_TRUE(made.isPhysics2DContinuousChains());
+        EXPECT_FALSE(made.isPhysics2DContinuousPairs());
+    }
+    Physics2D::setNewSceneSweeps(true, true);
+    {
+        Scene made;
+        EXPECT_TRUE(made.isPhysics2DContinuousChains());
+        EXPECT_TRUE(made.isPhysics2DContinuousPairs());
+        // what its world steps with: the settings the PhysicsSystem holds
+        EXPECT_TRUE(made.getSystem<PhysicsSystem>()->getWorldSettings2D().continuousChains);
+    }
+    Physics2D::setNewSceneSweeps(false, false);
 }
 
 }  // namespace Physics2DWorldSettingsTest_cpp

@@ -366,3 +366,40 @@ async def test_an_s50_import_keeps_its_mapping_until_upgraded(ed: Editor):
     ed.check_eq(len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200))["entries"]), steps + 1, "one undo step")
     await ed.call("undo", scene=sid)
     ed.check("mapimport" not in await components_of(ed, sid, grid), "the undo puts the earlier import back")
+
+
+SWEEPS = ["physics_2d_continuous_chains", "physics_2d_continuous_pairs"]
+
+
+async def sweeps(ed: Editor, sid: int) -> list:
+    got = (await ed.call("get_scene_settings", scene=sid, names=SWEEPS))["settings"]
+    return [bool(got.get(name, False)) for name in SWEEPS]
+
+
+# physics2d-new-scene-defaults: a Tiled import writes into a scene (or prefabs) and never makes one, so
+# the scene's 2D World settings are its own: in a new project's scene both sweeps stay on through an
+# import and a re-import, a value the user changed by hand stays as set, and an old project's scene
+# stays off. The importers make no scene file (the Unity importer makes prefabs: import_unity_particles)
+async def test_an_import_keeps_the_scenes_2d_world_settings(ed: Editor):
+    file = setup_map(ed)
+    sid = await scene(ed, "Sweeps")
+    ed.check_eq(await sweeps(ed, sid), [True, True], "a new project's scene")
+    await ed.call("import_tilemap", file=file, scene=sid, output=True)
+    ed.check_eq(await sweeps(ed, sid), [True, True], "after the import")
+    await ed.call("set_scene_settings", scene=sid, settings={"physics_2d_continuous_chains": False})
+    await ed.call("import_tilemap", file=file, scene=sid, output=True)
+    ed.check_eq(await sweeps(ed, sid), [False, True], "a value set by hand survives a re-import")
+
+    old = ed.scratch.root / "OldProject"
+    shutil.copytree(Path(__file__).resolve().parents[3] / "tools" / "fixtures" / "html-ui", old)
+    (old / "assets/maps").mkdir(parents=True, exist_ok=True)
+    for name in ("tiles.png", "level.tmj"):
+        shutil.copy(ed.project / "assets/maps" / name, old / "assets/maps" / name)
+    await ed.call("open_project", path=str(old), unsaved="discard")
+    for _ in range(300):
+        if Path(str((await ed.call("editor_status")).get("project", {}).get("path", ""))).resolve() == old.resolve():
+            break
+        await ed.call("wait", frames=10)
+    old_sid = await scene(ed, "Old Level")
+    await ed.call("import_tilemap", file="assets/maps/level.tmj", scene=old_sid, output=True)
+    ed.check_eq(await sweeps(ed, old_sid), [False, False], "an old project's scene, after the import")

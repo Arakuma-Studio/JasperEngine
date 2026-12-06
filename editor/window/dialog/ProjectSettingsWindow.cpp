@@ -3697,7 +3697,7 @@ void ProjectSettingsWindow::drawPhysics2DSettings() {
         }
 
         if (settingsFoldout("New Scenes", ImGuiTreeNodeFlags_DefaultOpen)) {
-            drawSectionNote("The 2D world settings a scene created in this project starts with. Existing scenes keep their own "
+            drawSectionNote("The 2D world settings a scene created in this project starts with, in the editor or by a script at runtime. Existing scenes keep their own "
                 "(Inspector > Scene > Physics 2D > World).");
             if (beginSettingsTable("##NewScenesTable")) {
                 if (settingsui::beginRow("physics2d.new_scene_continuous_chains")) {
