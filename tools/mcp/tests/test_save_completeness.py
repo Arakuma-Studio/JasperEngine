@@ -252,7 +252,8 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
             times = ", ".join(f"{(mtime - t) * 1000:+.0f} ms after {name}" for name, t in marks.items())
             lines = [f"[{e.get('type')}] {e.get('message', '')[:300]}" for e in console
                      if e.get("type") == "error" or "save" in e.get("message", "").lower()]
-            return (f"{len(good)} bytes expected, {len(now)} on disk; 'Kid' {'still in' if b'name: Kid\n' in now else 'MISSING from'} the "
+            kid = "still in" if b"name: Kid\n" in now else "MISSING from"
+            return (f"{len(good)} bytes expected, {len(now)} on disk; 'Kid' {kid} the "
                     f"file; it is {shape}; modified {times}\n{context}\n  console since: " + ("\n    ".join(lines[-12:]) or "(nothing)"))
 
         async def refused(label: str, message: str, console: list[dict] | None = None) -> None:
