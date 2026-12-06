@@ -100,6 +100,7 @@ int main(int argc, char** argv){
 #endif
     ::testing::AddGlobalTestEnvironment(new jasperengine::test::GpuTestEnvironment());
     ::testing::UnitTest::GetInstance()->listeners().Append(new LogMarker());
+    ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::GpuViewReset());
 #if defined(JASPER_HTMLUI_TEST_SOURCE_DIR)
     ::testing::UnitTest::GetInstance()->listeners().Append(new FontCacheReset());
 #endif
