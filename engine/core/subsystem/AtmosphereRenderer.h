@@ -353,7 +353,12 @@ namespace jasperengine{
         Texture tiledWeatherMap;
         Texture tiledWeatherSource;
 
-        // the noise textures (shared by every scene, AtmosphereNoise) and the blue noise
+        // this renderer's clouds or fog noise asked for the noise textures (cloudsReady)
+        bool holdsNoise = false;
+
+        // the noise textures (shared by every scene, AtmosphereNoise; destroyed with the last
+        // renderer holding them) and the blue noise
+        static int noiseHolders;
         static TextureRender noiseShape;
         static TextureRender noiseDetail;
         static TextureRender noiseWeather;
