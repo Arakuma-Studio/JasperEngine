@@ -183,13 +183,9 @@ def tile_doc(ed: Editor, tile: int) -> dict:
 
 
 async def probe(ed: Editor, name: str, frames: int = 60) -> list:
-    """The UI probe rect [x0, y0, x1, y1] of `name` once the editor draws it whole"""
-    for _ in range(frames // 2):
-        rect = ed.ui_items().get(name)
-        if rect:
-            return rect
-        await ui_input.frames(ed, 2)
-    ed.fail(f"the UI probe never listed {name!r}: {sorted(ed.ui_items())[:40]}")
+    """The UI probe rect [x0, y0, x1, y1] of `name` once the editor draws it whole (scrolled to when
+    its window's edge clips it)"""
+    return await ui(ed).wait_probe(name, frames)
 
 
 def overlay_cells(ed: Editor) -> int | None:
@@ -1655,12 +1651,13 @@ async def test_objects_tab_takes_a_dragged_prefab_and_makes_object_layers(ed: Ed
     if left - 16 <= start[0] <= right + 16 and top - 16 <= start[1] <= bottom:
         await ui(ed).drag((right - 120, top), (right - 120, ui(ed).at([0, 70])[1]), steps=8)
         await ui_input.frames(ed, 4)
-    box = (await ui(ed).reveal("##objectFilter", PALETTE))["rect"]
+    # (the drop lands 40 px under the filter: kept in view)
+    box = (await ui(ed).reveal("##objectFilter", PALETTE, room=ui_input.ROOM))["rect"]
     await ui(ed).drag(start, ui(ed).at(box, (box["width"] / 2, box["height"] + 40)), steps=12)
     await ui_input.frames(ed, 6)
     ed.check("placement:" in (ed.project / gem).read_text(), "the drop gave Gem a placement block")
-    listed = [i for i in (await ed.call("find_ui_item", label="##objectPrefab.Gem", window=PALETTE)).get("items", []) if i.get("visible", True)]
-    ed.check(bool(listed), "the Objects tab lists Gem")
+    # (a row under the filter: scrolled to, so a row cut at the edge is not taken for a missing one)
+    await ui(ed).reveal("##objectPrefab.Gem", PALETTE)
     project_steps = [e["name"] for e in (await ed.call("get_undo_history", scope="project", limit=50))["entries"]]
     ed.check(any(name == "Add Placement Gem" for name in project_steps), f"one step of the project history: {project_steps[:5]}")
     await shot104(ed, "objects-tab-dropped")

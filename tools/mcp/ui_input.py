@@ -49,6 +49,8 @@ LOADING_MODAL = "Loading"
 LOADING_FRAMES = 6000
 # pixels under a revealed section header kept in view (reveal(room=ROOM)): its first lines
 ROOM = 120
+# a window's visible area ends this far above its rect's bottom (padding, border)
+EDGE = 8
 
 
 class Ui:
@@ -133,27 +135,36 @@ class Ui:
 
     async def reveal(self, label: str, window: str | None = None, *, index: int = 0, frames: int = 60,
                      notches: int = 200, room: int = 0) -> dict:
-        """The index-th find_ui_item match from the top (then the left), scrolled into view: while
-        it is drawn outside its window's visible area, the wheel turns over that window toward it,
-        a few notches a step (up to `notches` in all). Fails when it never shows.
+        """The index-th find_ui_item match from the top (then the left), scrolled into view, whole:
+        while it is drawn outside its window's visible area or cut at its bottom edge, the wheel
+        turns over that window toward it, a few notches a step (up to `notches` in all). Fails when
+        it never shows.
         It stops at the first frame the item shows, at the window's bottom edge when it scrolled
         down: `room` pixels (ROOM for a section header) under it are scrolled into view too, or as
         many as the window scrolls, so the lines a header draws under it are not clipped (a clipped
         line is no UIProbe item and no visible find_ui_item match)."""
         query = {"label": label, **({"window": window} if window else {})}
         waited = turned = 0
+        last_y = None
         while True:
             items = sorted((await self.ed.call("find_ui_item", **query)).get("items", []),
                            key=lambda i: (i["rect"]["y"], i["rect"]["x"]))
             if len(items) > index:
                 item = items[index]
-                if item.get("visible"):
-                    return await self._room_under(query, index, item, room) if room > 0 else item
                 area, rect = item["window_rect"], item["rect"]
+                # drawn whole: a UIProbe item is listed only then, and a row cut at the bottom edge
+                # takes a click meant for it on the window's edge
+                # (the window's rect: its visible area ends a few pixels above, at the padding)
+                cut = rect["y"] + rect["height"] > area["y"] + area["height"] - EDGE
+                # (a cut item the wheel no longer moves: the window scrolls no further)
+                stuck = cut and last_y == rect["y"]
+                last_y = rect["y"] if item.get("visible") else None
+                if item.get("visible") and (not cut or stuck or turned >= notches):
+                    return await self._room_under(query, index, item, room) if room > 0 else item
                 centre = rect["y"] + rect["height"] / 2
                 # down (> 0) when it is below the window's middle; a notch scrolls a few rows
                 distance = centre - (area["y"] + area["height"] / 2)
-                step = max(1, min(8, int(abs(distance) // 60)))
+                step = 1 if item.get("visible") else max(1, min(8, int(abs(distance) // 60)))
                 if turned >= notches:
                     self.ed.fail(f"{label!r} is drawn but never scrolled into view ({turned} notches): {item}")
                 # (the base class's wheel and click: a test's subclass may take other arguments)
@@ -371,6 +382,13 @@ async def input_ready(ed: Editor, frames: int = LOADING_FRAMES) -> None:
             return
         await ed.call("find_ui_item", label=FRAME_PACER)
     ed.fail(f"the Loading progress modal stayed up for {frames} editor frames: real input would land on it")
+
+
+def probe_drawn(ed: Editor, name: str) -> bool:
+    """Whether the editor drew the UIProbe item `name` in its last frame, whole or clipped at its
+    window's edge: what an absence check asks (a clipped item is not a missing one)."""
+    probe = ed.ui_probe_state()
+    return name in probe.get("items", {}) or name in probe.get("clipped", {})
 
 
 def for_editor(ed: Editor) -> Ui:

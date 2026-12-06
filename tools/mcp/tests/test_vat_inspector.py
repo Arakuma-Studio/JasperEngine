@@ -255,8 +255,9 @@ async def test_animator_section_preview_and_scrub(ed: Editor):
     ed.check(loaded, "the Vertex Animator loads")
     rect = await ui.reveal("vat.animation")
     print(f"[ui] vat.animation at {rect}, Inspector scroll {ui.state()[1]}")
+    # each drawn whole: scrolled to when the section is taller than the Inspector and an edge cuts it
     for name in ("vat.clip", "vat.preview", "vat.addAttachment"):
-        ed.check(name in ed.ui_items(), f"{name} drawn: {sorted(ed.ui_items())}")
+        ed.check(await ui.reveal(name, top=False), f"{name} drawn: {sorted(ed.ui_items())}")
     await shot(ed, "03-animator-section")
     values = await lua(ed, 'local va = object("quad"):getVertexAnimator(); return va.preview, va.currentClip')
     ed.check_eq(values[0], False, "no preview at first")
@@ -326,7 +327,9 @@ async def test_mesh_mismatch_fix(ed: Editor):
     error = await lua(ed, 'return object("Mismatch"):getVertexAnimator():getLoadError()')
     ed.check("mesh_mismatch" in error[0], f"the animator reports the mismatch: {error}")
     rect = await ui.reveal("vat.meshFix", top=False)
-    ed.check("vat.loadError" in ed.ui_items(), "the load error is shown")
+    # (drawn above the button, which this reveal puts near the top: scrolled back to when cut)
+    ed.check(await ui.reveal("vat.loadError"), "the load error is shown")
+    rect = await ui.reveal("vat.meshFix", top=False)
     await shot(ed, "05-mesh-mismatch")
     await ui.click(*center(rect))
     await ui.frames(30)

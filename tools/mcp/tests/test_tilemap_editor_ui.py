@@ -205,6 +205,8 @@ async def test_grid_inspector_fields_and_layers(ed: Editor):
     steps = len(await undo_names(ed, sid))
     upper = await ui(ed).reveal(f"(Order {added['order']})", "Inspector")
     lower = await ui(ed).reveal(f"(Order {first['order']})", "Inspector")
+    # (revealing the lower row can scroll: the upper one's rect is read again)
+    upper = await ui(ed).reveal(f"(Order {added['order']})", "Inspector")
     await ui(ed).drag(ui(ed).centre(upper["rect"]), ui(ed).centre(lower["rect"]), steps=12)
     await ui_input.frames(ed, 4)
     rows = await layers(ed)
