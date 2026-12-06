@@ -11,7 +11,8 @@ namespace jasperengine::editor {
     // The bar along the bottom of the editor window. On its right, the file watcher (S05 R28):
     // "Watching (inotify)", "Polling 1 s", "Auto Refresh off: N changes", with the details in
     // its tooltip; a click opens Edit > Preferences > Asset Pipeline. On its left, the texture
-    // cooks: "Cooking textures 12/40" with Cancel (S14 R23).
+    // cooks: "Cooking textures 12/40" with Cancel (S14 R23), and the assets preparing in the
+    // background: "Preparing 3 assets" with a bar, their list in its tooltip.
     class StatusBar {
     public:
         explicit StatusBar(std::function<void()> openAssetPipeline);

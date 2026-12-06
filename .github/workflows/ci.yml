@@ -1647,10 +1647,20 @@ jobs:
         if: github.event_name == 'merge_group' && needs.check.result != 'success'
         run: python3 tools/ci/report.py post --pr-from-ref "$GITHUB_REF" --body comment.md
 
-      # and comments on the PR that landed the commit, linking the issue
-      - name: Open or update the ci-red issue
-        if: github.event_name == 'push' && needs.check.result != 'success'
-        run: python3 tools/ci/report.py issue --label ci-red --title "main is red" --body comment.md --commit "$GITHUB_SHA"
+      # a red push to main opens or comments on the ci-red issue, and comments on the PR that landed the commit,
+      # linking the issue; a green one closes it with a link to its run. Not a push a newer one superseded within
+      # the admission delay: it built nothing (plan_lanes.py superseded_by), so it cannot tell main is green
+      - name: Open, update or close the ci-red issue
+        if: github.event_name == 'push'
+        env:
+          GREEN: ${{ needs.check.result == 'success' }}
+        run: |
+          if [[ "$GREEN" != true ]]; then
+              python3 tools/ci/report.py issue --label ci-red --title "main is red" --body comment.md --commit "$GITHUB_SHA"
+          elif python3 -c 'import json, sys; sys.exit(json.load(open("plan/lanes.json")).get("superseded_by") is not None)'; then
+              printf "main is green again: CI passed on \`%s\`, %s\n" "${GITHUB_SHA::7}" "$RUN_URL" > green.md
+              python3 tools/ci/report.py issue --label ci-red --close --body green.md
+          fi
 
       # the advisory run of main (Check stays green on an advisory failure): one standing issue while any of
       # its jobs fails, is cancelled or leaves no report, commented on by each run and closed by a green one

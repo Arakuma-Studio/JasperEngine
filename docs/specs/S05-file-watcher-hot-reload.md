@@ -509,6 +509,10 @@ Each backend test is parameterised over `{Native, Polling}`.
 
 ## Deviations (implementation, feat/s05-file-watcher)
 
+- **R2's `trash`** (owner decision 2026-12-05). A folder named `Trash` in any case is watched like
+  any other: the name was a bare word, and the trashes it could mean all have hidden names already
+  left out (the editor's `.trash` and `.jasperengine/trash`, the desktop's `.Trash-<uid>`, `.Trash`,
+  `.Trashes`). To leave one out, list it in Excluded Folders.
 - **Dependencies not landed.** S02, S04, S06 and S09 were not on `oe-port` while this stream ran
   (S01 and S03 were, and are used: C++20 `std::span` batches, `io::writeFileAtomic`'s publish
   listener feeding the ledger, `io::isTemporarySiblingName` in the temp-name rule). Without S04:

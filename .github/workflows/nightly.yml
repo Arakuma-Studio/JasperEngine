@@ -15,7 +15,7 @@ name: Nightly
 # A build that is a CI lane's, with CI's flags (env), reads that lane's Namespace cache volume and never
 # writes it; one no CI lane makes has a volume of its own, which this run commits on main for the next
 # night (tools/ci/plan_lanes.py NIGHTLY_CI_CACHE, NIGHTLY_OWN_CACHE; docs/testing.md "ccache in CI").
-# A failure opens (or comments on) the issue labelled "nightly".
+# A failure opens (or comments on) the issue labelled "nightly"; a green run of main closes it.
 # Where each job runs: `runners` routes the long ones as ci.yml's (NAMESPACE_RUNNERS: Namespace's machines,
 # else GitHub's; .github/actions/runners, tools/ci/plan_lanes.py WORKFLOW_JOBS); the rest stay on GitHub's.
 # dry_run (a dispatch, any branch): only the release of the branch's head, left a complete draft of its
@@ -1732,12 +1732,16 @@ jobs:
           python3 tools/ci/plan_inputs.py publish --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --set enginelib-gate=build/enginelib-gate.json
 
   # ----------------------------------------------------------------- report ---
+  # a failure opens or comments on the nightly issue; a green run of main that ran (not skipped by decide)
+  # closes it
   report:
     name: Report failures
     needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune,
             prebuilt-enginelib-linux, enginelib-linux-toolchain, prebuilt-enginelib-windows, prebuilt-enginelib-macos, enginelib-floors-macos,
             prebuilt-enginelib-ios, prebuilt-enginelib-web, prebuilt-enginelib-android, android-compile, android-template, export-parity, enginelib-gate, smoke]
-    if: ${{ always() && !inputs.dry_run && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: >-
+      ${{ always() && !inputs.dry_run && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      || github.ref == 'refs/heads/main' && needs.decide.outputs.skip != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1771,7 +1775,15 @@ jobs:
                 build/nightly-needs.json
             } > build/comment.md
           fi
-      - name: Open or update the nightly issue
+      - name: Open, update or close the nightly issue
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci/report.py issue --label nightly --title "Nightly failures" --body build/comment.md
+          GREEN: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ "$GREEN" == true ]]; then
+              printf "The nightly of %s on \`%s\` is green: %s\n" "$(date -u +%Y-%m-%d)" "${GITHUB_SHA::7}" "$RUN_URL" > build/green.md
+              python3 tools/ci/report.py issue --label nightly --close --body build/green.md
+          else
+              python3 tools/ci/report.py issue --label nightly --title "Nightly failures" --body build/comment.md
+          fi

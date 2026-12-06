@@ -127,6 +127,16 @@ namespace {
 
     const char* const examples[] = {"blank", "dialogue", "hud", "inventory", "loading", "main_menu", "pause_menu", "settings", "shop",
                                     "toasts", "video_menu"};
+    // the examples that draw the same frame every frame once settled (no animation): S92 R1 keeps every
+    // measured frame of them (the animated ones keep what their animations leave unchanged, which the
+    // engine does not fix)
+    bool stillExample(const std::string& example){
+        for (const char* still : {"blank", "dialogue", "hud", "inventory", "pause_menu", "settings", "shop"}){
+            if (example == still)
+                return true;
+        }
+        return false;
+    }
 
     // a document of the asset root (assetRoot: another directory, the example library)
     bool load(FixtureRunner& runner, const std::string& asset, const std::string& assetRoot = std::string()){
@@ -346,6 +356,12 @@ TEST(HtmlUIRenderPerf, B1Examples){
         // S92 R33
         const BenchRun kept = keptRun(asset, examplesRoot().string());
         reportSignature(std::string("B1 ") + example, s16, &kept);
+        // S92 R1 by count, which no load moves: a still document's frames are kept, none replayed (the
+        // wall-clock "kept <= replayed" below cannot fail for a broken frame reuse at CI's slack: a
+        // replayed frame costs what it compares with)
+        if (stillExample(example)){
+            EXPECT_EQ(kept.framesKept, 120u) << example << ": the measured frames S92's frame reuse kept";
+        }
         const double factor = slack > 0.0 ? slack : 1.0;
         const bool engine = s16.engineMs <= baseline.engineMs * 1.05 * factor + 0.05;
         const bool signature = signatureShare(s16) <= 0.05 * factor;

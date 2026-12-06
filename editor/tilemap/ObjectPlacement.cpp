@@ -25,6 +25,7 @@
 #include "util/Util.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -60,13 +61,18 @@ namespace placementdetail {
         return path.is_absolute() ? project->normalizeToProjectRelative(path).lexically_normal() : path.lexically_normal();
     }
 
-    // a prefab file's block, read again when its time or size changes
+    // a prefab file's block, read again when its time or size changes, and on every call while the
+    // file was young when last read: a write in the same tick of a coarse clock (NTFS's ~16 ms, FAT's
+    // 2 s) keeps the time, and a changed value of the same width (maxPerLevel 0 to 1) the size
     struct FileBlock {
         fs::file_time_type time{};
         std::uintmax_t size = 0;
         bool read = false;
+        bool settled = false;
         std::optional<PrefabPlacement> placement;
     };
+
+    constexpr std::chrono::seconds kUnsettledAge{2};
 
     std::map<std::string, FileBlock>& fileBlocks() {
         static std::map<std::string, FileBlock> blocks;
@@ -79,10 +85,12 @@ namespace placementdetail {
         const std::uintmax_t size = fs::file_size(absolute, sizeError);
         if (timeError || sizeError) return std::nullopt;
         FileBlock& entry = fileBlocks()[absolute.generic_string()];
-        if (!entry.read || entry.time != time || entry.size != size) {
+        if (!entry.read || !entry.settled || entry.time != time || entry.size != size) {
             entry.time = time;
             entry.size = size;
             entry.read = true;
+            // judged before the read: a write after it gets a later time once this one is that old
+            entry.settled = fs::file_time_type::clock::now() - time > kUnsettledAge;
             entry.placement.reset();
             std::ifstream in(absolute, std::ios::binary);
             std::stringstream text;

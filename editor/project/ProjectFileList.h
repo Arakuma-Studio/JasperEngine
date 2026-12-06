@@ -30,7 +30,7 @@ namespace jasperengine::editor {
     // change of the rules (Excluded Folders) walk again.
     //
     // What the watcher never sees is walked on every call: folders it leaves out by name that the
-    // project walk enters (node_modules, Trash, a "Build" folder) and, when the walk met a link, the
+    // project walk enters (node_modules, a "Build" folder) and, when the walk met a link, the
     // whole project (a link's events come under another path).
     //
     // Main thread only, except the walk prime() runs.

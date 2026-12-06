@@ -11381,7 +11381,7 @@ namespace {
 
     // The project walk findProjectFiles makes, of `folder` ("" = the project): every regular file it
     // keeps, project-relative. Folders the file watcher leaves out by name that the walk enters
-    // (node_modules, Trash, a "Build") are not entered but listed, walked on their own (no journal
+    // (node_modules, a "Build") are not entered but listed, walked on their own (no journal
     // there); a link met is said (its events come under another path)
     editor::ProjectFileList::Walked projectWalk(const editor::Project& project, const fs::path& projectPath, const std::string& folder, bool inBlind) {
         editor::ProjectFileList::Walked walked;

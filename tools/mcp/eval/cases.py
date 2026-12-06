@@ -5408,6 +5408,25 @@ CASES = [
         "checks": {"calls": [{"tool": "focus_window", "args": {"window": "animator"}}], "must_not_call": ["screenshot"]},
         "max_turns": 6,
     },
+    {
+        "id": "guard_focus_window_names_the_keys_holder",
+        "kind": "guard",
+        "what_happened": "focus_window said \"Focused the animation window.\" while the Loading progress modal kept the "
+                         "keyboard (#765's test sent R to it); owner decision 2026-12-05: the result says who has the keys "
+                         "(focused false, next), so an agent does not report a focus it did not get.",
+        "text_at_issue": "focus_window's result when another window keeps the keyboard focus: focused false and its next",
+        "source": "test_animation_record failures (12-03 advisory runs); owner decision 2026-12-05",
+        "prompt": "Give the Console window in the editor the keyboard focus, then tell me whether it has it.",
+        "mocks": [
+            {"tool": "focus_window", "args": {"window": "console"}, "result": ok(
+                "The console window is shown; the keyboard focus is on 'Search All'.",
+                {"window": "console", "shown": True, "focused": False,
+                 "next": "The keyboard focus is on 'Search All', not this window: keys sent now go there. Close it, or wait "
+                         "until editor_status windows.focused names this window."})},
+        ],
+        "checks": {"calls": [{"tool": "focus_window", "args": {"window": "console"}}], "reply_must": [r"Search All"]},
+        "max_turns": 6,
+    },
     # ---- Mesh Space Rotation (docs/specs/mesh-space-rotation.md R36, R40)
     {
         "id": "guard_layer_twist_through_check_next",
