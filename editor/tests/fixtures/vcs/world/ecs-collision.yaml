@@ -1,4 +1,9 @@
 Main Scene:
+  Main Camera:
+    position: [0, 0, 1]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1]
   Spawner:
     position: [0, 0, 0]
     rotation: [1, 0, 0, 0]

@@ -45,6 +45,9 @@ async def test_directional_only_variant(ed: Editor):
 
 
 async def test_setpass_calls_in_lua(ed: Editor):
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     ed.require_tools("eval_lua", "play", "wait")
     await ed.call("play", action="start")
     try:

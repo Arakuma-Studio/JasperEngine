@@ -39,6 +39,9 @@ async def setup(ed: Editor) -> dict:
     ed.check_eq([a["name"] for a in settings["agents"]], ["Humanoid", "Small", "Tiny"], f"{settings['agents']}")
     made = await ed.call("create_scene", name="NavDiag", type="3D", path="scenes/NavDiag")
     scene = S["scene"] = made["scene"]["id"]
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
 
     async def entity(name: str, kind: str, **args) -> int:
         made = await ed.call("create_entity", scene=scene, type=kind, name=name, **args)

@@ -34,6 +34,9 @@ async def setup(ed: Editor) -> dict:
     made = await ed.call("create_scene", name="AtmosphereLab", type="3D", path="scenes/AtmosphereLab")
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
+    # a camera of its own, at the Scene view's start pose its goldens were drawn from (no-camera spec)
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[10, 4, 10],
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     # the goldens were drawn before S11's Lit Quality (a new scene is High): Standard is that shader
     await ed.call("set_scene_settings", scene=S["scene"], settings={"lit_quality": "standard"})
     ground = await ed.call("create_entity", scene=S["scene"], type="plane", name="Ground")

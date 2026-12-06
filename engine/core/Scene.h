@@ -213,10 +213,24 @@ namespace jasperengine{
 
         void setCamera(Camera* camera);
         void setCamera(Entity camera);
+        // as setCamera, keeping the default camera: a view that alternates between its own
+        // camera and the scene's every frame (the editor's Game view) does not make it again
+        void switchCamera(Entity camera);
         Entity getCamera() const;
         // Back to the scene's own default camera (a UI camera, made if needed): its camera
         // GameObject went to another scene (SceneManager::moveGameObjectToScene)
         void useDefaultCamera();
+        // The camera the display is drawn through: `own` (the camera a build wrote, the main
+        // camera) when it is one, else the default camera, made if needed, through which UI
+        // draws and the world does not. The one rule a game and the editor's Game view share
+        // (Unity: "No cameras rendering"); the scene's camera is not changed.
+        Entity resolveDisplayCamera(Entity own);
+        // the default camera: the scene has no camera of its own rendering to the display
+        bool isDefaultCamera(Entity camera) const;
+        // The display gets a world through `camera` (the scene's camera, a view's): not through
+        // the default camera, which draws the UI only. The renderer's UI-only pass, the editor's
+        // "No cameras rendering" notice and the MCP tools' note all go by it.
+        bool drawsWorldThrough(Entity camera) const;
 
         void setBackgroundColor(Vector4 color);
         void setBackgroundColor(float red, float green, float blue);

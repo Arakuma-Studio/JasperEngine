@@ -119,6 +119,34 @@ namespace {
         return at == std::string::npos ? text : text.substr(0, at + 1) + text.substr(at + line.size());
     }
 
+    // Scene format 12 (no-camera spec): a 2D scene without a camera of its own gets a "Main Camera"
+    // (the last GameObject) as its main camera; the save without it, and with the original's line
+    std::string withoutMain2DCameraMigration(const std::string& text, const std::string& original) {
+        const std::string marker = "\n    name: Main Camera\n";
+        if (original.find("\nsceneType: scene_2d") == std::string::npos || original.find(marker) != std::string::npos)
+            return text;
+        const size_t name = text.rfind(marker);
+        if (name == std::string::npos)
+            return text;
+        const size_t start = text.rfind("\n  - type: Entity\n", name);
+        size_t end = text.find("\n  - ", name + 1);
+        const size_t root = text.find("\n", name + 1);
+        for (size_t at = root; at != std::string::npos && at + 1 < text.size(); at = text.find("\n", at + 1)) {
+            if (text[at + 1] != ' ') {
+                end = std::min(end, at);
+                break;
+            }
+        }
+        std::string out = start == std::string::npos ? text : text.substr(0, start) + (end == std::string::npos ? "\n" : text.substr(end));
+        const auto mainLine = [](const std::string& doc) {
+            const size_t at = doc.find("\nmainCamera:");
+            return at == std::string::npos ? std::string() : doc.substr(at, doc.find('\n', at + 1) - at);
+        };
+        const std::string was = mainLine(original), now = mainLine(out);
+        if (!now.empty()) out.replace(out.find(now), now.size(), was);
+        return out;
+    }
+
     // The input's lines without the transforms' derived values, which saves no longer write
     // (scene format 4, docs/specs/S29-version-control.md R20)
     std::string withoutDerivedTransform(const std::string& text) {
@@ -312,7 +340,7 @@ TEST(Compat, CorpusRoundTrip) {
         if (editorWritten) {
             const std::string difference =
                 compatFirstDifference(withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(
-                                          withoutHtmlUiRenderModeMigration(withoutVersionLine(first), original))))),
+                                          withoutHtmlUiRenderModeMigration(withoutMain2DCameraMigration(withoutVersionLine(first), original), original))))),
                                 withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(withoutVersionLine(original))))));
             EXPECT_TRUE(difference.empty()) << "the save changed more than the version line, at " << difference;
             // an older scene keeps the camera pass its screen documents drew in

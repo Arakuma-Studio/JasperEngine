@@ -3232,7 +3232,8 @@ Entity editor::SceneRender::getActiveCameraEntity(){
 void editor::SceneRender::syncSceneCamera(){
     Entity activeCamera = getActiveCameraEntity();
     if (scene && activeCamera != NULL_ENTITY && scene->getCamera() != activeCamera){
-        scene->setCamera(activeCamera);
+        // the Game view of a scene without a camera alternates with its default camera
+        scene->switchCamera(activeCamera);
     }
 }
 

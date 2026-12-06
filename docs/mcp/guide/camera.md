@@ -13,14 +13,15 @@ User guide: `docs/camera.md`. Lua reference: `jasper://docs/lua-api`, section 4.
 
 ## A scene without a Camera
 
-A 2D scene with no Camera GameObject draws through its default camera: an orthographic one over
-the canvas, (0, 0) at the bottom-left, +y up, one unit per canvas pixel (a UI scene's is the same
-with (0, 0) at the top-left, +y down; a 3D scene needs a Camera). What it shows follows the canvas size:
-the Game view's resolution, or with Free Aspect the panel's size, so a sprite at (640, 360) is
-centred only on a 1280 x 720 canvas. `record_game` renders at its recording size (the Game view
-takes it while recording), so a take's framing depends on that size alone. For a framing that does not move, add a Camera:
-`create_entity {type: "camera"}` in a 2D or UI scene makes an orthographic one, y up, its bounds
-0..canvas width and 0..canvas height (`autoResize`).
+A 2D or 3D scene with no Camera of its own (none, or its main camera deleted) draws no world, as
+Unity's: the game, the Game view in edit mode and in Play, `screenshot` and `record_game` show its
+Background Color and its UI only, and the Game view says "No cameras rendering" (the result's `next`
+says it too). A UI scene draws through its UI camera, as an overlay canvas needs none. A 2D scene
+saved before (format 11) without a camera got a "Main Camera" when it loaded, with the values of
+the default camera it drew through. `create_entity {type: "camera"}` adds one (the scene's first
+becomes its main camera): in a 2D or UI scene an orthographic one, y up, its bounds 0..canvas width
+and 0..canvas height (`autoResize`), so its framing follows the canvas size (the Game view's
+resolution, or the panel with Free Aspect; `record_game` its recording size).
 
 ## Orthographic bounds
 

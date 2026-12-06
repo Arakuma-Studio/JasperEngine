@@ -2916,7 +2916,9 @@ namespace jasperengine::editor{
         bool sceneNeedsSave(uint32_t sceneId) const;
         void saveLastSelectedScene(std::function<void(bool)> callback = nullptr);
 
-        uint32_t createNewScene(std::string sceneName, SceneType type);
+        // mainCamera: the menu's New Scene, which gets a "Main Camera" as Unity's does
+        uint32_t createNewScene(std::string sceneName, SceneType type, bool mainCamera = false);
+        void addNewSceneMainCamera(uint32_t sceneId, bool wanted);
         // False when the scene could not be read, which does not mean it is gone:
         // the file may be unreadable only in this checkout
         // allowOutside: a scene the project lists already (project.yaml, an undo) may be outside the
@@ -3948,8 +3950,13 @@ namespace jasperengine::editor{
 
         // Main scene of the active play session, or NULL_PROJECT_SCENE
         uint32_t getPlaySessionSceneId() const;
-        // Camera the game renders through: the main camera, else the scene default
+        // Camera the game draws the display through: the main camera, else a 2D or UI scene's
+        // default camera, else the scene's default UI camera (Scene::resolveDisplayCamera)
         Entity getGameCamera(uint32_t sceneId) const;
+        // the scene's own camera (what a build writes): none for a 3D scene without one
+        Entity getMainCamera(uint32_t sceneId) const;
+        // the game draws no world for the display (Unity's "No cameras rendering"): the Game view's notice
+        bool isNoCameraRendering(uint32_t sceneId) const;
         // the Camera Shaker Inspector's edit-mode shake preview (CameraControlSystem::stopPreview) of every
         // stopped scene: Play, a save
         void stopCameraShakePreviews();

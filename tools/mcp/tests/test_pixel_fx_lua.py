@@ -46,6 +46,7 @@ async def test_setup(ed: Editor):
     texture.parent.mkdir(parents=True, exist_ok=True)
     texture.write_bytes(pngdiff.encode(16, 16, bytes([200, 80, 40, 255]) * 256))
     scene = (await ed.call("create_scene", name="PixelFx", type="2D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     S["scene"] = scene
     value = {"path": TEXTURE, "min_filter": "nearest", "mag_filter": "nearest"}
     for i, name in enumerate(("Hero", "Plain", "Linked")):
@@ -90,6 +91,7 @@ async def test_batched_sprite_uses_its_fx_slots(ed: Editor):
     """AC20, S52: three `@batchable` library:sprite sprites stay one Dynamic Batching run while one of them plays a
     flash (its amount through the per-sprite FX slot, not a uniform that would break the batch) and it ends at 0."""
     scene = (await ed.call("create_scene", name="PixelFxBatch", type="2D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     await ed.call("select_scene", scene=scene)
     value = {"path": TEXTURE, "min_filter": "nearest", "mag_filter": "nearest"}
     for i in range(3):

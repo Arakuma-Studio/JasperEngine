@@ -35,6 +35,9 @@ async def setup(ed: Editor) -> dict:
     made = await ed.call("create_scene", name="AtmosphereEdit", type="3D", path="scenes/AtmosphereEdit")
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     await ed.call("create_entity", scene=S["scene"], type="box", name="Box")
     await ed.call("create_entity", scene=S["scene"], type="directional_light", name="Sun")
     return S

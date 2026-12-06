@@ -61,6 +61,7 @@ async def test_setup(ed: Editor):
     await ed.call("sync_files", paths=[TEXTURE])
     await ed.call("tool_groups", enable=["sprites"])
     S["scene"] = (await ed.call("create_scene", name="Skin", type="2d"))["scene"]["id"]
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     made = await ed.call("set_sprite_frames", scene=S["scene"], create={"name": "Arm"}, sheet=TEXTURE, frame=0)
     check(made.get("sheet") == TEXTURE, f"a sheet Sprite of the texture: {made}")
     await ed.call("set_properties", scene=S["scene"], entity="Arm",

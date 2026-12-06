@@ -36,6 +36,9 @@ async def setup(ed: Editor) -> dict:
     made = await ed.call("create_scene", name="ParticleLua", type="3D", path="scenes/ParticleLua")
     S["scene"] = made["scene"]["id"]
     SCENES.append(S["scene"])
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     await ed.call("select_scene", scene=S["scene"])
     await ed.call("create_particle_effect", path="assets/fx/burst.particles", preset="sparks")
     rain = await ed.call("create_particles", scene=S["scene"], name="Rain", preset="none", position=[0, 3, 0])

@@ -20732,7 +20732,11 @@ void RenderSystem::drawFramePasses(){
     // as in Unity, a layer the scene camera culls casts no shadow into its maps
     CameraShadows& frameShadows = primaryView.shadows;
     frameShadows.cameraMask = LAYER_MASK_EVERYTHING;
-    if (CameraComponent* mainCamera = scene->findComponent<CameraComponent>(scene->getCamera())){
+    // the scene's default camera draws no world: none of the scene camera's culled lists and shadow
+    // maps (a render-to-texture camera makes its own)
+    const bool mainDrawsWorld = scene->drawsWorldThrough(scene->getCamera());
+    CameraComponent* frameCamera = mainDrawsWorld ? scene->findComponent<CameraComponent>(scene->getCamera()) : nullptr;
+    if (CameraComponent* mainCamera = frameCamera){
         frameShadows.cameraMask = mainCamera->cullingMask;
         if (Transform* mainCameraTransform = scene->findComponent<Transform>(scene->getCamera())){
             JE_PROFILE_SCOPE("Render Instance Views");
@@ -20759,16 +20763,17 @@ void RenderSystem::drawFramePasses(){
         }
     }
 
-    {
+    if (mainDrawsWorld){
         JE_PROFILE_SCOPE("Render Shadow Maps");
         renderShadowMaps(true, true);
     }
     renderShadowAtlasDebug();
     // the frame's maps hold this update's casters; what they hold is worked out only
     // when another camera asks (computeShadowKeys)
-    frameShadows.projectiveKey.epoch = hasShadows ? shadowEpoch : 0;
-    frameShadows.pointKey.epoch = hasShadows ? shadowEpoch : 0;
-    render2DShadows();
+    frameShadows.projectiveKey.epoch = hasShadows && mainDrawsWorld ? shadowEpoch : 0;
+    frameShadows.pointKey.epoch = hasShadows && mainDrawsWorld ? shadowEpoch : 0;
+    if (mainDrawsWorld)
+        render2DShadows();
 
     // the fluid simulations step and draw their outputs before any camera samples them (as a
     // material or a texture link) or composites them (SCREEN)
@@ -21325,8 +21330,13 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     passEye = cameraTransform.worldPosition;
     const int terrainView = pass.terrainView;
     foliagePassEye = pass.cameraTransform->worldPosition;
-    // layers this camera draws (Unity Camera.cullingMask)
-    const uint32_t cullingMask = camera.cullingMask;
+    // the scene's default camera (a scene without a camera of its own: Unity's "No cameras
+    // rendering") draws its UI only: no world, nor the passes and effects made for the world
+    // (Scene::drawsWorldThrough, the rule the editor's Game view shows too)
+    const bool passWorld = !isMainCamera || pass.renderToTexture || scene->drawsWorldThrough(pass.entity);
+    // layers this camera draws (Unity Camera.cullingMask): its world's, and its UI's
+    const uint32_t cullingMask = passWorld ? camera.cullingMask : 0u;
+    const uint32_t uiCullingMask = camera.cullingMask;
 
 #ifdef JASPERENGINE_EDITOR
     // a secondary pass reads its own per-object matrices; draw() rewrites the Transform
@@ -21389,7 +21399,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     bool useUber = false;
     unsigned int uberSceneWidth = 0;
     unsigned int uberSceneHeight = 0;
-    if ((postUber || sharpBilinear) && isMainCamera && (isBaseLayer() || pass.renderToTexture)
+    if ((postUber || sharpBilinear) && isMainCamera && passWorld && (isBaseLayer() || pass.renderToTexture)
             && (target || pass.renderToTexture || useFixedRes || swapchainRedirect)
             && loadUber((postUber ? postTiers.uberFeatures : 0u) | (sharpBilinear ? (uint32_t)UBER_SHARP_BILINEAR : 0u))){
         if (useFixedRes){
@@ -21447,7 +21457,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // the view's SSR stats are this frame's: none until its G-buffer pass runs (get_render_stats)
     if (isMainCamera)
         rv().ssr.stats.valid = false;
-    if (isMainCamera && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
+    if (isMainCamera && passWorld && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadSSR();
         unsigned int sw = (unsigned int)viewRect.getWidth();
         unsigned int sh = (unsigned int)viewRect.getHeight();
@@ -21495,7 +21505,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // depth draws every visible opaque mesh as the colour pass does, else the depth pre-pass,
     // whose targets then take the normals attachment (renderOpaqueDepth; once every mesh has
     // its 'Cvn' depth programs)
-    bool useCavity = scene->getPostProcessing().cavityEnabled && cavityLoaded && isMainCamera && (isBaseLayer() || pass.renderToTexture) &&
+    bool useCavity = scene->getPostProcessing().cavityEnabled && cavityLoaded && isMainCamera && passWorld && (isBaseLayer() || pass.renderToTexture) &&
         rv().postProcessing && !pass.reflection && sortsByDistance(camera) && camera.depthTest && !camera.invertCulling;
 #ifdef JASPERENGINE_EDITOR
     useCavity = useCavity && rv().drawMode != ViewDrawMode::OVERDRAW;
@@ -21514,7 +21524,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // writes every pixel, so a layer scene would erase the scene below it.
     bool usePostProcess = false;
     FramebufferRender* postDestination = nullptr;
-    if (isMainCamera && !scene->getPostProcessPasses().empty()
+    if (isMainCamera && passWorld && !scene->getPostProcessPasses().empty()
             && (isBaseLayer() || pass.renderToTexture)
             && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadPostProcess();
@@ -21582,7 +21592,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // SSAO reuses it instead of running a second geometry pre-pass. Other cameras
     // sample empty white (AO = 1) so their USE_SSAO meshes are unaffected.
     rv().currentSSAOTexture = &emptyWhite;
-    if (isMainCamera && QualityResolver::ssao(scene->isSSAOEnabled())){
+    if (isMainCamera && passWorld && QualityResolver::ssao(scene->isSSAOEnabled())){
         TextureRender* ssaoDepth = renderSSAO(camera, useFixedRes, gbufferDepth, perCameraMVP ? &cameraTransform : nullptr);
         if (ssaoDepth && (ssaoDepth != gbufferDepth || gbufferSceneDepth))
             sharedSceneDepth = ssaoDepth;
@@ -21661,7 +21671,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // its colour pass the reduced-resolution passes (volumetric fog, Screen clouds, the Sky
     // Map's refresh). The volumetric passes read the packed depth of the pass: an effect's
     // above, else a depth pre-pass of their own the scene inputs then share.
-    AtmosphereRenderer::PassPlan atmospherePlan = atmosphere.planPass(camera, isMainCamera, sortsByDistance(camera));
+    AtmosphereRenderer::PassPlan atmospherePlan = passWorld ? atmosphere.planPass(camera, isMainCamera, sortsByDistance(camera)) : AtmosphereRenderer::PassPlan();
     float atmosphereMarched = 0.0f;
     if (atmospherePlan.any()){
         bool forcedDepth = false;
@@ -21684,7 +21694,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // S57's contact shadows (the main camera): the mask from the pass's packed depth, an
     // effect's above or a depth pre-pass of their own the scene inputs then share
     passContactMask = nullptr;
-    if (lighting.contactShadows && isMainCamera && lighting.contactLight >= 0){
+    if (lighting.contactShadows && isMainCamera && passWorld && lighting.contactLight >= 0){
         const unsigned int depthWidth = (unsigned int)sceneInputViewport.getWidth();
         const unsigned int depthHeight = (unsigned int)sceneInputViewport.getHeight();
         TextureRender* contactDepth = sharedSceneDepth;
@@ -21798,7 +21808,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // cameras only (not the editor's Scene view)
     VideoPlayerSystem* videoPlanes = scene->findSystem<VideoPlayerSystem>().get();
     const Entity videoCamera = pass.entity != NULL_ENTITY ? pass.entity : (isMainCamera ? scene->getCamera() : NULL_ENTITY);
-    bool videoPlanesAllowed = videoPlanes && videoCamera != NULL_ENTITY;
+    bool videoPlanesAllowed = videoPlanes && videoCamera != NULL_ENTITY && passWorld;
 #ifdef JASPERENGINE_EDITOR
     videoPlanesAllowed = videoPlanesAllowed && !passDrawsOverlays;
 #endif
@@ -21874,7 +21884,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         colorTargetWidth = (unsigned int)framebuffer->getColorTexture().getWidth();
         colorTargetHeight = (unsigned int)framebuffer->getColorTexture().getHeight();
         // before the pass: the layers are passes of their own
-        renderCanvasGroupLayers(camera, cameraTransform, colorPassViewport, colorTargetWidth, colorTargetHeight, perCameraMVP, cullingMask);
+        renderCanvasGroupLayers(camera, cameraTransform, colorPassViewport, colorTargetWidth, colorTargetHeight, perCameraMVP, uiCullingMask);
         if (passMsaa > 1){
             // the multisampled target the size of the one it resolves into
             TextureRender& resolve = framebuffer->getColorTexture();
@@ -21983,7 +21993,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }else{
             colorTargetWidth = (unsigned int)System::instance().getScreenWidth();
             colorTargetHeight = (unsigned int)System::instance().getScreenHeight();
-            renderCanvasGroupLayers(camera, cameraTransform, colorPassViewport, colorTargetWidth, colorTargetHeight, perCameraMVP, cullingMask);
+            renderCanvasGroupLayers(camera, cameraTransform, colorPassViewport, colorTargetWidth, colorTargetHeight, perCameraMVP, uiCullingMask);
             camera.render.startRenderPass();
         }
         camera.render.applyViewport(colorPassViewport);
@@ -22222,7 +22232,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     auto skys = scene->getComponentArray<SkyboxComponent>();
     // a hidden sky, or one whose entity is inactive, draws nothing (S94 F16)
-    bool skyDrawn = skys->size() > 0 && skys->getComponentFromIndex(0).visible && scene->isEntityActiveInHierarchy(skys->getEntity(0));
+    bool skyDrawn = passWorld && skys->size() > 0 && skys->getComponentFromIndex(0).visible && scene->isEntityActiveInHierarchy(skys->getEntity(0));
 #ifdef JASPERENGINE_EDITOR
     // (the Overdraw Draw Mode shows the meshes' layers alone)
     skyDrawn = skyDrawn && rv().drawMode != ViewDrawMode::OVERDRAW;
@@ -22478,7 +22488,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
         // (a UI element this pass draws: not one hidden, inactive or culled)
         if ((screenFluidsPending || videoNearPending) && signature.test(scene->getComponentId<UIComponent>()) && transform.visible &&
-                isRenderActive(entity, signature) && isLayerVisible(entity, cullingMask) &&
+                isRenderActive(entity, signature) && isLayerVisible(entity, uiCullingMask) &&
                 !samplesCameraTarget(camera, scene->getComponent<UIComponent>(entity).texture)){
             drawVideoNearPlanes();
             drawScreenFluids();
@@ -22513,7 +22523,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // inactive GameObjects, disabled renderers and layers the camera culls draw
         // nothing; a UI element still sets its scissor below so its children are
         // clipped the same way
-        const bool renderActive = isRenderActive(entity, signature) && isLayerVisible(entity, cullingMask);
+        const bool uiElement = signature.test(scene->getComponentId<UIComponent>());
+        const bool renderActive = isRenderActive(entity, signature) && isLayerVisible(entity, uiElement ? uiCullingMask : cullingMask);
 
         // apply scissor on UI
         if (signature.test(scene->getComponentId<RectTransformComponent>())){
@@ -22617,7 +22628,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // nearest panel's scissor set above (ui-scaling-text), hidden under a Canvas Group at 0
         if (signature.test(scene->getComponentId<ParticleSystemComponent>())){
             ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
-            if (particles.enabled && particles.state && particles.state->render.loaded && transform.visible && isParticleRenderActive(entity, cullingMask) &&
+            if (particles.enabled && particles.state && particles.state->render.loaded && transform.visible && isParticleRenderActive(entity, uiCullingMask) &&
                     transform.parent != NULL_ENTITY && isUIParticle(entity)){
                 if (!(canvasSkipped && !passCanvasLayers.count(canvasSkipGroup)))
                     drawParticles(entity, particles, transform, camera, cameraTransform, colorPip);
@@ -24500,6 +24511,7 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     CameraPass pass;
     pass.camera = &camera;
     pass.cameraTransform = &cameraTransform;
+    pass.entity = desc.camera;
     pass.isMain = true;
     pass.renderToTexture = false;
     pass.terrainView = view.sharesPrimaryCamera ? 0 : TERRAIN_PASS_VIEW;

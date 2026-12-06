@@ -152,6 +152,9 @@ async def setup(ed: Editor) -> dict:
     scenes = (await ed.call("list_scenes"))["scenes"]
     start = next(s for s in scenes if s.get("start_scene")) if any(s.get("start_scene") for s in scenes) else scenes[0]
     S["scene"] = start["id"]
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     await ed.call("create_entity", scene=S["scene"], type="cube", name="Player")
     await ed.call("create_script", kind="lua", name="Player", content=PLAYER, scene=S["scene"], entity="Player")
     await ed.call("create_entity", scene=S["scene"], type="empty", name="Coin")

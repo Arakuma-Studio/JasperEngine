@@ -36,7 +36,7 @@ physics2DNewScenes:
   continuousPairs: true
 export:
   assetStripping: referencedOnly
-startSceneId: 2041732468
+startSceneId: 3755483552
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -46,4 +46,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 16c55ca1c27817c4ffcb13ecc59adae1
+    filepathGuid: 120495344f42e239fa0ebc19094a94fa

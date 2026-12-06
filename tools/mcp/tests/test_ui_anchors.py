@@ -90,6 +90,9 @@ async def new_scene(ed: Editor, kind: str, name: str):
         made = await ed.call("create_scene", name=name, type=kind)
         scene = made["scene"]
         SCENES[name] = scene["id"]
+        # a 2D scene draws through a camera of its own (no-camera spec): its y-up view is what these test
+        if kind == "2d":
+            await ed.call("create_entity", scene=scene["id"], type="camera", name="Main Camera", select=False)
     return SCENES[name]
 
 

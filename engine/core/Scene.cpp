@@ -198,10 +198,22 @@ void Scene::setCamera(Entity camera){
     if (CameraComponent* cameracomp = findComponent<CameraComponent>(camera)){
         if (camera != this->camera){
             this->camera = camera;
-            if (defaultCamera != NULL_ENTITY){
+            if (defaultCamera != NULL_ENTITY && defaultCamera != camera){
                 destroyEntity(defaultCamera);
                 defaultCamera = NULL_ENTITY;
             }
+            cameracomp->needUpdate = true;
+            updateCameraSize();
+        }
+    }else{
+        Log::error("Invalid camera entity: need CameraComponent");
+    }
+}
+
+void Scene::switchCamera(Entity camera){
+    if (CameraComponent* cameracomp = findComponent<CameraComponent>(camera)){
+        if (camera != this->camera){
+            this->camera = camera;
             cameracomp->needUpdate = true;
             updateCameraSize();
         }
@@ -214,11 +226,26 @@ Entity Scene::getCamera() const{
     return camera;
 }
 
-void Scene::useDefaultCamera(){
+Entity Scene::resolveDisplayCamera(Entity own){
+    if (own != NULL_ENTITY && isEntityCreated(own) && findComponent<CameraComponent>(own)){
+        return own;
+    }
     if (defaultCamera == NULL_ENTITY || !isEntityCreated(defaultCamera)){
         defaultCamera = createDefaultCamera();
     }
-    camera = defaultCamera;
+    return defaultCamera;
+}
+
+bool Scene::isDefaultCamera(Entity camera) const{
+    return camera != NULL_ENTITY && camera == defaultCamera;
+}
+
+bool Scene::drawsWorldThrough(Entity camera) const{
+    return !isDefaultCamera(camera);
+}
+
+void Scene::useDefaultCamera(){
+    camera = resolveDisplayCamera(NULL_ENTITY);
     if (CameraComponent* cameracomp = findComponent<CameraComponent>(camera)){
         cameracomp->needUpdate = true;
     }
@@ -1515,7 +1542,7 @@ void Scene::setEnableUIEvents(bool enableUIEvents){
 
 void Scene::load(){
     if (camera == NULL_ENTITY){
-        camera = createDefaultCamera();
+        camera = resolveDisplayCamera(NULL_ENTITY);
     }
 
     for (auto const &pair: systems) {
@@ -1565,7 +1592,7 @@ void Scene::releaseGpu(){
 
 void Scene::restoreGpu(){
     if (camera == NULL_ENTITY){
-        camera = createDefaultCamera();
+        camera = resolveDisplayCamera(NULL_ENTITY);
     }
 
     for (auto const& pair : systems){

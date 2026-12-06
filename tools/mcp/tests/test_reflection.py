@@ -130,6 +130,33 @@ def scene_golden_as_now(golden: str) -> str:
     return "".join(line for i, line in enumerate(lines) if i not in dropped)
 
 
+def without_migrated_main_camera(actual: str, golden_path: Path) -> str:
+    """Scene format 12 (docs/specs/no-camera.md): a 2D scene the golden holds without a camera of its
+    own got a "Main Camera" GameObject, the last one, as its main camera when it loaded; the saved file
+    without it, and with the golden's mainCamera line, for the comparison"""
+    golden = golden_path.read_text(encoding="utf-8") if golden_path.exists() else ""
+    if "\nsceneType: scene_2d" not in golden or "\n    name: Main Camera\n" in golden:
+        return actual
+    lines = actual.splitlines(keepends=True)
+    names = [i for i, line in enumerate(lines) if line == "    name: Main Camera\n"]
+    if not names:
+        return actual
+    start = names[-1]
+    while start > 0 and lines[start] != "  - type: Entity\n":
+        start -= 1
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or indent_of(lines[end]) > 2):
+        end += 1
+    del lines[start:end]
+    # its only GameObject: an empty list, as the editor writes one
+    for i, line in enumerate(lines):
+        if line == "entities:\n" and (i + 1 == len(lines) or not lines[i + 1].startswith("  ")):
+            lines[i] = "entities: ~\n"
+    main = next((line for line in golden.splitlines(keepends=True) if line.startswith("mainCamera:")), None)
+    lines = [main if line.startswith("mainCamera:") and main else line for line in lines]
+    return "".join(lines)
+
+
 def without_camera_clips(text: str) -> str:
     """A saved file without the clips and aspect of an autoResize camera. The goldens masked them when
     captured, so a golden has no value to compare with those of the one kind still written: a
@@ -303,7 +330,7 @@ async def resave(ed: Editor, project: Path, name: str, mismatches: list[str], so
             previous, text = text, (project / rel).read_text(encoding="utf-8")
             if text == previous:
                 break
-        actual = normalized_scene(text)
+        actual = without_migrated_main_camera(normalized_scene(text), GOLDEN / name / (rel + ".golden"))
         compare_or_update(GOLDEN / name / (rel + ".golden"), actual, f"{name}/{rel}", mismatches,
                           golden_filter=lambda golden: max_values_as_now(scene_golden_as_now(golden), actual))
     prefabs = sorted(p.relative_to(project).as_posix() for p in project.rglob("*.prefab")

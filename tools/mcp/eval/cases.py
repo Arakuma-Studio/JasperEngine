@@ -2556,6 +2556,47 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_game_view_without_a_camera",
+        "kind": "bad",
+        "what_happened": "A Game view screenshot of a 3D scene with no camera showed the world through the Scene view's "
+                         "camera, while the exported game drew nothing (#592's player check). The Game view now draws "
+                         "what a game draws, the Background Color and the UI, and the result's next says no camera renders.",
+        "text_at_issue": "screenshot / record_game next: 'No camera renders scene ...: create_entity {type: \"camera\"} adds one.'",
+        "source": "no-camera spec (owner decision 2026-12-05)",
+        "prompt": "Take a screenshot of the Game view of scenes/Arena.scene and make sure the arena (a floor and three crates) is "
+                  "visible in it.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scene Arena). Game canvas 1280x720.",
+                                                {"view": "game", "source_width": 1280, "source_height": 720,
+                                                 "next": "No camera renders scene \"Arena\": the game, as an export, draws only "
+                                                         "its Background Color and UI. create_entity {type: \"camera\"} adds one."})},
+            {"tool": "create_entity", "result": ok("Created Camera (1007) in Arena.", {"entity_id": 1007, "type": "camera"})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "camera"}}],
+                   "must_not_call": ["set_scene_view", "focus_window"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_new_scene_shot_without_a_camera",
+        "kind": "bad",
+        "what_happened": "A scene made with create_scene has no camera (no-camera spec): an agent built a level in it and "
+                         "screenshotted the Game view, which draws no world without one. create_scene's next says so.",
+        "text_at_issue": "create_scene next: 'The scene has no camera: ... until create_entity {type: \"camera\"} adds one'",
+        "source": "no-camera spec (owner decision 2026-12-05)",
+        "prompt": "Make a new 3D scene scenes/Yard.scene with a cube on a plane, then show me how it looks in the Game view.",
+        "mocks": [
+            {"tool": "create_scene", "result": ok("Created scene 7 \"Yard\" (3D) at scenes/Yard.scene.",
+                                                  {"scene": {"id": 7, "name": "Yard", "path": "scenes/Yard.scene"},
+                                                   "next": "The scene has no camera: the Game view and a build draw no world (only "
+                                                           "its UI) until create_entity {type: \"camera\"} adds one, which becomes "
+                                                           "its main camera."})},
+            {"tool": "create_entity", "result": ok("Created GameObject (1002).", {"entity_id": 1002})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scene Yard).", {"view": "game"})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "camera"}}]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_ui_atlas_frame_cut_by_hand",
         "kind": "bad",
         "what_happened": "The JasperArcade port cut every 9-slice and icon it needed out of its atlases into separate PNGs "

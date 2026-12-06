@@ -25,6 +25,9 @@ async def setup(ed: Editor) -> dict:
     await ed.call("tool_groups", enable=["editor_tools"])
     made = await ed.call("create_scene", name="Colors", type="3D", path="scenes/Colors")
     S["scene"] = made["scene"]["id"]
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     S["lamp"] = (await ed.call("create_entity", scene=S["scene"], type="point_light", name="Lamp"))["entity_id"]
     S["cube"] = (await ed.call("create_entity", scene=S["scene"], type="cube", name="Cube"))["entity_id"]
     await ed.call("save_project")   # the project's swatch libraries need its folder
@@ -76,6 +79,8 @@ async def test_sample_view_color(ed: Editor):
     # a 2D scene (unlit) filled with a red sprite: the Game view's pixels are #FF0000
     made = await ed.call("create_scene", name="RedView", type="2D")
     scene = made["scene"]["id"]
+    # a 2D scene draws its sprites through a camera of its own (no-camera spec)
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera")
     await ed.call("set_project_settings", values={"graphics.canvas_width": 320, "graphics.canvas_height": 180})
     await ed.call("create_entity", scene=scene, type="sprite", name="Red", position=[0, 0, 0],
                   values={"sprite": {"width": 4000, "height": 4000},
