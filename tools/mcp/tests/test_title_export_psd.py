@@ -8,7 +8,10 @@ frame, the embedded ICC profile laid out as §6.10, per-language files and byte 
 control: one flipped length byte makes psdread fail naming the offset.
 """
 
+import asyncio
 import json
+import time
+from pathlib import Path
 
 import psdread
 import pngdiff
@@ -43,6 +46,21 @@ async def setup(ed: Editor) -> None:
     S["path"] = path
 
 
+def hidden_in(folder: Path) -> list:
+    return sorted(p.name for p in folder.glob(".*"))
+
+
+async def settled_beside(ed: Editor, exported: Path, timeout: float = 30.0) -> None:
+    # The asset database gives the new file its identity on a later editor frame (up to a second
+    # after export_title returns, under load): its .meta is written through a temporary sibling,
+    # ".layered.psd.meta.<pid>-<n>.je-tmp", there for a moment. Wait for that write: the .meta there
+    # and nothing hidden beside it. A file that stays fails the check after this
+    meta = exported.with_name(exported.name + ".meta")
+    deadline = time.monotonic() + timeout
+    while (not meta.exists() or hidden_in(exported.parent)) and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+
+
 def names_of(psd: dict, nodes: list) -> list:
     out = []
     for n in nodes:
@@ -70,7 +88,8 @@ async def test_psd_layers_and_merged(ed: Editor):
     # R49: the renders are streamed to the working file and it is gone afterwards
     ed.check(r["peak_pixel_bytes"] <= 3 * psd["width"] * psd["height"] * 8, f"within R49's cap: {r['peak_pixel_bytes']}")
     folder = (ed.project / r["files"][0]).parent
-    ed.check_eq(sorted(p.name for p in folder.glob(".*")), [], "no .spool or .part file left beside the export")
+    await settled_beside(ed, folder / "layered.psd")
+    ed.check_eq(hidden_in(folder), [], "no .spool, .part or temporary file left beside the export")
     ed.check_eq(psd["icc"]["description"], "sRGB (JasperEngine)", "our generated profile, §6.10's layout")
     ed.check(all(abs(a - b) < 1e-4 for a, b in zip(psd["icc"]["white"], [0.9642, 1.0, 0.8249])), "its matrix sums to D50")
     ed.check_eq(names_of(psd, psd["tree"]), ["Title", "Shine", ("Back", ["Plate"]), "Invert"], "the layer tree, bottom first")
