@@ -191,8 +191,8 @@ export function Footer() {
 export function Backdrop() {
     return (
         <div className="backdrop" aria-hidden="true">
-            <div className="backdrop__field backdrop__field--jasper" data-intro />
-            <div className="backdrop__field backdrop__field--amber" data-intro />
+            <div className="backdrop__field backdrop__field--accent" data-intro />
+            <div className="backdrop__field backdrop__field--accent-2" data-intro />
             <div className="backdrop__field backdrop__field--sky" data-intro />
             <div className="backdrop__field backdrop__field--teal" data-intro />
             <div className="backdrop__grain" />

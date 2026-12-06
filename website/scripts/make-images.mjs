@@ -3,6 +3,8 @@
 //
 //   docker run --rm -v "$PWD:/w" -w /w mcr.microsoft.com/playwright:v1.65.2-noble \
 //     sh -c 'npm i --no-save playwright@1.65.2 && node scripts/make-images.mjs'
+//
+// CHROME_PATH=<chrome> uses an installed Chrome instead of Playwright's own build.
 /* global document */
 import { readFile, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
@@ -20,9 +22,9 @@ const og = /* html */ `<!doctype html><html><head><style>
 * { box-sizing: border-box; margin: 0; }
 body { width: 1200px; height: 630px; overflow: hidden; background: #05070a; font-family: Mona; color: #f2f4f6; position: relative; }
 .f { position: absolute; border-radius: 50%; }
-.j { width: 900px; height: 900px; right: -300px; top: -460px; background: radial-gradient(closest-side, rgb(255 106 61 / .55), rgb(255 106 61 / .1) 55%, transparent); }
+.j { width: 900px; height: 900px; right: -300px; top: -460px; background: radial-gradient(closest-side, rgb(139 92 246 / .55), rgb(139 92 246 / .1) 55%, transparent); }
 .t { width: 900px; height: 900px; left: -380px; bottom: -560px; background: radial-gradient(closest-side, rgb(47 209 191 / .4), transparent); }
-.a { width: 500px; height: 500px; right: 240px; top: 120px; background: radial-gradient(closest-side, rgb(255 181 71 / .25), transparent); }
+.a { width: 500px; height: 500px; right: 240px; top: 120px; background: radial-gradient(closest-side, rgb(192 132 252 / .22), transparent); }
 .copy { position: absolute; left: 72px; top: 64px; width: 600px; }
 .wm { height: 54px; }
 h1 { margin-top: 44px; font-size: 68px; line-height: .98; font-weight: 560; font-stretch: 110%; letter-spacing: -.035em; }
@@ -48,7 +50,7 @@ const icon = (size, pad) => /* html */ `<!doctype html><html><head><style>
 img { width: ${size - 2 * pad}px; height: ${size - 2 * pad}px; }
 </style></head><body><img src="${logo}"></body></html>`;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 async function render(html, width, height, out) {
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     await page.setContent(html, { waitUntil: 'load' });

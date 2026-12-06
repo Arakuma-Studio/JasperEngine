@@ -1,27 +1,51 @@
 import { animate, stagger, type JSAnimation } from 'animejs';
 import { useRef } from 'react';
 import { useMotion, whenVisible } from '../lib/motion';
-import { SPONSORS } from '../lib/sponsors';
+import { SPONSORS, sponsorLayout, type Sponsor } from '../lib/sponsors';
 
-// Each half of the loop holds at least this many logos, so the strip is full on a wide screen.
-const MIN_PER_GROUP = 6;
+// In the marquee, each half of the loop holds at least this many logos so the strip is full on a wide screen.
+const MIN_PER_GROUP = 8;
 const SPEED_PX_PER_S = 38;
 
+function Logo({ s, echo }: { s: Sponsor; echo: boolean }) {
+    return (
+        <a className="marquee__link" href={s.href} tabIndex={echo ? -1 : undefined} aria-label={`${s.name}: ${s.gives}`}>
+            <img src={s.logo} width={s.width} height={s.height} alt={s.name} loading="lazy" decoding="async" />
+        </a>
+    );
+}
+
 /**
- * "Sponsored by": an endless strip of sponsor logos. The list is drawn twice and the track slides
- * by one copy's width before it wraps, so the seam never shows. Hover or focus eases it to a stop;
- * reduced motion shows the list once, still.
+ * "Sponsored by". A short list is a still, centred row with each logo once; a long one
+ * (sponsors.ts, MARQUEE_MIN_SPONSORS) is an endless strip: the list is drawn twice and the track
+ * slides by one copy's width before it wraps, so the seam never shows. Hover or focus eases the
+ * strip to a stop; reduced motion shows the list once, still.
  */
-export function Sponsors() {
+export function Sponsors({ list = SPONSORS }: { list?: Sponsor[] }) {
     const root = useRef<HTMLElement>(null);
-    const repeat = Math.max(1, Math.ceil(MIN_PER_GROUP / SPONSORS.length));
+    const layout = sponsorLayout(list.length);
+    const repeat = Math.max(1, Math.ceil(MIN_PER_GROUP / list.length));
 
     useMotion(root, (scope) => {
         const el = root.current;
-        const track = el?.querySelector<HTMLElement>('.marquee__track');
-        const group = el?.querySelector<HTMLElement>('.marquee__group');
-        if (!el || !track || !group || scope.matches.reduce) return;
+        if (!el || scope.matches.reduce) return;
 
+        if (layout === 'row') {
+            animate(el.querySelectorAll('.sponsors__label, .sponsors__row .marquee__link'), {
+                opacity: [0, 1],
+                y: [18, 0],
+                scale: [0.96, 1],
+                duration: 1000,
+                delay: stagger(110),
+                ease: 'out(4)',
+                autoplay: whenVisible(el, '4%'),
+            });
+            return;
+        }
+
+        const track = el.querySelector<HTMLElement>('.marquee__track');
+        const group = el.querySelector<HTMLElement>('.marquee__group');
+        if (!track || !group) return;
         animate(el.querySelectorAll('.sponsors__label, .marquee'), {
             opacity: [0, 1],
             y: [16, 0],
@@ -33,12 +57,8 @@ export function Sponsors() {
 
         // One group's width plus the gap after it: sliding by exactly that lands on the copy.
         const span = () => group.offsetWidth + parseFloat(getComputedStyle(track).columnGap || '0');
-        let loop: JSAnimation = animate(track, {
-            x: [0, -span()],
-            duration: (span() / SPEED_PX_PER_S) * 1000,
-            ease: 'linear',
-            loop: true,
-        });
+        const start = () => animate(track, { x: [0, -span()], duration: (span() / SPEED_PX_PER_S) * 1000, ease: 'linear', loop: true });
+        let loop: JSAnimation = start();
         // The playback rate eases down and up rather than the strip stopping dead. (A rate of exactly 0
         // would divide by zero in the timer, so it slows to a crawl and then pauses.)
         let held = 0;
@@ -63,7 +83,7 @@ export function Sponsors() {
             clearTimeout(t);
             t = window.setTimeout(() => {
                 loop.revert();
-                loop = animate(track, { x: [0, -span()], duration: (span() / SPEED_PX_PER_S) * 1000, ease: 'linear', loop: true });
+                loop = start();
             }, 200);
         };
         window.addEventListener('resize', onResize);
@@ -81,18 +101,11 @@ export function Sponsors() {
     const group = (copy: boolean) => (
         <ul className="marquee__group" aria-hidden={copy || undefined}>
             {Array.from({ length: repeat }, (_, k) =>
-                SPONSORS.map((s) => {
+                list.map((s) => {
                     const echo = copy || k > 0;
                     return (
                         <li key={`${k}-${s.name}`} className="marquee__item" aria-hidden={echo || undefined}>
-                            <a
-                                className="marquee__link"
-                                href={s.href}
-                                tabIndex={echo ? -1 : undefined}
-                                aria-label={`${s.name}: ${s.gives}`}
-                            >
-                                <img src={s.logo} width={s.width} height={s.height} alt={s.name} loading="lazy" decoding="async" />
-                            </a>
+                            <Logo s={s} echo={echo} />
                         </li>
                     );
                 }),
@@ -101,17 +114,27 @@ export function Sponsors() {
     );
 
     return (
-        <section className="sponsors" ref={root} aria-labelledby="sponsors-title">
+        <section className={`sponsors sponsors--${layout}`} ref={root} aria-labelledby="sponsors-title">
             <div className="wrap sponsors__inner">
                 <h2 className="sponsors__label" id="sponsors-title">
                     Sponsored by
                 </h2>
-                <div className="marquee">
-                    <div className="marquee__track">
-                        {group(false)}
-                        {group(true)}
+                {layout === 'row' ? (
+                    <ul className="sponsors__row">
+                        {list.map((s) => (
+                            <li key={s.name}>
+                                <Logo s={s} echo={false} />
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <div className="marquee">
+                        <div className="marquee__track">
+                            {group(false)}
+                            {group(true)}
+                        </div>
                     </div>
-                </div>
+                )}
             </div>
         </section>
     );

@@ -128,7 +128,7 @@ export function Platforms() {
                             <defs>
                                 <linearGradient id="pmap-wire" x1="0" y1="0" x2="0" y2="1">
                                     <stop offset="0" stopColor="#ffffff" stopOpacity="0.08" />
-                                    <stop offset="0.5" stopColor="#ff8b5e" stopOpacity="0.6" />
+                                    <stop offset="0.5" style={{ stopColor: 'var(--accent-hi)' }} stopOpacity="0.75" />
                                     <stop offset="1" stopColor="#ffffff" stopOpacity="0.08" />
                                 </linearGradient>
                             </defs>

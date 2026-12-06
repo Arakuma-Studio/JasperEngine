@@ -30,8 +30,8 @@
 }
 
 .inline-link:hover {
-    color: var(--jasper-hi);
-    text-decoration-color: var(--jasper-hi);
+    color: var(--accent-text);
+    text-decoration-color: var(--accent-text);
 }
 
 .ticks {
@@ -52,8 +52,8 @@
     top: 0.62em;
     width: 12px;
     height: 7px;
-    border-left: 2px solid var(--jasper-hi);
-    border-bottom: 2px solid var(--jasper-hi);
+    border-left: 2px solid var(--accent-text);
+    border-bottom: 2px solid var(--accent-text);
     transform: translateY(-60%) rotate(-45deg);
 }
 
@@ -186,7 +186,7 @@
     border-radius: 50%;
     background:
         radial-gradient(circle at 30% 25%, rgb(255 255 255 / 0.22), transparent 42%),
-        radial-gradient(circle at 70% 80%, rgb(255 106 61 / 0.2), transparent 55%),
+        radial-gradient(circle at 70% 80%, rgb(var(--accent-rgb) / 0.2), transparent 55%),
         linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.02));
 }
 
@@ -321,8 +321,8 @@
     border-radius: 50%;
     background: #fff;
     box-shadow:
-        0 0 0 4px rgb(255 106 61 / 0.55),
-        0 0 0 9px rgb(255 106 61 / 0.18),
+        0 0 0 4px rgb(var(--accent-rgb) / 0.55),
+        0 0 0 9px rgb(var(--accent-rgb) / 0.18),
         0 2px 10px rgb(0 0 0 / 0.5);
 }
 
@@ -523,6 +523,24 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     white-space: nowrap;
+}
+
+.sponsors--row .sponsors__inner {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 18px;
+}
+
+.sponsors__row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 20px clamp(40px, 6vw, 80px);
+}
+
+.sponsors--row .marquee__link img {
+    height: 34px;
 }
 
 .marquee {
@@ -738,8 +756,8 @@
     height: 18px;
     translate: 0 -50%;
     border-radius: 3px;
-    background: var(--jasper);
-    box-shadow: 0 0 12px rgb(255 106 61 / 0.7);
+    background: var(--accent);
+    box-shadow: 0 0 12px rgb(var(--accent-rgb) / 0.7);
 }
 
 .engine__panel {
@@ -816,8 +834,8 @@
     }
 
     .engine__tab[aria-selected='true'] {
-        background: rgb(255 106 61 / 0.16);
-        box-shadow: inset 0 0 0 1px rgb(255 106 61 / 0.5);
+        background: rgb(var(--accent-rgb) / 0.16);
+        box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5);
     }
 
     .engine__pill {
@@ -1015,7 +1033,7 @@
 .term__prompt {
     flex: none;
     margin-right: 0.8em;
-    color: var(--jasper-hi);
+    color: var(--accent-text);
 }
 
 .term__text {
@@ -1028,7 +1046,7 @@
     width: 0.6em;
     height: 1.2em;
     margin-top: 0.3em;
-    background: var(--jasper-hi);
+    background: var(--accent-text);
 }
 
 @media (max-width: 1023px) {
@@ -1048,7 +1066,7 @@
 .num {
     display: inline-block;
     min-width: 0.6em;
-    color: var(--jasper-hi);
+    color: var(--accent-text);
     font-variant-numeric: tabular-nums;
 }
 
@@ -1126,12 +1144,12 @@
 
 .pmap__pulse {
     fill: none;
-    stroke: #ffc19e;
+    stroke: #ddd6fe;
     stroke-width: 2.5;
     stroke-linecap: round;
     stroke-dasharray: 34 966;
     vector-effect: non-scaling-stroke;
-    filter: drop-shadow(0 0 4px rgb(255 139 94 / 0.9));
+    filter: drop-shadow(0 0 4px rgb(var(--glow-rgb) / 0.9));
 }
 
 .pmap__hub {
@@ -1145,7 +1163,7 @@
     font-size: 0.9375rem;
     font-weight: 500;
     white-space: nowrap;
-    background: linear-gradient(180deg, rgb(255 139 94 / 0.22), rgb(255 106 61 / 0.08));
+    background: linear-gradient(180deg, rgb(var(--glow-rgb) / 0.22), rgb(var(--accent-rgb) / 0.08));
 }
 
 .pmap__backends {
@@ -1237,7 +1255,7 @@
 
 .steps__rail path {
     fill: none;
-    stroke: var(--jasper);
+    stroke: var(--accent);
     stroke-width: 2;
     stroke-dasharray: 2 0;
     vector-effect: non-scaling-stroke;
@@ -1267,14 +1285,14 @@
     height: 44px;
     border-radius: 50%;
     margin-bottom: 6px;
-    color: var(--on-jasper);
+    color: var(--on-accent);
     font-weight: 650;
     background:
-        linear-gradient(180deg, rgb(255 255 255 / 0.3), transparent 60%),
-        linear-gradient(180deg, var(--jasper-hi), var(--jasper-deep));
+        linear-gradient(180deg, rgb(255 255 255 / 0.08), transparent 60%),
+        linear-gradient(180deg, var(--accent), var(--accent-deep));
     box-shadow:
         inset 0 1px 0 rgb(255 255 255 / 0.5),
-        0 8px 22px -8px rgb(255 106 61 / 0.8);
+        0 8px 22px -8px rgb(var(--accent-rgb) / 0.8);
 }
 
 .source {
@@ -1400,7 +1418,7 @@
 .ccard__title svg {
     width: 18px;
     height: 18px;
-    color: var(--jasper-hi);
+    color: var(--accent-text);
     transition: transform 0.35s var(--ease-out);
 }
 

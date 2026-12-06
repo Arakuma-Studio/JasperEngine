@@ -117,9 +117,9 @@ export function Hero({ state }: { state: NightlyState }) {
         // The light fields drift while the hero is on screen and rest once it scrolls away, so the
         // glass further down only re-blurs when the page moves.
         const drift = [
-            animate(document.querySelector('.backdrop__field--jasper') ?? [], { x: [0, -90], y: [0, 70], scale: [1, 1.12], duration: 19000, loop: true, alternate: true, ease: 'inOut(2)' }),
+            animate(document.querySelector('.backdrop__field--accent') ?? [], { x: [0, -90], y: [0, 70], scale: [1, 1.12], duration: 19000, loop: true, alternate: true, ease: 'inOut(2)' }),
             animate(document.querySelector('.backdrop__field--teal') ?? [], { x: [0, 110], y: [0, -60], scale: [1, 1.15], duration: 23000, loop: true, alternate: true, ease: 'inOut(2)' }),
-            animate(document.querySelector('.backdrop__field--amber') ?? [], { x: [0, -140], y: [0, 90], duration: 17000, loop: true, alternate: true, ease: 'inOut(2)' }),
+            animate(document.querySelector('.backdrop__field--accent-2') ?? [], { x: [0, -140], y: [0, 90], duration: 17000, loop: true, alternate: true, ease: 'inOut(2)' }),
             animate(document.querySelector('.backdrop__field--sky') ?? [], { x: [0, 120], y: [0, -80], duration: 21000, loop: true, alternate: true, ease: 'inOut(2)' }),
         ];
         onScroll({
