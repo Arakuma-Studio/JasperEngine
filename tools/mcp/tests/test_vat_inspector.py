@@ -30,6 +30,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import ui_input
 from harness import Editor, REPO
 
 EDITOR = {"create": True, "name": "VAT Inspector", "xvfb": "harness", "ui_probe": True}
@@ -337,7 +338,7 @@ async def test_mesh_mismatch_fix(ed: Editor):
     ed.check("vat/quad.vat.glb" in json.dumps(got["model"]), f"the fix set the Model: {json.dumps(got)[:400]}")
     error = await lua(ed, 'return object("Mismatch"):getVertexAnimator():getLoadError()')
     ed.check_eq(error[0], "", "no mismatch after the fix")
-    ed.check("vat.meshFix" not in ed.ui_items(), "the fix button is gone")
+    ed.check(not ui_input.probe_drawn(ed, "vat.meshFix"), "the fix button is gone")
     await ed.call("undo")
     await ui.frames(30)
     got = await animator(ed, "Mismatch")
