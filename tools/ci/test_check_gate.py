@@ -380,6 +380,34 @@ class GateTest(unittest.TestCase):
         status, out = self.gate(needs_for(p), p, reports_for(p))
         self.assertEqual(status, 0, out)
 
+    def test_the_queue_gates_the_website_lane_as_planned(self):
+        # tools/ci/plan_lanes.py's merge-queue plans of the site alone and of its deploy workflow alone: the
+        # lane it runs gates, every lane it skips is a planned skip (queue_off)
+        sys.path.insert(0, str(HERE))
+        import plan_lanes
+        advisory = "unit asan htmlui mcp smoke windows-editor-tests prebuilt-enginelib-linux"
+
+        def queue(files):
+            p = {"files": files, "builds": [], "unit": {"core": [], "editor": [], "htmlui": []}, "mcp": [],
+                 "mcp_selected": [], "fallbacks": []}
+            r = plan_lanes.decide("merge_group", p, "", [], {}, {}, advisory=advisory.split())
+            return dict(r, event="merge_group", full=False, mcp=dict(r["mcp"], shards=[]))
+
+        for files, ran in ((["website/src/App.tsx"], "website"), ([plan_lanes.WEBSITE_WORKFLOW], "lint")):
+            p = queue(files)
+            self.assertEqual([n for n, e in p["lanes"].items() if e["run"]], ["changes", ran], files)
+            status, out = self.gate(needs_for(p), p, reports_for(p), advisory)
+            self.assertEqual(status, 0, out)
+            status, out = self.gate(needs_for(p, **{ran: "failure"}), p, reports_for(p), advisory)
+            self.assertEqual(status, 1, out)
+            # without the planned skips, Check would fail the group
+            status, out = self.gate(needs_for(p), dict(p, queue_off=[]), reports_for(p), advisory)
+            self.assertRegex(out, r"(?m)^linux\s+skipped\s+FAIL: the merge queue skips no lane$")
+        # planned, not skipped
+        p = queue(["website/src/App.tsx"])
+        status, out = self.gate(needs_for(p, website="skipped"), p, reports_for(p), advisory)
+        self.assertRegex(out, r"(?m)^website\s+skipped\s+FAIL: skipped, but the plan needed it$")
+
     def test_merge_group_skips_the_advisory_lanes_it_planned_off(self):
         # the queue leaves ADVISORY_LANES to the push to main (tools/ci/plan_lanes.py advisory_off): Check
         # waits for the blocking lanes only

@@ -115,6 +115,13 @@ class Diff(unittest.TestCase):
             cc.read_changes(None, r, rb)
 
 
+# a React + Vite + TypeScript site, as website/ holds it
+WEBSITE_FILES = ("website/package.json", "website/package-lock.json", "website/.nvmrc", "website/index.html",
+                 "website/vite.config.ts", "website/eslint.config.js", "website/tsconfig.json", "website/src/main.tsx",
+                 "website/src/App.tsx", "website/src/App.test.tsx", "website/src/styles.css", "website/public/CNAME",
+                 "website/public/logo.png")
+
+
 class Builds(unittest.TestCase):
     def plan(self, *files):
         p = cc.Plan()
@@ -204,6 +211,11 @@ class Builds(unittest.TestCase):
         self.assertEqual(self.plan("tools/crash/symbolicate.py").self_tests, [])
         self.assertEqual(self.plan("tools/ci/test_player_cli.py").self_tests, [])
         self.assertEqual(self.plan("tools/gen_blue_noise.py").self_tests, [])
+
+    def test_the_website_builds_nothing(self):
+        # website/ is CI's website lane's alone (tools/ci/plan_lanes.py WEBSITE_PATHS): no build, lint or self-test
+        p = self.plan(*WEBSITE_FILES)
+        self.assertEqual((p.builds, p.lints, p.self_tests, p.unit_all, p.mcp_all, p.modules_off), ([], [], [], False, False, ""))
 
     def test_ci_nothing_reads(self):
         for f in ("docs/specs/S01-cxx20.md", "docs/superpowers/specs/x.md", "docs/engine-gaps/a.md",
@@ -411,6 +423,10 @@ class Mcp(unittest.TestCase):
         self.assertEqual(self.plan(["editor/Other.h"]).mcp_files, ["test_other.py"])
         cmap = mapfile({"engine/core/Inline.h": ("b", [(1, 2, [0])])})
         self.assertEqual(self.plan(["engine/core/Inline.h"], cmap=cmap).mcp_files[0], "test_render.py")
+
+    def test_the_website_selects_no_mcp_test(self):
+        p = self.plan(list(WEBSITE_FILES))
+        self.assertEqual((p.mcp_files, p.mcp_ci, p.mcp_all), ([], False, False))
 
     def test_a_change_of_what_a_save_writes_runs_its_guard(self):
         guard = "test_saved_output_determinism.py"

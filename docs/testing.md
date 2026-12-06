@@ -1196,6 +1196,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `macos`, `ios` | `tools/ci/macos.sh <step>` on `macos-latest`: the editor (arm64), the engine, the CPU unit tests, a Compile build of a fixture; `XCODE_CAS=build/.cache/xcode-cas tools/ci/macos.sh xcode ios` (and `macos`) for the Xcode project, through Xcode's compilation cache |
 | `linux-clang` | `WERROR=1 tools/ci/linux_clang.sh`: the Linux players' configuration (the full variant, every module, release) with the pinned Clang toolchain (S102 R18, R20), warnings as errors, and the player's `.comment` must name Clang and LLD; blocking, for an engine or Linux toolchain change (below) |
 | `prebuilt-enginelib-linux` | S102 R16: the Linux full-variant engine library archive (`PLAYER_VARIANTS=full PLAYER_ZIP=1 tools/build.sh players`), its checks (`tools/ci/check_enginelib.py`: R14's size, no per-game unit, its toolchain record), then `tools/ci/enginelib_link.py --platform linux --compare-local` (AC3, AC6) with the `linux` lane's editor; for an archive-path change (below); advisory until it has been green on `main` for a week |
+| `website` | `cd website && npm ci && npm run check && npm run build` (the site's lint, type check, tests and build), Node from `website/.nvmrc`; only for the site and the lane's own definition (below) |
 | `report` | writes the PR comment (below) |
 | `check` | the one required status, `Check` (`tools/ci/check_gate.py`): green only when every lane that had to run passed |
 
@@ -1288,12 +1289,19 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 | `smoke` | when a game-building path changed | yes; not while advisory | when a game-building path changed (its cache) | while advisory yes | yes |
 | `windows-editor-tests` | with the Windows editor leg | the same; not while advisory | no | while advisory yes | yes |
 | `linux-clang`, `prebuilt-enginelib-linux` | for their inputs (below) | the same | for their inputs (their volumes) | no | yes |
+| `website` | for the site or the lane's definition (below) | the same | no (`website.yml` deploys) | no | yes |
 
 - **Nothing reads it**: a change only under `docs/specs/`, `docs/superpowers/`, `docs/engine-gaps/`,
   `docs/openengine-analysis/`, `docs/test-cleanup/`, `.claude/`, a root `*-LEDGER.md`, `README.md` or
   `tools/mcp/ci-timings.json` runs only `changes` and `Check`, on a PR and in the queue. The rest of `docs/` counts as building:
   the editor embeds the MCP guide, and tests read other docs.
 - **Ledgers** ride in the PR of the work they record, so they cost no run of their own.
+- **The website** (`tools/ci/plan_lanes.py` `WEBSITE_PATHS`): a change under `website/` runs only the
+  `website` lane, which nothing else plans but its own definition (its job in `ci.yml`, its rule in
+  `plan_lanes.py`); in the queue every other lane is a planned skip (`queue_off`). A change to
+  `.github/workflows/website.yml`, which builds the site and deploys it to GitHub Pages when it changes on
+  `main`, runs only `lint` (actionlint). A push of those paths alone starts no `ci.yml` run (`paths-ignore`);
+  the nightly and the advisory run leave the site out.
 - **Affected tests block** (`tools/ci/plan_lanes.py` `AFFECTED_LANES`): a change must not land with the
   tests it affects red. On a pull request and in the merge queue, `unit`, `htmlui` and `mcp` run
   `tools/check-changed`'s selection (the unit and HTML UI suites it names, as `--gtest_filter`; the MCP

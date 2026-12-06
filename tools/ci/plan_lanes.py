@@ -11,6 +11,9 @@ applies CI's stricter rules:
 
 - every changed path on check-changed's CI_NOTHING_READS list (or no change): no lane runs (D3);
 - anything else builds: every platform lane and lint run;
+- the website (WEBSITE_PATHS): the website lane alone, which nothing else plans but its job in ci.yml and its
+  rule here; the site's deploy workflow (WEBSITE_WORKFLOW) plans lint alone. Not on a push, in the advisory run
+  or the nightly;
 - smoke runs for what a game's export reads (SMOKE_PATHS);
 - asan, on a pull request: the unit lane's selection when a path the sanitizers see changed
   (SANITIZER_INPUTS, a .github/ change included), every test of both binaries when its own settings
@@ -102,7 +105,7 @@ import check_changed as cc  # noqa: E402
 
 EVENTS = ("pull_request", "merge_group", "push", "workflow_dispatch", "full", "nightly", "advisory")
 LANES = ("changes", "lint", "linux", "unit", "asan", "htmlui", "mcp", "smoke", "web", "android", "windows", "macos", "ios",
-         "linux-clang", "prebuilt-enginelib-linux")
+         "linux-clang", "prebuilt-enginelib-linux", "website")
 PLATFORM_LANES = ("linux", "web", "android", "windows", "macos", "ios")
 # what one more MCP shard costs a runner besides its tests: job start to the shard's step and after it
 # (checkout, disk, the image, the editor install), median 236 + 6 s over 46 shards of runs 44666496445,
@@ -212,6 +215,18 @@ ENGINELIB_PATHS = ("tools/players/package_player.py", "tools/players/package_eng
 ENGINELIB_CMAKE = re.compile(r"PREBUILT_ENGINE|PER_GAME|per.game|ENGINELIB|FINGERPRINT", re.I)
 ENGINELIB_CMAKE_FILES = ("engine/CMakeLists.txt",)
 PATH_LANES = ("linux-clang", "prebuilt-enginelib-linux")
+# The website lane: website/ (the project's site, GitHub Pages) is checked by its own lane only, and only it plans
+# that lane (the owner, 2026-12-06: a site change runs no engine lane, an engine change no site check), but for
+# the lane's own definition: its job in ci.yml (definition_change of the job alone: the workflow's env is the
+# engine builds') and its rule here (a changed line of this file naming the website: website_inputs). Not on a
+# push to main (.github/workflows/website.yml builds and deploys the site when it changes there, and the lane
+# keeps no cache), in the advisory run or the nightly (the engine's tests); in a full run, as every lane
+WEBSITE_PATHS = ("website/*",)
+WEBSITE_JOB = "website"
+# the site's deploy workflow: actionlint (the lint lane) is all that reads it, so it plans lint alone, not the
+# every-lane fallback of a .github/ change
+WEBSITE_WORKFLOW = ".github/workflows/website.yml"
+PLANNER = "tools/ci/plan_lanes.py"
 # the repository variable that runs a pull request's blocking lanes only (off), as the merge queue does, while
 # GitHub's 60 concurrent jobs are the bottleneck: its advisory test lanes run on main after the merge anyway
 PR_ADVISORY_VARIABLE = "PR_ADVISORY_LANES"
@@ -376,7 +391,8 @@ def suite_choice(value) -> tuple[bool, str]:
 def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_out: dict[str, str],
            nightly_out: dict[str, str], advisory=(), superseded_by: tuple[str, str] | None = None,
            full_selection: bool = False, asan_definition: str = "", pr_advisory: bool = True,
-           macos_inputs: str | None = None, enginelib_inputs: str | None = None, affected: bool = True) -> dict:
+           macos_inputs: str | None = None, enginelib_inputs: str | None = None, affected: bool = True,
+           website_inputs: str | None = None) -> dict:
     """The lanes of an event, from check-changed's plan (None: there is none, plan_error says why),
     in LANES order; advisory: ADVISORY_LANES; superseded_by: a newer push to main, and a path it
     changed that builds (newer_push). full_selection (the rollback switch, FULL_SELECTION_VARIABLE):
@@ -388,11 +404,16 @@ def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_o
     not read, so the paths alone, ENGINELIB_PATHS). pr_advisory
     (PR_ADVISORY_VARIABLE): False runs a pull request's blocking lanes only, as the merge queue does.
     affected (AFFECTED_VARIABLE): a pull request and the merge queue run the AFFECTED_LANES' selection and
-    count it in Check (`blocking`), whatever ADVISORY_LANES and pr_advisory say."""
+    count it in Check (`blocking`), whatever ADVISORY_LANES and pr_advisory say. website_inputs: the first input of
+    the website lane (website_inputs; "": none; None: not read, so the paths alone, WEBSITE_PATHS)."""
     gated = affected and event in ("pull_request", "merge_group")
     result = _decide("merge_group" if event == "advisory" else event, plan, plan_error, ci, left_out, nightly_out,
                      full_selection, asan_definition, macos_inputs, enginelib_inputs,
                      select=gated and event == "merge_group")
+    result["lanes"][WEBSITE_JOB] = website_lane(event, plan, website_inputs)
+    result["queue_off"] = [n for n in result["queue_off"] if n != WEBSITE_JOB]
+    if event == "merge_group" and not result["lanes"][WEBSITE_JOB]["run"]:
+        result["queue_off"].append(WEBSITE_JOB)
     result["advisory_off"] = []
     result["build_only"] = []
     result["unbuilt"] = []
@@ -420,6 +441,29 @@ def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_o
                                        and bool(set(advisory) & {*QUEUE_DEFERRABLE, *report.TEST_REPORTS}))
     result["lanes"] = {name: result["lanes"][name] for name in LANES}
     return result
+
+
+def website_path(path: str) -> bool:
+    """A path of the site or its deploy workflow, which no engine lane reads (WEBSITE_PATHS, WEBSITE_WORKFLOW)."""
+    return cc.match(path, WEBSITE_PATHS) or path == WEBSITE_WORKFLOW
+
+
+def website_lane(event: str, plan: dict | None, inputs: str | None) -> dict:
+    """The website lane of an event: for its own inputs (inputs, else the site's paths) on a pull request, a
+    dispatch and in the merge queue, in every full run, never on a push, in the advisory run or the nightly."""
+    if event == "push":
+        return {"run": False, "why": f"push to main: {WEBSITE_WORKFLOW} builds and deploys the site when it changes, "
+                                     "and the lane keeps no cache"}
+    if event in ("advisory", "nightly"):
+        return {"run": False, "why": "the engine's tests only: the site was checked on its pull request and in the merge queue"}
+    if event == "full":
+        return {"run": True, "why": "workflow_dispatch with full: true: every lane"}
+    if plan is None:
+        return {"run": True, "why": "no plan: the lane runs (fail open)"}
+    found = inputs if inputs is not None else next((f for f in plan["files"] if cc.match(f, WEBSITE_PATHS)), "")
+    if found:
+        return {"run": True, "why": f"{found} changed: the site's lint, type check, tests and build"}
+    return {"run": False, "why": f"nothing of the website changed (WEBSITE_PATHS, its job in ci.yml, its rule in {PLANNER})"}
 
 
 def leave_advisory_out(result: dict, advisory: set[str], who: str = "the merge queue", unbuilt: bool = False) -> None:
@@ -579,12 +623,19 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
         fallbacks.extend(plan.get("fallbacks", []))
     else:
         fallbacks.append(f"no plan ({plan_error}): every lane")
-    building = [f for f in files if not cc.ci_reads_nothing(f)] if files is not None else ["(no plan)"]
+    building = [f for f in files if not cc.ci_reads_nothing(f) and not website_path(f)] if files is not None else ["(no plan)"]
     if not building:
+        site = [f for f in files if website_path(f)]
         why = ("no file changed" if not files else
+               f"only the website changed ({site[0]}): the website lane checks it, no other lane reads it" if site else
                f"every changed path ({len(files)}) is one nothing reads (CI_NOTHING_READS): no lane runs")
         for name in LANES[1:]:
             lane(name, False, why)
+        if WEBSITE_WORKFLOW in files and event != "push":
+            lane("lint", True, f"{WEBSITE_WORKFLOW} changed: actionlint checks the workflow")
+        if site and event == "merge_group":
+            # (a planned skip, which Check accepts while the website or lint lane runs)
+            result["queue_off"] += [n for n in LANES[1:] if not lanes[n]["run"]]
         return result
     first = building[0]
     if event == "push":
@@ -609,7 +660,7 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
         result["unit_run"] = {"core": True, "editor": True}
         result["asan_run"] = {"core": True, "editor": True}
         return result
-    github = [f for f in files if f.startswith(".github/")] if files is not None else []
+    github = [f for f in files if f.startswith(".github/") and f != WEBSITE_WORKFLOW] if files is not None else []
     if files is None:
         everything("no plan: every lane (fail open)")
         return result
@@ -857,14 +908,14 @@ def plan_shadow(event: str, plan: dict | None, error: str, shadow_base: str | No
     return (plan, "") if plan else (None, f"no PR-style plan ({error})")
 
 
-def job_blocks(text: str, job: str = ASAN_JOB) -> list[tuple[int, int]]:
-    """The 1-based line ranges of ci.yml that define a lane: its job and the workflow's env (the
+def job_blocks(text: str, job: str = ASAN_JOB, env: bool = True) -> list[tuple[int, int]]:
+    """The 1-based line ranges of ci.yml that define a lane: its job and, with env, the workflow's env (the
     builds' settings), without the comments and blank lines that close a block (the next one's). Empty
     when the job is not found."""
     lines = text.splitlines()
     blocks = []
     for start_re, end_re in ((rf"^  {job}:\s*(#.*)?$", r"^(  [A-Za-z0-9_-]+:\s*(#.*)?|\S.*)$"),
-                             (r"^env:\s*(#.*)?$", r"^\S.*$")):
+                             *([(r"^env:\s*(#.*)?$", r"^\S.*$")] if env else [])):
         start = next((i for i, line in enumerate(lines) if re.match(start_re, line)), None)
         if start is None:
             if "env" not in start_re:
@@ -877,12 +928,12 @@ def job_blocks(text: str, job: str = ASAN_JOB) -> list[tuple[int, int]]:
     return blocks
 
 
-def definition_change(root: Path, base: str, files: list[str], job: str = ASAN_JOB) -> str:
+def definition_change(root: Path, base: str, files: list[str], job: str = ASAN_JOB, env: bool = True) -> str:
     """Where the diff since base changes a lane's definition in ci.yml (job_blocks), or "" when it
     does not. A workflow it cannot read counts as changed (fail open)."""
     if WORKFLOW not in files:
         return ""
-    changed = f"{WORKFLOW} (the {job} job or the workflow's env)"
+    changed = f"{WORKFLOW} (the {job} job or the workflow's env)" if env else f"{WORKFLOW} (the {job} job)"
     old = git(root, "show", f"{base}:{WORKFLOW}")
     diff = git(root, "diff", "-U0", "--no-renames", base, "HEAD", "--", WORKFLOW)
     try:
@@ -891,8 +942,8 @@ def definition_change(root: Path, base: str, files: list[str], job: str = ASAN_J
         return changed if diff.returncode == 0 else f"{WORKFLOW} (unreadable)"
     if diff.returncode != 0:
         return f"{WORKFLOW} (no diff: {diff.stderr.strip()[-120:]})"
-    old_blocks = job_blocks(old.stdout, job) if old.returncode == 0 else []
-    new_blocks = job_blocks(new, job)
+    old_blocks = job_blocks(old.stdout, job, env) if old.returncode == 0 else []
+    new_blocks = job_blocks(new, job, env)
     if not new_blocks or (old.returncode == 0 and not old_blocks):
         return f"{WORKFLOW} (no {job} job found)"
 
@@ -919,6 +970,23 @@ def macos_inputs(root: Path, base: str, files: list[str]) -> str:
     """The first input of the macOS lane in the diff since base, said, or "": a path its build reads
     (macos_path), or ci.yml's macos job or env (definition_change)."""
     return macos_path(files) or definition_change(root, base, files, MACOS_JOB)
+
+
+def website_inputs(root: Path, base: str, files: list[str]) -> str:
+    """The first input of the website lane in the diff since base, said, or "": a path of the site
+    (WEBSITE_PATHS), its job in ci.yml (definition_change, without the workflow's env), or a changed line of
+    PLANNER naming the website (its rule). A diff it cannot read counts as one (fail open)."""
+    site = next((f for f in files if cc.match(f, WEBSITE_PATHS)), "")
+    if site:
+        return site
+    job = definition_change(root, base, files, WEBSITE_JOB, env=False)
+    if job or PLANNER not in files:
+        return job
+    diff = git(root, "diff", "-U0", "--no-renames", base, "HEAD", "--", PLANNER)
+    if diff.returncode != 0:
+        return f"{PLANNER} (no diff: {diff.stderr.strip()[-120:]})"
+    changed = [line for line in diff.stdout.splitlines() if line[:1] in "+-" and not line.startswith(("+++", "---"))]
+    return f"{PLANNER} (the website lane's rule)" if any(re.search("website", line, re.I) for line in changed) else ""
 
 
 def cmake_statements(text: str) -> list[str]:
@@ -977,7 +1045,7 @@ def newer_push(root: Path, head: str, newest: str | None) -> tuple[str, str] | N
     r = git(root, "diff", "--name-only", head_sha, newest_sha)
     if r.returncode != 0:
         return None
-    building = [f for f in r.stdout.splitlines() if f and not cc.ci_reads_nothing(f)]
+    building = [f for f in r.stdout.splitlines() if f and not cc.ci_reads_nothing(f) and not website_path(f)]
     return (newest_sha, building[0]) if building else None
 
 
@@ -1182,7 +1250,7 @@ NAMESPACE_FORCE = "namespace"
 # per max(vCPU, GB / 2), so 96 at 8x16) and free-disk does nothing there; the largest measured use, asan's
 # 55 and android's 44 (docs/testing.md "Job setup"), fits it; the nightly's parity (87) is the one near it.
 # Namespace queues a job past the concurrency limit, so a smaller shape only costs a job its speed
-NAMESPACE_SHAPES = {"lint": "4x8", "linux": "8x16", "unit-": "8x16", "asan-core": "8x16", "asan-editor": "8x16",
+NAMESPACE_SHAPES = {"lint": "4x8", "website": "2x4", "linux": "8x16", "unit-": "8x16", "asan-core": "8x16", "asan-editor": "8x16",
                     "htmlui": "8x16", "smoke": "8x16", "web": "8x16", "android": "8x16", "mcp-": "4x8",
                     "linux-clang": "8x16", "prebuilt-enginelib-linux": "8x16",
                     "windows-editor": "8x16", "windows-engine-glcore": "8x16", "macos": "8x14", "ios": "8x14",
@@ -1315,7 +1383,7 @@ def planned_jobs(doc: dict) -> dict[str, str]:
     """Every job the plan runs, with its OS, by its runs_on name."""
     lanes = doc["lanes"]
     jobs: dict[str, str] = {}
-    for name in ("lint", "linux", "htmlui", "smoke", "web", "android", *PATH_LANES):
+    for name in ("lint", "linux", "htmlui", "smoke", "web", "android", *PATH_LANES, WEBSITE_JOB):
         if lanes[name]["run"]:
             jobs[name] = "linux"
     if lanes["unit"]["run"]:
@@ -1682,10 +1750,11 @@ def main(argv: list[str]) -> int:
 
         mac = macos_inputs(root, plan.get("base") or base, plan.get("files") or []) if plan else None
         lib = enginelib_inputs(root, plan.get("base") or base, plan.get("files") or []) if plan else None
+        site = website_inputs(root, plan.get("base") or base, plan.get("files") or []) if plan else None
         result = decide(args.event, plan, error, ci, left_out, nightly_out, args.advisory.split(),
                         superseded_by=superseded, full_selection=args.full_selection, asan_definition=definition(plan),
                         pr_advisory=args.pr_advisory.strip().lower() != "off", macos_inputs=mac, enginelib_inputs=lib,
-                        affected=args.affected_tests.strip().lower() != "off")
+                        affected=args.affected_tests.strip().lower() != "off", website_inputs=site)
         force, bad_force = parse_force(args.self_hosted)
         notes += [f"self_hosted {b}" for b in bad_force]
         # (a rerun keeps the lanes, on GitHub's runners: route)
