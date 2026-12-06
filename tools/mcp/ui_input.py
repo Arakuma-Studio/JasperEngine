@@ -197,7 +197,7 @@ class Ui:
             item = items[index]
         return item
 
-    async def wait_probe(self, name: str, frames: int = 120, notches: int = 40) -> list:
+    async def wait_probe(self, name: str, frames: int = 120, notches: int = 200) -> list:
         """The UIProbe rect [x0, y0, x1, y1] of `name` once the editor draws it whole (up to `frames`
         editor frames). While it is drawn but clipped at its window's edge (the probe's "clipped"),
         the wheel turns over that window toward it: waiting never unclips it. Fails saying which:
@@ -216,12 +216,14 @@ class Ui:
                                  f"no further toward it ({turned} notches): item {seen[:4]}, visible area {seen[4:]}")
                 clipped = seen
                 down = (y0 + y1) / 2 > (cy0 + cy1) / 2
+                # a notch scrolls about 75 px: a few at once when it is far (up to 8)
+                step = max(1, min(8, int(((y1 - cy1) if down else (cy0 - y0)) // 75) + 1))
                 # over the window's scrollbar, right of its visible area: a scrolling child under the
                 # middle (a list, a curve) would take the notch
-                await Ui.wheel(self, Ui.at(self, [cx1 + SCROLLBAR, (cy0 + cy1) / 2]), 1 if down else -1)
+                await Ui.wheel(self, Ui.at(self, [cx1 + SCROLLBAR, (cy0 + cy1) / 2]), step if down else -step)
                 # the frame that applies the notch, and the one whose probe shows it
                 await self.frames(2)
-                turned += 1
+                turned += step
                 continue
             if waited >= frames:
                 if seen or clipped:
