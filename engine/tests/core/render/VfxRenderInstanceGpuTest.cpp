@@ -276,6 +276,7 @@ namespace {
         Camera camera{&scene};
         InstanceSource source;
         std::vector<std::vector<uint8_t>> patternPixels;
+        std::vector<std::shared_ptr<Texture>> patterns;
 
         void SetUp() override{
             GpuEnvironment::setView(VIEW, VIEW, VIEW, VIEW, Scaling::STRETCH);
@@ -290,8 +291,8 @@ namespace {
                 patternPixels.push_back(noisePixels(i + 1));
                 std::vector<uint8_t>& pixels = patternPixels.back();
                 const std::string id = std::string("vfx-test-pattern-") + names[i];
-                vfx::PatternCache::put(vfx::builtinPatternPath(names[i]),
-                                       Texture(id, TextureData(64, 64, (unsigned int)pixels.size(), ColorFormat::RED, 1, pixels.data())));
+                patterns.push_back(vfx::PatternCache::put(vfx::builtinPatternPath(names[i]),
+                                       Texture(id, TextureData(64, 64, (unsigned int)pixels.size(), ColorFormat::RED, 1, pixels.data()))));
             }
         }
 
@@ -299,6 +300,10 @@ namespace {
             renderSystem()->setVfxQueueSource(nullptr);
             source.instance.reset();
             vfx::ScreenCollector::instance().clear();
+            // the texture pool keeps a pattern's pixels by id, and they are this fixture's: a test that
+            // never drew one left the next test's pattern reading freed memory
+            for (const std::shared_ptr<Texture>& pattern : patterns)
+                pattern->destroy();
             vfx::PatternCache::clear();
             Engine::removeScene(&scene);
             GpuEnvironment::resetView();
