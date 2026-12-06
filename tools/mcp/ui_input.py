@@ -51,6 +51,8 @@ LOADING_FRAMES = 6000
 ROOM = 120
 # a window's visible area ends this far above its rect's bottom (padding, border)
 EDGE = 8
+# a point this far into a window's vertical scrollbar (ImGui's is 14 px wide at 1x)
+SCROLLBAR = 5
 
 
 class Ui:
@@ -184,8 +186,10 @@ class Ui:
             below = area["y"] + area["height"] - (rect["y"] + rect["height"])
             if below >= room:
                 return item
-            # a notch scrolls about 5 text lines (ImGui: 5 x the font size, ~80 px)
-            await Ui.wheel(self, Ui.centre(self, area), max(1, min(4, int((room - below) // 80) + 1)))
+            # a notch scrolls about 5 text lines (ImGui: 5 x the font size, ~80 px); over the window's
+            # scrollbar: a scrolling child under its middle would take the notch
+            await Ui.wheel(self, Ui.at(self, [area["x"] + area["width"] - SCROLLBAR, area["y"] + area["height"] / 2]),
+                           max(1, min(4, int((room - below) // 80) + 1)))
             items = sorted((await self.ed.call("find_ui_item", **query)).get("items", []),
                            key=lambda i: (i["rect"]["y"], i["rect"]["x"]))
             if len(items) <= index or items[index]["rect"]["y"] == rect["y"]:
@@ -212,7 +216,9 @@ class Ui:
                                  f"no further toward it ({turned} notches): item {seen[:4]}, visible area {seen[4:]}")
                 clipped = seen
                 down = (y0 + y1) / 2 > (cy0 + cy1) / 2
-                await Ui.wheel(self, Ui.at(self, [(cx0 + cx1) / 2, (cy0 + cy1) / 2]), 1 if down else -1)
+                # over the window's scrollbar, right of its visible area: a scrolling child under the
+                # middle (a list, a curve) would take the notch
+                await Ui.wheel(self, Ui.at(self, [cx1 + SCROLLBAR, (cy0 + cy1) / 2]), 1 if down else -1)
                 # the frame that applies the notch, and the one whose probe shows it
                 await self.frames(2)
                 turned += 1
