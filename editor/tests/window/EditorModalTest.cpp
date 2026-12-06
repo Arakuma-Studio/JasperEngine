@@ -571,12 +571,12 @@ TEST(EditorModalLoadingTest, ABuildInProgressTakesNeitherTheFocusNorTheKeys) {
     }
 
     // a shortcut pressed meanwhile runs (the dispatcher stops every key while a popup is open)
-    test::RecordingCatalog recording;
+    jasperengine::editor::test::RecordingCatalog recording;
     ShortcutDispatcher dispatcher(recording.catalog);
     ShortcutState state;
     state.popupOpen = PanelAndBuilds::popupOpen();
     const Chord save = Chord::parse("Ctrl+S").value();
-    EXPECT_EQ(dispatcher.process(test::FakeKeys::press(save), state), std::vector<std::string>{"file.save"});
+    EXPECT_EQ(dispatcher.process(jasperengine::editor::test::FakeKeys::press(save), state), std::vector<std::string>{"file.save"});
 
     ResourceProgress::completeBuild(TEST_BUILD);
     editor.frame();
