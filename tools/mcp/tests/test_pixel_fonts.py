@@ -9,7 +9,8 @@
   without a distance field.
 - AC10 test_styles: outline 1/2 through 4/8 neighbours and shadows (1, 1) and (-2, 0) on a monochrome
   and a coloured font at x3; no back pixel covers a face pixel.
-- AC12 test_text_effect: a Text Effect moves bitmap text (both layers) in Play.
+- AC12 test_text_effect: a Text Effect moves bitmap text (both layers) in Play, and a paused Play keeps
+  its pose (Step and Resume go on from it).
 - AC16 test_view_asset, AC17 test_asset_info and test_write_file: the three core tools on fonts.
 - AC20 test_lua: BitmapFont.load, measure equals the drawn Text's size, Text.pixelScale, nil + error.
 - AC23 test_hot_reload: an edited .bitmapfont and an edited sheet reach the Text.
@@ -295,8 +296,7 @@ async def test_text_effect(ed: Editor):
         await ed.call("wait", frames=10)
         # each image is taken held: shot() waits for two equal screenshots, which a moving wave never
         # gives, so it spent its 12 tries (2.1 to 2.4 s of game time) and the images came 2.7 to 3.0 s
-        # apart instead of 0.5, the glyphs back where they were when that was whole cycles (#36). The
-        # editor's Pause is no hold: it shows the plain text and starts the effect again on Resume.
+        # apart instead of 0.5, the glyphs back where they were when that was whole cycles (#36)
         hold = "Engine.timeScale = 0 return Engine.gameTime"
         before = (await ed.call("eval_lua", code=hold))["values"][0]
         _, _, a = await shot(ed)
@@ -314,6 +314,26 @@ async def test_text_effect(ed: Editor):
             # (2 screen px at x2) of a face pixel, however far the wave moved the glyph
             detached = outline_detached(rows, 2)
             ed.check(detached == 0, f"{detached} outline pixels left their faces behind")
+
+        # the editor's Pause shows the frame it paused on, the effect's pose too, at time scale 1
+        # while its frames go by; Step and Resume go on from there, for an effect without Auto Play
+        # as well (owner decision 2026-12-06, found by #802: it showed the plain text, and Resume
+        # started an Auto Play effect again and left this one stopped)
+        await ed.call("eval_lua", code="TextEffect(scene, scene:findEntity('Label')).autoPlay = false")
+        await ed.call("play", action="pause")
+        await ed.call("eval_lua", code="Engine.timeScale = 1")
+        _, _, paused = await shot(ed)
+        await ui_input.frames(ed, 8)
+        _, _, still = await shot(ed)
+        ed.check(paused == b and still == b, "a paused Play keeps the effect's pose: the image before the pause, at the same game time")
+        await ed.call("play", action="step", frames=3)
+        _, _, stepped = await shot(ed)
+        ed.check(stepped != b, "Step moves the effect on")
+        await ed.call("play", action="resume")
+        await ed.call("wait", game_seconds=0.25)
+        playing = (await ed.call("eval_lua", code=hold + ", TextEffect(scene, scene:findEntity('Label')):isPlaying()"))["values"]
+        _, _, resumed = await shot(ed)
+        ed.check(playing[1] is True and resumed != stepped, f"Resume goes on with the effect: playing {playing[1]}")
     finally:
         await ed.call("play", action="stop")
         await ed.call("remove_component", scene=s["scene"], entity=s["label"], component="texteffect")

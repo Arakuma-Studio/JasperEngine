@@ -7503,14 +7503,14 @@ std::vector<editor::SceneScriptSource> editor::Project::collectAllSceneCppScript
 }
 
 void editor::Project::holdPlayScene(Scene* scene, bool hold) const{
-    pauseEngineScene(scene, hold);
+    pauseEngineScene(scene, hold, true);
     // the Animators hold with a paused Play: its frames still update the scene, and an Animator
     // went on advancing while every other animation held (#646). Not in edit mode, where the
     // system's update loads the clips the Inspector and get_animator bind with
     scene->getSystem<AnimatorSystem>()->setPaused(hold);
 }
 
-void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
+void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) const{
     // the scene clock (the water's waves) holds with the bodies; a stopped scene's moves by the
     // Scene view's Always Refresh (updateSceneRender)
     scene->setSceneTimePaused(pause);
@@ -7532,8 +7532,10 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     if (auto voxels = scene->findSystem<VoxelSystem>()) voxels->setPaused(pause);
     // Vertex Animators hold still in edit mode unless their Preview is on
     scene->getSystem<VertexAnimatorSystem>()->setPaused(pause);
-    // and Text Effects unless the Inspector previews them
-    scene->getSystem<UISystem>()->setTextEffectsHeld(pause);
+    // and Text Effects unless the Inspector previews them (the plain text); a paused Play keeps
+    // their pose and goes on from it: held, they started again from 0 on Resume, or not at all
+    if (playHold) scene->getSystem<UISystem>()->setTextEffectsPaused(pause);
+    else scene->getSystem<UISystem>()->setTextEffectsHeld(pause);
     // and no Button gets selected or scaled by its state (Select On Enable waits for Play)
     scene->getSystem<UISystem>()->setEditMode(pause);
     // Video Players play nothing in edit mode (playOnAwake waits for Play)
