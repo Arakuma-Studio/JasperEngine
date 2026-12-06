@@ -103,3 +103,11 @@ export function PlatformIcon({ platform, className }: { platform: DesktopPlatfor
     if (platform === 'macos') return <AppleIcon className={className} />;
     return <LinuxIcon className={className} />;
 }
+
+export function HeartIcon({ className }: IconProps) {
+    return (
+        <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
+            <path d="M12 20.6c-.3 0-.6-.1-.8-.3C5.5 15.5 2.5 12.7 2.5 8.9 2.5 6 4.7 3.8 7.5 3.8c1.8 0 3.4.9 4.5 2.4 1.1-1.5 2.7-2.4 4.5-2.4 2.8 0 5 2.2 5 5.1 0 3.8-3 6.6-8.7 11.4-.2.2-.5.3-.8.3Z" />
+        </svg>
+    );
+}

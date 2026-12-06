@@ -3,7 +3,7 @@ import { animate, stagger } from 'animejs';
 import wordmarkUrl from '../assets/wordmark.svg';
 import { initGlassPointer, refract, supportsRefraction } from '../lib/glass';
 import { LINKS } from '../lib/links';
-import { GitHubIcon } from './Icons';
+import { GitHubIcon, HeartIcon } from './Icons';
 
 type Page = 'home' | 'download' | 'notfound';
 
@@ -47,7 +47,7 @@ export function Nav({ page }: { page: Page }) {
             <div className="wrap">
                 <div className="nav__bar glass" ref={bar}>
                     <a className="nav__brand" href="/" aria-label="JasperEngine home">
-                        <img className="nav__wordmark" src={wordmarkUrl} alt="" width="156" height="30" />
+                        <img className="nav__wordmark" src={wordmarkUrl} alt="" width="208" height="40" />
                     </a>
                     <nav className="nav__links" aria-label="Sections">
                         {SECTIONS.map((s) => (
@@ -61,6 +61,10 @@ export function Nav({ page }: { page: Page }) {
                     </nav>
                     <a className="nav__icon-link" href={LINKS.github} aria-label="JasperEngine on GitHub">
                         <GitHubIcon />
+                    </a>
+                    <a className="btn btn--sponsor btn--small nav__sponsor" href={LINKS.sponsor} aria-label="Sponsor JasperEngine on GitHub Sponsors">
+                        <HeartIcon className="heart" />
+                        <span className="nav__sponsor-label">Sponsor</span>
                     </a>
                     <a
                         className="btn btn--primary btn--small nav__cta"
@@ -89,6 +93,9 @@ export function Nav({ page }: { page: Page }) {
                 ))}
                 <a href={LINKS.features}>Docs</a>
                 <a href={LINKS.github}>GitHub</a>
+                <a href={LINKS.sponsor} className="nav__sheet-sponsor">
+                    <HeartIcon className="heart" /> Sponsor JasperEngine
+                </a>
                 <a className="btn btn--primary" href="/download/">
                     Download the editor
                 </a>
@@ -161,6 +168,11 @@ export function Footer() {
                             </li>
                             <li>
                                 <a href={LINKS.contributing}>Contributing</a>
+                            </li>
+                            <li>
+                                <a href={LINKS.sponsor} className="footer__sponsor">
+                                    <HeartIcon className="heart" /> Sponsor
+                                </a>
                             </li>
                             <li>
                                 <a href={LINKS.license}>MIT License</a>

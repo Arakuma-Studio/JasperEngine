@@ -10,6 +10,7 @@ import { refract, supportsRefraction } from '../lib/glass';
 import { LINKS } from '../lib/links';
 import { useMotion } from '../lib/motion';
 import type { NightlyState } from '../lib/releases';
+import { Sponsors } from './Sponsors';
 
 /** Splits a heading into masked words the intro can lift one by one, in the prerendered HTML itself. */
 export function Words({ text, start = 0 }: { text: string; start?: number }) {
@@ -258,6 +259,7 @@ export function Hero({ state }: { state: NightlyState }) {
                     </div>
                 </div>
             </div>
+            <Sponsors />
             <div className="wrap showcase" id="editor">
                 <div className="showcase__copy">
                     <h2 className="h2" data-reveal>
