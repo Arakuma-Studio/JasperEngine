@@ -63,6 +63,7 @@ Before editing these paths, read the rule file:
 - `tools/fixtures`, `tools/test-projects`: committed projects the tests use.
 - `tools`: build, test and generator scripts.
 - `docker`: the build images.
+- `website`: the project website (GitHub Pages).
 
 A game is a prebuilt player plus cooked scenes and assets, or, when compiled, `engine/project` plus
 the same cooked content and the C++ script bindings the editor generates.

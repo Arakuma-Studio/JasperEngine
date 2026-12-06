@@ -90,6 +90,7 @@ LANE_TITLES = {
     "windows": "Windows MSVC build",
     "macos": "macOS build (Apple Clang)",
     "ios": "iOS Xcode build",
+    "website": "website (lint, type check, tests, build)",
 }
 
 
