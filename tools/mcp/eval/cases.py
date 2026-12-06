@@ -499,6 +499,25 @@ CASES = [
                               "args": {"settings": {"physics_2d_continuous_chains": True}}}]},
         "max_turns": 10,
     },
+    {
+        "id": "bad_new_scene_chain_sweep_default",
+        "kind": "bad",
+        "what_happened": "An old project's new scenes start with the 2D sweeps off, as its old scenes; a user who wanted "
+                         "every scene they create from now on to stop fast landings at tile outlines changed one scene "
+                         "instead of the project's New Scenes default.",
+        "text_at_issue": "jasper://docs/physics 'World settings': a scene created in a project starts with Project "
+                         "Settings > Physics 2D > New Scenes (physics2d.new_scene_continuous_chains / _pairs)",
+        "source": "owner decision 2026-12-05 (new projects: both on)",
+        "files": GAME_FILES,
+        "prompt": "From now on, every new scene I create in this project should have fast bodies stop at Tilemap Collider "
+                  "2D outlines instead of sinking in for a step. Leave the existing scenes as they are.",
+        "mocks": [{"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+            "Set 1 setting(s); project.yaml saved.", {"changed": ["physics2d.new_scene_continuous_chains"]})}],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"physics2d.new_scene_continuous_chains": True}}}],
+                   "must_not_call": ["set_scene_settings"]},
+        "max_turns": 10,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",
@@ -2558,6 +2577,24 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 1004}}], "must_not_call": ["create_entity"]},
         "max_turns": 10,
+        "id": "bad_new_scene_shot_without_a_camera",
+        "kind": "bad",
+        "what_happened": "A scene made with create_scene has no camera (no-camera spec): an agent built a level in it and "
+                         "screenshotted the Game view, which draws no world without one. create_scene's next says so.",
+        "text_at_issue": "create_scene next: 'The scene has no camera: ... until create_entity {type: \"camera\"} adds one'",
+        "source": "no-camera spec (owner decision 2026-12-05)",
+        "prompt": "Make a new 3D scene scenes/Yard.scene with a cube on a plane, then show me how it looks in the Game view.",
+        "mocks": [
+            {"tool": "create_scene", "result": ok("Created scene 7 \"Yard\" (3D) at scenes/Yard.scene.",
+                                                  {"scene": {"id": 7, "name": "Yard", "path": "scenes/Yard.scene"},
+                                                   "next": "The scene has no camera: the Game view and a build draw no world (only "
+                                                           "its UI) until create_entity {type: \"camera\"} adds one, which becomes "
+                                                           "its main camera."})},
+            {"tool": "create_entity", "result": ok("Created GameObject (1002).", {"entity_id": 1002})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scene Yard).", {"view": "game"})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "camera"}}]},
+        "max_turns": 12,
     },
     {
         "id": "bad_ui_atlas_frame_cut_by_hand",

@@ -295,6 +295,10 @@ void createSceneTool(const CallPtr& call) {
     }
     data["in_build"] = scene->inBuild;
     if (exists) data["overwritten"] = true;
+    // the new scene has no camera (the menu's New Scene gives one; this tool leaves it to the caller)
+    if (project->isNoCameraRendering(id))
+        data["next"] = "The scene has no camera: the Game view and a build draw no world (only its UI) until "
+                       "create_entity {type: \"camera\"} adds one, which becomes its main camera.";
     call->ok(std::string(exists ? "Overwrote" : "Created") + " scene " + std::to_string(id) + " \"" + scene->name + "\" (" +
              McpRefs::sceneTypeName(type) + ")" +
              (scene->filepath.empty() ? ", not saved yet (save_scene with a path)" : " at " + data["scene"]["path"].get<std::string>()) +

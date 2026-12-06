@@ -14,6 +14,11 @@ Main:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 96, 90, 0, 1]
+  Main Camera:
+    position: [0, 0, 1]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1]
   Petrify:
     position: [160, 90, 0]
     rotation: [1, 0, 0, 0]
@@ -35,6 +40,11 @@ Level:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  Main Camera:
+    position: [0, 0, 1]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1]
   Statue:
     position: [160, 90, 0]
     rotation: [1, 0, 0, 0]

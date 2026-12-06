@@ -75,6 +75,9 @@ async def setup(ed: Editor):
     ed.require_tools("create_scene", "create_entity", "save_scene", "set_scene_settings", "get_scene_settings")
     made = await ed.call("create_scene", name="ReviewFixes", type="3d")
     STATE["sid"] = made["scene"]["id"]
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", scene=STATE["sid"], type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     await ed.call("save_scene", scene=STATE["sid"], path="scenes/ReviewFixes.scene")
     await ed.call("create_entity", scene=STATE["sid"], name="Ball", type="sphere")
 

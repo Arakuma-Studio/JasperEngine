@@ -3443,6 +3443,16 @@ std::vector<Setting> mcpSettingsTable() {
                         [](Project& p) { return p.isPhysics2DEnabled(); }, [](Project& p, bool v) { p.setPhysics2DEnabled(v); }));
         add(layerCollisionSetting("physics2d.layer_collision_matrix", false));
         add(queriesHitTriggersSetting("physics2d.queries_hit_triggers", true));
+        add(boolSetting("physics2d.new_scene_continuous_chains",
+                        "The Continuous Chains world setting a scene created in this project starts with (a new project: on; a "
+                        "project from before the setting: off, as its scenes). Existing scenes keep theirs: set_scene_settings.",
+                        [](Project& p) { return p.getPhysics2DNewSceneSettings().continuousChains; },
+                        [](Project& p, bool v) { Physics2DNewSceneSettings n = p.getPhysics2DNewSceneSettings(); n.continuousChains = v; p.setPhysics2DNewSceneSettings(n); }));
+        add(boolSetting("physics2d.new_scene_continuous_pairs",
+                        "The Continuous Pairs world setting a scene created in this project starts with (a new project: on; a "
+                        "project from before the setting: off, as its scenes). Existing scenes keep theirs: set_scene_settings.",
+                        [](Project& p) { return p.getPhysics2DNewSceneSettings().continuousPairs; },
+                        [](Project& p, bool v) { Physics2DNewSceneSettings n = p.getPhysics2DNewSceneSettings(); n.continuousPairs = v; p.setPhysics2DNewSceneSettings(n); }));
         // ---- navigation (S19; agent types and areas: Window > AI > Navigation, set_navigation_settings)
         add(boolSetting("navigation.include_in_builds", "Recast/Detour in exported builds. Off: navmesh bakes, queries and agents fail; grids still work.",
                         [](Project& p) { return p.getNavigationSettings().includeInBuilds; },
@@ -5206,6 +5216,8 @@ const Placement placements[] = {
     {"physics2d.enabled", "Physics 2D", "", "2D Physics", "box2d rigidbody 2d"},
     {"physics2d.queries_hit_triggers", "Physics 2D", "", "Queries Hit Triggers", "raycast overlap cast trigger sensor querytriggerinteraction 2d"},
     {"physics2d.layer_collision_matrix", "Physics 2D", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
+    {"physics2d.new_scene_continuous_chains", "Physics 2D", "New Scenes", "Continuous Chains", "box2d new scene default continuous chain edge tilemap outline landing sweep"},
+    {"physics2d.new_scene_continuous_pairs", "Physics 2D", "New Scenes", "Continuous Pairs", "box2d new scene default continuous bullet pairs sweep"},
     {"animation.animation_entities", "Animation", "", "Animation Entities", "model clips animation player animator entities auto"},
     {"navigation.include_in_builds", "Navigation", "", "Include in Builds", "navmesh recast detour strip export"},
     {"navigation.crowd_max_agents", "Navigation", "", "Crowd Max Agents", "navmesh agents crowd"},

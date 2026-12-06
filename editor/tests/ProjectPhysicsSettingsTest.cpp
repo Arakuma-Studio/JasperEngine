@@ -8,15 +8,20 @@
 #include <gtest/gtest.h>
 
 #include "Project.h"
+#include "Scene.h"
 #include "Stream.h"
 #include "Workspace.h"
+#include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
 #include "player/PlayerConfig.h"
 #include "registry/PhysicsLayers.h"
 #include "settings/SettingsRegistry.h"
+#include "support/TestTempDir.h"
 
 #include "yaml-cpp/yaml.h"
 
+#include <filesystem>
 #include <string>
 
 namespace ProjectPhysicsSettingsTest_cpp {
@@ -134,6 +139,111 @@ TEST(ProjectPhysicsSettings, GameJsonCarriesQueriesHitTriggers) {
     ASSERT_TRUE(player::PlayerConfig::fromJson(off, read, error)) << error;
     EXPECT_FALSE(read.queriesHitTriggers3D);
     EXPECT_TRUE(read.queriesHitTriggers2D);
+}
+
+namespace {
+
+    bool sweepsOn(const SceneProject* scene, bool& chains, bool& pairs) {
+        if (!scene || !scene->scene) return false;
+        chains = scene->scene->getPhysics2DWorldSettings().continuousChains;
+        pairs = scene->scene->getPhysics2DWorldSettings().continuousPairs;
+        return true;
+    }
+
+}
+
+// Owner decision 2026-12-05 (docs/specs/physics2d-new-scene-defaults.md): a new project writes
+// physics2DNewScenes with both sweeps on, and its first scene and every scene made in it start with
+// Continuous Chains and Continuous Pairs on; the scene file carries them. Red: main before it (the
+// project has no such setting, its scenes start off)
+TEST(ProjectPhysicsSettings, NewProjectScenesStartWithBothSweeps) {
+    jasperengine::test::TestTempDir dir("physics2d-new-project");
+    const std::filesystem::path root = dir.path() / "Game";
+    Project project;
+    project.setSkipProjectLock(true);
+    std::string error;
+    ASSERT_TRUE(project.createProjectAt(root, "Game", &error)) << error;
+    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousChains);
+    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousPairs);
+    const YAML::Node file = YAML::LoadFile((project.getProjectPath() / "project.yaml").string());
+    ASSERT_TRUE(file["physics2DNewScenes"]) << "project.yaml";
+    EXPECT_TRUE(file["physics2DNewScenes"]["continuousChains"].as<bool>());
+    EXPECT_TRUE(file["physics2DNewScenes"]["continuousPairs"].as<bool>());
+
+    ASSERT_FALSE(project.getScenes().empty()) << "a new project starts with a scene";
+    bool chains = false, pairs = false;
+    ASSERT_TRUE(sweepsOn(&project.getScenes().front(), chains, pairs));
+    EXPECT_TRUE(chains) << "the project's first scene";
+    EXPECT_TRUE(pairs);
+
+    for (SceneType type : {SceneType::SCENE_2D, SceneType::SCENE_3D}) {
+        const uint32_t made = project.createSceneNow(type == SceneType::SCENE_2D ? "Level 2D" : "Level 3D", type);
+        ASSERT_TRUE(sweepsOn(project.getScene(made), chains, pairs));
+        EXPECT_TRUE(chains) << "a scene made later";
+        EXPECT_TRUE(pairs);
+        const std::string yaml = YAML::Dump(Stream::encodeScene(project.getScene(made)->scene));
+        EXPECT_NE(yaml.find("physics2DContinuousChains: true"), std::string::npos) << "the scene file carries it";
+        EXPECT_NE(yaml.find("physics2DContinuousPairs: true"), std::string::npos);
+    }
+    for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
+    project.releaseScenes();
+}
+
+// An old project (no physics2DNewScenes) reads both off, writes nothing, and the scenes it makes now
+// start off like its existing ones; the setting rows (Project Settings, set_project_settings) turn
+// one on, undoably, and the next scene follows
+TEST(ProjectPhysicsSettings, OldProjectScenesStayOff) {
+    Project old;
+    Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
+    EXPECT_EQ(old.getPhysics2DNewSceneSettings(), Physics2DNewSceneSettings());
+    EXPECT_FALSE(Stream::encodeProject(&old)["physics2DNewScenes"]) << "off writes nothing";
+
+    jasperengine::test::TestTempDir dir("physics2d-old-project");
+    Project project;
+    project.setSkipProjectLock(true);
+    std::string error;
+    ASSERT_TRUE(project.createProjectAt(dir.path() / "Old", "Old", &error)) << error;
+    // what decoding an old project.yaml gives (above)
+    project.setPhysics2DNewSceneSettings(Physics2DNewSceneSettings());
+    bool chains = true, pairs = true;
+    const uint32_t made = project.createSceneNow("New Level", SceneType::SCENE_2D);
+    ASSERT_TRUE(sweepsOn(project.getScene(made), chains, pairs));
+    EXPECT_FALSE(chains) << "a new scene in an old project plays as its old scenes";
+    EXPECT_FALSE(pairs);
+    EXPECT_EQ(YAML::Dump(Stream::encodeScene(project.getScene(made)->scene)).find("physics2DContinuous"), std::string::npos);
+
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    const SettingRow* row = SettingsRegistry::get().find("physics2d.new_scene_continuous_chains");
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(SettingsRegistry::get().find("physics2d.new_scene_continuous_pairs"), nullptr);
+    ASSERT_TRUE(row->set(ctx, mcp::Json(true), true, error)) << error;
+    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousChains);
+    EXPECT_FALSE(project.getPhysics2DNewSceneSettings().continuousPairs);
+    EXPECT_EQ(row->get(ctx), mcp::Json(true));
+    const uint32_t next = project.createSceneNow("Next Level", SceneType::SCENE_2D);
+    ASSERT_TRUE(sweepsOn(project.getScene(next), chains, pairs));
+    EXPECT_TRUE(chains);
+    EXPECT_FALSE(pairs);
+    ASSERT_TRUE(sweepsOn(project.getScene(made), chains, pairs));
+    EXPECT_FALSE(chains) << "an existing scene keeps its own";
+
+    // the Project Settings rows: one undo step
+    auto* command = new ProjectSettingsValuesCmd(&project, {{"physics2d.new_scene_continuous_pairs", mcp::Json(true)}},
+                                                 "Change New Scene Continuous Pairs");
+    command->setNoMerge();
+    ASSERT_TRUE(project.getProjectCommandHistory()->addCommand(command));
+    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousPairs);
+    ASSERT_TRUE(project.getProjectCommandHistory()->undo());
+    EXPECT_FALSE(project.getPhysics2DNewSceneSettings().continuousPairs);
+
+    const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
+    Project loaded;
+    Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
+    EXPECT_TRUE(loaded.getPhysics2DNewSceneSettings().continuousChains) << yaml;
+    EXPECT_FALSE(loaded.getPhysics2DNewSceneSettings().continuousPairs);
+    for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
+    project.releaseScenes();
 }
 
 }  // namespace ProjectPhysicsSettingsTest_cpp

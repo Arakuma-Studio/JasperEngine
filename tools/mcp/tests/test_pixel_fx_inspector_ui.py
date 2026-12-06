@@ -120,6 +120,7 @@ async def test_setup(ed: Editor):
     (ed.project / TEXTURE).write_bytes(hero_png())
     await ed.call("tool_groups", enable=["editor_ux"])
     scene = (await ed.call("create_scene", name="PixelFx", type="2D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     S["scene"] = scene
     made = await ed.call("create_entity", scene=scene, type="sprite", name="Hero", position=[0, 0, 0],
                          values={"mesh": {M + "baseColorTexture": {"path": TEXTURE, "min_filter": "nearest", "mag_filter": "nearest"}},

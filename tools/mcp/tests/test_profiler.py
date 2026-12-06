@@ -51,6 +51,9 @@ async def red_scene(ed: Editor) -> int:
                   values={"mesh": {"receiveLights": False, "submeshes[0].material.baseColorFactor": [1, 0, 0, 1]}})
     await ed.call("create_entity", scene=scene, type="box", name="Caster", position=[0, 1, 0], select=False)
     await ed.call("set_scene_camera", scene=scene, position=[0, 6, 0.01], target=[0, 0, 0], display=DISPLAY)
+    # the game draws through a camera of its own (no-camera spec): the Scene view's pose
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 6, 0.01], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     await ed.call("wait", frames=10)
     S["scene"] = scene
     return scene

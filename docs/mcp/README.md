@@ -219,7 +219,7 @@ Agents edit code with their own tools, not through MCP file tools:
   [guide/editor-integration.md](guide/editor-integration.md).
 - **Changes are picked up automatically.** The editor watches the project folder (inotify,
   ReadDirectoryChangesW, FSEvents, or polling; hidden folders such as `.jasperengine` and `.git`,
-  `build`, `node_modules` and `trash` skipped) and reloads what an edit touches as it lands
+  `build` and `node_modules` skipped) and reloads what an edit touches as it lands
   ([../hot-reload.md](../hot-reload.md)). Before every tool call the server also takes the
   watcher's changes since the last call (after a flush; when the watcher is off or degraded,
   a stat scan of the project) for Lua, C++, shader, `.material`, HTML UI (`.html`, `.htm`,

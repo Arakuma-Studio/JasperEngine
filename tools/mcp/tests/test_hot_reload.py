@@ -107,6 +107,7 @@ async def test_setup_sprite_with_texture(ed: Editor):
     ed.check_eq(made["path"], TEX)
     scene = await ed.call("create_scene", name="HotReload", type="2d")
     STATE["scene"] = scene["scene"]["id"]
+    await ed.call("create_entity", scene=STATE["scene"], type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     sprite = await ed.call("create_entity", scene=STATE["scene"], type="sprite", name="Board", values={
         "sprite": {"width": 8000, "height": 8000},
         "transform": {"position": [-4000, -4000, 0]},
@@ -546,6 +547,7 @@ async def test_polling_backend():
         ed.check_eq(made["path"], TEX)
         scene = await ed.call("create_scene", name="HotReload", type="2d")
         STATE["scene"] = scene["scene"]["id"]
+        await ed.call("create_entity", scene=STATE["scene"], type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
         await ed.call("create_entity", scene=STATE["scene"], type="sprite", name="Board", values={
             "sprite": {"width": 8000, "height": 8000},
             "transform": {"position": [-4000, -4000, 0]},

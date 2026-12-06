@@ -61,6 +61,21 @@ async def test_old_scenes_render_and_resave_unchanged(ed: Editor):
         if int(before.group(1)) < 10 and b"htmlUiRenderMode:" not in original:
             ed.check_eq(resaved.count(migrated), 1, f"{name}.scene keeps drawing its UI in the camera pass (S92's migration)")
             resaved = resaved.replace(migrated, b"", 1)
+        # scene format 12 (no-camera spec): a 2D scene without a camera got the default camera it drew
+        # through as a "Main Camera" GameObject, the last one, and its main camera: the file without them
+        marker = b"\n    name: Main Camera\n"
+        if int(before.group(1)) < 12 and b"sceneType: scene_2d" in original and marker not in original and marker in resaved:
+            start = resaved.rfind(b"\n  - type: Entity\n", 0, resaved.rfind(marker)) + 1
+            end = start + 1
+            while True:
+                nl = resaved.find(b"\n", end)
+                if nl < 0 or nl + 1 >= len(resaved) or not resaved[nl + 1:nl + 4] == b"   ":
+                    end = len(resaved) if nl < 0 else nl + 1
+                    break
+                end = nl + 1
+            resaved = resaved[:start] + resaved[end:]
+            old_main = re.search(rb"\nmainCamera: [^\n]*", original)
+            resaved = re.sub(rb"\nmainCamera: [^\n]*", old_main.group(0) if old_main else b"", resaved, count=1)
         if resaved != original:
             diff = "".join(difflib.unified_diff(original.decode().splitlines(True), resaved.decode().splitlines(True),
                                                 f"{name}.scene (before S43)", f"{name}.scene (re-saved)", n=1))

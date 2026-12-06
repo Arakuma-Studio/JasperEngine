@@ -74,6 +74,8 @@ async def setup(ed: Editor) -> dict:
                                                    "graphics.scaling_mode": "letterbox"})
     made = await ed.call("create_scene", name="Rec", type="2D", path="scenes/Rec")
     S["scene"] = made["scene"]["id"]
+    # a 2D scene draws its sprites through a camera of its own (no-camera spec)
+    await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera")
     square = (await ed.call("create_entity", scene=S["scene"], type="sprite", name="Square", position=[0, 180, 0],
                             values={"sprite": {"width": 32, "height": 32},
                                     "mesh": {"submeshes[0].material.baseColorFactor": [1, 0, 0, 1]}}))["entity_id"]
@@ -86,6 +88,7 @@ async def script_scene(ed: Editor, name: str, script: str) -> tuple[int, str]:
     """A 2D scene of a red square running `script` (class `name`): its id and the script's path"""
     made = await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}")
     scene = made["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera")
     square = (await ed.call("create_entity", scene=scene, type="sprite", name="Square", position=[320, 180, 0],
                             values={"sprite": {"width": 32, "height": 32},
                                     "mesh": {"submeshes[0].material.baseColorFactor": [1, 0, 0, 1]}}))["entity_id"]

@@ -152,6 +152,9 @@ async def measure(ed: Editor, what: str, ball: int, moves: int = 30) -> None:
 async def test_two_views_keep_their_targets(ed: Editor):
     ed.require_tools("create_scene", "create_entity", "set_scene_settings", "set_scene_camera", "focus_window", "wait", "play", "set_transform")
     await ed.call("create_scene", name="TwoViews", type="3d")
+    # a camera of its own, at the Scene view's start pose (no-camera spec)
+    await ed.call("create_entity", type="camera", name="Main Camera", position=[10, 4, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     ball = (await ed.call("create_entity", name="Ball", type="sphere"))["entity_id"]
     await ed.call("set_scene_settings", settings={"post_processing.bloom_enabled": True, "post_processing.fxaa_enabled": True,
                                                    "post_processing.render_scale": 0.75})

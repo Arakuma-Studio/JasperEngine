@@ -31,9 +31,12 @@ luaDir: scripts
 changedPropertyDefaults: keep
 versionControl:
   lfs: true
+physics2DNewScenes:
+  continuousChains: true
+  continuousPairs: true
 export:
   assetStripping: referencedOnly
-startSceneId: 1642562003
+startSceneId: 3755483552
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -43,4 +46,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 486a59340f530580c8f8047f2b2b7180
+    filepathGuid: 120495344f42e239fa0ebc19094a94fa
