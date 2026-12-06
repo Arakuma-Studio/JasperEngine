@@ -97,7 +97,12 @@ TEST(LuaPhysicsQuery, NonAllocFillsAndClears){
         Physics.overlapSphereNonAlloc(scene, center, 20, t, -1, nil, colliders)
         collectgarbage("collect")
         collectgarbage("stop")
-        local before = collectgarbage("count")
+        -- (warmed up where the measured calls run, after the collect: kGarbagePrelude's reason)
+        local before
+        for i = 1, 2 do
+            Physics.overlapSphereNonAlloc(scene, center, 20, t, -1, nil, colliders)
+        end
+        before = collectgarbage("count")
         for i = 1, 1000 do
             Physics.overlapSphereNonAlloc(scene, center, 20, t, -1, nil, colliders)
         end
@@ -147,9 +152,12 @@ TEST(LuaPhysicsQuery, RaycastXYZFillsAResultWithoutGarbage){
         local function garbage(f)
             collectgarbage("collect")
             collectgarbage("stop")
-            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
-            f()
-            local before = collectgarbage("count")
+            -- after the collect: a full collection shrinks the Lua stack and the call infos, which the
+            -- first nested call regrows; the warm-up calls run where the measured ones do (inside the
+            -- loop, `before` already on the stack: LuaAllocationTest.cpp, kGarbagePrelude)
+            local before
+            for i = 1, 2 do f() end
+            before = collectgarbage("count")
             for i = 1, 1000 do f() end
             local after = collectgarbage("count")
             collectgarbage("restart")
@@ -257,9 +265,12 @@ TEST(LuaPhysicsQuery, NonAlloc2DFillsAndClears){
         local function garbage(f)
             collectgarbage("collect")
             collectgarbage("stop")
-            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
-            f()
-            local before = collectgarbage("count")
+            -- after the collect: a full collection shrinks the Lua stack and the call infos, which the
+            -- first nested call regrows; the warm-up calls run where the measured ones do (inside the
+            -- loop, `before` already on the stack: LuaAllocationTest.cpp, kGarbagePrelude)
+            local before
+            for i = 1, 2 do f() end
+            before = collectgarbage("count")
             for i = 1, 1000 do f() end
             local after = collectgarbage("count")
             collectgarbage("restart")

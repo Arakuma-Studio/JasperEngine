@@ -214,9 +214,12 @@ TEST_F(ScriptLuaTest, StyleClassListDatasetMakeNoGarbage){
         local function garbage(f)
             collectgarbage("collect")
             collectgarbage("stop")
-            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
-            f()
-            local before = collectgarbage("count")
+            -- after the collect: a full collection shrinks the Lua stack and the call infos, which the
+            -- first nested call regrows; the warm-up calls run where the measured ones do (inside the
+            -- loop, `before` already on the stack), else the first measured call may double the stack
+            local before
+            for i = 1, 2 do f() end
+            before = collectgarbage("count")
             for i = 1, 1000 do f() end
             local after = collectgarbage("count")
             collectgarbage("restart")
