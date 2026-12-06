@@ -509,6 +509,10 @@ Each backend test is parameterised over `{Native, Polling}`.
 
 ## Deviations (implementation, feat/s05-file-watcher)
 
+- **R2's names, for every walk** (owner decision 2026-12-06). `build` and `node_modules` are
+  compared as written, not in any case, and every editor walk of the project uses the same rule
+  (`watch::isExcludedName`): a `Build/` folder, which the asset scan and the exports always entered,
+  is watched too, and `node_modules/` is left out by every walk, not only by the watcher.
 - **R2's `trash`** (owner decision 2026-12-05). A folder named `Trash` in any case is watched like
   any other: the name was a bare word, and the trashes it could mean all have hidden names already
   left out (the editor's `.trash` and `.jasperengine/trash`, the desktop's `.Trash-<uid>`, `.Trash`,

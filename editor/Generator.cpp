@@ -3,6 +3,7 @@
 
 #include "Generator.h"
 #include "RepositoryUrl.h"
+#include "io/watch/FileWatcher.h"
 #include "script/DataAsset.h"
 #include "object/FluidSimulation.h"
 #include "component/PrefabComponent.h"
@@ -1245,7 +1246,7 @@ void editor::Generator::writeSourceFiles(const fs::path& projectPath, const fs::
                 // Hidden and build directories hold the generated sources the
                 // target already compiles through PROJECT_SOURCE.
                 const std::string name = it->path().filename().string();
-                if (it->is_directory() && (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path()))) {
+                if (it->is_directory() && (watch::isExcludedName(name) || ExcludedFolders::isExcluded(it->path()))) {
                     it.disable_recursion_pending();
                     continue;
                 }
@@ -2065,7 +2066,7 @@ void collectCppSources(const fs::path& root, std::vector<std::string>& out, std:
         // as script discovery (Generator::writeSourceFiles): hidden and build directories hold
         // generated sources and build trees
         if (it->is_directory(entryEc)) {
-            if (name.empty() || name[0] == '.' || name == "build" || ExcludedFolders::isExcluded(it->path())) {
+            if (watch::isExcludedName(name) || ExcludedFolders::isExcluded(it->path())) {
                 it.disable_recursion_pending();
             }
             continue;

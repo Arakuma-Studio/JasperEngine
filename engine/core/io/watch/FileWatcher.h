@@ -75,10 +75,11 @@ namespace jasperengine {
         // `mtimeNs` (ns since the Unix epoch) is within RACY_STAMP_WINDOW of now (or ahead of it)
         JASPERENGINE_API bool isRacyStamp(int64_t mtimeNs);
 
-        // The watch exclusions (S05 R2): a name starting with '.' (the editor's .trash and
-        // .jasperengine/trash, the desktop trash: .Trash-<uid>, .Trash, .Trashes), and build and
-        // node_modules in any case. Applied to every component. A folder named Trash is an asset
-        // folder like any other (to leave it out: Excluded Folders).
+        // The folders no project walk enters, the watcher's and every editor scan's (S05 R2): a
+        // name starting with '.' (.jasperengine, .git, the editor's .trash, the desktop trash:
+        // .Trash-<uid>, .Trash, .Trashes), build (the editor's and CMake's build trees) and
+        // node_modules, both as written: Build/ or Trash/ are asset folders like any other (to leave
+        // one out: Excluded Folders). Applied to every component, at any depth.
         JASPERENGINE_API bool isExcludedName(const std::string& name);
         // Whether `path` (under `root`) has an excluded component below the root, or the
         // application's predicate excludes it. Lexical, no filesystem call (no fs::relative: a

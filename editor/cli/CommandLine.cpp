@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "animation/ClipReport.h"
+#include "io/watch/FileWatcher.h"
 #include "component/Transform.h"
 #include "animation/ClipOptimize.h"
 #include "animation/ClipStatistics.h"
@@ -2983,7 +2984,7 @@ fs::path findServedCopy(const fs::path& assets, const std::string& url) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string entry = it->path().filename().string();
-        if (it->is_directory(ec) && !entry.empty() && (entry[0] == '.' || entry == "build" || ExcludedFolders::isExcluded(it->path()))) {
+        if (it->is_directory(ec) && (watch::isExcludedName(entry) || ExcludedFolders::isExcluded(it->path()))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -4209,7 +4210,7 @@ namespace {
                 break;
             const fs::path& path = it->path();
             const std::string name = path.filename().string();
-            if (it->is_directory(ec) && (name == "build" || name == "out" || (!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path))) {
+            if (it->is_directory(ec) && (watch::isExcludedName(name) || name == "out" || ExcludedFolders::isExcluded(path))) {
                 it.disable_recursion_pending();
                 continue;
             }

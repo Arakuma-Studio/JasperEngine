@@ -49,8 +49,8 @@ namespace jasperengine::editor {
         // "hero.png.meta" -> "hero.png"
         static std::filesystem::path assetPathForMeta(const std::filesystem::path& metaPath);
 
-        // A directory below the project the asset scan never enters: names starting with '.'
-        // (.jasperengine, .trash, .git) and build/, the set Project::findProjectFiles skips
+        // A directory below the project the asset scan never enters: the file watcher's and every
+        // project walk's rule (watch::isExcludedName: hidden names, build, node_modules)
         static bool isSkippedDirectory(const std::string& name);
         // A folder below the project holding its own project.yaml: another project (a sample, a
         // test project), whose files are not this project's assets. Never ask it of the project root
