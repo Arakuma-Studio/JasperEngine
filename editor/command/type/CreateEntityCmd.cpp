@@ -567,6 +567,10 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<SpriteComponent>(entity, {});
         // unlit, as Unity's Sprites-Default (#364): Receive Lights lights it
         scene->getComponent<MeshComponent>(entity).receiveLights = false;
+        // its one submesh exists from the start, as a Sprite object's does: MeshSystem makes it
+        // only once the texture has loaded, and until then a material set on it (an MCP
+        // set_properties, the Inspector) was read against the scene's shader
+        scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
 
         SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
         sprite.width = 100;
@@ -790,6 +794,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<FluidSimulationComponent>(entity, {});
         // the simulation's own colours, as any new sprite (unlit)
         scene->getComponent<MeshComponent>(entity).receiveLights = false;
+        // its one submesh from the start (the SPRITE case above)
+        scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
 
         const unsigned int size = sceneProject->sceneType == SceneType::SCENE_3D ? 4 : 512;
         SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
@@ -849,6 +855,8 @@ bool editor::CreateEntityCmd::execute(){
             scene->addComponent<MeshComponent>(entity, {});
             scene->addComponent<SpriteComponent>(entity, {});
             scene->getComponent<MeshComponent>(entity).receiveLights = false;
+            // its one submesh from the start (the SPRITE case above)
+            scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
             SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
             sprite.width = 100;
             sprite.height = 100;

@@ -3,10 +3,12 @@
 
 // What GameObject > Create (CreateEntityCmd) makes, and deleting parts of it: the 3D Object
 // Cone and Quad sizes (#77), an On-Screen Stick whose knob is not clipped by its base (#570),
-// and a Button's label deleted on its own, undoably (#590).
+// a Button's label deleted on its own, undoably (#590), and a new Sprite's one submesh there before
+// any frame builds it (the MCP shader parameters race, #36).
 
 #include "UndoFakeCommand.h"
 
+#include "Catalog.h"
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "command/type/CreateEntityCmd.h"
@@ -157,6 +159,24 @@ TEST_F(CreateEntityCmdTest, AButtonLabelDeletesAloneAndUndoGivesItBack) {
     ASSERT_TRUE(history()->addCommandNoMerge(new DeleteEntityCmd(project.get(), scene->id, button)));
     EXPECT_FALSE(scene->scene->isEntityCreated(button));
     EXPECT_FALSE(scene->scene->isEntityCreated(restored));
+}
+
+
+// #36 (test_pixel_fx_inspector_ui's set_properties race): a Sprite made by GameObject > Create has
+// its one submesh at once. MeshSystem made it only when the texture had loaded, so a library shader
+// set on submesh 0 before that was not the one its shader parameters were read against (the
+// scene's, which knows no "outlineColorFrom" choice: "takes a number")
+TEST_F(CreateEntityCmdTest, ASpriteHasItsSubmeshBeforeAnyFrame) {
+    for (EntityCreationType type : {EntityCreationType::SPRITE, EntityCreationType::SPRITE_BATCH, EntityCreationType::FLUID_SIMULATION}) {
+        SCOPED_TRACE(static_cast<int>(type));
+        const Entity sprite = create(type, "Sprite");
+        MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(sprite);
+        EXPECT_EQ(mesh.numSubmeshes, 1u);
+        mesh.submeshes[0].material.shader = "library:sprite";
+        EXPECT_EQ(Catalog::getShaderReferenceForProperty(scene->scene, sprite, ComponentType::MeshComponent,
+                                                         "submeshes[0].material.shaderParams"),
+                  "library:sprite");
+    }
 }
 
 }
