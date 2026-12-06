@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
+
+import yaml
 
 from harness import Editor, ToolError
 from scene_history import MODEL, MODEL_SOURCE, SCENE_INPUTS, Checked, make_prefab
@@ -224,13 +227,40 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
         tree = await h.tree()
         ed.check(any(n == "Kid" for _, n, _ in tree), f"Kid is in the Hierarchy: {tree}")
         scene_file = ed.project / h.rel
+        # when the test last wrote the good file back, and when it pressed Ctrl+S (the report below)
+        marks: dict[str, float] = {}
 
-        async def refused(label: str, message: str) -> None:
+        def put_back() -> None:
+            scene_file.write_bytes(good)
+            marks["good written back"] = time.time()
+
+        def change_report(console: list[dict]) -> str:
+            """What a refused save found changed on disk, so one failure classifies itself: a full
+            save (the guard bypassed: Kid gone, a complete scene), a late or half write, or other"""
+            now = scene_file.read_bytes()
+            a, b = good.decode(errors="replace").splitlines(), now.decode(errors="replace").splitlines()
+            i = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
+            context = (f"first difference at line {i + 1}:\n  good:    " + "\n           ".join(a[max(0, i - 2):i + 3]) +
+                       "\n  on disk: " + "\n           ".join(b[max(0, i - 2):i + 3]))
+            try:
+                doc = yaml.safe_load(now)
+                shape = ("a complete scene" if isinstance(doc, dict) and "entities" in doc and now.endswith(b"\n")
+                         else "YAML without a scene's entities (half written?)")
+            except yaml.YAMLError as e:
+                shape = f"not YAML (half written?): {str(e).splitlines()[0]}"
+            mtime = scene_file.stat().st_mtime
+            times = ", ".join(f"{(mtime - t) * 1000:+.0f} ms after {name}" for name, t in marks.items())
+            lines = [f"[{e.get('type')}] {e.get('message', '')[:300]}" for e in console
+                     if e.get("type") == "error" or "save" in e.get("message", "").lower()]
+            return (f"{len(good)} bytes expected, {len(now)} on disk; 'Kid' {'still in' if b'name: Kid\n' in now else 'MISSING from'} the "
+                    f"file; it is {shape}; modified {times}\n{context}\n  console since: " + ("\n    ".join(lines[-12:]) or "(nothing)"))
+
+        async def refused(label: str, message: str, console: list[dict] | None = None) -> None:
             print(f"[guard] {label}: {message[:400]}")
             if "left out" not in message or "Kid" not in message:
                 h.problem(f"{label}: the error names the GameObject left out: {message[:600]}")
             if scene_file.read_bytes() != good:
-                h.problem(f"{label}: the file on disk changed")
+                h.problem(f"{label}: the file on disk changed: {change_report(console or [])}")
 
         # Play of the scene as saved (not modified: no save first), so its snapshot is what refuses
         await ed.console_since(None)
@@ -243,7 +273,7 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
         else:
             errors = " ".join(e["message"] for e in await ed.console_since() if e.get("type") == "error")
             await refused("play", r.text + " " + errors)
-        scene_file.write_bytes(good)
+        put_back()
 
         # the build cooks the scene as its file would hold it: it refuses too, writing nothing
         out = ed.scratch.root / "guard-build"
@@ -254,7 +284,7 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
             h.problem(f"build_project: the export went on: {r.text[:300]}")
         else:
             await refused("build_project", r.text)
-        scene_file.write_bytes(good)
+        put_back()
 
         # modified now (a script's moveChildToIndex is not an edit), for the saves of modified scenes
         await h.entity("cube", "Dirty")
@@ -266,14 +296,14 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
                 h.problem("save_scene: the file was written without Kid")
         except ToolError as e:
             await refused("save_scene", str(e))
-        scene_file.write_bytes(good)
+        put_back()
 
         r = await ed.call_raw("save_scene", {"all": True})
         if not r.is_error:
             h.problem(f"save_scene all: the save went through: {r.text[:300]}")
         else:
             await refused("save_scene all", r.text + " " + json.dumps(r.value))
-        scene_file.write_bytes(good)
+        put_back()
 
         # Ctrl+S: the App's save, the scenes on a thread of their own
         from ui_input import Ui
@@ -281,15 +311,19 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
         ui.focus()
         await ed.call("focus_window", window="scene")
         await ed.console_since(None)
+        marks["Ctrl+S"] = time.time()
         await ui.key("ctrl+s")
         errors = ""
+        console: list[dict] = []
         # frames paced with read-only calls: a project in the temp folder then asks where to save it
         for _ in range(40):
             await ui.frames(5)
-            errors += " ".join(e["message"] for e in await ed.console_since() if e.get("type") == "error")
+            since = await ed.console_since()
+            console += since
+            errors += " ".join(e["message"] for e in since if e.get("type") == "error")
             if "left out" in errors or scene_file.read_bytes() != good:
                 break
-        await refused("Ctrl+S", errors or "(no error in the console)")
+        await refused("Ctrl+S", errors or "(no error in the console)", console)
         status = await ed.call("editor_status")
         if status.get("dialog"):
             # the where-to-save prompt of a project in the temp folder (cancel), or the refused
@@ -297,7 +331,7 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
             dialog = status["dialog"] if isinstance(status["dialog"], dict) else {}
             choices = dialog.get("choices", [])
             await ed.call("respond_dialog", choice="cancel" if "cancel" in choices or not choices else choices[0])
-        scene_file.write_bytes(good)
+        put_back()
 
         r = await ed.call("eval_lua", code=MEND_LUA, allow_edit_mode=True)
         print(f"[guard] mended: {r.get('values')}")
