@@ -44,7 +44,7 @@
 
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
     --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-    --nav-h: 64px;
+    --nav-h: 84px;
 }
 
 *,
@@ -536,7 +536,7 @@ html {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-/* ---------- Nav: light frosted glass over the dark page ---------- */
+/* ---------- Nav: a solid white pill over the dark page ---------- */
 
 .nav {
     position: fixed;
@@ -555,26 +555,19 @@ html {
     align-items: center;
     gap: 6px;
     height: var(--nav-h);
-    padding: 0 10px 0 14px;
+    padding: 0 14px 0 22px;
     pointer-events: auto;
     color: var(--nav-ink);
-    /* Mostly white, so it stays bright over the darkest sections while the page still shows through. */
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.92), rgb(240 243 247 / 0.84));
-    -webkit-backdrop-filter: blur(26px) saturate(1.9);
-    backdrop-filter: blur(26px) saturate(1.9);
-    box-shadow:
-        inset 0 1px 0 rgb(255 255 255 / 0.95),
-        inset 0 -1px 0 rgb(15 20 30 / 0.08),
-        0 14px 36px -14px rgb(0 0 0 / 0.7),
-        0 2px 8px rgb(0 0 0 / 0.28);
+    /* Opaque white, nothing of the page behind it: the owner's call. */
+    background: #fff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.7);
 }
 
-.nav__bar::before {
-    background: linear-gradient(160deg, rgb(255 255 255 / 1), rgb(255 255 255 / 0.4) 40%, rgb(190 200 215 / 0.5));
-}
-
+.nav__bar::before,
 .nav__bar::after {
-    background: radial-gradient(420px circle at var(--mx) var(--my), rgb(255 255 255 / 0.55), transparent 55%);
+    display: none;
 }
 
 .nav :focus-visible {
@@ -589,10 +582,10 @@ html {
     border-radius: 999px;
 }
 
+/* The mark is black line art on white, so on the white bar it reads as one flat mark: no filter. */
 .nav__wordmark {
-    height: 40px;
+    height: 60px;
     width: auto;
-    filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.35)) drop-shadow(0 0 0.5px rgb(0 0 0 / 0.5));
 }
 
 .nav__links {
@@ -726,19 +719,29 @@ html {
 
 .nav .btn--sponsor {
     color: var(--nav-ink);
-    background: rgb(255 255 255 / 0.55);
-    box-shadow:
-        inset 0 0 0 1px rgb(15 20 30 / 0.14),
-        0 1px 2px rgb(15 20 30 / 0.08);
+    background: #fff;
+    box-shadow: inset 0 0 0 1px rgb(15 20 30 / 0.16);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
 
 .nav .btn--sponsor:hover {
-    background: rgb(255 255 255 / 0.85);
+    background: #fdf2f8;
+    box-shadow: inset 0 0 0 1px rgb(219 97 162 / 0.65);
+}
+
+/* On white the Download button needs no glow, only a crisp edge. */
+.nav .btn--primary {
     box-shadow:
-        inset 0 0 0 1px rgb(219 97 162 / 0.6),
-        0 1px 2px rgb(15 20 30 / 0.08);
+        inset 0 1px 0 rgb(255 255 255 / 0.45),
+        inset 0 -1px 0 rgb(0 0 0 / 0.16),
+        0 2px 6px -1px rgb(217 70 28 / 0.45);
+}
+
+.nav .btn {
+    --btn-h: 46px;
+    padding: 0 20px;
+    font-size: 1rem;
 }
 
 .nav__sponsor {
@@ -754,15 +757,14 @@ html {
     gap: 4px;
     --glass-r: var(--r-l);
     color: var(--nav-ink);
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.95), rgb(240 243 247 / 0.92));
-    -webkit-backdrop-filter: blur(30px) saturate(1.8);
-    backdrop-filter: blur(30px) saturate(1.8);
-    box-shadow:
-        inset 0 1px 0 rgb(255 255 255 / 1),
-        0 30px 60px -20px rgb(0 0 0 / 0.8);
+    background: #fff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: 0 30px 60px -20px rgb(0 0 0 / 0.8);
     pointer-events: auto;
 }
 
+.nav__sheet::before,
 .nav__sheet::after {
     display: none;
 }
@@ -797,8 +799,12 @@ html {
     }
 
     .nav__sponsor {
-        width: 44px;
+        width: 46px;
         padding: 0;
+    }
+
+    .nav__wordmark {
+        height: 54px;
     }
 }
 
@@ -812,12 +818,21 @@ html {
         display: inline-grid;
     }
 
-    .nav__cta {
+    .nav__cta,
+    .nav__icon-link {
         display: none;
     }
 
+    :root {
+        --nav-h: 76px;
+    }
+
+    .nav__bar {
+        padding: 0 10px 0 16px;
+    }
+
     .nav__wordmark {
-        height: 36px;
+        height: 52px;
     }
 }
 
@@ -1074,5 +1089,22 @@ html {
 @media (prefers-reduced-motion: no-preference) {
     .js-intro [data-intro] {
         opacity: 0;
+    }
+}
+
+/* Between the phone menu and a wide window the links still fit beside a slightly smaller mark. */
+@media (min-width: 901px) and (max-width: 1100px) {
+    .nav__wordmark {
+        height: 46px;
+    }
+
+    .nav__link {
+        padding: 0 9px;
+    }
+}
+
+@media (max-width: 380px) {
+    .nav__wordmark {
+        height: 44px;
     }
 }

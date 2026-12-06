@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { animate, stagger } from 'animejs';
 import wordmarkUrl from '../assets/wordmark.svg';
-import { initGlassPointer, refract, supportsRefraction } from '../lib/glass';
+import { initGlassPointer } from '../lib/glass';
 import { LINKS } from '../lib/links';
 import { GitHubIcon, HeartIcon } from './Icons';
 
@@ -16,16 +16,10 @@ const SECTIONS = [
 
 export function Nav({ page }: { page: Page }) {
     const [open, setOpen] = useState(false);
-    const bar = useRef<HTMLDivElement>(null);
     const sheet = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        const stopPointer = initGlassPointer();
-        const stopRefract = bar.current && supportsRefraction() ? refract(bar.current, { radius: 32, bezel: 16, strength: 38 }) : null;
-        return () => {
-            stopPointer();
-            stopRefract?.();
-        };
+        return initGlassPointer();
     }, []);
 
     useEffect(() => {
@@ -45,9 +39,9 @@ export function Nav({ page }: { page: Page }) {
     return (
         <header className="nav" data-intro>
             <div className="wrap">
-                <div className="nav__bar glass" ref={bar}>
+                <div className="nav__bar glass">
                     <a className="nav__brand" href="/" aria-label="JasperEngine home">
-                        <img className="nav__wordmark" src={wordmarkUrl} alt="" width="208" height="40" />
+                        <img className="nav__wordmark" src={wordmarkUrl} alt="" width="313" height="60" />
                     </a>
                     <nav className="nav__links" aria-label="Sections">
                         {SECTIONS.map((s) => (

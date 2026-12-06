@@ -40,8 +40,8 @@ const CALLOUTS = [
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-// The fixed nav's bottom edge: its 14px offset plus its 64px height (base.css).
-const NAV_BOTTOM = 78;
+// The fixed nav's bottom edge on wide screens: its 14px offset plus its 84px height (base.css).
+const NAV_BOTTOM = 98;
 
 export function Hero({ state }: { state: NightlyState }) {
     const root = useRef<HTMLElement>(null);
