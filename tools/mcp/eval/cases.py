@@ -2577,6 +2577,27 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_disabled_camera_replaced",
+        "kind": "bad",
+        "what_happened": "A disabled main camera rendered the world anyway; now it renders nothing, as in Unity, and the Game "
+                         "view's next names the camera. An agent seeing an empty image added a second camera instead of turning "
+                         "the scene's own camera back on.",
+        "text_at_issue": "screenshot next: 'its camera (N) is disabled or its GameObject inactive ... set_properties {entity: N, "
+                         "values: {camera: {enabled: true}}} ... turns it on.'",
+        "source": "no-camera spec, disabled camera (owner decision 2026-12-05)",
+        "prompt": "The Game view of scenes/Hangar.scene is empty. Make the hangar visible again.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scene Hangar).",
+                                                {"view": "game", "next": "No camera renders scene \"Hangar\": its camera (1004) is "
+                                                 "disabled or its GameObject inactive, so the game draws only its Background Color "
+                                                 "and UI. set_properties {entity: 1004, values: {camera: {enabled: true}}} or "
+                                                 "set_entity_state {entity: 1004, active: true} turns it on."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s).", {"entity": 1004})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 1004}}], "must_not_call": ["create_entity"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_new_scene_shot_without_a_camera",
         "kind": "bad",
         "what_happened": "A scene made with create_scene has no camera (no-camera spec): an agent built a level in it and "

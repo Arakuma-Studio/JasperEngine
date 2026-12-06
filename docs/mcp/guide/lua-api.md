@@ -1333,7 +1333,7 @@ Entities are plain integers (`0` = none).
 | `addEntityChild(parent, child, changeTransform)` | |
 | `getEntityList()`, `getLastEntity()`, `isParentOf(a, b)`, `findOldestParent(e)` | |
 | `createEntity()`, `destroyEntity(e)` | low level; prefer `GameObject(self.scene)` / `GameObject.destroy` |
-| `camera` | rw property, Entity of the active camera; `setCamera(cameraWrapperOrEntity)` |
+| `camera` | rw property, Entity of the active camera (also when it is disabled: `Camera(scene, scene.camera).rendering` says whether it renders); `setCamera(cameraWrapperOrEntity)` |
 | `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | |
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
@@ -2937,6 +2937,9 @@ height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
 (`TransparencyMode.SORTED` / `ORDER_INDEPENDENT`: weighted blended OIT for alpha-blended materials),
 `oitWeightScale` (`jasper://docs/lighting`).
+`enabled` false (or the GameObject inactive) renders nothing, as in Unity: the scene's camera then
+gives the display its UI only, and the Game view says No cameras rendering. `scene.camera` still names
+it, so a script turns it on again; read-only `rendering` says whether it renders this frame.
 Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
 `getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,

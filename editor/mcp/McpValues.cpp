@@ -1244,7 +1244,16 @@ Json McpValues::toJson(const Quaternion& value) {
 }
 
 std::string McpValues::noCameraNext(const SceneProject* scene) {
-    return "No camera renders scene \"" + (scene ? scene->name : std::string()) +
+    const std::string name = scene ? scene->name : std::string();
+    // a camera of its own that is off renders nothing too (Unity)
+    if (scene && scene->scene && scene->mainCamera != NULL_ENTITY && scene->scene->isEntityCreated(scene->mainCamera) &&
+        scene->scene->findComponent<CameraComponent>(scene->mainCamera)) {
+        const std::string id = std::to_string(scene->mainCamera);
+        return "No camera renders scene \"" + name + "\": its camera (" + id + ") is disabled or its GameObject inactive, so the game "
+               "draws only its Background Color and UI. set_properties {entity: " + id + ", values: {camera: {enabled: true}}} or "
+               "set_entity_state {entity: " + id + ", active: true} turns it on.";
+    }
+    return "No camera renders scene \"" + name +
            "\": the game, as an export, draws only its Background Color and UI. create_entity {type: \"camera\"} adds one.";
 }
 

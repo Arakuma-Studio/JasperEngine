@@ -852,3 +852,10 @@ void Camera::setEnabled(bool enabled){
 bool Camera::isEnabled() const{
     return getComponent<CameraComponent>().enabled;
 }
+
+bool Camera::isRendering() const{
+    const CameraComponent& camera = getComponent<CameraComponent>();
+    if (camera.renderToTexture)
+        return camera.enabled && scene->isEntityActiveInHierarchy(entity);
+    return scene->getCamera() == entity && scene->drawsWorldThrough(entity);
+}

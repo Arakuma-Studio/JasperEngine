@@ -23,9 +23,13 @@ namespace jasperengine{
 
     public:
 
-        // component checkbox (Unity Behaviour.enabled): a disabled Camera is skipped by its system
+        // component checkbox (Unity Behaviour.enabled): a disabled Camera renders nothing (the
+        // scene's camera then gives the display its UI only: No cameras rendering)
         void setEnabled(bool enabled);
         bool isEnabled() const;
+        // renders this frame: enabled, its GameObject active in the hierarchy, and a render-to-texture
+        // camera (into its texture) or the scene's camera (to the display: Scene::drawsWorldThrough)
+        bool isRendering() const;
         Camera(Scene* scene);
         Camera(Scene* scene, Entity entity);
         virtual ~Camera();

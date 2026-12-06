@@ -124,4 +124,28 @@ TEST(DisplayCamera, OwnCameraElseTheDefaultWhichDrawsNoWorld){
     EXPECT_FALSE(scene.isDefaultCamera(fallback));
 }
 
+// A camera that is off (its component disabled, or its GameObject inactive) renders nothing: the
+// display falls back to the default camera, the scene keeps its camera (scripts turn it on again)
+TEST(DisplayCamera, ACameraThatIsOffLeavesTheDisplayToTheDefaultCamera){
+    Scene scene;
+    Camera own(&scene);
+    scene.setCamera(own.getEntity());
+    EXPECT_EQ(scene.getDisplayCamera(), own.getEntity());
+    EXPECT_TRUE(own.isRendering());
+
+    own.setEnabled(false);
+    EXPECT_FALSE(scene.drawsWorldThrough(own.getEntity()));
+    EXPECT_FALSE(own.isRendering());
+    const Entity display = scene.getDisplayCamera();
+    EXPECT_TRUE(scene.isDefaultCamera(display)) << "the default camera draws the display";
+    EXPECT_EQ(scene.getCamera(), own.getEntity()) << "the scene keeps its camera";
+
+    own.setEnabled(true);
+    EXPECT_EQ(scene.getDisplayCamera(), own.getEntity());
+    own.setActive(false);
+    EXPECT_TRUE(scene.isDefaultCamera(scene.getDisplayCamera())) << "an inactive GameObject's camera renders nothing";
+    own.setActive(true);
+    EXPECT_EQ(scene.getDisplayCamera(), own.getEntity());
+}
+
 }  // namespace CameraTest_cpp

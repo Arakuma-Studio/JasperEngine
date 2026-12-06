@@ -58,7 +58,7 @@ float UISystem::getBitmapTextUnit(int pixelScale) const{
     // world text under a Pixels Per Unit: a font pixel is k base pixels, k / PPU units (S41 D2)
     const int ppu = Engine::getPixelsPerUnit();
     if (ppu > 1){
-        CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
+        CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
         if (camera && camera->type != CameraType::CAMERA_UI)
             return (float)k / (float)ppu;
     }

@@ -185,4 +185,60 @@ TEST_F(NoCameraGpu, TheDefaultCameraDrawsTheUIAndNoWorld){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// A disabled camera, or one on an inactive GameObject, renders nothing (Unity): the scene keeps it as
+// its camera and the display gets the UI only; enabled again, the world is back on the next frame.
+TEST_F(NoCameraGpu, ADisabledOrInactiveCameraDrawsTheUIAndNoWorld){
+    JASPER_REQUIRE_GPU();
+    Sprite sprite(&scene);
+    sprite.setTexture("nocamera|white", whiteTexture());
+    sprite.setSize(64, 64);
+    sprite.setColor(1.0f, 0.0f, 0.0f);
+    sprite.setPosition(100.0f, 60.0f, 0.0f);
+    Image image(&scene);
+    image.setTexture("nocamera|white", whiteTexture());
+    image.setSize(40, 40);
+    image.setColor(0.0f, 1.0f, 0.0f);
+    image.setPosition(240.0f, 20.0f, 0.0f);
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_UI);
+    camera.setPosition(0.0f, 0.0f, 1.0f);
+    camera.activate();
+    Engine::setScene(&scene);
+    frames();
+    EXPECT_GT(countColours().red, 300) << "the world through the camera";
+    EXPECT_TRUE(camera.isRendering());
+
+    camera.setEnabled(false);
+    frames();
+    const Counts disabled = countColours();
+    EXPECT_EQ(disabled.red, 0) << "a disabled camera renders no world";
+    EXPECT_GT(disabled.green, 300) << "the UI still draws";
+    EXPECT_EQ(scene.getCamera(), camera.getEntity()) << "it stays the scene's camera";
+    EXPECT_FALSE(camera.isRendering());
+
+    camera.setEnabled(true);
+    frames();
+    EXPECT_GT(countColours().red, 300) << "enabled again: the world on the next frames";
+
+    camera.setActive(false);
+    frames();
+    EXPECT_EQ(countColours().red, 0) << "a camera on an inactive GameObject renders no world";
+    EXPECT_FALSE(camera.isRendering());
+    camera.setActive(true);
+    frames();
+    EXPECT_GT(countColours().red, 300);
+
+    // rendering to a texture, it draws there and nothing to the display (Unity)
+    camera.setRenderToTexture(true);
+    frames();
+    const Counts toTexture = countColours();
+    EXPECT_EQ(toTexture.red, 0) << "a render-to-texture camera draws no world to the display";
+    EXPECT_GT(toTexture.green, 300) << "the UI still draws";
+    EXPECT_TRUE(camera.isRendering()) << "into its texture";
+    camera.setRenderToTexture(false);
+    frames();
+    EXPECT_GT(countColours().red, 300);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace CameraGpuTest_cpp
