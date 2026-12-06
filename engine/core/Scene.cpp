@@ -243,6 +243,14 @@ Entity Scene::getDisplayCamera(){
     return drawsWorldThrough(camera) ? camera : resolveDisplayCamera(NULL_ENTITY);
 }
 
+Entity Scene::getFrameCamera(){
+    const Entity display = getDisplayCamera();
+    if (drawsWorldThrough(display) || camera == NULL_ENTITY || camera == display)
+        return display;
+    const CameraComponent* component = findComponent<CameraComponent>(camera);
+    return component && component->renderToTexture && component->enabled && isEntityActiveInHierarchy(camera) ? camera : display;
+}
+
 bool Scene::isDefaultCamera(Entity camera) const{
     return camera != NULL_ENTITY && camera == defaultCamera;
 }

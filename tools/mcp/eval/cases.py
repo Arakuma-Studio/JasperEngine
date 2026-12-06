@@ -2596,6 +2596,8 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 1004}}], "must_not_call": ["create_entity"]},
         "max_turns": 10,
+    },
+    {
         "id": "bad_new_scene_shot_without_a_camera",
         "kind": "bad",
         "what_happened": "A scene made with create_scene has no camera (no-camera spec): an agent built a level in it and "

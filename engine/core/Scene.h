@@ -236,6 +236,10 @@ namespace jasperengine{
         // else the default camera (the UI only). What draws, and the UI's layout, read it; everything
         // else (the audio listener, scripts' scene.camera, camera shakes) keeps the scene's camera.
         Entity getDisplayCamera();
+        // The camera the frame's world is drawn for (its shadow maps, culled lists, the main camera's
+        // effects): the display camera while it draws a world, else the scene's camera while it
+        // renders into its texture, else the display camera (the UI only)
+        Entity getFrameCamera();
 
         void setBackgroundColor(Vector4 color);
         void setBackgroundColor(float red, float green, float blue);

@@ -5615,7 +5615,7 @@ void RenderSystem::applyPostProcessing(){
     // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
     // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
     // edge, S51 R8); the scale its settings give still applies
-    const Entity mainCamera = scene->getDisplayCamera();
+    const Entity mainCamera = scene->getFrameCamera();
     const CameraComponent* mainCameraComponent = mainCamera != NULL_ENTITY ? scene->findComponent<CameraComponent>(mainCamera) : nullptr;
     const bool uiImage = mainCameraComponent && mainCameraComponent->type == CameraType::CAMERA_UI;
     const PostProcessingTiers tiers = getPostProcessingTiers(settings, postLut.get(), !uiImage);
@@ -19028,7 +19028,7 @@ void RenderSystem::updateSwapchainRedirect(){
     if (redirect != swapchainRedirect){
         swapchainRedirect = redirect;
         // the flip is baked in the MVP matrices
-        if (CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getDisplayCamera())){
+        if (CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getFrameCamera())){
             camera->needUpdate = true;
         }
     }
@@ -19231,7 +19231,7 @@ void RenderSystem::updateMVP(size_t index, Transform& transform, CameraComponent
 uint16_t RenderSystem::getScenePipelines() const{
     uint16_t pipelines = 0;
 
-    Entity mainCameraEntity = scene->getDisplayCamera();
+    Entity mainCameraEntity = scene->getFrameCamera();
     auto cameras = scene->getComponentArray<CameraComponent>();
 
     for (int i = 0; i < cameras->size(); i++){
@@ -19595,7 +19595,7 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     if (transforms->getLastChangedTick() <= gate && cameras->getLastChangedTick() <= gate)
         return LateTransformResult();
 
-    const Entity mainCameraEntity = scene->getDisplayCamera();
+    const Entity mainCameraEntity = scene->getFrameCamera();
     if (!scene->findComponent<CameraComponent>(mainCameraEntity) || !scene->findComponent<Transform>(mainCameraEntity)){
         lateTransformGate = scene->getChangeClock().sample();
         return LateTransformResult();
@@ -19915,7 +19915,7 @@ void RenderSystem::update(double dt){
     // the pipeline mask below depends on the redirect
     updateSwapchainRedirect();
 
-    Entity mainCameraEntity = scene->getDisplayCamera();
+    Entity mainCameraEntity = scene->getFrameCamera();
 
     // The Y flip of an offscreen target is baked in the MVP matrices (isRenderingFlipped),
     // which are only made again when the camera or the object moves. A scene loaded with
@@ -20029,7 +20029,7 @@ void RenderSystem::update(double dt){
         if (!lazy && batchLazyMVP){
             // the stale ones made now with the main camera (ensureBatchMVP would leave them to
             // the per-camera passes)
-            const Entity cameraEntity = scene->getDisplayCamera();
+            const Entity cameraEntity = scene->getFrameCamera();
             CameraComponent* camera = scene->findComponent<CameraComponent>(cameraEntity);
             Transform* cameraTransform = scene->findComponent<Transform>(cameraEntity);
             auto refresh = [&](Entity entity){
@@ -20734,11 +20734,12 @@ void RenderSystem::drawFramePasses(){
     frameShadows.cameraMask = LAYER_MASK_EVERYTHING;
     // the scene's default camera draws no world: none of the scene camera's culled lists and shadow
     // maps (a render-to-texture camera makes its own)
-    const bool mainDrawsWorld = scene->drawsWorldThrough(scene->getDisplayCamera());
-    CameraComponent* frameCamera = mainDrawsWorld ? scene->findComponent<CameraComponent>(scene->getDisplayCamera()) : nullptr;
+    const Entity worldCamera = scene->getFrameCamera();
+    const bool mainDrawsWorld = scene->drawsWorldThrough(worldCamera) || (worldCamera != scene->getDisplayCamera());
+    CameraComponent* frameCamera = mainDrawsWorld ? scene->findComponent<CameraComponent>(scene->getFrameCamera()) : nullptr;
     if (CameraComponent* mainCamera = frameCamera){
         frameShadows.cameraMask = mainCamera->cullingMask;
-        if (Transform* mainCameraTransform = scene->findComponent<Transform>(scene->getDisplayCamera())){
+        if (Transform* mainCameraTransform = scene->findComponent<Transform>(scene->getFrameCamera())){
             JE_PROFILE_SCOPE("Render Instance Views");
             buildInstanceViews(*mainCamera, *mainCameraTransform);
         }
@@ -20757,8 +20758,8 @@ void RenderSystem::drawFramePasses(){
     }
 
     // the frame block the shadow passes' depth programs read: the scene camera's
-    if (CameraComponent* mainCamera = scene->findComponent<CameraComponent>(scene->getDisplayCamera())){
-        if (Transform* mainCameraTransform = scene->findComponent<Transform>(scene->getDisplayCamera())){
+    if (CameraComponent* mainCamera = scene->findComponent<CameraComponent>(scene->getFrameCamera())){
+        if (Transform* mainCameraTransform = scene->findComponent<Transform>(scene->getFrameCamera())){
             updatePassFrame(*mainCamera, *mainCameraTransform);
         }
     }
@@ -20805,7 +20806,7 @@ void RenderSystem::drawFramePasses(){
     // the Scene view shows documents of UI and 2D scenes (canvas in world space); a 3D
     // scene's free camera has no canvas, its documents show in the Game view only
     if (drawEditorOverlays && !rv().secondary){
-        CameraComponent* sceneCamera = scene->findComponent<CameraComponent>(scene->getDisplayCamera());
+        CameraComponent* sceneCamera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
         renderDocuments = sceneCamera && sceneCamera->type != CameraType::CAMERA_PERSPECTIVE;
     }
 #endif
@@ -20975,7 +20976,9 @@ void RenderSystem::drawCameras(bool includeMain){
         if (!cameraTransformPtr)
             continue;
 
-        bool isMainCamera = (cameraEntity == scene->getDisplayCamera());
+        // the display camera, and the scene's camera rendering into its texture (its own pass, with the
+        // main camera's effects, before the display's)
+        bool isMainCamera = (cameraEntity == scene->getDisplayCamera() || cameraEntity == scene->getFrameCamera());
 
         if (isMainCamera != (round == 1)){
             continue; // render-to-texture cameras in the first round, the main one in the second
@@ -21807,7 +21810,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // queue: no depth test or write); the near one goes over the scene, under the UI. Game
     // cameras only (not the editor's Scene view)
     VideoPlayerSystem* videoPlanes = scene->findSystem<VideoPlayerSystem>().get();
-    const Entity videoCamera = pass.entity != NULL_ENTITY ? pass.entity : (isMainCamera ? scene->getDisplayCamera() : NULL_ENTITY);
+    const Entity videoCamera = pass.entity != NULL_ENTITY ? pass.entity : (isMainCamera ? scene->getFrameCamera() : NULL_ENTITY);
     bool videoPlanesAllowed = videoPlanes && videoCamera != NULL_ENTITY && passWorld;
 #ifdef JASPERENGINE_EDITOR
     videoPlanesAllowed = videoPlanesAllowed && !passDrawsOverlays;
@@ -23064,7 +23067,7 @@ void RenderSystem::refreshGroupFadedPoints(){
     auto pointsArray = scene->getComponentArray<PointsComponent>();
     if (pointsArray->size() == 0)
         return;
-    const Entity cameraEntity = scene->getDisplayCamera();
+    const Entity cameraEntity = scene->getFrameCamera();
     CameraComponent* camera = scene->findComponent<CameraComponent>(cameraEntity);
     Transform* cameraTransform = scene->findComponent<Transform>(cameraEntity);
     for (size_t i = 0; i < pointsArray->size(); i++){
