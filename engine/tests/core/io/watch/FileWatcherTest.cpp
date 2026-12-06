@@ -256,6 +256,8 @@ TEST_P(FileWatcherTests, OverflowEmitsRescan) {
 }
 
 TEST_P(FileWatcherTests, ExcludedFoldersCostNothing) {
+    // (the folder holding a deeper build/ is there before: its own arrival is no exclusion's)
+    fs::create_directories(dir.path / "assets" / "level");
     startWatching(true);
     const size_t watchesBefore = service.stats().watches;
     for (const char* name : {".git", "build", "node_modules", ".jasperengine", ".trash", ".Trash-1000", ".Trashes"}) {
