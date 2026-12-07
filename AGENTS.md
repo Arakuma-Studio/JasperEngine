@@ -102,7 +102,6 @@ Run the generator and commit its output:
 | `editor/resources/icons/jasperengine-editor.png`, `editor/resources/icons/jasperengine-editor.ico`, `editor/resources/icons/jasperengine-editor-cmd.ico`, `editor/resources/icons/linux/`, `editor/resources/icons/jasperengine-logo_png.h`, `engine/project/assets/jasperengine.png`, `engine/workspaces/androidstudio/app/src/main/res/mipmap-*/ic_launcher*`, `engine/workspaces/androidstudio/app/src/main/res/values/ic_launcher_background.xml`, `engine/workspaces/xcode/Assets.xcassets/AppIcon.appiconset/`, `engine/workspaces/xcode/macos/AppIcon.icns` | `uv run --no-project --with cairosvg --with pillow python tools/make_logo_art.py`, from `editor/resources/icons/jasperengine-logo.svg` |
 | `docs/images/readme/jasperengine-header.svg` | the same with `--font` (see the script) |
 | `docs/editor/keyboard-shortcuts.md` | the unit test `CommandCatalog.MarkdownReferenceMatchesDocs` with `JASPER_UPDATE_SHORTCUT_DOCS=1`, inside the image (the variable is not forwarded into it) |
-| `website/public/*.png`, `website/src/assets/screens/hero-960.webp`, `website/src/assets/logo-shape.json` | `website/scripts/make-images.mjs` (its header has the command) |
 
 - `tools/lua_api` produces the Lua API data, joined stubs and completion data at build time.
 - Of those, only the input fragments in `engine/core/script/binding/stubs/` are committed.
