@@ -44,6 +44,10 @@ from harness import Editor, skip
 DOUBLE_CLICK_SECONDS = 0.45
 # double clicks sent before double_click(until=...) gives up, and the frames each one's effect gets
 DOUBLE_CLICK_TRIES = 4
+# JASPER_MCP_TEST_SPLIT_DOUBLE_CLICKS=N: the run's first N double clicks are sent as two clicks 0.7 s
+# apart, which ImGui never counts as one (its double-click time is 0.3 s): what two loaded frames
+# between the presses do, made certain, so a test shows whether it survives a lost double click
+_split_double_clicks = [int(os.environ.get("JASPER_MCP_TEST_SPLIT_DOUBLE_CLICKS", "0") or 0)]
 DOUBLE_CLICK_EFFECT_FRAMES = 20
 # frames after an input event: the frame that reads it, and one that draws its effect
 SETTLE_FRAMES = 2
@@ -363,7 +367,11 @@ class Ui:
         for _ in range(max(1, tries)):
             await input_ready(self.ed)
             await self._clear_double_click()
-            self.xdo("click", "--repeat", "2", "--delay", "40", button)
+            if _split_double_clicks[0] > 0:
+                _split_double_clicks[0] -= 1
+                self.xdo("click", "--repeat", "2", "--delay", "700", button)
+            else:
+                self.xdo("click", "--repeat", "2", "--delay", "40", button)
             await self.frames(4)
             self.last_release = time.monotonic()
             if until is None:
