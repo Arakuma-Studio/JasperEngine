@@ -316,6 +316,17 @@ namespace {
         return true;
     }
 
+    // A capture waits for no shader, pipeline or texture being made (spec S32), which is the whole
+    // process's state: an earlier test's pending GPU creation, which only a drawn frame finishes, held
+    // the one frame these tests draw. They read a stand-in frame, so the wait is not theirs to test
+    // (CrashUserGpuTest holds it on purpose)
+    bool creationIdleForTheStandIn() { return true; }
+
+    struct StandInFrameIsIdle {
+        StandInFrameIsIdle() { diag::userreport::setCreationIdleProbeForTesting(&creationIdleForTheStandIn); }
+        ~StandInFrameIsIdle() { diag::userreport::setCreationIdleProbeForTesting(nullptr); }
+    };
+
     // frames of the engine as far as a user report's capture goes: the main queue, then update
     bool pumpUntil(const bool& done) {
         for (int i = 0; i < 2000 && !done; i++) {
@@ -353,6 +364,7 @@ TEST(CrashUser, EncodeLadderFitsTheCap) {
     EXPECT_TRUE(ladder || half) << fitted.width << "x" << fitted.height << " q" << fitted.quality;
 
     // through the draft: nothing fits 1 KiB, so no screenshot and the reason
+    const StandInFrameIsIdle idle;
     captured = noise;
     capturedWidth = 1920;
     capturedHeight = 1080;
@@ -447,6 +459,7 @@ TEST(CrashUserBench, CreateReportWrites) {
     for (size_t i = 0; i < captured.size(); i++) captured[i] = static_cast<uint8_t>((i / 4 % 1920) * 255 / 1919);
     capturedWidth = 1920;
     capturedHeight = 1080;
+    const StandInFrameIsIdle idle;
     bool called = false;
     diag::userreport::begin([&](bool, const std::string&) { called = true; });
     diag::userreport::beforeCaptureFrame();
