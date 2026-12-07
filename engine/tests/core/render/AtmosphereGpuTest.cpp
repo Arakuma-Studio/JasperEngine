@@ -715,6 +715,35 @@ TEST_F(AtmosphereGpu, VolumetricClouds){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// R17: the cloud noise is shared by every scene and goes with the last one using it, so a scene
+// without clouds after one with them holds none (it stayed for the process; the order of the
+// tests decided NothingRunsWithoutAtmosphere)
+TEST_F(AtmosphereGpu, TheCloudNoiseGoesWithTheLastSceneUsingIt){
+    JASPER_REQUIRE_GPU();
+    {
+        Scene cloudy;
+        Camera cloudyCamera(&cloudy);
+        cloudyCamera.setType(CameraType::CAMERA_PERSPECTIVE);
+        cloudyCamera.setPosition(0.0f, 20.0f, 0.0f);
+        cloudyCamera.setTarget(0.0f, 400.0f, -1500.0f);
+        cloudyCamera.setFarClip(50000.0f);
+        cloudyCamera.activate();
+        VolumetricClouds clouds(&cloudy);
+        Engine::setScene(&cloudy);
+        ASSERT_TRUE(settleClouds(cloudy));
+        EXPECT_GT(cloudy.getSystem<RenderSystem>()->getAtmosphereInfo(0).vramBytes, 0u);
+        Engine::removeScene(&cloudy);
+    }
+    Engine::setScene(&scene);
+    Light sun(&scene);
+    buildValley(sun);
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(info().passes.empty());
+    EXPECT_FALSE(info().noiseReady);
+    EXPECT_EQ(info().vramBytes, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // The wrap of a component's weather map is its authored setting, saved with the scene: a draw does
 // not write it (spec S63), and the clouds tile whatever it says
 TEST_F(AtmosphereGpu, AWeatherMapTilesWhateverItsWrap){

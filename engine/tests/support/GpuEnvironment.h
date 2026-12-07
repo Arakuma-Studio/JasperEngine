@@ -32,8 +32,7 @@ namespace jasperengine { namespace test {
 
         // screen = the target size in pixels, canvas = the preferred canvas size
         static void setView(int screenWidth, int screenHeight, int canvasWidth, int canvasHeight, Scaling scaling);
-        // the view every GPU suite starts with (640 x 360, Fit Width): a suite that sets its own
-        // puts it back, and one whose goldens or pixel positions depend on it asks for it
+        // the view every test starts with (640 x 360, Fit Width; GpuViewReset puts it back)
         static void resetView();
 
         // Engine::systemDraw until ready() holds, no shader or pipeline is pending (spec S32) and
@@ -57,6 +56,13 @@ namespace jasperengine { namespace test {
     class GpuTestEnvironment : public ::testing::Environment {
     public:
         void TearDown() override;
+    };
+
+    // gtest listener: a test that set its own view and left it (TerrainWorldGpu's 320 x 180) does not
+    // hand it to the next one, whatever order the tests run in
+    class GpuViewReset : public ::testing::EmptyTestEventListener {
+    public:
+        void OnTestStart(const ::testing::TestInfo&) override;
     };
 
 } }
