@@ -82,9 +82,17 @@ describe('HeroMark', () => {
 });
 
 describe('matcapPixels', () => {
-    it('is black chrome: a dark centre, bright highlights, an opaque texture', () => {
+    it('is white metal for the white parts: bright everywhere, never grey', () => {
         const size = 64;
-        const px = matcapPixels(size);
+        const px = matcapPixels(size, 'white');
+        let darkest = 765;
+        for (let i = 0; i < px.length; i += 4) darkest = Math.min(darkest, px[i]! + px[i + 1]! + px[i + 2]!);
+        expect(darkest / 3).toBeGreaterThan(170);
+    });
+
+    it('is black chrome for the lines: a dark centre, bright highlights, an opaque texture', () => {
+        const size = 64;
+        const px = matcapPixels(size, 'black');
         const at = (x: number, y: number) => Array.from(px.slice((y * size + x) * 4, (y * size + x) * 4 + 4));
         const centre = at(32, 32);
         expect(Math.max(...centre.slice(0, 3))).toBeLessThan(60);

@@ -1,5 +1,5 @@
-// The hero's 3D logo: the logo's line art extruded with a rounded bevel and shaded with a black
-// chrome matcap. Loaded on its own (lib/logo3d.ts) after the page is idle, so three.js never weighs
+// The hero's 3D logo, built like the real one: the white sticker and face as a slab of white metal,
+// and the black line art standing proud of it in black chrome, both extruded with rounded bevels. Loaded on its own (lib/logo3d.ts) after the page is idle, so three.js never weighs
 // on the first paint.
 import {
     DataTexture,
@@ -20,9 +20,12 @@ import {
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import shapeData from '../assets/logo-shape.json';
 import type { LogoScene } from './logo3d';
-import { matcapPixels } from './matcap';
+import { matcapPixels, type Finish } from './matcap';
 
-const DEPTH = 0.26;
+// The black strokes are deeper than the white slab, so they stand out of it on both sides by a few
+// hundredths and catch the light as raised edges; no faces of the two layers lie in the same plane.
+const BLACK_DEPTH = 0.26;
+const WHITE_DEPTH = 0.15;
 const BEVEL = 0.014;
 // The front-on pose the still frame and the rotation centre on: a little turned and tilted, so the
 // bevel and the side walls show.
@@ -36,30 +39,32 @@ function toPoints(flat: number[]): Vector2[] {
     return pts;
 }
 
-function buildGeometry(): BufferGeometry[] {
-    return shapeData.shapes.map((s) => {
+type Layer = { outer: number[]; holes: number[][] }[];
+
+function extrude(layer: Layer, depth: number, bevel: number, bevelThickness: number): BufferGeometry[] {
+    return layer.map((s) => {
         const shape = new Shape(toPoints(s.outer));
         for (const h of s.holes) shape.holes.push(new Path(toPoints(h)));
         // The bevel is centred on the outline (half in, half out), so thin strokes keep their width
         // and the narrow gaps between them stay open.
         const g = new ExtrudeGeometry(shape, {
-            depth: DEPTH,
+            depth,
             bevelEnabled: true,
-            bevelThickness: 0.03,
-            bevelSize: BEVEL,
-            bevelOffset: -BEVEL / 2,
+            bevelThickness,
+            bevelSize: bevel,
+            bevelOffset: -bevel / 2,
             bevelSegments: 4,
             curveSegments: 1,
         });
-        g.translate(0, 0, -DEPTH / 2);
+        g.translate(0, 0, -depth / 2);
         // Smooth across the rounded bevel, sharp at the outline's corners.
         return toCreasedNormals(g, Math.PI / 5);
     });
 }
 
-function matcapTexture(): DataTexture {
+function matcapTexture(finish: Finish): DataTexture {
     const size = 256;
-    const tex = new DataTexture(matcapPixels(size), size, size);
+    const tex = new DataTexture(matcapPixels(size, finish), size, size);
     tex.colorSpace = SRGBColorSpace;
     tex.magFilter = LinearFilter;
     tex.minFilter = LinearFilter;
@@ -80,11 +85,14 @@ export function createLogoScene(host: HTMLElement, { still }: { still: boolean }
     const camera = new PerspectiveCamera(26, 1, 0.1, 50);
     camera.position.set(0, 0, 5.4);
 
-    const texture = matcapTexture();
-    const material = new MeshMatcapMaterial({ matcap: texture });
+    const textures = [matcapTexture('black'), matcapTexture('white')];
+    const [black, white] = textures.map((matcap) => new MeshMatcapMaterial({ matcap }));
     const pivot = new Group();
-    const geometries = buildGeometry();
-    for (const g of geometries) pivot.add(new Mesh(g, material));
+    const lines = extrude(shapeData.black, BLACK_DEPTH, BEVEL, 0.03);
+    const slab = extrude(shapeData.silhouette, WHITE_DEPTH, 0.03, 0.03);
+    for (const g of lines) pivot.add(new Mesh(g, black));
+    for (const g of slab) pivot.add(new Mesh(g, white));
+    const geometries = [...lines, ...slab];
     scene.add(pivot);
 
     const state = { enter: still ? 0 : 1, tiltX: 0, tiltY: 0 };
@@ -159,8 +167,9 @@ export function createLogoScene(host: HTMLElement, { still }: { still: boolean }
             ro.disconnect();
             document.removeEventListener('visibilitychange', onVisibility);
             for (const g of geometries) g.dispose();
-            material.dispose();
-            texture.dispose();
+            black?.dispose();
+            white?.dispose();
+            for (const t of textures) t.dispose();
             renderer.dispose();
             canvas.remove();
         },
