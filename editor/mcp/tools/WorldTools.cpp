@@ -5773,8 +5773,7 @@ void setRectLayoutTool(const CallPtr& call) {
     Target target;
     if (!resolveSceneArg(call, target) || !sceneStopped(call, target)) return;
     // #610: written and read back in the layout the scene holds (the project canvas)
-    std::optional<UISystem::StoredLayout> storedLayout;
-    storedLayout.emplace(target.engineScene()->findSystem<UISystem>().get());
+    UISystem::StoredLayout storedLayout(target.engineScene()->findSystem<UISystem>().get());
     const Json& args = call->args();
     if (!has(args, "items") || !args["items"].is_array() || args["items"].empty()) {
         call->fail("items must be a non-empty array of {entity, anchor, size, position, pivot, margins}.");
@@ -5804,7 +5803,7 @@ void setRectLayoutTool(const CallPtr& call) {
     }
     step.commit();
     // the edit settles in the stored layout before the view's moves it
-    storedLayout.reset();
+    storedLayout.end();
     // The UI system resolves anchors on the next frame
     call->afterFrames(2, [call, target, entities]() {
         UISystem::StoredLayout stored(target.engineScene()->findSystem<UISystem>().get());
