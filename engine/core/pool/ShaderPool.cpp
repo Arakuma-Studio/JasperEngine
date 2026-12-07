@@ -1394,6 +1394,23 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
         }
         shared = entry;
     }
+    if (shared->identity == 0) {
+        // by content: a custom shader's id is the order it was first asked for in this process
+        uint64_t h = 1469598103934665603ull;
+        auto mixIn = [&h](uint64_t value){
+            for (int b = 0; b < 8; b++){
+                h ^= (value >> (b * 8)) & 0xFFu;
+                h *= 1099511628211ull;
+            }
+        };
+        mixIn((uint64_t)shaderType);
+        mixIn(properties);
+        for (char c : getCustomShaderName(customId)){
+            h ^= (unsigned char)c;
+            h *= 1099511628211ull;
+        }
+        shared->identity = h != 0 ? h : 1;
+    }
 
     if (shared->isCreated()){
         return shared;

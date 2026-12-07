@@ -10048,7 +10048,7 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
                 return 0;
             Submesh& submesh = mesh.submeshes[s];
             const ObjectRender& render = depthPipelines ? submesh.depthRender : submesh.render;
-            const uint64_t key = ((uint64_t)render.getPipelineId(pipType) << 32) | VisibleList::mixKey(materialKey(submesh), meshKey(render));
+            const uint64_t key = ((uint64_t)render.getPipelineSortKey(pipType) << 32) | VisibleList::mixKey(materialKey(submesh), meshKey(render));
             return key != 0 ? key : 1;
         };
         // a mesh without extra passes splits into its batchable submeshes, each sorted with its
@@ -10094,7 +10094,9 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
             if (!entry.mesh->loaded || entry.submeshMask == 0)
                 continue;
             Submesh& submesh = entry.mesh->submeshes[(unsigned int)std::countr_zero(entry.submeshMask)];
-            entry.stateKey = ((uint64_t)submesh.render.getPipelineId(pipType) << 32) |
+            // (by content: a pipeline's handle is given as programs finish compiling, so sorting by
+            // it drew same-band objects in another order from run to run)
+            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) |
                              VisibleList::mixKey(materialKey(submesh), meshKey(submesh.render));
         }
         std::sort(visibleEntries.begin(), visibleEntries.end(), OpaqueRenderComparison());

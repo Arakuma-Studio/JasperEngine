@@ -205,6 +205,10 @@ namespace jasperengine{
         // the pipeline types (PipelineType), by bit index
         static constexpr int PIPELINE_TYPES = 17;
         sg_pipeline pipelines[PIPELINE_TYPES];
+        // per pipeline type, its description by content (getPipelineSortKey), set when it is made
+        uint32_t pipelineSortKeys[PIPELINE_TYPES] = {};
+        // the loading shader's ShaderRender::identity (setShader)
+        uint64_t shaderIdentity = 0;
 
         // what setShader, setIndex and addAttribute write, from beginLoad to endLoad or
         // endLoadDynamic only (a description is 808 bytes: every render object kept two for life)
@@ -415,6 +419,10 @@ namespace jasperengine{
         void setImmediatePipelines(bool immediate);
         bool isReady() const;
         uint32_t getPipelineId(PipelineType pipType) const;
+        // the pipeline of the type by its description's content, its shader by identity: equal
+        // for equal pipelines, and the same in every run (getPipelineId's handle is given as
+        // programs finish compiling); 0 when it has none
+        uint32_t getPipelineSortKey(PipelineType pipType) const;
         bool prewarmWith(ShaderRender* shader);
         bool isDrawWaiting() const;
         static uint32_t getWaitingDrawCount();
