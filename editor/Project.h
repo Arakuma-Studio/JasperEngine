@@ -1643,7 +1643,9 @@ namespace jasperengine::editor{
         const PlayPrefabTemplate* getPlayPrefabTemplate(const std::filesystem::path& prefabPath);
         void clearPlayPrefabTemplates();
 
-        void pauseEngineScene(Scene* scene, bool pause) const;
+        // edit mode (pause) or Play (!pause); playHold: a running Play's pause, which keeps the Text
+        // Effects' pose instead of showing the plain text
+        void pauseEngineScene(Scene* scene, bool pause, bool playHold = false) const;
         // a running Play's pause, resume and step: pauseEngineScene and the Animators
         void holdPlayScene(Scene* scene, bool hold) const;
         // Edit mode: every Vertex Animator previewing in an open scene or prefab stage goes back
