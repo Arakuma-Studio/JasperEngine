@@ -24,6 +24,7 @@ import subprocess
 from pathlib import Path
 
 import harness
+import ui_input
 from harness import Editor, REPO
 
 EDITOR = {"project": REPO / "tools" / "fixtures" / "pose-animation", "xvfb": "harness", "ui_probe": True}
@@ -64,12 +65,9 @@ class Ui:
         self.xdo("mouseup", "1")
         await asyncio.sleep(0.5)
 
-    async def focus_x(self):
-        """the editor's X window focused, for xdotool's keys"""
-        ids = self.xdo("search", "--onlyvisible", "--name", "JasperEngine").split()
-        self.ed.check(ids, "the editor's X window")
-        self.xdo("windowfocus", "--sync", ids[-1])
-        await self.frames(6)
+    async def focus_x(self, window: str = "animator") -> dict:
+        """`window` holding the keyboard, for xdotool's keys (ui_input's Ui.focus_window)"""
+        return await ui_input.for_editor(self.ed).focus_window(window)
 
     async def key(self, combo: str):
         *modifiers, last = combo.split("+")
@@ -279,9 +277,8 @@ async def test_mask_asset_inspector(ed: Editor):
 async def test_animator_window_edits(ed: Editor):
     ui = Ui(ed)
     await ed.call("select_entities", entities=["Hero"])
-    r = await ed.call("focus_window", window="animator")
+    r = await ui.focus_x()
     ed.check(r.get("shown"), f"the Animator window shows: {r}")
-    await ui.focus_x()
     await ed.call("wait", frames=10)
     path = await ui.item("animator.path")
     canvas = await ui.item("animator.canvas")
@@ -340,7 +337,7 @@ async def test_animator_window_edits(ed: Editor):
     ed.check('"parameter": "Speed"' in text, "the file has it")
 
     # Ctrl+Z / Ctrl+Y with the window focused: the project history
-    await ed.call("focus_window", window="animator")
+    await ui.focus_x()
     await ui.move(*spot)
     await ui.key("ctrl+z")
     got = await controller(ed)
@@ -372,7 +369,6 @@ async def test_animator_window_live_parameters(ed: Editor):
     try:
         await ed.call("wait", game_seconds=0.3)
         await ed.call("select_entities", entities=["Hero"])
-        await ed.call("focus_window", window="animator")
         await ui.focus_x()
         # the Parameters tab (a click on an unfocused window may only focus it: again until it shows)
         for _ in range(3):
@@ -412,7 +408,6 @@ async def test_delete_goes_to_the_window_not_the_scene(ed: Editor):
     ui = Ui(ed)
     await ed.call("select_entities", entities=["Hero"])
     heroes = len(harness.find_key(await ed.call("find_entities", name="Hero*"), "entities") or [])
-    await ed.call("focus_window", window="animator")
     await ui.focus_x()
     await ed.call("wait", frames=10)
     names = [state["name"] for state in controller_states(await controller(ed))]

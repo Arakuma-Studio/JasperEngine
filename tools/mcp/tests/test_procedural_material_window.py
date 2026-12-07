@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 
 import harness
+import ui_input
 from harness import Editor
 
 EDITOR = {"create": True, "xvfb": "harness", "ui_probe": True}
@@ -88,13 +89,10 @@ async def rect_of(ed: Editor, name: str, what: str, seconds: float = 10.0):
 
 
 async def focus_x(ed: Editor):
-    """the window on the graph (focus_window opens a .procmat in its kind's window), with the X focus"""
-    got = await ed.call("focus_window", window="graph_editor", path=PATH)
+    """the window on the graph (focus_window opens a .procmat in its kind's window) holding the keyboard"""
+    xdo(ed, "version")   # (the harness' Xvfb and xdotool, as every real input here)
+    got = await ui_input.for_editor(ed).focus_window("graph_editor", path=PATH)
     ed.check_eq(got.get("graph"), PATH, f"the graph shown: {got}")
-    ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
-    ed.check(ids, "the editor's X window")
-    xdo(ed, "windowfocus", "--sync", ids[-1])
-    await frames(ed, 6)
 
 
 async def drag_start(ed: Editor, at, to, steps: int = 8):

@@ -30,6 +30,7 @@ import zlib
 from pathlib import Path
 
 import harness
+import ui_input
 from harness import Editor
 
 EDITOR = {"create": True, "xvfb": "harness", "ui_probe": True}
@@ -87,11 +88,9 @@ def xdo(ed: Editor, *args: str) -> str:
 
 
 async def focus_x(ed: Editor, window: str = "sprite_normals") -> None:
-    await ed.call("focus_window", window=window)
-    ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
-    ed.check(ids, "the editor's X window")
-    xdo(ed, "windowfocus", "--sync", ids[-1])
-    await ed.call("wait", frames=6)
+    """`window` holding the keyboard (ui_input's Ui.focus_window)"""
+    xdo(ed, "version")   # (the harness' Xvfb and xdotool, as every real input here)
+    await ui_input.for_editor(ed).focus_window(window)
 
 
 def center(rect):

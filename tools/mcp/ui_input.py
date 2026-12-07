@@ -19,6 +19,9 @@ history row read before its click). Two rules on top of that:
  - a click waits until ImGui's clock has moved past its double-click time since the previous
    release (DOUBLE_CLICK_SECONDS; ImGui's clock is the wall clock between frames). On a busy host
    frames can come in bursts: two clicks a couple of fast frames apart read as a double click;
+ - keys go where the keyboard is: Ui.focus_window returns only once editor_status reports the
+   window holding it (focus_window's own `focused: false` first), so a key never lands on a
+   window or dialog that took the keys back;
  - a press, a key, a wheel turn and typed text wait until the Loading progress modal is down
    (input_ready): it opens while shaders, textures, models or sounds build, and as a modal it
    holds every input meant for the windows under it. A project's first frames build its assets,
@@ -45,6 +48,18 @@ SETTLE_FRAMES = 2
 FRAME_PACER = "##ui_input frame pacer (no such item)"
 # the progress modal's window (editor/window/LoadingWindow.cpp), focused while it is up
 LOADING_MODAL = "Loading"
+# focus_window's windows by the ImGui name editor_status reports for them (windows.focused); one not
+# listed is checked by focus_window's result and editor_status's dialog only (a graph's window is
+# named after its kind)
+FOCUSED_NAMES = {
+    "scene": "###Scene", "animation": "Animation", "animator": "Animator", "inspector": "Inspector",
+    "project": "Project", "hierarchy": "Hierarchy", "console": "Console", "particle_effect": "Particle Effect",
+    "sprite_normals": "Sprite Normal Map", "vertex_animation_baker": "Vertex Animation Baker",
+    "pixel_art_cleanup": "Pixel Art Cleanup", "pose_animation": "Pose Animation", "undo_history": "Undo History",
+    "title_designer": "Title Designer", "vfx_designer": "Visual Effect Designer", "skinning_editor": "Skinning Editor",
+}
+# focus_window tries before a test fails naming who holds the keys
+FOCUS_TRIES = 100
 # a hang guard: a software renderer on a loaded host builds a project's shaders for minutes
 LOADING_FRAMES = 6000
 # pixels under a revealed section header kept in view (reveal(room=ROOM)): its first lines
@@ -100,6 +115,34 @@ class Ui:
     def focus(self) -> None:
         self.xdo("windowactivate", "--sync", self.window)
         self.xdo("windowfocus", "--sync", self.window)
+
+    async def focus_window(self, window: str, expect=None, **args) -> dict:
+        """`window` fronted with the keyboard, and the editor's X window focused: returns focus_window's
+        result (with `keys_on`, editor_status's name for the window) once editor_status agrees the window holds the keys (no dialog open, windows.focused
+        naming it: FOCUSED_NAMES, or `expect(name)` for a window it does not list), focusing again
+        while they are elsewhere. A window that already has them costs one focus_window (its frames)
+        and one editor_status. Fails naming who holds the keys after FOCUS_TRIES."""
+        self.focus()
+        name = FOCUSED_NAMES.get(window)
+        check = expect or ((lambda focused: name in focused) if name else (lambda focused: bool(focused)))
+        result, focused, dialog = {}, "", None
+        for _ in range(FOCUS_TRIES):
+            result = await self.ed.call("focus_window", window=window, **args)
+            if result.get("focused") is False:
+                # (focus_window saw the keys elsewhere: its `next` names the holder)
+                await self.frames()
+                continue
+            status = await self.ed.call("editor_status")
+            focused, dialog = status["windows"]["focused"] or "", status.get("dialog")
+            if dialog is None and check(focused):
+                return dict(result, keys_on=focused)
+            # focus_window said the window has the keys, editor_status a call later disagrees
+            print(f"ui_input: focus_window {window} reported the keys, editor_status then named "
+                  f"{focused!r} (dialog {dialog!r})", flush=True)
+            await self.frames()
+        holder = f"the dialog {dialog.get('title', dialog) if isinstance(dialog, dict) else dialog!r}" if dialog else repr(focused or "no window")
+        self.ed.fail(f"focus_window {window} never got the keys in {FOCUS_TRIES} tries: {holder} holds them"
+                     + (f" (focus_window: {result.get('next')})" if result.get("next") else ""))
 
     # -- positions -----------------------------------------------------------------------------
 
