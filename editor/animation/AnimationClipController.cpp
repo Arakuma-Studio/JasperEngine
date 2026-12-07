@@ -211,21 +211,36 @@ namespace{
         if (project->resolveRegistryClipRefs(sceneProject->scene, true)) sceneProject->isModified = true;
     }
 
-    void chainTimeline(){
-        std::function<void(size_t, bool)> modified = CommandHistory::onSceneModified;
-        CommandHistory::onSceneModified = [modified](size_t id, bool structural){
+    // the listeners chainTimeline puts in front of CommandHistory's: types of their own, so a
+    // second install finds them there and chains nothing more (twice chained, every change was
+    // counted twice and an undo read as a new step)
+    struct TimelineModified{
+        std::function<void(size_t, bool)> next;
+        void operator()(size_t id, bool structural) const{
             // an undo / redo step (beforeStep marked it) has run: CommandHistory reports it here
             // right after the step, as it does for a new command
             const bool step = timeline().stepping.count(id) > 0;
             if (step) resolveClipRefsAfterStep(id);
-            if (modified) modified(id, structural);
+            if (next) next(id, structural);
             historyChanged(id);
-        };
-        std::function<void(size_t)> before = CommandHistory::beforeStep;
-        CommandHistory::beforeStep = [before](size_t id){
-            if (before) before(id);
+        }
+    };
+
+    struct TimelineBeforeStep{
+        std::function<void(size_t)> next;
+        void operator()(size_t id) const{
+            if (next) next(id);
             timeline().stepping.insert(id);
-        };
+        }
+    };
+
+    void chainTimeline(){
+        if (!CommandHistory::onSceneModified.target<TimelineModified>()){
+            CommandHistory::onSceneModified = TimelineModified{CommandHistory::onSceneModified};
+        }
+        if (!CommandHistory::beforeStep.target<TimelineBeforeStep>()){
+            CommandHistory::beforeStep = TimelineBeforeStep{CommandHistory::beforeStep};
+        }
     }
 
     void installTimeline(Project* project){
