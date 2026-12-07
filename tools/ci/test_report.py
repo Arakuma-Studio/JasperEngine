@@ -27,6 +27,9 @@ Fixtures in tools/ci/fixtures/report/, and where each comes from:
   mcp/mcp.json, mcp-run.log a real tools/mcp/run_tests.py --suite ci --json run of scratch test files
                             (one failure, one skip, one worker crash, one left-out file); the host's
                             checkout prefix was rewritten to /src/
+  mcp/mcp-shard-passing-error.log
+                            trimmed from CI run 47773864846's mcp (5) log: a passing test that prints a tool's
+                            "error: project_unavailable ..." before its PASS line, a failed test, the gate
   web/web-gate.log, web/web/sample-project.log
                             a real tools/web/browser_gate.py run in the web image on a page logging
                             a console error
@@ -334,6 +337,20 @@ class McpTest(unittest.TestCase):
     def test_mcp_run_log_is_not_parsed_twice(self):
         self.assertEqual(report.parse_log(FIXTURES / "mcp" / "mcp-run.log", MCP_REPRO), [])
 
+    def test_a_passing_tests_printed_error_is_not_a_failure(self):
+        failures = report.parse_log(FIXTURES / "mcp" / "mcp-shard-passing-error.log", MCP_REPRO)
+        self.assertEqual(titles(failures), ["mcp_gate: test_ui_render_stats.py::test_render_stats failed: --- end ---"])
+        self.assertEqual([f["kind"] for f in failures], ["gate"])
+
+    def test_output_belongs_to_the_result_line_after_it(self):
+        lines = ["$ x", "error: before any test", "== a.py [chunk 1/1]", "error: printed by a.py::t1",
+                 "PASS a.py::t1 (1.0s)", "FAIL a.py::t2 (2.5s)", "     error: t2's traceback", "error: printed by t3",
+                 "SKIP a.py::t3 (0.0s)  why", "== summary", "FAIL a.py::t2", "error: after the summary"]
+        owners, failed = report.mcp_test_owners(lines)
+        self.assertEqual(owners, ["", "", "", "a.py::t1", "a.py::t1", "a.py::t2", "a.py::t2", "a.py::t3", "a.py::t3",
+                                  "", "", ""])
+        self.assertEqual(failed, {"a.py::t2"})
+
 
 class SmokeAndWebTest(unittest.TestCase):
     def test_compile_failure(self):
@@ -444,6 +461,34 @@ class CollectTest(unittest.TestCase):
         self.assertEqual([f["kind"] for f in data["failures"]], ["test", "test"], "an editor log is no build log")
         self.assertIn(f"Editor logs: `{report.FAILED_LOGS_DIR}/test_tileset.py_test_undo_paint/editor-log.txt`, ",
                       self.summary.read_text())
+
+    def test_a_display_lost_at_shutdown_is_listed_apart_from_the_crashes(self):
+        saved = self.results / "mcp-crash-reports"
+        for folder, files in (("t.py_a-20261207T080201Z-2174", {"crash.txt": "reason: the X display connection was lost (:0)\n",
+                                                                "hang-001.txt": "hang\n",
+                                                                "harness.txt": "kind: display lost at shutdown: the harness ...\n"}),
+                              ("t.py_b-20261207T080300Z-99", {"crash.txt": "reason: SIGSEGV\nsignal: 11\n"
+                                                              "time_utc: 2026-12-07T08:03:00.250Z\nframe: 812\n"})):
+            (saved / folder).mkdir(parents=True)
+            for name, text in files.items():
+                (saved / folder / name).write_text(text)
+        data = report.collect("mcp-5", self.results, self.results / "ci-report" / "mcp-5.json", self.env("failure", MCP_REPRO))
+        self.assertEqual(data["crash_reports"], ["mcp-crash-reports/t.py_b-20261207T080300Z-99/crash.txt"])
+        self.assertEqual(data["display_lost"], ["mcp-crash-reports/t.py_a-20261207T080201Z-2174/crash.txt"])
+        summary = self.summary.read_text()
+        self.assertIn("Display lost at shutdown (the harness was closing the editor; not a crash): "
+                      "`mcp-crash-reports/t.py_a-20261207T080201Z-2174/crash.txt`.", summary)
+        self.assertIn("Crash reports: `mcp-crash-reports/t.py_b-20261207T080300Z-99/crash.txt` "
+                      "(`time_utc 2026-12-07T08:03:00.250Z, frame 812`).", summary)
+        # only a lost display: no crash line, nothing to symbolize
+        shutil.rmtree(saved / "t.py_b-20261207T080300Z-99")
+        self.summary.write_text("")
+        data = report.collect("mcp-5", self.results, self.results / "ci-report" / "mcp-5.json", self.env("failure", MCP_REPRO))
+        self.assertNotIn("crash_reports", data)
+        summary = self.summary.read_text()
+        self.assertIn("Display lost at shutdown", summary)
+        self.assertNotIn("Crash reports", summary)
+        self.assertNotIn("addr2line", summary)
 
     def test_a_lane_without_crash_reports_has_no_such_keys(self):
         (self.results / "mcp-build-ids.txt").write_text("e83a7f98f9678ce82e7375161ab74c90a859749a jasperengine-editor\n")
@@ -752,6 +797,13 @@ class RenderTest(unittest.TestCase):
                       "`mcp-crash-reports/f2/crash.txt`, `mcp-crash-reports/f3/crash.txt` and 2 more.", body)
         self.assertIn("whose build IDs must be `jasperengine-editor` `e83a7f98f9678ce82e7375161ab74c90a859749a`.", body)
         self.assertNotIn("octocat", body)
+
+    def test_report_times_are_fenced(self):
+        mcp = lane_report("mcp-1", "failure", ran=1, failures=[failure("test_a.py::test_x")]) | {
+            "crash_reports": ["mcp-crash-reports/f/crash.txt"],
+            "report_times": {"mcp-crash-reports/f/crash.txt": "frame 3 @octocat `x`", "other": 5}}
+        body = self.render(self.write(mcp))
+        self.assertIn("Crash reports: `mcp-crash-reports/f/crash.txt` (`` frame 3 @\u2060octocat `x` ``).", body)
 
     def test_a_failures_editor_logs_follow_its_repro(self):
         mcp = lane_report("mcp-1", "failure", ran=3, failures=[

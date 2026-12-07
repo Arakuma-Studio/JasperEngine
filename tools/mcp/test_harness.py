@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -140,6 +141,45 @@ class CrashReports(unittest.TestCase):
     def test_nothing_to_save(self):
         self.assertEqual(harness.save_crash_reports(self.reports, self.dest, "x", True), [])
         self.assertFalse(self.dest.exists())
+
+    def test_a_display_lost_while_closing_is_marked_and_no_crash(self):
+        display = "reason: the X display connection was lost (:0)\nproduct: JasperEngine Editor\nversion: x\n"
+        self.folder("1-lost-at-close", {"crash.txt": display, "hang-001.txt": "hang: 1\n"})
+        self.folder("2-lost-before-close", {"crash.txt": display})
+        self.folder("3-segv", {"crash.txt": "reason: SIGSEGV\nsignal: 11\n"})
+        self.folder("4-lost-at-close-v837", {"crash.txt": "reason: the X display connection was lost (:0)\n"
+                                             "time_utc: 2026-12-07T08:02:01.123Z\nframe: 812\n"
+                                             "stack: none (no signal: the editor ends itself when the X display is lost, by design)\n"})
+        closing = time.time()
+        os.utime(self.reports / "2-lost-before-close" / "crash.txt", (closing - 60, closing - 60))
+        harness.save_crash_reports(self.reports, self.dest, "t", False, closing)
+        marked = [p.parent.name for p in self.dest.glob("*/harness.txt")]
+        self.assertEqual(sorted(marked), ["t-1-lost-at-close", "t-4-lost-at-close-v837"])
+        self.assertIn(harness.DISPLAY_LOST_AT_SHUTDOWN, (self.dest / "t-1-lost-at-close" / "harness.txt").read_text())
+        self.assertEqual(self.saved(), ["t-1-lost-at-close", "t-2-lost-before-close", "t-3-segv", "t-4-lost-at-close-v837"],
+                         "all kept")
+        # an editor the harness was not closing: a lost display is a crash like any
+        other = self.tmp / "other"
+        harness.save_crash_reports(self.reports, other, "t", False, None)
+        self.assertEqual(list(other.glob("*/harness.txt")), [])
+
+
+class Shutdown(unittest.TestCase):
+    """An editor busy as its client closes is stopped before its display (its process group) goes."""
+
+    def test_the_display_outlives_a_slow_editor(self):
+        async def run() -> Path:
+            async with Editor(fake=True, create=True, name="Slow", keep=True, env={"FAKE_SLOW_EXIT": "4"}) as ed:
+                await ed.call("editor_status")
+            return ed.scratch.root
+        started = time.monotonic()
+        root = asyncio.run(run())
+        self.addCleanup(shutil.rmtree, root, True)
+        log = (root / "editor.log").read_text() if (root / "editor.log").exists() else ""
+        self.assertIn("display alive at exit: True", log, (root / "editor.stderr.log").read_text()[-2000:])
+        self.assertIn("SIGTERM: stopping after the draw", (root / "editor.stderr.log").read_text(),
+                      "the grace ran out: the editor alone got SIGTERM")
+        self.assertLess(time.monotonic() - started, harness.EDITOR_EXIT_SECONDS)
 
 
 class FailedLogs(unittest.TestCase):
