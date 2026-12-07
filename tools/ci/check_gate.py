@@ -126,7 +126,7 @@ def gate(needs_path: Path, lanes_path: Path | None, reports_dir: Path | None, ad
             elif event == "full":
                 row(job, result, "FAIL: a full run skips no lane", True)
             elif event == "merge_group" and job != "mcp" and ran_any and not advisory_off(job) \
-                    and job not in plan["queue_off"]:
+                    and job not in plan["queue_off"] and report.lane_base(job) not in plan["queue_off"]:
                 row(job, result, "FAIL: the merge queue skips no lane", True)
             else:
                 row(job, result, f"ok (not planned: {lane['why'] or 'no reason given'})", False)
