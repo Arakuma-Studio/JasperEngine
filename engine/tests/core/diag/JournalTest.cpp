@@ -94,7 +94,7 @@ TEST(Journal, FormatsKindAndSortedFields) {
     // at most 12 fields: the smallest keys
     std::vector<std::string> keys;
     for (int i = 0; i < 20; i++) {
-        char key[8];
+        char key[16];   // room for any int: GCC's -Wformat-truncation does not know i < 20
         std::snprintf(key, sizeof(key), "k%02d", 19 - i);
         keys.push_back(key);
     }
