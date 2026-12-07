@@ -22,6 +22,13 @@ namespace jasperengine::htmlui {
 
     ColorFormat colorFormatOf(EffectStateFormat format);
 
+    // The bytes EffectRenderer's passes apply to the step and scatter blocks (u_fs_effectStep in
+    // effects/lib/jfx_state.glsl, u_vs_effectScatter in effects/effect_scatter.vert): sokol reads a
+    // block's declared size from the data, so a block declared larger is read past it
+    // (EffectStatefulTest's UniformBlocksAreAppliedWhole compares each variant's declared sizes)
+    inline constexpr unsigned int kEffectStepBlockBytes = 496;
+    inline constexpr unsigned int kEffectScatterBlockBytes = 32;
+
     // One state image: a 1-sample colour render target without depth
     struct EffectStateImage {
         Framebuffer framebuffer;

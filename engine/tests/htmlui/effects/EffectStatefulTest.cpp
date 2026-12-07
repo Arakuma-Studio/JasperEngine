@@ -14,6 +14,9 @@
 #include "HtmlUIClock.h"
 #include "htmlui/compat/DiagnosticCodes.h"
 #include "htmlui/effects/EffectSimulator.h"
+#include "render/ShaderRender.h"
+#include "shader/ShaderData.h"
+#include "shader/ShaderUniforms.h"
 #include "render/SystemRender.h"
 
 #include <array>
@@ -751,4 +754,60 @@ TEST_F(EffectStatefulHalf, UnsupportedHalfFormatsAreReported){
         EXPECT_NEAR(c[1], 0, 1);
         EffectStatePool::setUnsupportedFormatsForTesting(0);
     }
+}
+
+// Every built-in stateful effect's step and scatter variants declare their uniform blocks no larger
+// than EffectRenderer's passes apply (runPass): sokol reads a block's declared size from the data
+// it is handed, so a larger declaration would be read past that data (closes the one suspect the
+// read of the queue crash of run 47714355363 left open; it was not reproduced)
+TEST_F(EffectStateful, UniformBlocksAreAppliedWhole){
+    size_t variants = 0;
+    for (const EffectManifest* m : EffectRegistry::get().builtins()){
+        if (!m->stateful())
+            continue;
+        ASSERT_TRUE(warmUpEffect(*m)) << m->name;
+        // the pass variants of the forms it draws in (warmUpEffect's): a paint effect's both, a
+        // filter's one; a pass form holds its draw form's properties (EffectManifestParser::passForms)
+        std::vector<std::pair<ShaderKey, uint32_t>> passes;
+        for (bool filterForm : {false, true}){
+            if (!filterForm && m->kind != EffectKind::Paint)
+                continue;
+            const ShaderKey key = EffectRegistry::get().shaderKey(*m, filterForm);
+            for (uint32_t form : EffectManifestParser::passForms(*m, ShaderPool::getPropertiesFromKey(key)))
+                passes.push_back({key, form});
+        }
+        for (const auto& [key, form] : passes){
+            std::shared_ptr<ShaderRender> shader;
+            for (int i = 0; i < 400 && !(shader && shader->isCreated()); i++){
+                shader = ShaderPool::get(ShaderType::UI_EFFECT, form, ShaderPool::getCustomIdFromKey(key));
+                if (!(shader && shader->isCreated()))
+                    beginTestFrame();
+            }
+            ASSERT_TRUE(shader && shader->isCreated()) << m->name << " form " << form;
+            ShaderData& data = shader->shaderData;
+            const std::string what = m->name + " form " + std::to_string(form);
+            // the fixed blocks: exactly what runPass applies
+            const std::pair<const char*, size_t> fixed[] = {
+                {"u_fs_effectFrame", sizeof(EffectFrameBlock)},
+                {"u_fs_effectStep", kEffectStepBlockBytes},
+                {"u_vs_effectScatter", kEffectScatterBlockBytes},
+                {"u_fs_effectTrail", sizeof(EffectInstance::trail)},
+                {"u_fs_effectRipples", sizeof(EffectInstance::ripples)}};
+            for (const auto& [block, applied] : fixed){
+                unsigned int declared = 0;
+                if (data.getUniformBlockMembers(block, declared) && declared > 0)
+                    EXPECT_EQ(declared, applied) << what << ": " << block;
+            }
+            // the parameters: the variant's own block, never empty once declared
+            unsigned int declared = 0;
+            if (data.getUniformBlockMembers("u_fs_effectParams", declared) && declared > 0){
+                CustomUniformBlock params;
+                ASSERT_TRUE(params.resolve(data, "u_fs_effectParams")) << what;
+                EXPECT_GE(params.slot, 0) << what;
+                EXPECT_GE(params.data.size(), (size_t)declared) << what << ": u_fs_effectParams";
+            }
+            variants++;
+        }
+    }
+    EXPECT_GE(variants, 2u) << "no stateful built-in effect was checked";
 }
