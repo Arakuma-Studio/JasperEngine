@@ -42,6 +42,9 @@ from harness import Editor, skip
 
 # ImGui's io.MouseDoubleClickTime is 0.30 s; the margin covers the frame that reads the release
 DOUBLE_CLICK_SECONDS = 0.45
+# double clicks sent before double_click(until=...) gives up, and the frames each one's effect gets
+DOUBLE_CLICK_TRIES = 4
+DOUBLE_CLICK_EFFECT_FRAMES = 20
 # frames after an input event: the frame that reads it, and one that draws its effect
 SETTLE_FRAMES = 2
 # a label no control has: find_ui_item with it only waits its two frames
@@ -346,17 +349,31 @@ class Ui:
             self.xdo("keyup", modifier)
             await self.frames()
 
-    async def double_click(self, point: tuple[int, int] | None = None, button: str = "1") -> None:
+    async def double_click(self, point: tuple[int, int] | None = None, button: str = "1",
+                           until=None, tries: int = DOUBLE_CLICK_TRIES) -> bool:
         """Two clicks inside ImGui's double-click time: both pairs land before the next frame
         (ImGui's queue gives each its own frame, and a double click needs them close in time,
-        so this one is timed by the editor, not paced)."""
+        so this one is timed by the editor, not paced). ImGui counts the second press only if its
+        frame clock moved less than its double-click time since the first, and the queue puts two
+        frames between them: two frames over 0.15 s (a loaded host) lose the double click, as they
+        would a user's. `until`: an async predicate of the double click's effect; the double click
+        is sent again, `tries` times at most, until it holds. Returns whether it held."""
         if point is not None:
             await self._pointer(point)
-        await input_ready(self.ed)
-        await self._clear_double_click()
-        self.xdo("click", "--repeat", "2", "--delay", "40", button)
-        await self.frames(4)
-        self.last_release = time.monotonic()
+        for _ in range(max(1, tries)):
+            await input_ready(self.ed)
+            await self._clear_double_click()
+            self.xdo("click", "--repeat", "2", "--delay", "40", button)
+            await self.frames(4)
+            self.last_release = time.monotonic()
+            if until is None:
+                return True
+            for _ in range(DOUBLE_CLICK_EFFECT_FRAMES // 2):
+                if await until():
+                    return True
+                await self.frames(2)
+            print("ui_input: a double click was not taken (a loaded frame pair?), sent again", flush=True)
+        return False
 
     async def drag(self, start: tuple[int, int], end: tuple[int, int], steps: int = 12,
                    release: bool = True, button: str = "1", modifier: str | None = None) -> None:
