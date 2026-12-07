@@ -39,6 +39,19 @@ namespace {
         return items;
     }
 
+    // an item drawn but cut by its window's visible area: its rect, then that area's
+    using Clipped = std::array<float, 8>;
+
+    std::map<std::string, Clipped>& currentClipped() {
+        static std::map<std::string, Clipped> items;
+        return items;
+    }
+
+    std::map<std::string, Clipped>& writtenClipped() {
+        static std::map<std::string, Clipped> items;
+        return items;
+    }
+
     using Scroll = std::array<float, 2>;
 
     std::map<std::string, Scroll>& currentScroll() {
@@ -87,6 +100,19 @@ namespace {
         return clip.Contains(ImRect(min, max)) && max.x > min.x && max.y > min.y;
     }
 
+    // whole, listed in items; drawn in a shown window but cut at (or past) its visible area's edge,
+    // listed in clipped with that area, so a test scrolls to it instead of waiting for it in vain
+    void note(const std::string& name, const ImVec2& min, const ImVec2& max) {
+        if (visibleInWindow(min, max)) {
+            current()[name] = {min.x, min.y, max.x, max.y};
+            return;
+        }
+        const ImGuiWindow* window = ImGui::GetCurrentWindow();
+        if (!window || window->SkipItems || max.x <= min.x || max.y <= min.y) return;
+        const ImRect clip = window->ClipRect;
+        currentClipped()[name] = {min.x, min.y, max.x, max.y, clip.Min.x, clip.Min.y, clip.Max.x, clip.Max.y};
+    }
+
     std::string jsonString(const std::string& text) {
         std::string out = "\"";
         for (char c : text) {
@@ -105,16 +131,12 @@ bool editor::UIProbe::enabled() {
 
 void editor::UIProbe::item(const std::string& name) {
     if (!enabled()) return;
-    const ImVec2 min = ImGui::GetItemRectMin();
-    const ImVec2 max = ImGui::GetItemRectMax();
-    if (!visibleInWindow(min, max)) return;
-    current()[name] = {min.x, min.y, max.x, max.y};
+    note(name, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
 }
 
 void editor::UIProbe::rect(const std::string& name, float x0, float y0, float x1, float y1) {
     if (!enabled()) return;
-    if (!visibleInWindow(ImVec2(x0, y0), ImVec2(x1, y1))) return;
-    current()[name] = {x0, y0, x1, y1};
+    note(name, ImVec2(x0, y0), ImVec2(x1, y1));
 }
 
 void editor::UIProbe::scroll(const std::string& name) {
@@ -134,12 +156,20 @@ void editor::UIProbe::flush() {
     static unsigned long frame = 0;
     frame++;
     const std::map<std::string, int> begins = multipleBegins();
-    if (current() != written() || currentScroll() != writtenScroll() || begins != writtenBegins() || probeCounts() != writtenProbeCounts()) {
+    if (current() != written() || currentClipped() != writtenClipped() || currentScroll() != writtenScroll() || begins != writtenBegins() ||
+        probeCounts() != writtenProbeCounts()) {
         std::ostringstream json;
         json << "{\"frame\": " << frame << ", \"items\": {";
         bool first = true;
         for (const auto& [name, r] : current()) {
             json << (first ? "" : ", ") << jsonString(name) << ": [" << r[0] << ", " << r[1] << ", " << r[2] << ", " << r[3] << "]";
+            first = false;
+        }
+        json << "}, \"clipped\": {";
+        first = true;
+        for (const auto& [name, c] : currentClipped()) {
+            json << (first ? "" : ", ") << jsonString(name) << ": [" << c[0] << ", " << c[1] << ", " << c[2] << ", " << c[3] << ", " << c[4] << ", "
+                 << c[5] << ", " << c[6] << ", " << c[7] << "]";
             first = false;
         }
         json << "}, \"scroll\": {";
@@ -166,10 +196,12 @@ void editor::UIProbe::flush() {
         options.durability = io::Durability::Cache;
         io::writeFileAtomic(probePath(), json.str(), options);
         written() = current();
+        writtenClipped() = currentClipped();
         writtenScroll() = currentScroll();
         writtenBegins() = begins;
         writtenProbeCounts() = probeCounts();
     }
     current().clear();
+    currentClipped().clear();
     currentScroll().clear();
 }
