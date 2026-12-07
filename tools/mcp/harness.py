@@ -31,6 +31,10 @@ Environment:
     JASPER_XVFB      editor | harness | none   (see Editor's xvfb argument)
     JASPER_FAKE=1    use tools/mcp/fake_server.py instead of the editor (harness self-test)
     JASPER_KEEP_SCRATCH=1   keep scratch directories
+    JASPER_MCP_CRASH_DIR  a directory: each editor's crash reports are copied there as it closes
+                     (save_crash_reports; CI: tools/ci/mcp_shard.sh, as the shard's scratch dirs die with its container)
+    JASPER_MCP_LOG_DIR  a directory: the tail of editor.log and editor.stderr.log of each failed test's
+                     editor, in a folder named by the test (save_failed_logs; CI: tools/ci/mcp_shard.sh)
     JASPER_MCP_URL   when set, Editor() with no project/url attaches to this URL instead
     JASPER_MCP_PERF_SLACK   the factor wall-clock budgets are enforced with (over_budget); unset
                      or 0: budgets are printed only (the benchmark run sets it, docs/testing.md)
@@ -47,6 +51,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -400,6 +405,104 @@ class Scratch:
     def remove(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 
+    def save_crash_reports(self, label: str, failed: bool) -> list[Path]:
+        """Copies the editor's report folders to JASPER_MCP_CRASH_DIR, where they outlive the scratch dir."""
+        dest = os.environ.get("JASPER_MCP_CRASH_DIR")
+        try:
+            return save_crash_reports(self.root / "reports", Path(dest), label, failed) if dest else []
+        except OSError as error:   # (never the close's failure: the scratch dir still goes or stays)
+            print(f"[harness] crash reports not saved to {dest}: {error}", file=sys.stderr)
+            return []
+
+    def save_failed_logs(self, test: str) -> Path | None:
+        """Copies the tails of the editor's logs to JASPER_MCP_LOG_DIR, for a test that failed."""
+        dest = os.environ.get("JASPER_MCP_LOG_DIR")
+        try:
+            return save_failed_logs(self.root, Path(dest), test) if dest else None
+        except OSError as error:
+            print(f"[harness] editor logs not saved to {dest}: {error}", file=sys.stderr)
+            return None
+
+
+# What save_crash_reports keeps: a crash.txt's head holds the backtrace, its tail the process's maps
+CRASH_REPORT_FILE_BYTES = 512 * 1024
+CRASH_REPORT_FOLDERS = 10
+
+
+# What save_failed_logs keeps: the end of each log (where the test's own lines are), and no more once
+# the directory holds SAVED_LOG_BYTES (a shard's results stay small however many tests fail)
+LOG_TAIL_BYTES = 256 * 1024
+SAVED_LOG_BYTES = 16 * 1024 * 1024
+# the logs a failed test's folder holds, under names that no build-log parser takes for its own
+FAILED_LOGS = {"editor.log": "editor-log.txt", "editor.stderr.log": "editor-stderr.txt"}
+
+
+def _folder_name(label: str) -> str:
+    return re.sub(r"[^\w.-]+", "_", label or "editor").strip("_")[:120]
+
+
+def save_failed_logs(root: Path, dest: Path, test: str) -> Path | None:
+    """Copies the last LOG_TAIL_BYTES of the editor.log and editor.stderr.log in an editor's scratch
+    root to dest/<test>/ (FAILED_LOGS names them), with test.txt naming the test; nothing once dest holds
+    SAVED_LOG_BYTES. Returns the folder it made."""
+    logs = [(root / name, saved) for name, saved in FAILED_LOGS.items() if (root / name).is_file()]
+    if not logs:
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    if sum(p.stat().st_size for p in dest.rglob("*") if p.is_file()) >= SAVED_LOG_BYTES:
+        print(f"[harness] editor logs not saved: {dest} holds {SAVED_LOG_BYTES} bytes already ({test})", file=sys.stderr)
+        return None
+    base = _folder_name(test)
+    out, n = dest / base, 2
+    while out.exists():   # (the test's other editor)
+        out, n = dest / f"{base}-{n}", n + 1
+    out.mkdir()
+    (out / "test.txt").write_text(test + "\n")
+    for log, saved in logs:
+        with open(log, "rb") as src:
+            size = src.seek(0, os.SEEK_END)
+            src.seek(max(0, size - LOG_TAIL_BYTES))
+            data = src.read()
+        if size > LOG_TAIL_BYTES:
+            data = b"[harness: the last %d of %d bytes]\n" % (len(data), size) + data
+        (out / saved).write_bytes(data)
+    print(f"[harness] editor logs saved: {out}", file=sys.stderr)
+    return out
+
+
+def save_crash_reports(reports: Path, dest: Path, label: str, failed: bool) -> list[Path]:
+    """Copies the report folders an editor's crash handler wrote (<its working directory, the scratch
+    root>/reports/<session>/: engine/core/diag/CrashHandler.cpp install) to dest/<label>-<session>/: all of
+    them when the editor failed, else those whose crash.txt is not a debug_crash (deliberate: true).
+    Only their .txt and .json files, each cut to CRASH_REPORT_FILE_BYTES, and no more than
+    CRASH_REPORT_FOLDERS folders in dest. Returns the folders it made."""
+    if not reports.is_dir():
+        return []
+    saved = []
+    name = _folder_name(label)
+    for folder in sorted(p for p in reports.iterdir() if p.is_dir()):
+        crash = folder / "crash.txt"
+        if not failed and (not crash.is_file() or "deliberate: true" in crash.read_text(errors="replace")):
+            continue
+        out = dest / f"{name}-{folder.name}"
+        if out.exists():   # (an editor closed twice)
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        if sum(1 for p in dest.iterdir() if p.is_dir()) >= CRASH_REPORT_FOLDERS:
+            print(f"[harness] crash report not saved: {dest} holds {CRASH_REPORT_FOLDERS} already ({folder})", file=sys.stderr)
+            break
+        out.mkdir()
+        for file in sorted(folder.iterdir()):
+            if file.is_file() and file.suffix in (".txt", ".json"):
+                with open(file, "rb") as src:
+                    data = src.read(CRASH_REPORT_FILE_BYTES + 1)
+                if len(data) > CRASH_REPORT_FILE_BYTES:
+                    data = data[:CRASH_REPORT_FILE_BYTES] + b"\n[harness: cut at %d bytes]\n" % CRASH_REPORT_FILE_BYTES
+                (out / file.name).write_bytes(data)
+        print(f"[harness] crash report saved: {out}", file=sys.stderr)
+        saved.append(out)
+    return saved
+
 
 def launch_spec(scratch: Scratch, *, create: bool = False, name: str = "Scratch",
                 command: list[str] | None = None, display: str | None = None,
@@ -751,6 +854,8 @@ class Editor:
         self._stopping = False
         self._stderr_file = None
         self._console_cursor: Any = None
+        # whether a failed test's runner saved this editor's logs already (save_failed_logs)
+        self._logs_saved = False
         self.timing: dict[str, Any] | None = None
 
     # -- lifecycle ---------------------------------------------------------
@@ -863,6 +968,9 @@ class Editor:
             self._stderr_file.close()
             self._stderr_file = None
         if self.scratch:
+            self.scratch.save_crash_reports(current_test or self.label, self.failed)
+            if self.failed and not self._logs_saved:
+                self.scratch.save_failed_logs(current_test or self.label)
             if self.failed or self.keep:
                 print(f"[harness] scratch kept: {self.scratch.root}", file=sys.stderr)
             else:
@@ -1148,6 +1256,17 @@ class Editor:
         self.failed = True
         raise TestFailure(message + "\n" + self._tail_block())
 
+    def save_failed_logs(self, test: str) -> None:
+        """The runner's, when `test` failed on this editor while it lives on: its logs as they are now
+        (JASPER_MCP_LOG_DIR), so its close does not save them again under a later test's name."""
+        if not self.scratch:
+            return
+        if self._stderr_file:
+            with contextlib.suppress(Exception):
+                self._stderr_file.flush()
+        self.scratch.save_failed_logs(test)
+        self._logs_saved = True
+
     def check(self, cond: Any, message: str = "check failed") -> None:
         if not cond:
             self.fail(message)
@@ -1344,6 +1463,9 @@ class RawEditor:
         if self._stderr:
             self._stderr.close()
         if self.scratch:
+            self.scratch.save_crash_reports(current_test, self.failed)
+            if self.failed:
+                self.scratch.save_failed_logs(current_test)
             if self.failed or self.keep:
                 print(f"[harness] scratch kept: {self.scratch.root}", file=sys.stderr)
             else:
