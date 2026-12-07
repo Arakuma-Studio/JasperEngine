@@ -258,7 +258,7 @@ class HeapCheck(unittest.TestCase):
         scratch = harness.Scratch.make(create=True)
         self.addCleanup(shutil.rmtree, scratch.root, True)
         with unittest.mock.patch.dict(os.environ, {"JASPER_MCP_HEAP_CHECK": "1" if on else "", "GLIBC_TUNABLES": "glibc.rtld.x=1"}):
-            return harness.launch_spec(scratch, create=True)[1]
+            return harness.launch_spec(scratch, create=True, command=["jasperengine-editor"])[1]
 
     def test_the_editors_get_it_only_when_asked(self):
         env = self.editor_env(True)
