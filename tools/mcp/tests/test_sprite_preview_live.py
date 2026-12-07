@@ -15,6 +15,7 @@ from pathlib import Path
 import pngdiff
 from harness import Editor
 from sprite_draw_util import enable, ok
+import ui_input
 
 EDITOR = {"create": True, "name": "SpritePreviewLive", "xvfb": "harness", "ui_probe": True}
 CI = True
@@ -48,13 +49,6 @@ class Ui:
         await asyncio.sleep(0.4)
         await self.frames(4)
 
-    async def double_click(self, rect):
-        x, y = center(rect)
-        self.xdo("mousemove", str(int(x)), str(int(y)))
-        await asyncio.sleep(0.3)
-        self.xdo("click", "--repeat", "2", "--delay", "80", "1")
-        await asyncio.sleep(0.4)
-
     async def project_file(self, name: str, folders=("assets", "sprites")):
         await self.ed.call("focus_window", window="project")
         for _ in range(12):
@@ -64,7 +58,8 @@ class Ui:
                 return items["project.file." + name]
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await self.double_click(items["project.file." + folder])
+                    await ui_input.for_editor(self.ed).double_click(center(items["project.file." + folder]),
+                                                                     until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}")
 
