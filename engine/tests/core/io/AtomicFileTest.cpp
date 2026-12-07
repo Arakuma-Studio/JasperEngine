@@ -116,6 +116,8 @@ TEST(AtomicFile, ReplacesExistingBytes){
     EXPECT_EQ(TestTempDir::read(target), "new");
     ASSERT_TRUE(io::writeFileAtomic(target, "", {io::Durability::Cache}).ok());
     EXPECT_EQ(TestTempDir::read(target), "");
+    // (macOS swaps the temp with the target, then removes what the swap left at the temp's name)
+    EXPECT_TRUE(temporarySiblings(dir.path()).empty());
 }
 
 // AC1: every failing step leaves the previous bytes and no temporary sibling
@@ -359,6 +361,7 @@ TEST(AtomicFile, UnchangedKeepsMtime){
     const io::WriteResult changed = io::writeFileAtomic(target, "different", options);
     EXPECT_EQ(changed.error, io::WriteError::None);
     EXPECT_EQ(TestTempDir::read(target), "different");
+    EXPECT_TRUE(temporarySiblings(dir.path()).empty());
 }
 
 // AC4: readers only ever see one complete payload
