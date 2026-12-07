@@ -53,9 +53,9 @@ async def states(ed: Editor) -> dict:
 
 async def open_window(ed: Editor) -> Ui:
     await ed.call("select_entities", entities=["Rig"])
-    shown = await ed.call("focus_window", window="animator")
-    ed.check(shown.get("shown"), f"the Animator window shows: {shown}")
     ui = Ui(ed)
+    shown = await ui.focus_window("animator")
+    ed.check(shown.get("shown"), f"the Animator window shows: {shown}")
     await ui.frames(6)
     await item(ui, "animator.state.2")
     return ui

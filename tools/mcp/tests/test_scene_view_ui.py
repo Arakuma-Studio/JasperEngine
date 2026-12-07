@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 
 from harness import Editor, skip
+import ui_input
 
 # background mesh BVH builds stay pending 90 s (only meshes of 256+ triangles have one): what a
 # click and a drop do meanwhile is seen (R16, R33), also on a loaded host drawing a few frames a second.
@@ -269,7 +270,7 @@ async def test_hide_lock_shortcuts(ed: Editor):
     await ed.call("select_entities", scene=sid, entities=[box])
     rect, _ = await view(ed, sid)
     await ui.move(uv(ui, rect, 0.2, 0.2))
-    await ed.call("focus_window", window="scene", scene=sid)
+    await ui_input.for_editor(ed).focus_window("scene", scene=sid)
     await ui.key("h")
     state = await ed.call("set_scene_view_filter", scene=sid)
     ed.check_eq([e["id"] for e in state["hidden"]], [box], "H hides the selection")
@@ -296,7 +297,7 @@ async def test_frame_keys(ed: Editor):
     await ed.call("select_entities", scene=sid, entities=[box])
     rect, _ = await view(ed, sid)
     await ui.move(uv(ui, rect, 0.3, 0.3))
-    await ed.call("focus_window", window="scene", scene=sid)
+    await ui_input.for_editor(ed).focus_window("scene", scene=sid)
     await ui.key("f")
     cam = await camera(ed, sid)
     ed.check(all(abs(a - b) < 1e-2 for a, b in zip(cam["target"], [40, 5, -30])), f"with easing off, F frames at once: {cam}")
@@ -501,7 +502,7 @@ async def test_bookmark_shortcuts(ed: Editor):
     await ed.call("set_scene_camera", scene=sid, position=[2, 3, 9], target=[0, 0, 0])
     rect, _ = await view(ed, sid)
     await ui.move(uv(ui, rect, 0.3, 0.3))
-    await ed.call("focus_window", window="scene", scene=sid)
+    await ui_input.for_editor(ed).focus_window("scene", scene=sid)
     await ui.key("ctrl+shift+2")
     listed = await ed.call("edit_scene_view_bookmarks", scene=sid)
     ed.check([b for b in listed["bookmarks"] if b["slot"] == 2][0]["defined"], "Ctrl+Shift+2 stores slot 2")

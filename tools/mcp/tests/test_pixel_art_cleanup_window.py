@@ -205,7 +205,7 @@ async def test_undo_inside_the_window_only(ed: Editor):
     start_x = state["image_min"][0] + state["xs"][3] * state["zoom"]
     await ui.drag(ui.at({"x": start_x, "y": y}), ui.at({"x": start_x + 16, "y": y}), steps=10)
     await until_state(ed, lambda s: s["recipe_moved"] == 1, "the line is dragged again")
-    await ed.call("focus_window", window="hierarchy")
+    await ui.focus_window("hierarchy")
     await ui_input.frames(ed, 4)
     await ui.key("ctrl+z")
     await ui_input.frames(ed, 6)
@@ -320,7 +320,7 @@ def menu(state: dict, label: str) -> list | None:
 
 
 async def show_art_folder(ed: Editor, ui: ui_input.Ui) -> dict:
-    await ed.call("focus_window", window="project")
+    await ui.focus_window("project")
     state = await until_project(ed, lambda s: s["drawn"] and tree_node(s, "assets"), "the tree shows assets")
     if not tree_node(state, "assets/art"):
         x, y = tree_node(state, "assets")["arrow"]

@@ -17,6 +17,7 @@ import time
 import uuid
 
 from harness import HTTP_TOKEN, Editor, RawEditor, skip
+import ui_input
 
 
 def _free_port() -> int:
@@ -464,7 +465,7 @@ async def test_calls_while_dialog_open(ed: Editor):
     await ed.call("select_scene", scene=sid)
     await ed.call("create_entity", name="Dirty", type="empty", scene=sid)
     _xdotool(display, "windowfocus", "--sync", win)
-    await ed.call("focus_window", window="scene")
+    await ui_input.for_editor(ed).focus_window("scene")
     try:
         _xdotool(display, "keydown", "ctrl+s")
         dialog = None

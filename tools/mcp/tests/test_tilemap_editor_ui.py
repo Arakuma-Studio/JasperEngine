@@ -180,7 +180,7 @@ async def test_grid_inspector_fields_and_layers(ed: Editor):
     onto another reorders = Order in Layer (one step), the row's x deletes its layer"""
     sid, grid = STATE["scene"], STATE["grid"]
     await ed.call("select_entities", scene=sid, entities=[grid])
-    await ed.call("focus_window", window="inspector")
+    await ui(ed).focus_window("inspector")
     await ui_input.frames(ed, 4)
     before = (await component(ed, grid, "grid"))["cellSize"]
     await type_into(ed, "##input_x_cellSize", "24")
@@ -230,7 +230,7 @@ async def test_layer_inspector_fields_and_clear(ed: Editor):
     sid, layer = STATE["scene"], STATE["layer"]
     await ed.call("edit_tilemap", scene=sid, entity=layer, ops=[{"op": "set", "cells": [[0, 0, 1], [1, 0, 2], [2, 2, 1]]}])
     await ed.call("select_entities", scene=sid, entities=[layer])
-    await ed.call("focus_window", window="inspector")
+    await ui(ed).focus_window("inspector")
     await ui_input.frames(ed, 4)
     await type_into(ed, "##input_float_animationSpeed", "2.5")
     ed.check_eq((await component(ed, layer, "tilemaplayer"))["animationSpeed"], 2.5, "Animation Speed typed")

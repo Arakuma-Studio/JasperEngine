@@ -91,7 +91,7 @@ def file_bytes(ed: Editor) -> tuple[bytes, bytes]:
 
 async def open_fire(ed: Editor, ui: Ui) -> None:
     """Fire.particles selected in the Project window, then Assets > Open (what a double-click runs)"""
-    await ed.call("focus_window", window="project")
+    await ui.focus_window("project")
     for _ in range(12):
         await ui.frames(4)
         items = ed.ui_items()

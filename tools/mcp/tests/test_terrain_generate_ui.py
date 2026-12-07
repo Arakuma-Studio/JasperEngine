@@ -61,7 +61,7 @@ async def scene_with_terrain(ed: Editor, name: str, resolution: int = 65):
                              values={"terrain": {"terrainSize": SIZE, "maxHeight": MAX_HEIGHT, "resolution": 8}}))["entity_id"]
     await ed.call("set_terrain_maps", scene=sid, entity=terrain, heightmap={"generate": "flat", "resolution": resolution, "base_height": 0.25})
     await ed.call("select_entities", scene=sid, entities=[terrain])
-    await ed.call("focus_window", window="terrain")
+    await ui_input.for_editor(ed).focus_window("terrain")
     return sid, terrain
 
 
@@ -83,7 +83,7 @@ async def open_section(ed: Editor, ui: Ui) -> None:
         else:
             continue
         if "terrain.generate.seed" not in ed.ui_items():
-            await ed.call("focus_window", window="terrain")
+            await ui.focus_window("terrain")
             await ui.click(mid(ui, ed.ui_items()["terrain.generate"]))
     ed.check("terrain.generate.preview" in ed.ui_items(), f"the section opens: {sorted(k for k in ed.ui_items() if 'terrain' in k)}")
 

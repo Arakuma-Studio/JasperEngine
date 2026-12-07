@@ -120,7 +120,7 @@ async def test_reserved_frame_workers_from_project_settings(ed: Editor):
     await ed.screenshot("editor", path=str(out / "ac23-3-applied.png"))
 
     # Ctrl+Z in the panel: the project history's step
-    panel = (await ed.call("focus_window", window="jobs_memory"))["rect"]
+    panel = (await ui.focus_window("jobs_memory"))["rect"]
     await ui.click(ui.centre(panel))
     # Ctrl held across frames (ui_input.Ui.key)
     await ui.key("ctrl+z")

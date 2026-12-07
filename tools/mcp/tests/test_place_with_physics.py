@@ -560,7 +560,7 @@ async def test_waits_for_a_scene_view_gesture(ed: Editor):
     await ed.call("create_entity", name="Waiter", type="cube", position=[4, 5, -25])
     await ed.call("frame_entity", entity="Held")
     await ed.call("select_entities", entities=["Held"])
-    await ed.call("focus_window", window="scene")
+    await ui_input.for_editor(ed).focus_window("scene")
     start = await world(ed, "Held")
     # the pointer over the Scene view (the default layout puts it in the middle), G: Physics on
     ui = ui_input.for_editor(ed)   # frame-paced input (tools/mcp/ui_input.py)
@@ -658,7 +658,7 @@ async def test_undo_redo_during_a_gesture(ed: Editor):
     await ed.call("set_transform", entity="Marker", position=[7, 0.5, -35])   # the step an undo would take back
     await ed.call("frame_entity", entity="Gest")
     await ed.call("select_entities", entities=["Gest"])
-    await ed.call("focus_window", window="scene")
+    await ui_input.for_editor(ed).focus_window("scene")
     start = await world(ed, "Gest")
     ui = ui_input.for_editor(ed)
     await ui.move(ui.at((800, 300)))

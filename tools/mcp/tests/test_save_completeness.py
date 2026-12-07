@@ -310,7 +310,7 @@ async def test_a_save_that_would_lose_a_gameobject_is_refused():
         from ui_input import Ui
         ui = Ui(ed)
         ui.focus()
-        await ed.call("focus_window", window="scene")
+        await ui.focus_window("scene")
         await ed.console_since(None)
         marks["Ctrl+S"] = time.time()
         await ui.key("ctrl+s")

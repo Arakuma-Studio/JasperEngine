@@ -48,15 +48,18 @@ SETTLE_FRAMES = 2
 FRAME_PACER = "##ui_input frame pacer (no such item)"
 # the progress modal's window (editor/window/LoadingWindow.cpp), focused while it is up
 LOADING_MODAL = "Loading"
-# focus_window's windows by the ImGui name editor_status reports for them (windows.focused); one not
-# listed is checked by focus_window's result and editor_status's dialog only (a graph's window is
-# named after its kind)
+# focus_window's windows by the ImGui names editor_status reports for them (windows.focused): any one
+# of them holds the keys (graph_editor: the window of the graph's kind). A window not listed is
+# checked by focus_window's result and editor_status's dialog only
 FOCUSED_NAMES = {
-    "scene": "###Scene", "animation": "Animation", "animator": "Animator", "inspector": "Inspector",
-    "project": "Project", "hierarchy": "Hierarchy", "console": "Console", "particle_effect": "Particle Effect",
-    "sprite_normals": "Sprite Normal Map", "vertex_animation_baker": "Vertex Animation Baker",
-    "pixel_art_cleanup": "Pixel Art Cleanup", "pose_animation": "Pose Animation", "undo_history": "Undo History",
-    "title_designer": "Title Designer", "vfx_designer": "Visual Effect Designer", "skinning_editor": "Skinning Editor",
+    "scene": ("###Scene",), "animation": ("Animation",), "animator": ("Animator",), "inspector": ("Inspector",),
+    "project": ("Project",), "hierarchy": ("Hierarchy",), "console": ("Console",), "particle_effect": ("Particle Effect",),
+    "sprite_normals": ("Sprite Normal Map",), "vertex_animation_baker": ("Vertex Animation Baker",),
+    "pixel_art_cleanup": ("Pixel Art Cleanup",), "pose_animation": ("Pose Animation",), "undo_history": ("Undo History",),
+    "title_designer": ("Title Designer",), "vfx_designer": ("Visual Effect Designer",), "skinning_editor": ("Skinning Editor",),
+    "terrain": ("Terrain",), "jobs_memory": ("Jobs & Memory",), "crash_reports": ("Crash Reports",), "systems": ("Systems",),
+    "play_mode_changes": ("Play Mode Changes",), "texture_synthesis": ("Texture Synthesis",),
+    "graph_editor": ("Graph Editor", "Procedural Material", "Noise Graph", "Dialogue"),
 }
 # focus_window tries before a test fails naming who holds the keys
 FOCUS_TRIES = 100
@@ -123,8 +126,10 @@ class Ui:
         while they are elsewhere. A window that already has them costs one focus_window (its frames)
         and one editor_status. Fails naming who holds the keys after FOCUS_TRIES."""
         self.focus()
-        name = FOCUSED_NAMES.get(window)
-        check = expect or ((lambda focused: name in focused) if name else (lambda focused: bool(focused)))
+        names = FOCUSED_NAMES.get(window)
+        # (a "###id" names the window whatever its shown title; any other name is the whole one)
+        check = expect or ((lambda focused: any(focused == n or (n.startswith("###") and n in focused) for n in names))
+                           if names else (lambda focused: bool(focused)))
         result, focused, dialog = {}, "", None
         for _ in range(FOCUS_TRIES):
             result = await self.ed.call("focus_window", window=window, **args)
