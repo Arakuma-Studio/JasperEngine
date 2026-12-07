@@ -209,6 +209,8 @@ int main(int argc, char** argv) {
     const bool withJournal = flag(argc, argv, "--journal");
     if (withJournal) diag::journal::configure(16 << 10);
     diag::crash::install(config);
+    // as Engine::systemDraw reports each drawn frame: crash.txt's "frame:" says this one
+    diag::watchdog::setFrameInfo(1234, 16.0f);
     log(std::string("crash test mode ") + mode);
     if (withJournal) {
         const diag::journal::Field one[] = {{"n", int64_t(1)}};

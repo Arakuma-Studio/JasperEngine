@@ -2805,8 +2805,10 @@ int onDisplayLost(Display* display) {
     const std::string reason = std::string("the X display connection was lost") + (name && *name ? std::string(" (") + name + ")" : std::string());
     Log::error("%s: the editor stops without saving; modified scenes keep their Auto Save backups, offered at the next start", reason.c_str());
     Logger::flush();
+    // (no signal: a report a reader must not take for one whose stack was lost)
     const std::filesystem::path report = diag::crash::writeSessionFile(
-        "crash.txt", "reason: " + reason + "\nproduct: JasperEngine Editor\nversion: " + std::string(JASPERENGINE_EDITOR_VERSION) + "\n");
+        "crash.txt", "reason: " + reason + "\nproduct: JasperEngine Editor\nversion: " + std::string(JASPERENGINE_EDITOR_VERSION) + "\n" +
+        diag::crash::reportTimeLines(true) + "stack: none (no signal: the editor ends itself when the X display is lost, by design)\n");
     std::fprintf(stderr, "JASPERENGINE CRASH: %s report=%s\n", reason.c_str(), report.empty() ? "" : report.parent_path().string().c_str());
     std::fflush(stderr);
     std::_Exit(1);

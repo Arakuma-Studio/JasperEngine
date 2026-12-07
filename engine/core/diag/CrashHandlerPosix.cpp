@@ -319,6 +319,15 @@ __attribute__((noinline)) void fatal(int sig, siginfo_t* info, void* context) {
     line(report, text);
 #endif
     number(report, "time_since_start_ms: ", (monotonicNs() - s.startMonotonicNs) / 1000000);
+    // when and at which frame, to place the report on a run's timeline (clock_gettime is
+    // async-signal-safe; the date is formatted by hand)
+    timespec wall{};
+    clock_gettime(CLOCK_REALTIME, &wall);
+    n = jasperengine::diag::crash::detail::appendText(text, sizeof(text), 0, "time_utc: ");
+    jasperengine::diag::crash::detail::appendUtcMillis(text, sizeof(text), n,
+        static_cast<int64_t>(wall.tv_sec) * 1000 + static_cast<int64_t>(wall.tv_nsec / 1000000));
+    line(report, text);
+    number(report, "frame: ", s.frame.load(std::memory_order_relaxed));
     if (s.deliberate.load(std::memory_order_relaxed)) line(report, "deliberate: true");
     for (const auto& tag : s.tags) {
         const uint32_t seq = tag.seq.load(std::memory_order_acquire);

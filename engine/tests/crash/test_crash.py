@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native crash/overflow/chaining/hang acceptance tests. Every fatal case is a subprocess."""
 import argparse
+import datetime
 import os
 from pathlib import Path
 import re
@@ -37,8 +38,10 @@ def main():
             env = dict(os.environ, JASPERENGINE_CRASH_REPORT_DIR=root)
             # Let ASan's previous handler print, then die with the original fatal signal.
             env["ASAN_OPTIONS"] = env.get("ASAN_OPTIONS", "") + ":abort_on_error=0:exitcode=77:disable_coredump=1"
+            started = datetime.datetime.now(datetime.timezone.utc)
             result = subprocess.run([str(args.binary.resolve()), "--mode", mode, "--out", root],
                                     capture_output=True, text=True, timeout=3 if mode.startswith("recursive") else 12, env=env)
+            ended = datetime.datetime.now(datetime.timezone.utc)
             files = list(Path(root).glob("reports/*/" + ("hang-001.txt" if mode == "hang" else "crash.txt")))
             if mode.startswith("recursive"):
                 assert result.returncode != 0, result
@@ -60,6 +63,8 @@ def main():
                 assert result.returncode == 0, result.stderr
                 assert "crashTestStall" in report, report
                 assert "recovered after" in result.stderr, result.stderr
+                assert re.search(r"^time_utc: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$", report, re.M), report
+                assert re.search(r"^time_since_start_ms: \d+$", report, re.M) and re.search(r"^frame: 1234$", report, re.M), report
             else:
                 assert result.returncode != 0, mode
                 if sys.platform == "darwin" and mode == "bus":
@@ -88,8 +93,14 @@ def main():
                         exit_signal = reported_signal
                     assert result.returncode in (-exit_signal, 77), (mode, result.returncode, result.stderr)
                 for key in ("product", "version", "build_id", "platform", "backend", "reason", "fault_address",
-                            "thread", "pc", "sp", "time_since_start_ms", "session"):
+                            "thread", "pc", "sp", "time_since_start_ms", "session", "time_utc", "frame"):
                     assert re.search(r"^" + key + ": .+", report, re.M), (mode, key, report)
+                # its place on the run's timeline: written during this subprocess, at the frame it set
+                written = re.search(r"^time_utc: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3})Z$", report, re.M)
+                assert written, (mode, report)
+                when = datetime.datetime.strptime(written[1], "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=datetime.timezone.utc)
+                assert started - datetime.timedelta(seconds=2) <= when <= ended + datetime.timedelta(seconds=2), (mode, when, started, ended)
+                assert re.search(r"^frame: 1234$", report, re.M), (mode, report)
                 tail = (files[0].parent / "log-tail.txt").read_text()
                 assert "last line before the crash" in tail or mode == "guard_worker", (mode, tail)
                 assert "JASPERENGINE CRASH:" in result.stderr, (mode, result.stderr)

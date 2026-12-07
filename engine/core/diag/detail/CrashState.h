@@ -83,6 +83,9 @@ namespace jasperengine::diag::crash::detail {
         // path that follows
         std::atomic<bool> pendingReasonSet{false};
         char pendingReason[512] = {0};
+        // the engine's drawn frame number for crash.txt's "frame:" (watchdog::setFrameInfo stores
+        // it, one relaxed store a frame; read without a lock by the fatal path)
+        std::atomic<uint64_t> frame{0};
     };
 
     JASPERENGINE_INTERNAL CrashState& state();
@@ -125,6 +128,49 @@ namespace jasperengine::diag::crash::detail {
         char reversed[24];
         for (size_t i = 0; i < n; i++) reversed[i] = digits[n - 1 - i];
         return appendText(out, capacity, length, reversed, n);
+    }
+
+    // value as `width` digits, zero-padded (no allocation: the fatal path's timestamp)
+    inline size_t appendPadded(char* out, size_t capacity, size_t length, uint64_t value, int width) {
+        char digits[24];
+        int n = 0;
+        for (; n < width && n < static_cast<int>(sizeof(digits)); n++) {
+            digits[width - 1 - n] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        }
+        return appendText(out, capacity, length, digits, static_cast<size_t>(n));
+    }
+
+    // A UTC time in ISO 8601 to the millisecond ("2026-12-07T09:41:05.123Z") from milliseconds
+    // since 1970: integer arithmetic only (days to a civil date, H. Hinnant's algorithm), no
+    // gmtime or strftime, so the fatal path can use it
+    inline size_t appendUtcMillis(char* out, size_t capacity, size_t length, int64_t unixMs) {
+        if (unixMs < 0) unixMs = 0;
+        const int64_t days = unixMs / 86400000;
+        const int64_t ofDay = unixMs % 86400000;
+        const int64_t z = days + 719468;
+        const int64_t era = z / 146097;
+        const int64_t doe = z - era * 146097;
+        const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        const int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        const int64_t mp = (5 * doy + 2) / 153;
+        const int64_t day = doy - (153 * mp + 2) / 5 + 1;
+        const int64_t month = mp < 10 ? mp + 3 : mp - 9;
+        const int64_t year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+        length = appendPadded(out, capacity, length, static_cast<uint64_t>(year), 4);
+        length = appendText(out, capacity, length, "-", 1);
+        length = appendPadded(out, capacity, length, static_cast<uint64_t>(month), 2);
+        length = appendText(out, capacity, length, "-", 1);
+        length = appendPadded(out, capacity, length, static_cast<uint64_t>(day), 2);
+        length = appendText(out, capacity, length, "T", 1);
+        length = appendPadded(out, capacity, length, static_cast<uint64_t>(ofDay / 3600000), 2);
+        length = appendText(out, capacity, length, ":", 1);
+        length = appendPadded(out, capacity, length, static_cast<uint64_t>(ofDay / 60000 % 60), 2);
+        length = appendText(out, capacity, length, ":", 1);
+        length = appendPadded(out, capacity, length, static_cast<uint64_t>(ofDay / 1000 % 60), 2);
+        length = appendText(out, capacity, length, ".", 1);
+        length = appendPadded(out, capacity, length, static_cast<uint64_t>(ofDay % 1000), 3);
+        return appendText(out, capacity, length, "Z", 1);
     }
 
     inline size_t appendSigned(char* out, size_t capacity, size_t length, int64_t value) {
