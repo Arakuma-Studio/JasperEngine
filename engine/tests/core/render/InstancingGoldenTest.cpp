@@ -529,6 +529,27 @@ TEST_F(InstancingGoldenGpu, CloneOfAnInstancedMeshLeavesTheOriginalsBatches){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// A cached shadow slot is the image a redraw makes: a caster whose detail levels arrive after its first
+// shadow draw is drawn by its levels from then on, and the slot drawn at full detail is dirty (a fast
+// machine drew the shadows before the spheres' levels were built and kept them: the sphere shadows' edges
+// moved by a texel at the next invalidation, CloneOfAnInstancedMeshLeavesTheOriginalsBatches's 421 pixels)
+TEST_F(InstancingGoldenGpu, CachedShadowsAreTheImageARedrawMakes){
+    JASPER_REQUIRE_GPU();
+    buildScene();
+    ASSERT_TRUE(render()) << "the scene never finished loading";
+    const std::vector<uint8_t> cached = readInstancingTarget();
+    RenderSystem& system = *scene.getSystem<RenderSystem>();
+    RenderSystem::ShadowDebugSettings debug = system.getShadowDebug();
+    debug.forceRerender = true;
+    system.setShadowDebug(debug);
+    GpuEnvironment::drawFrames(2);
+    debug.forceRerender = false;
+    system.setShadowDebug(debug);
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(differentPixels(cached, readInstancingTarget()), 0u) << "pixels the redrawn shadow slots changed";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // The batch variants (two render objects, 1.7 KB a submesh) are held only while GPU Instancing
 // is on: off, no submesh holds any and the arrays' heap bytes drop by them; on again, they are
 // made again and the frame is the one before

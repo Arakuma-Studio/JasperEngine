@@ -68,10 +68,16 @@ abnormal exit.
 `JASPERENGINE_CRASH_REPORT_DIR` overrides the root (tests, CI).
 
 `crash.txt` keys: `product, version, build_id, platform, backend, reason, signal | exception_code,
-fault_address, thread, pc, sp, time_since_start_ms, session`, then frames as
-`#N <module>+0x<offset> [<symbol>]`, then the module list. Readers accept v1 and ignore keys they
-do not know. A hang report has `stalled_ms, threshold_ms, phase, busy_scopes, frame,
-last_frame_ms, play_state, scene, lua` (in a Lua phase), `stack`, and what each job thread runs.
+fault_address, thread, pc, sp, time_since_start_ms, time_utc, frame, session`, then frames as
+`#N <module>+0x<offset> [<symbol>]`, then the module list. `time_utc` is when the report was
+written (ISO 8601 UTC to the millisecond, `2026-12-07T09:41:05.123Z`) and `frame` the engine's
+drawn frame then (0 before the first): with `time_since_start_ms` they place a report on a run's
+timeline. The fatal handlers format them without allocating (`clock_gettime` / `GetSystemTimeAsFileTime`);
+the frame is one relaxed atomic store a frame. A report written without a signal (the editor's lost X
+display) says `stack: none (no signal: ...)` instead of frames. Readers accept v1 and ignore keys
+they do not know. A hang report has `stalled_ms, threshold_ms, phase, busy_scopes, time_utc,
+time_since_start_ms, frame, last_frame_ms, play_state, scene, lua` (in a Lua phase), `stack`, and
+what each job thread runs.
 
 **Sessions.** Each run writes `sessions/<pid>.json` and removes it on a clean exit. At the next
 start, a marker whose process is gone means that session ended abnormally: with `crash.txt` it

@@ -159,7 +159,10 @@ namespace jasperengine::editor{
         OBJECT_LAYER,
         // GameObject > Effects > Visual Effect, or a .vfx dropped in the Scene view or the Hierarchy
         // (VFX R24): a Transform and a Visual Effect (setVisualEffect: the effect it plays)
-        VISUAL_EFFECT
+        VISUAL_EFFECT,
+        // not a kind: the number of them, kept last so a loop over every kind reaches a new one
+        // (CreateEntityCmdTest holds each kind's Mesh to the submesh count it loads with)
+        COUNT
     };
 
     class CreateEntityCmd: public Command{

@@ -133,6 +133,11 @@ void AssetMap::setResolver(const Resolver* value) {
     resolver = value;
 }
 
+const AssetMap::Resolver* AssetMap::getResolver() {
+    std::lock_guard<std::mutex> lock(mapMutex);
+    return resolver;
+}
+
 bool AssetMap::findPath(const Guid& guid, std::string& path, AssetType* type) {
     std::lock_guard<std::mutex> lock(mapMutex);
     if (guid.isNull()) {

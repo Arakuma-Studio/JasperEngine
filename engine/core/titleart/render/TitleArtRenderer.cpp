@@ -29,6 +29,21 @@ namespace {
         return ends(".ttf") || ends(".otf") || ends(".ttc");
     }
 
+    // the ids of the groups holding `id`, outermost first; false when it is not under `layers`
+    bool followAncestors(const Json& layers, std::string_view id, std::vector<std::string>& path) {
+        if (!layers.is_array()) return false;
+        for (const Json& layer : layers) {
+            if (!layer.is_object()) continue;
+            if (layer.value("id", std::string()) == id) return true;
+            auto children = layer.find("children");
+            if (children == layer.end()) continue;
+            path.push_back(layer.value("id", std::string()));
+            if (followAncestors(*children, id, path)) return true;
+            path.pop_back();
+        }
+        return false;
+    }
+
     void setMap(TitleGpuPass& pass, int index, const std::array<float, 4>& map) {
         pass.params.set(index, map[0], map[1], map[2], map[3]);
     }
@@ -303,6 +318,15 @@ TitlePx TitlePlanner::generator(const DrawNode& node, float lightScale) {
         uint64_t where = hashCombine(layerHash(followed, &LayerHashes::node), fnv1a64(std::string_view(reinterpret_cast<const char*>(&scale), sizeof(scale))));
         const int r[4] = {rect.x, rect.y, rect.width, rect.height};
         where = hashCombine(where, fnv1a64(std::string_view(reinterpret_cast<const char*>(r), sizeof(r))));
+        // the layer drawn alone keeps its ancestors' transforms and effects: the same layer in another
+        // group draws other pixels (a Light Glow group's title is not the bare title of another document)
+        std::vector<std::string> ancestors;
+        if (auto layers = doc->root.find("layers"); layers != doc->root.end()) followAncestors(*layers, followed, ancestors);
+        for (const std::string& ancestor : ancestors) {
+            where = hashCombine(where, layerHash(ancestor, &LayerHashes::effects));
+            where = hashCombine(where, layerHash(ancestor, &LayerHashes::masks));
+            where = hashCombine(where, layerHash(ancestor, &LayerHashes::placement));
+        }
         where = hashCombine(where, fnv1a64(svc.caps.pathName()));
         // the request's forced fallbacks change the followed pixels without changing the path name
         where = hashCombine(where, (uint64_t)svc.testFlags + 1);

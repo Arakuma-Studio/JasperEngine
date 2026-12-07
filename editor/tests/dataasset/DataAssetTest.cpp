@@ -48,6 +48,10 @@ namespace {
     protected:
         void SetUp() override {
             ScriptTest::SetUp();
+            // a game's assetmap.bin answers GUIDs here, not the asset database of a project another
+            // test left open in this process (its resolver comes back at TearDown)
+            previousResolver = AssetMap::getResolver();
+            AssetMap::setResolver(nullptr);
             writeScript("ItemData", ITEM_DATA);
             std::filesystem::create_directories(dir / "items");
             DataAsset::setIndexProvider([this]() {
@@ -66,8 +70,11 @@ namespace {
         void TearDown() override {
             DataAsset::setIndexProvider(nullptr);
             AssetMap::reset();
+            AssetMap::setResolver(previousResolver);
             ScriptTest::TearDown();
         }
+
+        const AssetMap::Resolver* previousResolver = nullptr;
 
         void writeAsset(const std::string& relative, const std::string& json) {
             std::ofstream(dir / relative) << json;

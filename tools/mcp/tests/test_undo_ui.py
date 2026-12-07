@@ -170,13 +170,12 @@ async def test_esc_cancels_an_inspector_drag(ed: Editor):
     sid = await scene(ed, "EscInspector")
     cube = (await ed.call("create_entity", scene=sid, type="box", name="Cube"))["entity_id"]
     await ed.call("select_entities", scene=sid, entities=[cube])
-    await ed.call("focus_window", window="inspector")
+    await ui.focus_window("inspector")
     field = ui.centre((await ui.reveal(POSITION_X, "Inspector"))["rect"])
     before = await position(ed, sid, cube)
     steps = [e["id"] for e in await history(ed, sid)]
     label = await undo_label(ed)
 
-    ui.focus()
     await ui.press(field)
     await ui.drag_to(field, 90, 0)
     await frames(ed, 3)
@@ -218,8 +217,7 @@ async def test_esc_cancels_a_terrain_stroke(ed: Editor):
             break
         await asyncio.sleep(0.2)
     ed.check(info.get("height_map_loaded"), f"the height map loaded: {info}")
-    await ed.call("focus_window", window="terrain")
-    ui.focus()
+    await ui.focus_window("terrain")
     await ui.click_revealed(TERRAIN_RAISE_BRUSH, "Terrain")
     shot = await ed.call_raw("screenshot", {"view": "scene", "scene": sid})
     view = shot.structured["view_rect_in_window"]
@@ -292,8 +290,7 @@ async def test_undo_history_panel(ed: Editor):
     selection = [e for e in await history(ed, sid, include_selection=True) if e["type"] == "SelectionCmd"]
     ed.check_eq(len(listed), 7, f"create, rename and 5 moves listed: {[e['name'] for e in listed]}")
     ed.check_eq(len(selection), 1, "one selection step")
-    await ed.call("focus_window", window="undo_history")
-    ui.focus()
+    await ui.focus_window("undo_history")
     await ed.screenshot("editor", path=str(s["out"] / "ac15-1-panel.png"))
 
     # a click on the 2nd row: the create and the rename stay applied, the moves are undone
@@ -346,8 +343,7 @@ async def play_and_drag(ed: Editor, ui: Ui, sid: int, cube: int, fields: list[st
     started = await ed.call("play", action="start", scene=sid)
     ed.check_eq(started["state"], "playing", "play")
     await ed.call("select_entities", scene=sid, entities=[cube])
-    await ed.call("focus_window", window="inspector")
-    ui.focus()
+    await ui.focus_window("inspector")
     for label in fields:
         point = ui.centre((await ui.reveal(label, "Inspector"))["rect"])
         await ui.press(point)

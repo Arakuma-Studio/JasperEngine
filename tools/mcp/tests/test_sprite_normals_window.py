@@ -30,6 +30,7 @@ import zlib
 from pathlib import Path
 
 import harness
+import ui_input
 from harness import Editor
 
 EDITOR = {"create": True, "xvfb": "harness", "ui_probe": True}
@@ -87,11 +88,9 @@ def xdo(ed: Editor, *args: str) -> str:
 
 
 async def focus_x(ed: Editor, window: str = "sprite_normals") -> None:
-    await ed.call("focus_window", window=window)
-    ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
-    ed.check(ids, "the editor's X window")
-    xdo(ed, "windowfocus", "--sync", ids[-1])
-    await ed.call("wait", frames=6)
+    """`window` holding the keyboard (ui_input's Ui.focus_window)"""
+    xdo(ed, "version")   # (the harness' Xvfb and xdotool, as every real input here)
+    await ui_input.for_editor(ed).focus_window(window)
 
 
 def center(rect):
@@ -155,9 +154,14 @@ async def open_assets_folder(ed: Editor) -> None:
     x, y = center(folder)
     xdo(ed, "mousemove", str(int(x)), str(int(y)))
     await asyncio.sleep(0.2)
-    xdo(ed, "click", "--repeat", "2", "--delay", "80", "1")
-    await ed.call("wait", frames=10)
+    # (sent again while the folder stays shut: a loaded frame pair loses ImGui's double click)
+    await ui_input.for_editor(ed).double_click(until=lambda: drawn(ed, "project.file.hero.png"))
     await rect_of(ed, "project.file.hero.png", "hero.png in the Project window")
+
+
+async def drawn(ed: Editor, name: str) -> bool:
+    """the UIProbe item `name` drawn in the last frame (double_click's `until`)"""
+    return name in ed.ui_items()
 
 
 async def normal_texture(ed: Editor, entity: str) -> str:

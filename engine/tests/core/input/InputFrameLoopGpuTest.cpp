@@ -38,8 +38,11 @@ namespace {
             Engine::setFixedDeltatime(0.0);
             Engine::setUpdateTime(updateTime);
             Engine::setSimulationHeld(false);
-            // a failed expectation may have left the game paused
+            // a failed expectation may have left the game paused; the pause took the focus: back,
+            // as a platform gives it on return
             Engine::systemResume();
+            Engine::systemFocusChanged(true);
+            Engine::systemFocus(true);
             Input::resetFrameState();
         }
     };

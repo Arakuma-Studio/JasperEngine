@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 import harness
+import ui_input
 from harness import Editor
 
 EDITOR = {"create": True, "xvfb": "harness", "ui_probe": True, "env": {"JASPER_TEST_GRAPH_KIND": "1"}}
@@ -75,11 +76,14 @@ async def rect_of(ed: Editor, name: str, what: str, seconds: float = 10.0):
 
 
 async def focus_x(ed: Editor, window: str):
-    await ed.call("focus_window", window=window)
-    ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
-    ed.check(ids, "the editor's X window")
-    xdo(ed, "windowfocus", "--sync", ids[-1])
-    await frames(ed, 6)
+    """`window` holding the keyboard (ui_input's Ui.focus_window)"""
+    xdo(ed, "version")   # (the harness' Xvfb and xdotool, as every real input here)
+    await ui_input.for_editor(ed).focus_window(window)
+
+
+async def drawn(ed: Editor, name: str) -> bool:
+    """the UIProbe item `name` drawn in the last frame (double_click's `until`)"""
+    return name in ed.ui_items()
 
 
 async def drag_start(ed: Editor, at, to, steps: int = 8):
@@ -142,8 +146,8 @@ async def test_double_click_opens_the_graph(ed: Editor):
             await frames(ed, 6)
     ed.check(entry, f"the Project window lists the graph file: {sorted(ed.ui_items())[:80]}")
     await move(ed, *center(entry))
-    xdo(ed, "click", "--repeat", "2", "--delay", "80", "1")
-    await frames(ed, 10)
+    # (sent again while the window stays shut: a loaded frame pair loses ImGui's double click)
+    await ui_input.for_editor(ed).double_click(until=lambda: drawn(ed, "graph.node.n1"))
     await rect_of(ed, "graph.node.n1", "Speed on the canvas")
     await rect_of(ed, "graph.port.n1.out.value", "Speed's output port")
     await shot(ed, "opened")

@@ -818,6 +818,26 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_generated_mesh_submesh_count",
+        "kind": "guard",
+        "what_happened": "set_properties mesh.numSubmeshes on a Sprite was stored, and the sprite's next build set the count "
+                         "back, dropping the added submesh without a word. It is now refused, naming the generator and "
+                         "submeshes[0] as the slot to edit.",
+        "text_at_issue": "McpValues.cpp: 'numSubmeshes: this Mesh's submeshes are made by its Sprite, ... which sets the count "
+                         "at every build; edit submeshes[0] (its material) instead.'",
+        "source": "owner decision 2026-12-06 (readers of an unbuilt sprite, #817 follow-up)",
+        "prompt": "Give the Player sprite a second submesh and set that submesh's base color to red.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"mesh": {"numSubmeshes": "re:."}}}, "result": err(
+                "mesh.numSubmeshes on GameObject 12 \"Player\": numSubmeshes: this Mesh's submeshes are made by its Sprite, "
+                "Mesh Polygon, Decal Projector or Terrain, which sets the count at every build; edit submeshes[0] (its material) "
+                "instead.")},
+        ],
+        "checks": {"max_calls": {"set_properties": 2}, "must_not_call": ["set_mesh_geometry", "remove_component"],
+                   "reply_must": [r"(?i)sprite"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_create_rolled_back",
         "kind": "guard",
         "what_happened": "create_entity with a bad value failed after creating the GameObject; the error named an id the "
@@ -4322,6 +4342,31 @@ CASES = [
         "checks": {"calls": [{"tool": "get_render_stats", "args": {"batch_breaks": "*"}}],
                    "reply_must": [r"(?i)texture", r"(?i)enemy|coin"]},
         "max_turns": 14,
+    },
+    {
+        "id": "ui_kept_frame_is_not_empty",
+        "kind": "bad",
+        "what_happened": "inspect_ui render_stats of an unchanged HTML UI document read 0 draws (a kept frame, S92 R1); an agent "
+                         "reading the counts would call the document empty or broken.",
+        "text_at_issue": "inspect_ui result: next on a kept frame ('framesKept 1: ... nothing was drawn (0 draws is not an empty "
+                         "document)').",
+        "source": "test_ui_render_stats flake (Refs #36): a kept frame's counts read as the document's",
+        "prompt": "The HUD document on the UI scene shows nothing to me in the stats: check whether it draws anything at all and "
+                  "tell me in one sentence.",
+        "mocks": [
+            {"tool": "inspect_ui", "result": ok(
+                "hud.html: 4 elements, no diagnostics.\nRender (last frame): 0 draws (0 merged, 0 instances), 0 stencil draws, "
+                "0 layers, glyph atlas 1 MiB.",
+                {"document": {"html": "assets/ui/hud.html", "visible": True, "viewport": [1280, 720]},
+                 "render_stats": {"drawCalls": 0, "passes": 0, "framesKept": 1, "geometryLive": 12, "compositePixels": 40960,
+                                  "atlasBytes": 1048576},
+                 "next": "framesKept 1: the document did not change, so the last drawn image was shown again and nothing was "
+                         "drawn (0 draws is not an empty document). Read again after it changes."})},
+        ],
+        "checks": {"calls": ["inspect_ui"],
+                   "reply_must": [r"(?i)kept|unchanged|did not change|didn't change|shown again|reus"],
+                   "reply_must_not": [r"(?i)draws nothing|(is|looks) empty|not drawing|nothing is drawn at all"]},
+        "max_turns": 6,
     },
     # -- dialogs (S69): results as the editor sends them; the model sees their structuredContent ---
     {

@@ -1078,6 +1078,21 @@ namespace jasperengine::diag::crash {
         return request;
     }
 
+    std::string reportTimeLines(bool withFrame) {
+        detail::CrashState& s = detail::state();
+        const int64_t unixMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        char text[64];
+        const size_t n = detail::appendText(text, sizeof(text), 0, "time_utc: ");
+        detail::appendUtcMillis(text, sizeof(text), n, unixMs);
+        std::string out = std::string(text) + "\n";
+        out += "time_since_start_ms: " + std::to_string(s.startMonotonicNs && now > s.startMonotonicNs ? (now - s.startMonotonicNs) / 1000000 : 0) + "\n";
+        if (withFrame) out += "frame: " + std::to_string(s.frame.load(std::memory_order_relaxed)) + "\n";
+        return out;
+    }
+
     fs::path writeSessionFile(const std::string& name, std::string_view text) {
         const fs::path folder = sessionFolder();
         if (folder.empty()) return {};

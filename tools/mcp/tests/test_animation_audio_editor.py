@@ -134,8 +134,7 @@ async def test_align_peak_puts_the_analysed_peak_on_the_playhead(ed: Editor):
     ui.focus()
     await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="seek", time=1.0)
     await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="stop")
-    await ed.call("focus_window", window="animation")
-    ui.focus()
+    await ui.focus_window("animation")
     block = await rect_of(ed, "clip.audio.cue.0")
     await ui.click(middle(ui, block))
     await ui.key("Escape")   # the cue's popover opened on the click

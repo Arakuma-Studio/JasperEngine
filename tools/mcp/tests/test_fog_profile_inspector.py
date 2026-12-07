@@ -66,7 +66,7 @@ async def setup(ed: Editor) -> dict:
                   values={"fog": {"type": "height", "profile": PROFILE, "maxOpacity": 0.8}})
     await ed.call("tool_groups", enable=["editor_ux"])
     await ed.call("select_entities", scene=S["scene"], entities=[S["fog"]])
-    await ed.call("focus_window", window="inspector")
+    await S["ui"].focus_window("inspector")
     return S
 
 

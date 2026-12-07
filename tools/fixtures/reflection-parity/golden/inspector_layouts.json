@@ -8179,6 +8179,86 @@
    "read_only": false
   },
   {
+   "component": "mesh",
+   "group": "Submesh 0",
+   "kind": "Material",
+   "label": "Material",
+   "path": "submeshes[0].material",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 0",
+   "kind": "Bool",
+   "label": "Face Culling",
+   "path": "submeshes[0].faceCulling",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 0",
+   "kind": "Bool",
+   "label": "Texture Shadow",
+   "path": "submeshes[0].textureShadow",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 0",
+   "kind": "Enum",
+   "label": "Primitive",
+   "path": "submeshes[0].primitiveType",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 0",
+   "kind": "Vector4",
+   "label": "Texture Rect",
+   "path": "submeshes[0].textureRect",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 1",
+   "kind": "Material",
+   "label": "Material",
+   "path": "submeshes[1].material",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 1",
+   "kind": "Bool",
+   "label": "Face Culling",
+   "path": "submeshes[1].faceCulling",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 1",
+   "kind": "Bool",
+   "label": "Texture Shadow",
+   "path": "submeshes[1].textureShadow",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 1",
+   "kind": "Enum",
+   "label": "Primitive",
+   "path": "submeshes[1].primitiveType",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Submesh 1",
+   "kind": "Vector4",
+   "label": "Texture Rect",
+   "path": "submeshes[1].textureRect",
+   "read_only": false
+  },
+  {
    "component": "terrain",
    "group": "Maps",
    "kind": "Texture",

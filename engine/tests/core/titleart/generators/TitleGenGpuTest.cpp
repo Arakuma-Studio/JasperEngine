@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include "pool/ShaderPool.h"
+#include "titleart/analysis/ReadGrid.h"
 #include "texture/TexturePrepare.h"
 #include "titleart/gpu/QuadBatch.h"
 #include "titleart/render/TitleArtCaps.h"
@@ -286,6 +287,27 @@ TEST_F(TitleGenGpu, LightGlowOverLightningWithinClass) {
         writePng((dir / "titleart-glow-over-lightning-float.png").string(), f.rgba, f.width, f.height);
         writePng((dir / "titleart-glow-over-lightning-rgba8.png").string(), e.rgba, e.width, e.height);
     }
+}
+
+// A layer a generator follows is read with its ancestors' transforms and effects: the same title in a
+// Light Glow group is not the bare title of another document, and a render after the group's draws the
+// bare one (it took the group's cached readback: FallbackWithinClass after LightGlowOverLightning)
+TEST_F(TitleGenGpu, AFollowedLayerInAGroupIsNotTheSameLayerOutsideIt) {
+    Json title = standardTitleLayer();
+    title["effects"] = Json::array();
+    const Json bolts{{"id", "00000501"}, {"type", "generator"}, {"name", "Lightning"}, {"blend", "add"}, {"follow", "00000001"},
+                     {"generator", {{"type", "lightning"}, {"params", {{"count", 12}, {"glow", 100}, {"intensity", 100}, {"seed", 1}}}}}};
+    const Json group{{"id", "00000500"}, {"type", "group"}, {"name", "Title FX"}, {"children", Json::array({title, bolts})},
+                     {"effects", Json::array({standardEffect("00000503", "light_glow", {{"intensity", 2}, {"radius", 280}})})}};
+    const TitleArtDoc bare = standardDocument({title, bolts});
+    GenImage inGroup, after, fresh;
+    std::string error;
+    ASSERT_TRUE(renderGenDocument(standardDocument({group}), GEN_SCALE, inGroup, error)) << error;
+    ASSERT_TRUE(renderGenDocument(bare, GEN_SCALE, after, error)) << error;
+    analysis::clearGridCache();
+    ASSERT_TRUE(renderGenDocument(bare, GEN_SCALE, fresh, error)) << error;
+    const GenPixelStats stats = compareGenImages(after, fresh);
+    EXPECT_EQ(stats.max, 0) << "the bare document drew other pixels after the group's: " << stats.text();
 }
 
 // ---- QuadBatch (AC13) ----

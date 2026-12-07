@@ -416,11 +416,15 @@ namespace jasperengine{
         // canvas it was made at (an editor drag in a view whose canvas differs from the stored one)
         void anchorOffsetsForRect(Entity entity, const Vector3& localPosition, const Vector2& size,
                                   int& left, int& top, int& right, int& bottom);
-        // pushStoredLayout for a scope (nothing without a system)
+        // pushStoredLayout for a scope (nothing without a system); end() pops it before the scope ends
         class StoredLayout {
         public:
             explicit StoredLayout(UISystem* owner): system(owner) { if (system) system->pushStoredLayout(); }
-            ~StoredLayout() { if (system) system->popStoredLayout(); }
+            ~StoredLayout() { end(); }
+            void end() {
+                if (system) system->popStoredLayout();
+                system = nullptr;
+            }
             StoredLayout(const StoredLayout&) = delete;
             StoredLayout& operator=(const StoredLayout&) = delete;
         private:

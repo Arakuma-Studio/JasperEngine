@@ -12,7 +12,6 @@
 #include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
 #include "component/ModelComponent.h"
-#include "component/MeshPolygonComponent.h"
 #include "component/MeshComponent.h"
 #include "object/DecalProjector.h"
 #include "model/ModelImportSettings.h"
@@ -24,6 +23,7 @@
 #include "component/Light2DComponent.h"
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
+#include "Stream.h"
 
 using namespace jasperengine;
 
@@ -142,14 +142,12 @@ bool editor::AddComponentCmd::execute() {
                     mesh->receiveLights = false;
                 }
             }
-            // a Mesh with a Sprite, a Mesh Polygon or a Tilemap has its one submesh from the start, as
-            // a created one (CreateEntityCmd) and a saved one as it loads: the material set before a
-            // frame builds the geometry is then the mesh's to every reader
-            if (scene->findComponent<SpriteComponent>(entity) || scene->findComponent<MeshPolygonComponent>(entity) ||
-                    scene->findComponent<TilemapComponent>(entity) || scene->findComponent<TilemapLayerComponent>(entity)){
-                if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)){
-                    if (mesh->numSubmeshes == 0) mesh->numSubmeshes = 1;
-                }
+            // a Mesh whose geometry a component generates has, before that first build, the
+            // submeshes it loads with, as a created one (CreateEntityCmd)
+            if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)){
+                const Signature signature = scene->getSignature(entity);
+                if (Stream::isGeneratedMesh(scene, signature))
+                    mesh->numSubmeshes = Stream::savedSubmeshCount(*mesh, scene, signature);
             }
 
             // a Model added in the editor follows Project Settings > Mesh > Preserve Hierarchy for New

@@ -42,7 +42,7 @@ async def click_tile(ed: Editor, helper: ui_input.Ui, step: str) -> None:
     tile = await helper.reveal("##tile")
     await helper.move(helper.centre(tile["rect"]), frames=30)
     for _ in range(40):
-        state = (await ed.call("focus_window", window="title_designer", title_designer={})).get("state", {})
+        state = (await helper.focus_window("title_designer", title_designer={})).get("state", {})
         if not state.get("busy"):
             break
         await helper.frames(10)
@@ -58,7 +58,7 @@ async def click_tile(ed: Editor, helper: ui_input.Ui, step: str) -> None:
 async def layer_menu(ed: Editor, helper: ui_input.Ui, item: str) -> None:
     got = await ed.call("get_title", path=PATH)
     layer = next(l for l in got["layers"] if l.get("name") == "Title")
-    await ed.call("focus_window", window="title_designer", title_designer={"path": PATH, "select": "Title", "panel": "layers"})
+    await helper.focus_window("title_designer", title_designer={"path": PATH, "select": "Title", "panel": "layers"})
     await helper.frames(20)
     row = await helper.find("##row" + layer["id"])
     ed.check(row, "the Layers panel shows the layer's row")

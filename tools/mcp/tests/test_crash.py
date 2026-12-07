@@ -284,6 +284,7 @@ async def test_notice_after_crash():
         await first.__aenter__()
         try:
             session = (await first.call("get_crash_reports"))["session"]
+            crashed_at = time.time()
             await first.call("debug_crash", mode="segv")
             report = root / "reports" / session / "crash.txt"
             for _ in range(100):
@@ -292,6 +293,14 @@ async def test_notice_after_crash():
                 await asyncio.sleep(0.1)
             first.check(report.is_file(), "SIGSEGV wrote the native crash report")
             first.check("reason: SIGSEGV" in report.read_text(), "the report records the original signal")
+            # its place on the run's timeline: when (within this call), and after the frames the editor drew
+            text = report.read_text()
+            when = re.search(r"^time_utc: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3})Z$", text, re.M)
+            frame = re.search(r"^frame: (\d+)$", text, re.M)
+            first.check(when and frame, f"time_utc and frame lines: {text[:1200]}")
+            written = calendar.timegm(time.strptime(when[1][:19], "%Y-%m-%dT%H:%M:%S"))
+            first.check(crashed_at - 5 <= written <= time.time() + 5, f"written during the test: {when[1]}")
+            first.check(int(frame[1]) > 0, f"the editor had drawn frames: {frame[1]}")
         finally:
             await first.close()
         async with Editor(create=True, name="Native Crash Restart CI", env=env) as ed:
@@ -342,6 +351,12 @@ async def test_a_lost_display_ends_like_a_crash():
             report = root / "reports" / session / "crash.txt"
             first.check(report.is_file() and "reason: the X display connection was lost" in report.read_text(),
                         f"the session's report: {sorted(p.name for p in (root / 'reports').rglob('*'))}")
+            # when, at which frame, and that it has no stack by design (no signal)
+            lost = report.read_text()
+            first.check(re.search(r"^time_utc: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$", lost, re.M) and
+                        re.search(r"^time_since_start_ms: \d+$", lost, re.M) and re.search(r"^frame: [1-9]\d*$", lost, re.M),
+                        f"the report's time and frame: {lost}")
+            first.check(re.search(r"^stack: none \(no signal", lost, re.M), f"no stack, said so: {lost}")
         finally:
             await first.close()
         async with Editor(create=True, name="Display Lost Restart CI", env=env) as ed:

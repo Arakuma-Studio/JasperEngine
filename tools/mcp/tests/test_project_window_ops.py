@@ -74,7 +74,7 @@ def tree_node(st: dict, path: str) -> dict | None:
 async def show_folder(ed: Editor, folder: str) -> dict:
     """The folder in the listing, picked in the folder tree (its parents opened with their arrows)"""
     ui = ui_input.for_editor(ed)
-    await ed.call("focus_window", window="project")
+    await ui.focus_window("project")
     st = await wait_for(ed, lambda s: s["drawn"] and tree_node(s, "assets"), "the tree shows assets")
     if st["directory"] == folder:
         return st
@@ -324,7 +324,7 @@ async def test_f11_toggles_maximize_on_play(ed: Editor):
     try:
         ui.focus()
         # an editor panel has the keyboard: F11 is the editor's
-        await ed.call("focus_window", window="hierarchy")
+        await ui.focus_window("hierarchy")
         await ui.frames(4)
         await ui.key("F11")
         view = await ed.call("configure_game_view")
