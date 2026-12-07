@@ -45,9 +45,10 @@ DOUBLE_CLICK_SECONDS = 0.45
 # double clicks sent before double_click(until=...) gives up, and the frames each one's effect gets
 DOUBLE_CLICK_TRIES = 4
 DOUBLE_CLICK_EFFECT_FRAMES = 20
-# JASPER_MCP_TEST_SPLIT_DOUBLE_CLICKS=N: the run's first N double clicks are sent as two clicks 0.7 s
-# apart, which ImGui never counts as one (its double-click time is 0.3 s): what two loaded frames
-# between the presses do, made certain, so a test shows whether it survives a lost double click
+# JASPER_MCP_TEST_SPLIT_DOUBLE_CLICKS=N: the first try of the run's first N double_click calls is sent
+# as two clicks 0.7 s apart, which ImGui never counts as one (its double-click time is 0.3 s): what two
+# loaded frames between the presses do, made certain, so a test shows whether it survives a lost
+# double click (a large N: every call's first one lost)
 _split_double_clicks = [int(os.environ.get("JASPER_MCP_TEST_SPLIT_DOUBLE_CLICKS", "0") or 0)]
 # frames after an input event: the frame that reads it, and one that draws its effect
 SETTLE_FRAMES = 2
@@ -385,13 +386,15 @@ class Ui:
             until = None
         elif until is None or not callable(until):
             raise TypeError("double_click needs until=<async predicate of its effect>, or ui_input.no_state(reason)")
+        split = _split_double_clicks[0] > 0
+        _split_double_clicks[0] -= split
         for _ in range(max(1, tries)):
             if point is not None:   # again on a resend: the predicate may have moved it
                 await self._pointer(point)
             await input_ready(self.ed)
             await self._clear_double_click()
-            if _split_double_clicks[0] > 0:
-                _split_double_clicks[0] -= 1
+            if split:
+                split = False
                 self.xdo("click", "--repeat", "2", "--delay", "700", button)
             else:
                 self.xdo("click", "--repeat", "2", "--delay", "40", button)
