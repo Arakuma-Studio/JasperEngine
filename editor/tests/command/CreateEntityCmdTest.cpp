@@ -28,6 +28,7 @@
 #include "component/Transform.h"
 #include "export/AssetStripping.h"
 #include "mcp/McpValues.h"
+#include "reflect/Reflect.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "window/InspectorWindow.h"
@@ -217,9 +218,9 @@ TEST_F(CreateEntityCmdTest, AGeneratedMeshHasTheSubmeshCountItLoadsWith) {
         EXPECT_EQ(mesh->numSubmeshes, Stream::savedSubmeshCount(*mesh, scene->scene, signature)) << what;
     };
 
-    // GameObject > Create: every EntityCreationType (the enum has no table of its own; VISUAL_EFFECT is its last)
+    // GameObject > Create: every EntityCreationType
     std::vector<std::string> created;
-    for (int t = 0; t <= (int)EntityCreationType::VISUAL_EFFECT; t++) {
+    for (int t = 0; t < (int)EntityCreationType::COUNT; t++) {
         const size_t before = scene->entities.size();
         auto* cmd = new CreateEntityCmd(project.get(), scene->id, "Kind" + std::to_string(t), (EntityCreationType)t);
         cmd->setQuiet(true);
@@ -230,10 +231,12 @@ TEST_F(CreateEntityCmdTest, AGeneratedMeshHasTheSubmeshCountItLoadsWith) {
     EXPECT_GE(created.size(), 9u) << "Sprite, Sprite Batch, Fluid, Title Art, Mesh Polygon, Free Tilemap, Tilemap Layer, Decal "
                                      "Projector, Terrain at least";
 
-    // Add Component: a Mesh, then each component type on it
+    // Add Component: a Mesh, then each component type on it (every reflected one: Add Component adds
+    // only those, so a new component is in this list once it can be added)
     std::vector<std::string> added;
-    for (int c = 0; c <= (int)LAST_COMPONENT_TYPE; c++) {
-        const ComponentType type = (ComponentType)c;
+    for (const reflect::ComponentDesc* desc : reflect::all()) {
+        const ComponentType type = desc->type;
+        const int c = (int)type;
         if (type == ComponentType::MeshComponent || type == ComponentType::Transform) continue;
         const Entity entity = create(EntityCreationType::GAMEOBJECT, "Added" + std::to_string(c));
         if (!history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, entity, ComponentType::MeshComponent))) continue;
