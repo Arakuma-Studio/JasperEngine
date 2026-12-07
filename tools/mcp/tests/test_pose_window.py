@@ -482,7 +482,7 @@ async def test_keyboard_undo_while_posed_saves_consistent_bones(ed: Editor):
     await pose_again(ed)
     await ed.call("set_transform", entity=bone, rotation={"euler": [30, 0, 0]})
     await ed.call("wait", seconds=0.3)
-    await ed.call("focus_window", window="hierarchy")
+    await ui_input.for_editor(ed).focus_window("hierarchy")
     await ed.call("wait", seconds=0.3)
     await press(ed, "ctrl+z")
     await ed.call("wait", seconds=0.5)
@@ -621,7 +621,7 @@ async def test_delete_goes_to_the_window_not_the_scene(ed: Editor):
     """S61 AC2: Delete in the focused window removes its pose, never the selected Hero."""
     await ed.call("select_entities", entities=["Hero"])
     await focus(ed, entity="Hero")
-    st = (await focus(ed, path=WALK))["state"]
+    st = (await ui_input.for_editor(ed).focus_window("pose_animation", pose={"path": WALK}))["state"]
     poses = st["pose_count"]
     ed.check(poses > 1, f"poses to delete: {st}")
     heroes = len(harness.find_key(await ed.call("find_entities", name="Hero*"), "entities") or [])
@@ -684,9 +684,8 @@ async def test_import_poses_from_a_clip_with_real_input(ed: Editor):
     clip's poses replace the animation's (one undo step)"""
     ui = ui_input.Ui(ed)
     since = await console_cursor(ed)
-    st = (await focus(ed, entity="Hero", path=WALK, index=0, tab="Pose"))["state"]
+    st = (await ui.focus_window("pose_animation", pose={"entity": "Hero", "path": WALK, "index": 0, "tab": "Pose"}))["state"]
     poses = st["pose_count"]
-    ui.focus()
     await ui.click_revealed("##add", POSE_WINDOW, button="3")
     await ui.click_item("Import Poses from Clip...")
     await ui.frames(4)

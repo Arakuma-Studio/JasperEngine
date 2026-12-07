@@ -119,7 +119,7 @@ def tree_node(state: dict, path: str) -> dict | None:
 
 async def open_textures(ed: Editor) -> dict:
     """Shows assets/textures from the folder tree: opens assets with its arrow, clicks textures"""
-    await ed.call("focus_window", window="project")
+    await ui_input.for_editor(ed).focus_window("project")
     state = await wait_ui(ed, lambda s: s["project_window"]["drawn"] and tree_node(s, "assets"), "the tree shows assets")
     if state["project_window"]["directory"] != "assets/textures":
         if not tree_node(state, "assets/textures"):

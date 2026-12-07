@@ -924,7 +924,7 @@ async def test_brush_memory_and_tool_keys_from_the_scene_view(ed: Editor):
     await ui(ed).key("Escape")
     await close_window(ed, PALETTE)
     await ed.call("select_entities", scene=sid, entities=[L["grid"]])
-    await ed.call("focus_window", window="scene")
+    await ui(ed).focus_window("scene")
     await press_key_over_scene(ed, "b")
     await ui(ed).click(await lcell(ed, 10, 13))
     ed.check_eq(await tile_on(ed, "Top", 10, 13), 2, "B armed Paint on the active layer with its brush")

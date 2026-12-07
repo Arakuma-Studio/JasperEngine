@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 
 import harness
+import ui_input
 from harness import Editor
 
 EDITOR = {"create": True, "xvfb": "harness", "ui_probe": True}
@@ -88,13 +89,15 @@ async def rect_of(ed: Editor, name: str, what: str, seconds: float = 10.0):
 
 
 async def focus_x(ed: Editor):
-    """the window on the graph (focus_window opens a .procmat in its kind's window), with the X focus"""
-    got = await ed.call("focus_window", window="graph_editor", path=PATH)
+    """the window on the graph (focus_window opens a .procmat in its kind's window) holding the keyboard"""
+    xdo(ed, "version")   # (the harness' Xvfb and xdotool, as every real input here)
+    got = await ui_input.for_editor(ed).focus_window("graph_editor", path=PATH)
     ed.check_eq(got.get("graph"), PATH, f"the graph shown: {got}")
-    ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
-    ed.check(ids, "the editor's X window")
-    xdo(ed, "windowfocus", "--sync", ids[-1])
-    await frames(ed, 6)
+
+
+async def drawn(ed: Editor, name: str) -> bool:
+    """the UIProbe item `name` drawn in the last frame (double_click's `until`)"""
+    return name in ed.ui_items()
 
 
 async def drag_start(ed: Editor, at, to, steps: int = 8):
@@ -160,8 +163,8 @@ async def test_double_click_opens_the_material_with_its_images_and_device(ed: Ed
             await frames(ed, 6)
     ed.check(entry, f"the Project window lists the material: {sorted(ed.ui_items())[:80]}")
     await move(ed, *center(entry))
-    xdo(ed, "click", "--repeat", "2", "--delay", "80", "1")
-    await frames(ed, 10)
+    # (sent again while the window stays shut: a loaded frame pair loses ImGui's double click)
+    await ui_input.for_editor(ed).double_click(until=lambda: drawn(ed, "graph.node.n1"))
     await rect_of(ed, "graph.node.n1", "Perlin on the canvas")
     await rect_of(ed, "procmat.preview.of.material", "the material in the preview")
     # drawn on the editor's own device: the node images and the material, up to date

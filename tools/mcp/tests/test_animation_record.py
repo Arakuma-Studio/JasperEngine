@@ -20,6 +20,7 @@ import shutil
 import subprocess
 
 import harness
+import ui_input
 from harness import Editor
 
 EDITOR = {"project": harness.REPO / "tools" / "fixtures" / "pose-animation", "xvfb": "harness", "ui_probe": True}
@@ -46,25 +47,11 @@ def xdo(ed: Editor, *args: str) -> str:
     return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True, timeout=20).stdout
 
 
-# the ImGui window that has the keys after focus_window (editor_status windows.focused)
-FOCUSED = {"animation": lambda name: name == "Animation", "scene": lambda name: "###Scene" in name}
-
-
 async def focus_x(ed: Editor, window: str) -> None:
-    """`window` focused in ImGui and the editor's X window focused for xdotool. An asset or shader prepared
-    in the background opens the Loading progress modal, which holds the keys until it closes: the window
-    is focused again until editor_status reports it focused."""
-    ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
-    ed.check(ids, "the editor's X window")
-    xdo(ed, "windowfocus", "--sync", ids[-1])
-    focused = None
-    for _ in range(300):
-        await ed.call("focus_window", window=window)
-        await ed.call("wait", frames=6)
-        focused = (await ed.call("editor_status"))["windows"]["focused"] or ""
-        if FOCUSED[window](focused):
-            return
-    ed.fail(f"focus_window {window} never got the keys: editor_status reports {focused!r} focused")
+    """`window` holding the keyboard (ui_input's Ui.focus_window: an asset or shader prepared in the
+    background, or any window or dialog, can hold the keys)"""
+    xdo(ed, "version")   # (no xdotool fails here, not skips: M5)
+    await ui_input.for_editor(ed).focus_window(window)
 
 
 async def key(ed: Editor, combo: str) -> None:

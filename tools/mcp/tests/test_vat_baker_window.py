@@ -53,11 +53,8 @@ def ui(ed: Editor) -> ui_input.Ui:
 
 
 async def focus_x(ed: Editor, window: str = "vertex_animation_baker") -> None:
-    await ed.call("focus_window", window=window)
-    ids = ui(ed).xdo("search", "--onlyvisible", "--name", "JasperEngine").split()
-    ed.check(ids, "the editor's X window")
-    ui(ed).xdo("windowfocus", "--sync", ids[-1])
-    await ui(ed).frames(6)
+    """`window` holding the keyboard (ui_input's Ui.focus_window)"""
+    await ui(ed).focus_window(window)
 
 
 def center(rect):

@@ -196,7 +196,7 @@ async def setup(ed):
 
 async def test_select_all_none_and_escape(ed):
     await setup(ed)
-    await ed.call("focus_window", window="scene", scene=S["scene"])
+    await ui_input.for_editor(ed).focus_window("scene", scene=S["scene"])
     await key(ed, "ctrl+a")
     points = await orange_points(ed)
     ed.check_eq(await selected_count(ed), 27, "Ctrl+A selects every cage point")
@@ -313,7 +313,7 @@ async def test_2d_stacked_points(ed):
     made = await ed.call("create_scene", name="Lattice 2D", type="2D", path="scenes/Lattice2D")
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
-    await ed.call("focus_window", window="scene", scene=S["scene"])
+    await ui_input.for_editor(ed).focus_window("scene", scene=S["scene"])
     await ed.call("create_entity", type="sprite", scene=S["scene"], name="Sprite")
     lattice = (await ed.call("create_entity", type="empty", scene=S["scene"], name="Cage 2D", position=[50, 50, 0]))["entity_id"]
     S["lattice"] = lattice
