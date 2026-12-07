@@ -4323,6 +4323,31 @@ CASES = [
                    "reply_must": [r"(?i)texture", r"(?i)enemy|coin"]},
         "max_turns": 14,
     },
+    {
+        "id": "ui_kept_frame_is_not_empty",
+        "kind": "bad",
+        "what_happened": "inspect_ui render_stats of an unchanged HTML UI document read 0 draws (a kept frame, S92 R1); an agent "
+                         "reading the counts would call the document empty or broken.",
+        "text_at_issue": "inspect_ui result: next on a kept frame ('framesKept 1: ... nothing was drawn (0 draws is not an empty "
+                         "document)').",
+        "source": "test_ui_render_stats flake (Refs #36): a kept frame's counts read as the document's",
+        "prompt": "The HUD document on the UI scene shows nothing to me in the stats: check whether it draws anything at all and "
+                  "tell me in one sentence.",
+        "mocks": [
+            {"tool": "inspect_ui", "result": ok(
+                "hud.html: 4 elements, no diagnostics.\nRender (last frame): 0 draws (0 merged, 0 instances), 0 stencil draws, "
+                "0 layers, glyph atlas 1 MiB.",
+                {"document": {"html": "assets/ui/hud.html", "visible": True, "viewport": [1280, 720]},
+                 "render_stats": {"drawCalls": 0, "passes": 0, "framesKept": 1, "geometryLive": 12, "compositePixels": 40960,
+                                  "atlasBytes": 1048576},
+                 "next": "framesKept 1: the document did not change, so the last drawn image was shown again and nothing was "
+                         "drawn (0 draws is not an empty document). Read again after it changes."})},
+        ],
+        "checks": {"calls": ["inspect_ui"],
+                   "reply_must": [r"(?i)kept|unchanged|did not change|didn't change|shown again|reus"],
+                   "reply_must_not": [r"(?i)draws nothing|(is|looks) empty|not drawing|nothing is drawn at all"]},
+        "max_turns": 6,
+    },
     # -- dialogs (S69): results as the editor sends them; the model sees their structuredContent ---
     {
         "id": "dialog_fills_a_name_prompt",
