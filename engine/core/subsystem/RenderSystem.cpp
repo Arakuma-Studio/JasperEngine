@@ -9009,6 +9009,10 @@ void RenderSystem::pollMeshLod(MeshComponent& mesh, Submesh& submesh){
     if (submesh.lodData->numLevels > 1 && !submesh.lodIndices.getRender()->isCreated()){
         JE_GPU_ALLOC_SCOPE(Meshes, "Mesh LODs");
         MeshBufferPool::createRender(submesh.lodIndices);
+        // its levels draw from now on, in the shadow passes too: a slot cached from its full
+        // detail is not the image a redraw makes
+        if (submesh.lodIndices.getRender()->isCreated())
+            mesh.shadowCasterRevision++;
     }
 }
 
