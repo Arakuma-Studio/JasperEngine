@@ -1,8 +1,9 @@
 """The portrait motion-graphics example at its public Lua/record_game boundary.
 
 The new SVG/text modules must exist, procedural geometry must be seekable, and two six-second
-1080x1350 recordings at 30 fps must have identical decoded pixels in all 180 frames. The trace
-also measures the thirty seeded stars' Lua geometry update separately from SVG rasterization.
+recordings of the 1080x1350 composition at 30 fps must have identical decoded pixels in all 180
+frames. The trace also measures the thirty seeded stars' Lua geometry update separately from SVG
+rasterization (at the full 1080x1350).
 """
 
 from __future__ import annotations
@@ -23,6 +24,13 @@ EDITOR = {"create": True, "name": "Motion Graphics"}
 TIMEOUT = 1800
 
 WIDTH, HEIGHT, FPS, FRAMES = 1080, 1350, 30, 180
+# The two determinism takes record the composition at half its size: the same canvas, layout and
+# timeline, letterboxed into a quarter of the pixels. Their cost is the recording (render, readback,
+# PNG at level 3: 26.6 s a take at 1080x1350 on a Namespace 8x16 instance, 9.0 s at 540x675; the
+# FFmpeg pass 1.8 s and 0.5 s). The full size is drawn by the profile test's 64 frames and checked by
+# assert_ui's 1080x1350 viewport
+TAKE_SCALE = 2
+TAKE_WIDTH, TAKE_HEIGHT = WIDTH // TAKE_SCALE, HEIGHT // TAKE_SCALE
 LIBRARY = REPO / "docs/mcp/guide/html-ui-examples"
 ENTRY = next(entry for entry in json.loads((LIBRARY / "examples.json").read_text())["examples"]
              if entry["name"] == "motion_graphics")
@@ -132,23 +140,30 @@ async def test_motion_graphics_six_second_recordings_are_identical(ed: Editor):
     before = (await ed.call("read_console", limit=1))["next_cursor"]
     ffmpeg = shutil.which("ffmpeg")
     ed.check(ffmpeg is not None, "FFmpeg is available to decode and review every recorded frame")
+    # frame zero at the full size, one frame: its check reads the brightness of the headline's
+    # pixels, which a smaller frame would filter
+    zero = ed.scratch.root / "motion-graphics-frame-zero"
+    await ed.call("record_game", frames=1, fps=FPS, format="png", width=WIDTH, height=HEIGHT,
+                  output=str(zero), exit_play=True, timeout_seconds=300, timeout=600)
+    first = sorted(zero.rglob("frame_*.png"))
+    ed.check_eq(len(first), 1, "frame zero was recorded at 1080x1350")
+    region = pngdiff.crop(pngdiff.decode(first[0].read_bytes()), 90, 245, 850, 300)[2]
+    bright = sum(1 for pixel in range(0, len(region), 4) if min(region[pixel:pixel + 3]) > 200)
+    ed.check_eq(bright, 0, "frame zero has no visible pale headline pixels before the masked reveal")
     takes = []
     for take in range(2):
         output = ed.scratch.root / f"motion-graphics-{take + 1}"
-        result = await ed.call("record_game", frames=FRAMES, fps=FPS, format="png", width=WIDTH, height=HEIGHT,
+        result = await ed.call("record_game", frames=FRAMES, fps=FPS, format="png", width=TAKE_WIDTH, height=TAKE_HEIGHT,
                                output=str(output), exit_play=True, timeout_seconds=1500, timeout=1800)
         files = sorted(output.rglob("frame_*.png"))
         ed.check_eq(result["frames"], FRAMES, f"take {take + 1} completed: {result}")
         ed.check_eq(len(files), FRAMES, f"take {take + 1} contains every frame")
-        if take == 0:
-            region = pngdiff.crop(pngdiff.decode(files[0].read_bytes()), 90, 245, 850, 300)[2]
-            bright = sum(1 for pixel in range(0, len(region), 4) if min(region[pixel:pixel + 3]) > 200)
-            ed.check_eq(bright, 0, "frame zero has no visible pale headline pixels before the masked reveal")
         hashes = recording_hashes(ffmpeg, files)
         for index in (0, FRAMES // 2, FRAMES - 1):
             ed.check_eq(hashes[index], frame_hash(files[index]),
                         f"FFmpeg RGBA8 hash matches the independent PNG decoder: take {take + 1}, frame {index}")
-        ed.check(all((width, height) == (WIDTH, HEIGHT) for width, height, _ in hashes), "every frame is 1080x1350")
+        ed.check(all((width, height) == (TAKE_WIDTH, TAKE_HEIGHT) for width, height, _ in hashes),
+                 f"every frame is {TAKE_WIDTH}x{TAKE_HEIGHT}")
         ed.check(len({digest for _, _, digest in hashes}) > 100, "the six-second composition visibly animates")
         takes.append(hashes)
     ed.check_eq(takes[0], takes[1], "all 180 decoded frames are pixel-identical across two recordings")
@@ -167,7 +182,7 @@ async def test_motion_graphics_six_second_recordings_are_identical(ed: Editor):
     ed.check_eq(process.returncode, 0, f"FFmpeg extracted frames 0, 9, 30, 75, 135, 179: {process.stderr}")
     ed.check_eq(len(list(samples.glob("sample_*.png"))), 6, "samples at 0, .3, 1, 2.5, 4.5, 5.9667 seconds")
     (ed.scratch.root / "motion-graphics-pixel-hashes.json").write_text(json.dumps({
-        "algorithm": "sha256", "pixel_format": "RGBA8", "bytes_per_frame": WIDTH * HEIGHT * 4,
+        "algorithm": "sha256", "pixel_format": "RGBA8", "bytes_per_frame": TAKE_WIDTH * TAKE_HEIGHT * 4,
         "independent_png_decoder_frames": [0, FRAMES // 2, FRAMES - 1], "takes": takes,
     }, indent=2))
     print(f"     [evidence] two 180-frame takes and six FFmpeg samples: {ed.scratch.root}", flush=True)
