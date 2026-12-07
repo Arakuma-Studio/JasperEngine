@@ -59,13 +59,25 @@ def xdo(ed: Editor, *args: str) -> str:
     return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True, timeout=20).stdout
 
 
-async def focus_x(ed: Editor, window: str = "animation") -> None:
-    """`window` focused in ImGui and the editor's X window focused for xdotool."""
-    await ed.call("focus_window", window=window)
+# the ImGui window that has the keys after focus_window (editor_status windows.focused)
+FOCUSED = {"animation": lambda name: name == "Animation", "scene": lambda name: "###Scene" in name}
+
+
+async def focus_x(ed: Editor, window: str = "animation") -> str:
+    """`window` focused in ImGui and the editor's X window focused for xdotool, focused again until
+    editor_status reports it has the keys (as test_animation_record's): a key sent while another window
+    has them reaches no shortcut of this one. Returns the focused window's name."""
     ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
     ed.check(ids, "the editor's X window")
     xdo(ed, "windowfocus", "--sync", ids[-1])
-    await ed.call("wait", frames=6)
+    focused = None
+    for _ in range(300):
+        await ed.call("focus_window", window=window)
+        await ed.call("wait", frames=6)
+        focused = (await ed.call("editor_status"))["windows"]["focused"] or ""
+        if FOCUSED[window](focused):
+            return focused
+    ed.fail(f"focus_window {window} never got the keys: editor_status reports {focused!r} focused")
 
 
 async def key(ed: Editor, combo: str) -> None:
@@ -314,13 +326,18 @@ async def test_playhead_shortcuts_while_focused(ed: Editor):
     await focus_x(ed)
     await key(ed, "alt+comma")
     ed.check(abs((await playhead(ed))["time"]) < 1e-4, "Alt+, back to the previous key (0)")
-    await focus_x(ed)
+    # each Space goes to the Animation window: with another window holding the keys, neither toggles
+    # and the preview stays paused at 0 (main's CI, twice: the window that had them was not recorded)
+    playing_focus = await focus_x(ed)
     await key(ed, "space")
     # (frames, not seconds: the preview advances by the frame time, whatever the host load)
     await ed.call("wait", frames=20)
+    pausing_focus = await focus_x(ed)
     await key(ed, "space")
     first = await playhead(ed)
-    ed.check(first["previewing"] and first["time"] >= 1 / 30 - 1e-4, f"Space played the preview (paused on a frame after it): {first}")
+    ed.check(first["previewing"] and first["time"] >= 1 / 30 - 1e-4,
+             f"Space played the preview (paused on a frame after it): {first}; focused at the presses: "
+             f"{playing_focus!r}, {pausing_focus!r}")
     await ed.call("wait", frames=10)
     ed.check(abs((await playhead(ed))["time"] - first["time"]) < 1e-4, "Space paused it")
     await ed.call("preview_animation", animation="Hero", action="stop")
