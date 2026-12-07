@@ -357,6 +357,17 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+      # the install is stripped: what names the frames of a crash report in an MCP shard's results, kept as
+      # long as those (tools/ci/report.py names it)
+      - name: The editor's symbols
+        run: tools/build.sh exec linux tools/ci/editor_install.sh symbols build/linux/editor-install build/linux/editor build/editor-symbols.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: editor-symbols
+          path: build/editor-symbols.tar.zst
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Third-party notices in the install
         if: env.MAIN_STAGE != 'true'

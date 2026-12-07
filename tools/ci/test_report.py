@@ -69,6 +69,21 @@ def titles(failures):
     return [f["title"] for f in failures]
 
 
+def elf_with_build_id(build_id: bytes, wide: bool = True, little: bool = True) -> bytes:
+    """An ELF header, one PT_NOTE program header and its notes: another note, then NT_GNU_BUILD_ID."""
+    import struct
+    end = "<" if little else ">"
+    notes = struct.pack(end + "III", 4, 4, 1) + b"GNU\0" + b"abcd"
+    notes += struct.pack(end + "III", 4, len(build_id), 3) + b"GNU\0" + build_id
+    if wide:
+        header = b"\x7fELF" + bytes([2, 1 if little else 2, 1]) + bytes(9) + struct.pack(end + "HHIQQQIHHHHHH", 3, 62, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+        phdr = struct.pack(end + "IIQQQQQQ", 4, 4, 120, 0, 0, len(notes), len(notes), 4)
+    else:
+        header = b"\x7fELF" + bytes([1, 1 if little else 2, 1]) + bytes(9) + struct.pack(end + "HHIIIIIHHHHHH", 3, 40, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+        phdr = struct.pack(end + "IIIIIIII", 4, 84, 0, 0, len(notes), len(notes), 4, 4)
+    return header + phdr + notes
+
+
 def locations(failures):
     return [f["location"] for f in failures]
 
@@ -386,6 +401,52 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(data["tests"], {"ran": 2, "failed": 2, "skipped": 1, "disabled": 0})
         self.assertEqual(data["left_out"], [{"file": "test_ecs.py", "reason": "long-running: the nightly full suite runs it"}])
 
+    def test_mcp_lane_names_its_crash_reports_and_build_ids(self):
+        shutil.copy(FIXTURES / "mcp" / "mcp.json", self.results / "mcp.json")
+        saved = self.results / "mcp-crash-reports"
+        for folder, name in (("test_a.py_test_x-20261206T233618Z-5503", "crash.txt"), ("test_b.py_test_y-20261206T233700Z-77", "hang-000.txt")):
+            (saved / folder).mkdir(parents=True)
+            (saved / folder / name).write_text("JasperEngine crash report v1\n")
+            (saved / folder / "log-tail.txt").write_text("tail\n")
+        (self.results / "mcp-build-ids.txt").write_text(
+            "e83a7f98f9678ce82e7375161ab74c90a859749a build/linux/editor-install/bin/jasperengine-editor\n"
+            "70792d17aab3c76035109bc8a88188280bd4fe4b build/linux/editor-install/bin/libjasperengine.so\n"
+            "none build/linux/editor-install/bin/missing.so\n")
+        data = report.collect("mcp-4", self.results, self.results / "ci-report" / "mcp-4.json", self.env("failure", MCP_REPRO))
+        self.assertEqual(data["crash_reports"], ["mcp-crash-reports/test_a.py_test_x-20261206T233618Z-5503/crash.txt",
+                                                 "mcp-crash-reports/test_b.py_test_y-20261206T233700Z-77/hang-000.txt"])
+        self.assertEqual(data["build_ids"], [{"id": "e83a7f98f9678ce82e7375161ab74c90a859749a", "file": "jasperengine-editor"},
+                                             {"id": "70792d17aab3c76035109bc8a88188280bd4fe4b", "file": "libjasperengine.so"}])
+        summary = self.summary.read_text()
+        self.assertIn("Crash reports: `mcp-crash-reports/test_a.py_test_x-20261206T233618Z-5503/crash.txt`, "
+                      "`mcp-crash-reports/test_b.py_test_y-20261206T233700Z-77/hang-000.txt`.", summary)
+        self.assertIn("`addr2line -f -C -e <module> 0x<offset>`", summary)
+        self.assertIn(f"artifact `{report.SYMBOLS_ARTIFACT}` of this run, whose build IDs must be `jasperengine-editor` "
+                      "`e83a7f98f9678ce82e7375161ab74c90a859749a`, `libjasperengine.so` `70792d17aab3c76035109bc8a88188280bd4fe4b`.",
+                      summary)
+
+    def test_a_lane_without_crash_reports_has_no_such_keys(self):
+        (self.results / "mcp-build-ids.txt").write_text("e83a7f98f9678ce82e7375161ab74c90a859749a jasperengine-editor\n")
+        data = report.collect("mcp-1", self.results, self.results / "ci-report" / "mcp-1.json", self.env("failure", MCP_REPRO))
+        self.assertNotIn("crash_reports", data)
+        self.assertNotIn("Crash reports", self.summary.read_text())
+
+    def test_build_ids(self):
+        build_id = bytes(range(20))
+        for wide, little in ((True, True), (False, False)):
+            path = self.root / f"elf-{wide}-{little}"
+            path.write_bytes(elf_with_build_id(build_id, wide, little))
+            self.assertEqual(report.gnu_build_id(path), build_id.hex(), (wide, little))
+        (self.root / "text").write_text("not an ELF file")
+        self.assertEqual(report.gnu_build_id(self.root / "text"), "")
+        out = self.results / "mcp-build-ids.txt"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(report.main(["build-ids", "--out", str(out), str(self.root / "elf-True-True"),
+                                          str(self.root / "text"), str(self.root / "gone")]), 0)
+        self.assertEqual(out.read_text().splitlines(), [f"{build_id.hex()} {self.root / 'elf-True-True'}",
+                                                         f"none {self.root / 'text'}",
+                                                         f"none {self.root / 'gone'} (No such file or directory)"])
+
     def test_failure_without_diagnostics_reports_the_tail(self):
         shutil.copy(FIXTURES / "smoke" / "smoke-no-editor.log", self.results / "smoke.log")
         data = report.collect("smoke", self.results, self.results / "ci-report" / "smoke.json",
@@ -660,6 +721,17 @@ class RenderTest(unittest.TestCase):
         closing = next(i for i in range(heading, len(lines)) if lines[i] == "`````")
         self.assertIn("<script>alert(1)</script>", lines[opening:closing])
         self.assertEqual(open_fence_at_end(lines), None)
+
+    def test_crash_reports_are_named_and_capped(self):
+        mcp = lane_report("mcp-1", "failure", ran=3, failures=[failure("test_a.py::test_x")]) | {
+            "crash_reports": [f"mcp-crash-reports/f{i}/crash.txt" for i in range(6)] + [7],
+            "build_ids": [{"id": "e83a7f98f9678ce82e7375161ab74c90a859749a", "file": "jasperengine-editor"},
+                          {"id": "not hex @octocat", "file": "libjasperengine.so"}]}
+        body = self.render(self.write(mcp))
+        self.assertIn("Crash reports: `mcp-crash-reports/f0/crash.txt`, `mcp-crash-reports/f1/crash.txt`, "
+                      "`mcp-crash-reports/f2/crash.txt`, `mcp-crash-reports/f3/crash.txt` and 2 more.", body)
+        self.assertIn("whose build IDs must be `jasperengine-editor` `e83a7f98f9678ce82e7375161ab74c90a859749a`.", body)
+        self.assertNotIn("octocat", body)
 
     def test_bad_input_is_refused(self):
         (self.reports / "big.json").write_text(json.dumps(lane_report("unit") | {"excerpt": "x" * (report.MAX_JSON_BYTES + 1)}))

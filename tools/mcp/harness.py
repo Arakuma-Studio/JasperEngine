@@ -31,6 +31,8 @@ Environment:
     JASPER_XVFB      editor | harness | none   (see Editor's xvfb argument)
     JASPER_FAKE=1    use tools/mcp/fake_server.py instead of the editor (harness self-test)
     JASPER_KEEP_SCRATCH=1   keep scratch directories
+    JASPER_MCP_CRASH_DIR  a directory: each editor's crash reports are copied there as it closes
+                     (save_crash_reports; CI: tools/ci/mcp_shard.sh, as the shard's scratch dirs die with its container)
     JASPER_MCP_URL   when set, Editor() with no project/url attaches to this URL instead
     JASPER_MCP_PERF_SLACK   the factor wall-clock budgets are enforced with (over_budget); unset
                      or 0: budgets are printed only (the benchmark run sets it, docs/testing.md)
@@ -47,6 +49,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -399,6 +402,54 @@ class Scratch:
 
     def remove(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
+
+    def save_crash_reports(self, label: str, failed: bool) -> list[Path]:
+        """Copies the editor's report folders to JASPER_MCP_CRASH_DIR, where they outlive the scratch dir."""
+        dest = os.environ.get("JASPER_MCP_CRASH_DIR")
+        try:
+            return save_crash_reports(self.root / "reports", Path(dest), label, failed) if dest else []
+        except OSError as error:   # (never the close's failure: the scratch dir still goes or stays)
+            print(f"[harness] crash reports not saved to {dest}: {error}", file=sys.stderr)
+            return []
+
+
+# What save_crash_reports keeps: a crash.txt's head holds the backtrace, its tail the process's maps
+CRASH_REPORT_FILE_BYTES = 512 * 1024
+CRASH_REPORT_FOLDERS = 10
+
+
+def save_crash_reports(reports: Path, dest: Path, label: str, failed: bool) -> list[Path]:
+    """Copies the report folders an editor's crash handler wrote (<its working directory, the scratch
+    root>/reports/<session>/: engine/core/diag/CrashHandler.cpp install) to dest/<label>-<session>/: all of
+    them when the editor failed, else those whose crash.txt is not a debug_crash (deliberate: true).
+    Only their .txt and .json files, each cut to CRASH_REPORT_FILE_BYTES, and no more than
+    CRASH_REPORT_FOLDERS folders in dest. Returns the folders it made."""
+    if not reports.is_dir():
+        return []
+    saved = []
+    name = re.sub(r"[^\w.-]+", "_", label or "editor").strip("_")[:120]
+    for folder in sorted(p for p in reports.iterdir() if p.is_dir()):
+        crash = folder / "crash.txt"
+        if not failed and (not crash.is_file() or "deliberate: true" in crash.read_text(errors="replace")):
+            continue
+        out = dest / f"{name}-{folder.name}"
+        if out.exists():   # (an editor closed twice)
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        if sum(1 for p in dest.iterdir() if p.is_dir()) >= CRASH_REPORT_FOLDERS:
+            print(f"[harness] crash report not saved: {dest} holds {CRASH_REPORT_FOLDERS} already ({folder})", file=sys.stderr)
+            break
+        out.mkdir()
+        for file in sorted(folder.iterdir()):
+            if file.is_file() and file.suffix in (".txt", ".json"):
+                with open(file, "rb") as src:
+                    data = src.read(CRASH_REPORT_FILE_BYTES + 1)
+                if len(data) > CRASH_REPORT_FILE_BYTES:
+                    data = data[:CRASH_REPORT_FILE_BYTES] + b"\n[harness: cut at %d bytes]\n" % CRASH_REPORT_FILE_BYTES
+                (out / file.name).write_bytes(data)
+        print(f"[harness] crash report saved: {out}", file=sys.stderr)
+        saved.append(out)
+    return saved
 
 
 def launch_spec(scratch: Scratch, *, create: bool = False, name: str = "Scratch",
@@ -863,6 +914,7 @@ class Editor:
             self._stderr_file.close()
             self._stderr_file = None
         if self.scratch:
+            self.scratch.save_crash_reports(current_test or self.label, self.failed)
             if self.failed or self.keep:
                 print(f"[harness] scratch kept: {self.scratch.root}", file=sys.stderr)
             else:
@@ -1344,6 +1396,7 @@ class RawEditor:
         if self._stderr:
             self._stderr.close()
         if self.scratch:
+            self.scratch.save_crash_reports(current_test, self.failed)
             if self.failed or self.keep:
                 print(f"[harness] scratch kept: {self.scratch.root}", file=sys.stderr)
             else:
