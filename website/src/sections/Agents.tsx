@@ -1,21 +1,24 @@
 import { animate, createTimeline, stagger } from 'animejs';
 import { useRef } from 'react';
 import { ArrowIcon, ClaudeIcon, CursorIcon } from '../components/Icons';
+import { useI18n, type Dict } from '../i18n';
 import { LINKS } from '../lib/links';
 import { useMotion, whenVisible } from '../lib/motion';
 
 // docs/mcp/README.md and docs/mcp/cli.md.
-const SESSION: { kind: 'comment' | 'cmd' | 'url'; text: string }[] = [
-    { kind: 'comment', text: '# The agent starts the editor over stdio' },
+const session = (t: Dict): { kind: 'comment' | 'cmd' | 'url'; text: string }[] => [
+    { kind: 'comment', text: t.agents.session.stdio },
     { kind: 'cmd', text: 'jasperengine-editor mcp --project ~/games/demo --headless' },
-    { kind: 'comment', text: '# or attaches to the one you have open' },
+    { kind: 'comment', text: t.agents.session.attach },
     { kind: 'url', text: 'http://127.0.0.1:47615/mcp' },
-    { kind: 'comment', text: '# Every tool runs from a shell too' },
+    { kind: 'comment', text: t.agents.session.shell },
     { kind: 'cmd', text: 'jasperengine-editor call --project ~/games/demo create-entity --name Box --type box' },
     { kind: 'cmd', text: 'jasperengine-editor call screenshot --view game --image-dir build/shots' },
 ];
 
 export function Agents() {
+    const { t } = useI18n();
+    const a = t.agents;
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -79,18 +82,19 @@ export function Agents() {
             <div className="wrap split split--flip">
                 <div className="split__copy">
                     <h2 className="h2" id="agents-title" data-reveal>
-                        An editor AI agents can drive
+                        {a.title}
                     </h2>
                     <p className="lead" data-reveal>
-                        The editor is an MCP server with <span data-count="340">340</span>+ tools. An agent builds scenes,
-                        writes scripts, plays the game and takes screenshots in the real editor.
+                        {a.lead.before}
+                        <span data-count="340">340</span>
+                        {a.lead.after}
                     </p>
                     <ul className="ticks" data-reveal>
-                        <li>Every edit goes through the editor&rsquo;s commands, so Ctrl+Z undoes it</li>
-                        <li>Runs headless for CI, or beside you in the open editor</li>
-                        <li>Bring your own agent, model and API account</li>
+                        {a.ticks.map((tick) => (
+                            <li key={tick}>{tick}</li>
+                        ))}
                     </ul>
-                    <ul className="clients" aria-label="Works with">
+                    <ul className="clients" aria-label={a.worksWith}>
                         <li>
                             <ClaudeIcon /> Claude Code
                         </li>
@@ -98,29 +102,29 @@ export function Agents() {
                         <li>
                             <CursorIcon /> Cursor
                         </li>
-                        <li>Any MCP client</li>
+                        <li>{a.anyClient}</li>
                     </ul>
                     <p className="links" data-reveal>
                         <a className="text-link" href={LINKS.mcp}>
-                            Connect an agent <ArrowIcon />
+                            {a.connect} <ArrowIcon />
                         </a>
                         <a className="text-link" href={LINKS.mcpTools}>
-                            Browse the tool reference <ArrowIcon />
+                            {a.tools} <ArrowIcon />
                         </a>
                     </p>
                 </div>
-                <div className="term glass" role="group" aria-label="Connecting an agent and calling tools from a shell">
+                <div className="term glass" role="group" aria-label={a.terminalLabel}>
                     <div className="code-window__bar">
                         <span className="code-window__lights" aria-hidden="true">
                             <span />
                             <span />
                             <span />
                         </span>
-                        <span className="code-window__title">Terminal</span>
+                        <span className="code-window__title">{a.terminal}</span>
                     </div>
                     <pre className="code term__body">
                         <code>
-                            {SESSION.map((l, i) => (
+                            {session(t).map((l, i) => (
                                 <span className={`term__line term__line--${l.kind}`} key={i}>
                                     {l.kind === 'cmd' ? (
                                         <span className="term__prompt" aria-hidden="true">

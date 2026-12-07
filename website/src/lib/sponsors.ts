@@ -1,9 +1,10 @@
 import namespaceLogo from '../assets/sponsors/namespace.svg';
+import type { Lang } from '../i18n';
 
 export interface Sponsor {
     name: string;
-    /** What the sponsor gives, for the link's accessible name. */
-    gives: string;
+    /** What the sponsor gives, for the link's accessible name, in each language. */
+    gives: Record<Lang, string>;
     href: string;
     logo: string;
     /** The logo's intrinsic size, so it reserves its space before it loads. */
@@ -27,7 +28,10 @@ export function sponsorLayout(count: number): SponsorLayout {
 export const SPONSORS: Sponsor[] = [
     {
         name: 'Namespace',
-        gives: 'CI runners through its open-source program',
+        gives: {
+            en: 'CI runners through its open-source program',
+            es: 'runners de CI con su programa para proyectos de código abierto',
+        },
         href: 'https://namespace.so/github-actions/?utm_source=oss&utm_campaign=jasperengine',
         logo: namespaceLogo,
         width: 665,

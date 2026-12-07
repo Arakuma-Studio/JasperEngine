@@ -2,15 +2,16 @@ import { animate, createTimeline, stagger } from 'animejs';
 import { useRef } from 'react';
 import { CodeWindow, type CodeFile } from '../components/CodeWindow';
 import { ArrowIcon, CppIcon, LuaIcon } from '../components/Icons';
+import { useI18n, type Dict } from '../i18n';
 import { LINKS } from '../lib/links';
 import { useMotion, whenVisible } from '../lib/motion';
 
-// From README.md and docs/mcp/guide/cpp-scripting.md.
-const FILES: CodeFile[] = [
+// From README.md and docs/mcp/guide/cpp-scripting.md. Only the Lua script's opening comment is prose.
+const files = (t: Dict): CodeFile[] => [
     {
         name: 'Mover.lua',
         lang: 'lua',
-        code: `-- Mover.lua: arrow keys, WASD or a gamepad stick move the GameObject
+        code: `-- Mover.lua: ${t.scripting.luaComment}
 local Mover = {
     properties = {
         { name = "speed", displayName = "Speed", type = "float", default = 5.0 },
@@ -61,6 +62,8 @@ void Spinner::onUpdate() {
 ];
 
 export function Scripting() {
+    const { t } = useI18n();
+    const s = t.scripting;
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -101,27 +104,26 @@ export function Scripting() {
                         <CppIcon />
                     </div>
                     <h2 className="h2" id="scripting-title" data-reveal>
-                        Script in Lua or C++
+                        {s.title}
                     </h2>
                     <p className="lead" data-reveal>
-                        Both get Unity&rsquo;s MonoBehaviour lifecycle, coroutines and collision callbacks. Lua needs no
-                        compile step; C++ compiles into the game.
+                        {s.lead}
                     </p>
                     <ul className="ticks" data-reveal>
-                        <li>Lua 5.4, with script properties in the Inspector</li>
-                        <li>Coroutines, timers, PlayerPrefs, JSON and saves</li>
-                        <li>HTTP, and native calls to Java, Kotlin, Swift, Objective-C and JavaScript</li>
+                        {s.ticks.map((tick) => (
+                            <li key={tick}>{tick}</li>
+                        ))}
                     </ul>
                     <p className="links" data-reveal>
                         <a className="text-link" href={LINKS.luaApi}>
-                            Read the Lua API <ArrowIcon />
+                            {s.luaApi} <ArrowIcon />
                         </a>
                         <a className="text-link" href={LINKS.cpp}>
-                            Read about C++ scripting <ArrowIcon />
+                            {s.cpp} <ArrowIcon />
                         </a>
                     </p>
                 </div>
-                <CodeWindow files={FILES} label="Two example scripts" />
+                <CodeWindow files={files(t)} label={s.window} />
             </div>
         </section>
     );

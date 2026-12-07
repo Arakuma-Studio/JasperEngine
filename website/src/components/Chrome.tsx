@@ -1,22 +1,84 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { animate, stagger } from 'animejs';
 import wordmarkUrl from '../assets/wordmark.svg';
+import { LANGS, PATHS, rememberLang, useI18n, type Lang } from '../i18n';
 import { initGlassPointer } from '../lib/glass';
 import { LINKS } from '../lib/links';
-import { GitHubIcon, HeartIcon } from './Icons';
+import { GitHubIcon, HeartIcon, SpainFlag, UsFlag } from './Icons';
 
-type Page = 'home' | 'download' | 'notfound';
+export type Page = 'home' | 'download' | 'notfound';
 
-const SECTIONS = [
-    { href: '/#features', label: 'Features' },
-    { href: '/#scripting', label: 'Scripting' },
-    { href: '/#platforms', label: 'Platforms' },
-    { href: '/#agents', label: 'AI agents' },
-];
+// Each language is named in itself, whatever the page's language.
+const LANG_NAME: Record<Lang, string> = { en: 'English', es: 'Español' };
+const FLAG: Record<Lang, typeof UsFlag> = { en: UsFlag, es: SpainFlag };
 
-export function Nav({ page }: { page: Page }) {
+const subscribeHash = (onChange: () => void) => {
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+};
+
+/**
+ * The same page in `lang`, keeping the section the visitor jumped to. The 404 page has no
+ * counterpart, so its switch leads to each language's home page.
+ */
+export function langHref(page: Page, lang: Lang, hash: string): string {
+    if (page === 'notfound') return PATHS[lang].home;
+    return PATHS[lang][page] + hash;
+}
+
+interface LangSwitchProps {
+    page: Page;
+    variant: 'bar' | 'sheet';
+    /** Given on the 404 page: a plain click switches its language in place instead of leaving it. */
+    onLang?: (lang: Lang) => void;
+}
+
+/** Real links to this page in each language, so every language has its own crawlable URL. */
+export function LangSwitch({ page, variant, onLang }: LangSwitchProps) {
+    const { lang, t } = useI18n();
+    // Empty while prerendered and hydrating; the section's hash once the page runs.
+    const hash = useSyncExternalStore(subscribeHash, () => window.location.hash, () => '');
+    const choose = (e: MouseEvent<HTMLAnchorElement>, l: Lang) => {
+        rememberLang(l);
+        if (onLang && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            onLang(l);
+        }
+    };
+    return (
+        <div className={`lang lang--${variant}`} role="group" aria-label={t.nav.language}>
+            {LANGS.map((l) => {
+                const Flag = FLAG[l];
+                return (
+                    <a
+                        key={l}
+                        className="lang__opt"
+                        href={langHref(page, l, hash)}
+                        hrefLang={l}
+                        lang={l}
+                        title={variant === 'bar' ? LANG_NAME[l] : undefined}
+                        aria-current={l === lang ? 'true' : undefined}
+                        onClick={(e) => choose(e, l)}
+                    >
+                        <Flag className="lang__flag" />
+                        <span className={variant === 'bar' ? 'sr-only' : 'lang__name'}>{LANG_NAME[l]}</span>
+                    </a>
+                );
+            })}
+        </div>
+    );
+}
+
+export function Nav({ page, onLang }: { page: Page; onLang?: (lang: Lang) => void }) {
+    const { t, paths } = useI18n();
     const [open, setOpen] = useState(false);
     const sheet = useRef<HTMLDivElement>(null);
+    const sections = [
+        { href: `${paths.home}#features`, label: t.nav.features },
+        { href: `${paths.home}#scripting`, label: t.nav.scripting },
+        { href: `${paths.home}#platforms`, label: t.nav.platforms },
+        { href: `${paths.home}#agents`, label: t.nav.agents },
+    ];
 
     useEffect(() => {
         return initGlassPointer();
@@ -40,39 +102,40 @@ export function Nav({ page }: { page: Page }) {
         <header className="nav" data-intro>
             <div className="wrap">
                 <div className="nav__bar glass">
-                    <a className="nav__brand" href="/" aria-label="JasperEngine home">
+                    <a className="nav__brand" href={paths.home} aria-label={t.nav.home}>
                         <img className="nav__wordmark" src={wordmarkUrl} alt="" width="313" height="60" />
                     </a>
-                    <nav className="nav__links" aria-label="Sections">
-                        {SECTIONS.map((s) => (
+                    <nav className="nav__links" aria-label={t.nav.sections}>
+                        {sections.map((s) => (
                             <a className="nav__link" href={s.href} key={s.href}>
                                 {s.label}
                             </a>
                         ))}
                         <a className="nav__link" href={LINKS.features}>
-                            Docs
+                            {t.nav.docs}
                         </a>
                     </nav>
-                    <a className="nav__icon-link" href={LINKS.github} aria-label="JasperEngine on GitHub">
+                    <a className="nav__icon-link" href={LINKS.github} aria-label={t.nav.github}>
                         <GitHubIcon />
                     </a>
-                    <a className="btn btn--sponsor btn--small nav__sponsor" href={LINKS.sponsor} aria-label="Sponsor JasperEngine on GitHub Sponsors">
+                    <LangSwitch page={page} variant="bar" onLang={onLang} />
+                    <a className="btn btn--sponsor btn--small nav__sponsor" href={LINKS.sponsor} aria-label={t.nav.sponsorLabel}>
                         <HeartIcon className="heart" />
-                        <span className="nav__sponsor-label">Sponsor</span>
+                        <span className="nav__sponsor-label">{t.nav.sponsor}</span>
                     </a>
                     <a
                         className="btn btn--primary btn--small nav__cta"
-                        href="/download/"
+                        href={paths.download}
                         aria-current={page === 'download' ? 'page' : undefined}
                     >
-                        Download
+                        {t.nav.download}
                     </a>
                     <button
                         type="button"
                         className="nav__menu-btn"
                         aria-expanded={open}
                         aria-controls="nav-sheet"
-                        aria-label={open ? 'Close the menu' : 'Open the menu'}
+                        aria-label={open ? t.nav.closeMenu : t.nav.openMenu}
                         onClick={() => setOpen((o) => !o)}
                     >
                         <span />
@@ -80,18 +143,19 @@ export function Nav({ page }: { page: Page }) {
                 </div>
             </div>
             <div className="nav__sheet glass" id="nav-sheet" ref={sheet} hidden={!open}>
-                {SECTIONS.map((s) => (
+                {sections.map((s) => (
                     <a href={s.href} key={s.href} onClick={() => setOpen(false)}>
                         {s.label}
                     </a>
                 ))}
-                <a href={LINKS.features}>Docs</a>
+                <a href={LINKS.features}>{t.nav.docs}</a>
                 <a href={LINKS.github}>GitHub</a>
                 <a href={LINKS.sponsor} className="nav__sheet-sponsor">
-                    <HeartIcon className="heart" /> Sponsor JasperEngine
+                    <HeartIcon className="heart" /> {t.nav.sheetSponsor}
                 </a>
-                <a className="btn btn--primary" href="/download/">
-                    Download the editor
+                <LangSwitch page={page} variant="sheet" onLang={onLang} />
+                <a className="btn btn--primary" href={paths.download}>
+                    {t.nav.sheetDownload}
                 </a>
             </div>
         </header>
@@ -99,6 +163,8 @@ export function Nav({ page }: { page: Page }) {
 }
 
 export function Footer() {
+    const { t, paths } = useI18n();
+    const f = t.footer;
     const year = 2026;
     return (
         <footer className="footer">
@@ -106,81 +172,81 @@ export function Footer() {
                 <div className="footer__grid">
                     <div className="footer__brand">
                         <img className="footer__wordmark" src={wordmarkUrl} alt="JasperEngine" width="300" height="58" loading="lazy" />
-                        <p>
-                            An open-source engine for 2D and 3D games, with a Unity-style editor, Lua and C++ scripting, and
-                            export to desktop, mobile and the web.
-                        </p>
+                        <p>{f.blurb}</p>
                     </div>
                     <div className="footer__col">
-                        <h2>Product</h2>
+                        <h2>{f.product}</h2>
                         <ul>
                             <li>
-                                <a href="/download/">Download</a>
+                                <a href={paths.download}>{f.download}</a>
                             </li>
                             <li>
-                                <a href="/#features">Features</a>
+                                <a href={`${paths.home}#features`}>{f.features}</a>
                             </li>
                             <li>
-                                <a href="/#platforms">Platforms</a>
+                                <a href={`${paths.home}#platforms`}>{f.platforms}</a>
                             </li>
                             <li>
-                                <a href="/#agents">MCP server</a>
+                                <a href={`${paths.home}#agents`}>{f.mcp}</a>
                             </li>
                             <li>
-                                <a href={LINKS.features}>Feature list</a>
+                                <a href={LINKS.features}>{f.featureList}</a>
                             </li>
                         </ul>
                     </div>
                     <div className="footer__col">
-                        <h2>Docs</h2>
+                        <h2>{f.docs}</h2>
                         <ul>
                             <li>
-                                <a href={LINKS.shipping}>Shipping games</a>
+                                <a href={LINKS.shipping}>{f.shipping}</a>
                             </li>
                             <li>
-                                <a href={LINKS.luaApi}>Lua API</a>
+                                <a href={LINKS.luaApi}>{f.luaApi}</a>
                             </li>
                             <li>
-                                <a href={LINKS.cpp}>C++ scripting</a>
+                                <a href={LINKS.cpp}>{f.cpp}</a>
                             </li>
                             <li>
-                                <a href={LINKS.glossary}>Unity glossary</a>
+                                <a href={LINKS.glossary}>{f.glossary}</a>
                             </li>
                             <li>
-                                <a href={LINKS.shortcuts}>Keyboard shortcuts</a>
+                                <a href={LINKS.shortcuts}>{f.shortcuts}</a>
                             </li>
                         </ul>
                     </div>
                     <div className="footer__col">
-                        <h2>Community</h2>
+                        <h2>{f.community}</h2>
                         <ul>
                             <li>
                                 <a href={LINKS.github}>GitHub</a>
                             </li>
                             <li>
-                                <a href={LINKS.issues}>Issues</a>
+                                <a href={LINKS.issues}>{f.issues}</a>
                             </li>
                             <li>
-                                <a href={LINKS.contributing}>Contributing</a>
+                                <a href={LINKS.contributing}>{f.contributing}</a>
                             </li>
                             <li>
                                 <a href={LINKS.sponsor} className="footer__sponsor">
-                                    <HeartIcon className="heart" /> Sponsor
+                                    <HeartIcon className="heart" /> {f.sponsor}
                                 </a>
                             </li>
                             <li>
-                                <a href={LINKS.license}>MIT License</a>
+                                <a href={LINKS.license}>{f.license}</a>
                             </li>
                         </ul>
                     </div>
                 </div>
                 <div className="footer__base">
                     <p>
-                        © {year} JasperDev, Eduardo Doria and contributors. Based on{' '}
-                        <a href={LINKS.doriax}>Doriax</a>.
+                        © {year} {f.copyright.before}
+                        <a href={LINKS.doriax}>Doriax</a>
+                        {f.copyright.after}
                     </p>
                     <p>
-                        CI runs on <a href={LINKS.namespace}>Namespace</a>.
+                        {f.ci.before}
+                        <a href={LINKS.namespace}>Namespace</a>
+                        {f.ci.after}
                     </p>
                 </div>
             </div>
@@ -201,9 +267,10 @@ export function Backdrop() {
 }
 
 export function SkipLink() {
+    const { t } = useI18n();
     return (
         <a className="skip-link" href="#main">
-            Skip to content
+            {t.nav.skip}
         </a>
     );
 }

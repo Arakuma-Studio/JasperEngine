@@ -3,11 +3,14 @@ import { useRef } from 'react';
 import logoUrl from '../assets/logo.svg';
 import { Backdrop, Footer, Nav, SkipLink } from '../components/Chrome';
 import { ArrowIcon, DownloadIcon } from '../components/Icons';
+import { useI18n, type Lang } from '../i18n';
 import { LINKS } from '../lib/links';
 import { useMotion } from '../lib/motion';
 import { Words } from '../sections/Hero';
 
-export function NotFoundPage() {
+export function NotFoundPage({ onLang }: { onLang?: (lang: Lang) => void }) {
+    const { t, paths } = useI18n();
+    const nf = t.notFound;
     const root = useRef<HTMLElement>(null);
     useMotion(root, (scope) => {
         const html = document.documentElement;
@@ -28,26 +31,26 @@ export function NotFoundPage() {
         <>
             <SkipLink />
             <Backdrop />
-            <Nav page="notfound" />
+            <Nav page="notfound" onLang={onLang} />
             <main id="main" ref={root}>
                 <section className="wrap lost" aria-labelledby="lost-title">
                     <img className="lost__mascot" src={logoUrl} alt="" width="150" height="150" data-intro />
                     <h1 className="h1" id="lost-title" data-intro>
-                        <Words text="This page is not here" />
+                        <Words text={nf.title} />
                     </h1>
                     <p className="lead" data-intro>
-                        The link may be old, or the page may have moved. The docs live on GitHub for now.
+                        {nf.lead}
                     </p>
                     <div className="lost__actions" data-intro>
-                        <a className="btn btn--primary" href="/">
-                            Go to the home page
+                        <a className="btn btn--primary" href={paths.home}>
+                            {nf.home}
                         </a>
-                        <a className="btn btn--glass" href="/download/">
-                            <DownloadIcon /> Download the editor
+                        <a className="btn btn--glass" href={paths.download}>
+                            <DownloadIcon /> {nf.download}
                         </a>
                     </div>
                     <a className="text-link" href={LINKS.features} data-intro>
-                        Read the docs on GitHub <ArrowIcon />
+                        {nf.docs} <ArrowIcon />
                     </a>
                 </section>
             </main>

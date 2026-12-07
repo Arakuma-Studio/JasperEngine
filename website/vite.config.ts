@@ -40,6 +40,8 @@ export default defineConfig(({ isSsrBuild }) => ({
                   input: {
                       main: resolve(import.meta.dirname, 'index.html'),
                       download: resolve(import.meta.dirname, 'download/index.html'),
+                      'main-es': resolve(import.meta.dirname, 'es/index.html'),
+                      'download-es': resolve(import.meta.dirname, 'es/download/index.html'),
                       notfound: resolve(import.meta.dirname, '404.html'),
                   },
               },

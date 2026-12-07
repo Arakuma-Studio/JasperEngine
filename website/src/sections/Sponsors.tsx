@@ -1,5 +1,6 @@
 import { animate, stagger, type JSAnimation } from 'animejs';
 import { useRef } from 'react';
+import { useI18n } from '../i18n';
 import { useMotion, whenVisible } from '../lib/motion';
 import { SPONSORS, sponsorLayout, type Sponsor } from '../lib/sponsors';
 
@@ -8,8 +9,9 @@ const MIN_PER_GROUP = 8;
 const SPEED_PX_PER_S = 38;
 
 function Logo({ s, echo }: { s: Sponsor; echo: boolean }) {
+    const { lang } = useI18n();
     return (
-        <a className="marquee__link" href={s.href} tabIndex={echo ? -1 : undefined} aria-label={`${s.name}: ${s.gives}`}>
+        <a className="marquee__link" href={s.href} tabIndex={echo ? -1 : undefined} aria-label={`${s.name}: ${s.gives[lang]}`}>
             <img src={s.logo} width={s.width} height={s.height} alt={s.name} loading="lazy" decoding="async" />
         </a>
     );
@@ -22,6 +24,7 @@ function Logo({ s, echo }: { s: Sponsor; echo: boolean }) {
  * strip to a stop; reduced motion shows the list once, still.
  */
 export function Sponsors({ list = SPONSORS }: { list?: Sponsor[] }) {
+    const { t } = useI18n();
     const root = useRef<HTMLElement>(null);
     const layout = sponsorLayout(list.length);
     const repeat = Math.max(1, Math.ceil(MIN_PER_GROUP / list.length));
@@ -117,7 +120,7 @@ export function Sponsors({ list = SPONSORS }: { list?: Sponsor[] }) {
         <section className={`sponsors sponsors--${layout}`} ref={root} aria-labelledby="sponsors-title">
             <div className="wrap sponsors__inner">
                 <h2 className="sponsors__label" id="sponsors-title">
-                    Sponsored by
+                    {t.sponsors.title}
                 </h2>
                 {layout === 'row' ? (
                     <ul className="sponsors__row">

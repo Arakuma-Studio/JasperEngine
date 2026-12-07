@@ -1,11 +1,14 @@
 import { renderToString } from 'react-dom/server';
+import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
+import { I18nContext } from '../i18n';
+import { en } from '../i18n/en';
 import { MARQUEE_MIN_SPONSORS, SPONSORS, sponsorLayout, type Sponsor } from '../lib/sponsors';
 import { Sponsors } from './Sponsors';
 
 const sponsor = (i: number): Sponsor => ({
     name: `Sponsor ${i}`,
-    gives: 'support',
+    gives: { en: 'support', es: 'apoyo' },
     href: `https://example.com/${i}`,
     logo: `/logo-${i}.svg`,
     width: 300,
@@ -13,6 +16,7 @@ const sponsor = (i: number): Sponsor => ({
 });
 const list = (n: number) => Array.from({ length: n }, (_, i) => sponsor(i));
 const count = (html: string, needle: string) => html.split(needle).length - 1;
+const render = (node: ReactNode) => renderToString(<I18nContext value={{ lang: 'en', t: en }}>{node}</I18nContext>);
 
 describe('sponsorLayout', () => {
     it('keeps a short list still and scrolls a long one', () => {
@@ -24,20 +28,20 @@ describe('sponsorLayout', () => {
 
 describe('Sponsors', () => {
     it('shows one sponsor once, in a still row', () => {
-        const html = renderToString(<Sponsors list={list(1)} />);
+        const html = render(<Sponsors list={list(1)} />);
         expect(count(html, '<img')).toBe(1);
         expect(html).toContain('sponsors__row');
         expect(html).not.toContain('marquee__track');
     });
 
     it('shows four sponsors once each, still', () => {
-        const html = renderToString(<Sponsors list={list(4)} />);
+        const html = render(<Sponsors list={list(4)} />);
         expect(count(html, '<img')).toBe(4);
         expect(html).not.toContain('marquee__track');
     });
 
     it('turns five sponsors into a marquee whose copies are hidden from assistive tech', () => {
-        const html = renderToString(<Sponsors list={list(5)} />);
+        const html = render(<Sponsors list={list(5)} />);
         expect(html).toContain('marquee__track');
         expect(count(html, '<img')).toBeGreaterThan(5);
         // Each sponsor is reachable exactly once: the other copies are aria-hidden and out of the tab order.
@@ -45,7 +49,7 @@ describe('Sponsors', () => {
     });
 
     it('renders the real list, Namespace today, as a still row', () => {
-        const html = renderToString(<Sponsors />);
+        const html = render(<Sponsors />);
         expect(SPONSORS.length).toBeLessThan(MARQUEE_MIN_SPONSORS);
         expect(count(html, '<img')).toBe(SPONSORS.length);
         expect(html).toContain('namespace.so/github-actions/?utm_source=oss&amp;utm_campaign=jasperengine');

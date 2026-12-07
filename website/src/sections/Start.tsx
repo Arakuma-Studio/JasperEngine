@@ -2,28 +2,20 @@ import { animate, createTimeline, stagger } from 'animejs';
 import { createDrawable } from 'animejs/svg';
 import { useRef } from 'react';
 import { ArrowIcon, ExternalIcon, GitHubIcon } from '../components/Icons';
+import { useI18n, type Dict } from '../i18n';
 import { LINKS } from '../lib/links';
 import { scrub, useMotion, whenVisible } from '../lib/motion';
 
-const STEPS = [
-    {
-        title: 'Download the editor',
-        text: 'Windows .zip, macOS .dmg, or Linux .AppImage and .zip, from the newest nightly.',
-        link: { href: '/download/', label: 'See every download' },
-    },
-    {
-        title: 'Start from a template',
-        text: 'The Project Hub creates a project from a template: 3D, 2D, 2D Pixel Art or UI.',
-        link: { href: LINKS.readme, label: 'Read the README' },
-    },
-    {
-        title: 'Build for any target',
-        text: 'Build Settings makes a game for every platform: a prebuilt player in seconds, or a compiled project.',
-        link: { href: LINKS.shipping, label: 'Read the shipping guide' },
-    },
+const STEPS: { key: keyof Dict['start']['steps']; href?: string }[] = [
+    // No href: the download page in the page's own language.
+    { key: 'download' },
+    { key: 'template', href: LINKS.readme },
+    { key: 'build', href: LINKS.shipping },
 ];
 
 export function Start() {
+    const { t, paths } = useI18n();
+    const st = t.start;
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -60,10 +52,10 @@ export function Start() {
             <div className="wrap">
                 <div className="section-head">
                     <h2 className="h2" id="start-title" data-reveal>
-                        From download to your first build
+                        {st.title}
                     </h2>
                     <p className="lead" data-reveal>
-                        A script is a Lua table with Unity&rsquo;s lifecycle, and the Project Hub sets up the rest.
+                        {st.lead}
                     </p>
                 </div>
                 <div className="steps">
@@ -71,38 +63,41 @@ export function Start() {
                         <path d="M0 10H1000" />
                     </svg>
                     <ol className="steps__list">
-                        {STEPS.map((s, i) => (
-                            <li className="step glass" key={s.title}>
-                                <span className="step__n" aria-hidden="true">
-                                    {i + 1}
-                                </span>
-                                <h3 className="h3">{s.title}</h3>
-                                <p className="body">{s.text}</p>
-                                <a className="text-link" href={s.link.href}>
-                                    {s.link.label} <ArrowIcon />
-                                </a>
-                            </li>
-                        ))}
+                        {STEPS.map((s, i) => {
+                            const copy = st.steps[s.key];
+                            return (
+                                <li className="step glass" key={s.key}>
+                                    <span className="step__n" aria-hidden="true">
+                                        {i + 1}
+                                    </span>
+                                    <h3 className="h3">{copy.title}</h3>
+                                    <p className="body">{copy.text}</p>
+                                    <a className="text-link" href={s.href ?? paths.download}>
+                                        {copy.link} <ArrowIcon />
+                                    </a>
+                                </li>
+                            );
+                        })}
                     </ol>
                 </div>
                 <div className="source glass">
                     <div className="source__copy">
-                        <h3 className="h3">Or build it from source</h3>
-                        <p className="body">On Linux, Docker is all the build needs. Windows and macOS build with CMake.</p>
+                        <h3 className="h3">{st.sourceTitle}</h3>
+                        <p className="body">{st.sourceText}</p>
                         <a className="text-link" href={LINKS.gettingStarted}>
-                            Read the build instructions <ExternalIcon />
+                            {st.sourceLink} <ExternalIcon />
                         </a>
                     </div>
                     <pre className="code source__code">
                         <code>
-                            <span className="tok-c"># Build the editor, then open it</span>
+                            <span className="tok-c">{st.sourceComment}</span>
                             {'\n'}
                             <span className="tok-p">$ </span>tools/build.sh linux{'\n'}
                             <span className="tok-p">$ </span>build/linux/editor-install/bin/jasperengine-editor
                         </code>
                     </pre>
                     <a className="btn btn--glass btn--small source__gh" href={LINKS.github}>
-                        <GitHubIcon /> Clone on GitHub
+                        <GitHubIcon /> {st.clone}
                     </a>
                 </div>
             </div>
