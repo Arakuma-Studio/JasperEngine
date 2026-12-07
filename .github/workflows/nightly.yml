@@ -178,7 +178,7 @@ jobs:
           ID: ${{ matrix.suite.id }}
         run: |
           if [[ "$RUN" == *--gtest_shuffle* ]]; then
-              printf 'Test order: shuffled; the same order again: `%s`\n\n' "$RUN" >> "$GITHUB_STEP_SUMMARY"
+              printf "Test order: shuffled; the same order again: \`%s\`\n\n" "$RUN" >> "$GITHUB_STEP_SUMMARY"
           fi
           tools/ci/logged.sh "$ID" "$RUN"
       # a CI lane's cache: its statistics only; the suite's own: trimmed and cut on its volume, which Namespace

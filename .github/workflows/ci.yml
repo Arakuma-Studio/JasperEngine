@@ -562,7 +562,7 @@ jobs:
           [[ -n "$SHARD" ]] && args="UNIT_SHARD=$SHARD $args"
           command="${BUILD_ONLY}UNIT_SUITE=$SUITE ${args}WERROR=1 tools/build.sh unit-tests"
           if [[ -n "$ORDER" ]]; then
-              printf 'Test order: shuffled (`%s`); the same order again: `%s`\n\n' "$ORDER" "$command" >> "$GITHUB_STEP_SUMMARY"
+              printf "Test order: shuffled (\`%s\`); the same order again: \`%s\`\n\n" "$ORDER" "$command" >> "$GITHUB_STEP_SUMMARY"
           fi
           tools/ci/logged.sh "unit-$SUITE" "$command"
 
