@@ -428,13 +428,24 @@ class CollectTest(unittest.TestCase):
         (self.results / "mcp-build-ids.txt").write_text(
             "e83a7f98f9678ce82e7375161ab74c90a859749a build/linux/editor-install/bin/jasperengine-editor\n"
             "70792d17aab3c76035109bc8a88188280bd4fe4b build/linux/editor-install/bin/libjasperengine.so\n"
-            "none build/linux/editor-install/bin/missing.so\n")
+            "none build/linux/editor-install/bin/missing.so\n"
+            "mesa: libgl1-mesa-dri 23.2.1-1ubuntu3.1~22.04.3\n"
+            "renderer: llvmpipe (LLVM 15.0.7, 256 bits)\n"
+            "LP_NUM_THREADS: 4\n"
+            "cpus: 4 (this run may use 4)\n"
+            "heap check: GLIBC_TUNABLES=glibc.malloc.check=3:glibc.malloc.perturb=165 LD_PRELOAD=libc_malloc_debug.so.0\n"
+            "unknown: not a key the report shows\n")
         data = report.collect("mcp-4", self.results, self.results / "ci-report" / "mcp-4.json", self.env("failure", MCP_REPRO))
         self.assertEqual(data["crash_reports"], ["mcp-crash-reports/test_a.py_test_x-20261206T233618Z-5503/crash.txt",
                                                  "mcp-crash-reports/test_b.py_test_y-20261206T233700Z-77/hang-000.txt"])
         self.assertEqual(data["build_ids"], [{"id": "e83a7f98f9678ce82e7375161ab74c90a859749a", "file": "jasperengine-editor"},
                                              {"id": "70792d17aab3c76035109bc8a88188280bd4fe4b", "file": "libjasperengine.so"}])
+        self.assertEqual([g["key"] for g in data["graphics"]], ["mesa", "renderer", "LP_NUM_THREADS", "cpus", "heap check"])
         summary = self.summary.read_text()
+        self.assertIn("The editors rendered with mesa `libgl1-mesa-dri 23.2.1-1ubuntu3.1~22.04.3`, renderer "
+                      "`llvmpipe (LLVM 15.0.7, 256 bits)`, LP_NUM_THREADS `4`, cpus `4 (this run may use 4)`, heap check "
+                      "`GLIBC_TUNABLES=glibc.malloc.check=3:glibc.malloc.perturb=165 LD_PRELOAD=libc_malloc_debug.so.0`.",
+                      summary)
         self.assertIn("Crash reports: `mcp-crash-reports/test_a.py_test_x-20261206T233618Z-5503/crash.txt`, "
                       "`mcp-crash-reports/test_b.py_test_y-20261206T233700Z-77/hang-000.txt`.", summary)
         self.assertIn("`addr2line -f -C -e <module> 0x<offset>`", summary)
@@ -791,8 +802,11 @@ class RenderTest(unittest.TestCase):
         mcp = lane_report("mcp-1", "failure", ran=3, failures=[failure("test_a.py::test_x")]) | {
             "crash_reports": [f"mcp-crash-reports/f{i}/crash.txt" for i in range(6)] + [7],
             "build_ids": [{"id": "e83a7f98f9678ce82e7375161ab74c90a859749a", "file": "jasperengine-editor"},
-                          {"id": "not hex @octocat", "file": "libjasperengine.so"}]}
+                          {"id": "not hex @octocat", "file": "libjasperengine.so"}],
+            "graphics": [{"key": "renderer", "value": "llvmpipe `x` @someone"}, {"key": "@zzkey", "value": "y"}, "z"]}
         body = self.render(self.write(mcp))
+        self.assertIn("The editors rendered with renderer ``llvmpipe `x` @\u2060someone``.", body)
+        self.assertNotIn("zzkey", body)
         self.assertIn("Crash reports: `mcp-crash-reports/f0/crash.txt`, `mcp-crash-reports/f1/crash.txt`, "
                       "`mcp-crash-reports/f2/crash.txt`, `mcp-crash-reports/f3/crash.txt` and 2 more.", body)
         self.assertIn("whose build IDs must be `jasperengine-editor` `e83a7f98f9678ce82e7375161ab74c90a859749a`.", body)

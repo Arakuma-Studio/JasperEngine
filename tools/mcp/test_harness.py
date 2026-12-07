@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -233,6 +234,69 @@ class FailedLogs(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             asyncio.run(run(True, True))
         self.assertEqual(self.saved(), ["test_x.py_test_earlier", "test_x.py_test_y"], "not again as it closes")
+
+
+def _glibc() -> tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in os.confstr("CS_GNU_LIBC_VERSION").split()[1].split(".")[:2])
+    except (AttributeError, ValueError, OSError, IndexError):
+        return ()
+
+
+GLIBC = _glibc()
+
+
+class HeapCheck(unittest.TestCase):
+    """JASPER_MCP_HEAP_CHECK=1 (the nightly): the editors' environment turns glibc's heap checks on, and
+    this glibc acts on it: a one-byte overrun past an allocation aborts at its free."""
+
+    # (C: Python's ctypes reaches glibc's own malloc, not the preloaded checking one)
+    OVERRUN = '#include <stdio.h>\n#include <stdlib.h>\n' \
+              'int main(void) { char *p = malloc(13); p[13] = 0x42; free(p); puts("survived"); return 0; }\n'
+
+    def editor_env(self, on: bool) -> dict[str, str]:
+        scratch = harness.Scratch.make(create=True)
+        self.addCleanup(shutil.rmtree, scratch.root, True)
+        with unittest.mock.patch.dict(os.environ, {"JASPER_MCP_HEAP_CHECK": "1" if on else "", "GLIBC_TUNABLES": "glibc.rtld.x=1"}):
+            return harness.launch_spec(scratch, create=True)[1]
+
+    def test_the_editors_get_it_only_when_asked(self):
+        env = self.editor_env(True)
+        self.assertEqual(env["GLIBC_TUNABLES"], "glibc.rtld.x=1:" + harness.HEAP_CHECK_TUNABLES, "kept what was there")
+        self.assertTrue(env["LD_PRELOAD"].startswith(harness.HEAP_CHECK_PRELOAD))
+        env = self.editor_env(False)
+        self.assertEqual(env["GLIBC_TUNABLES"], "glibc.rtld.x=1")
+        self.assertNotIn(harness.HEAP_CHECK_PRELOAD, env.get("LD_PRELOAD", ""))
+
+    @unittest.skipUnless(GLIBC >= (2, 34) and shutil.which("cc"), "a C compiler and glibc 2.34's libc_malloc_debug.so "
+                         "(the Linux image has both)")
+    def test_glibc_aborts_at_an_overrun(self):
+        tmp = Path(tempfile.mkdtemp(prefix="jasper-heap-check-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "overrun.c").write_text(self.OVERRUN)
+        subprocess.run(["cc", "-O0", "-o", str(tmp / "overrun"), str(tmp / "overrun.c")], check=True, timeout=120)
+
+        def run(on: bool) -> subprocess.CompletedProcess:
+            return subprocess.run([str(tmp / "overrun")], env=self.editor_env(on), capture_output=True, text=True, timeout=60)
+        off = run(False)
+        self.assertEqual((off.returncode, off.stdout.strip()), (0, "survived"), off.stderr)
+        on = run(True)
+        self.assertEqual(on.returncode, -signal.SIGABRT, f"{on.stdout}\n{on.stderr}")
+        self.assertIn("free(): invalid pointer", on.stderr)
+
+
+class GraphicsRecord(unittest.TestCase):
+    """What the editors render with (JASPER_MCP_GRAPHICS_RECORD): lines tools/ci/report.py shows."""
+
+    def test_every_line_is_one_the_report_shows(self):
+        sys.path.insert(0, str(HERE.parent / "ci"))
+        import report
+        with unittest.mock.patch.dict(os.environ, {"JASPER_MCP_HEAP_CHECK": "1"}):
+            lines = harness.graphics_record()
+        keys = [line.partition(": ")[0] for line in lines]
+        self.assertLessEqual(set(keys), set(report.GRAPHICS_KEYS), lines)
+        for key in ("mesa", "renderer", "LP_NUM_THREADS", "cpus", "heap check"):
+            self.assertIn(key, keys, lines)
 
 
 if __name__ == "__main__":

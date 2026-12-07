@@ -498,6 +498,18 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="jasper-mcp-results-"))
     # the editors at once, for their share of the CPUs (harness.render_threads)
     os.environ.setdefault("JASPER_MCP_WORKERS", str(max(1, args.j)))
+    # what the editors render with, beside the build IDs that symbolize their crashes (tools/ci/mcp_shard.sh);
+    # a record only, never the run's failure
+    record = os.environ.get("JASPER_MCP_GRAPHICS_RECORD", "")
+    if record and not (args.fake or args.url):
+        import harness
+        lines = harness.graphics_record()
+        try:
+            with open(record, "a", encoding="utf-8") as f:
+                f.write("".join(line + "\n" for line in lines))
+        except OSError as error:
+            print(f"run_tests: the graphics record was not written to {record}: {error}", flush=True)
+        print("run_tests: graphics: " + "; ".join(lines), flush=True)
     gpu_env = _gpu_env()
     if any(c.lane == "gpu" for c in chunks) and not gpu_env:
         print("run_tests: the plan has GPU chunks, but this run is not on the GPU lane (JASPER_MCP_GPU_LANE=1 "

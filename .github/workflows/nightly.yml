@@ -496,9 +496,12 @@ jobs:
       # list says run in the nightly must run (mcp_shard.sh turns the slow opt-ins on itself)
       MCP_WEB_BUILD: '1'
       MCP_RELEASE_PLAYERS: ${{ needs.decide.outputs.players }}
+      # glibc's heap checks in the editors (tools/mcp/harness.py heap_check_env), the nightly's alone: a heap
+      # overrun or bad free aborts where it happens instead of in a later Mesa draw
+      JASPER_MCP_HEAP_CHECK: '1'
       JASPER_CI_REPRO: >-
         ${{ needs.decide.outputs.players && format('MCP_RELEASE_PLAYERS=''{0}'' ', needs.decide.outputs.players) || ''
-        }}MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
+        }}JASPER_MCP_HEAP_CHECK=1 MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
