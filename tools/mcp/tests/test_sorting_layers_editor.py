@@ -32,12 +32,8 @@ def as_rect(probe: list) -> dict:
 
 
 async def item(ed: Editor, helper: ui_input.Ui, name: str, frames: int = 120) -> dict:
-    for _ in range(frames // 4):
-        items = ed.ui_items()
-        if name in items:
-            return as_rect(items[name])
-        await helper.frames(4)
-    ed.fail(f"the UI item {name} never showed: {sorted(i for i in ed.ui_items() if 'sort' in i)}")
+    # (drawn under the Sorting Layers header: scrolled to when the panel's edge clips it)
+    return as_rect(await helper.wait_probe(name, frames))
 
 
 async def click(ed: Editor, helper: ui_input.Ui, name: str) -> None:
@@ -73,7 +69,7 @@ async def open_tags_and_layers(ed: Editor, helper: ui_input.Ui) -> None:
     category = await helper.reveal("Tags and Layers")
     await helper.click(helper.centre(category["rect"]))
     await helper.frames(6)
-    await helper.reveal("Sorting Layers")
+    await helper.reveal("Sorting Layers", room=ui_input.ROOM)
 
 
 async def close_settings(ed: Editor) -> None:

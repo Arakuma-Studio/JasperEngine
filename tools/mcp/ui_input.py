@@ -47,6 +47,12 @@ FRAME_PACER = "##ui_input frame pacer (no such item)"
 LOADING_MODAL = "Loading"
 # a hang guard: a software renderer on a loaded host builds a project's shaders for minutes
 LOADING_FRAMES = 6000
+# pixels under a revealed section header kept in view (reveal(room=ROOM)): its first lines
+ROOM = 120
+# a window's visible area ends this far above its rect's bottom (padding, border)
+EDGE = 8
+# a point this far into a window's vertical scrollbar (ImGui's is 14 px wide at 1x)
+SCROLLBAR = 5
 
 
 class Ui:
@@ -130,24 +136,37 @@ class Ui:
         return item
 
     async def reveal(self, label: str, window: str | None = None, *, index: int = 0, frames: int = 60,
-                     notches: int = 200) -> dict:
-        """The index-th find_ui_item match from the top (then the left), scrolled into view: while
-        it is drawn outside its window's visible area, the wheel turns over that window toward it,
-        a few notches a step (up to `notches` in all). Fails when it never shows."""
+                     notches: int = 200, room: int = 0) -> dict:
+        """The index-th find_ui_item match from the top (then the left), scrolled into view, whole:
+        while it is drawn outside its window's visible area or cut at its bottom edge, the wheel
+        turns over that window toward it, a few notches a step (up to `notches` in all). Fails when
+        it never shows.
+        It stops at the first frame the item shows, at the window's bottom edge when it scrolled
+        down: `room` pixels (ROOM for a section header) under it are scrolled into view too, or as
+        many as the window scrolls, so the lines a header draws under it are not clipped (a clipped
+        line is no UIProbe item and no visible find_ui_item match)."""
         query = {"label": label, **({"window": window} if window else {})}
         waited = turned = 0
+        last_y = None
         while True:
             items = sorted((await self.ed.call("find_ui_item", **query)).get("items", []),
                            key=lambda i: (i["rect"]["y"], i["rect"]["x"]))
             if len(items) > index:
                 item = items[index]
-                if item.get("visible"):
-                    return item
                 area, rect = item["window_rect"], item["rect"]
+                # drawn whole: a UIProbe item is listed only then, and a row cut at the bottom edge
+                # takes a click meant for it on the window's edge
+                # (the window's rect: its visible area ends a few pixels above, at the padding)
+                cut = rect["y"] + rect["height"] > area["y"] + area["height"] - EDGE
+                # (a cut item the wheel no longer moves: the window scrolls no further)
+                stuck = cut and last_y == rect["y"]
+                last_y = rect["y"] if item.get("visible") else None
+                if item.get("visible") and (not cut or stuck or turned >= notches):
+                    return await self._room_under(query, index, item, room) if room > 0 else item
                 centre = rect["y"] + rect["height"] / 2
                 # down (> 0) when it is below the window's middle; a notch scrolls a few rows
                 distance = centre - (area["y"] + area["height"] / 2)
-                step = max(1, min(8, int(abs(distance) // 60)))
+                step = 1 if item.get("visible") else max(1, min(8, int(abs(distance) // 60)))
                 if turned >= notches:
                     self.ed.fail(f"{label!r} is drawn but never scrolled into view ({turned} notches): {item}")
                 # (the base class's wheel and click: a test's subclass may take other arguments)
@@ -158,6 +177,61 @@ class Ui:
                     self.ed.fail(f"no UI item {label!r} is drawn" + (f" in {window}" if window else ""))
                 await self.frames(2)
                 waited += 2
+
+    async def _room_under(self, query: dict, index: int, item: dict, room: int) -> dict:
+        """The wheel turned down over the item's window until `room` pixels under the item are in
+        view, or the window scrolls no further (the item stops moving)."""
+        for _ in range(16):
+            area, rect = item["window_rect"], item["rect"]
+            below = area["y"] + area["height"] - (rect["y"] + rect["height"])
+            if below >= room:
+                return item
+            # a notch scrolls about 5 text lines (ImGui: 5 x the font size, ~80 px); over the window's
+            # scrollbar: a scrolling child under its middle would take the notch
+            await Ui.wheel(self, Ui.at(self, [area["x"] + area["width"] - SCROLLBAR, area["y"] + area["height"] / 2]),
+                           max(1, min(4, int((room - below) // 80) + 1)))
+            items = sorted((await self.ed.call("find_ui_item", **query)).get("items", []),
+                           key=lambda i: (i["rect"]["y"], i["rect"]["x"]))
+            if len(items) <= index or items[index]["rect"]["y"] == rect["y"]:
+                return item if len(items) <= index else items[index]
+            item = items[index]
+        return item
+
+    async def wait_probe(self, name: str, frames: int = 120, notches: int = 200) -> list:
+        """The UIProbe rect [x0, y0, x1, y1] of `name` once the editor draws it whole (up to `frames`
+        editor frames). While it is drawn but clipped at its window's edge (the probe's "clipped"),
+        the wheel turns over that window toward it: waiting never unclips it. Fails saying which:
+        never drawn, or drawn but clipped."""
+        waited = turned = 0
+        clipped = None
+        while True:
+            state = self.ed.ui_probe_state()
+            if name in state.get("items", {}):
+                return state["items"][name]
+            seen = state.get("clipped", {}).get(name)
+            if seen and turned < notches:
+                x0, y0, x1, y1, cx0, cy0, cx1, cy1 = seen
+                if clipped and clipped[:4] == seen[:4] and turned:
+                    self.ed.fail(f"the UI item {name!r} is drawn but clipped at its window's edge, and the window scrolls "
+                                 f"no further toward it ({turned} notches): item {seen[:4]}, visible area {seen[4:]}")
+                clipped = seen
+                down = (y0 + y1) / 2 > (cy0 + cy1) / 2
+                # a notch scrolls about 75 px: a few at once when it is far (up to 8)
+                step = max(1, min(8, int(((y1 - cy1) if down else (cy0 - y0)) // 75) + 1))
+                # over the window's scrollbar, right of its visible area: a scrolling child under the
+                # middle (a list, a curve) would take the notch
+                await Ui.wheel(self, Ui.at(self, [cx1 + SCROLLBAR, (cy0 + cy1) / 2]), step if down else -step)
+                # the frame that applies the notch, and the one whose probe shows it
+                await self.frames(2)
+                turned += step
+                continue
+            if waited >= frames:
+                if seen or clipped:
+                    self.ed.fail(f"the UI item {name!r} exists but is clipped at its window's edge after {turned} notches: "
+                                 f"item {(seen or clipped)[:4]}, visible area {(seen or clipped)[4:]}")
+                self.ed.fail(f"the UI item {name!r} was never drawn ({frames} editor frames)")
+            await self.frames(2)
+            waited += 2
 
     async def click_revealed(self, label: str, window: str | None = None, *, index: int = 0, **args) -> dict:
         """reveal() then a click at the item's centre."""
@@ -316,6 +390,13 @@ async def input_ready(ed: Editor, frames: int = LOADING_FRAMES) -> None:
             return
         await ed.call("find_ui_item", label=FRAME_PACER)
     ed.fail(f"the Loading progress modal stayed up for {frames} editor frames: real input would land on it")
+
+
+def probe_drawn(ed: Editor, name: str) -> bool:
+    """Whether the editor drew the UIProbe item `name` in its last frame, whole or clipped at its
+    window's edge: what an absence check asks (a clipped item is not a missing one)."""
+    probe = ed.ui_probe_state()
+    return name in probe.get("items", {}) or name in probe.get("clipped", {})
 
 
 def for_editor(ed: Editor) -> Ui:

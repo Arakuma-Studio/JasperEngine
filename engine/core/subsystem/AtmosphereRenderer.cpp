@@ -35,6 +35,7 @@
 
 using namespace jasperengine;
 
+int AtmosphereRenderer::noiseHolders = 0;
 TextureRender AtmosphereRenderer::noiseShape;
 TextureRender AtmosphereRenderer::noiseDetail;
 TextureRender AtmosphereRenderer::noiseWeather;
@@ -338,7 +339,7 @@ void AtmosphereRenderer::update(double dt, FogComponent* fogLook){
         noise.advance(std::clamp(restOfFrame * 0.5, 4.0, 250.0));
         bakeSliceEnd = nowMs();
     }
-    if (noise.isReady() && !noiseShape.isCreated()){
+    if (holdsNoise && noise.isReady() && !noiseShape.isCreated()){
         static bool logged = false;
         if (!logged){
             logged = true;
@@ -485,6 +486,10 @@ bool AtmosphereRenderer::cloudsReady(){
     // on the job system's workers, else (no workers: web without threads) time-sliced in update()
     if (!noise.isStarted())
         noise.start(!jobs::system().isSingleThreaded());
+    if (!holdsNoise){
+        holdsNoise = true;
+        noiseHolders++;
+    }
     return noiseShape.isCreated();
 }
 
@@ -1316,7 +1321,7 @@ void AtmosphereRenderer::endFrame(){
     building.heightFog = heightFogActive;
     building.volumetric = heightFogActive && fog->volumetric;
     building.clouds = clouds != nullptr;
-    building.noiseReady = noiseShape.isCreated();
+    building.noiseReady = holdsNoise && noiseShape.isCreated();
     building.floatTargets = useFloatTargets();
     building.horizonSource = horizonSource;
     building.frame = rs->drawCount;
@@ -1326,7 +1331,7 @@ void AtmosphereRenderer::endFrame(){
     targets.releaseUnused();
     building.vramBytes = targets.getBytes();
     building.vramScreenBytes = targets.getScreenBytes();
-    if (noiseShape.isCreated())
+    if (holdsNoise && noiseShape.isCreated())
         building.vramBytes += (size_t)AtmosphereNoise::SHAPE_SIZE * AtmosphereNoise::SHAPE_SIZE * AtmosphereNoise::SHAPE_SIZE * 4
                             + (size_t)AtmosphereNoise::DETAIL_SIZE * AtmosphereNoise::DETAIL_SIZE * AtmosphereNoise::DETAIL_SIZE * 4
                             + (size_t)AtmosphereNoise::WEATHER_SIZE * AtmosphereNoise::WEATHER_SIZE * 4;
@@ -1338,6 +1343,16 @@ void AtmosphereRenderer::endFrame(){
 }
 
 void AtmosphereRenderer::destroy(){
+    // a scene without clouds or fog noise holds no noise textures (S12 R17), even after one that had them
+    if (holdsNoise){
+        holdsNoise = false;
+        noiseReadyTime = -1.0;
+        if (--noiseHolders == 0){
+            noiseShape.destroyTexture();
+            noiseDetail.destroyTexture();
+            noiseWeather.destroyTexture();
+        }
+    }
     tiledWeatherSource = Texture();
     tiledWeatherMap = Texture();
     for (int kind = 0; kind < PROGRAM_COUNT; kind++){

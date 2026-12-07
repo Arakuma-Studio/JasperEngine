@@ -762,6 +762,9 @@ TEST_F(AsyncCreateGpu, EveryGlModeDrawsTheLitCube){
     scene.setLitQuality(LitQuality::STANDARD);
     for (const char* mode : {"worker", "parallel", "deferred", "sync"}){
         SCOPED_TRACE(mode);
+        // the cube's programs, left by an earlier mode or test (RenderGpu.LitCube), go, so this mode makes its own
+        GpuEnvironment::drawFrames(2);
+        ShaderPool::clearUnused();
         restartCreation(mode);
         if (std::string(mode) == "worker" && SokolAsyncCreate::isSoftwareGl()){
             // no worker context on a software GL: the driver's compile threads or a deferred status
@@ -785,9 +788,6 @@ TEST_F(AsyncCreateGpu, EveryGlModeDrawsTheLitCube){
                 EXPECT_EQ(after.warmDraws, before.warmDraws) << "no warm draws: off, another mode or a software GL";
             }
         }
-        // the cube's programs go, so the next mode makes its own
-        GpuEnvironment::drawFrames(2);
-        ShaderPool::clearUnused();
     }
     EXPECT_NO_ENGINE_ERRORS();
 }

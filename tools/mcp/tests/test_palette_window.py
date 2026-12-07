@@ -83,15 +83,14 @@ def shown(item: dict) -> str:
 
 
 async def label(ui: ui_input.Ui, name: str, window: str | None = WINDOW) -> str:
-    item = await ui.find(name, window)
-    ui.ed.check(item is not None, f"{name} is drawn")
-    return shown(item)
+    # (scrolled to: a swatch drawn above a revealed control can be cut at the window's top)
+    return shown(await ui.reveal(name, window))
 
 
 async def label_until(ui: ui_input.Ui, name: str, predicate, what: str, window: str | None = WINDOW) -> str:
     text = ""
     for _ in range(300):
-        item = await ui.find(name, window, frames=4)
+        item = await ui.reveal(name, window, frames=4)
         text = shown(item) if item else ""
         if item and predicate(text):
             return text

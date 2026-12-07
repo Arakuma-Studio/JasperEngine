@@ -78,22 +78,9 @@ class Ui(ui_input.Ui):
         await super().frames(n)
 
     async def reveal(self, name: str) -> list[float]:
-        """The widget's rectangle, scrolling the inspector from its top until it is drawn whole."""
+        """The widget's rectangle once drawn whole: the Inspector scrolled to it (ui_input.wait_probe)."""
         await self.frames()
-        rect = self.ed.ui_items().get(name)
-        if rect:
-            return rect
-        panel = await self.ed.ui_rect("inspector")
-        self.ed.check(panel, "the inspector is drawn")
-        at = center(panel)
-        await self.wheel(at, False, 60)
-        for _ in range(80):
-            await self.frames()
-            rect = self.ed.ui_items().get(name)
-            if rect:
-                return rect
-            await self.wheel(at, True, 2)
-        self.ed.fail(f"{name} is never drawn in the inspector: {sorted(self.ed.ui_items())}")
+        return await self.wait_probe(name)
 
     async def click_item(self, name: str):
         rect = await self.reveal(name)

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import harness
 from harness import Editor, REPO
+import ui_input
 from ui_input import Ui
 
 CI = True
@@ -74,8 +75,8 @@ async def open_section(ed: Editor, ui: Ui) -> None:
             if "terrain.generate.preview" in items:
                 return
             if "terrain.generate.seed" in items:
-                # open, with the buttons below the window's edge
-                await ui.reveal("Preview", WINDOW)
+                # open, with the buttons below the window's edge (and the status line under them in view)
+                await ui.reveal("Preview", WINDOW, room=ui_input.ROOM)
                 continue
             if "terrain.generate" in items:
                 break
@@ -91,11 +92,17 @@ async def wait_status(ed: Editor, ui: Ui, frames: int = 600) -> str:
     """the section's last status once a run has finished: its progress bar gone"""
     for _ in range(frames):
         await ui.frames(2)
-        items = ed.ui_items()
-        if "terrain.generate.progress" in items:
+        probe = ed.ui_probe_state()
+        items, clipped = probe.get("items", {}), probe.get("clipped", {})
+        if "terrain.generate.progress" in items or "terrain.generate.progress" in clipped:
             continue
         for key in items:
             if key.startswith("terrain.generate.status: "):
+                return key.split(": ", 1)[1]
+        # the status line under the buttons, cut at the window's edge: scrolled to, as a person would
+        for key in clipped:
+            if key.startswith("terrain.generate.status: "):
+                await ui.wait_probe(key)
                 return key.split(": ", 1)[1]
     stats = await ed.call("get_job_system_stats")
     # the progress bar's figure tells a job that never ran (5 %) from a result that never came back (90 %)
@@ -123,7 +130,8 @@ async def test_preview_does_not_write(ed: Editor):
     # lists only an item drawn whole in view, so the slope histogram under the image is scrolled up first
     await ui.reveal("Slope", WINDOW)
     await ui.frames(10)
-    ed.check("terrain.generate.image" in ed.ui_items(), f"the hillshaded image: {sorted(k for k in ed.ui_items() if 'generate' in k)}")
+    # (drawn above Slope: scrolled back to when the window's top edge cuts it)
+    ed.check(await ui.wait_probe("terrain.generate.image"), "the hillshaded image")
     ed.check_eq(map_files(ed), files, "no map file changed")
     again = await ed.call("sample_terrain", scene=sid, entity=terrain, grid=8)
     ed.check_eq(again["grid"], heights["grid"], "no height changed")
@@ -157,8 +165,7 @@ async def test_cancel_writes_nothing(ed: Editor):
     files = map_files(ed)
     before = await ed.call("sample_terrain", scene=sid, entity=terrain, grid=8)
     await ui.click(mid(ui, ed.ui_items()["terrain.generate.apply"]))
-    cancel = await ed.ui_rect("terrain.generate.cancel", timeout=30.0)
-    ed.check(cancel, "Cancel shows while it runs")
+    cancel = await ui.wait_probe("terrain.generate.cancel", frames=1200)
     await ui.click(mid(ui, cancel))
     status = await wait_status(ed, ui)
     ed.check(status.startswith("Cancelled"), status)

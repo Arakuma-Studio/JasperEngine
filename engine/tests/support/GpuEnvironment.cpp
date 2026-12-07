@@ -110,6 +110,18 @@ void GpuEnvironment::resetView(){
     setView(defaultWidth, defaultHeight, defaultWidth, defaultHeight, Scaling::FITWIDTH);
 }
 
+void GpuViewReset::OnTestStart(const ::testing::TestInfo&){
+    if (!viewLoaded)
+        return;
+    // most tests leave the view as they found it: the target is not resized for them
+    if (testSystem->getScreenWidth() == defaultWidth && testSystem->getScreenHeight() == defaultHeight
+        && Engine::getPreferredCanvasWidth() == defaultWidth && Engine::getPreferredCanvasHeight() == defaultHeight
+        && Engine::getScalingMode() == Scaling::FITWIDTH && (int)framebuffer->getWidth() == defaultWidth
+        && (int)framebuffer->getHeight() == defaultHeight)
+        return;
+    GpuEnvironment::resetView();
+}
+
 namespace {
     // a mesh's detail levels still being built (Mesh LOD is on in a new Scene): a frame drawn now
     // shows its finest level, and a later one its own
