@@ -374,6 +374,23 @@ def _gpu_env() -> dict[str, str]:
                                        "__GL_SYNC_TO_VBLANK", "vblank_mode") if k in os.environ}
 
 
+def write_graphics_record(real_editors: bool) -> None:
+    """Appends what the editors render with to JASPER_MCP_GRAPHICS_RECORD (tools/ci/mcp_shard.sh: beside the
+    build IDs that symbolize their crashes), once a run: the variable leaves this process's environment, so a
+    runner a test starts (test_runner_filter.py) adds no record of its own. A record only, never a failure."""
+    record = os.environ.pop("JASPER_MCP_GRAPHICS_RECORD", "")
+    if not (record and real_editors):
+        return
+    import harness
+    lines = harness.graphics_record()
+    try:
+        with open(record, "a", encoding="utf-8") as f:
+            f.write("".join(line + "\n" for line in lines))
+    except OSError as error:
+        print(f"run_tests: the graphics record was not written to {record}: {error}", flush=True)
+    print("run_tests: graphics: " + "; ".join(lines), flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="*", help="test files (default: tools/mcp/tests/test_*.py)")
@@ -498,18 +515,7 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="jasper-mcp-results-"))
     # the editors at once, for their share of the CPUs (harness.render_threads)
     os.environ.setdefault("JASPER_MCP_WORKERS", str(max(1, args.j)))
-    # what the editors render with, beside the build IDs that symbolize their crashes (tools/ci/mcp_shard.sh);
-    # a record only, never the run's failure
-    record = os.environ.get("JASPER_MCP_GRAPHICS_RECORD", "")
-    if record and not (args.fake or args.url):
-        import harness
-        lines = harness.graphics_record()
-        try:
-            with open(record, "a", encoding="utf-8") as f:
-                f.write("".join(line + "\n" for line in lines))
-        except OSError as error:
-            print(f"run_tests: the graphics record was not written to {record}: {error}", flush=True)
-        print("run_tests: graphics: " + "; ".join(lines), flush=True)
+    write_graphics_record(not (args.fake or args.url))
     gpu_env = _gpu_env()
     if any(c.lane == "gpu" for c in chunks) and not gpu_env:
         print("run_tests: the plan has GPU chunks, but this run is not on the GPU lane (JASPER_MCP_GPU_LANE=1 "

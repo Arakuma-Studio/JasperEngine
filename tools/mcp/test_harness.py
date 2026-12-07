@@ -12,6 +12,7 @@ harness itself was stopping; with the tails of its stderr and editor.log.
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import shutil
 import signal
@@ -21,6 +22,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+from contextlib import redirect_stdout
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -297,6 +299,17 @@ class GraphicsRecord(unittest.TestCase):
         self.assertLessEqual(set(keys), set(report.GRAPHICS_KEYS), lines)
         for key in ("mesa", "renderer", "LP_NUM_THREADS", "cpus", "heap check"):
             self.assertIn(key, keys, lines)
+
+    def test_one_record_a_run(self):
+        import run_tests
+        tmp = Path(tempfile.mkdtemp(prefix="jasper-graphics-record-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        record = tmp / "mcp-build-ids.txt"
+        with unittest.mock.patch.dict(os.environ, {"JASPER_MCP_GRAPHICS_RECORD": str(record)}), redirect_stdout(io.StringIO()):
+            run_tests.write_graphics_record(True)
+            # (a runner a test of the run starts: test_runner_filter.py)
+            run_tests.write_graphics_record(True)
+        self.assertEqual([line.startswith("mesa: ") for line in record.read_text().splitlines()].count(True), 1)
 
 
 if __name__ == "__main__":
