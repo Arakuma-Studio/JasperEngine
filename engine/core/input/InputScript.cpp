@@ -1807,8 +1807,10 @@ bool ScriptPlayer::runAction(const ScriptAction& a, std::string& error){
             return true;
         case ActionType::AppPause: Engine::systemPause(); return true;
         case ActionType::AppResume: Engine::systemResume(); return true;
-        case ActionType::AppFocusLost: Engine::systemFocus(false); return true;
-        case ActionType::AppFocusGained: Engine::systemFocus(true); return true;
+        // as every platform does on a real one: the window's focus with the application's (the
+        // pointer lock and held input follow the window's)
+        case ActionType::AppFocusLost: Engine::systemFocusChanged(false); Engine::systemFocus(false); return true;
+        case ActionType::AppFocusGained: Engine::systemFocusChanged(true); Engine::systemFocus(true); return true;
         case ActionType::AppLowMemory: Engine::systemLowMemory(); return true;
         case ActionType::AppHide:
         case ActionType::AppShow: {

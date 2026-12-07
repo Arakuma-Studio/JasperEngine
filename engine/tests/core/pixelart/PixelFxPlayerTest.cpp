@@ -72,6 +72,11 @@ namespace {
                 for (int x = 0; x < kSide / 2; x++) pixels[((size_t)y * kSide + x) * 4 + 3] = 255;
         }
         void TearDown() override {
+            // the texture pool keeps the sprite's pixels by id, and they are this fixture's: the next
+            // test's sprite read the freed ones (EmbersOnFront after RunsOnGameTimeAndEndsAtNeutral)
+            for (Entity e : sprites)
+                if (MeshComponent* mesh = scene.findComponent<MeshComponent>(e))
+                    mesh->submeshes[0].material.baseColorTexture.destroy();
             PixelFxPlayer::setEmberEmitter(nullptr);
             PixelFxPlayer::reset();
             HitStop::reset();
@@ -91,6 +96,7 @@ namespace {
             material.baseColorTexture = Texture("pixel_fx_player_test", TextureData(kSide, kSide, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
             mesh.aabb = AABB(Vector3(-0.08f, -0.08f, 0.0f), Vector3(0.08f, 0.08f, 0.0f));
             mesh.loaded = true;
+            sprites.push_back(e);
             return e;
         }
 
@@ -112,6 +118,7 @@ namespace {
         }
 
         std::vector<uint8_t> pixels;
+        std::vector<Entity> sprites;
         Scene scene;
     };
 

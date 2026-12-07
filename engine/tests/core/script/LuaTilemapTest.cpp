@@ -151,4 +151,22 @@ TEST(LuaTilemap, CallsWithoutTheComponentAreLuaErrors){
     EXPECT_EQ(runTilemapLua(L, "assert(1 + 1 == 2)\n"), "");
 }
 
+// a free Tilemap a script makes (Tilemap(scene)) has its one submesh from the start, as a loaded one
+// and a script's Sprite or MeshPolygon: what the script sets on it before the first build (its
+// palette row and cycle speed, which loop the submeshes) takes. An exported game's script that set
+// them right after Tilemap(scene) lost them, and read back 0 and 1
+TEST(LuaTilemap, AFreeTilemapTakesItsPaletteBeforeTheFirstBuild){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    TilemapLuaGlobals globals(L, &scene);
+    EXPECT_EQ(runTilemapLua(L,
+        "local map = Tilemap(tmScene)\n"
+        "assert(map:getNumSubmeshes() == 1, 'submeshes ' .. map:getNumSubmeshes())\n"
+        "map.paletteRow = 3\n"
+        "map.paletteCycleSpeed = 2\n"
+        "assert(map.paletteRow == 3, 'paletteRow ' .. map.paletteRow)\n"
+        "assert(map.paletteCycleSpeed == 2, 'paletteCycleSpeed ' .. map.paletteCycleSpeed)\n"), "");
+}
+
 }  // namespace LuaTilemapTest_cpp

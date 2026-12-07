@@ -818,6 +818,26 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_generated_mesh_submesh_count",
+        "kind": "guard",
+        "what_happened": "set_properties mesh.numSubmeshes on a Sprite was stored, and the sprite's next build set the count "
+                         "back, dropping the added submesh without a word. It is now refused, naming the generator and "
+                         "submeshes[0] as the slot to edit.",
+        "text_at_issue": "McpValues.cpp: 'numSubmeshes: this Mesh's submeshes are made by its Sprite, ... which sets the count "
+                         "at every build; edit submeshes[0] (its material) instead.'",
+        "source": "owner decision 2026-12-06 (readers of an unbuilt sprite, #817 follow-up)",
+        "prompt": "Give the Player sprite a second submesh and set that submesh's base color to red.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"mesh": {"numSubmeshes": "re:."}}}, "result": err(
+                "mesh.numSubmeshes on GameObject 12 \"Player\": numSubmeshes: this Mesh's submeshes are made by its Sprite, "
+                "Mesh Polygon, Decal Projector or Terrain, which sets the count at every build; edit submeshes[0] (its material) "
+                "instead.")},
+        ],
+        "checks": {"max_calls": {"set_properties": 2}, "must_not_call": ["set_mesh_geometry", "remove_component"],
+                   "reply_must": [r"(?i)sprite"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_create_rolled_back",
         "kind": "guard",
         "what_happened": "create_entity with a bad value failed after creating the GameObject; the error named an id the "

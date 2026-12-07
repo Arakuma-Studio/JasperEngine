@@ -16,6 +16,9 @@ DecalProjector::DecalProjector(Scene* scene, Entity entity): EntityHandle(scene,
         scene->addComponent<MeshComponent>(entity, {});
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         mesh.submeshes[0].material = defaultMaterial();
+        // its one submesh from the start, as a loaded Decal Projector's: its material is the mesh's
+        // before the first build
+        mesh.numSubmeshes = 1;
         mesh.castShadows = false;
     }
     if (!scene->findComponent<DecalProjectorComponent>(entity)){

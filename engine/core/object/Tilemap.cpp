@@ -11,6 +11,9 @@ using namespace jasperengine;
 
 Tilemap::Tilemap(Scene* scene): Mesh(scene){
     addComponent<TilemapComponent>();
+    // its one submesh from the start, as a Sprite's and as a loaded Tilemap's: the material and the
+    // palette a script sets right after creating it apply before the first build
+    getComponent<MeshComponent>().numSubmeshes = 1;
     // unlit, as a sprite (MeshComponent::receiveLights)
     getComponent<MeshComponent>().receiveLights = false;
 }

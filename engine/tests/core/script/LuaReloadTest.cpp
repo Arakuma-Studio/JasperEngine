@@ -456,7 +456,14 @@ return M
     tick();
     EXPECT_EQ(number("reloadLog.v1 or 0"), 2) << "the old code's timer no longer runs beside the new one";
     EXPECT_EQ(number("reloadLog.v2 or 0"), 1);
-    ASSERT_EQ(lua("package.loaded['reloadticker'].timer:cancel(); package.loaded['reloadticker'] = nil"), "");
+    // the reload keeps the module's data, so M.timer is still the old code's handle: the new
+    // code's timer stops as the old one did, by a reload, or it ticks into the tests after this one
+    const lua_reload::Report emptied = lua_reload::reloadModule(L, "reloadticker", "reloadticker.lua", "return {}");
+    ASSERT_FALSE(emptied.keptOld) << emptied.error;
+    EXPECT_EQ(emptied.droppedCallbacks, 1) << "the new code's timer";
+    tick();
+    EXPECT_EQ(number("reloadLog.v2 or 0"), 1) << "no timer of the module runs after the test";
+    ASSERT_EQ(lua("package.loaded['reloadticker'] = nil"), "");
 }
 
 TEST(LuaReloadErrorLine, ReadsBothChunkForms) {
