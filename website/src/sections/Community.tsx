@@ -2,17 +2,20 @@ import { animate, createTimeline, stagger } from 'animejs';
 import { useRef } from 'react';
 import logoUrl from '../assets/logo.svg';
 import { ArrowIcon, GitHubIcon, HeartIcon } from '../components/Icons';
+import { useI18n, type Dict } from '../i18n';
 import { LINKS } from '../lib/links';
 import { useMotion, whenVisible } from '../lib/motion';
 
-const CARDS = [
-    { title: 'Star the repository', text: 'The code, the issues and every nightly build live on GitHub.', href: LINKS.github },
-    { title: 'Report a bug', text: 'Open an issue with the steps, the platform and the graphics backend.', href: LINKS.issues },
-    { title: 'Send a pull request', text: 'CONTRIBUTING.md and AGENTS.md hold the rules every contributor follows, human or agent.', href: LINKS.contributing },
-    { title: 'Read the docs', text: 'Features, shipping, the Lua API, C++ scripting and the MCP server.', href: LINKS.features },
+const CARDS: { key: keyof Dict['community']['cards']; href: string }[] = [
+    { key: 'star', href: LINKS.github },
+    { key: 'bug', href: LINKS.issues },
+    { key: 'pr', href: LINKS.contributing },
+    { key: 'docs', href: LINKS.features },
 ];
 
 export function Community() {
+    const { t } = useI18n();
+    const c = t.community;
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -37,37 +40,33 @@ export function Community() {
                     </div>
                     <div className="community__head">
                         <h2 className="h2" id="community-title" data-reveal>
-                            Open source under the MIT license
+                            {c.title}
                         </h2>
                         <p className="lead" data-reveal>
-                            JasperEngine is developed in the open, and bug reports and pull requests are welcome. It is
-                            based on{' '}
+                            {c.lead.before}
                             <a className="inline-link" href={LINKS.doriax}>
                                 Doriax
-                            </a>{' '}
-                            by Eduardo Doria and contributors.
+                            </a>
+                            {c.lead.after}
                         </p>
                         <a className="btn btn--primary" href={LINKS.github} data-reveal>
-                            <GitHubIcon /> Open JasperEngine on GitHub
+                            <GitHubIcon /> {c.github}
                         </a>
                         <div className="sponsor-card" data-reveal>
-                            <p>
-                                JasperEngine is free and MIT licensed. Sponsoring through GitHub Sponsors supports
-                                Arakuma Studio, the organization that develops it.
-                            </p>
+                            <p>{c.sponsorText}</p>
                             <a className="btn btn--sponsor btn--small" href={LINKS.sponsor}>
-                                <HeartIcon className="heart" /> Sponsor on GitHub
+                                <HeartIcon className="heart" /> {c.sponsor}
                             </a>
                         </div>
                     </div>
                     <ul className="community__cards">
-                        {CARDS.map((c) => (
-                            <li key={c.title}>
-                                <a className="ccard" href={c.href}>
+                        {CARDS.map((card) => (
+                            <li key={card.key}>
+                                <a className="ccard" href={card.href}>
                                     <span className="ccard__title">
-                                        {c.title} <ArrowIcon />
+                                        {c.cards[card.key].title} <ArrowIcon />
                                     </span>
-                                    <span className="ccard__text">{c.text}</span>
+                                    <span className="ccard__text">{c.cards[card.key].text}</span>
                                 </a>
                             </li>
                         ))}

@@ -2,6 +2,7 @@ import { animate, stagger } from 'animejs';
 import { useRef } from 'react';
 import { Backdrop, Footer, Nav, SkipLink } from '../components/Chrome';
 import { DownloadButton } from '../components/DownloadButton';
+import { useI18n } from '../i18n';
 import { useNightly } from '../lib/hooks';
 import { useMotion, whenVisible } from '../lib/motion';
 import type { NightlyState } from '../lib/releases';
@@ -15,6 +16,7 @@ import { Scripting } from '../sections/Scripting';
 import { Start } from '../sections/Start';
 
 function Closing({ state }: { state: NightlyState }) {
+    const { t } = useI18n();
     const root = useRef<HTMLElement>(null);
     useMotion(root, (scope) => {
         const el = root.current;
@@ -39,7 +41,7 @@ function Closing({ state }: { state: NightlyState }) {
         <section className="section closing" ref={root} aria-labelledby="closing-title">
             <div className="wrap closing__inner">
                 <h2 className="closing__title" id="closing-title">
-                    <Words text="Download the editor" /> <Words text="and make a game" />
+                    <Words text={t.closing.title[0]} /> <Words text={t.closing.title[1]} />
                 </h2>
                 <div className="closing__dl" data-reveal>
                     <DownloadButton state={state} />

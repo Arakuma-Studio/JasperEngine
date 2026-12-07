@@ -2,6 +2,7 @@ import { animate, createTimeline, stagger } from 'animejs';
 import { createDrawable } from 'animejs/svg';
 import { useRef, type ReactElement } from 'react';
 import { AndroidIcon, AppleIcon, ArrowIcon, CheckIcon, LinuxIcon, PhoneIcon, WebIcon, WindowsIcon } from '../components/Icons';
+import { useI18n } from '../i18n';
 import { LINKS } from '../lib/links';
 import { useMotion, whenVisible } from '../lib/motion';
 
@@ -25,6 +26,8 @@ const IN = TARGETS.map((_, i) => `M${((i + 0.5) * W) / TARGETS.length} 0 C ${((i
 const OUT = BACKENDS.map((_, i) => `M${MID.x} ${MID.y} C ${MID.x} ${MID.y + H * 0.28}, ${((i + 0.5) * W) / BACKENDS.length} ${H * 0.68}, ${((i + 0.5) * W) / BACKENDS.length} ${H}`);
 
 export function Platforms() {
+    const { t } = useI18n();
+    const p = t.platforms;
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -92,31 +95,31 @@ export function Platforms() {
             <div className="wrap">
                 <div className="section-head section-head--center">
                     <h2 className="h2" id="platforms-title" data-reveal>
-                        <span className="num" data-count="6">6</span> export targets,
+                        <span className="num" data-count="6">6</span> {p.title.targets}
                         <br />
-                        <span className="num" data-count="5">5</span> graphics backends
+                        <span className="num" data-count="5">5</span> {p.title.backends}
                     </h2>
                     <p className="lead" data-reveal>
-                        One Build Settings window for every target. Rendering goes through{' '}
+                        {p.lead.before}
                         <a className="inline-link" href={LINKS.sokol}>
                             sokol-gfx
                         </a>
-                        : no compute shaders, no SSBOs, nothing a phone or a browser lacks.
+                        {p.lead.after}
                     </p>
                 </div>
 
                 <div className="pmap">
-                    <ul className="pmap__targets" aria-label="Export targets">
-                        {TARGETS.map((t) => (
-                            <li className="target glass" key={t.name}>
-                                <span className="target__icon">{t.icon}</span>
-                                <span className="target__name">{t.name}</span>
+                    <ul className="pmap__targets" aria-label={p.targets}>
+                        {TARGETS.map((target) => (
+                            <li className="target glass" key={target.name}>
+                                <span className="target__icon">{target.icon}</span>
+                                <span className="target__name">{target.name}</span>
                                 <span className="target__role">
                                     <CheckIcon className="target__check" />
-                                    {t.editor ? 'Editor and games' : 'Games'}
+                                    {target.editor ? p.editorAndGames : p.games}
                                 </span>
-                                <span className="target__gfx" aria-label={`Graphics: ${t.graphics.join(', ')}`}>
-                                    {t.graphics.map((g) => (
+                                <span className="target__gfx" aria-label={p.graphics(target.graphics.join(', '))}>
+                                    {target.graphics.map((g) => (
                                         <span key={g}>{g}</span>
                                     ))}
                                 </span>
@@ -141,7 +144,7 @@ export function Platforms() {
                         </svg>
                         <span className="pmap__hub glass">sokol-gfx</span>
                     </div>
-                    <ul className="pmap__backends" aria-label="Graphics backends">
+                    <ul className="pmap__backends" aria-label={p.backends}>
                         {BACKENDS.map((b) => (
                             <li className="backend glass" key={b}>
                                 {b}
@@ -151,17 +154,14 @@ export function Platforms() {
                 </div>
 
                 <div className="platforms__notes">
-                    <p>
-                        <strong>Budgeted for phones and the web first.</strong> Features are sized for phones and WebGL2
-                        before desktops, and a feature that is off costs nothing on the CPU or the GPU.
-                    </p>
-                    <p>
-                        <strong>No compiler needed to ship.</strong> A prebuilt player turns a project into a game in
-                        seconds; projects with C++ scripts compile the exported CMake project.
-                    </p>
+                    {p.notes.map((n) => (
+                        <p key={n.title}>
+                            <strong>{n.title}</strong> {n.text}
+                        </p>
+                    ))}
                     <p>
                         <a className="text-link" href={LINKS.shipping}>
-                            Read the shipping guide <ArrowIcon />
+                            {p.shipping} <ArrowIcon />
                         </a>
                     </p>
                 </div>

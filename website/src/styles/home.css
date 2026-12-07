@@ -143,6 +143,12 @@
     max-width: none;
 }
 
+/* Spanish runs about a quarter longer: on wide screens a step smaller keeps the heading to two lines,
+   as in English. Phones keep the English floor, so the heading stays the largest paint there. */
+.hero__title:lang(es) {
+    font-size: clamp(2.5rem, 0.5rem + 4.4vw, 4.25rem);
+}
+
 .hero__title .w:last-child {
     margin-right: 0;
 }

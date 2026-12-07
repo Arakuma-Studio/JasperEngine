@@ -6,74 +6,28 @@ import htmlUiUrl from '../assets/screens/html-ui.webp';
 import lights2dUrl from '../assets/screens/lights-2d.webp';
 import titleDesignerUrl from '../assets/screens/title-designer.webp';
 import { ArrowIcon } from '../components/Icons';
+import { useI18n, type Dict } from '../i18n';
 import { LINKS } from '../lib/links';
 import { scrub, useMotion, whenVisible } from '../lib/motion';
 
 interface Card {
-    key: string;
-    title: string;
-    text: string;
+    key: keyof Dict['features']['cards'];
     img: string;
     w: number;
     h: number;
-    alt: string;
-    link: { href: string; label: string };
+    href: string;
 }
 
 const CARDS: Card[] = [
-    {
-        key: 'animator',
-        title: 'Animate characters with state machines',
-        text: 'Animator Controllers with states, blend trees and layers, on any humanoid, with retargeting and Avatar Masks.',
-        img: animatorUrl,
-        w: 960,
-        h: 593,
-        alt: "A humanoid running in the Scene view above the Animator window's state graph",
-        link: { href: LINKS.animator, label: 'Read the Animator guide' },
-    },
-    {
-        key: 'titles',
-        title: 'Design titles in metal and light',
-        text: 'The Title Designer adds bevels, glows and lens flares, and bakes them to textures.',
-        img: titleDesignerUrl,
-        w: 960,
-        h: 593,
-        alt: 'The Title Designer window with a chrome title and a lens flare',
-        link: { href: LINKS.titleDesigner, label: 'Read the Title Designer guide' },
-    },
-    {
-        key: 'lights',
-        title: 'Light 2D scenes with normal maps',
-        text: 'Sprites, tilemaps and 2D lights with shadow casters: each brick catches the light from its side.',
-        img: lights2dUrl,
-        w: 1092,
-        h: 320,
-        alt: 'Three coloured 2D lights on a normal-mapped brick wall',
-        link: { href: LINKS.sprites, label: 'Read the sprites guide' },
-    },
-    {
-        key: 'htmlui',
-        title: 'Write game UI in HTML and CSS',
-        text: 'Flexbox, grid and Lua, drawn by the engine itself, from menus to HUDs.',
-        img: htmlUiUrl,
-        w: 960,
-        h: 593,
-        alt: "A game's main menu written in HTML and CSS",
-        link: { href: LINKS.htmlUi, label: 'Read the HTML UI guide' },
-    },
-    {
-        key: 'code',
-        title: 'Edit scripts in the built-in code editor',
-        text: 'Here, the Lua script behind that menu. Files changed outside the editor reload on their own.',
-        img: codeEditorUrl,
-        w: 960,
-        h: 593,
-        alt: 'The built-in code editor with the Lua script behind that menu',
-        link: { href: LINKS.luaApi, label: 'Read the Lua API' },
-    },
+    { key: 'animator', img: animatorUrl, w: 960, h: 593, href: LINKS.animator },
+    { key: 'titles', img: titleDesignerUrl, w: 960, h: 593, href: LINKS.titleDesigner },
+    { key: 'lights', img: lights2dUrl, w: 1092, h: 320, href: LINKS.sprites },
+    { key: 'htmlui', img: htmlUiUrl, w: 960, h: 593, href: LINKS.htmlUi },
+    { key: 'code', img: codeEditorUrl, w: 960, h: 593, href: LINKS.luaApi },
 ];
 
 export function Features() {
+    const { t } = useI18n();
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -112,30 +66,32 @@ export function Features() {
             <div className="wrap">
                 <div className="section-head">
                     <h2 className="h2" id="features-title" data-reveal>
-                        Tools for 2D and 3D in one editor
+                        {t.features.title}
                     </h2>
                     <p className="lead" data-reveal>
-                        Sprites, tilemaps and 2D lights, or PBR meshes, terrain and cascaded shadows: one editor and one
-                        runtime for both.
+                        {t.features.lead}
                     </p>
                 </div>
                 <div className="bento">
-                    {CARDS.map((c) => (
-                        <article className={`card glass card--${c.key}`} key={c.key}>
-                            <div className="card__media">
-                                <div className="card__zoom">
-                                    <img src={c.img} width={c.w} height={c.h} alt={c.alt} loading="lazy" decoding="async" />
+                    {CARDS.map((c) => {
+                        const copy = t.features.cards[c.key];
+                        return (
+                            <article className={`card glass card--${c.key}`} key={c.key}>
+                                <div className="card__media">
+                                    <div className="card__zoom">
+                                        <img src={c.img} width={c.w} height={c.h} alt={copy.alt} loading="lazy" decoding="async" />
+                                    </div>
                                 </div>
-                            </div>
-                            <div className="card__body">
-                                <h3 className="h3">{c.title}</h3>
-                                <p className="body">{c.text}</p>
-                                <a className="text-link" href={c.link.href}>
-                                    {c.link.label} <ArrowIcon />
-                                </a>
-                            </div>
-                        </article>
-                    ))}
+                                <div className="card__body">
+                                    <h3 className="h3">{copy.title}</h3>
+                                    <p className="body">{copy.text}</p>
+                                    <a className="text-link" href={c.href}>
+                                        {copy.link} <ArrowIcon />
+                                    </a>
+                                </div>
+                            </article>
+                        );
+                    })}
                 </div>
             </div>
         </section>

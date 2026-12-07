@@ -111,3 +111,41 @@ export function HeartIcon({ className }: IconProps) {
         </svg>
     );
 }
+
+// The two flags of the language switch, drawn here: Windows has no flag emoji, and a 21px flag needs
+// few, wide shapes. The US flag keeps seven of its thirteen stripes so each stays a whole pixel tall.
+export function UsFlag({ className }: IconProps) {
+    return (
+        <svg viewBox="0 0 24 16" className={className} aria-hidden="true">
+            <rect width="24" height="16" fill="#fff" />
+            <path d="M0 0h24v2.29H0zM0 4.57h24v2.29H0zM0 9.14h24v2.29H0zM0 13.71h24V16H0z" fill="#b31942" />
+            <rect width="10.5" height="9.14" fill="#0a3161" />
+            <g fill="#fff">
+                <circle cx="1.75" cy="1.6" r=".62" />
+                <circle cx="5.25" cy="1.6" r=".62" />
+                <circle cx="8.75" cy="1.6" r=".62" />
+                <circle cx="3.5" cy="3.6" r=".62" />
+                <circle cx="7" cy="3.6" r=".62" />
+                <circle cx="1.75" cy="5.6" r=".62" />
+                <circle cx="5.25" cy="5.6" r=".62" />
+                <circle cx="8.75" cy="5.6" r=".62" />
+                <circle cx="3.5" cy="7.6" r=".62" />
+                <circle cx="7" cy="7.6" r=".62" />
+            </g>
+            <rect x=".5" y=".5" width="23" height="15" rx="2.5" fill="none" stroke="#0e1218" strokeOpacity=".14" />
+        </svg>
+    );
+}
+
+export function SpainFlag({ className }: IconProps) {
+    return (
+        <svg viewBox="0 0 24 16" className={className} aria-hidden="true">
+            <rect width="24" height="16" fill="#aa151b" />
+            <rect y="4" width="24" height="8" fill="#f1bf00" />
+            {/* The coat of arms, down to a shield under its crown. */}
+            <path d="M5.4 6.3h3.6v2.5a1.8 1.8 0 0 1-3.6 0z" fill="#aa151b" />
+            <path d="M5.6 5.9h3.2l-.3-.9H5.9z" fill="#ad1519" opacity=".75" />
+            <rect x=".5" y=".5" width="23" height="15" rx="2.5" fill="none" stroke="#0e1218" strokeOpacity=".14" />
+        </svg>
+    );
+}

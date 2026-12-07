@@ -1,12 +1,7 @@
-import { StrictMode } from 'react';
-import { hydrateRoot } from 'react-dom/client';
+import { en } from '../i18n/en';
 import { DownloadPage } from '../pages/Download';
 import '../styles/base.css';
 import '../styles/download.css';
+import { mount } from './mount';
 
-hydrateRoot(
-    document.getElementById('root')!,
-    <StrictMode>
-        <DownloadPage />
-    </StrictMode>,
-);
+mount(<DownloadPage />, 'en', en);

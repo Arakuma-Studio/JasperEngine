@@ -4,6 +4,7 @@ import hero960Url from '../assets/screens/hero-960.webp';
 import heroUrl from '../assets/screens/hero.webp';
 import { DownloadButton } from '../components/DownloadButton';
 import { ArrowIcon } from '../components/Icons';
+import { useI18n } from '../i18n';
 import { refract, supportsRefraction } from '../lib/glass';
 import { LINKS } from '../lib/links';
 import { useMotion } from '../lib/motion';
@@ -30,11 +31,11 @@ export function Words({ text, start = 0 }: { text: string; start?: number }) {
 
 // Where each panel sits on hero.webp (1600 x 900), in percent of the image.
 const CALLOUTS = [
-    { name: 'Hierarchy', text: 'Scenes, GameObjects and Prefabs', x: 9, y: 22, side: 'right' },
-    { name: 'Scene view', text: 'Move, rotate and scale with gizmos', x: 40, y: 47, side: 'right' },
-    { name: 'Inspector', text: 'Every component field, with undo', x: 86, y: 30, side: 'left' },
-    { name: 'Project and Console', text: 'Assets, search and logs', x: 22, y: 80, side: 'right' },
-    { name: 'Play mode', text: 'Run the game inside the editor', x: 49, y: 3.4, side: 'below' },
+    { key: 'hierarchy', x: 9, y: 22, side: 'right' },
+    { key: 'scene', x: 40, y: 47, side: 'right' },
+    { key: 'inspector', x: 86, y: 30, side: 'left' },
+    { key: 'project', x: 22, y: 80, side: 'right' },
+    { key: 'play', x: 49, y: 3.4, side: 'below' },
 ] as const;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -43,6 +44,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const NAV_BOTTOM = 98;
 
 export function Hero({ state }: { state: NightlyState }) {
+    const { t } = useI18n();
+    const h = t.hero;
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -160,17 +163,16 @@ export function Hero({ state }: { state: NightlyState }) {
                     <div className="wrap hero__top">
                         <div className="hero__copy">
                             <h1 className="h1 hero__title" id="hero-title">
-                                <Words text="Open-source game engine" /> <Words text="for 2D and 3D" start={3} />
+                                <Words text={h.title[0]} /> <Words text={h.title[1]} start={h.title[0].split(' ').length} />
                             </h1>
-                            <p className="lead hero__lead">
-                                Build in a Unity-style editor, script in Lua or C++, and ship to Windows, macOS, Linux,
-                                Android, iOS and the web. Free under the MIT license.
-                            </p>
+                            <p className="lead hero__lead">{h.lead}</p>
                             <div className="hero__dock" data-intro>
                                 <DownloadButton state={state} hero />
                             </div>
                             <p className="hero__note small">
-                                Nightly builds of <code>main</code> are previews, not stable releases.
+                                {h.note.before}
+                                <code>main</code>
+                                {h.note.after}
                             </p>
                         </div>
                         <HeroMark />
@@ -190,21 +192,21 @@ export function Hero({ state }: { state: NightlyState }) {
                                         sizes="(min-width: 1340px) 1240px, calc(100vw - 40px)"
                                         width="1600"
                                         height="900"
-                                        alt="The JasperEngine editor: Hierarchy, Scene view, Inspector, Project and Console around a lit 3D scene"
+                                        alt={h.shotAlt}
                                         fetchPriority="high"
                                         decoding="async"
                                     />
                                     <ul className="callouts">
                                         {CALLOUTS.map((c) => (
                                             <li
-                                                key={c.name}
+                                                key={c.key}
                                                 className={`callout callout--${c.side}`}
                                                 style={{ left: `${c.x}%`, top: `${c.y}%` }}
                                             >
                                                 <span className="callout__dot" aria-hidden="true" />
                                                 <span className="callout__card glass">
-                                                    <strong>{c.name}</strong>
-                                                    <span>{c.text}</span>
+                                                    <strong>{h.callouts[c.key].name}</strong>
+                                                    <span>{h.callouts[c.key].text}</span>
                                                 </span>
                                             </li>
                                         ))}
@@ -219,24 +221,23 @@ export function Hero({ state }: { state: NightlyState }) {
             <div className="wrap showcase" id="editor">
                 <div className="showcase__copy">
                     <h2 className="h2" data-reveal>
-                        A Unity-style editor, with undo on every edit
+                        {h.showcaseTitle}
                     </h2>
                     <div className="showcase__side">
                         <p className="lead" data-reveal>
-                            Hierarchy, Inspector, Project, Console, Scene and Game views, Prefabs and the shortcuts you
-                            already know. Names follow Unity&rsquo;s, and a glossary maps the rest.
+                            {h.showcaseLead}
                         </p>
                         <a className="text-link" href={LINKS.glossary} data-reveal>
-                            Read the Unity glossary <ArrowIcon />
+                            {h.glossary} <ArrowIcon />
                         </a>
                     </div>
                 </div>
                 <ul className="showcase__facts">
-                    <li data-fact>Prefab variants</li>
-                    <li data-fact>Git and Subversion built in</li>
-                    <li data-fact>Hot reload of files changed outside the editor</li>
-                    <li data-fact>Profiler</li>
-                    <li data-fact>Every shortcut rebindable</li>
+                    {h.facts.map((f) => (
+                        <li data-fact key={f}>
+                            {f}
+                        </li>
+                    ))}
                 </ul>
             </div>
         </section>

@@ -1,12 +1,7 @@
-import { StrictMode } from 'react';
-import { hydrateRoot } from 'react-dom/client';
+import { en } from '../i18n/en';
 import { HomePage } from '../pages/Home';
 import '../styles/base.css';
 import '../styles/home.css';
+import { mount } from './mount';
 
-hydrateRoot(
-    document.getElementById('root')!,
-    <StrictMode>
-        <HomePage />
-    </StrictMode>,
-);
+mount(<HomePage />, 'en', en);

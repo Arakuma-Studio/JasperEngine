@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useI18n } from '../i18n';
 import { formatBytes, formatDate, FORMAT_LABEL } from '../lib/format';
 import { useDesktopPlatform } from '../lib/hooks';
 import { PLATFORM_LABEL } from '../lib/os';
@@ -17,6 +18,7 @@ interface Props {
  * "Other platforms" menu beside it, and a line saying exactly what the button downloads.
  */
 export function DownloadButton({ state, hero = false }: Props) {
+    const { lang, t, paths } = useI18n();
     const platform = useDesktopPlatform();
     const [started, setStarted] = useState<string | null>(null);
     const size = hero ? ' btn--large' : '';
@@ -24,13 +26,12 @@ export function DownloadButton({ state, hero = false }: Props) {
     const asset = state.status === 'ok' && platform ? primaryAsset(state.nightly, platform) : null;
 
     let meta: string;
-    if (platform === null) meta = 'The editor runs on Windows, macOS and Linux.';
-    else if (state.status === 'ok')
-        meta = asset
-            ? `Nightly ${formatDate(state.nightly.date)} · ${FORMAT_LABEL[asset.format]} · ${formatBytes(asset.size)}`
-            : `Nightly ${formatDate(state.nightly.date)}`;
-    else if (state.status === 'loading') meta = 'Latest nightly build';
-    else meta = 'Opens the nightly builds on GitHub';
+    if (platform === null) meta = t.dl.anyDesktop;
+    else if (state.status === 'ok') {
+        const nightly = t.dl.nightly(formatDate(state.nightly.date, lang));
+        meta = asset ? `${nightly} · ${FORMAT_LABEL[asset.format]} · ${formatBytes(asset.size, lang)}` : nightly;
+    } else if (state.status === 'loading') meta = t.dl.loading;
+    else meta = t.dl.unavailable;
 
     return (
         <div className="dl">
@@ -42,7 +43,7 @@ export function DownloadButton({ state, hero = false }: Props) {
                         triggerLabel={
                             <>
                                 <DownloadIcon />
-                                <span>Choose your platform</span>
+                                <span>{t.dl.choose}</span>
                             </>
                         }
                     />
@@ -50,19 +51,19 @@ export function DownloadButton({ state, hero = false }: Props) {
                     <>
                         <a
                             className={`btn btn--primary${size} dl__main`}
-                            href={platform === undefined ? '/download/' : downloadHref(state, platform)}
+                            href={platform === undefined ? paths.download : downloadHref(state, platform)}
                             data-magnet={hero ? '' : undefined}
                             onClick={() => {
                                 if (asset) setStarted(asset.name);
                             }}
                         >
                             <DownloadIcon />
-                            <span>{platform ? `Download for ${PLATFORM_LABEL[platform]}` : 'Download'}</span>
+                            <span>{platform ? t.dl.downloadFor(PLATFORM_LABEL[platform]) : t.dl.download}</span>
                         </a>
                         <PlatformMenu
                             state={state}
                             triggerClassName={`btn btn--glass${size} dl__other`}
-                            triggerLabel={<span>Other platforms</span>}
+                            triggerLabel={<span>{t.dl.other}</span>}
                         />
                     </>
                 )}
@@ -76,9 +77,9 @@ export function DownloadButton({ state, hero = false }: Props) {
             <p className="dl__meta" aria-live="polite">
                 {started ? (
                     <>
-                        Downloading <span className="dl__file">{started}</span>.{' '}
-                        <a className="text-link" href={`/download/#${platform ?? ''}`}>
-                            Install steps
+                        {t.dl.downloading} <span className="dl__file">{started}</span>.{' '}
+                        <a className="text-link" href={`${paths.download}#${platform ?? ''}`}>
+                            {t.dl.installSteps}
                         </a>
                     </>
                 ) : (

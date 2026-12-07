@@ -2,6 +2,7 @@ import { animate, createTimeline, stagger } from 'animejs';
 import { useEffect, useRef, useState } from 'react';
 import { Backdrop, Footer, Nav, SkipLink } from '../components/Chrome';
 import { AndroidIcon, ArrowIcon, CheckIcon, CopyIcon, DownloadIcon, ExternalIcon, GitHubIcon, PhoneIcon, PlatformIcon, WebIcon } from '../components/Icons';
+import { useI18n } from '../i18n';
 import { archLabel, formatBytes, formatDate, FORMAT_LABEL } from '../lib/format';
 import { refract, supportsRefraction } from '../lib/glass';
 import { useDesktopPlatform, useNightly } from '../lib/hooks';
@@ -19,31 +20,13 @@ import {
 } from '../lib/releases';
 import { Words } from '../sections/Hero';
 
-// README.md, "Getting started", and CONTRIBUTING.md.
-const INSTALL: Record<DesktopPlatform, { steps: string[]; command?: string }> = {
-    windows: {
-        steps: [
-            'Unzip the archive and run jasperengine-editor.exe.',
-            'The build is not code-signed yet, so SmartScreen may ask you to confirm: More info, then Run anyway.',
-        ],
-    },
-    macos: {
-        steps: ['Open the .dmg and drag JasperEngine to Applications.', 'The .zip holds the same app.'],
-    },
-    linux: {
-        steps: ['Make the .AppImage executable and run it, or unzip the .zip.'],
-        command: 'chmod +x JasperEngine-*.AppImage',
-    },
-};
-
-const REASON: Record<string, string> = {
-    'rate-limited': 'GitHub limits how often a browser may ask for the release list, and this one has asked too often.',
-    http: 'GitHub did not answer the request for the release list.',
-    network: 'The release list could not be loaded.',
-    'no-nightly': 'No nightly build was found in the newest releases.',
+// README.md, "Getting started", and CONTRIBUTING.md. The steps themselves are in the dictionaries.
+const INSTALL_COMMAND: Partial<Record<DesktopPlatform, string>> = {
+    linux: 'chmod +x JasperEngine-*.AppImage',
 };
 
 function CopyDigest({ digest }: { digest: string }) {
+    const { t } = useI18n();
     const [copied, setCopied] = useState(false);
     useEffect(() => {
         if (!copied) return;
@@ -57,7 +40,7 @@ function CopyDigest({ digest }: { digest: string }) {
             onClick={() => {
                 navigator.clipboard?.writeText(digest).then(() => setCopied(true), () => {});
             }}
-            aria-label={copied ? 'SHA-256 copied' : `Copy the SHA-256: ${digest}`}
+            aria-label={copied ? t.download.copied : t.download.copy(digest)}
             title={digest}
         >
             <code>SHA-256 {digest.slice(0, 12)}…</code>
@@ -67,28 +50,30 @@ function CopyDigest({ digest }: { digest: string }) {
 }
 
 function FileRow({ asset, primary }: { asset: EditorAsset; primary: boolean }) {
+    const { lang, t } = useI18n();
     return (
         <li className="file">
             <div className="file__info">
                 <span className="file__format">
                     {FORMAT_LABEL[asset.format]}
-                    {primary ? <span className="chip chip--small">Recommended</span> : null}
+                    {primary ? <span className="chip chip--small">{t.download.recommended}</span> : null}
                 </span>
                 <span className="file__meta">
-                    {[archLabel(asset.arch), formatBytes(asset.size)].filter(Boolean).join(' · ')}
+                    {[archLabel(asset.arch, t), formatBytes(asset.size, lang)].filter(Boolean).join(' · ')}
                 </span>
                 {asset.sha256 ? <CopyDigest digest={asset.sha256} /> : null}
             </div>
-            <a className={`btn ${primary ? 'btn--primary' : 'btn--glass'} btn--small`} href={asset.url} aria-label={`Download ${asset.name}`}>
-                <DownloadIcon /> Download
+            <a className={`btn ${primary ? 'btn--primary' : 'btn--glass'} btn--small`} href={asset.url} aria-label={t.download.downloadFile(asset.name)}>
+                <DownloadIcon /> {t.download.download}
             </a>
         </li>
     );
 }
 
 function PlatformCard({ platform, state, mine }: { platform: DesktopPlatform; state: NightlyState; mine: boolean }) {
+    const { t } = useI18n();
     const assets = state.status === 'ok' ? assetsFor(state.nightly, platform) : [];
-    const install = INSTALL[platform];
+    const command = INSTALL_COMMAND[platform];
     return (
         <article className={`pcard glass${mine ? ' pcard--mine' : ''}`} id={platform} aria-labelledby={`${platform}-title`}>
             <header className="pcard__head">
@@ -96,10 +81,10 @@ function PlatformCard({ platform, state, mine }: { platform: DesktopPlatform; st
                 <h3 className="h3" id={`${platform}-title`}>
                     {PLATFORM_LABEL[platform]}
                 </h3>
-                {mine ? <span className="chip">Your system</span> : null}
+                {mine ? <span className="chip">{t.download.yourSystem}</span> : null}
             </header>
             {state.status === 'loading' ? (
-                <ul className="files" aria-busy="true" aria-label="Loading the builds">
+                <ul className="files" aria-busy="true" aria-label={t.download.loadingBuilds}>
                     <li className="file file--skeleton" />
                     {platform !== 'windows' ? <li className="file file--skeleton" /> : null}
                 </ul>
@@ -112,20 +97,20 @@ function PlatformCard({ platform, state, mine }: { platform: DesktopPlatform; st
             ) : (
                 <div className="files files--fallback">
                     <a className="btn btn--glass btn--small" href={state.status === 'ok' ? state.nightly.pageUrl : NIGHTLY_RELEASES_URL}>
-                        <GitHubIcon /> Get it on GitHub
+                        <GitHubIcon /> {t.download.getOnGitHub}
                     </a>
                 </div>
             )}
             <div className="pcard__install">
-                <h4>Install</h4>
+                <h4>{t.download.installTitle}</h4>
                 <ol>
-                    {install.steps.map((s) => (
+                    {t.download.install[platform].map((s) => (
                         <li key={s}>{s}</li>
                     ))}
                 </ol>
-                {install.command ? (
+                {command ? (
                     <pre className="code pcard__cmd">
-                        <code>{install.command}</code>
+                        <code>{command}</code>
                     </pre>
                 ) : null}
             </div>
@@ -134,6 +119,8 @@ function PlatformCard({ platform, state, mine }: { platform: DesktopPlatform; st
 }
 
 function Recommended({ state, platform }: { state: NightlyState; platform: DesktopPlatform | null | undefined }) {
+    const { lang, t } = useI18n();
+    const d = t.download;
     const card = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (!card.current || !supportsRefraction()) return;
@@ -152,33 +139,30 @@ function Recommended({ state, platform }: { state: NightlyState; platform: Deskt
                     <AndroidIcon />
                     <WebIcon />
                 </div>
-                <p className="rec__title">Pick your desktop below</p>
-                <p className="body">
-                    The editor runs on Windows, macOS and Linux. The games you make with it also run on Android, iOS
-                    and the web.
-                </p>
+                <p className="rec__title">{d.pickDesktop}</p>
+                <p className="body">{d.pickDesktopText}</p>
             </div>
         );
     } else {
         body = (
             <div className="rec__main">
                 {platform ? <PlatformIcon platform={platform} className="rec__icon" /> : <DownloadIcon className="rec__icon" />}
-                <p className="rec__title">{platform ? `JasperEngine for ${PLATFORM_LABEL[platform]}` : 'JasperEngine'}</p>
+                <p className="rec__title">{platform ? d.recTitle(PLATFORM_LABEL[platform]) : 'JasperEngine'}</p>
                 <p className="rec__file">
                     {asset
-                        ? `${asset.name} · ${formatBytes(asset.size)}`
+                        ? `${asset.name} · ${formatBytes(asset.size, lang)}`
                         : state.status === 'loading'
-                          ? 'Finding the newest nightly'
-                          : 'Builds are on the GitHub releases page'}
+                          ? d.finding
+                          : d.onReleases}
                 </p>
                 <div className="rec__actions">
                     {state.status === 'unavailable' ? (
                         <a className="btn btn--primary btn--large" href={NIGHTLY_RELEASES_URL}>
-                            <GitHubIcon /> Open the nightly builds
+                            <GitHubIcon /> {d.openNightlies}
                         </a>
                     ) : (
                         <a className="btn btn--primary btn--large" href={asset ? asset.url : platform ? `#${platform}` : '#platforms'}>
-                            <DownloadIcon /> {platform ? `Download for ${PLATFORM_LABEL[platform]}` : 'Choose a platform'}
+                            <DownloadIcon /> {platform ? t.dl.downloadFor(PLATFORM_LABEL[platform]) : d.choosePlatform}
                         </a>
                     )}
                 </div>
@@ -191,15 +175,15 @@ function Recommended({ state, platform }: { state: NightlyState; platform: Deskt
             {body}
             <dl className="rec__facts">
                 <div>
-                    <dt>Build</dt>
-                    <dd>{nightly ? <code>{nightly.tag}</code> : state.status === 'loading' ? <span className="skel" /> : 'Nightly'}</dd>
+                    <dt>{d.facts.build}</dt>
+                    <dd>{nightly ? <code>{nightly.tag}</code> : state.status === 'loading' ? <span className="skel" /> : d.facts.nightly}</dd>
                 </div>
                 <div>
-                    <dt>Built</dt>
-                    <dd>{nightly ? formatDate(nightly.date) : state.status === 'loading' ? <span className="skel" /> : 'Every night'}</dd>
+                    <dt>{d.facts.built}</dt>
+                    <dd>{nightly ? formatDate(nightly.date, lang) : state.status === 'loading' ? <span className="skel" /> : d.facts.everyNight}</dd>
                 </div>
                 <div>
-                    <dt>Checksums</dt>
+                    <dt>{d.facts.checksums}</dt>
                     <dd>
                         {nightly?.checksumsUrl ? (
                             <a className="inline-link" href={nightly.checksumsUrl}>
@@ -208,22 +192,22 @@ function Recommended({ state, platform }: { state: NightlyState; platform: Deskt
                         ) : state.status === 'loading' ? (
                             <span className="skel" />
                         ) : (
-                            'On each release'
+                            d.facts.onEachRelease
                         )}
                     </dd>
                 </div>
                 <div>
-                    <dt>Changes</dt>
+                    <dt>{d.facts.changes}</dt>
                     <dd>
                         <a className="inline-link" href={nightly ? nightly.pageUrl : NIGHTLY_RELEASES_URL}>
-                            Release notes
+                            {d.facts.releaseNotes}
                         </a>
                     </dd>
                 </div>
             </dl>
             {state.status === 'unavailable' ? (
                 <p className="rec__error" role="status">
-                    <span className="dot dot--warn" aria-hidden="true" /> {REASON[state.reason]} The downloads are on GitHub.
+                    <span className="dot dot--warn" aria-hidden="true" /> {d.reason[state.reason]} {d.onGitHub}
                 </p>
             ) : null}
         </div>
@@ -231,6 +215,8 @@ function Recommended({ state, platform }: { state: NightlyState; platform: Deskt
 }
 
 export function DownloadPage() {
+    const { t } = useI18n();
+    const d = t.download;
     const state = useNightly();
     const platform = useDesktopPlatform();
     const root = useRef<HTMLElement>(null);
@@ -285,18 +271,21 @@ export function DownloadPage() {
             <main id="main" ref={root}>
                 <section className="dlh wrap" aria-labelledby="download-title">
                     <h1 className="h1 dlh__title" id="download-title">
-                        <Words text="Download JasperEngine" />
+                        <Words text={d.title} />
                     </h1>
                     <p className="lead dlh__lead">
-                        The editor for Windows, macOS and Linux, built every night from <code>main</code>.
+                        {d.lead.before}
+                        <code>main</code>
+                        {d.lead.after}
                     </p>
                     <Recommended state={state} platform={platform} />
                     <div className="notice glass" data-intro role="note">
                         <span className="dot dot--warn" aria-hidden="true" />
                         <p>
-                            <strong>Nightlies are pre-release builds.</strong> JasperEngine is in active development, and
-                            these are previews of <code>main</code> rather than stable releases. Formats are versioned
-                            and migrated, so projects keep opening as the engine moves.
+                            <strong>{d.notice.title}</strong>
+                            {d.notice.before}
+                            <code>main</code>
+                            {d.notice.after}
                         </p>
                     </div>
                 </section>
@@ -304,10 +293,10 @@ export function DownloadPage() {
                 <section className="wrap dl-section" id="platforms" aria-labelledby="platforms-title">
                     <div className="dl-section__head">
                         <h2 className="h2" id="platforms-title">
-                            Every platform and format
+                            {d.platformsTitle}
                         </h2>
                         <a className="text-link" href={ALL_RELEASES_URL}>
-                            All releases <ExternalIcon />
+                            {d.allReleases} <ExternalIcon />
                         </a>
                     </div>
                     <div className="pcards">
@@ -319,15 +308,12 @@ export function DownloadPage() {
 
                 <section className="wrap dl-section" aria-labelledby="more-title">
                     <h2 className="sr-only" id="more-title">
-                        Checksums, source and other platforms
+                        {d.moreTitle}
                     </h2>
                     <div className="more" data-reveal-group>
                         <article className="more__card glass">
-                            <h3 className="h3">Check a download</h3>
-                            <p className="body">
-                                Each build&rsquo;s SHA-256 is listed above and in the release&rsquo;s SHA256SUMS file.
-                                Compare it with the file you downloaded:
-                            </p>
+                            <h3 className="h3">{d.check.title}</h3>
+                            <p className="body">{d.check.text}</p>
                             <pre className="code more__code">
                                 <code>
                                     <span className="tok-c"># Linux</span>
@@ -340,25 +326,22 @@ export function DownloadPage() {
                             </pre>
                         </article>
                         <article className="more__card glass">
-                            <h3 className="h3">Build it from source</h3>
-                            <p className="body">On Linux, Docker is all the build needs. Windows and macOS build with CMake.</p>
+                            <h3 className="h3">{d.source.title}</h3>
+                            <p className="body">{d.source.text}</p>
                             <pre className="code more__code">
                                 <code>
                                     tools/build.sh linux{'\n'}build/linux/editor-install/bin/jasperengine-editor
                                 </code>
                             </pre>
                             <a className="text-link" href={LINKS.gettingStarted}>
-                                Read the build instructions <ArrowIcon />
+                                {d.source.link} <ArrowIcon />
                             </a>
                         </article>
                         <article className="more__card glass">
-                            <h3 className="h3">Ship to phones and the web</h3>
-                            <p className="body">
-                                Android, iOS and web games are built from the desktop editor, in Build Settings. The
-                                prebuilt players for each target come with every nightly.
-                            </p>
+                            <h3 className="h3">{d.mobile.title}</h3>
+                            <p className="body">{d.mobile.text}</p>
                             <a className="text-link" href={LINKS.shipping}>
-                                Read the shipping guide <ArrowIcon />
+                                {d.mobile.link} <ArrowIcon />
                             </a>
                         </article>
                     </div>

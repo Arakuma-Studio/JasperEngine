@@ -1,6 +1,7 @@
 import { animate, stagger } from 'animejs';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useI18n } from '../i18n';
 import { archLabel, formatBytes, FORMAT_LABEL } from '../lib/format';
 import { DESKTOP_PLATFORMS, PLATFORM_LABEL } from '../lib/os';
 import { assetsFor, NIGHTLY_RELEASES_URL, type NightlyState } from '../lib/releases';
@@ -25,6 +26,7 @@ const GAP = 10;
  * and stacks above every animated layer of the hero.
  */
 export function PlatformMenu({ state, triggerLabel, triggerClassName }: Props) {
+    const { lang, t, paths } = useI18n();
     const [open, setOpen] = useState(false);
     const id = useId();
     const panel = useRef<HTMLDivElement>(null);
@@ -142,9 +144,9 @@ export function PlatformMenu({ state, triggerLabel, triggerClassName }: Props) {
                                                       <PlatformIcon platform={p} />
                                                       <span className="menu__item-name">
                                                           {PLATFORM_LABEL[p]} <span className="muted">{FORMAT_LABEL[a.format]}</span>
-                                                          <span className="menu__item-meta">{archLabel(a.arch)}</span>
+                                                          <span className="menu__item-meta">{archLabel(a.arch, t)}</span>
                                                       </span>
-                                                      <span className="menu__item-size">{formatBytes(a.size)}</span>
+                                                      <span className="menu__item-size">{formatBytes(a.size, lang)}</span>
                                                   </a>
                                               </li>
                                           ))
@@ -152,13 +154,13 @@ export function PlatformMenu({ state, triggerLabel, triggerClassName }: Props) {
                                           <li>
                                               <a
                                                   className="menu__item"
-                                                  href={state.status === 'loading' ? `/download/#${p}` : NIGHTLY_RELEASES_URL}
+                                                  href={state.status === 'loading' ? `${paths.download}#${p}` : NIGHTLY_RELEASES_URL}
                                               >
                                                   <PlatformIcon platform={p} />
                                                   <span className="menu__item-name">
                                                       {PLATFORM_LABEL[p]}
                                                       <span className="menu__item-meta">
-                                                          {state.status === 'loading' ? 'Finding the latest nightly' : 'On GitHub releases'}
+                                                          {state.status === 'loading' ? t.dl.menuLoading : t.dl.menuOnGitHub}
                                                       </span>
                                                   </span>
                                                   <span />
@@ -170,9 +172,9 @@ export function PlatformMenu({ state, triggerLabel, triggerClassName }: Props) {
                           })}
                           <ul className="menu__group">
                               <li>
-                                  <a className="menu__item menu__all" href="/download/">
+                                  <a className="menu__item menu__all" href={paths.download}>
                                       <ArrowIcon />
-                                      <span className="menu__item-name">All downloads and checksums</span>
+                                      <span className="menu__item-name">{t.dl.menuAll}</span>
                                   </a>
                               </li>
                           </ul>

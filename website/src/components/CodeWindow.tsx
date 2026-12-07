@@ -1,5 +1,6 @@
 import { animate, stagger } from 'animejs';
 import { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import { highlight } from '../lib/highlight';
 
 export interface CodeFile {
@@ -9,9 +10,10 @@ export interface CodeFile {
 }
 
 function Code({ file }: { file: CodeFile }) {
+    const { t } = useI18n();
     const lines = highlight(file.code, file.lang);
     return (
-        <pre className="code code-window__code" tabIndex={0} aria-label={`${file.name} source`}>
+        <pre className="code code-window__code" tabIndex={0} aria-label={t.code.source(file.name)}>
             <code>
                 {lines.map((tokens, i) => (
                     <span className="code__line" key={i}>
@@ -38,6 +40,7 @@ function Code({ file }: { file: CodeFile }) {
 
 /** A glass editor window holding one or more files, with tabs when there are several. */
 export function CodeWindow({ files, label }: { files: CodeFile[]; label: string }) {
+    const { t } = useI18n();
     const [active, setActive] = useState(0);
     const body = useRef<HTMLDivElement>(null);
     const first = useRef(true);
@@ -67,7 +70,7 @@ export function CodeWindow({ files, label }: { files: CodeFile[]; label: string 
                     <span />
                 </span>
                 {files.length > 1 ? (
-                    <div className="code-window__tabs" role="tablist" aria-label="Files">
+                    <div className="code-window__tabs" role="tablist" aria-label={t.code.files}>
                         {files.map((f, i) => (
                             <button
                                 key={f.name}
