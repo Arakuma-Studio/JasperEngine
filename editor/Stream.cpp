@@ -6903,6 +6903,13 @@ bool editor::Stream::isGeneratedMesh(const EntityRegistry* registry, Signature s
            signature.test(registry->getComponentId<SplineExtrudeComponent>());
 }
 
+bool editor::Stream::generatorSetsSubmeshes(const EntityRegistry* registry, Signature signature) {
+    return signature.test(registry->getComponentId<SpriteComponent>()) ||
+           signature.test(registry->getComponentId<MeshPolygonComponent>()) ||
+           signature.test(registry->getComponentId<DecalProjectorComponent>()) ||
+           signature.test(registry->getComponentId<TerrainComponent>());
+}
+
 unsigned int editor::Stream::savedSubmeshCount(const MeshComponent& mesh, const EntityRegistry* registry, Signature signature) {
     // a Terrain has its two (full and half resolution) only once it first ran (MeshSystem::createTerrain)
     if (signature.test(registry->getComponentId<TerrainComponent>())) {

@@ -327,10 +327,10 @@ TEST_F(CreateEntityCmdTest, ChangeMeshUndoKeepsTheMaterialOfAMeshNotGeneratedYet
     EXPECT_EQ(scene->scene->getComponent<MeshComponent>(plain).numSubmeshes, 1u);
 }
 
-// A Mesh whose geometry a component generates sets its own submesh count at every build: a count
+// A Sprite, Mesh Polygon, Decal Projector or Terrain sets its Mesh's submesh count at every build: a count
 // set by hand (set_properties numSubmeshes, as the Inspector's Add Submesh did) was dropped then,
 // with whatever was added. It is refused with the reason, and the Inspector does not offer it; a mesh
-// of its own still takes it
+// of its own, or a free Tilemap (whose tileset rects use the count), still takes it
 TEST_F(CreateEntityCmdTest, AGeneratedMeshsSubmeshCountIsRefusedByHand) {
     const std::string name = "numSubmeshes";
     for (EntityCreationType type : {EntityCreationType::SPRITE, EntityCreationType::DECAL_PROJECTOR, EntityCreationType::MESH_POLYGON}) {
@@ -344,16 +344,27 @@ TEST_F(CreateEntityCmdTest, AGeneratedMeshsSubmeshCountIsRefusedByHand) {
         EXPECT_NE(error.find("submeshes[0]"), std::string::npos) << error;
         EXPECT_EQ(scene->scene->getComponent<MeshComponent>(entity).numSubmeshes, 1u);
     }
-    // nor does the Inspector offer Add Submesh (or Create Primitive) for one, at any count
+    // nor does the Inspector offer Add Submesh for one, at any count
     for (EntityCreationType type : {EntityCreationType::SPRITE, EntityCreationType::FLUID_SIMULATION, EntityCreationType::TITLE_ART_SPRITE,
-                                    EntityCreationType::MESH_POLYGON, EntityCreationType::TILEMAP, EntityCreationType::DECAL_PROJECTOR}) {
+                                    EntityCreationType::MESH_POLYGON, EntityCreationType::DECAL_PROJECTOR, EntityCreationType::TERRAIN}) {
         const Entity entity = create(type, "Generated");
-        EXPECT_FALSE(InspectorWindow::offersGeometryEdits(scene->scene, {entity})) << (int)type;
+        EXPECT_FALSE(InspectorWindow::offersAddSubmesh(scene->scene, {entity})) << (int)type;
         scene->scene->getComponent<MeshComponent>(entity).numSubmeshes = 0;
-        EXPECT_FALSE(InspectorWindow::offersGeometryEdits(scene->scene, {entity})) << (int)type << " at count 0";
+        EXPECT_FALSE(InspectorWindow::offersAddSubmesh(scene->scene, {entity})) << (int)type << " at count 0";
+    }
+    // a free Tilemap's tileset rects use the count it is given (a second texture in submeshes[1])
+    const Entity tilemap = create(EntityCreationType::TILEMAP, "Tilemap");
+    EXPECT_TRUE(InspectorWindow::offersAddSubmesh(scene->scene, {tilemap}));
+    {
+        const PropertyData property = Catalog::getProperty(scene->scene, tilemap, ComponentType::MeshComponent, name);
+        std::string error;
+        Command* cmd = mcp::McpValues::buildPropertyCommand(project.get(), scene->id, tilemap, ComponentType::MeshComponent, name, property,
+                                                            mcp::Json(2), error);
+        EXPECT_NE(cmd, nullptr) << error;
+        delete cmd;
     }
     const Entity box = create(EntityCreationType::BOX, "Box");
-    EXPECT_TRUE(InspectorWindow::offersGeometryEdits(scene->scene, {box}));
+    EXPECT_TRUE(InspectorWindow::offersAddSubmesh(scene->scene, {box}));
     const PropertyData property = Catalog::getProperty(scene->scene, box, ComponentType::MeshComponent, name);
     std::string error;
     Command* cmd = mcp::McpValues::buildPropertyCommand(project.get(), scene->id, box, ComponentType::MeshComponent, name, property,

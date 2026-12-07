@@ -8310,9 +8310,9 @@ void editor::InspectorWindow::drawMeshComponent(ComponentType cpType, SceneProje
     }
 }
 
-bool editor::InspectorWindow::offersGeometryEdits(Scene* scene, const std::vector<Entity>& entities){
+bool editor::InspectorWindow::offersAddSubmesh(Scene* scene, const std::vector<Entity>& entities){
     for (Entity entity : entities) {
-        if (Stream::isGeneratedMesh(scene, scene->getSignature(entity)))
+        if (Stream::generatorSetsSubmeshes(scene, scene->getSignature(entity)))
             return false;
         const MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         for (unsigned int s = 0; s < mesh.numSubmeshes; s++) {
@@ -8339,7 +8339,11 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         propertyRow(RowPropertyType::Asset, cpType, "meshAsset", "Mesh", sceneProject, entities, settingsMeshAsset);
     }
 
-    const bool generatedGeometry = !offersGeometryEdits(sceneProject->scene, entities);
+    // a Mesh whose geometry a component generates (Stream::isGeneratedMesh) gets it back from the
+    // component at its next build: a primitive would be dropped, so it is not offered
+    bool generatedGeometry = false;
+    for (Entity entity : entities)
+        generatedGeometry = generatedGeometry || Stream::isGeneratedMesh(sceneProject->scene, sceneProject->scene->getSignature(entity));
 
     // Add New Geometry property row
     propertyHeader("Geometry");
@@ -8670,8 +8674,9 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     for (Entity& entity : entities){
         numSubmeshes = std::min(numSubmeshes, sceneProject->scene->getComponent<MeshComponent>(entity).numSubmeshes);
     }
-    const bool addSubmesh = !generatedGeometry && ImGui::Button(ICON_FA_PLUS " Add Submesh", ImVec2(ImGui::GetContentRegionAvail().x, 0));
-    if (!generatedGeometry) UIProbe::item("inspector.mesh.addSubmesh");
+    const bool offersAdd = offersAddSubmesh(sceneProject->scene, entities);
+    const bool addSubmesh = offersAdd && ImGui::Button(ICON_FA_PLUS " Add Submesh", ImVec2(ImGui::GetContentRegionAvail().x, 0));
+    if (offersAdd) UIProbe::item("inspector.mesh.addSubmesh");
     if (addSubmesh) {
         for (Entity& entity : entities) {
             MeshComponent meshComp = sceneProject->scene->getComponent<MeshComponent>(entity);
