@@ -88,7 +88,7 @@ async def layers(ed: Editor) -> list[dict]:
 async def type_into(ed: Editor, label: str, text: str, window: str = "Inspector") -> None:
     """A drag field's text input (double click), its text replaced"""
     item = await ui(ed).reveal(label, window)
-    await ui(ed).double_click(ui(ed).centre(item["rect"]))
+    ed.check(await ui(ed).double_click(ui(ed).centre(item["rect"]), until=lambda: ui_input.text_input_active(ed)), f"{label}: the double click opens its text input")
     await ui(ed).key("ctrl+a")
     await ui(ed).type(text)
     await ui(ed).key("Return")

@@ -44,11 +44,11 @@ from harness import Editor, skip
 DOUBLE_CLICK_SECONDS = 0.45
 # double clicks sent before double_click(until=...) gives up, and the frames each one's effect gets
 DOUBLE_CLICK_TRIES = 4
+DOUBLE_CLICK_EFFECT_FRAMES = 20
 # JASPER_MCP_TEST_SPLIT_DOUBLE_CLICKS=N: the run's first N double clicks are sent as two clicks 0.7 s
 # apart, which ImGui never counts as one (its double-click time is 0.3 s): what two loaded frames
 # between the presses do, made certain, so a test shows whether it survives a lost double click
 _split_double_clicks = [int(os.environ.get("JASPER_MCP_TEST_SPLIT_DOUBLE_CLICKS", "0") or 0)]
-DOUBLE_CLICK_EFFECT_FRAMES = 20
 # frames after an input event: the frame that reads it, and one that draws its effect
 SETTLE_FRAMES = 2
 # a label no control has: find_ui_item with it only waits its two frames
@@ -80,6 +80,19 @@ ROOM = 120
 EDGE = 8
 # a point this far into a window's vertical scrollbar (ImGui's is 14 px wide at 1x)
 SCROLLBAR = 5
+
+
+class NoState:
+    """double_click's until for a double click whose effect nothing observable shows (sent once)"""
+
+    def __init__(self, reason: str):
+        if not reason:
+            raise ValueError("no_state needs the reason nothing shows the double click's effect")
+        self.reason = reason
+
+
+def no_state(reason: str) -> NoState:
+    return NoState(reason)
 
 
 class Ui:
@@ -353,18 +366,28 @@ class Ui:
             self.xdo("keyup", modifier)
             await self.frames()
 
-    async def double_click(self, point: tuple[int, int] | None = None, button: str = "1",
-                           until=None, tries: int = DOUBLE_CLICK_TRIES) -> bool:
+    async def double_click(self, point: tuple[int, int] | None = None, button: str = "1", *,
+                           until, tries: int = DOUBLE_CLICK_TRIES,
+                           effect_frames: int = DOUBLE_CLICK_EFFECT_FRAMES) -> bool:
         """Two clicks inside ImGui's double-click time: both pairs land before the next frame
         (ImGui's queue gives each its own frame, and a double click needs them close in time,
         so this one is timed by the editor, not paced). ImGui counts the second press only if its
         frame clock moved less than its double-click time since the first, and the queue puts two
         frames between them: two frames over 0.15 s (a loaded host) lose the double click, as they
-        would a user's. `until`: an async predicate of the double click's effect; the double click
-        is sent again, `tries` times at most, until it holds. Returns whether it held."""
-        if point is not None:
-            await self._pointer(point)
+        would a user's.
+
+        `until` (required): an async predicate of the double click's effect. The double click is
+        sent again, `tries` times at most, only once `effect_frames` editor frames passed without
+        it: a slow effect is waited for, never doubled (a toggle, a rename field). The first
+        double click that is taken costs nothing more. ui_input.no_state(reason) for a double
+        click whose effect nothing shows: sent once. Returns whether the effect held."""
+        if isinstance(until, NoState):
+            until = None
+        elif until is None or not callable(until):
+            raise TypeError("double_click needs until=<async predicate of its effect>, or ui_input.no_state(reason)")
         for _ in range(max(1, tries)):
+            if point is not None:   # again on a resend: the predicate may have moved it
+                await self._pointer(point)
             await input_ready(self.ed)
             await self._clear_double_click()
             if _split_double_clicks[0] > 0:
@@ -376,7 +399,7 @@ class Ui:
             self.last_release = time.monotonic()
             if until is None:
                 return True
-            for _ in range(DOUBLE_CLICK_EFFECT_FRAMES // 2):
+            for _ in range(max(1, effect_frames // 2)):
                 if await until():
                     return True
                 await self.frames(2)
@@ -478,6 +501,24 @@ def probe_drawn(ed: Editor, name: str) -> bool:
     window's edge: what an absence check asks (a clipped item is not a missing one)."""
     probe = ed.ui_probe_state()
     return name in probe.get("items", {}) or name in probe.get("clipped", {})
+
+
+TEXT_INPUT = "imgui.text_input"
+
+
+async def text_input_active(ed: Editor) -> bool:
+    """Whether a text field holds the keys (Editor(ui_probe=True)): the state a drag field's double
+    click causes, to wait for before typing into it."""
+    return TEXT_INPUT in ed.ui_items()
+
+
+def project_folder_open(ed: Editor, folder: str):
+    """double_click's until for a Project window folder: the window lists it. A resend after a slow
+    one would land on what the folder lists, so this state, not the entry's absence, is waited for."""
+    async def opened() -> bool:
+        window = (await ed.call("editor_status"))["ui"].get("project_window") or {}
+        return window.get("directory", "").rsplit("/", 1)[-1] == folder
+    return opened
 
 
 def for_editor(ed: Editor) -> Ui:

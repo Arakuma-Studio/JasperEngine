@@ -13,6 +13,7 @@ import shutil
 import time
 
 from harness import Editor
+import ui_input
 from ui_input import Ui as FrameUi
 
 EDITOR = {"create": True, "name": "Physics 2D Inspector", "xvfb": "harness", "ui_probe": True}
@@ -21,11 +22,8 @@ TIMEOUT = 900
 
 
 class Ui(FrameUi):
-    async def click(self, x: float, y: float, double: bool = False):
-        if double:
-            await super().double_click((x, y))
-        else:
-            await super().click((x, y))
+    async def click(self, x: float, y: float):
+        await super().click((x, y))
 
     def state(self):
         probe = self.ed.ui_probe_state()
@@ -60,7 +58,7 @@ class Ui(FrameUi):
                 return rect
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await self.click(*center(items["project.file." + folder]), double=True)
+                    await self.double_click(center(items["project.file." + folder]), until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}: {sorted(self.ed.ui_items())}")
 

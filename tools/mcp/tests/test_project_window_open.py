@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pngdiff
 from harness import Editor
+import ui_input
 from ui_input import Ui
 
 CI = True
@@ -58,9 +59,13 @@ async def project_file(ui: Ui, name: str, folders=("assets", "mats")) -> list[fl
             return rect
         for folder in reversed(folders):
             if "project.file." + folder in items:
-                await ui.double_click(centre(ui, items["project.file." + folder]))
+                await ui.double_click(centre(ui, items["project.file." + folder]), until=ui_input.project_folder_open(ui.ed, folder))
                 break
     ui.ed.fail(f"the Project window never lists {name}: {sorted(ui.ed.ui_items())}")
+
+
+async def inspector_focused(ed: Editor) -> bool:
+    return await focused(ed) == "Inspector"
 
 
 async def buffers(ed: Editor) -> list[str]:
@@ -101,7 +106,7 @@ async def fresh(ed: Editor) -> None:
 async def test_double_click_material_shows_it_in_the_inspector(ed: Editor):
     ui = Ui(ed)
     rect = await project_file(ui, "Shiny.material")
-    await ui.double_click(centre(ui, rect))
+    ui.ed.check(await ui.double_click(centre(ui, rect), until=lambda: inspector_focused(ui.ed)), "the double click focuses the Inspector")
     await ui.frames(6)
     ed.check_eq(await focused(ed), "Inspector", "the Inspector takes the focus")
     ed.check_eq(await buffers(ed), [], "no text buffer opens")
@@ -160,7 +165,7 @@ async def linked_clearcoat(ed: Editor) -> bool:
 
 async def show_material(ed: Editor, ui: Ui) -> None:
     rect = await project_file(ui, "Shiny.material")
-    await ui.double_click(centre(ui, rect))
+    ui.ed.check(await ui.double_click(centre(ui, rect), until=lambda: inspector_focused(ui.ed)), "the double click focuses the Inspector")
     await ui.frames(6)
     await probe_item(ui, "asset.material.preview")
     ui.focus()

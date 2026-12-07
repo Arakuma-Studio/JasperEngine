@@ -21,7 +21,7 @@ from harness import Editor, skip
 import ui_input
 
 CI = True
-EDITOR = {"xvfb": "harness", "create": True, "name": "Shadows UI"}
+EDITOR = {"xvfb": "harness", "create": True, "name": "Shadows UI", "ui_probe": True}
 TIMEOUT = 900
 
 SHOT_DIR = harness.REPO / "build" / "test-output" / "shadows-ui"
@@ -127,7 +127,7 @@ async def edit_and_undo(ed: Editor, sid: int, name: str, read, act, changed):
 async def type_into(ui: Ui, label: str, text: str):
     """a drag field's text input (double click), its text replaced"""
     await ui.move(await ui.at(label))
-    await ui.double_click()
+    ui.ed.check(await ui.double_click(until=lambda: ui_input.text_input_active(ui.ed)), f"{label}: the double click opens its text input")
     await ui.key("ctrl+a")
     await ui.type(text)
     await ui.key("Return")
