@@ -498,13 +498,15 @@ DISPLAY_LOST_AT_SHUTDOWN = "kind: display lost at shutdown"
 
 
 def display_lost_at_shutdown(crash: Path, closing_since: float | None) -> bool:
-    """Whether crash.txt says the X display went away, with no signal, written after the harness began
-    closing its editor (wall-clock seconds; None: it was not closing it)."""
+    """Whether crash.txt says the X display went away, with no signal ("stack: none (no signal: ...)";
+    an editor built before that line: no "signal:" line), written after the harness began closing its
+    editor (wall-clock seconds; None: it was not closing it)."""
     if closing_since is None:
         return False
     text = crash.read_text(errors="replace")
-    return ("reason: the X display connection was lost" in text and not re.search(r"^signal:", text, re.M)
-            and crash.stat().st_mtime >= closing_since - 1.0)
+    no_signal = re.search(r"^stack: none \(no signal", text, re.M) or not re.search(r"^signal:", text, re.M)
+    return bool("reason: the X display connection was lost" in text and no_signal
+                and crash.stat().st_mtime >= closing_since - 1.0)
 
 
 def save_crash_reports(reports: Path, dest: Path, label: str, failed: bool,

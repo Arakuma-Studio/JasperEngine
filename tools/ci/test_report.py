@@ -467,7 +467,8 @@ class CollectTest(unittest.TestCase):
         for folder, files in (("t.py_a-20261207T080201Z-2174", {"crash.txt": "reason: the X display connection was lost (:0)\n",
                                                                 "hang-001.txt": "hang\n",
                                                                 "harness.txt": "kind: display lost at shutdown: the harness ...\n"}),
-                              ("t.py_b-20261207T080300Z-99", {"crash.txt": "reason: SIGSEGV\nsignal: 11\n"})):
+                              ("t.py_b-20261207T080300Z-99", {"crash.txt": "reason: SIGSEGV\nsignal: 11\n"
+                                                              "time_utc: 2026-12-07T08:03:00.250Z\nframe: 812\n"})):
             (saved / folder).mkdir(parents=True)
             for name, text in files.items():
                 (saved / folder / name).write_text(text)
@@ -477,7 +478,8 @@ class CollectTest(unittest.TestCase):
         summary = self.summary.read_text()
         self.assertIn("Display lost at shutdown (the harness was closing the editor; not a crash): "
                       "`mcp-crash-reports/t.py_a-20261207T080201Z-2174/crash.txt`.", summary)
-        self.assertIn("Crash reports: `mcp-crash-reports/t.py_b-20261207T080300Z-99/crash.txt`.", summary)
+        self.assertIn("Crash reports: `mcp-crash-reports/t.py_b-20261207T080300Z-99/crash.txt` "
+                      "(`time_utc 2026-12-07T08:03:00.250Z, frame 812`).", summary)
         # only a lost display: no crash line, nothing to symbolize
         shutil.rmtree(saved / "t.py_b-20261207T080300Z-99")
         self.summary.write_text("")
@@ -795,6 +797,13 @@ class RenderTest(unittest.TestCase):
                       "`mcp-crash-reports/f2/crash.txt`, `mcp-crash-reports/f3/crash.txt` and 2 more.", body)
         self.assertIn("whose build IDs must be `jasperengine-editor` `e83a7f98f9678ce82e7375161ab74c90a859749a`.", body)
         self.assertNotIn("octocat", body)
+
+    def test_report_times_are_fenced(self):
+        mcp = lane_report("mcp-1", "failure", ran=1, failures=[failure("test_a.py::test_x")]) | {
+            "crash_reports": ["mcp-crash-reports/f/crash.txt"],
+            "report_times": {"mcp-crash-reports/f/crash.txt": "frame 3 @octocat `x`", "other": 5}}
+        body = self.render(self.write(mcp))
+        self.assertIn("Crash reports: `mcp-crash-reports/f/crash.txt` (`` frame 3 @\u2060octocat `x` ``).", body)
 
     def test_a_failures_editor_logs_follow_its_repro(self):
         mcp = lane_report("mcp-1", "failure", ran=3, failures=[

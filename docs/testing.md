@@ -1804,7 +1804,8 @@ it; the next run's `changes` reads it.
   them: the install is stripped (frames read `<module>+0x<offset>`), so the `linux` job uploads
   `editor-symbols` (4.3 MB, 14 days): the build tree's symbol tables of both (`objcopy --only-keep-debug`,
   `tools/ci/editor_install.sh symbols`; function names, no file:line, as a Release build has no DWARF),
-  and `addr2line -f -C -e <module> 0x<offset>` on its file names the frame. A `crash.txt` with no signal
+  and `addr2line -f -C -e <module> 0x<offset>` on its file names the frame. A report's `time_utc` and `frame`, when it has them,
+  follow its name. A `crash.txt` with no signal (`stack: none (no signal: ...)`, or no `signal:` line)
   that says the X display was lost, written after the harness began closing that editor, is no crash:
   the harness marks it (`harness.txt`) and the comment lists it apart, as "display lost at shutdown".
   (The harness stops an editor that outlives its client's grace with SIGTERM, then SIGKILL, to the

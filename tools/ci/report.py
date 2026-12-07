@@ -127,6 +127,7 @@ SYMBOLS_ARTIFACT = "editor-symbols"
 # what the harness writes beside a report that is no crash: the editor's X display went away while the
 # harness was closing the editor (tools/mcp/harness.py DISPLAY_LOST_AT_SHUTDOWN)
 DISPLAY_LOST_AT_SHUTDOWN = "kind: display lost at shutdown"
+REPORT_TIME_RE = re.compile(r"^(?:time_utc: [0-9T:.Z+-]{10,40}|frame: \d{1,20})$")
 
 
 def gnu_build_id(path: Path) -> str:
@@ -901,10 +902,15 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
         if f["kind"] == "test" and saved_logs.get(f["title"]):
             f["logs"] = saved_logs[f["title"]][:4]
 
-    crash_reports, display_lost = [], []
+    crash_reports, display_lost, report_times = [], [], {}
     for path in files:
         if not CRASH_FILE_RE.match(path.name):
             continue
+        # where the report sits on the run's timeline (docs/crash-diagnostics.md: time_utc, frame), when it says
+        keys = dict(line.split(": ", 1) for line in read_lines(path)[:60] if REPORT_TIME_RE.match(line))
+        when = ", ".join(f"{k} {keys[k]}" for k in ("time_utc", "frame") if k in keys)
+        if when:
+            report_times[path.relative_to(results).as_posix()] = when
         marker = path.parent / "harness.txt"
         if marker.is_file() and DISPLAY_LOST_AT_SHUTDOWN in "".join(read_lines(marker)[:3]):
             if path.name == "crash.txt":
@@ -934,6 +940,8 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
         data["left_out"] = left_out
     if display_lost:
         data["display_lost"] = display_lost[:20]
+    if report_times and (display_lost or crash_reports):
+        data["report_times"] = dict(list(report_times.items())[:40])
     if crash_reports:
         data["crash_reports"] = crash_reports[:20]
         data["build_ids"] = build_ids[:10]
@@ -1011,6 +1019,9 @@ def sanitise_report(data) -> dict | None:
         if isinstance(data.get("crash_reports"), list) else [],
         "display_lost": [text_field(a, 300) for a in (data.get("display_lost") or [])[:20] if isinstance(a, str)]
         if isinstance(data.get("display_lost"), list) else [],
+        "report_times": {text_field(k, 300): text_field(v, 100) for k, v in list(data["report_times"].items())[:40]
+                         if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(data.get("report_times"), dict) else {},
         "build_ids": [{"id": b["id"], "file": text_field(b.get("file"), 100)}
                       for b in (data.get("build_ids") or [])[:10]
                       if isinstance(b, dict) and isinstance(b.get("id"), str) and BUILD_ID_RE.match(b["id"])]
@@ -1237,9 +1248,12 @@ def lane_parts(report: dict, label: str, run_url: str, title: str = "") -> tuple
 def crash_lines(report: dict) -> list[str]:
     """Where the lane's crash reports are in its results, and what symbolizes their frames; apart, the
     displays lost while the harness was closing their editor."""
+    times = report.get("report_times") or {}
+
     def listed(paths: list[str]) -> str:
         more = f" and {len(paths) - CRASH_REPORTS_SHOWN} more" if len(paths) > CRASH_REPORTS_SHOWN else ""
-        return ", ".join(code(a) for a in paths[:CRASH_REPORTS_SHOWN]) + more + "."
+        return ", ".join(code(a) + (f" ({code(times[a])})" if times.get(a) else "")
+                         for a in paths[:CRASH_REPORTS_SHOWN]) + more + "."
 
     crashes, lost = report.get("crash_reports") or [], report.get("display_lost") or []
     lines = ["", "Display lost at shutdown (the harness was closing the editor; not a crash): " + listed(lost)] if lost else []

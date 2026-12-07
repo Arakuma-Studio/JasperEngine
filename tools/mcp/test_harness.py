@@ -147,13 +147,17 @@ class CrashReports(unittest.TestCase):
         self.folder("1-lost-at-close", {"crash.txt": display, "hang-001.txt": "hang: 1\n"})
         self.folder("2-lost-before-close", {"crash.txt": display})
         self.folder("3-segv", {"crash.txt": "reason: SIGSEGV\nsignal: 11\n"})
+        self.folder("4-lost-at-close-v837", {"crash.txt": "reason: the X display connection was lost (:0)\n"
+                                             "time_utc: 2026-12-07T08:02:01.123Z\nframe: 812\n"
+                                             "stack: none (no signal: the editor ends itself when the X display is lost, by design)\n"})
         closing = time.time()
         os.utime(self.reports / "2-lost-before-close" / "crash.txt", (closing - 60, closing - 60))
         harness.save_crash_reports(self.reports, self.dest, "t", False, closing)
         marked = [p.parent.name for p in self.dest.glob("*/harness.txt")]
-        self.assertEqual(marked, ["t-1-lost-at-close"])
+        self.assertEqual(sorted(marked), ["t-1-lost-at-close", "t-4-lost-at-close-v837"])
         self.assertIn(harness.DISPLAY_LOST_AT_SHUTDOWN, (self.dest / "t-1-lost-at-close" / "harness.txt").read_text())
-        self.assertEqual(self.saved(), ["t-1-lost-at-close", "t-2-lost-before-close", "t-3-segv"], "all kept")
+        self.assertEqual(self.saved(), ["t-1-lost-at-close", "t-2-lost-before-close", "t-3-segv", "t-4-lost-at-close-v837"],
+                         "all kept")
         # an editor the harness was not closing: a lost display is a crash like any
         other = self.tmp / "other"
         harness.save_crash_reports(self.reports, other, "t", False, None)
