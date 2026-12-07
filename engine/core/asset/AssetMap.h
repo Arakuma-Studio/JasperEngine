@@ -41,6 +41,8 @@ namespace jasperengine {
 
         // Editor Play: queries go to the resolver while it is set (nullptr to unset)
         static void setResolver(const Resolver* resolver);
+        // the resolver set, nullptr when none (a test of the game's map sets it aside and back)
+        static const Resolver* getResolver();
 
         static bool findPath(const Guid& guid, std::string& path, AssetType* type = nullptr);
         // The live GUID of the asset at path (never a former one); null when unknown
