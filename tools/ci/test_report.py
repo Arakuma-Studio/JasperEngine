@@ -131,6 +131,19 @@ class GtestTest(unittest.TestCase):
         self.assertEqual(failures[0]["repro"],
                          "UNIT_SUITE=core WERROR=1 UNIT_TEST_ARGS=--gtest_filter=MeshBvh.Refit tools/build.sh unit-tests")
 
+    def test_a_shuffled_run_reproduces_its_order(self):
+        # the advisory run's and the nightly TSan suite's order: the test alone would run without the
+        # tests it failed after, so the repro keeps the shard, the filter and the seed
+        shuffled = "'--gtest_shuffle --gtest_random_seed=9487'"
+        tests, failures = report.parse_gtest_xml(FIXTURES / "gtest" / "core.xml",
+                                                 f"UNIT_SHARD=2/2 UNIT_SUITE=editor UNIT_TEST_ARGS={shuffled} WERROR=1 tools/build.sh unit-tests")
+        self.assertEqual(failures[0]["repro"],
+                         f"UNIT_SHARD=2/2 UNIT_SUITE=core UNIT_TEST_ARGS={shuffled} WERROR=1 tools/build.sh unit-tests")
+        tsan = "SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu* --gtest_shuffle --gtest_random_seed=9487' tools/build.sh unit-tests"
+        self.assertEqual(report.narrow_gtest(tsan, "editor-tsan-4", "A.B"), tsan.replace(" tools/build.sh", " UNIT_SUITE=editor tools/build.sh"))
+        htmlui = f"HTMLUI_TEST_ARGS={shuffled} tools/build.sh htmlui-tests"
+        self.assertEqual(report.narrow_gtest(htmlui, "htmlui-glcore", "Golden.Text"), htmlui)
+
     def test_crash_is_named_from_the_console(self):
         failures = report.parse_log(FIXTURES / "gtest" / "crash.log", "SANITIZE=address,undefined tools/build.sh unit-tests")
         crashed = [f for f in failures if f["title"] == "Crash.Segfaults crashed"]

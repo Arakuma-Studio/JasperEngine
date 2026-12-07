@@ -12,7 +12,8 @@ run-name: ${{ inputs.advisory && format('Advisory tests of {0} at {1}', github.r
 #   drops an older waiting one), and a push run steps aside when a newer push that builds lands within
 #   ADMISSION_SECONDS. It dispatches the advisory run (workflow_dispatch with advisory): the tests of the
 #   advisory lanes the queue left out, one advisory run at a time, the newest waiting, each over what
-#   changed since the last one; its failures keep the advisory-red issue open.
+#   changed since the last one; its failures keep the advisory-red issue open. Its unit tests (not htmlui) run
+#   shuffled, seeded by the commit (tools/ci/unit_split.py order); every other event keeps googletest's order.
 #   workflow_dispatch with full: everything, the whole MCP CI suite included, on any branch.
 # - The website (website/, deployed by .github/workflows/website.yml): the website lane alone, and only for the
 #   site or the lane's own definition (tools/ci/plan_lanes.py WEBSITE_PATHS); never on a push to main, which
@@ -145,6 +146,7 @@ jobs:
       unbuilt: ${{ steps.plan.outputs.unbuilt }}
       macos_full: ${{ steps.plan.outputs.macos_full }}
       dispatch_advisory: ${{ steps.plan.outputs.dispatch_advisory }}
+      gtest_order: ${{ steps.order.outputs.gtest_order }}
       engine_libs_override: ${{ steps.plan.outputs.engine_libs_override }}
       runs_on: ${{ steps.plan.outputs.runs_on }}
     steps:
@@ -239,6 +241,15 @@ jobs:
           { git fetch -q --depth 1 origin ci-runner-state && git show FETCH_HEAD:state.json; } > "$RUNNER_TEMP/runner-state.json" \
               || echo "no runner state: every job on GitHub's runners"
           tools/ci/logged.sh plan "python3 tools/ci/plan_lanes.py $(printf '%q ' "${args[@]}")"
+
+      # the advisory run's unit tests run shuffled, in an order the commit fixes, so a test that passes only
+      # after another shows up off the merge path; every other run keeps googletest's order
+      - name: Unit test order
+        id: order
+        if: inputs.advisory && !inputs.full
+        run: |
+          order="$(python3 -I tools/ci/unit_split.py order --sha "$GITHUB_SHA")"
+          echo "gtest_order=$order" >> "$GITHUB_OUTPUT"
 
       # what each test lane runs and why (owner, dependency, policy, smoke; a whole suite: full or fallback)
       - name: Test selection
@@ -432,7 +443,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.unit_jobs) }}
     env:
-      JASPER_CI_REPRO: ${{ matrix.part && format('UNIT_SHARD={0} ', matrix.part) || '' }}UNIT_SUITE=${{ matrix.suite }} WERROR=1 tools/build.sh unit-tests
+      JASPER_CI_REPRO: >-
+        ${{ matrix.part && format('UNIT_SHARD={0} ', matrix.part) || '' }}UNIT_SUITE=${{ matrix.suite }}
+        ${{ needs.changes.outputs.gtest_order && format('UNIT_TEST_ARGS=''{0}'' ', needs.changes.outputs.gtest_order) || '' }}WERROR=1 tools/build.sh unit-tests
       UNIT_LEAD: ${{ matrix.part == '' || startsWith(matrix.part, '1/') }}
       # false on a push to main that builds only (the merge queue ran the tests)
       UNIT_TESTS: ${{ !contains(fromJSON(needs.changes.outputs.build_only), 'unit') }}
@@ -537,13 +550,21 @@ jobs:
           FILTER_CORE: ${{ needs.changes.outputs.unit_filter_core }}
           FILTER_EDITOR: ${{ needs.changes.outputs.unit_filter_editor }}
           BUILD_ONLY: ${{ github.event_name == 'push' && 'RUN=0 ' || '' }}
+          # the advisory run's shuffled order (changes' Unit test order); a shard shuffles its own tests
+          ORDER: ${{ needs.changes.outputs.gtest_order }}
         run: |
           filter_var="FILTER_${SUITE^^}"
           FILTER="${!filter_var}"
+          test_args="${FILTER:+--gtest_filter=$FILTER}"
+          [[ -n "$ORDER" ]] && test_args="${test_args:+$test_args }$ORDER"
           args=""
-          [[ -n "$FILTER" ]] && args="UNIT_TEST_ARGS=$(printf %q "--gtest_filter=$FILTER") "
+          [[ -n "$test_args" ]] && args="UNIT_TEST_ARGS='$test_args' "
           [[ -n "$SHARD" ]] && args="UNIT_SHARD=$SHARD $args"
-          tools/ci/logged.sh "unit-$SUITE" "${BUILD_ONLY}UNIT_SUITE=$SUITE ${args}WERROR=1 tools/build.sh unit-tests"
+          command="${BUILD_ONLY}UNIT_SUITE=$SUITE ${args}WERROR=1 tools/build.sh unit-tests"
+          if [[ -n "$ORDER" ]]; then
+              printf 'Test order: shuffled (`%s`); the same order again: `%s`\n\n' "$ORDER" "$command" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          tools/ci/logged.sh "unit-$SUITE" "$command"
 
       # plan inputs for PRs (tools/ci/plan_lanes.py --deps-from): the plan-inputs job publishes them
       - name: Ninja deps dumps

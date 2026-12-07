@@ -251,19 +251,23 @@ def with_filter(args: str, test: str) -> str:
 
 
 def narrow_gtest(base: str, result_stem: str, test: str) -> str:
-    """The lane's command run for one googletest test (result_stem: the XML's name, core-asan, editor...)."""
+    """The lane's command run for one googletest test (result_stem: the XML's name, core-asan, editor...).
+    A shuffled run (--gtest_shuffle) keeps its tests and shard: the test alone would not run after the
+    tests it failed after, and its seed orders only the same set the same way."""
     env, rest = split_env(base)
     if "htmlui-tests" in rest or "htmlui-editor-tests" in rest:
         current = dict(env).get("HTMLUI_TEST_ARGS", "")
-        set_env(env, "HTMLUI_TEST_ARGS", with_filter(current, test))
+        if "--gtest_shuffle" not in current:
+            set_env(env, "HTMLUI_TEST_ARGS", with_filter(current, test))
     elif "unit-tests" in rest:
         suite = "editor" if result_stem.startswith("editor") else "core" if result_stem.startswith("core") else ""
         if suite:
             set_env(env, "UNIT_SUITE", suite)
-        # (a shard's own run: one test needs none)
-        env = [pair for pair in env if pair[0] != "UNIT_SHARD"]
         current = dict(env).get("UNIT_TEST_ARGS", "")
-        set_env(env, "UNIT_TEST_ARGS", with_filter(current, test))
+        if "--gtest_shuffle" not in current:
+            # (a shard's own run: one test needs none)
+            env = [pair for pair in env if pair[0] != "UNIT_SHARD"]
+            set_env(env, "UNIT_TEST_ARGS", with_filter(current, test))
     elif script := re.match(r"tools/ci/(?:windows|macos)\.sh(?=\s|$)", rest):
         # the lane's command is the bare script (it builds, then tests): its tests step, one suite
         suite = "editor" if result_stem.startswith("editor") else "core" if result_stem.startswith("core") else ""
