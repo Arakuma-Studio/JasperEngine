@@ -159,15 +159,17 @@ TEST_F(TextureBudget, QualityDropsTopMipsAndKeepsTheLogicalSize){
 }
 
 TEST_F(TextureBudget, TheLargestStreamableDropsUntilItFits){
+    // the pool is the process's: what earlier tests left resident counts against the budget too
+    const uint64_t others = TextureDataPool::getResidentBytes();
     for (int i = 0; i < 4; i++)
         load("budget/texture" + std::to_string(i) + ".png");
     load("budget/sprite.png");
     const uint64_t full = TextureDataPool::getResidentBytes();
-    EXPECT_GT(full, 1700000u);
+    EXPECT_GT(full - others, 1700000u);
 
-    TextureDataPool::setMemoryBudget(1000000);
+    TextureDataPool::setMemoryBudget(others + 1000000);
     settle();
-    EXPECT_LE(TextureDataPool::getResidentBytes(), 1000000u);
+    EXPECT_LE(TextureDataPool::getResidentBytes(), others + 1000000u);
     int dropped = 0;
     for (int i = 0; i < 4; i++){
         const TextureResidentInfo info = resident("budget/texture" + std::to_string(i) + ".png");

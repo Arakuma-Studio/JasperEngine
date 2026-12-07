@@ -60,6 +60,9 @@ TEST(EngineFrameGpu, ResumeClampsDelta){
     }));
     GpuEnvironment::drawFrames(1);
     Engine::onUpdate.remove(callbackTag);
+    // the pause took the focus: back, as a platform gives it on return (an unfocused Engine dropped the
+    // next test's focus_lost: InputRecorderTest.SendInputParityEventsGiveTheSameSystemCalls)
+    Engine::systemFocus(true);
 
     ASSERT_GE(delta, 0.0);
     EXPECT_LE(delta, updateTime + 1e-9);
