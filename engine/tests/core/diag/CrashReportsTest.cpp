@@ -6,6 +6,8 @@
 // (engine/tests/crash/CrashTestMain.cpp), started per test.
 
 #include "diag/CrashHandler.h"
+#include "diag/HangWatchdog.h"
+#include "diag/detail/CrashState.h"
 #include "diag/UserReport.h"
 #include "jobs/JobSystem.h"
 #include "AllocationCounter.h"
@@ -19,6 +21,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -466,6 +469,61 @@ TEST(CrashUserBench, CreateReportWrites) {
         EXPECT_LE(createMs, 10.0 * slack) << "R14";
         EXPECT_LE(captureMs, 2.0 * slack) << "R31";
         EXPECT_LE(encodeMs, 60.0 * slack) << "R31";
+    }
+}
+
+// A report's place on a run's timeline (crash.txt's and the hang reports' time_utc, frame): the
+// fatal path formats the UTC time by hand, with no gmtime or strftime
+TEST(CrashReportTime, UtcIsFormattedByHand) {
+    const std::pair<int64_t, const char*> cases[] = {
+        {0, "1970-01-01T00:00:00.000Z"}, {951782400123, "2000-02-29T00:00:00.123Z"},
+        {1709164800000, "2024-02-29T00:00:00.000Z"}, {1765099265123, "2025-12-07T09:21:05.123Z"},
+        {4102444799999, "2099-12-31T23:59:59.999Z"}};
+    for (const auto& [ms, expected] : cases) {
+        char text[64];
+        const size_t n = crash::detail::appendUtcMillis(text, sizeof(text), 0, ms);
+        EXPECT_EQ(std::string(text, n), expected) << ms;
+    }
+}
+
+TEST(CrashReportTime, TheNormalContextLinesCarryTheFrame) {
+    diag::watchdog::setFrameInfo(4321, 16.0f);
+    const std::string lines = crash::reportTimeLines(true);
+    EXPECT_NE(lines.find("time_utc: 20"), std::string::npos) << lines;
+    EXPECT_NE(lines.find("\ntime_since_start_ms: "), std::string::npos) << lines;
+    EXPECT_NE(lines.find("\nframe: 4321\n"), std::string::npos) << lines;
+    EXPECT_EQ(crash::reportTimeLines(false).find("frame:"), std::string::npos);
+}
+
+// A crash's report says when it was written (within the run) and at which drawn frame
+// (jasperengine-crash-test sets frame 1234 as Engine::systemDraw would), and so does a hang's
+TEST(CrashReportTime, ACrashAndAHangSayWhenAndAtWhichFrame) {
+    for (const char* mode : {"segv", "hang"}) {
+        TempDir dir;
+        const auto before = std::chrono::system_clock::now();
+        const int result = runCrashTest({"--mode", mode, "--out", dir.str()});
+        const auto after = std::chrono::system_clock::now();
+        ASSERT_NE(result, -1) << mode;
+        const std::string name = std::string(mode) == "hang" ? "hang-001.txt" : "crash.txt";
+        std::string text;
+        for (const auto& entry : fs::recursive_directory_iterator(dir.path() / "reports")) {
+            if (entry.path().filename() == name) text = dir.read(fs::relative(entry.path(), dir.path()).string());
+        }
+        ASSERT_FALSE(text.empty()) << mode << ": no " << name;
+        EXPECT_NE(text.find("\nframe: 1234\n"), std::string::npos) << text;
+        EXPECT_NE(text.find("\ntime_since_start_ms: "), std::string::npos) << text;
+        const size_t at = text.find("\ntime_utc: ");
+        ASSERT_NE(at, std::string::npos) << text;
+        // the same text for the window's ends: the report's time sorts between them
+        auto utc = [](std::chrono::system_clock::time_point t, int64_t slackMs) {
+            const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count() + slackMs;
+            char out[64];
+            return std::string(out, crash::detail::appendUtcMillis(out, sizeof(out), 0, ms));
+        };
+        const std::string written = text.substr(at + 11, 24);
+        EXPECT_EQ(written.size(), 24u) << text;
+        EXPECT_LE(utc(before, -2000), written) << mode;
+        EXPECT_GE(utc(after, 2000), written) << mode;
     }
 }
 

@@ -10,6 +10,7 @@
 #include "HangWatchdog.h"
 
 #include "CrashHandler.h"
+#include "detail/CrashState.h"
 #include "Journal.h"
 #include "jobs/JobStats.h"
 #include "jobs/detail/TimedWait.h"
@@ -283,6 +284,7 @@ namespace je_hang {
                 seconds(now > scope.startNs ? now - scope.startNs : 0) + ")\n";
         }
         text += std::string("shutdown: ") + (out.shutdown ? "true" : "false") + "\n";
+        text += crash::reportTimeLines(false);
         text += "frame: " + std::to_string(s.frame.load(std::memory_order_relaxed)) + "\n";
         char frameMs[32];
         std::snprintf(frameMs, sizeof(frameMs), "%.2f", s.lastFrameUs.load(std::memory_order_relaxed) / 1000.0);
@@ -544,6 +546,8 @@ void diag::watchdog::setPaused(bool paused) {
 void diag::watchdog::setFrameInfo(uint64_t frame, float lastFrameMs) {
     je_hang::Shared& s = je_hang::shared();
     s.frame.store(frame, std::memory_order_relaxed);
+    // and crash.txt's (the fatal path reads it without a lock)
+    crash::detail::state().frame.store(frame, std::memory_order_relaxed);
     s.lastFrameUs.store(lastFrameMs > 0.0f ? static_cast<uint32_t>(lastFrameMs * 1000.0f) : 0u, std::memory_order_relaxed);
 }
 

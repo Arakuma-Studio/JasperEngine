@@ -155,6 +155,11 @@ namespace jasperengine::diag::crash {
     // hang watchdog's reports. Returns the file's path, empty on failure.
     JASPERENGINE_API std::filesystem::path writeSessionFile(const std::string& name, std::string_view text);
 
+    // A report's place on the run's timeline, as crash.txt's fatal writers put it (outside a
+    // handler): "time_utc: <ISO 8601, ms>", "time_since_start_ms: N" and, with withFrame, "frame:
+    // N" (the engine's drawn frame), each a line
+    JASPERENGINE_API std::string reportTimeLines(bool withFrame);
+
     // A user report's content (UserReport.h gathers it): written as <session>-user<N>/ through
     // io::writeFileAtomic, or kept in memory where there are no report folders (the web, a game
     // without a crash handler)
