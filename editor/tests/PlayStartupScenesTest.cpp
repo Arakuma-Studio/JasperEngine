@@ -19,6 +19,14 @@
 #include "manager/SceneManager.h"
 #include "manager/ObjectManager.h"
 #include "component/Transform.h"
+#include "component/CameraComponent.h"
+#include "component/RectTransformComponent.h"
+#include "component/TextComponent.h"
+#include "component/TextEffectComponent.h"
+#include "component/UIComponent.h"
+#include "object/ui/TextEffect.h"
+#include "subsystem/UISystem.h"
+#include "util/TextEffects.h"
 
 #include "support/PosixCompat.h"
 
@@ -28,6 +36,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace PlayStartupScenesTest_cpp {
 
@@ -476,6 +485,91 @@ TEST(GameWindowTest, InputSchemeMenu) {
     InputSchemeTracker::setOverride(std::nullopt);
     InputSchemeTracker::reset(false);
     fs::remove_all(dir);
+}
+
+
+// ---- a paused Play holds the Text Effects ------------------------------------------------------
+
+namespace {
+
+    Entity playPauseWaveText(Scene& scene, const std::string& text, bool autoPlay){
+        Entity entity = scene.createEntity();
+        scene.addComponent<Transform>(entity, Transform());
+        scene.addComponent<RectTransformComponent>(entity, RectTransformComponent());
+        scene.addComponent<UIComponent>(entity, UIComponent());
+        TextComponent component;
+        component.text = text;
+        component.fontSize = 20;
+        scene.addComponent<TextComponent>(entity, component);
+        TextEffectComponent effect;
+        TextEffects::setType(effect.layers[0], TextEffectType::Wave);
+        effect.layers[0].duration = 1.0f;
+        effect.autoPlay = autoPlay;   // (useUnscaledTime, the default: the editor's pause is no time scale 0)
+        scene.addComponent<TextEffectComponent>(entity, effect);
+        return entity;
+    }
+
+    std::vector<Vector3> playPausePositions(Scene& scene, Entity entity){
+        Buffer& buffer = scene.getComponent<UIComponent>(entity).buffer;
+        Attribute* attribute = buffer.getAttribute(AttributeType::POSITION);
+        std::vector<Vector3> out;
+        for (unsigned int i = 0; attribute && i < attribute->getCount(); i++)
+            out.push_back(buffer.getVector3(attribute, i));
+        return out;
+    }
+
+}
+
+// Owner decision 2026-12-06 (found by #802): the editor's Pause held the Text Effects as edit mode
+// does, the plain text while paused, then an Auto Play effect started again from 0 on Resume and a
+// script-started one stayed stopped. A paused Play keeps the frame it paused on and goes on from it
+TEST(PlayPause, TextEffectsKeepTheirPoseAndGoOnFromIt) {
+    Project project;
+    SceneProject& played = addScene(project, 531, "Effects");
+    played.scene = new Scene();
+    Scene& scene = *played.scene;
+    Entity camera = scene.createEntity();
+    scene.addComponent<Transform>(camera, Transform());
+    CameraComponent cameraComponent;
+    cameraComponent.type = CameraType::CAMERA_UI;
+    scene.addComponent<CameraComponent>(camera, cameraComponent);
+    scene.setCamera(camera);
+    const Entity autoPlayed = playPauseWaveText(scene, "Auto", true);
+    const Entity scripted = playPauseWaveText(scene, "Script", false);
+    UISystem& ui = *scene.getSystem<UISystem>();
+
+    played.playState = ScenePlayState::PLAYING;
+    PlaySessionTestAccess::beginSession(project, 531);
+    ui.update(0.0);
+    TextEffect(&scene, scripted).play();
+    ui.update(0.0);
+    ui.update(0.3);
+    const std::vector<Vector3> autoPose = playPausePositions(scene, autoPlayed);
+    const std::vector<Vector3> scriptPose = playPausePositions(scene, scripted);
+    ASSERT_FALSE(autoPose.empty());
+    ASSERT_FALSE(scriptPose.empty());
+
+    project.pause(531);
+    ASSERT_EQ(played.playState, ScenePlayState::PAUSED);
+    // a paused Play's frames still update the scene
+    ui.update(0.25);
+    ui.update(0.25);
+    EXPECT_EQ(playPausePositions(scene, autoPlayed), autoPose) << "the Auto Play effect keeps its pose while paused";
+    EXPECT_EQ(playPausePositions(scene, scripted), scriptPose) << "the script's effect keeps its pose while paused";
+    EXPECT_NEAR(scene.getComponent<TextEffectComponent>(autoPlayed).time, 0.3, 1e-9);
+    EXPECT_NEAR(scene.getComponent<TextEffectComponent>(scripted).time, 0.3, 1e-9);
+
+    project.resume(531);
+    ui.update(0.2);
+    for (Entity entity : {autoPlayed, scripted}){
+        const TextEffectComponent& effect = scene.getComponent<TextEffectComponent>(entity);
+        EXPECT_TRUE(effect.playing) << "it plays on after Resume";
+        EXPECT_NEAR(effect.time, 0.5, 1e-9) << "it goes on from the paused time, not from 0";
+    }
+    EXPECT_NE(playPausePositions(scene, autoPlayed), autoPose) << "and moves again";
+
+    PlaySessionTestAccess::endSession(project);
+    Engine::pauseGameEvents(false);
 }
 
 }  // namespace PlayStartupScenesTest_cpp
