@@ -2,7 +2,7 @@
 Xvfb on a created project: it opens from the command catalog and from a .noisegraph's double-click; Project window >
 Create > Noise Graph makes a graph with a GUID; find_ui_item finds the canvas, Seed, Preview and Apply; an edit is one
 project undo step; an error node exposes its message through the UI probe and the Console stays empty; and closed, the
-window keeps no job and no texture. Screenshots go to $JE_EVIDENCE_DIR when set (else the scratch directory).
+window keeps no job and no texture; a graph rewritten as it is double-clicked opens with its new content. Screenshots go to $JE_EVIDENCE_DIR when set (else the scratch directory).
 """
 
 from __future__ import annotations
@@ -88,11 +88,16 @@ async def reveal_in_project_window(ed: Editor, ref: str) -> None:
     await ed.call("edit_bookmarks", action="navigate", index=index)
 
 
-async def open_in_project_window(ed: Editor, ui: Ui, name: str):
-    """double-clicks a file of the Project window, by its probe rect"""
+async def open_in_project_window(ed: Editor, ui: Ui, name: str, opened: str = "noisegraph.node.n1", prefix: bool = False):
+    """double-clicks a file of the Project window, by its probe rect, again while the Noise Graph window does not
+    draw `opened` (a UIProbe item of that graph): two loaded frames between the presses lose ImGui's double click"""
     await reveal_in_project_window(ed, "assets/" + str(Path(GRAPH).parent / name))
     _, rect = await wait_probe(ed, ui, "project.file." + name)
-    await ui.double_click(mid(ui, rect))
+
+    async def shows() -> bool:
+        return any(key == opened or (prefix and key.startswith(opened)) for key in ed.ui_items())
+
+    ed.check(await ui.double_click(mid(ui, rect), until=shows), f"a double click on {name} opened it: {sorted(ed.ui_items())[:40]}")
 
 
 async def test_opens_from_the_catalog(ed: Editor):
@@ -154,6 +159,23 @@ async def test_opens_from_a_noisegraph_and_finds_the_controls(ed: Editor):
     await save_shot(ed, "noise-graph-thumbnails.png")
 
 
+async def test_opens_while_its_file_reloads(ed: Editor):
+    """A graph rewritten on disk as it is double-clicked: the window opens it and ends on the file's new content
+    (the open and the hot reload of the same file in either order), never on nothing."""
+    ui = Ui(ed)
+    graph = json.loads(json.dumps(SIMPLE))
+    write_graph(ed, graph, "aaa_graphs/Racing.noisegraph")
+    await reveal_in_project_window(ed, "assets/aaa_graphs/Racing.noisegraph")
+    _, rect = await wait_probe(ed, ui, "project.file.Racing.noisegraph")
+    graph["nodes"].append({"id": "n8", "type": "constant", "position": [0.0, 200.0], "params": {"value": 0.5}})
+    write_graph(ed, graph, "aaa_graphs/Racing.noisegraph")
+
+    async def shows_new() -> bool:
+        return "noisegraph.node.n8" in ed.ui_items()
+
+    ed.check(await ui.double_click(mid(ui, rect), until=shows_new), f"the rewritten graph opened: {sorted(ed.ui_items())[:40]}")
+
+
 async def test_an_edit_undoes(ed: Editor):
     """AC43: right-click on the background opens the search; a pick adds a node as one project undo step, which undoes."""
     ui = Ui(ed)
@@ -183,7 +205,7 @@ async def test_an_error_shows_on_its_node_and_not_in_the_console(ed: Editor):
     broken = json.loads(json.dumps(SIMPLE))
     broken["edges"] = [e for e in broken["edges"] if e["id"] != "e4"]     # the remap's input is required
     write_graph(ed, broken, "aaa_graphs/Broken.noisegraph")
-    await open_in_project_window(ed, ui, "Broken.noisegraph")
+    await open_in_project_window(ed, ui, "Broken.noisegraph", "noisegraph.error.n2", prefix=True)
     key, _ = await wait_probe(ed, ui, "noisegraph.error.n2", prefix=True)
     ed.check(": " in key and len(key.split(": ", 1)[1]) > 3, f"the probe carries the message: {key}")
     await ui.frames(10)
