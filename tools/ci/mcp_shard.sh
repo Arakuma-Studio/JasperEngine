@@ -12,6 +12,10 @@
 # same command in the image through `tools/build.sh exec linux` (the same mounts and forwarded
 # variables, no fixture mount).
 #
+# The editors' crash reports go to build/test-results/mcp-crash-reports, each failed test's editor logs to
+# build/test-results/mcp-failed-logs/<test>, the GNU build IDs of the editor and its engine library to
+# build/test-results/mcp-build-ids.txt: all are uploaded with the shard's results.
+#
 # MCP_WEB_BUILD=1 (the nightly): when the shard holds test_mesh_raycast.py, build its web project
 # first (WEB_PROJECT=mesh-raycast tools/build.sh web) and gate as the lane "nightly", where the
 # allow list's "runs in nightly" skips must run. JASPER_CI_LANE names the lane otherwise (default mcp).
@@ -68,12 +72,22 @@ if [[ "${MCP_WEB_BUILD:-0}" == 1 ]]; then
     fi
 fi
 rm -f build/test-results/mcp.json
+# the editors' crash reports and the failed tests' editor logs, which their scratch dirs (in the container's
+# /tmp) would take with them (tools/mcp/harness.py save_crash_reports, save_failed_logs), and the build IDs
+# of the binaries that ran, which symbolize the crashes' frames (tools/ci/report.py names them)
+CRASH_DIR=build/test-results/mcp-crash-reports
+LOG_DIR=build/test-results/mcp-failed-logs
+rm -rf "$CRASH_DIR" "$LOG_DIR"
+# (a record: never the shard's failure)
+python3 -I tools/ci/report.py build-ids --out build/test-results/mcp-build-ids.txt \
+    build/linux/editor-install/bin/jasperengine-editor build/linux/editor-install/bin/libjasperengine.so \
+    || echo "mcp_shard: the build IDs were not recorded" >&2
 status=0
 # the games' builds (an hour or more each, cold) run in the nightly; PR and merge-queue shards leave them to
 # the smoke lane, and mcp_gate.py lets their "set JASPER_SLOW_BUILD=1" skips pass outside the nightly
 SLOW_BUILD=0
 [[ "$LANE" == nightly ]] && SLOW_BUILD=1
-JASPER_SLOW_BUILD="${JASPER_SLOW_BUILD:-$SLOW_BUILD}" JASPER_SLOW_TESTS=1 tools/build.sh exec linux env -u JASPER_FIXTURE \
+JASPER_SLOW_BUILD="${JASPER_SLOW_BUILD:-$SLOW_BUILD}" JASPER_SLOW_TESTS=1 tools/build.sh exec linux env -u JASPER_FIXTURE JASPER_MCP_CRASH_DIR="$CRASH_DIR" JASPER_MCP_LOG_DIR="$LOG_DIR" \
     dbus-run-session -- tools/mcp/run-tests.sh --plan "$PLAN" -j 2 --json build/test-results/mcp.json || status=$?
 echo "mcp_shard: run_tests.py exited $status"
 python3 tools/ci/mcp_gate.py --json build/test-results/mcp.json --allowed tools/ci/mcp-allowed-skips.txt \

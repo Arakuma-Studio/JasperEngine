@@ -398,6 +398,11 @@ class GateTest(unittest.TestCase):
             self.assertEqual([n for n, e in p["lanes"].items() if e["run"]], ["changes", ran], files)
             status, out = self.gate(needs_for(p), p, reports_for(p), advisory)
             self.assertEqual(status, 0, out)
+            # the windows lane's second job, which Check also needs, is planned off with its lane (#820's queue
+            # run 47742215447 failed Check with "windows-compile skipped FAIL: the merge queue skips no lane")
+            status, out = self.gate(needs_for(p, **{"windows-compile": "skipped"}), p, reports_for(p), advisory)
+            self.assertEqual(status, 0, out)
+            self.assertRegex(out, r"(?m)^windows-compile\s+skipped\s+ok \(not planned: ")
             status, out = self.gate(needs_for(p, **{ran: "failure"}), p, reports_for(p), advisory)
             self.assertEqual(status, 1, out)
             # without the planned skips, Check would fail the group

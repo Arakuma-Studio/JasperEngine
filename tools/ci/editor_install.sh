@@ -6,11 +6,14 @@
 #
 #   tools/ci/editor_install.sh pack <install-dir> <archive.tar.zst>
 #   tools/ci/editor_install.sh unpack <archive.tar.zst> <dir>      (makes <dir>/<install-dir's name>)
+#   tools/ci/editor_install.sh symbols <install-dir> <build-dir> <archive.tar.zst>
 #
 # pack leaves a folder out only when it equals its checkout folder (contents and executable bits,
 # the library's .gitattributes aside, which the install drops), and records it in the archive's
 # .from-checkout; unpack copies those back from the checkout. SOURCE_ROOT: the checkout (default:
-# this repository).
+# this repository). symbols archives the symbol tables of the install's editor and engine library
+# (it is stripped) from their build-tree files of the same build ID, under the same names: what
+# symbolizes a crash report's frames (needs readelf, objcopy and zstd: the Linux image).
 set -euo pipefail
 
 ROOT="${SOURCE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -25,7 +28,7 @@ COPIES=(
     "bin/sound-library editor/resources/sound-library/library"
 )
 
-usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 executables() { (cd "$1" && find . -type f -perm -u+x ! -name .gitattributes | LC_ALL=C sort); }
 
@@ -76,9 +79,31 @@ unpack() {
     fi
 }
 
-[[ $# -eq 3 ]] || usage
-case "$1" in
-    pack) pack "$2" "$3" ;;
-    unpack) unpack "$2" "$3" ;;
+build_id() { readelf -n "$1" 2> /dev/null | sed -n 's/^ *Build ID: //p'; }
+
+symbols() {
+    local install="${1%/}" tree="${2%/}" archive="$3" out name id built candidate
+    out="$(mktemp -d)"
+    chmod 755 "$out"
+    for name in jasperengine-editor libjasperengine.so; do
+        id="$(build_id "$install/bin/$name")"
+        built=""
+        while IFS= read -r candidate; do
+            if [[ -n "$id" && "$(build_id "$candidate")" == "$id" ]]; then built="$candidate"; break; fi
+        done < <(find "$tree" -maxdepth 3 -type f -name "$name")
+        [[ -n "$built" ]] || { echo "editor_install: no $name of build ID ${id:-none} (the install's) in $tree" >&2; exit 1; }
+        objcopy --only-keep-debug "$built" "$out/$name"
+        echo "editor_install: $name $id from $built"
+    done
+    mkdir -p "$(dirname "$archive")"
+    tar -C "$out" -cf - . | zstd -q -19 -T0 -o "$archive" -f
+    rm -rf "$out"
+    echo "editor_install: $archive, $(du -h "$archive" | cut -f1)"
+}
+
+case "${1:-}" in
+    pack) [[ $# -eq 3 ]] || usage; pack "$2" "$3" ;;
+    unpack) [[ $# -eq 3 ]] || usage; unpack "$2" "$3" ;;
+    symbols) [[ $# -eq 4 ]] || usage; symbols "$2" "$3" "$4" ;;
     *) usage ;;
 esac

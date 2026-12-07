@@ -113,6 +113,7 @@ namespace jasperengine{
         static bool reducedMotion;
 
         bool textEffectsHeld = false;
+        bool textEffectsPaused = false;
         double lastTextEffectsTime = 0.0;
 
         // Text Effects after the layout: time, the glyphs from their base, events
@@ -447,6 +448,10 @@ namespace jasperengine{
         // the editor's edit mode: Text Effects hold still unless the Inspector previews them
         void setTextEffectsHeld(bool held);
         bool isTextEffectsHeld() const;
+        // the editor's paused Play: Text Effects keep the pose they have (their clocks stop, scaled
+        // and unscaled alike) and go on from it when unpaused; a step unpauses for its one frame
+        void setTextEffectsPaused(bool paused);
+        bool isTextEffectsPaused() const;
 
         bool isInputFieldFocused();
         // the soft keyboard a component InputField asks for: its Keyboard Type, Character Limit and

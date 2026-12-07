@@ -2431,6 +2431,14 @@ bool UISystem::isTextEffectsHeld() const{
     return textEffectsHeld;
 }
 
+void UISystem::setTextEffectsPaused(bool paused){
+    textEffectsPaused = paused;
+}
+
+bool UISystem::isTextEffectsPaused() const{
+    return textEffectsPaused;
+}
+
 namespace {
 
     // TMP Effect's word separators
@@ -2723,7 +2731,8 @@ void UISystem::updateTextEffects(double dt){
         }
 
         if (effect.playing){
-            const double step = effect.previewInEditor ? previewDt : (effect.useUnscaledTime ? unscaledDt : dt);
+            // (a paused Play's frames still update the scene: the effect holds its pose, not reset)
+            const double step = effect.previewInEditor ? previewDt : textEffectsPaused ? 0.0 : (effect.useUnscaledTime ? unscaledDt : dt);
             if (step > 0.0 && (looping || !effect.finished)){
                 effect.time += step;
                 if (!effect.finished)
