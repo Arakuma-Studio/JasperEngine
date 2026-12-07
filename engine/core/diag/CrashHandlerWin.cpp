@@ -229,6 +229,14 @@ DWORD WINAPI writer(void*) {
     const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
     number(report, "time_since_start_ms: ", (now - s.startMonotonicNs) / 1000000);
+    // when and at which frame, to place the report on a run's timeline
+    FILETIME wall{};
+    GetSystemTimeAsFileTime(&wall);
+    const uint64_t ticks = (static_cast<uint64_t>(wall.dwHighDateTime) << 32) | wall.dwLowDateTime;   // 100 ns since 1601
+    n = appendText(buffer, sizeof(buffer), 0, "time_utc: ");
+    appendUtcMillis(buffer, sizeof(buffer), n, static_cast<int64_t>((ticks - 116444736000000000ULL) / 10000));
+    line(report, buffer);
+    number(report, "frame: ", s.frame.load(std::memory_order_relaxed));
     line(report, dumped ? "minidump: crash.dmp" : "minidump: unavailable (DbgHelp busy or write failed)");
     for (const auto& tag : s.tags) {
         const uint32_t seq = tag.seq.load(std::memory_order_acquire);
