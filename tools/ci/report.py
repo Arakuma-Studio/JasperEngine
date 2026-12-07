@@ -120,6 +120,8 @@ REPRO_WHERE = {"windows": " (Windows, x64 Native Tools shell)", "macos": " (macO
 CRASH_FILE_RE = re.compile(r"^(?:crash|hang-\d{3,6})\.txt$")
 BUILD_ID_RE = re.compile(r"^[0-9a-f]{8,128}$")
 CRASH_REPORTS_SHOWN = 4
+# each failed MCP test's editor logs (tools/mcp/harness.py save_failed_logs): <dir>/<test>/test.txt names it
+FAILED_LOGS_DIR = "mcp-failed-logs"
 # the editor's and the engine library's symbol tables (ci.yml's linux job): the install is stripped
 SYMBOLS_ARTIFACT = "editor-symbols"
 
@@ -855,6 +857,15 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
         dropped = len(failures) - MAX_REPORT_FAILURES
         failures = failures[:MAX_REPORT_FAILURES] + [make_failure("infra", f"{dropped} more failures not kept", "", "", repro)]
 
+    saved_logs: dict[str, list[str]] = {}
+    for named in sorted(results.glob(f"{FAILED_LOGS_DIR}/*/test.txt"))[:MAX_FILES]:
+        test = (read_lines(named) or [""])[0].strip()
+        saved_logs.setdefault(test, []).extend(p.relative_to(results).as_posix() for p in sorted(named.parent.iterdir())
+                                                if p.is_file() and p.name != "test.txt")
+    for f in failures:
+        if f["kind"] == "test" and saved_logs.get(f["title"]):
+            f["logs"] = saved_logs[f["title"]][:4]
+
     crash_reports = [p.relative_to(results).as_posix() for p in files if CRASH_FILE_RE.match(p.name)]
     build_ids = []
     for path in files:
@@ -933,7 +944,9 @@ def sanitise_report(data) -> dict | None:
         if isinstance(f, dict) and len(failures) < 500:
             failures.append({"kind": f.get("kind") if f.get("kind") in KINDS else "infra",
                              "title": text_field(f.get("title"), 2000), "location": text_field(f.get("location"), 500),
-                             "excerpt": text_field(f.get("excerpt"), 20000), "repro": text_field(f.get("repro"), 2000)})
+                             "excerpt": text_field(f.get("excerpt"), 20000), "repro": text_field(f.get("repro"), 2000),
+                             "logs": [text_field(a, 300) for a in f["logs"][:4] if isinstance(a, str)]
+                             if isinstance(f.get("logs"), list) else []})
     timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
     return {
         "lane": data["lane"], "status": status, "sha": text_field(data.get("sha"), 64),
@@ -1135,7 +1148,7 @@ def render_failure(f: dict, run_url: str, where: str = "") -> list[str]:
     excerpt = [clip(l) for l in f["excerpt"].splitlines()]
     while excerpt and not excerpt[0].strip():
         excerpt.pop(0)
-    room = FAILURE_LINES - 5   # title, two fences, Reproduce, the "more lines" note
+    room = FAILURE_LINES - 5 - bool(f.get("logs"))   # title, two fences, Reproduce, the "more lines" note, the logs
     if excerpt:
         if len(excerpt) > room:
             cut = len(excerpt) - room
@@ -1145,6 +1158,8 @@ def render_failure(f: dict, run_url: str, where: str = "") -> list[str]:
         else:
             out += fence(excerpt)
     out.append(f"Reproduce{where}: {code(f['repro'])}" if f["repro"] else "Reproduce: see the job's log")
+    if f.get("logs"):
+        out.append("Editor logs: " + ", ".join(code(a) for a in f["logs"]))
     return out
 
 

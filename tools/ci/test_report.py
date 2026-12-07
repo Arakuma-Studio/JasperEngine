@@ -425,6 +425,26 @@ class CollectTest(unittest.TestCase):
                       "`e83a7f98f9678ce82e7375161ab74c90a859749a`, `libjasperengine.so` `70792d17aab3c76035109bc8a88188280bd4fe4b`.",
                       summary)
 
+    def test_a_failed_tests_editor_logs_are_named_with_it(self):
+        shutil.copy(FIXTURES / "mcp" / "mcp.json", self.results / "mcp.json")
+        for folder, test in (("test_tileset.py_test_undo_paint", "test_tileset.py::test_undo_paint"),
+                             ("test_tileset.py_test_undo_paint-2", "test_tileset.py::test_undo_paint"),
+                             ("test_tileset.py_test_paint", "test_tileset.py::test_paint")):
+            saved = self.results / report.FAILED_LOGS_DIR / folder
+            saved.mkdir(parents=True)
+            (saved / "test.txt").write_text(test + "\n")
+            (saved / "editor-log.txt").write_text("[ERROR] the editor's own error: no build failure\n")
+            (saved / "editor-stderr.txt").write_text("stderr\n")
+        data = report.collect("mcp-2", self.results, self.results / "ci-report" / "mcp-2.json", self.env("failure", MCP_REPRO))
+        undo = next(f for f in data["failures"] if f["title"] == "test_tileset.py::test_undo_paint")
+        self.assertEqual(undo["logs"], [f"{report.FAILED_LOGS_DIR}/test_tileset.py_test_undo_paint/editor-log.txt",
+                                        f"{report.FAILED_LOGS_DIR}/test_tileset.py_test_undo_paint/editor-stderr.txt",
+                                        f"{report.FAILED_LOGS_DIR}/test_tileset.py_test_undo_paint-2/editor-log.txt",
+                                        f"{report.FAILED_LOGS_DIR}/test_tileset.py_test_undo_paint-2/editor-stderr.txt"])
+        self.assertEqual([f["kind"] for f in data["failures"]], ["test", "test"], "an editor log is no build log")
+        self.assertIn(f"Editor logs: `{report.FAILED_LOGS_DIR}/test_tileset.py_test_undo_paint/editor-log.txt`, ",
+                      self.summary.read_text())
+
     def test_a_lane_without_crash_reports_has_no_such_keys(self):
         (self.results / "mcp-build-ids.txt").write_text("e83a7f98f9678ce82e7375161ab74c90a859749a jasperengine-editor\n")
         data = report.collect("mcp-1", self.results, self.results / "ci-report" / "mcp-1.json", self.env("failure", MCP_REPRO))
@@ -732,6 +752,13 @@ class RenderTest(unittest.TestCase):
                       "`mcp-crash-reports/f2/crash.txt`, `mcp-crash-reports/f3/crash.txt` and 2 more.", body)
         self.assertIn("whose build IDs must be `jasperengine-editor` `e83a7f98f9678ce82e7375161ab74c90a859749a`.", body)
         self.assertNotIn("octocat", body)
+
+    def test_a_failures_editor_logs_follow_its_repro(self):
+        mcp = lane_report("mcp-1", "failure", ran=3, failures=[
+            failure("test_a.py::test_x", repro="r") | {"logs": ["mcp-failed-logs/test_a.py_test_x/editor-log.txt", 3]}])
+        lines = self.render(self.write(mcp)).splitlines()
+        at = lines.index("Reproduce: `r`")
+        self.assertEqual(lines[at + 1], "Editor logs: `mcp-failed-logs/test_a.py_test_x/editor-log.txt`")
 
     def test_bad_input_is_refused(self):
         (self.reports / "big.json").write_text(json.dumps(lane_report("unit") | {"excerpt": "x" * (report.MAX_JSON_BYTES + 1)}))

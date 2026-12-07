@@ -1805,6 +1805,11 @@ it; the next run's `changes` reads it.
   `editor-symbols` (4.3 MB, 14 days): the build tree's symbol tables of both (`objcopy --only-keep-debug`,
   `tools/ci/editor_install.sh symbols`; function names, no file:line, as a Release build has no DWARF),
   and `addr2line -f -C -e <module> 0x<offset>` on its file names the frame.
+- **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to
+  `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
+  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), saved when the test fails on the
+  file's editor or as the test's own editor closes; at most 16 MiB a shard. A passing test keeps nothing.
+  The comment names them under the failure.
 
 ```sh
 gh pr checks <N> --watch                       # wait for Check

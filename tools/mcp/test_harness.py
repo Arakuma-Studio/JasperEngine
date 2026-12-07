@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -139,6 +140,59 @@ class CrashReports(unittest.TestCase):
     def test_nothing_to_save(self):
         self.assertEqual(harness.save_crash_reports(self.reports, self.dest, "x", True), [])
         self.assertFalse(self.dest.exists())
+
+
+class FailedLogs(unittest.TestCase):
+    """A failed test's editor logs outlive its scratch dir (JASPER_MCP_LOG_DIR); a passing one's do not."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="jasper-failed-logs-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.dest = self.tmp / "saved"
+        os.environ["JASPER_MCP_LOG_DIR"] = str(self.dest)
+        self.addCleanup(os.environ.pop, "JASPER_MCP_LOG_DIR", None)
+        harness.current_test = "test_x.py::test_y"
+        self.addCleanup(setattr, harness, "current_test", "")
+
+    def saved(self) -> list[str]:
+        return sorted(p.name for p in self.dest.iterdir()) if self.dest.exists() else []
+
+    def test_the_tails_named_by_the_test(self):
+        root = self.tmp / "scratch"
+        root.mkdir()
+        (root / "editor.log").write_bytes(b"old\n" + b"x" * harness.LOG_TAIL_BYTES + b"\nthe end\n")
+        (root / "editor.stderr.log").write_text("stderr\n")
+        out = harness.save_failed_logs(root, self.dest, "test_x.py::test_y")
+        self.assertEqual(out, self.dest / "test_x.py_test_y")
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["editor-log.txt", "editor-stderr.txt", "test.txt"])
+        self.assertEqual((out / "test.txt").read_text(), "test_x.py::test_y\n")
+        log = (out / "editor-log.txt").read_bytes()
+        self.assertTrue(log.startswith(b"[harness: the last %d of " % harness.LOG_TAIL_BYTES), log[:80])
+        self.assertTrue(log.endswith(b"the end\n"))
+        self.assertNotIn(b"old", log)
+        self.assertEqual(harness.save_failed_logs(root, self.dest, "test_x.py::test_y").name, "test_x.py_test_y-2",
+                         "the test's other editor")
+        with unittest.mock.patch.object(harness, "SAVED_LOG_BYTES", 1):
+            self.assertIsNone(harness.save_failed_logs(root, self.dest, "test_x.py::test_z"), "the cap")
+        self.assertEqual(self.saved(), ["test_x.py_test_y", "test_x.py_test_y-2"])
+
+    def test_a_failed_editor_saves_its_logs_once_and_a_passing_one_none(self):
+        async def run(fail: bool, runner_saved: bool) -> None:
+            async with Editor(fake=True, create=True, name="Logs") as ed:
+                await ed.call("editor_status")
+                if runner_saved:   # (run_tests.py, for a failed test on the file's editor)
+                    ed.save_failed_logs("test_x.py::test_earlier")
+                if fail:
+                    raise RuntimeError("the test failed")
+        asyncio.run(run(False, False))
+        self.assertEqual(self.saved(), [])
+        with self.assertRaises(RuntimeError):
+            asyncio.run(run(True, False))
+        self.assertEqual(self.saved(), ["test_x.py_test_y"])
+        self.assertIn("editor-stderr.txt", [p.name for p in (self.dest / "test_x.py_test_y").iterdir()])
+        with self.assertRaises(RuntimeError):
+            asyncio.run(run(True, True))
+        self.assertEqual(self.saved(), ["test_x.py_test_earlier", "test_x.py_test_y"], "not again as it closes")
 
 
 if __name__ == "__main__":
