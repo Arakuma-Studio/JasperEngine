@@ -22,6 +22,10 @@ namespace jasperengine::editor{
     private:
         YAML::Node oldMesh;
         YAML::Node newMesh;
+        // the counts apart: a snapshot holds submeshes[0] also below a count of 0 (a mesh whose
+        // generator has not run yet keeps its material there), which decoding alone would count
+        unsigned int oldSubmeshes = 0;
+        unsigned int newSubmeshes = 0;
 
         Project* project;
         uint32_t sceneId;

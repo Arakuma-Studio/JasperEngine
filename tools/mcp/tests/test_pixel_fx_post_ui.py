@@ -47,7 +47,9 @@ async def test_glitch_rows(ed: Editor):
     ed.check(await glitch_enabled(ed, sid), "the Glitch row's checkbox turns it on")
     for row in ("glitch_rgb_split", "glitch_tear_shift", "glitch_burst_rate", "glitch_seed"):
         ed.check(await ui.reveal("##pp_" + row, INSPECTOR) is not None, f"its {row} row shows")
-    ed.check(await ui.find("Burst now", INSPECTOR, frames=6) is None, "no Burst now while stopped")
+    # (not drawn at all, rather than drawn but cut at the Inspector's edge)
+    await ui.frames(6)
+    ed.check(not (await ed.call("find_ui_item", label="Burst now", window=INSPECTOR)).get("items"), "no Burst now while stopped")
     await ed.screenshot("editor", path=str(ed.scratch.root / "glitch-rows.png"), max_width=1600)
     keep("glitch-rows.png", (ed.scratch.root / "glitch-rows.png").read_bytes())
     await ed.call("undo")

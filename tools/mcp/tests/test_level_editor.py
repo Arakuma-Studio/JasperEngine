@@ -480,3 +480,27 @@ async def test_inspector_check_level(ed: Editor):
     rows = await run_check_level(ed, "A Grid")
     ed.check(row_of(ed, rows, "Check Level \"")[0].startswith("Check Level \"World/A/A Grid\""), f"the Grid's summary: {[t for t, _ in rows]}")
     row_of(ed, rows, "Check Level [WARN] coverage/no_tile_for_value/")
+
+
+# ---------------------------------------------------------------- ui_input: an item under the window's edge (#794)
+
+async def test_a_line_pushed_under_the_inspectors_edge_is_scrolled_to(ed: Editor):
+    """Owner decision 2026-12-06 (#794's flake): content above a revealed line that grows afterwards (a state or
+    warning arriving in the background) pushes the line under the Inspector's bottom edge, where it is clipped and
+    no UIProbe item: waiting never brought it back. ui_input's wait_probe scrolls to an item the probe lists as
+    clipped."""
+    sid = STATE["scene"]
+    await ed.call("create_entity", scene=sid, type="empty", name="Pushed World", select=False, components=["levelworld"])
+    await select(ed, "Pushed World")
+    await ed.call("focus_window", window="inspector")
+    helper = ui(ed)
+    await helper.reveal("Create Level", "Inspector")
+    ed.check(await ed.ui_rect("levelWorld.createLevel", timeout=5), "Create Level shows whole once revealed")
+    # sections above it, taller than the Inspector: Create Level ends below its bottom edge, still drawn
+    await ed.call("add_component", scene=sid, entity="Pushed World", component="particles")
+    await ed.call("add_component", scene=sid, entity="Pushed World", component="camera")
+    await ed.call("add_component", scene=sid, entity="Pushed World", component="audiosource")
+    await ui_input.frames(ed, 6)
+    ed.check("levelWorld.createLevel" not in ed.ui_items(), f"Create Level is pushed out of view: {ed.ui_probe_state().get('clipped', {})}")
+    rect = await helper.wait_probe("levelWorld.createLevel")
+    ed.check(rect, "the clipped Create Level is scrolled into view")

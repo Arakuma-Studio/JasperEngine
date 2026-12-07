@@ -1021,8 +1021,8 @@ class Editor:
         return {}
 
     def ui_probe_state(self) -> dict:
-        """The whole UI probe of the editor's last frame: {"frame", "items", "scroll": {name: [y, max_y]}}
-        ({} before the first frame or without ui_probe)."""
+        """The whole UI probe of the editor's last frame: {"frame", "items", "clipped": {name: [x0, y0, x1, y1,
+        visible area x0, y0, x1, y1]}, "scroll": {name: [y, max_y]}} ({} before the first frame or without ui_probe)."""
         if not self.scratch:
             return {}
         path = self.scratch.root / "ui-probe.json"

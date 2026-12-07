@@ -36,9 +36,9 @@ async def test_pressure_options_are_saved(ed: Editor):
     # a row's text is not an item: its checkbox's ## id is
     await ui.reveal("##pressure_size", WINDOW)
     await ui.frames(5)
-    items = ed.ui_items()
+    # each drawn whole: scrolled to when the window's edge cuts it
     for name in ("terrain.brush.pressure_strength", "terrain.brush.pressure_size"):
-        ed.check(name in items, f"{name} is drawn: {sorted(k for k in items if k.startswith('terrain.brush'))}")
+        await ui.wait_probe(name)
 
     relative = "shots/terrain-pressure-options.png"
     shot = await ed.call_raw("screenshot", {"view": "editor", "save_path": relative})

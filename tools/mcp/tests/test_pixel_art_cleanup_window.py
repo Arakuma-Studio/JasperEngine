@@ -241,8 +241,8 @@ async def test_lost_colors_highlight_and_lint_click(ed: Editor):
     await ed.call("sync_files", paths=[output], full=False)
     await open_on(ed, output)
     await ui.click_revealed("Lost Colors", WINDOW)
-    row = await ui.find("###cleanup_lost_0", WINDOW, frames=120)
-    ed.check(row is not None, "the Lost Colors tab lists the accent")
+    # (a row under the tab: scrolled to whole, so a row cut at the edge is not hovered on the edge)
+    row = await ui.reveal("###cleanup_lost_0", WINDOW, frames=120)
     await ui.move(ui.centre(row["rect"]))
     await ui_input.frames(ed, 3)
     highlight = await ui.find("##cleanup_highlight", WINDOW, frames=30)
@@ -443,14 +443,15 @@ async def test_add_to_palette_from_lost_colors(ed: Editor):
     output = f"{ART}/accent_clean.png"
     await open_on(ed, output)
     await ui.click_revealed("Lost Colors", WINDOW)
-    await ui.find("###cleanup_lost_0", WINDOW, frames=120)
+    await ui.reveal("###cleanup_lost_0", WINDOW, frames=120)
     before = await recipe_where(ed, lambda r: r["palette"]["colors"], "the output's palette")
     count = len(before["palette"]["colors"])
     await ui.click_revealed("Add to Palette", WINDOW)
     recipe = await recipe_where(ed, lambda r: len(r["palette"]["colors"]) == count + 1, "the colour joins the palette")
     ed.check_eq(len(recipe["palette"]["colors"]), count + 1, "one colour added")
     for _ in range(200):
-        if await ui.find("###cleanup_lost_0", WINDOW, frames=2) is None:
+        # gone from the list, not merely cut at the window's edge: any match, drawn in view or not
+        if not (await ed.call("find_ui_item", label="###cleanup_lost_0", window=WINDOW)).get("items"):
             return
         await ui_input.frames(ed, 4)
     ed.fail("the added colour's cells stay lost")
@@ -565,7 +566,7 @@ async def open_sheet_frames(ed: Editor) -> ui_input.Ui:
     await open_on(ed, SHEET)
     await ui.click_revealed("Frames", WINDOW)
     await source_view(ed)
-    await ui.find("###cleanup_play", WINDOW, frames=120)
+    await ui.reveal("###cleanup_play", WINDOW, frames=120)
     return ui
 
 
@@ -615,14 +616,14 @@ async def test_split_here_and_join_with_next(ed: Editor):
     start = (await recipe_where(ed, lambda r: isinstance(r.get("sheet"), dict) and r["sheet"].get("animations"), "the animations"))["sheet"]["animations"]
     ed.check_eq(len(start), 1, f"{start}")
     frames = start[0]["frames"]
-    slider = await ui.find("##cleanup_frame", WINDOW, frames=120)
+    slider = await ui.reveal("##cleanup_frame", WINDOW, frames=120)
     rect = slider["rect"]
     await ui.click(ui.at(rect, (rect["width"] - 3, rect["height"] / 2)))
     await ui_input.frames(ed, 4)
     await ui.click_revealed("Split Here", WINDOW)
     split = await recipe_where(ed, lambda r: len(r["sheet"]["animations"]) == 2, "Split Here makes two animations")
     # the player's frame belongs to the selected animation: another row cannot split there
-    other = await ui.find("Split Here", WINDOW, index=1, frames=60)
+    other = await ui.reveal("Split Here", WINDOW, index=1, frames=60)
     ed.check(other is not None and other.get("enabled") is False, f"Split Here on an unselected row is greyed out: {other}")
     ed.check_eq(split["sheet"]["animations"][0]["frames"], frames[:-1], "the head keeps the frames before")
     ed.check_eq(split["sheet"]["animations"][1]["frames"], frames[-1:], "the tail starts at the player's frame")
@@ -635,8 +636,8 @@ async def test_nudge_with_alt_arrows(ed: Editor):
     """R42 Frames: Alt+Arrows nudge the player's frame by one pixel"""
     ui = await open_sheet_frames(ed)
     await until_state(ed, lambda s: s["tab"] == "frames", "the Frames tab is on")
-    await ui.click(ui.centre((await ui.find("###cleanup_play", WINDOW, frames=60))["rect"]))
-    await ui.click(ui.centre((await ui.find("###cleanup_play", WINDOW, frames=60))["rect"]))
+    await ui.click(ui.centre((await ui.reveal("###cleanup_play", WINDOW, frames=60))["rect"]))
+    await ui.click(ui.centre((await ui.reveal("###cleanup_play", WINDOW, frames=60))["rect"]))
     await ui.key("alt+Right")
     await ui.key("alt+Down")
     recipe = await recipe_where(ed, lambda r: any(f.get("nudge", {}).get("x") == 1 and f.get("nudge", {}).get("y") == 1 for f in r["sheet"]["frames"]),

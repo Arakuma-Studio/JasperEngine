@@ -565,6 +565,9 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<MeshComponent>(entity, {});
         scene->addComponent<SpriteComponent>(entity, {});
+        // its one submesh from the start, as a saved sprite loads (Stream::savedSubmeshCount): the
+        // material set before a frame builds the quad is then the mesh's to every reader
+        scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
         // unlit, as Unity's Sprites-Default (#364): Receive Lights lights it
         scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
@@ -788,6 +791,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<MeshComponent>(entity, {});
         scene->addComponent<SpriteComponent>(entity, {});
         scene->addComponent<FluidSimulationComponent>(entity, {});
+        // its one submesh from the start, as any new sprite
+        scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
         // the simulation's own colours, as any new sprite (unlit)
         scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
@@ -848,6 +853,8 @@ bool editor::CreateEntityCmd::execute(){
         }else{
             scene->addComponent<MeshComponent>(entity, {});
             scene->addComponent<SpriteComponent>(entity, {});
+            // its one submesh from the start, as any new sprite
+            scene->getComponent<MeshComponent>(entity).numSubmeshes = 1;
             scene->getComponent<MeshComponent>(entity).receiveLights = false;
             SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
             sprite.width = 100;
@@ -1107,6 +1114,8 @@ bool editor::CreateEntityCmd::execute(){
 
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLE_STRIP;
+        // its one submesh from the start, as a saved one loads and a script's (MeshPolygon)
+        mesh.numSubmeshes = 1;
 
         MeshPolygonComponent& polygonComp = scene->getComponent<MeshPolygonComponent>(entity);
         polygonComp.points.push_back({Vector3(0, 0, 0), Vector4(1.0f, 1.0f, 1.0f, 1.0f)});
