@@ -63,6 +63,8 @@ FOCUSED_NAMES = {
 }
 # focus_window tries before a test fails naming who holds the keys
 FOCUS_TRIES = 100
+# frames after a focus change (the window did not hold the keys): what the old per-test helpers waited
+SETTLE_FOCUS_FRAMES = 6
 # a hang guard: a software renderer on a loaded host builds a project's shaders for minutes
 LOADING_FRAMES = 6000
 # pixels under a revealed section header kept in view (reveal(room=ROOM)): its first lines
@@ -121,16 +123,23 @@ class Ui:
 
     async def focus_window(self, window: str, expect=None, **args) -> dict:
         """`window` fronted with the keyboard, and the editor's X window focused: returns focus_window's
-        result (with `keys_on`, editor_status's name for the window) once editor_status agrees the window holds the keys (no dialog open, windows.focused
-        naming it: FOCUSED_NAMES, or `expect(name)` for a window it does not list), focusing again
-        while they are elsewhere. A window that already has them costs one focus_window (its frames)
-        and one editor_status. Fails naming who holds the keys after FOCUS_TRIES."""
-        self.focus()
+        result (with `keys_on`, editor_status's name for the window) once editor_status agrees the window
+        holds the keys (no dialog open, windows.focused naming it: FOCUSED_NAMES, or `expect(name)` for a
+        window it does not list), focusing again while they are elsewhere. A window that had them already
+        costs focus_window's own frames; one that did not gets SETTLE_FOCUS_FRAMES more, so what the
+        focus change moved (a fronted tab's layout, the X focus) is in place before the next input.
+        Fails naming who holds the keys after FOCUS_TRIES."""
+        self.xdo("windowfocus", "--sync", self.window)
         names = FOCUSED_NAMES.get(window)
         # (a "###id" names the window whatever its shown title; any other name is the whole one)
         check = expect or ((lambda focused: any(focused == n or (n.startswith("###") and n in focused) for n in names))
                            if names else (lambda focused: bool(focused)))
-        result, focused, dialog = {}, "", None
+
+        def holds(status: dict) -> bool:
+            return status.get("dialog") is None and check(status["windows"]["focused"] or "")
+
+        had = holds(await self.ed.call("editor_status"))
+        result, status = {}, {}
         for _ in range(FOCUS_TRIES):
             result = await self.ed.call("focus_window", window=window, **args)
             if result.get("focused") is False:
@@ -138,13 +147,16 @@ class Ui:
                 await self.frames()
                 continue
             status = await self.ed.call("editor_status")
-            focused, dialog = status["windows"]["focused"] or "", status.get("dialog")
-            if dialog is None and check(focused):
-                return dict(result, keys_on=focused)
+            if holds(status):
+                if not had:
+                    await self.frames(SETTLE_FOCUS_FRAMES)
+                return dict(result, keys_on=status["windows"]["focused"])
             # focus_window said the window has the keys, editor_status a call later disagrees
             print(f"ui_input: focus_window {window} reported the keys, editor_status then named "
-                  f"{focused!r} (dialog {dialog!r})", flush=True)
+                  f"{status['windows']['focused']!r} (dialog {status.get('dialog')!r})", flush=True)
+            had = False
             await self.frames()
+        focused, dialog = (status.get("windows") or {}).get("focused"), status.get("dialog")
         holder = f"the dialog {dialog.get('title', dialog) if isinstance(dialog, dict) else dialog!r}" if dialog else repr(focused or "no window")
         self.ed.fail(f"focus_window {window} never got the keys in {FOCUS_TRIES} tries: {holder} holds them"
                      + (f" (focus_window: {result.get('next')})" if result.get("next") else ""))
