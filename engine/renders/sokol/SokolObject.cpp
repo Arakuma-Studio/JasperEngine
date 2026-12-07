@@ -211,7 +211,7 @@ SokolObject::LoadingDesc::LoadingDesc(){
     loadingDescs++;
 }
 
-SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc){
+SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc), shaderIdentity(other.shaderIdentity){
     loadingDescs++;
 }
 
@@ -583,7 +583,7 @@ namespace {
 
 void SokolObject::setShader(ShaderRender* shader){
     loadingDesc().shader = shader->backend.get();
-    shaderIdentity = shader->identity;
+    loadDesc.make().shaderIdentity = shader->identity;
     shaderInputs = 0;
     for (const ShaderStage& stage : shader->shaderData.stages){
         if (stage.type != ShaderStageType::VERTEX)
@@ -1128,6 +1128,7 @@ void SokolObject::checkVertexInputs(){
 bool SokolObject::endLoad(uint32_t types, const RenderState& state, int samples){
     loadState = state;
     checkVertexInputs();
+    const uint64_t shaderIdentity = loadDesc.make().shaderIdentity;
     // the working description becomes the shared base the pipelines and variants are made from
     base = SokolPipelineCache::internBase(loadingDesc());
     shader = base->shader;
@@ -1162,7 +1163,8 @@ bool SokolObject::endLoad(uint32_t types, const RenderState& state, int samples)
             desc.shader.id = 0;
         uint64_t key = SokolPipelineCache::descHash(desc) ^ (shaderIdentity * 1099511628211ull);
         key ^= key >> 32;
-        pipelineSortKeys[pipelineIndex(type)] = (uint32_t)key != 0 ? (uint32_t)key : 1;
+        key ^= key >> 16;
+        pipelineSortKeys[pipelineIndex(type)] = (uint16_t)key != 0 ? (uint16_t)key : 1;
     }
 
     return true;

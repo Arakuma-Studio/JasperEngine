@@ -1391,25 +1391,25 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
         std::shared_ptr<ShaderRender>& entry = getMap()[shaderKey];
         if (!entry) {
             entry = std::make_shared<ShaderRender>();
+            // what the program is by content, set before anyone else holds the entry (a custom
+            // shader's id is the order it was first asked for in this process, its name the same
+            // in every run; the names' lock is never held while this one is taken)
+            uint64_t identity = 1469598103934665603ull;
+            auto mixIn = [&identity](uint64_t value){
+                for (int b = 0; b < 8; b++){
+                    identity ^= (value >> (b * 8)) & 0xFFu;
+                    identity *= 1099511628211ull;
+                }
+            };
+            mixIn((uint64_t)shaderType);
+            mixIn(properties);
+            for (char c : getCustomShaderName(customId)){
+                identity ^= (unsigned char)c;
+                identity *= 1099511628211ull;
+            }
+            entry->identity = identity != 0 ? identity : 1;
         }
         shared = entry;
-    }
-    if (shared->identity == 0) {
-        // by content: a custom shader's id is the order it was first asked for in this process
-        uint64_t h = 1469598103934665603ull;
-        auto mixIn = [&h](uint64_t value){
-            for (int b = 0; b < 8; b++){
-                h ^= (value >> (b * 8)) & 0xFFu;
-                h *= 1099511628211ull;
-            }
-        };
-        mixIn((uint64_t)shaderType);
-        mixIn(properties);
-        for (char c : getCustomShaderName(customId)){
-            h ^= (unsigned char)c;
-            h *= 1099511628211ull;
-        }
-        shared->identity = h != 0 ? h : 1;
     }
 
     if (shared->isCreated()){

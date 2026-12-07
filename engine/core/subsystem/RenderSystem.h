@@ -954,6 +954,9 @@ namespace jasperengine{
 			// (VisibleList::groupBatches; 0: it batches with nothing); all and 0 without
 			uint32_t submeshMask = 0xFFFFFFFFu;
 			uint64_t batchKey = 0;
+			// the pipeline handle of the batch key's draw: the key holds the pipeline by content (a
+			// hash, what the sort needs), a repeat draw needs the very same pipeline
+			uint32_t batchPipeline = 0;
 			// its bounds were culled by the visible list (drawMesh does not test them again)
 			bool preCulled = false;
 			// a colour pass's visible list sorted by state (buildVisibleQueue): its distance band

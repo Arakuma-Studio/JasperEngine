@@ -206,14 +206,15 @@ namespace jasperengine{
         static constexpr int PIPELINE_TYPES = 17;
         sg_pipeline pipelines[PIPELINE_TYPES];
         // per pipeline type, its description by content (getPipelineSortKey), set when it is made
-        uint32_t pipelineSortKeys[PIPELINE_TYPES] = {};
-        // the loading shader's ShaderRender::identity (setShader)
-        uint64_t shaderIdentity = 0;
+        // (16 bits: what a sort groups by; a repeat draw compares the handles)
+        uint16_t pipelineSortKeys[PIPELINE_TYPES] = {};
 
         // what setShader, setIndex and addAttribute write, from beginLoad to endLoad or
         // endLoadDynamic only (a description is 808 bytes: every render object kept two for life)
         struct LoadingDesc {
             sg_pipeline_desc desc = {};
+            // the loading shader's ShaderRender::identity (setShader), for the sort keys endLoad makes
+            uint64_t shaderIdentity = 0;
             LoadingDesc();
             LoadingDesc(const LoadingDesc& other);
             LoadingDesc& operator=(const LoadingDesc& other) = default;
