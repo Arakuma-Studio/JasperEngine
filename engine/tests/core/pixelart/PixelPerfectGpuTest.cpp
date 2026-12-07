@@ -961,6 +961,32 @@ TEST_F(PixelPerfectGpu, ParticleCentres){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// A scene that starts snapping makes its particles' render again with their snapped variant: until
+// that render is made the scene is not loaded (a wait for the loads ended a frame early, and the
+// frames after it drew no particle while the variant built)
+TEST_F(PixelPerfectGpu, ParticlesAreNotLoadedUntilTheirSnappedVariantIs){
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::setView(320, 180, 320, 180, Scaling::LETTERBOX);
+    const char* const effect = R"({"version": 1, "duration": 1, "looping": false, "maxParticles": 1, "modules": [
+        {"type": "main", "startLifetime": 1000, "startSpeed": 0, "startSize": 2, "startColor": [1, 1, 1, 1]},
+        {"type": "emission", "rateOverTime": 0, "bursts": [{"time": 0, "count": 1}]},
+        {"type": "renderer", "untexturedShape": "square"}]})";
+    ParticleSystem particles(&scene);
+    ASSERT_TRUE(particles.setInlineEffect(effect));
+    particles.setPosition(40.0f, 40.0f, 0.0f);
+    ASSERT_TRUE(render());
+    RenderSystem& system = *scene.getSystem<RenderSystem>();
+    ASSERT_TRUE(system.isAllLoaded());
+
+    PixelPerfectCamera ppc = pixelPerfect(320, 180);
+    // the frame that starts snapping: the particles' render is still the unsnapped one
+    GpuEnvironment::drawFrames(1);
+    EXPECT_FALSE(system.isAllLoaded()) << "the particles' render is for the variant before snapping";
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(system.isAllLoaded());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // R9 (the depth program): with the scene's depth pre-pass, the sprites' depth programs ('Pxs'
 // DEPTH) put every fragment where their colour pass does: the image equals the one without the
 // pre-pass pixel for pixel (a depth program off the colour's grid fails the equal test at edges)
