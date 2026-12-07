@@ -88,7 +88,7 @@ TEST(CrashGroups, MatchesTheSharedFixtures) {
     }
 
     const std::vector<diag::crash::ReportInfo> listed = diag::crash::listReportsIn(reports);
-    ASSERT_EQ(listed.size(), 8u);
+    ASSERT_EQ(listed.size(), 9u);
     const std::vector<crashgroups::Group> groups = crashgroups::group(listed);
     nlohmann::json got = nlohmann::json::array();
     for (const crashgroups::Group& g : groups) {

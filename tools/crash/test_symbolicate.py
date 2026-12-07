@@ -94,8 +94,8 @@ def check_group_fixtures(root: Path, failures: list) -> None:
     got = [{k: g[k] for k in GROUP_KEYS} for g in out["groups"]]
     if got != expected["groups"]:
         failures.append("--group differs from expected.json:\n" + json.dumps(got, indent=1))
-    if out["reports"] != 8:
-        failures.append(f"8 fixture reports, read {out['reports']}")
+    if out["reports"] != 9:
+        failures.append(f"9 fixture reports, read {out['reports']}")
     print(f"--group: {len(got)} groups of {out['reports']} fixture reports")
     module = tool_module()
     for symbol, name in expected["short_names"]:
@@ -239,6 +239,25 @@ def main() -> int:
         empty.write_text("JasperEngine crash report v1\nplatform: linux-x86_64\nframes:\n#0 missing.so+0x10\n")
         if symbolicate(str(empty)).returncode != 1:
             failures.append("a report with nothing named must exit 1")
+
+        # the other threads (Linux "threads:"): each under its header, named too, not the crash's frames
+        threads = root / "threads.txt"
+        threads.write_text("JasperEngine crash report v1\nplatform: linux-x86_64\nbuild_id: none\nbacktrace:\n"
+                           f"#0 {binary.name}+0x{offset + 4:x}\nmodules:\ncore: core\nthreads: 2\n"
+                           f"--- thread 41 Park A (state S)\n#0 libc.so.6+0x91035\n#1 {binary.name}+0x{offset + 5:x}\n"
+                           "--- thread 42 llvmpipe-0 (state S): not asked: it blocks signals\n"
+                           "syscall: 202 0x1 0x80 0x0 0x0 0x0 0x0 0x7f0000001000 0x7f0000002000\n")
+        result = symbolicate(str(threads), "--json", "--binary-dir", str(binary.parent))
+        try:
+            data = json.loads(result.stdout)
+        except ValueError:
+            data = {}
+        listed = data.get("threads", [])
+        if len(data.get("frames", [])) != 1 or [t["name"] for t in listed] != ["Park A", "llvmpipe-0"]:
+            failures.append(f"the threads section: {result.stdout} {result.stderr}")
+        elif not listed[0]["frames"][1].get("resolved", "").startswith("main") or listed[1]["note"] != "not asked: it blocks signals" \
+                or not listed[1]["syscall"].startswith("202 "):
+            failures.append(f"a thread's frames named, a blocked one's note and syscall: {listed}")
 
         check_group_fixtures(root, failures)
         check_build_id_lookup(binary, root, failures)

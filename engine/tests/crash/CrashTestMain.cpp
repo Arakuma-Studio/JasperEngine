@@ -21,6 +21,11 @@
 //            field; writes DIR/user-results.txt: "ok <id> <kind>" or "error <reason>" per report,
 //            "reason <reason>" of the first, then "pending <id>..." (this session's pendingReports)
 //   user_bench  creates one user report and writes its time to DIR/user-bench.txt (ms)
+//   threads  (Linux) parks five threads: "Park A", "Park B" and "Park C" (thread::spawnNamed) in
+//            crashTestParkedA/B/C, "Foreign park" (a raw pthread: no alternate stack, as Mesa's) in
+//            crashTestParkedForeign, "Blocked park" with every signal blocked; then segfaults
+//   heap_smash  (Linux, glibc's allocator) parks "Park A", overwrites a freed chunk's free-list links
+//            and allocates: glibc aborts inside malloc ("corrupted ... list") with its arena locked
 //
 // --journal configures a 16 KiB Gameplay Journal before the install and logs three entries
 // (test.one, test.two, test.three) before the mode runs.
@@ -40,6 +45,7 @@
 #include <chrono>
 #include <csignal>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,6 +60,7 @@
 #else
 #include <time.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
 #endif
@@ -113,6 +120,45 @@ namespace je_crash_test {
         std::this_thread::sleep_for(std::chrono::milliseconds(700));
         std::atomic_signal_fence(std::memory_order_seq_cst);
     }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+    // the parked threads of the threads / heap_smash modes: each waits in a function of its own,
+    // which the report's "threads:" section must show under the thread's name
+    std::atomic<int> parked{0};
+    std::atomic<bool> unpark{false};
+    void parkStep(long nanoseconds) {
+        const timespec pause{0, nanoseconds};
+        nanosleep(&pause, nullptr);
+    }
+    __attribute__((noinline)) void crashTestParkedA() {
+        parked.fetch_add(1);
+        while (!unpark.load()) parkStep(5000000);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+    }
+    __attribute__((noinline)) void crashTestParkedB() {
+        parked.fetch_add(1);
+        while (!unpark.load()) parkStep(6000000);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+    }
+    __attribute__((noinline)) void crashTestParkedC() {
+        parked.fetch_add(1);
+        while (!unpark.load()) parkStep(7000000);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+    }
+    __attribute__((noinline)) void crashTestParkedForeign() {
+        parked.fetch_add(1);
+        while (!unpark.load()) parkStep(8000000);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+    }
+    void* foreignPark(void*) {
+        pthread_setname_np(pthread_self(), "Foreign park");
+        crashTestParkedForeign();
+        return nullptr;
+    }
+    void waitParked(int count) {
+        while (parked.load() < count) std::this_thread::yield();
+    }
+#endif
 
     const char* argument(int argc, char** argv, const char* name) {
         for (int i = 1; i + 1 < argc; i++) {
@@ -274,6 +320,45 @@ int main(int argc, char** argv) {
     }
 #endif
     if (name == "chain") { log("last line before the crash"); diag::crash::debugCrash("segv"); }
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (name == "threads") {
+        auto a = thread::spawnNamed("Park A", [] { crashTestParkedA(); });
+        auto b = thread::spawnNamed("Park B", [] { crashTestParkedB(); });
+        auto c = thread::spawnNamed("Park C", [] { crashTestParkedC(); });
+        auto blocked = thread::spawnNamed("Blocked park", [] {
+            sigset_t all;
+            sigfillset(&all);
+            pthread_sigmask(SIG_BLOCK, &all, nullptr);
+            parked.fetch_add(1);
+            while (!unpark.load()) parkStep(9000000);
+        });
+        pthread_t foreign{};
+        pthread_create(&foreign, nullptr, foreignPark, nullptr);
+        waitParked(5);
+        log("last line before the crash");
+        diag::crash::debugCrash("segv");
+        return 1;
+    }
+    if (name == "heap_smash") {
+        auto a = thread::spawnNamed("Park A", [] { crashTestParkedA(); });
+        waitParked(1);
+        log("last line before the crash");
+        // past tcache's sizes: a freed chunk goes to the unsorted bin, its links in its first 16 bytes
+        void* (*volatile allocate)(size_t) = std::malloc;
+        void (*volatile release)(void*) = std::free;
+        char* chunk = static_cast<char*>(allocate(0x500));
+        char* guard = static_cast<char*>(allocate(0x500));
+        volatile uintptr_t freed = reinterpret_cast<uintptr_t>(chunk);
+        release(chunk);
+        volatile uint64_t* links = reinterpret_cast<volatile uint64_t*>(freed);
+        links[0] = 0x4141414141414141ull;
+        links[1] = 0x4242424242424242ull;
+        // the next allocation walks the unsorted bin: glibc aborts, its arena lock held
+        char* again = static_cast<char*>(allocate(0x600));
+        std::fprintf(stderr, "heap_smash: glibc did not abort (%p %p)\n", static_cast<void*>(guard), static_cast<void*>(again));
+        return 1;
+    }
+#endif
     if (name == "worker_stack_overflow") {
         log("last line before the crash");
         auto worker = thread::spawnNamed("Overflow worker", [] { diag::crash::debugCrash("stack_overflow"); });

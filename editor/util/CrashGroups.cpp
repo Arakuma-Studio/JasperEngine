@@ -385,6 +385,8 @@ Signature signatureOf(const diag::crash::ReportInfo& report) {
     std::vector<std::pair<Frame, std::string>> candidates;
     std::vector<std::pair<Frame, std::string>> own;
     forEachLine(text, [&](std::string_view line) {
+        // the other threads' stacks after "threads:" are not the crash's (symbolicate.py stops there too)
+        if (startsWith(line, "threads:")) return false;
         Frame frame;
         if (!parseFrame(line, frame)) return true;
         const std::string name = frame.symbol.empty() ? std::string() : shortName(frame.symbol);

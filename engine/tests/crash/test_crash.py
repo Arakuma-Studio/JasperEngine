@@ -27,10 +27,17 @@ def main():
         modes.extend(["pure_call", "recursive_abort", "cached_thread_name"])
     else:
         modes.extend(["bus", "chain", "chain_after_return", "recursive_chain", "recursive_chain_return"])
+    if sys.platform.startswith("linux"):
+        # every other thread's stack after the report ("threads:"); heap_smash needs glibc's
+        # allocator (ASan's replaces it and does not abort on the smashed links)
+        modes.append("threads")
+        if not args.expect_asan:
+            modes.append("heap_smash")
     expected = {"segv": signal.SIGSEGV, "abort": signal.SIGABRT, "terminate": signal.SIGABRT,
                 "stack_overflow": signal.SIGSEGV, "worker_segv": signal.SIGSEGV,
                 "worker_stack_overflow": signal.SIGSEGV, "fpe": signal.SIGFPE,
-                "guard_worker": signal.SIGSEGV, "concurrent": signal.SIGSEGV, "recursive": signal.SIGSEGV, "chain": signal.SIGSEGV, "chain_after_return": signal.SIGSEGV}
+                "guard_worker": signal.SIGSEGV, "concurrent": signal.SIGSEGV, "recursive": signal.SIGSEGV, "chain": signal.SIGSEGV, "chain_after_return": signal.SIGSEGV,
+                "threads": signal.SIGSEGV, "heap_smash": signal.SIGABRT}
     if os.name != "nt":
         expected["bus"] = signal.SIGBUS
     for mode in args.mode or modes + ["hang"]:
@@ -107,6 +114,8 @@ def main():
                 if args.expect_asan and mode == "segv":
                     assert "AddressSanitizer" in result.stderr, "the previous sanitizer handler did not run"
                     assert result.stderr.index("JASPERENGINE CRASH:") < result.stderr.index("AddressSanitizer"), result.stderr
+                if mode in ("threads", "heap_smash"):
+                    other_threads(args, mode, files[0], report, ended - started)
                 if mode in ("chain", "chain_after_return"):
                     assert (Path(root) / "sentinel").read_text() == "chained\n", result.stderr
                 if os.name == "nt":
@@ -123,6 +132,37 @@ def main():
                     assert "debugSegv" in named.stdout or mode not in ("segv", "worker_segv", "guard_worker"), named.stdout
             print(f"PASS native crash: {mode}")
     return 0
+
+
+def other_threads(args, mode, crash_file, report, took):
+    """the report's "threads:" section: each parked thread under its name with a frame of the function
+    it waits in, the signal-blocking one listed with where it waits, and the crash's own frames
+    unchanged before it; written in bounded time even with a smashed heap"""
+    assert took < datetime.timedelta(seconds=6), (mode, took)
+    head, marker, rest = report.partition("\nthreads: ")
+    assert marker, (mode, report)
+    assert "\ncore: " in head and "\nmodules:" in head, "the crash's own report comes whole before the threads"
+    named = subprocess.run([sys.executable, "-I", str(args.symbolicate), str(crash_file), "--json",
+                            "--binary-dir", str(args.binary.resolve().parent)], capture_output=True, text=True, timeout=30)
+    assert named.returncode == 0, (mode, named.stdout, named.stderr)
+    import json
+    data = json.loads(named.stdout)
+    threads = {thread["name"]: thread for thread in data["threads"]}
+    parked = {"Park A": "crashTestParkedA"}
+    if mode == "threads":
+        parked.update({"Park B": "crashTestParkedB", "Park C": "crashTestParkedC", "Foreign park": "crashTestParkedForeign"})
+    for name, function in parked.items():
+        assert name in threads, (mode, name, sorted(threads))
+        resolved = [frame.get("resolved", "") for frame in threads[name]["frames"]]
+        assert any(function in r for r in resolved), (mode, name, resolved)
+        assert not any("je_crash_posix::" in r for r in resolved), (mode, name, resolved)
+    if mode == "threads":
+        blocked = threads.get("Blocked park")
+        assert blocked and "blocks signals" in blocked["note"], (mode, sorted(threads), blocked)
+        assert blocked["syscall"], ("where an unasked thread waits", blocked)
+    # the crash's frames alone are the crash (grouping reads up to "threads:")
+    crash_resolved = [frame.get("resolved", "") for frame in data["frames"]]
+    assert not any("crashTestParked" in r for r in crash_resolved), crash_resolved
 
 
 def journal_crash(args):
