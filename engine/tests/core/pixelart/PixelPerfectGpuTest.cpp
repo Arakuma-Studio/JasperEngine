@@ -952,7 +952,16 @@ TEST_F(PixelPerfectGpu, ParticleCentres){
         return count;
     };
     ASSERT_TRUE(render());
-    GpuEnvironment::drawFrames(4);
+    // the bursts come on the effects' first tick (30 a second): after a thirtieth of a second of game
+    // time, which a fast machine's first frames, a few tenths of a millisecond each once its shaders
+    // are cached, do not add up to
+    const auto emitted = [&systems](){
+        for (const std::unique_ptr<ParticleSystem>& system : systems)
+            if (system->getParticleCount() != 1)
+                return false;
+        return true;
+    };
+    ASSERT_TRUE(GpuEnvironment::runFrames(emitted)) << "the bursts never came";
     EXPECT_EQ(misses(pixelPerfectReadImage()), 0u) << "particles off their snapped centres";
     ppc.setPixelSnapping(false);
     ASSERT_TRUE(render());
