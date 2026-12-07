@@ -1,15 +1,14 @@
 import { animate, createAnimatable, createTimeline, onScroll, stagger } from 'animejs';
-import { createDrawable } from 'animejs/svg';
 import { Fragment, useRef, type CSSProperties } from 'react';
 import hero960Url from '../assets/screens/hero-960.webp';
 import heroUrl from '../assets/screens/hero.webp';
-import logoUrl from '../assets/logo.svg';
 import { DownloadButton } from '../components/DownloadButton';
 import { ArrowIcon } from '../components/Icons';
 import { refract, supportsRefraction } from '../lib/glass';
 import { LINKS } from '../lib/links';
 import { useMotion } from '../lib/motion';
 import type { NightlyState } from '../lib/releases';
+import { HeroMark } from './HeroMark';
 import { Sponsors } from './Sponsors';
 
 /** Splits a heading into masked words the intro can lift one by one, in the prerendered HTML itself. */
@@ -59,33 +58,17 @@ export function Hero({ state }: { state: NightlyState }) {
             return;
         }
 
-        const lines = createDrawable('.hero__axis');
         createTimeline({ defaults: { ease: 'out(4)' } })
             .add(fields, { opacity: [0, 0.55], duration: 1800, ease: 'out(2)' }, 0)
             .add(document.querySelector('.nav__bar') ?? [], { opacity: [0, 1], y: [-18, 0], duration: 900 }, 120)
             .add('.dl__row--dock', { opacity: [0, 1], y: [22, 0], scale: [0.96, 1], duration: 1100 }, 680)
-            .add('.hero__dock .dl__meta', { opacity: [0, 1], duration: 900 }, 900)
-            .add('.hero__orb', { scale: [0.55, 1], opacity: [0, 1], duration: 1500, ease: 'out(5)' }, 380)
-            .add('.hero__logo', { y: [40, 0], rotate: [-10, 0], scale: [0.8, 1], opacity: [0, 1], duration: 1400, ease: 'outElastic(1, .7)' }, 560)
-            .add(lines, { draw: ['0 0', '0 1'], duration: 900, delay: stagger(110), ease: 'inOut(3)' }, 820)
-            .add('.hero__axis-head', { opacity: [0, 1], scale: [0.4, 1], duration: 600, delay: stagger(110) }, 1350);
+            .add('.hero__dock .dl__meta', { opacity: [0, 1], duration: 900 }, 900);
         // The heading, the lead and the editor window rise in CSS from the first paint (home.css), so
         // the largest paint never waits for this script; the timeline above choreographs the rest
         // around them. Its from-values are applied now, so the CSS that hid its pieces can go.
         html.classList.remove('js-intro');
 
-        // The mascot floats, and on a mouse leans a little toward the pointer.
-        animate('.hero__logo-float', { y: [-7, 7], duration: 3400, loop: true, alternate: true, ease: 'inOut(2)' });
         if (fine) {
-            const lean = createAnimatable('.hero__mark-inner', { x: 900, y: 900, ease: 'out(3)' });
-            const onMove = (e: PointerEvent) => {
-                const nx = e.clientX / window.innerWidth - 0.5;
-                const ny = e.clientY / window.innerHeight - 0.5;
-                lean.x(nx * 22);
-                lean.y(ny * 16);
-            };
-            window.addEventListener('pointermove', onMove, { passive: true });
-
             // The download button leans toward a pointer that comes near it.
             const btn = el.querySelector<HTMLElement>('[data-magnet]');
             const dock = el.querySelector<HTMLElement>('.hero__dock');
@@ -108,10 +91,7 @@ export function Hero({ state }: { state: NightlyState }) {
                     dock.removeEventListener('pointerleave', onOut);
                 };
             }
-            cleanups.push(() => {
-                window.removeEventListener('pointermove', onMove);
-                stopMagnet();
-            });
+            cleanups.push(stopMagnet);
         }
 
         // The light fields drift while the hero is on screen and rest once it scrolls away, so the
@@ -130,17 +110,8 @@ export function Hero({ state }: { state: NightlyState }) {
             onLeave: () => drift.forEach((a) => a.pause()),
         });
 
-        const stopOrb = (() => {
-            const orb = el.querySelector<HTMLElement>('.hero__orb');
-            const dock = el.querySelector<HTMLElement>('.dl__row--dock');
-            if (!supportsRefraction()) return () => {};
-            const stops = [
-                orb ? refract(orb, { radius: 999, bezel: 46, strength: 70, blur: 6 }) : null,
-                dock ? refract(dock, { radius: 36, bezel: 18, strength: 40 }) : null,
-            ];
-            return () => stops.forEach((s) => s?.());
-        })();
-        cleanups.push(stopOrb);
+        const dock = el.querySelector<HTMLElement>('.dl__row--dock');
+        if (dock && supportsRefraction()) cleanups.push(refract(dock, { radius: 36, bezel: 18, strength: 40 }));
 
         // Scrolling through the hero lays the editor window flat, brings it up to fill the screen
         // and labels its panels.
@@ -202,22 +173,7 @@ export function Hero({ state }: { state: NightlyState }) {
                                 Nightly builds of <code>main</code> are previews, not stable releases.
                             </p>
                         </div>
-                        <div className="hero__mark" data-intro aria-hidden="true">
-                            <div className="hero__mark-inner">
-                                <div className="hero__orb glass" />
-                                <svg className="hero__axes" viewBox="0 0 400 400" fill="none">
-                                    <path className="hero__axis hero__axis--y" d="M200 200V36" />
-                                    <path className="hero__axis hero__axis--x" d="M200 200h164" />
-                                    <path className="hero__axis hero__axis--z" d="M200 200 84 316" />
-                                    <circle className="hero__axis-head hero__axis-head--y" cx="200" cy="30" r="9" />
-                                    <circle className="hero__axis-head hero__axis-head--x" cx="370" cy="200" r="9" />
-                                    <circle className="hero__axis-head hero__axis-head--z" cx="80" cy="320" r="9" />
-                                </svg>
-                                <div className="hero__logo-float">
-                                    <img className="hero__logo" src={logoUrl} alt="" width="260" height="260" />
-                                </div>
-                            </div>
-                        </div>
+                        <HeroMark />
                     </div>
                     <div className="wrap hero__stage">
                         <div className="frame-intro">
