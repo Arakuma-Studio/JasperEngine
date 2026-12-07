@@ -766,9 +766,17 @@ TEST_F(EffectStateful, UniformBlocksAreAppliedWhole){
         if (!m->stateful())
             continue;
         ASSERT_TRUE(warmUpEffect(*m)) << m->name;
-        const ShaderKey key = EffectRegistry::get().shaderKey(*m, false);
-        for (uint32_t form : EffectManifestParser::passForms(*m, ShaderPool::getPropertiesFromKey(key))){
-            // (form holds the draw form's properties: EffectManifestParser::passForms)
+        // the pass variants of the forms it draws in (warmUpEffect's): a paint effect's both, a
+        // filter's one; a pass form holds its draw form's properties (EffectManifestParser::passForms)
+        std::vector<std::pair<ShaderKey, uint32_t>> passes;
+        for (bool filterForm : {false, true}){
+            if (!filterForm && m->kind != EffectKind::Paint)
+                continue;
+            const ShaderKey key = EffectRegistry::get().shaderKey(*m, filterForm);
+            for (uint32_t form : EffectManifestParser::passForms(*m, ShaderPool::getPropertiesFromKey(key)))
+                passes.push_back({key, form});
+        }
+        for (const auto& [key, form] : passes){
             std::shared_ptr<ShaderRender> shader;
             for (int i = 0; i < 400 && !(shader && shader->isCreated()); i++){
                 shader = ShaderPool::get(ShaderType::UI_EFFECT, form, ShaderPool::getCustomIdFromKey(key));
