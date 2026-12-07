@@ -124,6 +124,10 @@ CRASH_REPORTS_SHOWN = 4
 FAILED_LOGS_DIR = "mcp-failed-logs"
 # the editor's and the engine library's symbol tables (ci.yml's linux job): the install is stripped
 SYMBOLS_ARTIFACT = "editor-symbols"
+# what the harness writes beside a report that is no crash: the editor's X display went away while the
+# harness was closing the editor (tools/mcp/harness.py DISPLAY_LOST_AT_SHUTDOWN)
+DISPLAY_LOST_AT_SHUTDOWN = "kind: display lost at shutdown"
+REPORT_TIME_RE = re.compile(r"^(?:time_utc: [0-9T:.Z+-]{10,40}|frame: \d{1,20})$")
 
 
 def gnu_build_id(path: Path) -> str:
@@ -624,6 +628,35 @@ def gtest_runs(lines: list[str]) -> list[dict]:
     return runs
 
 
+# tools/mcp/run_tests.py's console: a test's result line, after the test's own output
+MCP_RESULT_RE = re.compile(r"^(PASS|FAIL|SKIP) (\S+\.py::\S+) \(\d+(?:\.\d+)?s\)")
+
+
+def mcp_test_owners(lines: list[str]) -> tuple[list[str], set[str]]:
+    """Which MCP test each line of a run_tests.py console belongs to ("" for none), and the tests that
+    failed: what a test prints comes before its result line, back to the result line before it (and the
+    indented detail under a FAIL), the chunk's "== " heading or the runner's plan line; a FAIL's detail is
+    the failed test's."""
+    owner, failed, start, detail_of = [""] * len(lines), set(), 0, ""
+    for i, line in enumerate(lines):
+        if detail_of and line.startswith("     "):
+            owner[i] = detail_of
+            start = i + 1
+            continue
+        detail_of = ""
+        m = MCP_RESULT_RE.match(line)
+        if m:
+            for k in range(start, i + 1):
+                owner[k] = m.group(2)
+            if m.group(1) == "FAIL":
+                failed.add(m.group(2))
+                detail_of = m.group(2)
+            start = i + 1
+        elif line.startswith(("== ", "run_tests: ")):
+            start = i + 1
+    return owner, failed
+
+
 def parse_log(path: Path, repro_base: str, transcripts: list[Path] = (), cancelled: bool = False,
               failed_tests: set[str] | frozenset = frozenset()) -> list[dict]:
     """The failures one log shows: smoke steps, crashed gtests and sanitizer reports, gate verdicts,
@@ -645,6 +678,9 @@ def parse_log(path: Path, repro_base: str, transcripts: list[Path] = (), cancell
         for k in range(run["start"] + 1, run["end"]):
             owner_at[k] = run["name"]
     failed = set(failed_tests) | {r["name"] for r in runs if r["outcome"] == "failed"}
+    if not runs:
+        owner_at, mcp_failed = mcp_test_owners(lines)
+        failed |= mcp_failed
     consumed: set[int] = set()
     for run in runs:
         if cancelled or run["outcome"] != "unfinished" or not run["died"]:
@@ -722,8 +758,8 @@ def parse_log(path: Path, repro_base: str, transcripts: list[Path] = (), cancell
     while i < len(lines) and len(primary) < DIAGNOSTICS:
         line = lines[i]
         if owner_at[i]:
-            # a test's own output (an importer's expected "error: ..."): its result is the XML's and the
-            # console's above, never a build's
+            # a test's own output (an importer's expected "error: ...", an MCP test's printed tool error):
+            # its result is the XML's, mcp.json's and the console's above, never a build's
             i += 1
             continue
         if GRADLE_RE.match(line):
@@ -870,7 +906,21 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
         if f["kind"] == "test" and saved_logs.get(f["title"]):
             f["logs"] = saved_logs[f["title"]][:4]
 
-    crash_reports = [p.relative_to(results).as_posix() for p in files if CRASH_FILE_RE.match(p.name)]
+    crash_reports, display_lost, report_times = [], [], {}
+    for path in files:
+        if not CRASH_FILE_RE.match(path.name):
+            continue
+        # where the report sits on the run's timeline (docs/crash-diagnostics.md: time_utc, frame), when it says
+        keys = dict(line.split(": ", 1) for line in read_lines(path)[:60] if REPORT_TIME_RE.match(line))
+        when = ", ".join(f"{k} {keys[k]}" for k in ("time_utc", "frame") if k in keys)
+        if when:
+            report_times[path.relative_to(results).as_posix()] = when
+        marker = path.parent / "harness.txt"
+        if marker.is_file() and DISPLAY_LOST_AT_SHUTDOWN in "".join(read_lines(marker)[:3]):
+            if path.name == "crash.txt":
+                display_lost.append(path.relative_to(results).as_posix())
+        else:
+            crash_reports.append(path.relative_to(results).as_posix())
     build_ids = []
     for path in files:
         if path.name.endswith("build-ids.txt"):
@@ -892,6 +942,10 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
     }
     if left_out:
         data["left_out"] = left_out
+    if display_lost:
+        data["display_lost"] = display_lost[:20]
+    if report_times and (display_lost or crash_reports):
+        data["report_times"] = dict(list(report_times.items())[:40])
     if crash_reports:
         data["crash_reports"] = crash_reports[:20]
         data["build_ids"] = build_ids[:10]
@@ -967,6 +1021,11 @@ def sanitise_report(data) -> dict | None:
         if isinstance(data.get("left_out"), list) else [],
         "crash_reports": [text_field(a, 300) for a in (data.get("crash_reports") or [])[:20] if isinstance(a, str)]
         if isinstance(data.get("crash_reports"), list) else [],
+        "display_lost": [text_field(a, 300) for a in (data.get("display_lost") or [])[:20] if isinstance(a, str)]
+        if isinstance(data.get("display_lost"), list) else [],
+        "report_times": {text_field(k, 300): text_field(v, 100) for k, v in list(data["report_times"].items())[:40]
+                         if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(data.get("report_times"), dict) else {},
         "build_ids": [{"id": b["id"], "file": text_field(b.get("file"), 100)}
                       for b in (data.get("build_ids") or [])[:10]
                       if isinstance(b, dict) and isinstance(b.get("id"), str) and BUILD_ID_RE.match(b["id"])]
@@ -1191,12 +1250,20 @@ def lane_parts(report: dict, label: str, run_url: str, title: str = "") -> tuple
 
 
 def crash_lines(report: dict) -> list[str]:
-    """Where the lane's crash reports are in its results, and what symbolizes their frames."""
-    crashes = report.get("crash_reports") or []
+    """Where the lane's crash reports are in its results, and what symbolizes their frames; apart, the
+    displays lost while the harness was closing their editor."""
+    times = report.get("report_times") or {}
+
+    def listed(paths: list[str]) -> str:
+        more = f" and {len(paths) - CRASH_REPORTS_SHOWN} more" if len(paths) > CRASH_REPORTS_SHOWN else ""
+        return ", ".join(code(a) + (f" ({code(times[a])})" if times.get(a) else "")
+                         for a in paths[:CRASH_REPORTS_SHOWN]) + more + "."
+
+    crashes, lost = report.get("crash_reports") or [], report.get("display_lost") or []
+    lines = ["", "Display lost at shutdown (the harness was closing the editor; not a crash): " + listed(lost)] if lost else []
     if not crashes:
-        return []
-    more = f" and {len(crashes) - CRASH_REPORTS_SHOWN} more" if len(crashes) > CRASH_REPORTS_SHOWN else ""
-    lines = ["", "Crash reports: " + ", ".join(code(a) for a in crashes[:CRASH_REPORTS_SHOWN]) + more + "."]
+        return lines
+    lines += ["", "Crash reports: " + listed(crashes)]
     ids = ", ".join(f"{code(b['file'])} {code(b['id'])}" for b in report.get("build_ids") or [])
     lines.append(f"Their frames (`<module>+0x<offset>`): `addr2line -f -C -e <module> 0x<offset>`, the module from the "
                  f"artifact `{SYMBOLS_ARTIFACT}` of this run" + (f", whose build IDs must be {ids}." if ids else "."))
