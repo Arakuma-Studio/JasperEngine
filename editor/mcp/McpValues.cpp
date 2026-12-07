@@ -3170,6 +3170,13 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                 "which resamples the offsets so the shape stays.";
         return nullptr;
     }
+    if (component == ComponentType::MeshComponent && propertyName == "numSubmeshes" &&
+        Stream::isGeneratedMesh(scene->scene, scene->scene->getSignature(entity))) {
+        // its generator would set the count back at its next build, dropping what was added
+        error = "numSubmeshes: this Mesh's geometry comes from its Sprite, Tilemap, Mesh Polygon, Terrain, Decal Projector or "
+                "Spline Extrude, which sets the submeshes at every build; edit submeshes[0] (its material) instead.";
+        return nullptr;
+    }
     // one field of a layer: the checks of a whole list (normalizePlayerLayers) that apply to it.
     // The base layer's weight is always 1 (anim layers spec 5.2)
     if (component == ComponentType::AnimationPlayerComponent && propertyName.compare(0, 7, "layers[") == 0) {

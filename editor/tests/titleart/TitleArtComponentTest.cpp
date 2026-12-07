@@ -23,6 +23,7 @@
 #include "component/Transform.h"
 #include "component/UIComponent.h"
 #include "reflect/Reflect.h"
+#include "shader/ShaderVariantCollector.h"
 #include "subsystem/TitleArtSystem.h"
 #include "support/EditorTestSupport.h"
 #include "titleart/TitleArtIO.h"
@@ -31,6 +32,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <filesystem>
+#include <set>
 #include <fstream>
 #include "support/PosixCompat.h"
 
@@ -290,6 +292,34 @@ TEST(TitleArtComponent, ExportCooksTheVariantsOfAPlayingAnimation) {
     title.glowEnabled = false;
     title.title.path = "assets/titles/logo.titleart";
     EXPECT_TRUE(titleArtLiveFeatureSets(title, root).empty());
+}
+
+// A Title Art sprite just made (GameObject > 2D Object > Title Art, before any frame built its
+// quad) exports the title_fx_sprite variants of its Live Effect as a built one does: the collector
+// read the variants only of a Sprite whose submesh count was above 0, and a new one had 0
+TEST(TitleArtComponent, ANewTitleArtSpriteExportsItsLiveEffectVariants) {
+    ASSERT_TRUE(titleArtComponentHeadless().ready);
+    const uint32_t sceneId = titleArtComponentNewScene(SceneType::SCENE_2D);
+    CreateEntityCmd* create = new CreateEntityCmd(titleArtComponentHeadless().project.get(), sceneId, "Logo", EntityCreationType::TITLE_ART_SPRITE);
+    create->setQuiet(true);
+    create->setTitleArt("assets/titles/logo.titleart");
+    CommandHandle::get(sceneId)->addCommandNoMerge(create);
+    const Entity entity = create->getEntity();
+    Scene* scene = titleArtComponentSceneOf(sceneId);
+    ASSERT_EQ(scene->getComponent<MeshComponent>(entity).buffer.getCount(), 0u) << "no frame has built the quad";
+
+    auto collect = [&]() {
+        ShaderVariantContent content;
+        content.registry = scene;
+        content.entities = {entity};
+        std::set<ShaderKey> keys;
+        ShaderVariantCollector::collectScene(scene, content, {}, keys, titleArtComponentHeadless().dir);
+        return keys;
+    };
+    const std::set<ShaderKey> plain = collect();
+    scene->getComponent<TitleArtRendererComponent>(entity).sweepEnabled = true;
+    const std::set<ShaderKey> swept = collect();
+    EXPECT_GT(swept.size(), plain.size()) << "the Sweep Live Effect's title_fx_sprite variants";
 }
 
 TEST(TitleArtComponent, OverridesAreOnePropertyPerName) {

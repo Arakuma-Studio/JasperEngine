@@ -116,3 +116,85 @@ async def test_timeout_names_the_pending_texture(ed: Editor):
     img, _ = await shoot(ed, "scene")
     share = share_near(img, (230, 30, 30))
     ed.check(share > 0.5, f"the Scene view shows the red texture after all ({share:.0%} of the centre red)")
+
+
+# A Sprite whose texture is still loading has no quad yet (MeshSystem builds it once the texture
+# has loaded): the tools that read its material must answer as for a built one. Each row's sprite
+# has an image of its own, never loaded before, so it stays unbuilt for DELAY_MS
+UNBUILT_SPRITE_FX = {"submeshes[0].material.shader": "library:sprite", "submeshes[0].material.shaderFeatures": ["DISSOLVE"]}
+
+
+async def unbuilt_sprite(ed: Editor, scene, name: str, fx: bool = True) -> tuple:
+    texture = write_image(ed, "unbuilt-" + name.lower(), (200, 120, 40))
+    mesh = {"submeshes[0].material.baseColorTexture": texture, **(UNBUILT_SPRITE_FX if fx else {})}
+    made = await ed.call("create_entity", scene=scene, type="sprite", name=name, values={"mesh": mesh})
+    return made["entity_id"], time.monotonic()
+
+
+def still_unbuilt(ed: Editor, since: float, what: str) -> None:
+    # (a harness check, not the product's: the row ran inside the texture's hold)
+    ed.check(time.monotonic() - since < DELAY_MS / 1000 - 1.5, f"{what}: the row ran while the texture loads")
+
+
+async def test_tools_read_an_unbuilt_sprites_material(ed: Editor):
+    scene = (await ed.call("create_scene", name="Unbuilt", type="2D"))["scene"]["id"]
+    await ed.call("select_scene", scene=scene)
+    failures = []
+
+    async def row(name: str, call, check, fx: bool = True):
+        entity, since = await unbuilt_sprite(ed, scene, name, fx)
+        raw = await call(entity)
+        still_unbuilt(ed, since, name)
+        problem = await check(entity, raw)
+        if problem:
+            failures.append(f"{name}: {problem}")
+
+    async def shader_params(entity) -> dict:
+        got = await ed.call("get_entity", scene=scene, entity=entity, components=["mesh"])
+        return (got["components"]["mesh"].get("submeshes[0].material") or {}).get("shaderParams") or {}
+
+    def refused(raw) -> str:
+        return f"refused: {raw.text[:300]}" if raw.is_error else ""
+
+    # set_shader_uniform: into the material's parameters (submesh 0), as for a built sprite
+    async def uniform_check(entity, raw):
+        return refused(raw) or ("" if "dissolveProgress" in await shader_params(entity) else "not in submeshes[0]'s material")
+    await row("UniformAuto", lambda e: ed.call_raw("set_shader_uniform", {"scene": scene, "entity": e, "name": "dissolveProgress", "value": 0.5}),
+              uniform_check)
+    await row("UniformSubmesh", lambda e: ed.call_raw("set_shader_uniform", {"scene": scene, "entity": e, "submesh": 0,
+                                                                             "name": "dissolveProgress", "value": 0.5}), uniform_check)
+
+    async def accepted(entity, raw):
+        return refused(raw)
+    await row("Material", lambda e: ed.call_raw("create_material", {"scene": scene, "entity": e, "path": "materials/unbuilt.material",
+                                                                    "link": False}), accepted)
+    await row("Link", lambda e: ed.call_raw("link_material", {"scene": scene, "entity": e, "material": "materials/unbuilt.material"}),
+              accepted)
+    await row("Fork", lambda e: ed.call_raw("fork_shader", {"scene": scene, "entity": e, "target": "material", "source": "library:sprite",
+                                                            "name": "unbuilt_fork"}), accepted)
+    await row("Frames", lambda e: ed.call_raw("set_sprite_frames", {"scene": scene, "entity": e, "slice": {"columns": 2, "rows": 2}}),
+              accepted)
+    await row("Variant", lambda e: ed.call_raw("get_material_variant", {"scene": scene, "entity": e}), accepted, fx=False)
+
+    # the material's own shader's parameters (its manifest: compiled members come once it draws)
+    async def chain_check(entity, raw):
+        found = (raw.structured or {}) if not raw.is_error else {}
+        parameters = [p.get("member") for p in found.get("parameters", [])]
+        return refused(raw) or ("" if found.get("submesh") == 0 and "dissolveProgress" in parameters
+                                else f"submesh {found.get('submesh')}, parameters {parameters[:8]}")
+    await row("Uniforms", lambda e: ed.call_raw("get_shader_uniforms", {"scene": scene, "entity": e}), chain_check)
+
+    await row("Procedural", lambda e: ed.call_raw("preview_procedural_material", {"scene": scene, "entity": e, "sheet": []}), accepted)
+
+    async def lattice_check(entity, raw):
+        text = refused(raw) or ""
+        return text or ("" if "has no mesh" not in raw.text else f"not bound: {raw.text[:300]}")
+    await row("Lattice", lambda e: ed.call_raw("edit_lattice", {"scene": scene, "create": {"targets": [e], "name": "UnbuiltCage"}}),
+              lattice_check)
+
+    async def pixel_fx_check(entity, raw):
+        return refused(raw)
+    await row("PixelFx", lambda e: ed.call_raw("eval_lua", {"code": "PixelFX.set(object('PixelFx'), 'flash', 0.5) return true",
+                                                            "allow_edit_mode": True}), pixel_fx_check)
+
+    ed.check(not failures, "the tools answer for an unbuilt sprite as for a built one:\n  " + "\n  ".join(failures))

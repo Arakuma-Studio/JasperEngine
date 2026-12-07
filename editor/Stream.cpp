@@ -6909,11 +6909,15 @@ unsigned int editor::Stream::savedSubmeshCount(const MeshComponent& mesh, const 
         return std::max(mesh.numSubmeshes, 2u);
     }
     // a Spline Extrude's template has the one holding its chunks' material only once SplineSystem ran
-    // so has a Sprite or a Mesh Polygon its one (MeshSystem::prepareSpriteMesh, prepareMeshPolygonMesh),
-    // whose material (a texture set right after creating it) a save before that frame keeps
+    // so has a Sprite, a Mesh Polygon, a Tilemap or a Decal Projector its one (prepareSpriteMesh,
+    // prepareMeshPolygonMesh, the tilemap's and the decal's build), whose material (a texture set
+    // right after creating it) a save before that frame keeps
     if (signature.test(registry->getComponentId<SplineExtrudeComponent>()) ||
         signature.test(registry->getComponentId<SpriteComponent>()) ||
-        signature.test(registry->getComponentId<MeshPolygonComponent>())) {
+        signature.test(registry->getComponentId<MeshPolygonComponent>()) ||
+        signature.test(registry->getComponentId<TilemapComponent>()) ||
+        signature.test(registry->getComponentId<TilemapLayerComponent>()) ||
+        signature.test(registry->getComponentId<DecalProjectorComponent>())) {
         return std::max(mesh.numSubmeshes, 1u);
     }
     return mesh.numSubmeshes;
