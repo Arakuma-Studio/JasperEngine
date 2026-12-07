@@ -2966,6 +2966,18 @@ void editor::InspectorWindow::updateMeshShape(MeshComponent& meshComp, MeshSyste
     }
 }
 
+void editor::InspectorWindow::applyPrimitive(SceneProject* sceneProject, const std::vector<Entity>& entities, const PrimitiveParameters& shapeParams){
+    MeshSystem* meshSys = sceneProject->scene->getSystem<MeshSystem>().get();
+    auto* steps = new MultiPropertyCmd();
+    for (Entity entity : entities) {
+        // each GameObject's own mesh (its materials and flags) with the primitive's geometry
+        MeshComponent meshComp = sceneProject->scene->getComponent<MeshComponent>(entity);
+        updateMeshShape(meshComp, meshSys, shapeParams);
+        steps->addCommand(std::make_unique<MeshChangeCmd>(project, sceneProject->id, entity, meshComp));
+    }
+    CommandHandle::get(sceneProject->id)->addCommandNoMerge(steps);
+}
+
 void editor::InspectorWindow::drawNinePatchesPreview(const ImageComponent& img, Texture* texture, Texture* thumbTexture, const ImVec2& size){
     float availWidth = ImGui::GetContentRegionAvail().x;
 
@@ -8542,14 +8554,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
 
         // Create geometry button
         if (ImGui::Button("Apply", ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
-            for (Entity& entity : entities) {
-                std::shared_ptr<jasperengine::MeshSystem> meshSys = sceneProject->scene->getSystem<MeshSystem>();
-                MeshComponent meshComp = sceneProject->scene->getComponent<MeshComponent>(entity);
-
-                updateMeshShape(meshComp, meshSys.get(), shapeParams);
-
-                CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(new MeshChangeCmd(project, sceneProject->id, entities[0], meshComp));
-            }
+            applyPrimitive(sceneProject, entities, shapeParams);
 
             ImGui::CloseCurrentPopup();
         }

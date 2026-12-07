@@ -29,6 +29,7 @@
 #include "export/AssetStripping.h"
 #include "mcp/McpValues.h"
 #include "reflect/Reflect.h"
+#include "subsystem/MeshSystem.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "window/InspectorWindow.h"
@@ -394,6 +395,36 @@ TEST_F(CreateEntityCmdTest, AnAssetsRootChangeTakesAnUnbuiltSpritesTexture) {
     EXPECT_TRUE(fs::exists(dir.path() / "content/textures/only_unbuilt.png")) << "moved into the new Assets folder";
     EXPECT_FALSE(fs::exists(dir.path() / "assets/textures/only_unbuilt.png"));
     EXPECT_EQ(scene->scene->getComponent<MeshComponent>(sprite).submeshes[0].material.baseColorTexture.getPath(), "textures/only_unbuilt.png");
+}
+
+// Create Primitive > Apply with several Meshes selected gives each its own mesh (its materials) with
+// the primitive's geometry, as one undo step. It wrote each selected mesh, reshaped, into the
+// first GameObject, one step each: the first ended with the last one's materials and the others
+// kept their geometry
+TEST_F(CreateEntityCmdTest, CreatePrimitiveAppliesToEverySelectedMesh) {
+    const std::vector<Entity> boxes = {create(EntityCreationType::BOX, "A"), create(EntityCreationType::BOX, "B"),
+                                       create(EntityCreationType::BOX, "C")};
+    for (size_t i = 0; i < boxes.size(); i++)
+        scene->scene->getComponent<MeshComponent>(boxes[i]).submeshes[0].material.baseColorFactor = Vector4((float)i, 0.0f, 0.0f, 1.0f);
+    const unsigned int boxVertices = scene->scene->getComponent<MeshComponent>(boxes[0]).buffer.getCount();
+    PrimitiveParameters sphere;
+    sphere.geometryType = 2;
+    MeshComponent expected;
+    scene->scene->getSystem<MeshSystem>()->createSphere(expected, sphere.sphereRadius, sphere.sphereSlices, sphere.sphereStacks);
+    ASSERT_NE(expected.buffer.getCount(), boxVertices);
+
+    const size_t steps = history()->entries().size();
+    InspectorWindow inspector(project.get());
+    inspector.applyPrimitive(scene, boxes, sphere);
+    EXPECT_EQ(history()->entries().size(), steps + 1) << "one undo step";
+    for (size_t i = 0; i < boxes.size(); i++) {
+        const MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(boxes[i]);
+        EXPECT_EQ(mesh.buffer.getCount(), expected.buffer.getCount()) << "GameObject " << i << " is a sphere";
+        EXPECT_EQ(mesh.submeshes[0].material.baseColorFactor.x, (float)i) << "GameObject " << i << " keeps its material";
+    }
+    ASSERT_TRUE(history()->undo());
+    for (size_t i = 0; i < boxes.size(); i++)
+        EXPECT_EQ(scene->scene->getComponent<MeshComponent>(boxes[i]).buffer.getCount(), boxVertices) << "GameObject " << i << " back";
 }
 
 }
