@@ -26,6 +26,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import ui_input
 from harness import Editor, REPO
 
 EDITOR = {"project": REPO / "tools" / "fixtures" / "pose-animation", "xvfb": "harness", "ui_probe": True}
@@ -275,7 +276,9 @@ async def test_player_layers_mesh_space_rotation(ed: Editor):
     await ed.call("set_properties", entity="Animated", values={"animationplayer": {
         "layers": [{"name": "Base Layer"}, {"name": "Upper Body", "mask": "assets/anim/upper.mask"}]}})
     header = await ui.reveal("player.layers")
-    if "player.layer.1.mask" not in ed.ui_items():
+    # open already when Mask is drawn at all: a Mask clipped at the panel's edge is no reason to click
+    # the header (that would close it)
+    if not ui_input.probe_drawn(ed, "player.layer.1.mask"):
         await ui.click(*center(header))
     # the Mask row to the panel's top, so the row under it is drawn too (revealing the checkbox itself
     # scrolls Mask out above it now that each wheel notch is waited for)
@@ -305,7 +308,7 @@ async def test_model_section(ed: Editor):
     """every sub-clip has its entity animation row (with its clip buttons): no separate Model Clips table"""
     ui = Ui(ed)
     await ui.reveal("model.usePlayer")
-    ed.check("model.clips" not in ed.ui_items(), "no Model Clips table while the entity rows show every clip")
+    ed.check(not ui_input.probe_drawn(ed, "model.clips"), "no Model Clips table while the entity rows show every clip")
     await shot(ed, "03-model-section")
 
 

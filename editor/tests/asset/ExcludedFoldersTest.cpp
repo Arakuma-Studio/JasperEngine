@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -126,29 +127,62 @@ TEST(ExcludedFolders, NothingOutsideTheProject) {
     EXPECT_FALSE(ExcludedFolders::isExcluded(root / "docs"));
 }
 
-// walkers read it on worker threads while the main thread replaces it
+// walkers read it on worker threads while the main thread replaces it: the replacing starts once
+// every reader has read, and goes on until each has read READS_DURING more times (a fixed count of
+// replacements could end before a reader was ever scheduled, #821's run). Every answer is one of
+// the two states, never a torn one
 TEST(ExcludedFolders, ReplacedWhileWalkersRead) {
     ExcludedFoldersReset reset;
     const fs::path root = fs::temp_directory_path() / "je-excluded-root";
+    constexpr int READERS = 4;
+    constexpr size_t READS_DURING = 200;
+    constexpr int MIN_REPLACEMENTS = 200;
+    const auto cap = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     std::atomic<bool> stop{false};
-    std::atomic<size_t> reads{0};
+    std::atomic<size_t> torn{0};
+    std::array<std::atomic<size_t>, READERS> reads{};
     std::vector<std::thread> readers;
-    for (int i = 0; i < 4; i++) {
-        readers.emplace_back([&]() {
+    for (int r = 0; r < READERS; r++) {
+        readers.emplace_back([&, r]() {
             while (!stop.load()) {
                 (void)ExcludedFolders::isExcluded(root / "docs" / "a.png");
-                (void)ExcludedFolders::coveringGlob(root / "tools");
-                reads++;
+                const std::string glob = ExcludedFolders::coveringGlob(root / "tools");
+                if (!glob.empty() && glob != "tools") torn++;
+                reads[r]++;
             }
         });
     }
-    for (int i = 0; i < 2000; i++) {
-        if (i % 2) ExcludedFolders::set(root, {"docs", "tools"});
+    struct Join {
+        std::atomic<bool>& stop;
+        std::vector<std::thread>& threads;
+        ~Join() {
+            stop = true;
+            for (std::thread& thread : threads) thread.join();
+        }
+    } join{stop, readers};
+    const auto everyReader = [&](const std::array<size_t, READERS>& from, size_t atLeast) {
+        for (int r = 0; r < READERS; r++) {
+            if (reads[r].load() < from[r] + atLeast) return r;
+        }
+        return -1;
+    };
+    // the start latch: every reader has read once
+    const std::array<size_t, READERS> none{};
+    for (int starved = everyReader(none, 1); starved >= 0; starved = everyReader(none, 1)) {
+        ASSERT_TRUE(std::chrono::steady_clock::now() < cap) << "reader " << starved << " never read before the replacements";
+        std::this_thread::yield();
+    }
+    std::array<size_t, READERS> before{};
+    for (int r = 0; r < READERS; r++) before[r] = reads[r].load();
+    int replacements = 0;
+    for (int starved = 0; replacements < MIN_REPLACEMENTS || (starved = everyReader(before, READS_DURING)) >= 0; replacements++) {
+        ASSERT_TRUE(std::chrono::steady_clock::now() < cap)
+            << "reader " << starved << " read " << reads[starved].load() - before[starved] << " times during " << replacements
+            << " replacements (" << READS_DURING << " wanted)";
+        if (replacements % 2) ExcludedFolders::set(root, {"docs", "tools"});
         else ExcludedFolders::clear();
     }
-    stop = true;
-    for (std::thread& reader : readers) reader.join();
-    EXPECT_GT(reads.load(), 0u);
+    EXPECT_EQ(torn.load(), 0u) << "an answer neither state gives";
 }
 
 TEST(ExcludedFolders, ProjectYamlEntries) {

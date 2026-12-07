@@ -174,6 +174,8 @@ async def _run_file(path: Path, filt: list[str], results_path: Path, url: str | 
             detail = "".join(tb[-6:]).rstrip()
         if status == "fail" and ed is not None:
             ed.failed = True
+            if wants_ed:
+                ed.save_failed_logs(full)
             if "editor stderr tail" not in detail:
                 detail += "\n" + ed._tail_block(30)
         dt = time.monotonic() - t0

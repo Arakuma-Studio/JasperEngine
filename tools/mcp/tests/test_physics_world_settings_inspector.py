@@ -40,7 +40,10 @@ async def test_scene_world_foldout_and_fast_rotation(ed: Editor):
 
     await ui.reveal("##physics_2d_points_per_meter", INSPECTOR)
     await ui.reveal("##physics_2d_max_rotation", INSPECTOR)
-    ed.check(await ui.find("##physics_2d_warm_starting", INSPECTOR, frames=4) is None, "the World foldout starts closed")
+    # (not drawn at all, rather than drawn but cut at the Inspector's edge)
+    await ui.frames(4)
+    ed.check(not (await ed.call("find_ui_item", label="##physics_2d_warm_starting", window=INSPECTOR)).get("items"),
+             "the World foldout starts closed")
     await ui.click_revealed("World##physics_2d_world", INSPECTOR)
     await ui.reveal("##physics_2d_contact_hertz", INSPECTOR)
     # #441: the Contact Offset row, and the setting through MCP (0 to 0.04)

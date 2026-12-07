@@ -1794,6 +1794,22 @@ it; the next run's `changes` reads it.
   superseded, which built nothing).
 - **Each run**: the same text in the job summaries; per lane the artifacts `ci-report-<lane>` (JSON:
   failures, test counts, commands, timings, disk) and `test-results-<lane>`, kept 14 days.
+- **A crashed editor** (MCP shards): its report folder (`<scratch>/reports/<session>/`: `crash.txt` with
+  every frame and the faulting address, `log-tail.txt`, `journal.txt`) would die with the shard's
+  container, so the harness copies it as the editor closes into `mcp-crash-reports/` of
+  `test-results-mcp-<k>` (`JASPER_MCP_CRASH_DIR`, `tools/mcp/harness.py` `save_crash_reports`): every
+  report of an editor that failed, and a crash of one that passed unless `debug_crash` made it; text
+  files only, 512 KiB each, 10 folders a shard. `mcp-build-ids.txt` beside it holds the GNU build IDs
+  of the editor and `libjasperengine.so` that ran. The comment lists the reports and how to symbolize
+  them: the install is stripped (frames read `<module>+0x<offset>`), so the `linux` job uploads
+  `editor-symbols` (4.3 MB, 14 days): the build tree's symbol tables of both (`objcopy --only-keep-debug`,
+  `tools/ci/editor_install.sh symbols`; function names, no file:line, as a Release build has no DWARF),
+  and `addr2line -f -C -e <module> 0x<offset>` on its file names the frame.
+- **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to
+  `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
+  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), saved when the test fails on the
+  file's editor or as the test's own editor closes; at most 16 MiB a shard. A passing test keeps nothing.
+  The comment names them under the failure.
 
 ```sh
 gh pr checks <N> --watch                       # wait for Check

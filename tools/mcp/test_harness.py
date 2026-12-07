@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,6 +33,7 @@ except ImportError:
 
 sys.path.insert(0, str(HERE))
 
+import harness  # noqa: E402
 from harness import Editor, ProtocolError  # noqa: E402
 
 
@@ -62,7 +66,7 @@ class LostConnection(unittest.TestCase):
         self.check("signal", "it was killed by SIGKILL", "out-of-memory killer")
 
     def test_crash_line(self):
-        self.check("crash", "it was killed by SIGSEGV", "JASPERENGINE CRASH: SIGSEGV (fake) report=crash-reports/fake")
+        self.check("crash", "it was killed by SIGSEGV", "JASPERENGINE CRASH: SIGSEGV (fake) report=")
 
     def test_stdout_closed_while_running(self):
         self.check("close_stdout", "it is still running (pid", "without the editor exiting")
@@ -83,6 +87,112 @@ class LostConnection(unittest.TestCase):
                 raise AssertionError("the hung call answered")
         text = asyncio.run(run())
         self.assertIn("by the harness", text, text)
+
+
+class CrashReports(unittest.TestCase):
+    """An editor's report folders outlive its scratch dir (JASPER_MCP_CRASH_DIR: CI's shard results)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="jasper-crash-reports-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.reports, self.dest = self.tmp / "reports", self.tmp / "saved"
+
+    def folder(self, name: str, files: dict[str, str]) -> None:
+        folder = self.reports / name
+        folder.mkdir(parents=True)
+        for file, text in files.items():
+            (folder / file).write_text(text)
+
+    def saved(self) -> list[str]:
+        return sorted(p.name for p in self.dest.iterdir()) if self.dest.exists() else []
+
+    def test_a_crashed_editor_leaves_its_report(self):
+        os.environ["JASPER_MCP_CRASH_DIR"] = str(self.dest)
+        self.addCleanup(os.environ.pop, "JASPER_MCP_CRASH_DIR", None)
+        lost_text = asyncio.run(lost("crash"))
+        names = self.saved()
+        self.assertEqual(len(names), 1, f"{names}\n{lost_text}")
+        self.assertTrue(names[0].startswith("editor-fake-"), names)
+        self.assertIn("reason: SIGSEGV (fake)", (self.dest / names[0] / "crash.txt").read_text())
+
+    def test_which_folders(self):
+        self.folder("1-real", {"crash.txt": "reason: SIGSEGV\n", "log-tail.txt": "tail\n", "crash.dmp": "dump"})
+        self.folder("2-debug-crash", {"crash.txt": "reason: SIGSEGV\ndeliberate: true\n"})
+        self.folder("3-hang", {"hang-000.txt": "hang: 0\n"})
+        self.assertEqual([p.name for p in harness.save_crash_reports(self.reports, self.dest, "t.py::test_x", False)],
+                         ["t.py_test_x-1-real"], "a passing editor: only a crash that was not a debug_crash")
+        self.assertEqual(sorted(p.name for p in (self.dest / "t.py_test_x-1-real").iterdir()), ["crash.txt", "log-tail.txt"],
+                         "no dump")
+        harness.save_crash_reports(self.reports, self.dest, "t.py::test_x", True)
+        self.assertEqual(self.saved(), ["t.py_test_x-1-real", "t.py_test_x-2-debug-crash", "t.py_test_x-3-hang"],
+                         "a failed editor: every folder")
+
+    def test_bounded(self):
+        self.folder("big", {"crash.txt": "x" * (harness.CRASH_REPORT_FILE_BYTES + 100)})
+        for i in range(harness.CRASH_REPORT_FOLDERS + 2):
+            self.folder(f"f{i:02d}", {"crash.txt": "reason: SIGSEGV\n"})
+        harness.save_crash_reports(self.reports, self.dest, "", False)
+        self.assertEqual(len(self.saved()), harness.CRASH_REPORT_FOLDERS)
+        big = (self.dest / "editor-big" / "crash.txt").read_bytes()
+        self.assertLess(len(big), harness.CRASH_REPORT_FILE_BYTES + 100)
+        self.assertTrue(big.endswith(b"[harness: cut at %d bytes]\n" % harness.CRASH_REPORT_FILE_BYTES))
+
+    def test_nothing_to_save(self):
+        self.assertEqual(harness.save_crash_reports(self.reports, self.dest, "x", True), [])
+        self.assertFalse(self.dest.exists())
+
+
+class FailedLogs(unittest.TestCase):
+    """A failed test's editor logs outlive its scratch dir (JASPER_MCP_LOG_DIR); a passing one's do not."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="jasper-failed-logs-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.dest = self.tmp / "saved"
+        os.environ["JASPER_MCP_LOG_DIR"] = str(self.dest)
+        self.addCleanup(os.environ.pop, "JASPER_MCP_LOG_DIR", None)
+        harness.current_test = "test_x.py::test_y"
+        self.addCleanup(setattr, harness, "current_test", "")
+
+    def saved(self) -> list[str]:
+        return sorted(p.name for p in self.dest.iterdir()) if self.dest.exists() else []
+
+    def test_the_tails_named_by_the_test(self):
+        root = self.tmp / "scratch"
+        root.mkdir()
+        (root / "editor.log").write_bytes(b"old\n" + b"x" * harness.LOG_TAIL_BYTES + b"\nthe end\n")
+        (root / "editor.stderr.log").write_text("stderr\n")
+        out = harness.save_failed_logs(root, self.dest, "test_x.py::test_y")
+        self.assertEqual(out, self.dest / "test_x.py_test_y")
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["editor-log.txt", "editor-stderr.txt", "test.txt"])
+        self.assertEqual((out / "test.txt").read_text(), "test_x.py::test_y\n")
+        log = (out / "editor-log.txt").read_bytes()
+        self.assertTrue(log.startswith(b"[harness: the last %d of " % harness.LOG_TAIL_BYTES), log[:80])
+        self.assertTrue(log.endswith(b"the end\n"))
+        self.assertNotIn(b"old", log)
+        self.assertEqual(harness.save_failed_logs(root, self.dest, "test_x.py::test_y").name, "test_x.py_test_y-2",
+                         "the test's other editor")
+        with unittest.mock.patch.object(harness, "SAVED_LOG_BYTES", 1):
+            self.assertIsNone(harness.save_failed_logs(root, self.dest, "test_x.py::test_z"), "the cap")
+        self.assertEqual(self.saved(), ["test_x.py_test_y", "test_x.py_test_y-2"])
+
+    def test_a_failed_editor_saves_its_logs_once_and_a_passing_one_none(self):
+        async def run(fail: bool, runner_saved: bool) -> None:
+            async with Editor(fake=True, create=True, name="Logs") as ed:
+                await ed.call("editor_status")
+                if runner_saved:   # (run_tests.py, for a failed test on the file's editor)
+                    ed.save_failed_logs("test_x.py::test_earlier")
+                if fail:
+                    raise RuntimeError("the test failed")
+        asyncio.run(run(False, False))
+        self.assertEqual(self.saved(), [])
+        with self.assertRaises(RuntimeError):
+            asyncio.run(run(True, False))
+        self.assertEqual(self.saved(), ["test_x.py_test_y"])
+        self.assertIn("editor-stderr.txt", [p.name for p in (self.dest / "test_x.py_test_y").iterdir()])
+        with self.assertRaises(RuntimeError):
+            asyncio.run(run(True, True))
+        self.assertEqual(self.saved(), ["test_x.py_test_earlier", "test_x.py_test_y"], "not again as it closes")
 
 
 if __name__ == "__main__":

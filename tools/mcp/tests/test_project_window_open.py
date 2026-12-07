@@ -43,12 +43,8 @@ async def shot(ed: Editor, name: str) -> None:
 
 
 async def probe_item(ui: Ui, name: str) -> list[float]:
-    for _ in range(30):
-        await ui.frames(2)
-        rect = ui.ed.ui_items().get(name)
-        if rect:
-            return rect
-    ui.ed.fail(f"{name} is never drawn: {sorted(ui.ed.ui_items())}")
+    # (scrolled to when the Inspector's edge clips it: an earlier test's reveal can leave it scrolled)
+    return await ui.wait_probe(name, frames=60)
 
 
 async def project_file(ui: Ui, name: str, folders=("assets", "mats")) -> list[float]:

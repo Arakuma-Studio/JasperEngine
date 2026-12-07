@@ -208,7 +208,11 @@ def build(args: argparse.Namespace) -> MCPServer:
         if how == "signal":
             os.kill(os.getpid(), signal.SIGKILL)
         if how == "crash":
-            print("JASPERENGINE CRASH: SIGSEGV (fake) report=crash-reports/fake", file=sys.stderr, flush=True)
+            # where the engine's handler writes its report: <working directory>/reports/<session>/
+            folder = Path("reports") / f"fake-{os.getpid()}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "crash.txt").write_text("JasperEngine crash report v1\nreason: SIGSEGV (fake)\nbacktrace:\n")
+            print(f"JASPERENGINE CRASH: SIGSEGV (fake) report={folder.resolve()}", file=sys.stderr, flush=True)
             # (a tool runs off the main thread, where Python cannot set a handler: SIGSEGV's default kills)
             os.kill(os.getpid(), signal.SIGSEGV)
         if how == "close_stdout" and PROTO_FD is not None:

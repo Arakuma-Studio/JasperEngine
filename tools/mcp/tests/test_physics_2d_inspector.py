@@ -43,29 +43,9 @@ class Ui(FrameUi):
         self.ed.fail(f"the Inspector never settles: {last}")
 
     async def reveal(self, name: str):
-        """Wheel notches down the Inspector (from its top) until `name` is drawn whole"""
-        await self.frames()
-        panel = await self.ed.ui_rect("inspector")
-        self.ed.check(panel, "the inspector is drawn")
-        at = ((panel[0] + panel[2]) / 2, (panel[1] + panel[3]) / 2)
-        self.xdo("mousemove", str(int(at[0])), str(int(at[1])))
-        for _ in range(60):
-            self.xdo("click", "4")
-        items, scroll = await self.settled()
-        for _ in range(200):
-            if name in items:
-                return items[name]
-            if scroll[0] >= scroll[1]:
-                break
-            before = scroll[0]
-            self.xdo("click", "5")
-            for _ in range(60):
-                await self.frames(2)
-                items, scroll = self.state()
-                if scroll[0] != before:
-                    break
-            items, scroll = await self.settled()
-        self.ed.fail(f"{name} is never drawn (Inspector scroll {scroll}): {sorted(items)}")
+        """`name` once drawn whole: the Inspector scrolled to it (ui_input.wait_probe)"""
+        await self.settled()
+        return await self.wait_probe(name)
 
     async def project_file(self, name: str, folders=("assets", "physics")):
         await self.ed.call("focus_window", window="project")

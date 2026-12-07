@@ -18186,8 +18186,13 @@ void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char
     auto particleArray = scene->getComponentArray<ParticleSystemComponent>();
     for (size_t i = 0; i < particleArray->size(); i++) {
         const ParticleSystemComponent& particles = particleArray->getComponentFromIndex(i);
-        if (particles.enabled && particles.state && particles.state->effect)
-            visit(isParticleTreeLoaded(particles.state->runtime, particles.state->render), particleArray->getEntity(i), "particles");
+        if (particles.enabled && particles.state && particles.state->effect){
+            // a render made for another key (pixel snapping, fog, the pipelines changed since) is
+            // made again by the next update and draws nothing while its variant builds
+            const particles::ParticleRenderData& rd = particles.state->render;
+            const bool current = !rd.needReload && rd.loadedKey == particleRenderKey(*particles.state->effect);
+            visit(current && isParticleTreeLoaded(particles.state->runtime, rd), particleArray->getEntity(i), "particles");
+        }
     }
 
     // Check LineRendererComponents

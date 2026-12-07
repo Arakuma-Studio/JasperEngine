@@ -2,6 +2,7 @@
 """CI failure reports: collect a lane's results, render the PR comment, post it (design §11).
 
     python3 tools/ci/report.py collect --lane unit [--results build/test-results] [--out <file>]
+    python3 tools/ci/report.py build-ids --out <file> <elf>...
     python3 tools/ci/report.py render --reports <dir> --lanes lanes.json --run-url <url> --sha <sha>
                                       [--advisory "unit mcp"] [--needs needs.json] [--started-at <iso>]
                                       [--prefix "Removed from the merge queue:"] --out comment.md
@@ -111,6 +112,49 @@ ASAN_REPORT_RE = re.compile(r"^asan-(core|editor)$")
 
 # where a lane's repro runs, when that is not the Linux images
 REPRO_WHERE = {"windows": " (Windows, x64 Native Tools shell)", "macos": " (macOS, Xcode)", "ios": " (macOS, Xcode)"}
+
+
+# The editors' crash and hang reports a lane saved in its results (tools/mcp/harness.py save_crash_reports),
+# and the GNU build IDs of the binaries that ran (`build-ids`, tools/ci/mcp_shard.sh): what symbolizes their
+# frames, <module>+0x<offset>
+CRASH_FILE_RE = re.compile(r"^(?:crash|hang-\d{3,6})\.txt$")
+BUILD_ID_RE = re.compile(r"^[0-9a-f]{8,128}$")
+CRASH_REPORTS_SHOWN = 4
+# each failed MCP test's editor logs (tools/mcp/harness.py save_failed_logs): <dir>/<test>/test.txt names it
+FAILED_LOGS_DIR = "mcp-failed-logs"
+# the editor's and the engine library's symbol tables (ci.yml's linux job): the install is stripped
+SYMBOLS_ARTIFACT = "editor-symbols"
+
+
+def gnu_build_id(path: Path) -> str:
+    """The GNU build ID (the NT_GNU_BUILD_ID note) of an ELF file in hex; "" for none or not ELF."""
+    import struct
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if len(head) < 52 or head[:4] != b"\x7fELF":
+            return ""
+        wide, end = head[4] == 2, "<" if head[5] == 1 else ">"
+        phoff = struct.unpack_from(end + ("Q" if wide else "I"), head, 32 if wide else 28)[0]
+        phentsize, phnum = struct.unpack_from(end + "HH", head, 54 if wide else 42)
+        for i in range(phnum):
+            f.seek(phoff + i * phentsize)
+            ph = f.read(phentsize)
+            if wide:
+                kind, _, offset, _, _, size = struct.unpack_from(end + "IIQQQQ", ph)
+            else:
+                kind, offset, _, _, size = struct.unpack_from(end + "IIIII", ph)
+            if kind != 4:   # PT_NOTE
+                continue
+            f.seek(offset)
+            notes = f.read(min(size, 1 << 16))
+            at = 0
+            while at + 12 <= len(notes):
+                namesz, descsz, note = struct.unpack_from(end + "III", notes, at)
+                desc = at + 12 + (namesz + 3) // 4 * 4
+                if note == 3 and notes[at + 12:at + 12 + namesz] == b"GNU\0":   # NT_GNU_BUILD_ID
+                    return notes[desc:desc + descsz].hex()
+                at = desc + (descsz + 3) // 4 * 4
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -813,6 +857,24 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
         dropped = len(failures) - MAX_REPORT_FAILURES
         failures = failures[:MAX_REPORT_FAILURES] + [make_failure("infra", f"{dropped} more failures not kept", "", "", repro)]
 
+    saved_logs: dict[str, list[str]] = {}
+    for named in sorted(results.glob(f"{FAILED_LOGS_DIR}/*/test.txt"))[:MAX_FILES]:
+        test = (read_lines(named) or [""])[0].strip()
+        saved_logs.setdefault(test, []).extend(p.relative_to(results).as_posix() for p in sorted(named.parent.iterdir())
+                                                if p.is_file() and p.name != "test.txt")
+    for f in failures:
+        if f["kind"] == "test" and saved_logs.get(f["title"]):
+            f["logs"] = saved_logs[f["title"]][:4]
+
+    crash_reports = [p.relative_to(results).as_posix() for p in files if CRASH_FILE_RE.match(p.name)]
+    build_ids = []
+    for path in files:
+        if path.name.endswith("build-ids.txt"):
+            for line in read_lines(path)[:10]:
+                build_id, _, binary = line.strip().partition(" ")
+                if BUILD_ID_RE.match(build_id) and binary:
+                    build_ids.append({"id": build_id, "file": Path(binary).name})
+
     data = {
         "lane": lane,
         "status": status,
@@ -826,6 +888,9 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
     }
     if left_out:
         data["left_out"] = left_out
+    if crash_reports:
+        data["crash_reports"] = crash_reports[:20]
+        data["build_ids"] = build_ids[:10]
     try:
         tb = time_budget()
         summary = tb.lane_summary(lane, files, "\n".join(commands)) if tb else None
@@ -879,7 +944,9 @@ def sanitise_report(data) -> dict | None:
         if isinstance(f, dict) and len(failures) < 500:
             failures.append({"kind": f.get("kind") if f.get("kind") in KINDS else "infra",
                              "title": text_field(f.get("title"), 2000), "location": text_field(f.get("location"), 500),
-                             "excerpt": text_field(f.get("excerpt"), 20000), "repro": text_field(f.get("repro"), 2000)})
+                             "excerpt": text_field(f.get("excerpt"), 20000), "repro": text_field(f.get("repro"), 2000),
+                             "logs": [text_field(a, 300) for a in f["logs"][:4] if isinstance(a, str)]
+                             if isinstance(f.get("logs"), list) else []})
     timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
     return {
         "lane": data["lane"], "status": status, "sha": text_field(data.get("sha"), 64),
@@ -894,6 +961,12 @@ def sanitise_report(data) -> dict | None:
         "left_out": [{"file": text_field(x.get("file"), 300), "reason": text_field(x.get("reason"), 500)}
                      for x in (data.get("left_out") or [])[:200] if isinstance(x, dict)]
         if isinstance(data.get("left_out"), list) else [],
+        "crash_reports": [text_field(a, 300) for a in (data.get("crash_reports") or [])[:20] if isinstance(a, str)]
+        if isinstance(data.get("crash_reports"), list) else [],
+        "build_ids": [{"id": b["id"], "file": text_field(b.get("file"), 100)}
+                      for b in (data.get("build_ids") or [])[:10]
+                      if isinstance(b, dict) and isinstance(b.get("id"), str) and BUILD_ID_RE.match(b["id"])]
+        if isinstance(data.get("build_ids"), list) else [],
         **({"time": sanitise_time(data["time"])} if isinstance(data.get("time"), dict) and sanitise_time(data["time"]) else {}),
     }
 
@@ -1075,7 +1148,7 @@ def render_failure(f: dict, run_url: str, where: str = "") -> list[str]:
     excerpt = [clip(l) for l in f["excerpt"].splitlines()]
     while excerpt and not excerpt[0].strip():
         excerpt.pop(0)
-    room = FAILURE_LINES - 5   # title, two fences, Reproduce, the "more lines" note
+    room = FAILURE_LINES - 5 - bool(f.get("logs"))   # title, two fences, Reproduce, the "more lines" note, the logs
     if excerpt:
         if len(excerpt) > room:
             cut = len(excerpt) - room
@@ -1085,6 +1158,8 @@ def render_failure(f: dict, run_url: str, where: str = "") -> list[str]:
         else:
             out += fence(excerpt)
     out.append(f"Reproduce{where}: {code(f['repro'])}" if f["repro"] else "Reproduce: see the job's log")
+    if f.get("logs"):
+        out.append("Editor logs: " + ", ".join(code(a) for a in f["logs"]))
     return out
 
 
@@ -1108,7 +1183,20 @@ def lane_parts(report: dict, label: str, run_url: str, title: str = "") -> tuple
     evidence = f"Evidence: artifact `test-results-{report['lane']}`"
     if logs:
         evidence += " (" + ", ".join(code(a) for a in logs) + ")"
-    return head, units, [evidence, ""], len(report["failures"])
+    return head, units, [evidence, *crash_lines(report), ""], len(report["failures"])
+
+
+def crash_lines(report: dict) -> list[str]:
+    """Where the lane's crash reports are in its results, and what symbolizes their frames."""
+    crashes = report.get("crash_reports") or []
+    if not crashes:
+        return []
+    more = f" and {len(crashes) - CRASH_REPORTS_SHOWN} more" if len(crashes) > CRASH_REPORTS_SHOWN else ""
+    lines = ["", "Crash reports: " + ", ".join(code(a) for a in crashes[:CRASH_REPORTS_SHOWN]) + more + "."]
+    ids = ", ".join(f"{code(b['file'])} {code(b['id'])}" for b in report.get("build_ids") or [])
+    lines.append(f"Their frames (`<module>+0x<offset>`): `addr2line -f -C -e <module> 0x<offset>`, the module from the "
+                 f"artifact `{SYMBOLS_ARTIFACT}` of this run" + (f", whose build IDs must be {ids}." if ids else "."))
+    return lines
 
 
 def more_note(report_lane: str, hidden: int, run_url: str) -> list[str]:
@@ -1447,6 +1535,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--lane", required=True)
     c.add_argument("--results", type=Path, default=Path("build/test-results"))
     c.add_argument("--out", type=Path)
+    b = sub.add_parser("build-ids", help="write the GNU build ID of each binary, a line each: <id|none> <path>")
+    b.add_argument("binaries", nargs="+", type=Path)
+    b.add_argument("--out", type=Path, required=True)
     r = sub.add_parser("render", help="the PR comment from every lane's report")
     r.add_argument("--reports", type=Path, required=True)
     r.add_argument("--lanes", type=Path, required=True)
@@ -1482,6 +1573,17 @@ def main(argv: list[str] | None = None) -> int:
         out = args.out or args.results / "ci-report" / f"{args.lane}.json"
         data = collect(args.lane, args.results, out)
         print(f"report.py: {args.lane} {data['status']}: {len(data['failures'])} failures, {data['tests']['ran']} tests ran -> {out}")
+        return 0
+    if args.command == "build-ids":
+        lines = []
+        for binary in args.binaries:
+            try:
+                lines.append(f"{gnu_build_id(binary) or 'none'} {binary}")
+            except Exception as error:  # noqa: BLE001  (a record, never the shard's failure)
+                lines.append(f"none {binary} ({error.strerror if isinstance(error, OSError) else repr(error)})")
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print("report.py: build IDs\n" + "\n".join(lines))
         return 0
     if args.command == "render":
         advisory = args.advisory
