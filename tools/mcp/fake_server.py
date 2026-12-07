@@ -279,6 +279,14 @@ def main() -> None:
             os.environ["DISPLAY"] = disp
             log(f"started Xvfb on {disp}")
 
+    # FAKE_SLOW_EXIT=<seconds> (harness self-test): like an editor busy in a long draw as its client closes,
+    # it ends <seconds> after its stdin does, a SIGTERM meanwhile only asking it to stop; its display (a
+    # stand-in child in its process group, as the editor's Xvfb is) must outlive it: editor.log says
+    slow_exit = float(os.environ.get("FAKE_SLOW_EXIT") or 0)
+    if slow_exit:
+        display = subprocess.Popen(["sleep", "600"], preexec_fn=die_with_parent)
+        signal.signal(signal.SIGTERM, lambda *_: log("SIGTERM: stopping after the draw"))
+
     server = build(args)
     port = args.http_port or args.mcp_port
     log(f"serving {'http :' + str(port) if port else 'stdio'}; project={args.project or args.create}")
@@ -309,6 +317,10 @@ def main() -> None:
             await low.run(r, w, low.create_initialization_options())
 
     anyio.run(run)
+    if slow_exit:
+        time.sleep(slow_exit)
+        with open("editor.log", "a") as editor_log:
+            editor_log.write(f"fake editor log: display alive at exit: {display.poll() is None}\n")
 
 if __name__ == "__main__":
     main()

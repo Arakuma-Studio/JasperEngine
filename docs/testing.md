@@ -1804,7 +1804,13 @@ it; the next run's `changes` reads it.
   them: the install is stripped (frames read `<module>+0x<offset>`), so the `linux` job uploads
   `editor-symbols` (4.3 MB, 14 days): the build tree's symbol tables of both (`objcopy --only-keep-debug`,
   `tools/ci/editor_install.sh symbols`; function names, no file:line, as a Release build has no DWARF),
-  and `addr2line -f -C -e <module> 0x<offset>` on its file names the frame.
+  and `addr2line -f -C -e <module> 0x<offset>` on its file names the frame. A `crash.txt` with no signal
+  that says the X display was lost, written after the harness began closing that editor, is no crash:
+  the harness marks it (`harness.txt`) and the comment lists it apart, as "display lost at shutdown".
+  (The harness stops an editor that outlives its client's grace with SIGTERM, then SIGKILL, to the
+  editor alone, and its process group, which holds the Xvfb it forked, only once it has exited.)
+- **A test's own output** in an MCP shard's log (what it prints before its `PASS`/`FAIL`/`SKIP` line)
+  is never read as a build error: a passing test that prints an expected `error: ...` is no failure.
 - **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to
   `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
   `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), saved when the test fails on the
