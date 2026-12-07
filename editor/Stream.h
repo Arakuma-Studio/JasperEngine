@@ -444,6 +444,10 @@ namespace jasperengine::editor {
         // True when a mesh's geometry is rebuilt on load from its sprite, tilemap, mesh
         // polygon or terrain component, so its buffers and bones must not be serialized.
         static bool isGeneratedMesh(const EntityRegistry* registry, Signature signature);
+        // a generated mesh whose generator also sets its submesh count at every build (a Sprite, a
+        // Mesh Polygon, a Decal Projector, a Terrain): a count set by hand is dropped then. A free
+        // Tilemap's tileset rects and a Spline Extrude's material slots use the count they are given
+        static bool generatorSetsSubmeshes(const EntityRegistry* registry, Signature signature);
         // the submeshes a save writes and the code generates: what the mesh's generator leaves
         // it with, whether or not it ran yet
         static unsigned int savedSubmeshCount(const MeshComponent& mesh, const EntityRegistry* registry, Signature signature);

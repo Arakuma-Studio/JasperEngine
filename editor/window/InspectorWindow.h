@@ -655,6 +655,12 @@ namespace jasperengine::editor{
         // The overridden names matching a property row (exact, "*", or nested in it), per entity:
         // as stored (a script property by class), for the row's name (by index)
         std::vector<std::string> prefabOverridesOf(SceneProject* sceneProject, Entity entity, ComponentType type, const std::string& property) const;
+        // whether the Mesh rows offer Add Submesh for these GameObjects: not when a component sets
+        // one's submesh count at every build (Stream::generatorSetsSubmeshes: what was added would be
+        // dropped), at any count, nor when a counted submesh is generated (a Terrain's half resolution one)
+        static bool offersAddSubmesh(Scene* scene, const std::vector<Entity>& entities);
+        // Create Primitive > Apply: every selected Mesh gets the primitive's geometry, one undo step
+        void applyPrimitive(SceneProject* sceneProject, const std::vector<Entity>& entities, const PrimitiveParameters& shapeParams);
         // The overridden property names a row's Apply/Revert covers: the row's property, the
         // ones inside it ("clips[0]" covers "clips[0].clip" and its "clips[0].guid") and the one it
         // is part of

@@ -28,8 +28,11 @@
 #include "component/Transform.h"
 #include "export/AssetStripping.h"
 #include "mcp/McpValues.h"
+#include "reflect/Reflect.h"
+#include "subsystem/MeshSystem.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
+#include "window/InspectorWindow.h"
 
 #include <gtest/gtest.h>
 
@@ -200,40 +203,64 @@ TEST_F(CreateEntityCmdTest, AnUnbuiltSpritesShaderParametersAreItsShaders) {
     EXPECT_EQ(stored->second.x, 1.0f) << "a choice set by its name stores its index";
 }
 
-// What GameObject > Create and Add Component make on a Mesh whose geometry a frame builds (a
-// Sprite, a Mesh Polygon, a Tilemap) has the submesh count the saved GameObject loads with: its
-// material in submeshes[0] is then the mesh's to every reader before that frame. They had 0 where a
-// load gives 1, and the readers that walk the count missed it
+// What GameObject > Create and Add Component make on a Mesh whose geometry a component generates
+// (Stream::isGeneratedMesh: a Sprite, Tilemap, Mesh Polygon, Terrain, Decal Projector, Spline
+// Extrude) has the submesh count the saved GameObject loads with: its material in submeshes[0] is
+// then the mesh's to every reader and every save before the first build. Every kind of both menus,
+// so a kind added later is held to it too. They had 0 where a load gives 1 (2 for a Terrain), and
+// the readers that walk the count, and a save of a Decal Projector, missed the material
 TEST_F(CreateEntityCmdTest, AGeneratedMeshHasTheSubmeshCountItLoadsWith) {
-    struct Kind { EntityCreationType type; const char* name; };
-    const std::vector<Kind> kinds = {
-        {EntityCreationType::SPRITE, "Sprite"}, {EntityCreationType::SPRITE_BATCH, "Sprite Batch"},
-        {EntityCreationType::FLUID_SIMULATION, "Fluid"}, {EntityCreationType::TITLE_ART_SPRITE, "Title Art"},
-        {EntityCreationType::MESH_POLYGON, "Mesh Polygon"}, {EntityCreationType::TILEMAP, "Free Tilemap"}};
-    for (const Kind& kind : kinds) {
-        const Entity entity = create(kind.type, kind.name);
-        const MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(entity);
-        EXPECT_EQ(mesh.buffer.getCount(), 0u) << kind.name << ": no frame has built the geometry";
-        EXPECT_EQ(mesh.numSubmeshes, Stream::savedSubmeshCount(mesh, scene->scene, scene->scene->getSignature(entity))) << kind.name;
-        EXPECT_EQ(mesh.numSubmeshes, 1u) << kind.name;
+    auto check = [&](Entity made, const std::string& what, std::vector<std::string>& checked) {
+        const MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(made);
+        const Signature signature = scene->scene->getSignature(made);
+        if (!mesh || !Stream::isGeneratedMesh(scene->scene, signature)) return;
+        checked.push_back(what);
+        EXPECT_GT(mesh->numSubmeshes, 0u) << what;
+        EXPECT_EQ(mesh->numSubmeshes, Stream::savedSubmeshCount(*mesh, scene->scene, signature)) << what;
+    };
+
+    // GameObject > Create: every EntityCreationType
+    std::vector<std::string> created;
+    for (int t = 0; t < (int)EntityCreationType::COUNT; t++) {
+        const size_t before = scene->entities.size();
+        auto* cmd = new CreateEntityCmd(project.get(), scene->id, "Kind" + std::to_string(t), (EntityCreationType)t);
+        cmd->setQuiet(true);
+        if (!history()->addCommandNoMerge(cmd)) continue;
+        const std::vector<Entity> made(scene->entities.begin() + (std::ptrdiff_t)before, scene->entities.end());
+        for (Entity entity : made) check(entity, "EntityCreationType " + std::to_string(t), created);
     }
-    // Add Component: a Mesh, then a Sprite on it
-    const Entity added = create(EntityCreationType::EMPTY, "Added");
-    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, added, ComponentType::MeshComponent)));
-    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, added, ComponentType::SpriteComponent)));
-    EXPECT_EQ(scene->scene->getComponent<MeshComponent>(added).numSubmeshes, 1u) << "Add Component";
+    EXPECT_GE(created.size(), 9u) << "Sprite, Sprite Batch, Fluid, Title Art, Mesh Polygon, Free Tilemap, Tilemap Layer, Decal "
+                                     "Projector, Terrain at least";
+
+    // Add Component: a Mesh, then each component type on it (every reflected one: Add Component adds
+    // only those, so a new component is in this list once it can be added)
+    std::vector<std::string> added;
+    for (const reflect::ComponentDesc* desc : reflect::all()) {
+        const ComponentType type = desc->type;
+        const int c = (int)type;
+        if (type == ComponentType::MeshComponent || type == ComponentType::Transform) continue;
+        const Entity entity = create(EntityCreationType::GAMEOBJECT, "Added" + std::to_string(c));
+        if (!history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, entity, ComponentType::MeshComponent))) continue;
+        if (!history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, entity, type))) continue;
+        check(entity, Catalog::getComponentName(type, true), added);
+    }
+    EXPECT_GE(added.size(), 6u) << "Sprite, Tilemap, Tilemap Layer, Mesh Polygon, Decal Projector, Spline Extrude at least";
 }
 
 // A texture assigned to a Sprite before a frame builds its quad (an MCP call right after
 // create_entity, a drop before the texture loaded) is a reference like any other: moving the file
 // takes the Sprite along, a save writes its GUID, Referenced Only ships it and Find References
-// (and a delete's warning) lists it. Each walk read only the submeshes below the count (0 then)
+// (and a delete's warning) lists it. Each walk read only the submeshes below the count (0 then), and a
+// Decal Projector's save wrote none
 TEST_F(CreateEntityCmdTest, AnUnbuiltSpritesTextureIsAReferenceFromTheStart) {
-    struct Kind { EntityCreationType type; const char* name; };
+    // `added`: on an empty GameObject, Add Component of it (and of a Mesh first, unless it brings its own)
+    struct Kind { EntityCreationType type; const char* name; std::vector<ComponentType> added; };
     const std::vector<Kind> kinds = {
-        {EntityCreationType::SPRITE, "Sprite"}, {EntityCreationType::SPRITE_BATCH, "Sprite Batch"},
-        {EntityCreationType::FLUID_SIMULATION, "Fluid"}, {EntityCreationType::MESH_POLYGON, "Mesh Polygon"},
-        {EntityCreationType::EMPTY, "Add Component"}};
+        {EntityCreationType::SPRITE, "Sprite", {}}, {EntityCreationType::SPRITE_BATCH, "Sprite Batch", {}},
+        {EntityCreationType::FLUID_SIMULATION, "Fluid", {}}, {EntityCreationType::MESH_POLYGON, "Mesh Polygon", {}},
+        {EntityCreationType::DECAL_PROJECTOR, "Decal Projector", {}},
+        {EntityCreationType::EMPTY, "Add Component Sprite", {ComponentType::MeshComponent, ComponentType::SpriteComponent}},
+        {EntityCreationType::EMPTY, "Add Component Decal Projector", {ComponentType::DecalProjectorComponent}}};
     AssetStrippingSettings stripping;
     stripping.mode = AssetStrippingMode::ReferencedOnly;
     project->setAssetStripping(stripping);
@@ -249,10 +276,8 @@ TEST_F(CreateEntityCmdTest, AnUnbuiltSpritesTextureIsAReferenceFromTheStart) {
         ASSERT_FALSE(guid.isNull());
 
         const Entity entity = create(kind.type, kind.name);
-        if (kind.type == EntityCreationType::EMPTY) {
-            ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, entity, ComponentType::MeshComponent)));
-            ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, entity, ComponentType::SpriteComponent)));
-        }
+        for (ComponentType type : kind.added)
+            ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, entity, type)));
         MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(entity);
         ASSERT_EQ(mesh.buffer.getCount(), 0u) << "no frame has built the quad";
         mesh.submeshes[0].material.baseColorTexture = Texture(file);
@@ -276,32 +301,130 @@ TEST_F(CreateEntityCmdTest, AnUnbuiltSpritesTextureIsAReferenceFromTheStart) {
         std::ifstream in(saved, std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         EXPECT_NE(text.find(guid.str()), std::string::npos) << "the saved scene names the texture by its GUID";
-        EXPECT_NE(text.find(moved), std::string::npos);
+        EXPECT_NE(text.find(moved), std::string::npos) << "the saved scene has the material (a Decal Projector's had no submesh "
+                                                          "written: its texture was gone on reload)";
     }
 }
 
-// A Mesh whose generator has not run keeps its material in submeshes[0] below a count of 0 (a
-// Decal Projector just made). The Inspector's Add Submesh on it is a Change Mesh step; undo gives
-// the material back. The step's snapshot held only the submeshes below the count, so the undo left
-// slot 0 empty
+// A Mesh with no submesh counted can still hold a material in submeshes[0] (a Mesh added by Add
+// Component, its material set before any geometry). The Inspector's Add Submesh on it is a Change
+// Mesh step; undo gives the material back. The step's snapshot held only the submeshes below the
+// count, so the undo left slot 0 empty
 TEST_F(CreateEntityCmdTest, ChangeMeshUndoKeepsTheMaterialOfAMeshNotGeneratedYet) {
-    const Entity decal = create(EntityCreationType::DECAL_PROJECTOR, "Decal");
-    MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(decal);
-    ASSERT_EQ(mesh.numSubmeshes, 0u) << "no frame has built it";
-    mesh.submeshes[0].material.baseColorTexture = Texture("textures/decal.png");
+    const Entity plain = create(EntityCreationType::GAMEOBJECT, "Plain");
+    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, plain, ComponentType::MeshComponent)));
+    MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(plain);
+    ASSERT_EQ(mesh.numSubmeshes, 0u) << "no submesh counted";
+    mesh.submeshes[0].material.baseColorTexture = Texture("textures/plain.png");
 
     // what Add Submesh hands the step
     MeshComponent changed = mesh;
     changed.submeshes[changed.numSubmeshes] = Submesh();
     changed.numSubmeshes++;
-    ASSERT_TRUE(history()->addCommandNoMerge(new MeshChangeCmd(project.get(), scene->id, decal, changed)));
-    EXPECT_EQ(scene->scene->getComponent<MeshComponent>(decal).numSubmeshes, 1u);
+    ASSERT_TRUE(history()->addCommandNoMerge(new MeshChangeCmd(project.get(), scene->id, plain, changed)));
+    EXPECT_EQ(scene->scene->getComponent<MeshComponent>(plain).numSubmeshes, 1u);
     ASSERT_TRUE(history()->undo());
-    const MeshComponent& undone = scene->scene->getComponent<MeshComponent>(decal);
+    const MeshComponent& undone = scene->scene->getComponent<MeshComponent>(plain);
     EXPECT_EQ(undone.numSubmeshes, 0u);
-    EXPECT_EQ(undone.submeshes[0].material.baseColorTexture.getPath(), "textures/decal.png");
+    EXPECT_EQ(undone.submeshes[0].material.baseColorTexture.getPath(), "textures/plain.png");
     ASSERT_TRUE(history()->redo());
-    EXPECT_EQ(scene->scene->getComponent<MeshComponent>(decal).numSubmeshes, 1u);
+    EXPECT_EQ(scene->scene->getComponent<MeshComponent>(plain).numSubmeshes, 1u);
+}
+
+// A Sprite, Mesh Polygon, Decal Projector or Terrain sets its Mesh's submesh count at every build: a count
+// set by hand (set_properties numSubmeshes, as the Inspector's Add Submesh did) was dropped then,
+// with whatever was added. It is refused with the reason, and the Inspector does not offer it; a mesh
+// of its own, or a free Tilemap (whose tileset rects use the count), still takes it
+TEST_F(CreateEntityCmdTest, AGeneratedMeshsSubmeshCountIsRefusedByHand) {
+    const std::string name = "numSubmeshes";
+    for (EntityCreationType type : {EntityCreationType::SPRITE, EntityCreationType::DECAL_PROJECTOR, EntityCreationType::MESH_POLYGON}) {
+        const Entity entity = create(type, "Generated");
+        const PropertyData property = Catalog::getProperty(scene->scene, entity, ComponentType::MeshComponent, name);
+        std::string error;
+        Command* cmd = mcp::McpValues::buildPropertyCommand(project.get(), scene->id, entity, ComponentType::MeshComponent, name, property,
+                                                            mcp::Json(2), error);
+        EXPECT_EQ(cmd, nullptr);
+        delete cmd;
+        EXPECT_NE(error.find("submeshes[0]"), std::string::npos) << error;
+        EXPECT_EQ(scene->scene->getComponent<MeshComponent>(entity).numSubmeshes, 1u);
+    }
+    // nor does the Inspector offer Add Submesh for one, at any count
+    for (EntityCreationType type : {EntityCreationType::SPRITE, EntityCreationType::FLUID_SIMULATION, EntityCreationType::TITLE_ART_SPRITE,
+                                    EntityCreationType::MESH_POLYGON, EntityCreationType::DECAL_PROJECTOR, EntityCreationType::TERRAIN}) {
+        const Entity entity = create(type, "Generated");
+        EXPECT_FALSE(InspectorWindow::offersAddSubmesh(scene->scene, {entity})) << (int)type;
+        scene->scene->getComponent<MeshComponent>(entity).numSubmeshes = 0;
+        EXPECT_FALSE(InspectorWindow::offersAddSubmesh(scene->scene, {entity})) << (int)type << " at count 0";
+    }
+    // a free Tilemap's tileset rects use the count it is given (a second texture in submeshes[1])
+    const Entity tilemap = create(EntityCreationType::TILEMAP, "Tilemap");
+    EXPECT_TRUE(InspectorWindow::offersAddSubmesh(scene->scene, {tilemap}));
+    {
+        const PropertyData property = Catalog::getProperty(scene->scene, tilemap, ComponentType::MeshComponent, name);
+        std::string error;
+        Command* cmd = mcp::McpValues::buildPropertyCommand(project.get(), scene->id, tilemap, ComponentType::MeshComponent, name, property,
+                                                            mcp::Json(2), error);
+        EXPECT_NE(cmd, nullptr) << error;
+        delete cmd;
+    }
+    const Entity box = create(EntityCreationType::BOX, "Box");
+    EXPECT_TRUE(InspectorWindow::offersAddSubmesh(scene->scene, {box}));
+    const PropertyData property = Catalog::getProperty(scene->scene, box, ComponentType::MeshComponent, name);
+    std::string error;
+    Command* cmd = mcp::McpValues::buildPropertyCommand(project.get(), scene->id, box, ComponentType::MeshComponent, name, property,
+                                                        mcp::Json(2), error);
+    EXPECT_NE(cmd, nullptr) << error;
+    delete cmd;
+}
+
+// Changing the Assets folder (Project Settings) moves the files the project references into the new
+// one and rewrites the references: a texture only a just-created Sprite uses is one of them. The
+// change collects the references by the same walk, which missed it (left behind, the Sprite broken)
+TEST_F(CreateEntityCmdTest, AnAssetsRootChangeTakesAnUnbuiltSpritesTexture) {
+    fs::create_directories(dir.path() / "assets/textures");
+    std::ofstream(dir.path() / "assets/textures/only_unbuilt.png", std::ios::binary) << "png only";
+    project->onAssetFilesChanged(project->getAssetDatabase().importAssets(dir.path() / "assets/textures/only_unbuilt.png"));
+    const Entity sprite = create(EntityCreationType::SPRITE, "Hero");
+    MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(sprite);
+    ASSERT_EQ(mesh.buffer.getCount(), 0u) << "no frame has built the quad";
+    mesh.submeshes[0].material.baseColorTexture = Texture("textures/only_unbuilt.png");
+    scene->isModified = true;
+
+    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir());
+    ASSERT_TRUE(change.ok()) << change.refusal();
+    EXPECT_TRUE(fs::exists(dir.path() / "content/textures/only_unbuilt.png")) << "moved into the new Assets folder";
+    EXPECT_FALSE(fs::exists(dir.path() / "assets/textures/only_unbuilt.png"));
+    EXPECT_EQ(scene->scene->getComponent<MeshComponent>(sprite).submeshes[0].material.baseColorTexture.getPath(), "textures/only_unbuilt.png");
+}
+
+// Create Primitive > Apply with several Meshes selected gives each its own mesh (its materials) with
+// the primitive's geometry, as one undo step. It wrote each selected mesh, reshaped, into the
+// first GameObject, one step each: the first ended with the last one's materials and the others
+// kept their geometry
+TEST_F(CreateEntityCmdTest, CreatePrimitiveAppliesToEverySelectedMesh) {
+    const std::vector<Entity> boxes = {create(EntityCreationType::BOX, "A"), create(EntityCreationType::BOX, "B"),
+                                       create(EntityCreationType::BOX, "C")};
+    for (size_t i = 0; i < boxes.size(); i++)
+        scene->scene->getComponent<MeshComponent>(boxes[i]).submeshes[0].material.baseColorFactor = Vector4((float)i, 0.0f, 0.0f, 1.0f);
+    const unsigned int boxVertices = scene->scene->getComponent<MeshComponent>(boxes[0]).buffer.getCount();
+    PrimitiveParameters sphere;
+    sphere.geometryType = 2;
+    MeshComponent expected;
+    scene->scene->getSystem<MeshSystem>()->createSphere(expected, sphere.sphereRadius, sphere.sphereSlices, sphere.sphereStacks);
+    ASSERT_NE(expected.buffer.getCount(), boxVertices);
+
+    const size_t steps = history()->entries().size();
+    InspectorWindow inspector(project.get());
+    inspector.applyPrimitive(scene, boxes, sphere);
+    EXPECT_EQ(history()->entries().size(), steps + 1) << "one undo step";
+    for (size_t i = 0; i < boxes.size(); i++) {
+        const MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(boxes[i]);
+        EXPECT_EQ(mesh.buffer.getCount(), expected.buffer.getCount()) << "GameObject " << i << " is a sphere";
+        EXPECT_EQ(mesh.submeshes[0].material.baseColorFactor.x, (float)i) << "GameObject " << i << " keeps its material";
+    }
+    ASSERT_TRUE(history()->undo());
+    for (size_t i = 0; i < boxes.size(); i++)
+        EXPECT_EQ(scene->scene->getComponent<MeshComponent>(boxes[i]).buffer.getCount(), boxVertices) << "GameObject " << i << " back";
 }
 
 }

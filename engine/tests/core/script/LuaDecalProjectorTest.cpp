@@ -73,6 +73,8 @@ TEST(LuaDecalProjector, HandleAddsAndEditsTheComponent){
     ASSERT_NE(mesh, nullptr);
     EXPECT_EQ(mesh->submeshes[0].material.alphaMode, MaterialAlphaMode::BLEND);
     EXPECT_FALSE(mesh->castShadows);
+    // with its one submesh from the start, as a loaded one: its material is the mesh's before the first build
+    EXPECT_EQ(mesh->numSubmeshes, 1u);
 }
 
 TEST(LuaDecalProjector, BadValuesAreRefused){
