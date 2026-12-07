@@ -72,6 +72,9 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     Engine::systemPause();
     const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     Engine::systemResume();
+    // the pause took the focus: back, as a platform gives it on return
+    Engine::systemFocusChanged(true);
+    Engine::systemFocus(true);
     EXPECT_EQ(log.count(D_LOG_WARN, "SaveGame: \"slot1\" was not written before the app paused (2 s)"), 1u);
     EXPECT_GE(waited, 1.9);
 

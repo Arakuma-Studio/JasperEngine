@@ -209,6 +209,8 @@ TEST(LoggerTest, RepairedRecordSurvivesTheSummaryItsCallEmits) {
 
 TEST(LoggerTest, IdsMonotonicAcrossThreads) {
     FreshLogger logger(32 * 1024 * 1024);
+    // the process's count: an earlier test's full queue (QueueFullDropsLowFirst) stays in it
+    const uint64_t droppedBefore = Logger::stats().dropped;
     auto async = recordingSink();
     auto inlineSink = recordingSink(LogSink::Delivery::Inline);
     constexpr int threads = 8;
@@ -234,7 +236,7 @@ TEST(LoggerTest, IdsMonotonicAcrossThreads) {
         EXPECT_TRUE(std::is_sorted(ids.begin(), ids.end())) << sink->name();
         EXPECT_EQ(std::adjacent_find(ids.begin(), ids.end()), ids.end()) << sink->name() << ": duplicate ids";
     }
-    EXPECT_EQ(Logger::stats().dropped, 0u);
+    EXPECT_EQ(Logger::stats().dropped, droppedBefore);
 }
 
 TEST(LoggerTest, QueueFullDropsLowFirst) {
@@ -254,10 +256,12 @@ TEST(LoggerTest, QueueFullDropsLowFirst) {
 
     static char keys[20000];
     int sent = 0;
-    while (Logger::stats().dropped == 0 && sent < 20000) {
+    // the process's count: what earlier tests dropped is in it
+    const uint64_t droppedBefore = Logger::stats().dropped;
+    while (Logger::stats().dropped == droppedBefore && sent < 20000) {
         Logger::write(LogLevel::Info, logCategoryLoggerTest(), std::string(200, 'i'), nullptr, 0, &keys[sent++]);
     }
-    const uint64_t droppedInfo = Logger::stats().dropped;
+    const uint64_t droppedInfo = Logger::stats().dropped - droppedBefore;
     EXPECT_GT(droppedInfo, 0u) << "the queue never filled";
 
     const auto start = std::chrono::steady_clock::now();

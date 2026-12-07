@@ -198,6 +198,26 @@ TEST_F(TitleArtRendererGpu, SlicedEqualsOneShot) {
     EXPECT_TRUE(identical(oneShot, sliced));
 }
 
+// The pools cleared under a live renderer (Engine::clearPools: its shaders destroyed): its programs are
+// made again, as every other holder of a pooled shader does (VfxInstanceGpu's Realtime lettering, after a
+// pool test in the same process: "the title art program ELEMENT could not draw")
+TEST_F(TitleArtRendererGpu, DrawsAgainAfterThePoolsAreCleared) {
+    auto renderer = makeRenderer();
+    const auto square = [](const char* color) {
+        return makeDoc({{"canvas", canvas(256, 128)}, {"layers", Json::array({shapeLayer("00000001", "rect", 64, solidFace(color))})}});
+    };
+    Pixels red = render(*renderer, titleArtRendererRequestOf(square("#ff0000")));
+    ASSERT_EQ(red.width, 256);
+    ShaderPool::clear();
+    // another colour: not the render cache's
+    Pixels blue = render(*renderer, titleArtRendererRequestOf(square("#0000ff")));
+    ASSERT_EQ(blue.width, 256);
+    const uint8_t* centre = &blue.bytes[((size_t)64 * 256 + 128) * 4];
+    EXPECT_EQ(centre[0], 0);
+    EXPECT_EQ(centre[2], 255);
+    EXPECT_EQ(centre[3], 255);
+}
+
 TEST_F(TitleArtRendererGpu, RenderTwiceFreshIds) {
     auto renderer = makeRenderer();
     auto a = classicDoc(640, 360);

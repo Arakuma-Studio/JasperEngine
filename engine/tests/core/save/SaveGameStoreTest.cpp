@@ -96,6 +96,10 @@ namespace {
         }
 
         void TearDown() override {
+            // a test's pause took the focus: back, as a platform gives it on return (an unfocused
+            // Engine changes what the next test's focus events do)
+            Engine::systemFocusChanged(true);
+            Engine::systemFocus(true);
             store.setHold(false);
             io::setAtomicFileFaultInjector(nullptr);
             savegame::setFileFaultInjector(nullptr);

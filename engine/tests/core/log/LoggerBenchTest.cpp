@@ -67,6 +67,8 @@ TEST(LoggerBench, Filtered) {
 
 TEST(LoggerBench, AsyncEnabled4Threads) {
     FreshLogger logger(4 * 1024 * 1024);
+    // the process's count: an earlier test's full queue (LoggerTest.QueueFullDropsLowFirst) stays in it
+    const uint64_t droppedBefore = Logger::stats().dropped;
     // a drain-side sink that does nothing: the producer's cost is measured
     auto sink = ScopedSink<CallbackSink>(std::make_unique<CallbackSink>("null", [](const LogRecord&) {}));
     constexpr int threads = 4;
@@ -106,7 +108,7 @@ TEST(LoggerBench, AsyncEnabled4Threads) {
     expectWithin(p50, 1.0, "enabled async call p50, us");
     expectWithin(p99, 10.0, "enabled async call p99, us");
     for (int t = 0; t < threads; t++) EXPECT_EQ(allocations[t], 0u) << "thread " << t << " allocated";
-    EXPECT_EQ(Logger::stats().dropped, 0u);
+    EXPECT_EQ(Logger::stats().dropped, droppedBefore);
 }
 
 TEST(LoggerBench, BacktraceCapture) {
