@@ -84,7 +84,8 @@ async def test_recipe_is_one_step(ed: Editor):
     ui = Ui(ed)
     path = "assets/fxmenu/recipe.titleart"
     await ed.call("edit_title", path=path, create={"text": "LONG"}, bake="never")
-    await focus(ed, path=path, select="Title", panel="properties")
+    # (not focus(): the palette that takes the Return opens over the window after this)
+    await ui.focus_window("title_designer", title_designer={"path": path, "select": "Title", "panel": "properties"})
     add = await palette(ed, "effects", "long shadow")
     ed.check_eq(add["entries"][:1], ["recipe:long_shadow"], f"the recipe is the first hit: {add['entries']}")
     await ui.key("Return")

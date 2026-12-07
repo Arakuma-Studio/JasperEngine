@@ -49,7 +49,7 @@ async def probe_item(ui: Ui, name: str) -> list[float]:
 
 async def project_file(ui: Ui, name: str, folders=("assets", "mats")) -> list[float]:
     """A file of the Project window (its probe rect), opening the folders on the way"""
-    await ui.ed.call("focus_window", window="project")
+    await ui.focus_window("project")
     for _ in range(12):
         await ui.frames(4)
         items = ui.ed.ui_items()
@@ -119,8 +119,7 @@ async def test_double_click_particles_opens_the_particle_effect_window(ed: Edito
     await ui.click(centre(ui, rect))
     # a single click shows the effect in the Inspector, so Delete there is not the selected GameObject's
     await probe_item(ui, "asset.particles.header")
-    await ed.call("focus_window", window="inspector")
-    ui.focus()
+    await ui.focus_window("inspector")
     await ui.key("Delete")
     await ui.frames(4)
     ed.check(await ball_exists(ed), "Delete with the effect in the Inspector leaves the GameObject")

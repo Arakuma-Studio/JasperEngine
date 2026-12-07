@@ -13,6 +13,7 @@ from pathlib import Path
 
 import harness
 from harness import Editor
+import ui_input
 
 CI = True
 EDITOR = {"create": True, "name": "Title Animation Timeline", "xvfb": "harness"}
@@ -113,7 +114,7 @@ async def fresh(ed: Editor, name: str) -> tuple[str, Ui]:
         {"op": "set_track", "animation": "Intro", "field": "opacity", "keys": [[0, 0], [0.5, 1]]},
         {"op": "set_track", "animation": "Intro", "field": "transform.rotation", "keys": [[0, 0], [0.5, 10]]},
     ])
-    await ed.call("focus_window", window="title_designer", title_designer={"path": path})
+    await ui_input.for_editor(ed).focus_window("title_designer", title_designer={"path": path})
     await S["ui"].settle(12)
     S["path"] = path
     return path, S["ui"]
@@ -203,7 +204,7 @@ async def test_record_keys_an_edit_as_one_step(ed: Editor):
     # the Move tool's drag on the canvas, at the layer's origin
     origin = (await designer(ed))["canvas_origin"]
     # the Designer's keys need its focus, not the panel's
-    await ed.call("focus_window", window="title_designer", title_designer={})
+    await ui_input.for_editor(ed).focus_window("title_designer", title_designer={})
     await ui.settle(4)
     ui.key("w")
     await ui.settle(4)

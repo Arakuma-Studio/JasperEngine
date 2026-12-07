@@ -214,7 +214,14 @@ bool TitleGpu::ensureProgram(uint32_t number, std::string* error) {
     std::unique_ptr<Program>& slot = programs[number];
     if (!slot) slot = std::make_unique<Program>();
     Program& p = *slot;
-    if (p.loaded) return true;
+    if (p.loaded) {
+        if (p.shader && p.shader->isCreated()) return true;
+        // the pool destroyed the shader under it (ShaderPool::clear, Engine::clearPools): made again
+        p.object.destroy();
+        p.shader.reset();
+        p.loaded = false;
+        p.requested = false;
+    }
     // what building it takes this call (a software GL links on this thread)
     struct BuildTimer {
         TitleGpuStats& stats;

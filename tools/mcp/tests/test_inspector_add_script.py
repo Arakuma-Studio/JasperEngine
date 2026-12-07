@@ -60,7 +60,7 @@ async def test_add_script_picks_a_lua_script(ed: Editor):
     await ed.call("create_entity", name="Grunt", type="empty")
     await ed.call("add_component", entity="Grunt", component="script")
     await ed.call("select_entities", entities=["Grunt"])
-    await ed.call("focus_window", window="inspector")
+    await ui.focus_window("inspector")
     await ui.frames(6)
 
     await ui.click(ui.at(list(centre(await reveal(ed, ui, "inspector.addScript")))))
@@ -294,7 +294,7 @@ async def test_pick_in_scene_assigns_a_reference(ed: Editor):
     ui.focus()
     sid = await field_scene(ed)
     await ed.call("select_entities", scene=sid, entities=["Walker"])
-    await ed.call("focus_window", window="inspector")
+    await ui.focus_window("inspector")
     await ui.frames(6)
     before = await undo_count(ed, sid)
 

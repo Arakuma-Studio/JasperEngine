@@ -13,6 +13,7 @@ import shutil
 from pathlib import Path
 
 from harness import Editor
+import ui_input
 from ui_input import Ui
 
 CI = True
@@ -83,7 +84,7 @@ async def reveal_in_project_window(ed: Editor, ref: str) -> None:
     if not any(str(b.get("path", "")).rstrip("/").endswith(ref.rstrip("/")) for b in listed):
         listed = (await ed.call("edit_bookmarks", action="add", ref=ref))["bookmarks"]
     index = next(b["index"] for b in listed if str(b.get("path", "")).rstrip("/").endswith(ref.rstrip("/")))
-    await ed.call("focus_window", window="project")
+    await ui_input.for_editor(ed).focus_window("project")
     await ed.call("edit_bookmarks", action="navigate", index=index)
 
 

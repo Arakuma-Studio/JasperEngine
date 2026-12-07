@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import test_lattice_scene as ls  # noqa: E402  (helpers only: its tests are not collected here)
 from harness import Editor  # noqa: E402
+import ui_input  # noqa: E402
 
 TIMEOUT = 900
 EDITOR = {"create": True, "xvfb": "harness"}
@@ -23,7 +24,7 @@ async def test_2d_space_click_pans_without_picking(ed: Editor):
     made = await ed.call("create_scene", name="Review 2D", type="2D", path="scenes/Review2D")
     sid = made["scene"]["id"]
     await ed.call("select_scene", scene=sid)
-    await ed.call("focus_window", window="scene", scene=sid)
+    await ui_input.for_editor(ed).focus_window("scene", scene=sid)
     lattice = (await ed.call("create_entity", type="empty", scene=sid, name="Cage 2D", position=[50, 50, 0]))["entity_id"]
     await ed.call("add_component", scene=sid, entity=lattice, component="lattice")
     await ed.call("set_transform", scene=sid, entity=lattice, scale=[160, 160, 20])

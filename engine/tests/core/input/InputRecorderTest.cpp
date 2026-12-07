@@ -55,6 +55,10 @@ namespace {
             ScriptRunner::stopAll();
             Engine::systemTouchCancel();
             Engine::systemGamepadDisconnect(0);
+            // a focus loss (Engine::systemFocus(false), a script's focus_lost) took the window focus
+            // too, which systemFocus(true) does not give back: as a platform gives it on return
+            Engine::systemFocusChanged(true);
+            Engine::systemFocus(true);
             Input::resetFrameState();
         }
 

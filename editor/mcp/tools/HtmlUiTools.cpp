@@ -1133,6 +1133,10 @@ void inspectUiTool(const CallPtr& call) {
                 Json stats = Json::object();
                 for (const auto& [name, value] : fields) stats[name] = value;
                 data["render_stats"] = stats;
+                // S92 R1: an unchanged frame shows the last drawn image again; its counts are 0
+                if (stats.value("framesKept", 0u) > 0)
+                    data["next"] = "framesKept 1: the document did not change, so the last drawn image was shown again and "
+                                   "nothing was drawn (0 draws is not an empty document). Read again after it changes.";
                 text += "\nRender (last frame): " + std::to_string(stats.value("drawCalls", 0u)) + " draws (" +
                         std::to_string(stats.value("runsMerged", 0u)) + " merged, " + std::to_string(stats.value("instancesDrawn", 0u)) +
                         " instances), " + std::to_string(stats.value("stencilDraws", 0u)) + " stencil draws, " +

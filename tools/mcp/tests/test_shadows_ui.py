@@ -157,7 +157,7 @@ async def test_inspector_shadow_rows_undo(ed: Editor):
     sun = harness.entity_id_of(harness.find_entities(found)[0])
     cube = (await ed.call("create_entity", scene=sid, type="cube", name="Crate", select=False))["entity_id"]
     await ed.call("select_entities", scene=sid, entities=[sun])
-    await ed.call("focus_window", window="inspector")
+    await ui.focus_window("inspector")
     await ed.call("wait", frames=4)
     await editor_shot(ed, "light")
 

@@ -19,6 +19,9 @@ history row read before its click). Two rules on top of that:
  - a click waits until ImGui's clock has moved past its double-click time since the previous
    release (DOUBLE_CLICK_SECONDS; ImGui's clock is the wall clock between frames). On a busy host
    frames can come in bursts: two clicks a couple of fast frames apart read as a double click;
+ - keys go where the keyboard is: Ui.focus_window returns only once editor_status reports the
+   window holding it (focus_window's own `focused: false` first), so a key never lands on a
+   window or dialog that took the keys back;
  - a press, a key, a wheel turn and typed text wait until the Loading progress modal is down
    (input_ready): it opens while shaders, textures, models or sounds build, and as a modal it
    holds every input meant for the windows under it. A project's first frames build its assets,
@@ -39,12 +42,32 @@ from harness import Editor, skip
 
 # ImGui's io.MouseDoubleClickTime is 0.30 s; the margin covers the frame that reads the release
 DOUBLE_CLICK_SECONDS = 0.45
+# double clicks sent before double_click(until=...) gives up, and the frames each one's effect gets
+DOUBLE_CLICK_TRIES = 4
+DOUBLE_CLICK_EFFECT_FRAMES = 20
 # frames after an input event: the frame that reads it, and one that draws its effect
 SETTLE_FRAMES = 2
 # a label no control has: find_ui_item with it only waits its two frames
 FRAME_PACER = "##ui_input frame pacer (no such item)"
 # the progress modal's window (editor/window/LoadingWindow.cpp), focused while it is up
 LOADING_MODAL = "Loading"
+# focus_window's windows by the ImGui names editor_status reports for them (windows.focused): any one
+# of them holds the keys (graph_editor: the window of the graph's kind). A window not listed is
+# checked by focus_window's result and editor_status's dialog only
+FOCUSED_NAMES = {
+    "scene": ("###Scene",), "animation": ("Animation",), "animator": ("Animator",), "inspector": ("Inspector",),
+    "project": ("Project",), "hierarchy": ("Hierarchy",), "console": ("Console",), "particle_effect": ("Particle Effect",),
+    "sprite_normals": ("Sprite Normal Map",), "vertex_animation_baker": ("Vertex Animation Baker",),
+    "pixel_art_cleanup": ("Pixel Art Cleanup",), "pose_animation": ("Pose Animation",), "undo_history": ("Undo History",),
+    "title_designer": ("Title Designer",), "vfx_designer": ("Visual Effect Designer",), "skinning_editor": ("Skinning Editor",),
+    "terrain": ("Terrain",), "jobs_memory": ("Jobs & Memory",), "crash_reports": ("Crash Reports",), "systems": ("Systems",),
+    "play_mode_changes": ("Play Mode Changes",), "texture_synthesis": ("Texture Synthesis",),
+    "graph_editor": ("Graph Editor", "Procedural Material", "Noise Graph", "Dialogue"),
+}
+# focus_window tries before a test fails naming who holds the keys
+FOCUS_TRIES = 100
+# frames after the keys are confirmed: what the per-test helpers it replaced waited after focus_window
+SETTLE_FOCUS_FRAMES = 6
 # a hang guard: a software renderer on a loaded host builds a project's shaders for minutes
 LOADING_FRAMES = 6000
 # pixels under a revealed section header kept in view (reveal(room=ROOM)): its first lines
@@ -100,6 +123,42 @@ class Ui:
     def focus(self) -> None:
         self.xdo("windowactivate", "--sync", self.window)
         self.xdo("windowfocus", "--sync", self.window)
+
+    async def focus_window(self, window: str, expect=None, **args) -> dict:
+        """`window` fronted with the keyboard, and the editor's X window focused: returns focus_window's
+        result (with `keys_on`, editor_status's name for the window) once editor_status agrees the window
+        holds the keys (no dialog open, windows.focused naming it: FOCUSED_NAMES, or `expect(name)` for a
+        window it does not list), focusing again while they are elsewhere; then SETTLE_FOCUS_FRAMES, as
+        the per-test helpers it replaces waited (a fronted tab's layout, the X focus, and what the test
+        changed before are drawn before the next input). Fails naming who holds the keys after FOCUS_TRIES."""
+        self.xdo("windowfocus", "--sync", self.window)
+        names = FOCUSED_NAMES.get(window)
+        # (a "###id" names the window whatever its shown title; any other name is the whole one)
+        check = expect or ((lambda focused: any(focused == n or (n.startswith("###") and n in focused) for n in names))
+                           if names else (lambda focused: bool(focused)))
+
+        def holds(status: dict) -> bool:
+            return status.get("dialog") is None and check(status["windows"]["focused"] or "")
+
+        result, status = {}, {}
+        for _ in range(FOCUS_TRIES):
+            result = await self.ed.call("focus_window", window=window, **args)
+            if result.get("focused") is False:
+                # (focus_window saw the keys elsewhere: its `next` names the holder)
+                await self.frames()
+                continue
+            status = await self.ed.call("editor_status")
+            if holds(status):
+                await self.frames(SETTLE_FOCUS_FRAMES)
+                return dict(result, keys_on=status["windows"]["focused"])
+            # focus_window said the window has the keys, editor_status a call later disagrees
+            print(f"ui_input: focus_window {window} reported the keys, editor_status then named "
+                  f"{status['windows']['focused']!r} (dialog {status.get('dialog')!r})", flush=True)
+            await self.frames()
+        focused, dialog = (status.get("windows") or {}).get("focused"), status.get("dialog")
+        holder = f"the dialog {dialog.get('title', dialog) if isinstance(dialog, dict) else dialog!r}" if dialog else repr(focused or "no window")
+        self.ed.fail(f"focus_window {window} never got the keys in {FOCUS_TRIES} tries: {holder} holds them"
+                     + (f" (focus_window: {result.get('next')})" if result.get("next") else ""))
 
     # -- positions -----------------------------------------------------------------------------
 
@@ -290,17 +349,31 @@ class Ui:
             self.xdo("keyup", modifier)
             await self.frames()
 
-    async def double_click(self, point: tuple[int, int] | None = None, button: str = "1") -> None:
+    async def double_click(self, point: tuple[int, int] | None = None, button: str = "1",
+                           until=None, tries: int = DOUBLE_CLICK_TRIES) -> bool:
         """Two clicks inside ImGui's double-click time: both pairs land before the next frame
         (ImGui's queue gives each its own frame, and a double click needs them close in time,
-        so this one is timed by the editor, not paced)."""
+        so this one is timed by the editor, not paced). ImGui counts the second press only if its
+        frame clock moved less than its double-click time since the first, and the queue puts two
+        frames between them: two frames over 0.15 s (a loaded host) lose the double click, as they
+        would a user's. `until`: an async predicate of the double click's effect; the double click
+        is sent again, `tries` times at most, until it holds. Returns whether it held."""
         if point is not None:
             await self._pointer(point)
-        await input_ready(self.ed)
-        await self._clear_double_click()
-        self.xdo("click", "--repeat", "2", "--delay", "40", button)
-        await self.frames(4)
-        self.last_release = time.monotonic()
+        for _ in range(max(1, tries)):
+            await input_ready(self.ed)
+            await self._clear_double_click()
+            self.xdo("click", "--repeat", "2", "--delay", "40", button)
+            await self.frames(4)
+            self.last_release = time.monotonic()
+            if until is None:
+                return True
+            for _ in range(DOUBLE_CLICK_EFFECT_FRAMES // 2):
+                if await until():
+                    return True
+                await self.frames(2)
+            print("ui_input: a double click was not taken (a loaded frame pair?), sent again", flush=True)
+        return False
 
     async def drag(self, start: tuple[int, int], end: tuple[int, int], steps: int = 12,
                    release: bool = True, button: str = "1", modifier: str | None = None) -> None:

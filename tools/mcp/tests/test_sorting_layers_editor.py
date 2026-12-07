@@ -179,7 +179,7 @@ async def test_add_sorting_group(ed: Editor):
         S["scene"] = made["scene"]["id"]
     made = await ed.call("create_entity", scene=S["scene"], type="empty", name="Group")
     await ed.call("select_entities", entities=[made["entity"]["id"]])
-    await ed.call("focus_window", window="inspector")
+    await helper.focus_window("inspector")
     await helper.frames(6)
     add = await helper.reveal("Add Component", "Inspector")
     await helper.click(helper.centre(add["rect"]))

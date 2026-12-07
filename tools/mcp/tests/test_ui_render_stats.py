@@ -16,6 +16,8 @@ scaled label in a UI scene:
 Runs on a scratch copy of the fixture project (canvas 1280 x 720).
 """
 
+import time
+
 from harness import Editor
 
 CI = True
@@ -42,8 +44,8 @@ HTML = """<!DOCTYPE html>
   .card span { position: absolute; left: 44px; top: 15px; color: #f0f0f0; font-size: 15px; }
   #dashed { position: absolute; left: 800px; top: 40px; width: 200px; height: 80px; border: 3px dashed #ffffff; }
   #label { position: absolute; left: 800px; top: 200px; font-size: 20px; color: #ffffff; transform: scale(2); transform-origin: 0 0; }
-  /* S92: an unchanged frame is kept (no pass, no draw); the pulse changes every frame, so the
-     counters below are of a replayed frame */
+  /* S92: an unchanged frame is kept (no pass, no draw); the pulse changes nearly every frame (not
+     near its turns), so the counters read are of a drawn frame (drawn_stats) */
   #pulse { position: absolute; left: 1200px; top: 680px; width: 8px; height: 8px; background-color: #ffffff;
            animation: pulse 1s infinite alternate; }
   @keyframes pulse { from { opacity: 0.2; } to { opacity: 1; } }
@@ -83,6 +85,18 @@ async def stats(ed: Editor) -> dict:
     return result["render_stats"]
 
 
+async def drawn_stats(ed: Editor, timeout: float = 30.0) -> dict:
+    # A frame that records what the last one drew is kept (S92 R1: 0 passes, 0 draws). The pulse
+    # changes nearly every frame, but not near the turns of its eased alternation, where a frame's
+    # step rounds to the same alpha byte: read the counts of a frame that was drawn
+    deadline = time.monotonic() + timeout
+    got = await stats(ed)
+    while got["framesKept"] and time.monotonic() < deadline:
+        got = await stats(ed)
+    ed.check(got["framesKept"] == 0, f"a drawn frame within {timeout} s: {got}")
+    return got
+
+
 async def detail(ed: Editor, selector: str) -> dict:
     result = await ed.call("inspect_ui", scene=S["scene"], entity=S["entity"], selector=selector, detail="full")
     ed.check(result.get("details"), f"inspect_ui detail full {selector}: {result}")
@@ -99,7 +113,7 @@ async def test_render_stats(ed: Editor):
     await render(ed, "default")
     await render(ed, "default")
 
-    got = await stats(ed)
+    got = await drawn_stats(ed)
     for field in FIELDS:
         ed.check(field in got and isinstance(got[field], int), f"render_stats has {field}: {got}")
     ed.check(got["drawCalls"] > 0, f"the document draws: {got}")
@@ -112,7 +126,7 @@ async def test_render_stats(ed: Editor):
     ed.check(got["stencilDraws"] == 0, f"no stencil draw: {got}")
     ed.check(got["boxShadowTextures"] == 0, f"no box-shadow texture: {got}")
     ed.check(got["atlasBytes"] > 0 and got["atlasBytes"] % (1024 * 1024) == 0, f"R8 glyph pages of 1 MiB: {got}")
-    # S92: the pulse draws every frame; the composite covers the tiles with content, not the view
+    # S92: a drawn frame; the composite covers the tiles with content, not the view
     ed.check(got["framesKept"] == 0 and got["samples"] >= 1 and got["targetBytes"] > 0, f"a drawn frame of the target: {got}")
     ed.check(0 < got["compositePixels"] < 1280 * 720, f"the composite covers the tiles with content: {got}")
     # S15's generic render stats carry the selected scene's HTML UI counters too (R27)
@@ -157,7 +171,7 @@ async def test_project_settings(ed: Editor):
     await render(ed, "off")
     card = await detail(ed, "#card3")
     ed.check(card.get("paint", {}).get("path") == "mesh", f"without SDF primitives the card is a mesh: {card.get('paint')}")
-    got = await stats(ed)
+    got = await drawn_stats(ed)
     ed.check(got["boxShadowTextures"] > 0, f"the shadows are textures again: {got}")
     label = await detail(ed, "#label")
     raster = label.get("raster", {})
@@ -181,6 +195,22 @@ async def test_image_cache_setting(ed: Editor):
     yaml = (ed.project / "project.yaml").read_text()
     ed.check("htmlUiImageCacheMiB: 0" in yaml, "the budget saved to project.yaml")
     await ed.call("set_project_settings", values={key: -1})
+
+
+async def test_kept_frame_says_so(ed: Editor):
+    # a document that does not change: its frames are kept, and the result says why its counts are 0
+    still = "assets/ui/render-stats-still.html"
+    await ed.call("write_file", path=still, content="<html><body><div style='width: 200px; height: 80px; "
+                                                    "background-color: #283048;'>still</div></body></html>")
+    await ed.call("set_properties", scene=S["scene"], entity=S["entity"], values={"uidocument": {"filename": still}})
+    await render(ed, "still")
+    deadline = time.monotonic() + 30.0
+    while True:
+        result = await ed.call("inspect_ui", scene=S["scene"], entity=S["entity"], depth=0, render_stats=True)
+        if result["render_stats"]["framesKept"] or time.monotonic() > deadline:
+            break
+    ed.check(result["render_stats"]["framesKept"] == 1 and result["render_stats"]["drawCalls"] == 0, f"a kept frame: {result['render_stats']}")
+    ed.check("framesKept 1" in result.get("next", ""), f"next says the frame was kept: {result.get('next')}")
 
 
 async def test_console_clean(ed: Editor):

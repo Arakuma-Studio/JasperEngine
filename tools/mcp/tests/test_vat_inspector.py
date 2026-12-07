@@ -154,7 +154,7 @@ class Ui:
 
     async def project_file(self, name: str, folders=("assets", "vat")) -> list[float]:
         """The Project window's entry `name` of assets/vat (opening the folders by double-click)"""
-        await self.ed.call("focus_window", window="project")
+        await ui_input.for_editor(self.ed).focus_window("project")
         for _ in range(12):
             await self.frames(4)
             items = self.ed.ui_items()

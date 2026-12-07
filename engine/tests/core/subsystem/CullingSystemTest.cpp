@@ -472,11 +472,13 @@ TEST_F(CullingGroupTest, NoAllocationsAndZeroCost){
     resolveTransforms();
     culling->update(DT);
     // every evaluation changes them: the reference point swings between two places. Evaluated inline
-    // (as on single-threaded web): nothing in the process allocates. (On the workers S06's parallelFor
-    // publishing its helpers allocates on some runs: see the spec's Deviations.)
+    // (as on single-threaded web): the whole update runs on this thread, and nothing of it allocates.
+    // (On the workers S06's parallelFor publishing its helpers allocates on some runs: see the spec's
+    // Deviations.) Counted on this thread: the process's count also held what an earlier test left
+    // running on another thread (7735 allocations in one shuffled run)
     {
         culling->setParallelEvaluation(false);
-        testsupport::AllocationCountScope allocations;
+        testsupport::ThreadAllocationCount allocations;
         for (int i = 0; i < 1000; i++){
             group.setDistanceReferencePoint(Vector3(0, 0, (i % 2) ? 25.0f : 0.0f));
             culling->update(DT);

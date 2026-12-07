@@ -88,7 +88,7 @@ async def shot(ed: Editor, name: str) -> None:
 
 
 async def open_in_project(ed: Editor, folder: str, name: str) -> None:
-    await ed.call("focus_window", window="project")
+    await ui_input.for_editor(ed).focus_window("project")
     state = await wait_ui(ed, lambda s: s["project_window"]["drawn"] and tree_node(s, "assets"), "the tree shows assets")
     if not tree_node(state, folder):
         x, y = tree_node(state, "assets")["arrow"]
