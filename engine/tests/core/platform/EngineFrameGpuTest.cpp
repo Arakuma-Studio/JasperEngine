@@ -62,6 +62,7 @@ TEST(EngineFrameGpu, ResumeClampsDelta){
     Engine::onUpdate.remove(callbackTag);
     // the pause took the focus: back, as a platform gives it on return (an unfocused Engine dropped the
     // next test's focus_lost: InputRecorderTest.SendInputParityEventsGiveTheSameSystemCalls)
+    Engine::systemFocusChanged(true);
     Engine::systemFocus(true);
 
     ASSERT_GE(delta, 0.0);
