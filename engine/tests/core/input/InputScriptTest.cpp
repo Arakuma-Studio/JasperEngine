@@ -64,6 +64,9 @@ namespace {
 
         void TearDown() override{
             ScriptRunner::stopAll();
+            Engine::setMouseMode(MouseMode::NORMAL);
+            Engine::systemFocusChanged(true);
+            Engine::systemFocus(true);
             Engine::systemTouchCancel();
             Engine::onKeyDown.remove(callbackTag);
             Engine::onBack.remove(callbackTag);
@@ -302,6 +305,29 @@ TEST_F(InputScriptPlayerTest, RecordingAppliesEachEventOnItsFrame){
     runFrame(player, 5);
     EXPECT_TRUE(player.report().done);
     EXPECT_EQ(player.report().actionsDone, 4u);
+}
+
+// A scripted focus loss and gain are what a platform does on a real one: the window's focus goes and
+// comes back with the application's, and a pointer lock held before re-locks (focus_gained gave back
+// only the application's focus: the lock stayed pending and the window unfocused). Recordings replay
+// their focus events through the same actions
+TEST_F(InputScriptPlayerTest, FocusGainedGivesTheWindowFocusBack){
+    Engine::setMouseMode(MouseMode::CAPTURED);
+    ASSERT_EQ(Input::getPointerLockState(), PointerLockState::LOCKED);
+    auto script = parsed(recordingFile(R"([
+        {"frame": 0, "type": "app", "action": "focus_lost"},
+        {"frame": 1, "type": "app", "action": "focus_gained"}
+    ])"));
+    ScriptPlayer player(script, PlayerHost(), PlayOptions());
+    runFrame(player, 0);
+    EXPECT_FALSE(Engine::isWindowFocused());
+    EXPECT_FALSE(Engine::isFocused());
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::PENDING);
+    runFrame(player, 1);
+    EXPECT_TRUE(Engine::isWindowFocused());
+    EXPECT_TRUE(Engine::isFocused());
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::LOCKED);
+    Engine::setMouseMode(MouseMode::NORMAL);
 }
 
 TEST_F(InputScriptPlayerTest, SpacesLandOnTheCanvas){
