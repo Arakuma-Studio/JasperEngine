@@ -615,16 +615,20 @@ namespace jasperengine::savegame {
                     self->holdChanged.wait(lock, [self]{ return !self->held; });
                 }
                 if (!job->claim()) return;
-                self->run(*job);
-                afterWorkerWrite();
-                jobs::postToMain([self, job]{
-                    if (job->epoch == self->epoch) self->land(job->slot, job);
+                // the landing is queued before the job counts as done: a flush that waited for it
+                // returns with the landing already queued, so the drain after the flush runs it
+                self->run(*job, [self, job]{
+                    afterWorkerWrite();
+                    jobs::postToMain([self, job]{
+                        if (job->epoch == self->epoch) self->land(job->slot, job);
+                    });
                 });
             }, "SaveGame write");
         }
 
-        // The file of a claimed job (a worker or a flush)
-        void run(WriteJob& job){
+        // The file of a claimed job (a worker or a flush); `beforeDone` runs once the result is set and
+        // before the job counts as done (what waits for it then sees what it did)
+        void run(WriteJob& job, const std::function<void()>& beforeDone = nullptr){
             const std::string bytes = buildSaveFile(job.file);
             const fs::path target = job.folder / slotFileName(job.slot, job.file.generation);
             const io::WriteResult result = io::writeFileAtomic(target, bytes);
@@ -639,6 +643,10 @@ namespace jasperengine::savegame {
                 std::lock_guard<std::mutex> lock(job.mutex);
                 job.result = error;
                 job.size = bytes.size();
+            }
+            if (beforeDone) beforeDone();
+            {
+                std::lock_guard<std::mutex> lock(job.mutex);
                 job.state.store(2);
             }
             job.done.notify_all();
