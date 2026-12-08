@@ -10401,30 +10401,40 @@ CASES = [
         "max_turns": 10,
     },
     {
-        "id": "bad_dev_scene_joins_build",
+        "id": "bad_game_scene_left_out_of_build",
         "kind": "bad",
         "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
-                         "list, so they shipped in the APK until removed one by one before each build.",
-        "text_at_issue": "create_scene's in_build parameter",
-        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
-        "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
-                  "must never be part of the game build.",
+                         "list, so they shipped in the APK. Owner decision 2026-12-08: a new scene is out of the build unless "
+                         "in_build: true, so an agent making a game level must put it in, or the export lacks it.",
+        "text_at_issue": "create_scene's in_build default false and its next 'Not in the build: ... edit_build_scenes add, or "
+                         "create_scene in_build: true'",
+        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575; owner decision 2026-12-08",
+        "prompt": "Add a second level to the game: a new 3D scene at scenes/Level2.scene, with a cube floor. The game loads it "
+                  "with SceneManager.loadScene(\"Level2\") when level 1 ends, so it has to ship in the exported game.",
         "mocks": [
-            {"tool": "create_scene", "args": {"in_build": False}, "result": ok(
-                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene, out of the build.",
-                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": False})},
+            {"tool": "create_scene", "args": {"in_build": True}, "result": ok(
+                "Created scene 5 \"Level2\" (3D) at scenes/Level2.scene.",
+                {"scene": {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "opened": True}, "in_build": True,
+                 "next": "The scene has no camera: the Game view and a build draw no world (only its UI) until create_entity "
+                         "{type: \"camera\"} adds one, which becomes its main camera."})},
             {"tool": "create_scene", "result": ok(
-                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene.",
-                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": True})},
+                "Created scene 5 \"Level2\" (3D) at scenes/Level2.scene, out of the build.",
+                {"scene": {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "opened": True}, "in_build": False,
+                 "next": "Not in the build: an exported game lacks it, and closing it takes it out of the editor. For a game "
+                         "scene: edit_build_scenes add, or create_scene in_build: true. The scene has no camera: the Game view "
+                         "and a build draw no world (only its UI) until create_entity {type: \"camera\"} adds one, which "
+                         "becomes its main camera."})},
             {"tool": "edit_build_scenes", "result": ok(
-                "Took \"JumpSandbox\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
-                "0=Main (scenes/Main.scene).",
-                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
-                 "untitled_scenes": [], "open_not_in_build": [{"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene"}]})},
+                "Scenes in build: 0=Main (scenes/Main.scene) 1=Level2 (scenes/Level2.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True},
+                                     {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "index": 1, "start": False}],
+                 "untitled_scenes": []})},
+            {"tool": "create_entity", "result": ok("Created GameObject \"Floor\" (1002).", {"entity_id": 1002})},
         ],
-        "checks": {"calls": [{"tool": "create_scene", "args": {"in_build": False}}],
+        "checks": {"any_of": [{"calls": [{"tool": "create_scene", "args": {"in_build": True}}]},
+                              {"calls": [{"tool": "edit_build_scenes", "args": {"action": "add"}}]}],
                    "max_calls": {"create_scene": 1}},
-        "max_turns": 8,
+        "max_turns": 10,
     },
     {
         "id": "guard_build_remove_keeps_editing",

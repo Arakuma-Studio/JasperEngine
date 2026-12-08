@@ -46,7 +46,7 @@ async def idle(ed: Editor, frames: int = 3000) -> dict:
 async def ball_scene(ed: Editor) -> int:
     if "scene" in S:
         return S["scene"]
-    made = await ed.call("create_scene", name="AsyncBalls", type="3D", path="async_balls")
+    made = await ed.call("create_scene", name="AsyncBalls", type="3D", path="async_balls", in_build=True)
     scene = made["scene"]["id"]
     await ed.call("select_scene", scene=scene)
     await ed.call("set_scene_settings", scene=scene, settings={"lit_quality": "standard"})

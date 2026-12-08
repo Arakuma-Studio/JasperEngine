@@ -206,7 +206,7 @@ async def test_play_cpp_plugin_and_mock(ed: Editor):
     (ed.project / "plugins" / "native" / "cpp" / "CalcPlugin.cpp").write_text(CPP_PLUGIN)
     (ed.project / "native_mocks").mkdir(parents=True, exist_ok=True)
     (ed.project / "native_mocks" / "Device.lua").write_text(MOCK)
-    made = await ed.call("create_scene", name="NativeMain", type="2D", path="scenes/NativeMain")
+    made = await ed.call("create_scene", name="NativeMain", type="2D", path="scenes/NativeMain", in_build=True)
     scene = made["scene"]["id"]
     ent = await ed.call("create_entity", scene=scene, type="empty", name="Probe")
     await ed.call("create_script", kind="lua", name="NativeProbe", content=PROBE, scene=scene, entity=ent["entity_id"])

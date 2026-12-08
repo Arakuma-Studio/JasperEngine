@@ -739,6 +739,14 @@ Avoiding conflicts:
   editor until it is opened again. Before, remove took the scene out of the editor and was refused
   while it had unsaved changes, and Build Settings locked an open scene. Removing the build's last
   scene and a child scene of a scene in the build are refused.
+- **Owner decision 2026-12-08 (issue 575): `create_scene` defaults `in_build` to false.** A scene an
+  agent makes is out of the build, as Unity's New Scene stays out of Build Settings, unless
+  `in_build: true` (or `edit_build_scenes add` later); `create_scene overwrite` of a file the project
+  does not list follows that default, and one replacing a project scene keeps its place. The result's
+  `next` says the scene is not in the build and how to add it, and `build_project` with no scene in the
+  build names `edit_build_scenes add` and the open scenes out of it. File > New Scene is unchanged: its
+  untitled scene joins the build when saved (`SceneProject::inBuild`'s default, which the tool's
+  default does not use).
 - **F1 brought into scope (WP-7, E1): the `.mesh` asset.** The coordinator moved F1 out of the
   follow-ups. Decisions, each Unity's behaviour unless noted:
   - **Format.** A binary file (`engine/core/model/MeshAsset.h`): magic `JMSH`, u16 major and minor
