@@ -416,13 +416,14 @@ void AudioCapturesWindow::show() {
     // the sessions in a short list of their own, the lanes pinned under them, the check's findings
     // (verdict, checks, moments) in a region of their own below that scrolls (Unity's Profiler: the
     // view on top, the details under it): a check that ends adds rows there, never above the lanes
-    ImGui::BeginChild("##sessions", ImVec2(0.0f, sessionsHeight()));
+    // (padded: a row at the region's edge is drawn whole, its selection band included)
+    ImGui::BeginChild("##sessions", ImVec2(0.0f, sessionsHeight()), ImGuiChildFlags_AlwaysUseWindowPadding);
     drawSessions();
     ImGui::EndChild();
     ImGui::Separator();
     if (!capturing) drawTimeline();
     ImGui::Separator();
-    ImGui::BeginChild("##findings", ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild("##findings", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
     drawListen();
     drawChecks();
     ImGui::EndChild();
@@ -432,7 +433,7 @@ void AudioCapturesWindow::show() {
 
 float AudioCapturesWindow::sessionsHeight() const {
     const int rows = std::clamp(static_cast<int>(sessions.size()), 2, SESSION_ROWS);
-    return ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(rows) + ImGui::GetStyle().WindowPadding.y;
+    return ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(rows) + ImGui::GetStyle().WindowPadding.y * 2.0f;
 }
 
 float AudioCapturesWindow::minimumHeight() const {
