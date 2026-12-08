@@ -14,7 +14,11 @@
 #
 # The editors' crash reports go to build/test-results/mcp-crash-reports, each failed test's editor logs to
 # build/test-results/mcp-failed-logs/<test>, the GNU build IDs of the editor and its engine library to
-# build/test-results/mcp-build-ids.txt: all are uploaded with the shard's results.
+# build/test-results/mcp-build-ids.txt, followed by what the editors render with (the Mesa package, glxinfo's
+# renderer and version, LP_NUM_THREADS, GALLIUM_DRIVER, the CPUs, the heap checks: tools/mcp/harness.py
+# graphics_record, which run_tests.py appends as it starts): all are uploaded with the shard's results.
+# JASPER_MCP_HEAP_CHECK=1 (the nightly's mcp job; tools/build.sh forwards JASPER_MCP_*) turns glibc's heap checks
+# on in the editors (tools/mcp/harness.py heap_check_env).
 #
 # MCP_WEB_BUILD=1 (the nightly): when the shard holds test_mesh_raycast.py, build its web project
 # first (WEB_PROJECT=mesh-raycast tools/build.sh web) and gate as the lane "nightly", where the
@@ -88,7 +92,7 @@ status=0
 SLOW_BUILD=0
 [[ "$LANE" == nightly ]] && SLOW_BUILD=1
 JASPER_SLOW_BUILD="${JASPER_SLOW_BUILD:-$SLOW_BUILD}" JASPER_SLOW_TESTS=1 tools/build.sh exec linux env -u JASPER_FIXTURE JASPER_MCP_CRASH_DIR="$CRASH_DIR" JASPER_MCP_LOG_DIR="$LOG_DIR" \
-    dbus-run-session -- tools/mcp/run-tests.sh --plan "$PLAN" -j 2 --json build/test-results/mcp.json || status=$?
+    JASPER_MCP_GRAPHICS_RECORD=build/test-results/mcp-build-ids.txt dbus-run-session -- tools/mcp/run-tests.sh --plan "$PLAN" -j 2 --json build/test-results/mcp.json || status=$?
 echo "mcp_shard: run_tests.py exited $status"
 python3 tools/ci/mcp_gate.py --json build/test-results/mcp.json --allowed tools/ci/mcp-allowed-skips.txt \
     --plan "$PLAN" --lane "$LANE" || exit 1

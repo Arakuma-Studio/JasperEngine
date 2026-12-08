@@ -1717,7 +1717,9 @@ it; the next run's `changes` reads it.
   and under ASan, TSan, texture formats on lavapipe, the unity builds of the editor, the engine and
   both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
-  inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
+  inputs") and the nightly's own shard timings (the `mcp-timings` cache). Its MCP shards' editors run with glibc's heap
+  checks (`JASPER_MCP_HEAP_CHECK=1`: the `glibc.malloc.check=3` and `perturb` tunables, `libc_malloc_debug.so`
+  preloaded; `tools/mcp/harness.py` `heap_check_env`), so heap damage aborts where it happens; no other run has them. A failure opens or updates the issue
   labelled `nightly`, and the first green run of `main` closes it. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
   are kept); the slow lanes do not hold it back.
 - **Who starts the scheduled workflows**: GitHub's `schedule` is best effort (a 03:17 nightly fired 10 h late,
@@ -1800,7 +1802,9 @@ it; the next run's `changes` reads it.
   `test-results-mcp-<k>` (`JASPER_MCP_CRASH_DIR`, `tools/mcp/harness.py` `save_crash_reports`): every
   report of an editor that failed, and a crash of one that passed unless `debug_crash` made it; text
   files only, 512 KiB each, 10 folders a shard. `mcp-build-ids.txt` beside it holds the GNU build IDs
-  of the editor and `libjasperengine.so` that ran. The comment lists the reports and how to symbolize
+  of the editor and `libjasperengine.so` that ran, then what the editors render with (the Mesa package, glxinfo's
+  renderer and version, `LP_NUM_THREADS`, `GALLIUM_DRIVER`, the CPUs, the heap checks: `harness.graphics_record`),
+  which the comment shows after the build IDs. The comment lists the reports and how to symbolize
   them: the install is stripped (frames read `<module>+0x<offset>`), so the `linux` job uploads
   `editor-symbols` (4.3 MB, 14 days): the build tree's symbol tables of both (`objcopy --only-keep-debug`,
   `tools/ci/editor_install.sh symbols`; function names, no file:line, as a Release build has no DWARF),
