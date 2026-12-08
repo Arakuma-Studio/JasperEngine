@@ -184,3 +184,78 @@ async def test_time_settings(ed: Editor):
     await ed.call("undo")
     ed.check_eq((await ed.call("get_scene_settings", scene=sid, names=["fixed_timestep"]))["settings"]["fixed_timestep"],
                 0, "one undo step: back to the project's")
+
+
+LOADER = """---@class SlowLoader : ScriptInstance
+local SlowLoader = { properties = {} }
+
+function SlowLoader:init()
+    self.frames = 0
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function SlowLoader:onUpdate()
+    self.frames = self.frames + 1
+    if self.frames == 3 then SceneManager.loadScene("SlowLoadCI") end
+end
+
+return SlowLoader
+"""
+
+SLOW_INIT = """---@class SlowInit : ScriptInstance
+local SlowInit = { properties = {} }
+
+function SlowInit:init()
+    -- the load holds the main thread 0.4 s (real time), longer than Time.maximumDeltaTime
+    local t0 = Time.realtimeSinceStartup
+    while Time.realtimeSinceStartup - t0 < 0.4 do end
+    loadLog = {}
+    self.steps = 0
+    RegisterEngineEvent(self, "onFixedUpdate")
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function SlowInit:onFixedUpdate()
+    self.steps = self.steps + 1
+end
+
+function SlowInit:onUpdate()
+    if #loadLog < 4 then loadLog[#loadLog + 1] = {Time.deltaTime, Time.unscaledDeltaTime, self.steps} end
+    self.steps = 0
+end
+
+return SlowInit
+"""
+
+
+# #574: a scene load that holds the main thread is not game time: the frames after it do not get the
+# load's duration (clamped to Time.maximumDeltaTime, 0.25 s, with 15 catch-up fixed steps), so motion
+# driven by deltaTime does not jump. Measured frames: a fixed_fps Play would hide it.
+async def test_a_slow_scene_load_is_not_game_time(ed: Editor):
+    made = await ed.call("create_scene", name="SlowStartCI", type="2D", path="scenes/SlowStartCI")
+    first = made["scene"]["id"]
+    loader = (await ed.call("create_entity", scene=first, name="Loader"))["entity_id"]
+    await ed.call("create_script", kind="lua", name="SlowLoader", content=LOADER, scene=first, entity=loader)
+    await ed.call("save_scene", scene=first)
+    slow = (await ed.call("create_scene", name="SlowLoadCI", type="2D", path="scenes/SlowLoadCI"))["scene"]["id"]
+    probe = (await ed.call("create_entity", scene=slow, name="Probe"))["entity_id"]
+    await ed.call("create_script", kind="lua", name="SlowInit", content=SLOW_INIT, scene=slow, entity=probe)
+    await ed.call("save_scene", scene=slow)
+
+    started = await ed.call("play", action="start", scene=first, fixed_fps=0, time_scale=1)
+    ed.check_eq(started["state"], "playing", f"start: {started}")
+    try:
+        log = []
+        for _ in range(60):
+            await ed.call("wait", frames=5)
+            got = (await ed.call("eval_lua", code="return loadLog"))["values"]
+            if got and got[0] and len(got[0]) == 4:
+                log = got[0]
+                break
+        ed.check_eq(len(log), 4, f"the loaded scene's first four updates: {log}")
+        cap = (await ed.call("eval_lua", code="return Time.maximumDeltaTime"))["values"][0]
+        for frame, (delta, unscaled, steps) in enumerate(log):
+            ed.check(delta < cap - 1e-6 and unscaled < cap - 1e-6, f"update {frame} after the load got its duration: {log}")
+            ed.check(steps <= 6, f"update {frame} after the load ran catch-up fixed steps: {log}")
+    finally:
+        await ed.call("play", action="stop")

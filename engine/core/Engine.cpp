@@ -1426,6 +1426,9 @@ double Engine::getTimeSinceLevelLoad(){
 
 void Engine::markLevelLoad(){
     levelLoadGameTime = gameTime;
+    // the load runs inside a frame and holds the main thread (the factory, the scripts' init): the
+    // next frame measured it, and a load is not game time (#574), as a hold or a resume is not
+    clampNextDelta = true;
 }
 
 bool Engine::isInFixedStep(){

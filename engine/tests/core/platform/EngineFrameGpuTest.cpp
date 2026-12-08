@@ -6,7 +6,10 @@
 // And a loading thread's commits after the view came back: each batch still runs.
 
 #include "Engine.h"
+#include "EngineTime.h"
 #include "GpuEnvironment.h"
+#include "Scene.h"
+#include "manager/SceneManager.h"
 #include "render/SystemRender.h"
 
 #include "sokol_time.h"
@@ -18,7 +21,9 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <thread>
+#include <vector>
 
 namespace jasperengine {
 
@@ -90,6 +95,55 @@ TEST(EngineFrameGpu, ViewRestoreClampsDelta){
 
     ASSERT_GE(delta, 0.0);
     EXPECT_LE(delta, updateTime + 1e-9);
+}
+
+// #574: a scene load that blocks the main thread (a big level built, a phone making its shaders)
+// is not game time either. The load runs inside a frame (SceneManager::applyPendingLoad), so the
+// frame after it measured the load: without the clamp a 0.3 s load gave it Time.maximumDeltaTime
+// (0.25 s) with 15 catch-up fixed steps, and everything driven by deltaTime jumped by it.
+TEST(EngineFrameGpu, SceneLoadClampsDelta){
+    JASPER_REQUIRE_GPU();
+    const float updateTime = Engine::getUpdateTime();
+    std::vector<std::unique_ptr<Scene>> made;
+    auto factory = [&made](uint32_t id, double loadSeconds){
+        return [&made, id, loadSeconds](){
+            made.push_back(std::make_unique<Scene>());
+            SceneManager::setScenePtr(id, made.back().get());
+            Engine::setScene(made.back().get());
+            // the load holds the main thread that long
+            if (loadSeconds > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(loadSeconds));
+        };
+    };
+    SceneManager::registerScene(57401, "SmoothStartFirst", factory(57401, 0.0));
+    SceneManager::registerScene(57402, "SmoothStartSlow", factory(57402, 0.3));
+    ASSERT_TRUE(SceneManager::loadScene(57401));
+    GpuEnvironment::drawFrames(2);
+
+    std::vector<double> deltas;
+    std::vector<double> unscaled;
+    std::vector<int> steps;
+    int stepsThisFrame = 0;
+    Engine::onFixedUpdate.add(callbackTag, std::function<void()>([&stepsThisFrame](){ stepsThisFrame++; }));
+    Engine::onUpdate.add(callbackTag, std::function<void()>([&](){
+        deltas.push_back(Engine::getDeltatime());
+        unscaled.push_back(Time::getUnscaledDeltaTime());
+        steps.push_back(stepsThisFrame);
+        stepsThisFrame = 0;
+    }));
+    // a load asked for by a running game applies at the next frame's start
+    ASSERT_TRUE(SceneManager::loadScene(57402));
+    GpuEnvironment::drawFrames(3);
+    Engine::onUpdate.remove(callbackTag);
+    Engine::onFixedUpdate.remove(callbackTag);
+    Engine::removeAllScenes();
+    SceneManager::clearAll();
+
+    ASSERT_EQ(deltas.size(), 3u);
+    // frame 0 loaded the scene; frame 1 measured the load
+    EXPECT_LE(deltas[1], updateTime + 1e-9) << "the frame after the load got its duration: " << deltas[1] << " s";
+    EXPECT_LE(unscaled[1], updateTime + 1e-9) << unscaled[1];
+    EXPECT_LE(steps[1], 1) << "catch-up fixed steps after the load";
+    EXPECT_LE(deltas[2], 0.25) << "the frames after it are measured again";
 }
 
 // A loading thread commits twice in a row after the view came back: the second commit waits for
