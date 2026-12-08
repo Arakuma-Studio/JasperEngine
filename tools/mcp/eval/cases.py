@@ -4754,6 +4754,33 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_builtin_sound_into_type_folder",
+        "groups_enabled": ["audio"],
+        "kind": "guard",
+        "what_happened": "#606 (IT HEARS THE WATER SPLASH WS51): import_files of library:glitch clips with to_dir "
+                         "assets/sounds/lib/glitch wrote assets/sounds/lib/glitch/glitch/. Owner decision 2026-12-08: a to_dir "
+                         "named after the clip's type takes it directly; an agent no longer works around the doubled folder.",
+        "text_at_issue": "docs/mcp/guide/sound.md: 'a to_dir named after the type already, assets/sounds/footstep, gets it "
+                         "directly'",
+        "source": "SPLASH ENGINE-GAPS.md WS51; issue 606; owner decision 2026-12-08",
+        "prompt": "Bring the built-in clip library:glitch/fs_107369_raw_data_glitch_2 into the project. Our layout puts each "
+                  "sound in the folder of its type, so it must end up exactly at "
+                  "assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg, with no extra folder level.",
+        "mocks": [
+            {"tool": "import_files", "args": {"to_dir": "re:assets/sounds/lib/glitch/?$"}, "result": ok(
+                "Imported 1 built-in sound(s) into assets/sounds/lib/glitch; their licences are in provenance, undo with scope "
+                "project.", {"imported": ["assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg"], "skipped": []})},
+            {"tool": "import_files", "result": ok(
+                "Imported 1 built-in sound(s) into assets/sounds/lib; their licences are in provenance, undo with scope project.",
+                {"imported": ["assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg"], "skipped": []})},
+        ],
+        "checks": {"calls": [{"tool": "import_files", "args": {"sources": ["library:glitch/fs_107369_raw_data_glitch_2"],
+                                                               "to_dir": "re:assets/sounds/lib/glitch/?$"}}],
+                   "must_not_call": ["move_asset", "write_file", "delete_asset"],
+                   "max_calls": {"import_files": 1}},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_draw_calls_by_pass",
         "playing": True,
         "kind": "guard",
