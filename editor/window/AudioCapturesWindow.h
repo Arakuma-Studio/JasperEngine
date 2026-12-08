@@ -53,6 +53,12 @@ namespace jasperengine::editor {
         void drawChecks();
         void drawListen();
         void startMoment(double seconds);
+        float sessionsHeight() const;
+        float minimumHeight() const;
+
+        // rows the sessions list and the findings region keep in view at least
+        static constexpr int SESSION_ROWS = 4;
+        static constexpr int FINDING_ROWS = 4;
 
         Project* project;
         bool windowOpen = false;
@@ -65,6 +71,7 @@ namespace jasperengine::editor {
 
         nlohmann::json check;
         int moment = -1;
+        bool scrollToMoment = false;
 
         double sessionSeconds = 0.0;
         double viewStart = 0.0;
