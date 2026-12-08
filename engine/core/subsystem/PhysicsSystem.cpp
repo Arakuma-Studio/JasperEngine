@@ -9,6 +9,12 @@
 #endif
 #include "component/Joint3DComponent.h"
 #include "component/Transform.h"
+#ifdef JASPERENGINE_PHYSICS_3D
+#include "component/RigidbodyComponent.h"
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
+#include "component/Rigidbody2DComponent.h"
+#endif
 #include "Scene.h"
 #include "physics/JoltShapeBuilder.h"
 #include "subsystem/MeshSystem.h"
@@ -89,6 +95,22 @@ namespace {
         }
     }
 
+    // The world pose of a Transform that it or an ancestor was moved to since the last transform
+    // pass (a script's onFixedUpdate, a coroutine after the update, a parent's move), parents
+    // first; true when one was. needUpdate stays set: the pass still does its whole work for them.
+    bool resolveMovedWorldPose(Scene* scene, Transform& transform, Entity entity, int depth = 0){
+        bool moved = transform.needUpdate;
+        if (transform.parent != NULL_ENTITY && depth < 64){
+            if (Transform* parent = scene->findComponent<Transform>(transform.parent)){
+                moved = resolveMovedWorldPose(scene, *parent, transform.parent, depth + 1) || moved;
+            }
+        }
+        if (moved){
+            scene->getSystem<RenderSystem>()->updateTransform(transform, entity);
+        }
+        return moved;
+    }
+
     // still the pose physics and the Transform last agreed on: not moved by a script, an
     // animation or the editor since
     template<typename T>
@@ -97,10 +119,44 @@ namespace {
     }
 
     template<typename T>
-    void setSynced(T& body, const Vector3& position, const Quaternion& rotation){
+    void setSynced(T& body, const Transform& transform, const Vector3& position, const Quaternion& rotation){
         body.hasSyncedPose = true;
         body.syncedPosition = position;
         body.syncedRotation = rotation;
+        body.syncedLocalPosition = transform.position;
+        body.syncedLocalRotation = transform.rotation;
+    }
+
+    // Still where physics left it for the interpolation: neither it nor a GameObject above it
+    // without a body of its own moved since, including by a write after the transform pass
+    // (a coroutine, a timer: its world values are not computed yet). A walk up the parents' flags.
+    template<typename T>
+    bool isSyncedForDrawing(Scene* scene, const Transform& transform, const T& body){
+        if (!isSynced(transform, body) || transform.position != body.syncedLocalPosition || transform.rotation != body.syncedLocalRotation){
+            return false;
+        }
+        Entity parent = transform.parent;
+        for (int depth = 0; parent != NULL_ENTITY && depth < 64; depth++){
+            const Transform* ancestor = scene->findComponent<Transform>(parent);
+            if (!ancestor){
+                break;
+            }
+            // a body's Transform is written by physics in the step (and checked on its own)
+            if (ancestor->needUpdate){
+                bool hasBody = false;
+#ifdef JASPERENGINE_PHYSICS_3D
+                hasBody = hasBody || scene->findComponent<RigidbodyComponent>(parent);
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
+                hasBody = hasBody || scene->findComponent<Rigidbody2DComponent>(parent);
+#endif
+                if (!hasBody){
+                    return false;
+                }
+            }
+            parent = ancestor->parent;
+        }
+        return true;
     }
 
     // A kinematic body moved by its Transform further than its own size in a frame, or turned
@@ -911,7 +967,7 @@ void PhysicsSystem::updateTransformFromRigidbody2D(Entity entity, Rigidbody2DCom
 
     // the parts a following body is on its way to stay as the Transform has them
     setTransformWorldPose(scene, *transform, position, rotation, body.followingPosition, body.followingRotation);
-    setSynced(body, position, rotation);
+    setSynced(body, *transform, position, rotation);
 }
 #endif
 
@@ -974,7 +1030,7 @@ void PhysicsSystem::updateTransformFromRigidbody(Entity entity, RigidbodyCompone
 
     // the parts a following body is on its way to stay as the Transform has them
     setTransformWorldPose(scene, *transform, position, rotation, body.followingPosition, body.followingRotation);
-    setSynced(body, position, rotation);
+    setSynced(body, *transform, position, rotation);
 }
 #endif
 
@@ -1009,6 +1065,10 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
 
             if (body.newBody){
                 resolveWorldPose(scene, entity);
+            }else if (body.type == BodyType::KINEMATIC){
+                // a kinematic body follows its Transform (Unity): a move made after the transform
+                // pass is its target in this step too, not undone by the write-back after it
+                resolveMovedWorldPose(scene, transform, entity);
             }
 
             b2Transform bTransform = b2Body_GetTransform(body.body);
@@ -1051,8 +1111,13 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
                 // a body without colliders (a joint anchor) has no size to go through
                 const b2AABB bounds = b2Body_ComputeAABB(body.body);
                 const float size = std::max(bounds.upperBound.x - bounds.lowerBound.x, bounds.upperBound.y - bounds.lowerBound.y);
-                followPosition = positionMoved && (size <= 0.0f || b2Length(bNewPosition - bTransform.p) / steps <= size);
-                followRotation = rotationMoved && std::fabs(b2UnwindAngle(bNewAngle - bAngle)) / steps <= maxFollowedTurn;
+                // nor faster than Box2D lets a body go in a step: it would fall behind its Transform
+                // and keep the capped velocity, which no longer reads as the one it was given
+                const float stepDistance = b2Length(bNewPosition - bTransform.p) / steps;
+                const float stepTurn = std::fabs(b2UnwindAngle(bNewAngle - bAngle)) / steps;
+                const float maxTurn = body.allowFastRotation ? maxFollowedTurn : std::min(maxFollowedTurn, b2World_GetMaximumRotation(world2D));
+                followPosition = positionMoved && (size <= 0.0f || stepDistance <= size) && stepDistance <= b2World_GetMaximumLinearSpeed(world2D) * stepTime;
+                followRotation = rotationMoved && stepTurn <= maxTurn;
             }
 
             // the parts no longer followed stop
@@ -1083,7 +1148,7 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
             }
             body.followingPosition = followPosition;
             body.followingRotation = followRotation;
-            setSynced(body, transform.worldPosition, transform.worldRotation);
+            setSynced(body, transform, transform.worldPosition, transform.worldRotation);
 
             // drawn from here towards where the step ends
             body.previousTransform = b2Body_GetTransform(body.body);
@@ -1156,6 +1221,10 @@ void PhysicsSystem::updateRigidbodyPosition(Signature signature, Entity entity, 
         if (!body.body.IsInvalid()){
             if (body.newBody){
                 resolveWorldPose(scene, entity);
+            }else if (body.type == BodyType::KINEMATIC){
+                // a kinematic body follows its Transform (Unity): a move made after the transform
+                // pass is its target in this step too, not undone by the write-back after it
+                resolveMovedWorldPose(scene, transform, entity);
             }
 
             JPH::BodyInterface &body_interface = world3D.GetBodyInterfaceNoLock();
@@ -1244,7 +1313,7 @@ void PhysicsSystem::updateRigidbodyPosition(Signature signature, Entity entity, 
 
             body.followingPosition = followPosition;
             body.followingRotation = followRotation;
-            setSynced(body, transform.worldPosition, transform.worldRotation);
+            setSynced(body, transform, transform.worldPosition, transform.worldRotation);
 
             // drawn from here towards where the step ends
             body_interface.GetPositionAndRotation(body.body, jPosition, jQuat);
@@ -5078,7 +5147,7 @@ void PhysicsSystem::writeBackBodies2D(float alpha, bool interpolating){
             Entity entity = bodies2d->getEntity(i);
             Transform* transform = scene->findComponent<Transform>(entity);
             if (body.type != BodyType::STATIC && b2Body_IsValid(body.body) && b2Body_IsEnabled(body.body) &&
-                    transform && isSynced(*transform, body) && interpolationOf(body.interpolation) != RigidbodyInterpolation::NONE){
+                    transform && isSyncedForDrawing(scene, *transform, body) && interpolationOf(body.interpolation) != RigidbodyInterpolation::NONE){
                 entities.push_back(entity);
             }
         }
@@ -5129,7 +5198,7 @@ void PhysicsSystem::writeBackBodies3D(float alpha, bool interpolating){
         Entity entity = bodies3d->getEntity(i);
         if (interpolating){
             Transform* transform = scene->findComponent<Transform>(entity);
-            if (body.type == BodyType::STATIC || !transform || !isSynced(*transform, body) ||
+            if (body.type == BodyType::STATIC || !transform || !isSyncedForDrawing(scene, *transform, body) ||
                     interpolationOf(body.interpolation) == RigidbodyInterpolation::NONE){
                 continue;
             }

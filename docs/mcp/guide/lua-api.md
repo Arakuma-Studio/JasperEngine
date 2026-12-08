@@ -3501,7 +3501,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `linearDamping`, `angularDamping` | rw numbers | Unity drag / angularDrag, 0.05 by default (Jolt's) |
 | `maxLinearVelocity`, `maxAngularVelocity` | rw numbers | m/s, rad/s |
 | `interpolation` | rw `RigidbodyInterpolation.*` | `SCENE` (default), `NONE`, `INTERPOLATE`, `EXTRAPOLATE` |
-| `type` | rw `BodyType.*` | switches live (same body, joints and contacts); `isKinematic` (rw) is Unity's; `setType(t)` returns false for a body with a mesh / heightfield collider |
+| `type` | rw `BodyType.*` | switches live (same body, joints and contacts); `isKinematic` (rw) is Unity's; `setType(t)` returns false for a body with a mesh / heightfield collider. Kinematic: follows its GameObject's transform written from any callback (`onUpdate`, `onFixedUpdate`, a coroutine) with a velocity |
 | `isSleeping()`, `sleep()`, `wakeUp()` | methods | |
 | `material` | rw `PhysicsMaterial` | default material of the colliders without one |
 | `motionQuality` | rw | `RigidbodyMotionQuality.DISCRETE` / `LINEAR_CAST` |
