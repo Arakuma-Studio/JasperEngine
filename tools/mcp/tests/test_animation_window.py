@@ -316,15 +316,26 @@ async def test_playhead_shortcuts_while_focused(ed: Editor):
     # each Space goes to the Animation window: with another window holding the keys, neither toggles
     # and the preview stays paused at 0 (main's CI, twice: the window that had them was not recorded)
     playing_focus = await focus_x(ed)
+    paused_at = await position(ed, "Hero")
     await key(ed, "space")
-    # (frames, not seconds: the preview advances by the frame time, whatever the host load)
-    await ed.call("wait", frames=20)
+    # played: Hero moves. Not the paused time: the window's playback loops the clip, so a pause
+    # just after a wrap is back on frame 0 (CI run 48044921073)
+    moved = None
+    for _ in range(30):
+        now = await position(ed, "Hero")
+        if not close(now, paused_at, 1e-5):
+            moved = now
+            break
+        await ed.call("wait", frames=2)
+    ed.check(moved is not None, f"Space played the preview (Hero moves): still at {paused_at}; focused at the press: {playing_focus!r}")
     pausing_focus = await focus_x(ed)
     await key(ed, "space")
+    held = await position(ed, "Hero")
+    await ed.call("wait", frames=10)
+    ed.check(close(await position(ed, "Hero"), held, 1e-5), f"Space paused it (Hero holds); focused at the press: {pausing_focus!r}")
     first = await playhead(ed)
-    ed.check(first["previewing"] and first["time"] >= 1 / 30 - 1e-4,
-             f"Space played the preview (paused on a frame after it): {first}; focused at the presses: "
-             f"{playing_focus!r}, {pausing_focus!r}")
+    frame = first["time"] * 30
+    ed.check(first["previewing"] and abs(frame - round(frame)) < 1e-3, f"the paused playhead sits on a frame: {first}")
     await ed.call("wait", frames=10)
     ed.check(abs((await playhead(ed))["time"] - first["time"]) < 1e-4, "Space paused it")
     await ed.call("preview_animation", animation="Hero", action="stop")
