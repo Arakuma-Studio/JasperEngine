@@ -10,6 +10,9 @@
         TEST_ARGS with --gtest_filter narrowed to shard K of N of the tests it selects: whole suites,
         balanced by test count (single tests when there are fewer suites than shards; every shard
         runs them all when there are fewer tests), so no shard runs nothing
+    python3 tools/ci/unit_split.py order --sha SHA
+        googletest's arguments for a shuffled order the commit fixes (the advisory run's and the
+        nightly TSan suite's): a rerun of the same commit, shard and filter runs the same order
     python3 tools/ci/unit_split.py snapshot --ccache DIR --out JSON
         the cache's files and sizes before the part compiles
     python3 tools/ci/unit_split.py pack --ccache DIR --before JSON --out TAR [--objects LIST] [--github-output F]
@@ -109,6 +112,14 @@ def parse_listing(text: str) -> dict[str, list[str]]:
         if m and suite is not None:
             suites[suite].append(m.group(1))
     return {s: tests for s, tests in suites.items() if tests}
+
+
+def order_args(sha: str) -> str:
+    """--gtest_shuffle with a seed of the commit: its first 8 hex digits modulo 99999, plus 1
+    (googletest's seeds are 1..99999; 0 seeds from the clock)."""
+    if not re.fullmatch(r"[0-9a-fA-F]{8,40}", sha or ""):
+        raise ValueError(f"'{sha}' is not a commit SHA")
+    return f"--gtest_shuffle --gtest_random_seed={int(sha[:8], 16) % 99999 + 1}"
 
 
 def split_filter(args: list[str]) -> tuple[list[str], str | None]:
@@ -229,6 +240,8 @@ def main(argv: list[str]) -> int:
     a.add_argument("--binary", required=True)
     a.add_argument("--shard", required=True)
     a.add_argument("test_args", nargs="*")
+    od = sub.add_parser("order")
+    od.add_argument("--sha", required=True)
     sn = sub.add_parser("snapshot")
     sn.add_argument("--ccache", type=Path, required=True)
     sn.add_argument("--out", type=Path, required=True)
@@ -282,6 +295,9 @@ def main(argv: list[str]) -> int:
                 print(f"unit_split: no test to shard: {e}", file=sys.stderr)
                 return 1
             print(" ".join(rest + [f"--gtest_filter={flt}"]))
+            return 0
+        if args.cmd == "order":
+            print(order_args(args.sha))
             return 0
         if args.cmd == "snapshot":
             files = snapshot(args.ccache)
