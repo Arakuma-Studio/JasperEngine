@@ -253,8 +253,13 @@ async def test_fields_added_after_the_save_on_every_load(ed: Editor):
     opened = (await ed.call("open_scene", scene="Late.scene"))["scene"]["id"]
     listed = (await ed.call("list_scripts", entity="Holder"))["scripts"][0]
     values = {p["name"]: p["value"] for p in listed["properties"]}
-    ed.check_eq((values["target"], values["crowd"], values["boss"]), (None, [], None), f"the Inspector's values: {values}")
+    fresh = (await ed.call("create_entity", scene=opened, name="Fresh", type="empty"))["entity_id"]
+    await ed.call("attach_script", scene=opened, entity=fresh, path=script["path"])
+    fresh_values = {p["name"]: p["value"] for p in (await ed.call("list_scripts", entity=fresh))["scripts"][0]["properties"]}
+    ed.check_eq(values, fresh_values, "the Inspector shows the stale scene's fields as a new instance's")
+    ed.check_eq((values["target"], values["crowd"]), (None, []), f"the Inspector's values: {values}")
     ed.check(item_path in str(values["item"]), f"the Inspector shows the declared default: {values['item']}")
+    await ed.call("delete_entities", entity=fresh)
     await ed.console_since()
     await ed.call("play", action="start", scene=opened, auto_pause=True, fixed_fps=60)
     try:
