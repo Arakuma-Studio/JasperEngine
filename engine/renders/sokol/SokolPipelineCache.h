@@ -65,6 +65,14 @@ namespace jasperengine{
         static std::shared_ptr<const sg_pipeline_desc> internBase(const sg_pipeline_desc& desc);
         // the base descriptions alive (tests, diagnostics)
         static size_t internedBaseCount();
+        // A pipeline's sort key (SokolObject::getPipelineSortKey: its description by content, the
+        // same in every run, unlike its handle), by its pool slot: no object holds it and a
+        // draw's sort reads it without a lookup. reserveSortKeys sizes the table to the pipeline
+        // pool (SokolSystem::setup); a key is kept with its handle's generation, so a slot made
+        // again by another pipeline reads 0 until its maker sets its own
+        static void reserveSortKeys(int pipelinePoolSize);
+        static void setSortKey(sg_pipeline pipeline, uint16_t key);
+        static uint16_t sortKey(sg_pipeline pipeline);
         // the hash and equality interning uses, field by field (never the struct's bytes: padding)
         static uint64_t descHash(const sg_pipeline_desc& desc);
         static bool descEqual(const sg_pipeline_desc& a, const sg_pipeline_desc& b);

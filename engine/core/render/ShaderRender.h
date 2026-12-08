@@ -27,6 +27,9 @@ namespace jasperengine{
         //Deferred MAKE_SHADER in flight; blocks re-entrant createShader(), and another thread's:
         //whoever sets it makes the shader
         std::atomic<bool> loading{false};
+        // what the program is, by content (its type, variant bits and custom shader's name: the
+        // same in every run, unlike its GPU handle); 0 for a program ShaderPool did not make
+        uint64_t identity = 0;
 
         ShaderRender();
         ShaderRender(const ShaderRender& rhs);

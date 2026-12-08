@@ -10048,7 +10048,7 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
                 return 0;
             Submesh& submesh = mesh.submeshes[s];
             const ObjectRender& render = depthPipelines ? submesh.depthRender : submesh.render;
-            const uint64_t key = ((uint64_t)render.getPipelineId(pipType) << 32) | VisibleList::mixKey(materialKey(submesh), meshKey(render));
+            const uint64_t key = ((uint64_t)render.getPipelineSortKey(pipType) << 32) | VisibleList::mixKey(materialKey(submesh), meshKey(render));
             return key != 0 ? key : 1;
         };
         // a mesh without extra passes splits into its batchable submeshes, each sorted with its
@@ -10068,6 +10068,7 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
                 OpaqueRenderData split = entry;
                 split.submeshMask = 1u << s;
                 split.batchKey = keyOf(s, true);
+                split.batchPipeline = (depthPipelines ? submesh.depthRender : submesh.render).getPipelineId(pipType);
                 split.preCulled = candidate.cullBounds;
                 visibleEntries.push_back(split);
                 rest &= ~(1u << s);
@@ -10083,6 +10084,7 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
                 firstSubmesh.batch &&
                 (depthPipelines ? firstSubmesh.batch->depthRender.isBatchVariant() : firstSubmesh.batch->render.isBatchVariant());
             whole.batchKey = keyOf(first, batches);
+            whole.batchPipeline = (depthPipelines ? firstSubmesh.depthRender : firstSubmesh.render).getPipelineId(pipType);
             whole.preCulled = candidate.cullBounds;
             visibleEntries.push_back(whole);
         }
@@ -10094,7 +10096,9 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
             if (!entry.mesh->loaded || entry.submeshMask == 0)
                 continue;
             Submesh& submesh = entry.mesh->submeshes[(unsigned int)std::countr_zero(entry.submeshMask)];
-            entry.stateKey = ((uint64_t)submesh.render.getPipelineId(pipType) << 32) |
+            // (by content: a pipeline's handle is given as programs finish compiling, so sorting by
+            // it drew same-band objects in another order from run to run)
+            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) |
                              VisibleList::mixKey(materialKey(submesh), meshKey(submesh.render));
         }
         std::sort(visibleEntries.begin(), visibleEntries.end(), OpaqueRenderComparison());
@@ -21164,7 +21168,8 @@ bool RenderSystem::instanceRepeatable(const OpaqueRenderData& entry) const{
 }
 
 bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const{
-    if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass)
+    if (cur.batchKey != prev.batchKey || cur.batchPipeline != prev.batchPipeline || cur.submeshMask != prev.submeshMask ||
+            cur.lodPass != prev.lodPass)
         return false;
     if (!instanceRepeatable(prev) || !instanceRepeatable(cur))
         return false;
@@ -21275,7 +21280,8 @@ bool RenderSystem::depthRepeatable(const OpaqueRenderData& entry) const{
 }
 
 bool RenderSystem::isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur){
-    if (cur.batchKey != prev.batchKey || cur.submeshMask != prev.submeshMask || cur.lodPass != prev.lodPass)
+    if (cur.batchKey != prev.batchKey || cur.batchPipeline != prev.batchPipeline || cur.submeshMask != prev.submeshMask ||
+            cur.lodPass != prev.lodPass)
         return false;
     if (!depthRepeatable(prev) || !depthRepeatable(cur))
         return false;
