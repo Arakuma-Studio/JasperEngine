@@ -1,22 +1,42 @@
-formatVersion: 1
+formatVersion: 2
 name: Title 3D Fixed
 canvasWidth: 640
 canvasHeight: 360
 scalingMode: fitwidth
 textureStrategy: none
 vsync: true
-htmlUiMsaaSamples: 4
+foliageQuality:
+  desktop: high
+  mobile: low
+  web: low
+htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
+graphics:
+  terrainQuality:
+    macos: high
+    ios: low
+    web: medium
+    android: low
+    linux: high
+    windows: high
+  compressTerrainLayers: true
 windowMode: windowed
 windowWidth: 640
 windowHeight: 360
 windowResizable: true
 luaDir: .
+changedPropertyDefaults: keep
 versionControl:
   lfs: true
-startSceneId: 1255658311
+physics2DNewScenes:
+  continuousChains: true
+  continuousPairs: true
+startSceneId: 2649113669
+mesh:
+  animationEntities: auto
+  preserveHierarchyForNewModels: true
 audio:
   mixer: audio/Main.mixer
   outputStage: linear
@@ -32,4 +52,4 @@ titleArt:
     linux: low
 scenes:
   - filepath: scenes/Title3D.scene
-    filepathGuid: bf38a3576304e7a1f945ab419a9ac709
+    filepathGuid: db304d8a3390182747613f739c8ccf83

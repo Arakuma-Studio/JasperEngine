@@ -1,7 +1,7 @@
 {
   "format": "jasperengine.titleart",
   "version": 1,
-  "guid": "c327204e68addb1d11571afcd4b1c6ae",
+  "guid": "3e7cdd3be092ce284f40516ffea9e42e",
   "name": "",
   "canvas": {
     "width": 400,
@@ -19,7 +19,7 @@
   "material_links": {},
   "layers": [
     {
-      "id": "2b1756db",
+      "id": "84d3749d",
       "type": "text",
       "name": "Title",
       "visible": true,
@@ -45,6 +45,7 @@
         "color_scheme": "",
         "owner": ""
       },
+      "only_languages": [],
       "text": "3D",
       "font": null,
       "face_index": 0,
@@ -312,6 +313,18 @@
         }
       },
       "part_effects": {},
+      "text_key": "",
+      "translate": true,
+      "max_chars": 0,
+      "translator_note": "",
+      "fit": {
+        "mode": "none",
+        "box": [0, 0],
+        "min_scale": 0.6,
+        "min_h_scale": 0.8,
+        "max_lines": 2
+      },
+      "translations": {},
       "style_3d": {
         "mode": "extrude",
         "depth": 14,
@@ -507,7 +520,7 @@
         "side": null,
         "bands": [
           {
-            "id": "f28e78a5",
+            "id": "282d1010",
             "name": "Bright Ring",
             "enabled": true,
             "grow": 1.5,
@@ -733,6 +746,11 @@
     },
     "glyph_layer": ""
   },
+  "source_language": "",
+  "languages": [],
+  "string_namespace": "",
+  "dpi": 72,
+  "import_notes": [],
   "scene_3d": {
     "camera": {
       "fov": 30,
