@@ -32,11 +32,15 @@ goes through it (`ActivateBody`, `SetLinearVelocity`, `AddForce`, `AddImpulse`, 
 script driving the body of a switched-off GameObject (`setActive(false)` removes it from the world)
 woke it, and the next step updated a broad phase entry it did not have: a crash on a job thread in
 `QuadTree::NotifyBodiesAABBChanged` from `PhysicsSystem::CheckSleepAndUpdateBounds`, a heap overflow
-under ASan (#432). Upstream treats the call as a usage error; the engine has too many callers, Lua's
-included, to guard each one.
+under ASan (#432). Upstream (v5.2.0 and its master since) makes it the caller's contract: the same
+assert, "Use BodyInterface::AddBody to add the body first!", and no check in a release build. The
+engine keeps the guard anyway: a script call must not corrupt the world, and the callers are too many
+(Lua's, constraints', vehicles') to guard each one. `Rigidbody` also ignores those calls for a body out
+of the simulation, so this guard is what holds for every other path.
 
-- `Jolt/Physics/Body/BodyManager.cpp`, `ActivateBodies`: a body not in the broad phase is skipped (it
-  keeps the velocity or force it was given, and `AddBody` with `EActivation::Activate` wakes it).
+- `Jolt/Physics/Body/BodyManager.cpp`, `ActivateBodies`: a body not in the broad phase is skipped (the
+  assert goes: it is no longer an error; `AddBody` with `EActivation::Activate` wakes the body).
 
-Carry over on every update. Covered by `ContactEvents3DTest.BodiesOfSwitchedOffRootsStayAsleepWhateverDrivesThem`
-(`engine/tests/core/physics/ContactEvents3DTest.cpp`).
+Carry over on every update, until upstream skips such a body itself. Covered by
+`ContactEvents3DTest.BodiesOfSwitchedOffRootsStayAsleepWhateverDrivesThem` and
+`ContactEvents3DTest.ScriptCallsOnBodiesOutOfTheSimulationAreIgnored` (`engine/tests/core/physics/ContactEvents3DTest.cpp`).

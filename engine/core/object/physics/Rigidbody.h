@@ -24,6 +24,9 @@ namespace jasperengine{
     class JASPERENGINE_API Rigidbody: public EntityHandle{
     protected:
         void checkBody(const RigidbodyComponent& body) const;
+        // a disabled Rigidbody or inactive GameObject: out of the simulation, so a velocity, force,
+        // impulse, move or wake a script gives it is ignored (#432)
+        bool outOfSimulation(const RigidbodyComponent& body) const;
 
         void applyAllowedDOFs(JPH::EAllowedDOFs allowedDOFs);
 

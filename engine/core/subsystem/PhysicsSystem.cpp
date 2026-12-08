@@ -4844,13 +4844,18 @@ void PhysicsSystem::fixedUpdate(double dt){
             JPH::BodyInterface& bodyInterface = getBodyInterface3D();
             if (bodyInterface.IsAdded(body.body) != simulate){
                 if (simulate){
-                    // forces a script added while it was out of the world were never stepped: they
-                    // would all land in its first step back
+                    // back at rest, as Jolt left it when it went (#432): what any path gave it while
+                    // out of the world was never simulated
                     {
                         JPH::BodyLockWrite lock(getBodyLockInterface3D(), body.body);
-                        if (lock.Succeeded() && lock.GetBody().IsDynamic()){
-                            lock.GetBody().ResetForce();
-                            lock.GetBody().ResetTorque();
+                        if (lock.Succeeded() && !lock.GetBody().IsStatic()){
+                            JPH::Body& joltBody = lock.GetBody();
+                            joltBody.SetLinearVelocity(JPH::Vec3::sZero());
+                            joltBody.SetAngularVelocity(JPH::Vec3::sZero());
+                            if (joltBody.IsDynamic()){
+                                joltBody.ResetForce();
+                                joltBody.ResetTorque();
+                            }
                         }
                     }
                     (body.type == BodyType::STATIC ? joiningStatic3D : joiningMoving3D).push_back(body.body);

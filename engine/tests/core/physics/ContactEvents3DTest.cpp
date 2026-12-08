@@ -11,9 +11,11 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/CharacterControllerComponent.h"
 #include "component/Joint3DComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
+#include "object/physics/CharacterController.h"
 #include "object/physics/Contact3D.h"
 #include "object/physics/Rigidbody.h"
 #include "subsystem/PhysicsSystem.h"
@@ -29,6 +31,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -520,7 +523,7 @@ TEST_F(ContactEvents3DTest, ALevelSectionSwitchesOffAndOnUnderRestingBodies){
     }
     std::vector<Entity> crates;
     for (int i = 0; i < 16; i++){
-        crates.push_back(box(Vector3((i % 4) * 3.0f - 4.5f, 0.5f, (i / 4) * 3.0f - 4.5f), Vector3(1.0f, 1.0f, 1.0f), BodyType::DYNAMIC));
+        crates.push_back(box(Vector3((i % 4) * 4.0f - 5.0f, 0.5f, (i / 4) * 4.0f - 5.0f), Vector3(1.0f, 1.0f, 1.0f), BodyType::DYNAMIC));
     }
 
     JPH::BodyInterface& bodies = physics->getBodyInterface3D();
@@ -542,35 +545,73 @@ TEST_F(ContactEvents3DTest, ALevelSectionSwitchesOffAndOnUnderRestingBodies){
         return ms;
     };
 
+    // the contact events a script sees with the section's parts: (added 0 / removed 1, body, body)
+    const std::set<Entity> partSet(parts.begin(), parts.end());
+    std::vector<std::tuple<int, Entity, Entity>> events;
+    const auto record = [&](int kind, Rigidbody a, Rigidbody b){
+        if (partSet.count(a.getEntity()) || partSet.count(b.getEntity()))
+            events.emplace_back(kind, a.getEntity(), b.getEntity());
+    };
+    physics->onContactAdded3D.add("section", std::function<void(Rigidbody, Rigidbody, Contact3D)>([&](Rigidbody a, Rigidbody b, Contact3D){ record(0, a, b); }));
+    physics->onContactRemoved3D.add("section", std::function<void(Rigidbody, Rigidbody, unsigned long, unsigned long)>(
+        [&](Rigidbody a, Rigidbody b, unsigned long, unsigned long){ record(1, a, b); }));
+    // each pair once, all of one kind
+    const auto oncePerPair = [](const std::vector<std::tuple<int, Entity, Entity>>& list, int kind){
+        std::set<std::pair<Entity, Entity>> pairs;
+        for (const auto& [eventKind, a, b] : list){
+            EXPECT_EQ(eventKind, kind);
+            EXPECT_TRUE(pairs.insert({std::min(a, b), std::max(a, b)}).second) << "a pair's event came twice";
+        }
+    };
+
     steps(60);
     ASSERT_EQ(partsIn(), parts.size());
     double steadyMs = 1e9, offMs = 0.0, onMs = 0.0;
+    std::vector<std::tuple<int, Entity, Entity>> firstExits, firstEnters;
     for (int cycle = 0; cycle < 6; cycle++){
         for (size_t i = 0; i < crates.size(); i++){
             EXPECT_GT(height(i), 0.3f) << "cycle " << cycle << ": crate " << i << " rests on the section";
         }
         steadyMs = std::min(steadyMs, timedStep());
 
+        // off: out of the world in the next step, the exits in that step, none after
         scene->setEntityActive(section, false);
+        events.clear();
         offMs = std::max(offMs, timedStep());
         EXPECT_EQ(partsIn(), 0u);
+        const std::vector<std::tuple<int, Entity, Entity>> exits = events;
+        EXPECT_FALSE(exits.empty()) << "cycle " << cycle << ": the crates' contacts with the section end";
+        oncePerPair(exits, 1);
+        if (cycle == 0) firstExits = exits;
+        else EXPECT_EQ(exits, firstExits) << "cycle " << cycle << ": the exits in another order";
+        events.clear();
         steps(60);
+        EXPECT_TRUE(events.empty()) << "cycle " << cycle << ": events with the section after it went";
         for (size_t i = 0; i < crates.size(); i++){
             EXPECT_LT(height(i), -2.0f) << "cycle " << cycle << ": crate " << i << " falls to the ground once the section is off";
         }
 
+        // on: back in the next step, and the crates put back on it touch it once each
         scene->setEntityActive(section, true);
         onMs = std::max(onMs, timedStep());
         EXPECT_EQ(partsIn(), parts.size());
         for (size_t i = 0; i < crates.size(); i++){
             Rigidbody crate(scene.get(), crates[i]);
-            crate.setPosition(Vector3((i % 4) * 3.0f - 4.5f, 0.5f, (i / 4) * 3.0f - 4.5f));
+            crate.setPosition(Vector3((i % 4) * 4.0f - 5.0f, 0.5f, (i / 4) * 4.0f - 5.0f));
             crate.setRotation(Quaternion());
             crate.setLinearVelocity(Vector3(0.0f, 0.0f, 0.0f));
             crate.setAngularVelocity(Vector3(0.0f, 0.0f, 0.0f));
         }
+        events.clear();
         steps(60);
+        const std::vector<std::tuple<int, Entity, Entity>> enters = events;
+        EXPECT_FALSE(enters.empty()) << "cycle " << cycle << ": the crates touch the section again";
+        oncePerPair(enters, 0);
+        if (cycle == 0) firstEnters = enters;
+        else EXPECT_EQ(enters, firstEnters) << "cycle " << cycle << ": the enters in another order";
     }
+    physics->onContactAdded3D.remove("section");
+    physics->onContactRemoved3D.remove("section");
 
     // a switch may cost a few steady steps, never a stall: printed always, enforced with perfSlack()
     const double limit = std::max(8.0, steadyMs * 4.0);
@@ -580,6 +621,165 @@ TEST_F(ContactEvents3DTest, ALevelSectionSwitchesOffAndOnUnderRestingBodies){
     if (slack > 0.0){
         EXPECT_LE(offMs, limit * slack);
         EXPECT_LE(onMs, limit * slack);
+    }
+}
+
+TEST_F(ContactEvents3DTest, BodiesSwitchedOffAndOnComeBackAtRest){
+    // what main does with a body switched off and on with nothing called in between, pinned: Jolt
+    // stops a body it removes, so a moving one comes back at rest, where it was, awake; the same for
+    // setActive(false) and Rigidbody.enabled = false, dynamic and kinematic
+    physics->setGravity3D(0.0f, 0.0f, 0.0f);
+    std::vector<Entity> movers;
+    for (int i = 0; i < 4; i++){
+        const Entity entity = box(Vector3(i * 3.0f, 2.0f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), i < 2 ? BodyType::DYNAMIC : BodyType::KINEMATIC);
+        RigidbodyComponent& rigidbody = scene->getComponent<RigidbodyComponent>(entity);
+        rigidbody.linearDamping = 0.0f;
+        rigidbody.angularDamping = 0.0f;
+        movers.push_back(entity);
+    }
+    const Entity sleeper = box(Vector3(20.0f, 2.0f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), BodyType::DYNAMIC);
+    steps(1);
+    for (Entity entity : movers){
+        Rigidbody rb(scene.get(), entity);
+        rb.setLinearVelocity(Vector3(0.0f, 0.0f, 3.0f));
+        rb.setAngularVelocity(Vector3(0.0f, 1.0f, 0.0f));
+    }
+    Rigidbody(scene.get(), sleeper).sleep();
+    steps(5);
+    JPH::BodyInterface& bodies = physics->getBodyInterface3D();
+    const auto off = [&](Entity entity, bool on){
+        if (entity == movers[1] || entity == movers[3]) Rigidbody(scene.get(), entity).setEnabled(on);
+        else scene->setEntityActive(entity, on);
+    };
+    std::vector<Vector3> left;
+    for (Entity entity : movers){
+        EXPECT_GT(Rigidbody(scene.get(), entity).getLinearVelocity().length(), 2.9f);
+        left.push_back(Rigidbody(scene.get(), entity).getPosition());
+        off(entity, false);
+    }
+    scene->setEntityActive(sleeper, false);
+    steps(10);
+    for (size_t i = 0; i < movers.size(); i++){
+        EXPECT_FALSE(bodies.IsAdded(scene->getComponent<RigidbodyComponent>(movers[i]).body));
+        const Vector3 now = Rigidbody(scene.get(), movers[i]).getPosition();
+        EXPECT_LT((now - left[i]).length(), 0.06f) << "body " << i << " moved one step at most before it left";
+        left[i] = now;
+        off(movers[i], true);
+    }
+    scene->setEntityActive(sleeper, true);
+    steps(1);
+    for (size_t i = 0; i < movers.size(); i++){
+        Rigidbody rb(scene.get(), movers[i]);
+        EXPECT_TRUE(bodies.IsAdded(scene->getComponent<RigidbodyComponent>(movers[i]).body));
+        EXPECT_EQ(rb.getLinearVelocity().length(), 0.0f) << "body " << i << " comes back at rest";
+        EXPECT_EQ(rb.getAngularVelocity().length(), 0.0f) << "body " << i << " comes back at rest";
+        EXPECT_LT((rb.getPosition() - left[i]).length(), 1e-4f) << "body " << i << " comes back where it was";
+    }
+    EXPECT_TRUE(bodies.IsActive(scene->getComponent<RigidbodyComponent>(movers[0]).body)) << "a dynamic body comes back awake";
+    EXPECT_TRUE(bodies.IsActive(scene->getComponent<RigidbodyComponent>(sleeper).body)) << "a sleeping body comes back awake";
+}
+
+TEST_F(ContactEvents3DTest, ScriptCallsOnBodiesOutOfTheSimulationAreIgnored){
+    // #432's rule for a script that keeps driving a body out of the simulation (an inactive
+    // GameObject, a disabled Rigidbody, a pooled object, a trigger, a kinematic body, a
+    // CharacterController): every velocity, force, impulse, move and wake is ignored: nothing
+    // crashes, nothing wakes, nothing is kept for later, and the body comes back at rest
+    box(Vector3(0.0f, -0.5f, 0.0f), Vector3(60.0f, 1.0f, 60.0f), BodyType::STATIC);
+    const Entity root = box(Vector3(-6.0f, 0.5f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), BodyType::DYNAMIC);
+    const Entity trigger = test::makeTransformEntity(*scene, root);
+    {
+        RigidbodyComponent area;
+        area.type = BodyType::DYNAMIC;
+        area.sensor = true;
+        area.gravityFactor = 0.0f;
+        area.colliders.resize(1);
+        area.colliders[0].type = Collider3DType::SPHERE;
+        area.colliders[0].radius = 1.0f;
+        scene->addComponent<RigidbodyComponent>(trigger, area);
+    }
+    const Entity disabled = box(Vector3(-3.0f, 0.5f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), BodyType::DYNAMIC);
+    const Entity kinematic = box(Vector3(0.0f, 0.5f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), BodyType::KINEMATIC);
+    const Entity pooled = box(Vector3(3.0f, 0.5f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), BodyType::DYNAMIC);
+    const Entity walker = test::makeTransformEntity(*scene);
+    {
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.position = Vector3(6.0f, 1.1f, 0.0f);
+        transform.needUpdate = true;
+        scene->addComponent<CharacterControllerComponent>(walker, CharacterControllerComponent());
+    }
+    const std::vector<Entity> bodiesOut{root, trigger, disabled, kinematic, pooled};
+
+    const auto poke = [&](Entity entity){
+        Rigidbody rb(scene.get(), entity);
+        rb.setLinearVelocity(Vector3(5.0f, 3.0f, 0.0f));
+        rb.setAngularVelocity(Vector3(0.0f, 4.0f, 0.0f));
+        rb.setLinearVelocityClamped(Vector3(5.0f, 3.0f, 0.0f));
+        rb.setAngularVelocityClamped(Vector3(0.0f, 4.0f, 0.0f));
+        rb.applyForce(Vector3(1.0e5f, 0.0f, 0.0f));
+        rb.applyForce(Vector3(1.0e5f, 0.0f, 0.0f), rb.getPosition());
+        rb.applyTorque(Vector3(0.0f, 1.0e4f, 0.0f));
+        rb.applyImpulse(Vector3(0.0f, 100.0f, 0.0f));
+        rb.applyImpulse(Vector3(0.0f, 100.0f, 0.0f), rb.getPosition());
+        rb.applyAngularImpulse(Vector3(0.0f, 50.0f, 0.0f));
+        rb.movePosition(rb.getPosition() + Vector3(0.0f, 1.0f, 0.0f));
+        rb.moveRotation(Quaternion(0.70710677f, 0.0f, 0.70710677f, 0.0f));
+        rb.wakeUp();
+        rb.activate();
+    };
+    steps(30);
+    JPH::BodyInterface& bodies = physics->getBodyInterface3D();
+    const auto idOf = [&](Entity entity){ return scene->getComponent<RigidbodyComponent>(entity).body; };
+
+    for (int cycle = 0; cycle < 3; cycle++){
+        scene->setEntityActive(root, false);
+        Rigidbody(scene.get(), disabled).setEnabled(false);
+        scene->setEntityActive(kinematic, false);
+        scene->setEntityActive(pooled, false);
+        scene->setEntityActive(walker, false);
+        // from the frame it was switched off, before the step takes it out, and on
+        std::vector<Vector3> left;
+        for (Entity entity : bodiesOut) left.push_back(Rigidbody(scene.get(), entity).getPosition());
+        for (int i = 0; i < 20; i++){
+            for (Entity entity : bodiesOut) poke(entity);
+            // what reaches Jolt without Rigidbody (constraints, vehicles, the engine's own calls)
+            if (i > 0){
+                bodies.SetLinearVelocity(idOf(root), JPH::Vec3(0.0f, 0.0f, 5.0f));
+                bodies.AddImpulse(idOf(pooled), JPH::Vec3(0.0f, 100.0f, 0.0f));
+                bodies.ActivateBody(idOf(kinematic));
+            }
+            CharacterController(scene.get(), walker).move(Vector3(0.2f, 0.0f, 0.0f));
+            steps(1);
+            for (size_t b = 0; b < bodiesOut.size(); b++){
+                ASSERT_FALSE(bodies.IsAdded(idOf(bodiesOut[b]))) << "cycle " << cycle << ": body " << b;
+                ASSERT_FALSE(bodies.IsActive(idOf(bodiesOut[b]))) << "cycle " << cycle << ": body " << b << " was woken";
+                EXPECT_EQ(Rigidbody(scene.get(), bodiesOut[b]).getPosition(), left[b]) << "cycle " << cycle << ": body " << b << " moved";
+            }
+        }
+        EXPECT_EQ(scene->getComponent<Transform>(walker).position.x, 6.0f) << "an inactive controller moved";
+
+        scene->setEntityActive(root, true);
+        Rigidbody(scene.get(), disabled).setEnabled(true);
+        scene->setEntityActive(kinematic, true);
+        scene->setEntityActive(pooled, true);
+        scene->setEntityActive(walker, true);
+        steps(1);
+        for (size_t b = 0; b < bodiesOut.size(); b++){
+            Rigidbody rb(scene.get(), bodiesOut[b]);
+            EXPECT_TRUE(bodies.IsAdded(idOf(bodiesOut[b]))) << "cycle " << cycle << ": body " << b;
+            EXPECT_LT(rb.getLinearVelocity().length(), 0.5f) << "cycle " << cycle << ": body " << b << " kept what it was given while off";
+            EXPECT_LT(rb.getAngularVelocity().length(), 0.5f) << "cycle " << cycle << ": body " << b << " kept what it was given while off";
+            EXPECT_LT((rb.getPosition() - left[b]).length(), 0.05f) << "cycle " << cycle << ": body " << b << " jumped";
+        }
+        // and switched on, a script drives it again
+        Rigidbody(scene.get(), pooled).setLinearVelocity(Vector3(0.0f, 0.0f, 2.0f));
+        steps(1);
+        EXPECT_GT(Rigidbody(scene.get(), pooled).getLinearVelocity().z, 1.5f) << "cycle " << cycle;
+        CharacterController(scene.get(), walker).move(Vector3(0.2f, 0.0f, 0.0f));
+        EXPECT_GT(scene->getComponent<Transform>(walker).position.x, 6.1f) << "cycle " << cycle << ": the controller moves again";
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.position = Vector3(6.0f, 1.1f, 0.0f);
+        transform.needUpdate = true;
+        steps(10);
     }
 }
 

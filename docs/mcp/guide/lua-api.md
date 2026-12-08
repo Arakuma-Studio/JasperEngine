@@ -2260,7 +2260,7 @@ answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).
 | `layer` | rw integer |
 | `activeSelf`, `activeInHierarchy` | ro |
 | `entityOwned` | rw |
-| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods; the physics bodies under a switched-off GameObject leave the world in the next physics step (a level section: its root) |
+| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods; the physics bodies under a switched-off GameObject leave the world in the next physics step and come back at rest where they were (a level section: switch its root) |
 | `getScript(className)` | method: the Lua script instance of that class on this GameObject (enabled or not; Unity's `GetComponent<Enemy>()`), or nil |
 | `getScripts([className])` | method: a list of its script instances (all, or of that class), component order |
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
@@ -3506,6 +3506,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `material` | rw `PhysicsMaterial` | default material of the colliders without one |
 | `motionQuality` | rw | `RigidbodyMotionQuality.DISCRETE` / `LINEAR_CAST` |
 | `friction`, `restitution`, `gravityFactor`, `sensor`, `allowSleeping`, `enabled`, `shapeDensity`, `collisionGroupID`, `categoryBitsFilter`, `maskBitsFilter`, `collideKinematicVsNonDynamic` | rw | `friction` / `restitution`: the surface of colliders without a material |
+| switched off (`enabled` false, or its GameObject inactive) | | out of the world from the next physics step; velocity, force, impulse, `move*` and wake calls are ignored (nothing is kept for later), reads give the last state; switched back on it is at rest where it was |
 | `buoyancy`, `waterDrag`, `waterAngularDrag` | rw numbers | floating in a `library:water` (2.10.1): Jolt's buoyancy at the centre of mass each fixed step of a dynamic body, 1 neutral, more floats, less sinks, 0 (default) ignores water; drags default 0.5 and 0.01 |
 | `applyForce(f)`, `applyForce(f, point)` | method | f in Vector3; single-arg = at center (no `applyForceToCenter` in 3D) |
 | `applyForceXYZ(fx, fy, fz [, px, py, pz])` | method | the same with numbers |
