@@ -125,14 +125,14 @@ async def test_double_click_opens_the_designer(ed: Editor):
     s = await setup(ed)
     ui = s["ui"]
     entry = await project_entry(ed, Path(INSPECTED).name)
-    await ui.double_click(centre(ui, entry))
     designer = {}
-    for _ in range(30):
+
+    async def opened() -> bool:
+        nonlocal designer
         designer = (await ed.call("editor_status"))["ui"]["vfx_designer"]
-        if designer.get("open") and designer.get("path") == INSPECTED:
-            break
-        await ui.frames(2)
-    ed.check(designer.get("open") and designer.get("path") == INSPECTED, f"the Designer opens on the effect: {designer}")
+        return bool(designer.get("open") and designer.get("path") == INSPECTED)
+
+    ed.check(await ui.double_click(centre(ui, entry), until=opened, effect_frames=60), f"the Designer opens on the effect: {designer}")
     # its stage would draw a second vfx.stage: back to the Default layout, which closes it
     await ed.call("edit_layout_presets", action="apply", name="Default")
     for _ in range(3):

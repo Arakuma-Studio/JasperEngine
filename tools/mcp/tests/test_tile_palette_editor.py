@@ -955,7 +955,7 @@ async def project_entry(ed: Editor, name: str, folders=("assets", "art")) -> tup
         for folder in reversed(folders):
             if "project.file." + folder in items:
                 r = items["project.file." + folder]
-                await ui(ed).double_click(ui(ed).at([(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]))
+                await ui(ed).double_click(ui(ed).at([(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]), until=ui_input.project_folder_open(ed, folder))
                 break
     ed.fail(f"the Project window never lists {name}: {sorted(ed.ui_items())[:60]}")
 
@@ -1326,8 +1326,12 @@ async def test_tile_rules_window(ed: Editor):
         solid = rules_doc(ed)["values"][0]
         # R105: a double-click in the Project window opens it
         await ed.call("sync_files", full=False)
-        await ui(ed).double_click(await project_entry(ed, "cave.tilerules"))
-        ed.check(await ui(ed).find("##addValue", RULES_WINDOW, frames=120) is not None, "the double-click opened the Tile Rules window")
+        async def rules_open() -> bool:
+            return await ui(ed).find("##addValue", RULES_WINDOW, frames=1) is not None
+
+        # the window may open over the entry: a resend waits until a slow first one would show
+        ed.check(await ui(ed).double_click(await project_entry(ed, "cave.tilerules"), until=rules_open, effect_frames=120),
+                 "the double-click opened the Tile Rules window")
         await ui_input.frames(ed, 6)
 
         # R105, R108: Add Value takes the palette's least used colour

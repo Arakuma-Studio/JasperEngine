@@ -48,9 +48,9 @@ class Ui:
         self.xdo("mouseup", button)
         await self.settle()
 
-    async def click(self, x: float, y: float, button: str = "1", repeat: int = 1) -> None:
+    async def click(self, x: float, y: float, button: str = "1") -> None:
         await self.move(x, y)
-        self.xdo("click", "--repeat", str(repeat), "--delay", "60", button)
+        self.xdo("click", button)
         await self.settle()
 
     async def drag(self, a, b, steps: int = 6) -> None:
@@ -174,7 +174,11 @@ async def test_box_select_double_click_and_delete(ed: Editor):
 
     # a double click on an empty stretch of a row adds a key with the sampled value
     at = key_xy(p, 0, 0.8)
-    await ui.click(*at, repeat=2)
+    # adds a key: a second double click would land on it, so a slow first one is waited for
+    async def added() -> bool:
+        return len(key_times((await tracks(ed, path))[0])) == 3
+
+    ed.check(await ui_input.for_editor(ed).double_click(at, until=added, effect_frames=60), "the double click adds a key")
     times = key_times((await tracks(ed, path))[0])
     ed.check_eq(len(times), 3, f"a double click adds a key: {times}")
 

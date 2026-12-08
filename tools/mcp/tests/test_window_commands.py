@@ -15,7 +15,7 @@ import harness
 from harness import Editor
 import ui_input
 
-EDITOR = {"xvfb": "harness", "create": True, "name": "Window Commands"}
+EDITOR = {"xvfb": "harness", "create": True, "name": "Window Commands", "ui_probe": True}
 CI = True
 TIMEOUT = 900
 
@@ -227,8 +227,7 @@ async def test_text_fields_keep_their_keys(ed: Editor):
     ed.check_eq((await ed.call("editor_status"))["ui"]["curve_window"]["selected_keys"], 1, "the middle key selected")
     field = await keys.find("##keyValue", "Curve")
     ed.check(field, "the Value field is drawn")
-    await keys.double_click(keys.centre(field["rect"]))
-    await keys.frames(4)
+    ed.check(await keys.double_click(keys.centre(field["rect"]), until=lambda: ui_input.text_input_active(ed)), "the double click opens the Value field's text input")
     await keys.key("Delete", "BackSpace", "f", "ctrl+c", "ctrl+v")
     ed.check_eq(await entity_count(ed, s["scene"]), before, "typing: no GameObject deleted")
     ed.check_eq(len(await curve_keys(ed, s)), 3, "typing: no key deleted or pasted")

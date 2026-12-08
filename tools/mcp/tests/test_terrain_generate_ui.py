@@ -186,7 +186,7 @@ async def test_settings_persist_across_a_reload(ed: Editor):
     ed.check(item, "the presets are listed")
     await ui.click(mid(ui, item))
     seed = ed.ui_items()["terrain.generate.seed"]
-    await ui.double_click(mid(ui, seed))
+    ed.check(await ui.double_click(mid(ui, seed), until=lambda: ui_input.text_input_active(ed)), "the double click opens the seed's text input")
     await ui.key("ctrl+a")
     await ui.type("4242")
     await ui.key("Return")

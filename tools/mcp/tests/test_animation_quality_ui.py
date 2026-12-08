@@ -266,9 +266,16 @@ async def test_statistics_rows_equal_the_tools(ed: Editor):
     ed.check(f"Memory {bytes_text(tool['totals']['runtime_bytes'])}" in totals, f"{totals}")
     await shot(ed, "ac18-7-statistics")
 
-    # double-click selects: the Inspector shows the clip's file
-    item = await drawn(ed, ui, f"##stat_clip_{CLIP}", window)
-    await ui.double_click(ui.centre(item["rect"]))
+    # double-click selects: the Inspector shows the clip's file. The other row first, so that the
+    # Project window's selection (an earlier test's dense.anim) moves only by the double click
+    def selects(clip: str):
+        async def selected() -> bool:
+            return (await ed.call("editor_status"))["ui"]["project_window"]["selected"] == Path(clip).name
+        return selected
+
+    for clip in (OUTPUT, CLIP):
+        item = await drawn(ed, ui, f"##stat_clip_{clip}", window)
+        ed.check(await ui.double_click(ui.centre(item["rect"]), until=selects(clip)), f"the double click selects {clip}")
     await ed.call("wait", frames=20)
     await ed.call("focus_window", window="inspector")
     await drawn(ed, ui, "##clip_info_line", "Inspector")
