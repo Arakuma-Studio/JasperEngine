@@ -1071,15 +1071,84 @@ namespace {
         }
     }
 
+    // ---------------------------------------------------------------- unclipped stick knobs (#570)
+
+    // The GameObject nodes of a list (a scene's entities, a prefab's members) and their children, by id
+    void collectGameObjectNodes(const YAML::Node& list, std::map<uint64_t, YAML::Node>& out){
+        if (!list || !list.IsSequence())
+            return;
+        for (const YAML::Node& record : list){
+            if (!record.IsMap())
+                continue;
+            const YAML::Node id = record["entity"];
+            if (id && id.IsScalar()){
+                try {
+                    out[editor::YamlNumbers::as<uint64_t>(id)] = record;
+                } catch (const YAML::Exception&) {
+                }
+            }
+            collectGameObjectNodes(record["children"], out);
+        }
+    }
+
+    // An Image clips its children to its rect, so the knob of an On-Screen Stick made before the
+    // stick's Background and Handle ignored the scissor (#570's first fix, which set the flag only on
+    // new sticks) was cut at full tilt. The flag's default false of such a file cannot be told from
+    // one a user unticked since: both are set, as nobody wants a clipped knob
+    int unclipStickKnobsOf(const YAML::Node& list){
+        std::map<uint64_t, YAML::Node> nodes;
+        collectGameObjectNodes(list, nodes);
+        int set = 0;
+        for (const auto& [id, record] : nodes){
+            const YAML::Node components = record["components"];
+            const YAML::Node stick = components && components.IsMap() ? components["onscreenstick"] : YAML::Node();
+            if (!stick || !stick.IsMap())
+                continue;
+            for (const char* part : {"background", "handle"}){
+                const YAML::Node ref = stick[part];
+                if (!ref || !ref.IsScalar())
+                    continue;
+                uint64_t child = 0;
+                try {
+                    child = editor::YamlNumbers::as<uint64_t>(ref);
+                } catch (const YAML::Exception&) {
+                    continue;
+                }
+                const auto found = nodes.find(child);
+                if (child == 0 || found == nodes.end() || !found->second["components"] || !found->second["components"].IsMap())
+                    continue;
+                YAML::Node layout = found->second["components"]["recttransform"];
+                if (!layout || !layout.IsMap())
+                    continue;
+                const YAML::Node flag = layout["ignoreScissor"];
+                if (flag && flag.IsScalar() && flag.Scalar() == "true")
+                    continue;
+                layout["ignoreScissor"] = true;
+                set++;
+            }
+        }
+        return set;
+    }
+
+    void logStickKnobs(int set, MigrationLog& log){
+        if (set > 0){
+            log.info("On-Screen Stick: " + std::to_string(set) + (set == 1 ? " Background or Handle" : " Backgrounds and Handles") +
+                     " Ignore Scissor, so the knob at full tilt is no longer cut by the base");
+        }
+    }
+
     // Scene 12 -> 13: a rotation was four numbers [w, x, y, z], which nothing outside the editor
-    // could tell from the tools' [x, y, z, w]; it is {x, y, z, w} by name now, as Unity writes it
-    void sceneNamedRotations(YAML::Node& root, MigrationLog&){
+    // could tell from the tools' [x, y, z, w]; it is {x, y, z, w} by name now, as Unity writes it.
+    // And the On-Screen Sticks' knobs are no longer clipped (#570)
+    void sceneV12ToV13(YAML::Node& root, MigrationLog& log){
         nameRotationsBelow(root["entities"]);
+        logStickKnobs(unclipStickKnobsOf(root["entities"]), log);
     }
 
     // Prefab 11 -> 12: the same for its members (and the instances nested in them)
-    void prefabNamedRotations(YAML::Node& root, MigrationLog&){
+    void prefabV11ToV12(YAML::Node& root, MigrationLog& log){
         nameRotationsBelow(root["members"]);
+        logStickKnobs(unclipStickKnobsOf(root["members"]), log);
     }
 
 }
@@ -1090,6 +1159,10 @@ void StreamMigrations::nameRotations(YAML::Node node){
 
 void StreamMigrations::nameRotations(const std::string& component, YAML::Node value){
     nameComponentRotations(component, value);
+}
+
+int StreamMigrations::unclipStickKnobs(const YAML::Node& list){
+    return unclipStickKnobsOf(list);
 }
 
 const char* StreamMigrations::versionKey(DocumentKind kind){
@@ -1147,7 +1220,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {9, 10, "HTML UI render mode: older scenes keep Screen Space - Camera", sceneV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", sceneTextAnchorAndRootDrift},
         {11, 12, "a 2D scene without a camera gets a Main Camera (the default camera it drew through)", sceneMain2DCamera},
-        {12, 13, "rotations by name {x, y, z, w} (were [w, x, y, z])", sceneNamedRotations},
+        {12, 13, "rotations by name {x, y, z, w} (were [w, x, y, z]); On-Screen Stick knobs no longer clipped", sceneV12ToV13},
     };
     static const std::vector<Migration> project = {
         {0, 1, "stamp the project format version", projectV0ToV1},
@@ -1166,7 +1239,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {8, 9, "sprite sheets (identity: an older prefab has none)", sheetSpritesIdentity},
         {9, 10, "mesh assets; linked materials keep the embedded copies", prefabV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", prefabTextAnchorAndRootDrift},
-        {11, 12, "rotations by name {x, y, z, w} (were [w, x, y, z])", prefabNamedRotations},
+        {11, 12, "rotations by name {x, y, z, w} (were [w, x, y, z]); On-Screen Stick knobs no longer clipped", prefabV11ToV12},
     };
 
     switch (kind){

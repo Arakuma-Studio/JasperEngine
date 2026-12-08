@@ -12,6 +12,7 @@
 #include "component/BoneComponent.h"
 #include "component/InstancedMeshComponent.h"
 #include "component/Joint3DComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/RotationTweenComponent.h"
 #include "component/Transform.h"
@@ -199,6 +200,27 @@ TEST(Migrations, FourNumbersInACurrentFileAreRefused) {
     // the stand-in goes back as written; the dropped one gates the save (docs/data-safety.md)
     EXPECT_NE(encodeSceneText(decoded).find("\n        rotation: " + positional + "\n"), std::string::npos);
     EXPECT_EQ(decoded.report.dropped(), 1u);
+}
+
+// #570: a scene of format 12 loads its On-Screen Stick's Background and Handle with Ignore Scissor,
+// so the knob at full tilt is drawn whole, and only those two; the save keeps it
+TEST(Migrations, OldStickKnobsAreNotClipped) {
+    DecodedScene decoded = decodeSceneFile(fixture("migrations/scene-v12-sticks.scene"));
+    EXPECT_EQ(decoded.report.dropped(), 0u);
+    ASSERT_TRUE(decoded.scene && decoded.scene->scene);
+    Scene* scene = decoded.scene->scene;
+    for (const char* name : {"Background", "Handle"}) {
+        const Entity part = migrationsEntityNamed(*decoded.scene, name);
+        ASSERT_NE(part, NULL_ENTITY) << name;
+        EXPECT_TRUE(scene->getComponent<RectTransformComponent>(part).ignoreScissor) << name;
+    }
+    for (const char* name : {"On-Screen Stick", "Label", "Panel"}) {
+        const Entity other = migrationsEntityNamed(*decoded.scene, name);
+        ASSERT_NE(other, NULL_ENTITY) << name;
+        EXPECT_FALSE(scene->getComponent<RectTransformComponent>(other).ignoreScissor) << name;
+    }
+    DecodedScene again = decodeSceneText(encodeSceneText(decoded), "scene-v12-sticks.scene");
+    EXPECT_TRUE(again.scene->scene->getComponent<RectTransformComponent>(migrationsEntityNamed(*again.scene, "Handle")).ignoreScissor);
 }
 
 TEST(Migrations, NewerFormatGated) {

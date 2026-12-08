@@ -97,6 +97,10 @@ namespace jasperengine::editor {
         // migrations do, for the clipboard text of an older editor
         static void nameRotations(YAML::Node node);
         static void nameRotations(const std::string& component, YAML::Node value);
+        // The On-Screen Sticks of a scene's entities or a prefab's members, saved before their
+        // Background and Handle ignored the scissor, get it (scene 12 -> 13, prefab 11 -> 12): how
+        // many were set
+        static int unclipStickKnobs(const YAML::Node& list);
 
         // "Written by a newer JasperEngine (scene format 2; this editor writes 1)."
         static std::string newerFormatMessage(DocumentKind kind, int versionRead);

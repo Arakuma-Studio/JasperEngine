@@ -664,4 +664,46 @@ TEST(StreamMigrations, ComponentValueRotationsByName){
     EXPECT_TRUE(light["rotation"].IsSequence()) << "no rotation of a Light";
 }
 
+// #570 (owner decision 2026-12-08): an On-Screen Stick saved before its Background and Handle
+// ignored the scissor clipped its knob at full tilt; scene 12 -> 13 / prefab 11 -> 12 set the flag
+// on those two GameObjects only. A false the file names (as this one's Background) cannot be told
+// from one a user set after the first fix (#630) at the same format: it is set too
+TEST(StreamMigrations, SceneV12To13UnclipsStickKnobs){
+    YAML::Node root = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/scene-v12-sticks.scene")));
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
+    ASSERT_TRUE(result.migrated());
+    ASSERT_EQ(result.log.lines.size(), 1u);
+    EXPECT_NE(result.log.lines[0].find("2 Backgrounds and Handles"), std::string::npos) << result.log.lines[0];
+
+    const YAML::Node stick = root["entities"][0];
+    const YAML::Node background = stick["children"][0];
+    const YAML::Node handle = background["children"][0];
+    ASSERT_EQ(background["name"].as<std::string>(), "Background");
+    ASSERT_EQ(handle["name"].as<std::string>(), "Handle");
+    EXPECT_TRUE(background["components"]["recttransform"]["ignoreScissor"].as<bool>());
+    EXPECT_TRUE(handle["components"]["recttransform"]["ignoreScissor"].as<bool>());
+    // the stick's own area, another child of it and other UI keep theirs
+    EXPECT_FALSE(stick["components"]["recttransform"]["ignoreScissor"].as<bool>());
+    EXPECT_FALSE(stick["children"][1]["components"]["recttransform"]["ignoreScissor"].as<bool>());
+    EXPECT_FALSE(root["entities"][1]["components"]["recttransform"]["ignoreScissor"].as<bool>());
+
+    // a prefab's stick (its members and their children), and one whose parts are already set
+    YAML::Node prefab = YAML::Load("{type: Prefab, version: 11, members: [{type: Entity, entity: 1001, components: {recttransform: {width: 3}, "
+                                   "onscreenstick: {background: 1002, handle: 1003}}, children: [{type: Entity, entity: 1002, components: "
+                                   "{recttransform: {width: 2}}, children: [{type: Entity, entity: 1003, components: {recttransform: "
+                                   "{width: 1, ignoreScissor: true}}}]}]}]}");
+    const MigrationResult prefabResult = StreamMigrations::migrate(DocumentKind::Prefab, prefab);
+    ASSERT_EQ(prefabResult.log.lines.size(), 1u);
+    EXPECT_NE(prefabResult.log.lines[0].find("1 Background or Handle"), std::string::npos) << prefabResult.log.lines[0];
+    EXPECT_TRUE(prefab["members"][0]["children"][0]["components"]["recttransform"]["ignoreScissor"].as<bool>());
+    EXPECT_FALSE(prefab["members"][0]["components"]["recttransform"]["ignoreScissor"]);
+
+    // a current file is not touched: a false there is the user's
+    YAML::Node current = YAML::Load("{formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) +
+                                    ", entities: [{type: Entity, entity: 1, components: {onscreenstick: {background: 2, handle: 0}}, "
+                                    "children: [{type: Entity, entity: 2, components: {recttransform: {ignoreScissor: false}}}]}]}");
+    StreamMigrations::migrate(DocumentKind::Scene, current);
+    EXPECT_FALSE(current["entities"][0]["children"][0]["components"]["recttransform"]["ignoreScissor"].as<bool>());
+}
+
 }  // namespace StreamMigrationsTest_cpp

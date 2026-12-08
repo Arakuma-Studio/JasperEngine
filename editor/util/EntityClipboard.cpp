@@ -36,7 +36,8 @@ namespace {
     using Kind = editor::EntityClipboard::Kind;
 
     // 2: rotations by name {x, y, z, w}, as scene format 13 writes them; a version 1 text (an
-    // older editor's) holds them as [w, x, y, z] and is read through the same migration
+    // older editor's) holds them as [w, x, y, z] and is read through the same migration (its
+    // On-Screen Sticks' knobs unclipped too)
     constexpr int CLIPBOARD_VERSION = 2;
     constexpr int CLIPBOARD_POSITIONAL_ROTATIONS = 1;
 
@@ -169,6 +170,7 @@ namespace {
                 }
                 if (positionalRotations) {
                     editor::StreamMigrations::nameRotations(clip->roots);
+                    editor::StreamMigrations::unclipStickKnobs(clip->roots);
                 }
                 clip->selectedRoots = std::min<size_t>(clip->roots.size(),
                     doc["selected_roots"] ? doc["selected_roots"].as<size_t>() : clip->roots.size());
