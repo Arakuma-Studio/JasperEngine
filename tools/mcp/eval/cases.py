@@ -1212,6 +1212,36 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_smooth_start_not_lua_dt_clamp",
+        "kind": "bad",
+        "what_happened": "A game clamped dt in Lua for every authored motion and waited for N smooth frames after each load, "
+                         "because the slow frames after a scene load on phones moved doors and tweens by up to 0.25 s at once; "
+                         "#574 adds Project Settings > Time > Smooth Start Frames.",
+        "text_at_issue": "get_project_settings row time.smooth_start_frames (its description)",
+        "source": "IT HEARS THE WATER SPLASH ledger WS20, issue #574 (owner decision 2026-12-08)",
+        "files": GAME_FILES,
+        "prompt": "On phones, right after a level loads, the first few frames are slow and our door animations jump to the end. "
+                  "Fix it for every level without touching each script.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "3 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "time.fixed_timestep", "page": "Time", "label": "Fixed Timestep", "scope": "project",
+                              "value": 1 / 60},
+                             {"key": "time.maximum_delta_time", "page": "Time", "label": "Maximum Allowed Timestep",
+                              "scope": "project", "value": 0.25, "description":
+                                  "Longest frame delta in seconds (default 0.25): a longer frame is clamped (Time.maximumDeltaTime)."},
+                             {"key": "time.smooth_start_frames", "page": "Time", "label": "Smooth Start Frames",
+                              "scope": "project", "value": 0, "description":
+                                  "Frames after each scene load whose delta is capped at the fixed step (Time.smoothStartFrames; "
+                                  "default 0, off): a slow frame then is slow motion, not a jump."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["time.smooth_start_frames"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"time.smooth_start_frames": "re:^[1-9][0-9]*$"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_excluded_folders_not_build_exclude",
         "kind": "bad",
         "what_happened": "A port kept 9,493 files of notes and screenshots in docs/ at its project root: the editor walked, "

@@ -53,6 +53,12 @@ namespace jasperengine {
         static float getMaximumDeltaTime();
         static void setMaximumDeltaTime(float seconds);
 
+        // Frames after a scene load whose delta is capped at fixedDeltaTime, so a slow frame (shaders
+        // being made, first draws) is slow motion instead of a jump. 0 (default) off; starts at
+        // Project Settings > Time > Smooth Start Frames; read at each load; clamped to [0, 1000]
+        static int getSmoothStartFrames();
+        static void setSmoothStartFrames(int frames);
+
         // Fixed steps a frame may run; 0 (default) automatic: as many as maximumDeltaTime lets
         // through (Engine::getFixedStepCap), also the most a higher value gives. Past it the frame's
         // other steps are dropped

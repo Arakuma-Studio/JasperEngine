@@ -146,6 +146,75 @@ TEST(EngineFrameGpu, SceneLoadClampsDelta){
     EXPECT_LE(deltas[2], 0.25) << "the frames after it are measured again";
 }
 
+// #574: Time.smoothStartFrames (Project Settings > Time > Smooth Start Frames). The slow frames that
+// follow a load (a phone making shaders, first draws) are real time: with N > 0 the N frames after
+// a load are capped at the fixed step, so motion is slow for them instead of jumping; 0 (default)
+// keeps the measured deltas; a load inside the window starts it again; a fixed frame delta wins.
+TEST(EngineFrameGpu, SmoothStartCapsTheFramesAfterALoad){
+    JASPER_REQUIRE_GPU();
+    const double step = Engine::getUpdateTime();
+    const double hold = 0.2;
+    std::vector<std::unique_ptr<Scene>> made;
+    SceneManager::registerScene(57403, "SmoothStartLevel", [&made](){
+        made.push_back(std::make_unique<Scene>());
+        SceneManager::setScenePtr(57403, made.back().get());
+        Engine::setScene(made.back().get());
+    });
+    ASSERT_TRUE(SceneManager::loadScene(57403));
+    GpuEnvironment::drawFrames(2);
+    std::vector<double> deltas;
+    Engine::onUpdate.add(callbackTag, std::function<void()>([&deltas](){ deltas.push_back(Engine::getDeltatime()); }));
+    // a load from the running game (applied in the next frame), then frames each held `hold` s
+    auto loadThenSlowFrames = [&](int frames, int loadAgainAfter = -1){
+        deltas.clear();
+        EXPECT_TRUE(SceneManager::loadScene(57403));
+        GpuEnvironment::drawFrames(1);
+        for (int i = 0; i < frames; i++){
+            if (i == loadAgainAfter){
+                EXPECT_TRUE(SceneManager::loadScene(57403));
+            }
+            std::this_thread::sleep_for(std::chrono::duration<double>(hold));
+            GpuEnvironment::drawFrames(1);
+        }
+        // the load frame's own delta is before the load
+        return std::vector<double>(deltas.begin() + 1, deltas.end());
+    };
+
+    ASSERT_EQ(Time::getSmoothStartFrames(), 0) << "off by default";
+    std::vector<double> off = loadThenSlowFrames(3);
+    Time::setSmoothStartFrames(3);
+    std::vector<double> on = loadThenSlowFrames(4);
+    // the second load runs in the frame after the second slow frame: three capped frames from it
+    std::vector<double> again = loadThenSlowFrames(6, 2);
+    Engine::setFixedDeltatime(1.0 / 30.0);
+    std::vector<double> fixed = loadThenSlowFrames(2);
+    Engine::setFixedDeltatime(0.0);
+    Time::setSmoothStartFrames(-5);
+    const int clamped = Time::getSmoothStartFrames();
+    Time::setSmoothStartFrames(0);
+    Engine::onUpdate.remove(callbackTag);
+    Engine::removeAllScenes();
+    SceneManager::clearAll();
+
+    ASSERT_EQ(off.size(), 3u);
+    EXPECT_LE(off[0], step + 1e-9) << "the load's own frame (a hold) is clamped whatever the setting";
+    EXPECT_GE(off[1], hold - 1e-3) << "off: a slow frame after the load keeps its measured delta";
+    EXPECT_GE(off[2], hold - 1e-3);
+    ASSERT_EQ(on.size(), 4u);
+    for (int i = 0; i < 3; i++)
+        EXPECT_LE(on[i], step + 1e-9) << "frame " << i << " of the smooth start: " << on[i];
+    EXPECT_GE(on[3], hold - 1e-3) << "the fourth frame is measured again";
+    EXPECT_LE(on[3], Engine::getMaxDeltatime() + 1e-6);
+    ASSERT_EQ(again.size(), 6u);
+    for (int i = 0; i < 6; i++)
+        EXPECT_LE(again[i], step + 1e-9) << "frame " << i << ": a load inside the window starts it again";
+    ASSERT_EQ(fixed.size(), 2u);
+    // (the fixed frame delta is a float's 1/30)
+    EXPECT_NEAR(fixed[0], 1.0 / 30.0, 1e-6) << "a fixed frame delta (fixed_fps) is not changed by it";
+    EXPECT_NEAR(fixed[1], 1.0 / 30.0, 1e-6);
+    EXPECT_EQ(clamped, 0);
+}
+
 // A loading thread commits twice in a row after the view came back: the second commit waits for
 // the frame that runs the first batch, as before the view went. A permit the restore added let it
 // commit at once, and the commit dropped the batch no frame had run yet (a preview's shaders, never

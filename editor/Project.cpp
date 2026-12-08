@@ -7207,6 +7207,7 @@ void editor::Project::resetEngineConfigs(bool executeViewChanged) {
     // Project Settings > Time and Input applied at Play start (and what a game's script changed)
     Engine::setProjectUpdateTime(defaultFixedTimestep);
     Engine::setMaxDeltatime(static_cast<float>(defaultMaximumDeltaTime));
+    Engine::setSmoothStartFrames(0);
     Engine::setCallTouchInMouseEvent(false);
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
     VisualEffect::setReduceFlashing(defaultVfxReduceFlashing);
@@ -7326,6 +7327,7 @@ void editor::Project::resetConfigs() {
     simulateTouchFromMouse = false;
     fixedTimestep = defaultFixedTimestep;
     maximumDeltaTime = defaultMaximumDeltaTime;
+    smoothStartFrames = 0;
     setGamepadCursorSettings(GamepadCursorSettings());
     playerCrash = PlayerCrashSettings();
     buildMethod = "auto";
@@ -12053,6 +12055,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 // sets them before its init (the Game view's Simulate Touch is PlayInput's own)
                 Engine::setProjectUpdateTime(fixedTimestep);
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
+                Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);

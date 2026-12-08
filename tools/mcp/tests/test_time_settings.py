@@ -186,6 +186,7 @@ async def test_time_settings(ed: Editor):
                 0, "one undo step: back to the project's")
 
 
+
 LOADER = """---@class SlowLoader : ScriptInstance
 local SlowLoader = { properties = {} }
 
@@ -210,6 +211,7 @@ function SlowInit:init()
     local t0 = Time.realtimeSinceStartup
     while Time.realtimeSinceStartup - t0 < 0.4 do end
     loadLog = {}
+    loadFrame = Time.frameCount
     self.steps = 0
     RegisterEngineEvent(self, "onFixedUpdate")
     RegisterEngineEvent(self, "onUpdate")
@@ -220,7 +222,7 @@ function SlowInit:onFixedUpdate()
 end
 
 function SlowInit:onUpdate()
-    if #loadLog < 4 then loadLog[#loadLog + 1] = {Time.deltaTime, Time.unscaledDeltaTime, self.steps} end
+    if #loadLog < 5 then loadLog[#loadLog + 1] = {Time.deltaTime, Time.unscaledDeltaTime, self.steps, Time.frameCount} end
     self.steps = 0
 end
 
@@ -228,9 +230,28 @@ return SlowInit
 """
 
 
+async def play_slow_load(ed: Editor, scene: int) -> tuple[list, int, dict]:
+    """The loaded scene's first five updates (delta, unscaled delta, fixed steps, frame), the frame
+    count its init saw and the Time values of the Play."""
+    started = await ed.call("play", action="start", scene=scene, fixed_fps=0, time_scale=1)
+    ed.check_eq(started["state"], "playing", f"start: {started}")
+    try:
+        for _ in range(60):
+            await ed.call("wait", frames=5)
+            got = (await ed.call("eval_lua", code="return loadLog, loadFrame"))["values"]
+            if got and got[0] and len(got[0]) == 5:
+                values = (await ed.call("eval_lua", code="return Time.maximumDeltaTime, Time.fixedDeltaTime, Time.smoothStartFrames"))["values"]
+                return got[0], got[1], {"cap": values[0], "step": values[1], "smooth": values[2]}
+        ed.check(False, "the loaded scene never ran five updates")
+        return [], 0, {}
+    finally:
+        await ed.call("play", action="stop")
+
+
 # #574: a scene load that holds the main thread is not game time: the frames after it do not get the
 # load's duration (clamped to Time.maximumDeltaTime, 0.25 s, with 15 catch-up fixed steps), so motion
-# driven by deltaTime does not jump. Measured frames: a fixed_fps Play would hide it.
+# driven by deltaTime does not jump. With Smooth Start Frames (time.smooth_start_frames) the frames
+# after the load are capped at the fixed step too. Measured frames: a fixed_fps Play would hide both.
 async def test_a_slow_scene_load_is_not_game_time(ed: Editor):
     made = await ed.call("create_scene", name="SlowStartCI", type="2D", path="scenes/SlowStartCI")
     first = made["scene"]["id"]
@@ -242,20 +263,22 @@ async def test_a_slow_scene_load_is_not_game_time(ed: Editor):
     await ed.call("create_script", kind="lua", name="SlowInit", content=SLOW_INIT, scene=slow, entity=probe)
     await ed.call("save_scene", scene=slow)
 
-    started = await ed.call("play", action="start", scene=first, fixed_fps=0, time_scale=1)
-    ed.check_eq(started["state"], "playing", f"start: {started}")
-    try:
-        log = []
-        for _ in range(60):
-            await ed.call("wait", frames=5)
-            got = (await ed.call("eval_lua", code="return loadLog"))["values"]
-            if got and got[0] and len(got[0]) == 4:
-                log = got[0]
-                break
-        ed.check_eq(len(log), 4, f"the loaded scene's first four updates: {log}")
-        cap = (await ed.call("eval_lua", code="return Time.maximumDeltaTime"))["values"][0]
-        for frame, (delta, unscaled, steps) in enumerate(log):
-            ed.check(delta < cap - 1e-6 and unscaled < cap - 1e-6, f"update {frame} after the load got its duration: {log}")
-            ed.check(steps <= 6, f"update {frame} after the load ran catch-up fixed steps: {log}")
-    finally:
-        await ed.call("play", action="stop")
+    log, _, time = await play_slow_load(ed, first)
+    ed.check_eq(time["smooth"], 0, "Smooth Start Frames is off by default")
+    for frame, (delta, unscaled, steps, _) in enumerate(log):
+        ed.check(delta < time["cap"] - 1e-6 and unscaled < time["cap"] - 1e-6, f"update {frame} after the load got its duration: {log}")
+        ed.check(steps <= 6, f"update {frame} after the load ran catch-up fixed steps: {log}")
+
+    await ed.call("set_project_settings", values={"time.smooth_start_frames": 3})
+    got = (await ed.call("get_project_settings", keys=["time.smooth_start_frames"]))["settings"]
+    ed.check_eq(got["time.smooth_start_frames"], 3, "set")
+    log, init_frame, time = await play_slow_load(ed, first)
+    ed.check_eq(time["smooth"], 3, "Play starts with the project's Smooth Start Frames")
+    # the load ran before its frame counted: frames init+2 .. init+4 are the three after it
+    after = [entry for entry in log if 2 <= entry[3] - init_frame <= 4]
+    ed.check_eq(len(after), 3, f"three updates after the load: {log}, init at {init_frame}")
+    for delta, _, steps, frame in after:
+        ed.check(delta <= time["step"] + 1e-6 and steps <= 1, f"frame {frame} of the smooth start is capped at the fixed step: {log}")
+    ed.check_eq((await ed.call("eval_lua", code="return Time.smoothStartFrames", allow_edit_mode=True))["values"][0], 0,
+                "Play stop gives the editor the default back")
+    await ed.call("set_project_settings", values={"time.smooth_start_frames": 0})
