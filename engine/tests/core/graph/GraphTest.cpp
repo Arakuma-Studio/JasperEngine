@@ -487,6 +487,32 @@ TEST_F(StrictGraphTest, LoadKeepsWhatValidateRefuses) {
     EXPECT_TRUE(again.ok);
 }
 
+// #607: what a kind's consumer refuses is checked when a file is read, never on an edit, and only
+// after the graph's own errors (it would repeat them)
+TEST_F(StrictGraphTest, FileChecksRunOnlyForAFileWithoutErrors) {
+    int runs = 0;
+    std::shared_ptr<const GraphKindDesc> registered = GraphRegistry::get().kind("strict");
+    ASSERT_TRUE(registered);
+    GraphKindDesc kind = *registered;
+    kind.fileChecks = [&runs](const Graph& graph, std::vector<Issue>& issues) {
+        runs++;
+        issues.push_back({Severity::Error, "consumer", graph.nodes.empty() ? "" : graph.nodes[0].id, {}, {}, "refused", "fix it"});
+    };
+    GraphRegistry::get().registerKind(kind);
+    const Graph clean = strictGraph(R"({"id": "n1", "type": "speed", "params": {"value": 5}})");
+    EXPECT_TRUE(validate(clean).empty());
+    EXPECT_EQ(runs, 0) << "an edit's validation never runs the file checks";
+    const std::vector<Issue> issues = validateFile(clean);
+    EXPECT_EQ(runs, 1);
+    ASSERT_EQ(issues.size(), 1u);
+    EXPECT_EQ(issues[0].code, "consumer");
+    EXPECT_EQ(issues[0].nodeId, "n1");
+    const std::vector<Issue> broken = validateFile(strictGraph(R"({"id": "n1", "type": "speed", "params": {"value": 500}})"));
+    EXPECT_EQ(runs, 1) << "a graph with errors gets those only";
+    ASSERT_EQ(broken.size(), 1u);
+    EXPECT_EQ(broken[0].code, "param-range");
+}
+
 TEST_F(GraphTest, AKindThatDidNotOptInKeepsItsWarnings) {
     const Graph graph = loadOk(R"({"formatVersion": 1, "kind": "test", "kindVersion": 2, "nodes": [
         {"id": "n1", "type": "const", "params": {"valeu": 3, "value": 99}},

@@ -700,8 +700,9 @@ Json McpAutoSync::compactProblems(const Json& problems) {
     for (const Json& problem : problems) {
         Json item = {{"path", problem.value("path", std::string())}};
         if (problem.contains("line")) item["line"] = problem["line"];
-        // HTML UI problems (w4::syncHtmlUi) also carry col, severity, code and suggestion
-        for (const char* key : {"col", "severity", "code"}) {
+        // HTML UI problems (w4::syncHtmlUi) also carry col, severity, code and suggestion; a graph file's
+        // (reload::graphFileFindings) the node, port and edge it is about (#607), absent when it names none
+        for (const char* key : {"col", "severity", "code", "node", "port", "edge"}) {
             if (problem.contains(key)) item[key] = problem[key];
         }
         item["message"] = problem.value("message", std::string());

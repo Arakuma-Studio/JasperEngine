@@ -10,7 +10,10 @@ preview_procedural_material, bake_procedural_material, check --materials and pro
   and the next preview of the same graph is the new one;
 - staleness (R16, AC10 through the CLI): an edit makes check --materials warn, compiler style;
 - the CLI bake (R39): exit 0 and the files on a copy of the project, 2 on an unknown flag, 1 on a bad graph;
-- export (AC2): a baked PNG ships without its jasper.procmat chunk.
+- export (AC2): a baked PNG ships without its jasper.procmat chunk;
+- #607 (owner decision 2026-12-08): a graph edited outside the editor is checked as a bake reads it when it is
+  read: the Console says so once, bare check fails on it naming the node and the fix, and a build stops with
+  every invalid graph listed, before it starts.
 
 Runs in one new empty project; tests run in order and share the editor.
 """
@@ -282,6 +285,61 @@ async def test_check_reports_a_stale_bake(ed: Editor):
     ed.check("stale" not in back.stdout, f"edited back, fresh again: {back.stdout[-2000:]}")
 
 
+BROKEN = {"assets/mats/no_output.procmat": "no-output", "assets/mats/out_of_range.procmat": "param-range"}
+
+
+def write_broken_graphs(ed: Editor) -> None:
+    """two hand edits a bake refuses: no Material Output (the planner's refusal), the game's perlin scale_x 100"""
+    no_output = stone_graph()
+    no_output["nodes"] = [no_output["nodes"][0]]
+    no_output["edges"] = []
+    write_graph(ed, no_output, "assets/mats/no_output.procmat")
+    out_of_range = stone_graph()
+    out_of_range["nodes"][0]["params"]["scale_x"] = 100
+    write_graph(ed, out_of_range, "assets/mats/out_of_range.procmat")
+
+
+def remove_broken_graphs(ed: Editor) -> None:
+    for path in BROKEN:
+        (ed.project / path).unlink(missing_ok=True)
+
+
+async def test_an_offline_edit_is_reported_before_any_bake(ed: Editor):
+    """#607: the Console says what is wrong once, bare check (and --hook) fails on it with the node and the fix"""
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    write_broken_graphs(ed)
+    try:
+        # the next call picks the watcher's import up
+        ext = (await ed.call_raw("editor_status")).structured or {}
+        problems = (ext.get("external_changes") or {}).get("problems", [])
+        by_path = {p.get("path"): p for p in problems if p.get("path") in BROKEN}
+        for path, code in BROKEN.items():
+            ed.check_eq((by_path.get(path) or {}).get("code"), code, f"{path}: {problems}")
+        # where: the node it is about; a graph with no Material Output has none to name, and says the fix instead
+        ed.check_eq(by_path["assets/mats/out_of_range.procmat"].get("node"), "n1", f"{problems}")
+        ed.check("node" not in by_path["assets/mats/no_output.procmat"], f"no node to name: {problems}")
+        ed.check_in("add a material_output node", by_path["assets/mats/no_output.procmat"].get("suggestion", ""))
+        console = await ed.call("read_console", since=cursor, limit=200)
+        lines = [e["message"] for e in console["entries"] if "[Graph]" in e.get("message", "")]
+        for path in BROKEN:
+            ed.check_eq(len([line for line in lines if path in line]), 1, f"one Console line for {path}: {lines}")
+        bare = subprocess.run(harness.editor_command() + ["check", "--project", str(ed.project)], capture_output=True, text=True, timeout=600)
+        ed.check_eq(bare.returncode, 1, (bare.stdout + bare.stderr)[-2000:])
+        ed.check_in("assets/mats/no_output.procmat: error: the graph has no Material Output", bare.stdout)
+        ed.check_in("add a material_output node", bare.stdout)
+        ed.check_in("assets/mats/out_of_range.procmat: error: node 'n1': 'scale_x' = 100", bare.stdout)
+    finally:
+        remove_broken_graphs(ed)
+    # a node type whose catalog entry names parameters it lacks (arc_pavement's columns, items), added as an agent
+    # adds it: its defaults only, so the project's bare check passes
+    await ed.call("edit_graph", path="assets/mats/pavement.procmat", create={"kind": "procedural_material"}, ops=[
+        {"op": "addNode", "node": {"id": "arc", "type": "arc_pavement", "position": [0, 0]}},
+        {"op": "addNode", "node": {"id": "out", "type": "material_output", "position": [300, 0]}},
+        {"op": "connect", "from": {"node": "arc", "port": "bricks_pattern"}, "to": {"node": "out", "port": "base_color"}}])
+    clean = subprocess.run(harness.editor_command() + ["check", "--project", str(ed.project)], capture_output=True, text=True, timeout=600)
+    ed.check_eq(clean.returncode, 0, (clean.stdout + clean.stderr)[-2000:])
+
+
 async def test_the_cli_bake(ed: Editor):
     """R39: on a copy of the project, with no editor holding it: exit 0 and the files; 2 on an unknown flag; 1 on a bad graph"""
     with tempfile.TemporaryDirectory() as scratch:
@@ -319,6 +377,20 @@ async def test_a_baked_png_ships_without_its_recipe(ed: Editor):
     """AC2 for baked PNGs: the export strips jasper.* chunks, and ships no .procmat"""
     await ed.call("save_project")
     out = ed.scratch.root / "export"
+    # #607, owner decision 2026-12-08: an invalid graph stops the build before it starts, every one listed
+    write_broken_graphs(ed)
+    try:
+        refused = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(out), "platform": "linux", "backends": ["opengl"],
+                                                      "allow_missing_assets": True, "overwrite": True, "timeout_seconds": 300})
+        text = refused.text + json.dumps(refused.structured or {})
+        ed.check(refused.is_error or (refused.structured or {}).get("status") == "failed", f"the build stops: {text[:1500]}")
+        ed.check_in("2 Procedural Material graph(s) do not validate", text)
+        for path, code in BROKEN.items():
+            ed.check_in(f"{path} has 1 error(s)", text)
+            ed.check_in(code, text)
+        ed.check((ed.project / FOLDER / "stone_base_color.png").exists(), "the last bake stays on disk")
+    finally:
+        remove_broken_graphs(ed)
     r = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"], allow_missing_assets=True,
                       overwrite=True, timeout_seconds=900)
     ed.check_eq(r["status"], "succeeded", f"{r}")

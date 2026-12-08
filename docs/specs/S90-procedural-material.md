@@ -886,3 +886,24 @@ are in `engine/tests/core/procmat/`.
   Frame cost: the same content on both players, 600 frames on llvmpipe, alternated: +1.1 % for the
   fixture's scene, inside one binary's spread, so none is measurable. Only the Linux glcore player was
   built; the web and Android players were not.
+
+### #607: a graph is checked as a bake reads it when it is read (Owner decision 2026-12-08)
+
+- **What a bake refused alone is now the file's error.** `graph::validateFile` (S23) is `validate` plus a kind's
+  `fileChecks`, which runs only when `validate` found no error. This kind's (`bakeFileIssues`) plans the bake at
+  its default size on the CPU (no device): `no-output` (no Material Output, or nothing connected to it) and
+  `does-not-bake` (the planner's refusal, for example an input read as a texture left unconnected, which
+  `validate` only warns about), each naming the node and the fix. Every reader of a whole file uses it: the
+  watcher's import of a change, the project-open check, `write_file`, `get_graph`, `validate_graph`, the issues
+  `edit_graph` reports, `check`, the bake (`readGraphForBake`) and the build. An edit (the window's slider drag or
+  wire removal, `edit_graph`'s refusal of new errors) runs `validate` only: it never plans (R7), and removing the
+  last wire to the Material Output stays allowed.
+- **Visible before any bake.** When a project opens, a background job reads every graph file once (none for a
+  project with no graph file; cancelled between files when the project closes); its errors go to the next MCP
+  call's `external_changes.problems` and to the Console. The watcher's import reports a change the same way. The
+  Console line (every graph kind, errors only) comes once per file content.
+- **`check`.** The default set and `--hook` (which now tracks `.procmat` files) run the graph half of
+  `--materials`; an invalid graph makes bare `check` exit 1. `--materials` adds the bakes.
+- **Build (Owner decision 2026-12-08, "a build FAILS when a procedural material graph is invalid").** Every build
+  entry stops before any long step with every invalid graph's bake refusal and the fix. The last bake stays on
+  disk as it is. A valid graph with no bake builds as before: nothing of it ships.

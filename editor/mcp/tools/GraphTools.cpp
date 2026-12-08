@@ -265,7 +265,8 @@ void getGraphTool(const CallPtr& call) {
     Graph g;
     graph::LoadReport report;
     if (!readGraph(call, file, text, g, report)) return;
-    Json data = {{"graph", toMcp(graph::toJson(g))}, {"issue_count", graph::validate(g).size()}};
+    // a file read whole: what its kind's consumer (a bake) refuses counts too (#607)
+    Json data = {{"graph", toMcp(graph::toJson(g))}, {"issue_count", graph::validateFile(g).size()}};
     const Json loaded = reportJson(report);
     if (!loaded.empty()) data["load"] = loaded;
     call->ok(g.kind + " graph: " + std::to_string(g.nodes.size()) + " node(s), " + std::to_string(g.edges.size()) + " edge(s).", data);
@@ -277,7 +278,7 @@ void validateGraphTool(const CallPtr& call) {
     Graph g;
     graph::LoadReport report;
     if (!readGraph(call, file, text, g, report)) return;
-    const std::vector<graph::Issue> issues = graph::validate(g);
+    const std::vector<graph::Issue> issues = graph::validateFile(g);
     std::string summary = std::to_string(issues.size()) + " issue(s).";
     for (const graph::Issue& issue : issues) summary += "\n" + std::string(graph::severityName(issue.severity)) + " " + issue.code + ": " + issueText(issue);
     Json data = {{"issues", issuesJson(issues)}};
@@ -380,10 +381,12 @@ void editGraphTool(const CallPtr& call) {
         call->fail("ops[" + std::to_string(index) + "]: " + e.what() + " (nothing was changed).");
         return;
     }
-    const std::vector<graph::Issue> issues = graph::validate(g);
+    // the refusal weighs an edit's own errors; the result reports the file as a bake will read it (#607), so
+    // removing the last wire to an output is allowed and says what the bake will refuse
+    const std::vector<graph::Issue> issues = graph::validateFile(g);
     Json newErrors = Json::array();
     std::string firstNewError;
-    for (const graph::Issue& issue : issues) {
+    for (const graph::Issue& issue : graph::validate(g)) {
         if (issue.severity != graph::Severity::Error || errorsBefore.count(errorKey(issue))) continue;
         if (newErrors.empty()) firstNewError = issueText(issue);
         newErrors.push_back(toMcp(graph::toJson(issue)));

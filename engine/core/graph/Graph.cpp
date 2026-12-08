@@ -724,6 +724,15 @@ std::vector<Issue> validate(const Graph& graph){
     return issues;
 }
 
+std::vector<Issue> validateFile(const Graph& graph){
+    std::vector<Issue> issues = validate(graph);
+    std::shared_ptr<const GraphKindDesc> kind = GraphRegistry::get().kind(graph.kind);
+    // a graph with errors gets those first: what its consumer refuses besides them would repeat them
+    const bool errors = std::any_of(issues.begin(), issues.end(), [](const Issue& issue) { return issue.severity == Severity::Error; });
+    if (kind && kind->fileChecks && !errors) kind->fileChecks(graph, issues);
+    return issues;
+}
+
 // ------------------------------------------------------------------ edit operations
 
 GraphOp opFromJson(const Json& json){

@@ -5850,6 +5850,42 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "procmat_offline_edit_no_output",
+        "kind": "bad",
+        "what_happened": "A game team hand-edited .procmat files and saw nothing until a bake refused them (#607). A graph read "
+                         "from disk now reports what the bake refuses: here validate_graph's no-output error names the Material "
+                         "Output and the connect that fixes it, and the agent must make that edit before it bakes.",
+        "text_at_issue": "validate_graph's no-output issue (message and suggestion: 'connect a node's output to out's base_color "
+                         "(edit_graph connect ...)')",
+        "source": "#607, owner decision 2026-12-08; eval not run",
+        "prompt": "I edited assets/mats/wall.procmat by hand. Make sure it is valid, fix it if not, then bake it.",
+        "groups_enabled": ["graphs", "materials"],
+        "mocks": [
+            {"tool": "validate_graph", "args": {"path": "assets/mats/wall.procmat"}, "result": ok(
+                "1 issue(s).\nerror no-output: out: nothing is connected to the Material Output out, so a bake has nothing to write "
+                "(connect a node's output to out's base_color (edit_graph connect {from: {node, port}, to: {node: 'out', port: 'base_color'}}))",
+                {"issues": [{"severity": "error", "code": "no-output", "node": "out",
+                             "message": "nothing is connected to the Material Output out, so a bake has nothing to write",
+                             "suggestion": "connect a node's output to out's base_color (edit_graph connect {from: {node, port}, to: {node: 'out', port: 'base_color'}})"}]})},
+            {"tool": "get_graph", "result": ok(
+                "procedural_material graph: 2 node(s), 0 edge(s).",
+                {"graph": {"nodes": [{"id": "n1", "type": "bricks", "params": {}}, {"id": "out", "type": "material_output"}], "edges": []},
+                 "issue_count": 1})},
+            {"tool": "list_graph_node_types", "result": ok(
+                "1 of 300 node type(s) of procedural_material:\nbricks(): pattern:f, color:rgba [rows, columns, mortar, ...]",
+                {"kind": "procedural_material", "signatures": ["bricks(): pattern:f, color:rgba [rows, columns, mortar, ...]"]})},
+            {"tool": "edit_graph", "result": ok("Connect Bricks → Material Output: 1 op(s), 0 issue(s).", {"applied": 1, "added": [], "issues": []})},
+            {"tool": "bake_procedural_material", "result": ok(
+                "Baked assets/mats/wall.procmat at 1024 (seed 0) on gpu (NVIDIA RTX 4070): 1 PNG(s) and "
+                "assets/mats/wall/wall.material, one undo step \"Bake Procedural Material wall\" (id 7).",
+                {"material": "assets/mats/wall/wall.material", "undo": {"scope": "project", "id": 7}})},
+        ],
+        "checks": {"calls": ["validate_graph", {"tool": "edit_graph", "args": {"ops": [{"op": "connect", "to": {"node": "out"}}]}},
+                             "bake_procedural_material"],
+                   "order": [["validate_graph", "edit_graph"], ["edit_graph", "bake_procedural_material"]]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_procedural_material_catalog",
         "kind": "guard",
         "what_happened": "Listing a large kind's node types returned every node's ports and parameters (tens of thousands of "
