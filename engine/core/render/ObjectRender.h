@@ -159,6 +159,9 @@ namespace jasperengine {
         bool prewarmWith(ShaderRender* shader);
         // the backend handle id of a pipeline type (0: none), for diagnostics and tests
         uint32_t getPipelineId(PipelineType pipType) const;
+        // the pipeline by content, the same in every run (SokolObject::getPipelineSortKey): what a
+        // draw order sorts by
+        uint32_t getPipelineSortKey(PipelineType pipType) const;
 
         // pipelines made by every object and not destroyed yet (diagnostics)
         static int getLivePipelineCount();

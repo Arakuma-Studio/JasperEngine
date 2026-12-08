@@ -102,6 +102,10 @@ uint32_t ObjectRender::getPipelineId(PipelineType pipType) const{
     return backend.getPipelineId(pipType);
 }
 
+uint32_t ObjectRender::getPipelineSortKey(PipelineType pipType) const{
+    return backend.getPipelineSortKey(pipType);
+}
+
 void ObjectRender::setImmediatePipelines(bool immediate){
     backend.setImmediatePipelines(immediate);
 }
