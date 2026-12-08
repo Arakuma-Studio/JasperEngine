@@ -26,6 +26,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 
 namespace TitleArtBakeTest_cpp {
@@ -410,6 +411,47 @@ TEST(TitleArtBakeTest, RefsVisitEveryAssetKind) {
     EXPECT_EQ(seen["layers[0].font"], titleart::TitleAssetKind::Font);
     EXPECT_EQ(seen["layers[0].fallback_fonts[0]"], titleart::TitleAssetKind::Font);
     EXPECT_EQ(seen["layers[0].style.face.reflection.map"], titleart::TitleAssetKind::Environment);
+}
+
+// A committed bake is fresh for the editor of this tree: a change of what the source hash reads (a
+// field the writer adds, as S87's language members did) makes every committed bake stale, and an
+// export then bakes it again, stamping its editor's version (export parity, nightly of 12-08). It
+// fails in the change that makes it. The fix is a re-bake of the document alone, not its fixture's
+// generator: title3d-fixed's generator rewrites the scene and project that the reflection goldens
+// pin (tools/fixtures/reflection-parity/golden), which only an editor from before S08 may re-capture.
+// Only source_hash is compared: the recipe's editor_version is whichever editor baked it
+TEST(TitleArtBakeTest, CommittedBakesAreFresh) {
+    const fs::path repo = JASPER_TEST_REPO_DIR;
+    size_t checked = 0;
+    for (const char* tree : {"tools/fixtures", "tools/test-projects", "editor/resources/templates"}) {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(repo / tree, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            const fs::path sidecar = it->path();
+            const std::string name = sidecar.filename().string();
+            const std::string suffix = ".titleart.bake.json";
+            if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+            const fs::path document = sidecar.parent_path() / name.substr(0, name.size() - std::string(".bake.json").size());
+            std::ifstream docIn(document, std::ios::binary), sideIn(sidecar, std::ios::binary);
+            const std::string docText((std::istreambuf_iterator<char>(docIn)), std::istreambuf_iterator<char>());
+            const std::string sideText((std::istreambuf_iterator<char>(sideIn)), std::istreambuf_iterator<char>());
+            const titleart::TitleArtParseResult parsed = titleart::parseTitleArt(docText);
+            ASSERT_TRUE(parsed.ok) << document.string() << ": " << parsed.error.message;
+            TitleBakeInfo info;
+            std::string error;
+            ASSERT_TRUE(TitleBakeInfo::parse(sideText, info, error)) << sidecar.string() << ": " << error;
+            // the project folder holding it: the nearest project.yaml above the document
+            fs::path project = document.parent_path();
+            while (!project.empty() && project != repo && !fs::is_regular_file(project / "project.yaml")) project = project.parent_path();
+            const std::string inProject = document.lexically_relative(project).generic_string();
+            EXPECT_EQ(info.sourceHash, titleArtSourceHash(parsed.doc))
+                << sidecar.lexically_relative(repo).generic_string() << " is stale for this editor (an export bakes it again). Re-bake it on a "
+                << "scratch copy of " << project.lexically_relative(repo).generic_string() << ": jasperengine-editor call --project <copy> "
+                << "export_title --path " << inProject << ", then copy back only " << inProject << ".png and " << inProject
+                << ".bake.json (not the fixture's generator: it rewrites the scene and project the reflection goldens pin)";
+            checked++;
+        }
+    }
+    EXPECT_GE(checked, 1u) << "tools/fixtures/title3d-fixed holds a committed bake";
 }
 
 TEST(ImageDiffTest, PremultipliedIgnoresColourUnderZeroAlpha) {

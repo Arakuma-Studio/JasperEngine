@@ -16,6 +16,11 @@ drawn with the mesher and the HDRI-built cube:
 
     uv run --no-project --with-requirements tools/mcp/requirements.txt python tools/fixtures/make_title3d_fixed_fixture.py
     SMOKE_METHOD=build SMOKE_PLAY=1 tools/smoke-test.sh tools/fixtures/title3d-fixed
+
+When only the logo's bake is stale (TitleArtBakeTest.CommittedBakesAreFresh), re-bake it as that test
+says instead of running this script: a regenerated project changes the scene and project.yaml that
+tools/fixtures/reflection-parity/golden/title3d-fixed pins, and those goldens may only be re-captured
+from an editor before S08 (tools/mcp/tests/test_reflection.py).
 """
 
 from __future__ import annotations
