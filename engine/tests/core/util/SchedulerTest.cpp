@@ -64,6 +64,30 @@ TEST(SchedulerTest, PostedRunFifoOnTheOwnerThread) {
     EXPECT_EQ(after, 1);
 }
 
+// a posted task that waits and pumps the posted queue itself (the editor's close waits for the
+// Play's stop this way): each pump runs what was posted since, once, and never the task that
+// pumps nor the ones queued behind it (nightly run 47977589788: the close ran itself again and
+// its wait never saw the stop's last step)
+TEST(SchedulerTest, PostedTaskThatProcessesPostedRunsEachOnce) {
+    Scheduler scheduler("test");
+    std::vector<std::string> order;
+    int waits = 0;
+    scheduler.post([&]() {
+        order.push_back("close");
+        scheduler.post([&order]() { order.push_back("stop"); });
+        EXPECT_EQ(scheduler.processPosted(), 1u);
+        scheduler.post([&order]() { order.push_back("stop-end"); });
+        while (order.back() != "stop-end" && ++waits < 4) scheduler.processPosted();
+    });
+    scheduler.post([&order]() { order.push_back("behind"); });
+    EXPECT_EQ(scheduler.processPosted(), 2u);
+    EXPECT_EQ(order, (std::vector<std::string>{"close", "stop", "stop-end", "behind"}));
+    EXPECT_EQ(waits, 1) << "the close's wait saw the stop's last step at its first pump";
+    EXPECT_FALSE(scheduler.hasPosted());
+    EXPECT_EQ(scheduler.processPosted(), 0u);
+    EXPECT_EQ(order.size(), 4u) << "nothing ran twice";
+}
+
 TEST(SchedulerTest, CancelBeforeRunNeverRuns) {
     Scheduler scheduler("test");
     std::atomic<int> ran{0};
