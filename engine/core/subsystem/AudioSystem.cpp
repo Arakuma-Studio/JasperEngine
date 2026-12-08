@@ -1663,6 +1663,22 @@ void AudioSystem::applySoundPause() {
                 voice.paused = pause;
             }
         }
+#if JASPERENGINE_SOUND_LAYER
+        // Audio.play's voices too: a paused system's update does not reach updateFreeVoices, so they
+        // went on sounding through the editor's Pause
+        std::lock_guard<std::recursive_mutex> lock(freeMutex());
+        const bool held = paused || !schedulerEnabled || listenerPaused;
+        for (FreePlay& play : freePlays()) {
+            if (!play.used || play.owner != this || play.waiting) continue;
+            const bool pause = held || play.paused;
+            if (pause == play.appliedPause) continue;
+            for (const FreeVoice& voice : play.voices) {
+                getSoloud().setPause(voice.handle, pause);
+                pauseVoiceLine(voice.handle, pause);
+            }
+            play.appliedPause = pause;
+        }
+#endif
     }
 }
 

@@ -444,7 +444,8 @@ async def test_flash_costs_one_draw_only_while_live(ed: Editor):
     """AC19 (R34, R53): in Play, an idle Visual Effect (nothing live) leaves the passes and draws as they are; a live
     Flash adds exactly one draw to the pass that writes the view and no pass; once stopped the frame is as before. A
     Flash played while a Screen Transition runs leaves the transition running to its end. The game runs free at a
-    fixed frame rate (not auto_pause): a held frame runs no update, so no Screen request reaches its screen pass."""
+    fixed frame rate (not auto_pause): a held frame runs no update, so no Screen request reaches its screen pass. The
+    editor's Pause, a Step and Resume keep drawing the live Flash."""
     await setup(ed)
     flash = "assets/fx/flash.vfx"
     # a looping Flash at a steady amount: live on every frame while it plays
@@ -473,6 +474,18 @@ async def test_flash_costs_one_draw_only_while_live(ed: Editor):
                 break
         ed.check_eq(live[0], idle[0], f"a live Flash adds no pass: idle {idle}, live {live}")
         ed.check_eq(live[1], idle[1] + 1, f"a live Flash is one draw: idle {idle}, live {live}")
+        # a paused Play draws the frame it paused on, its live Flash too, and Step and Resume go on with it
+        # (owner decision 2026-12-08: the Pause put Visual Effects in Edit mode, which draws none)
+        await ed.call("play", action="pause")
+        at = await instance_value(ed, "Flasher", "time")
+        await ed.call("wait", frames=4)
+        ed.check_eq(await render_counts(ed), live, "a paused Play still draws the live Flash")
+        ed.check_eq(await instance_value(ed, "Flasher", "time"), at, "and its time holds")
+        await ed.call("play", action="step", frames=1)
+        ed.check_eq(await render_counts(ed), live, "a Step draws it")
+        await ed.call("play", action="resume")
+        await ed.call("wait", frames=3)
+        ed.check_eq(await render_counts(ed), live, "and so does the resumed Play")
         await lua(ed, "object('Flasher'):getVisualEffect():stop(); return true", edit_mode=False)
         await ed.call("wait", frames=5)
         ed.check_eq(await render_counts(ed), idle, "stopped, nothing is live: the frame is as before")

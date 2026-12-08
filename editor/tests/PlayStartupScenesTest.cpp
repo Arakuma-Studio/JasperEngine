@@ -24,12 +24,22 @@
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/UIComponent.h"
+#include "component/SplineComponent.h"
+#include "component/SplineInstantiateComponent.h"
+#include "manager/PrefabManager.h"
 #include "object/ui/TextEffect.h"
+#include "spline/SplineTypes.h"
+#include "subsystem/SplineSystem.h"
 #include "subsystem/UISystem.h"
 #include "util/TextEffects.h"
+#if JASPERENGINE_VOXEL
+#include "component/VoxelVolumeComponent.h"
+#include "subsystem/VoxelSystem.h"
+#endif
 
 #include "support/PosixCompat.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -571,5 +581,216 @@ TEST(PlayPause, TextEffectsKeepTheirPoseAndGoOnFromIt) {
     PlaySessionTestAccess::endSession(project);
     Engine::pauseGameEvents(false);
 }
+
+
+// ---- a paused Play holds every clock and system, a Step runs one frame ------------------------------
+
+namespace {
+
+    // The engine's frames over a played scene, as the editor's Play runs them, at a fixed 1/60 s
+    class PlayPauseFrames {
+    public:
+        explicit PlayPauseFrames(Scene& scene){
+            Engine::removeAllScenes();
+            Engine::setScene(&scene);
+            Engine::pauseGameEvents(false);
+            Engine::setFixedDeltatime(1.0 / 60.0);
+        }
+        ~PlayPauseFrames(){
+            Engine::removeAllScenes();
+            Engine::setFixedDeltatime(0.0);
+            Engine::pauseGameEvents(!eventsWereEnabled);
+            for (size_t i = 0; i < previous.size(); i++){
+                if (i == 0) Engine::setScene(previous[i]);
+                else Engine::addSceneLayer(previous[i]);
+            }
+        }
+        void run(int frames){
+            for (int i = 0; i < frames; i++) Engine::systemUpdate();
+        }
+        // the Step button: one frame of the paused game, as App's loop draws it
+        void step(Project& project, uint32_t sceneId){
+            project.step(sceneId);
+            ASSERT_TRUE(project.beginStepFrame(sceneId));
+            Engine::systemUpdate();
+            project.endStepFrame(sceneId);
+        }
+
+    private:
+        std::vector<Scene*> previous = Engine::getSceneLayers();
+        bool eventsWereEnabled = Engine::onUpdate.isEnabled();
+    };
+
+    std::vector<Entity> playPauseSorted(std::vector<Entity> entities){
+        std::sort(entities.begin(), entities.end());
+        return entities;
+    }
+
+}
+
+// Owner decision 2026-12-08 (the family of #818): a paused Play's frames ran the game's update with
+// the full frame delta, so Time.time, Time.frameCount and Time.fixedTime went on while paused and
+// jumped on Resume, and whatever counts the game delta without a pause flag of its own (a delayed
+// Destroy here) went on too
+TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
+    Project project;
+    SceneProject& played = addScene(project, 532, "Clocks");
+    played.scene = new Scene();
+    Scene& scene = *played.scene;
+    const Entity doomed = scene.createEntity();
+    scene.addComponent<Transform>(doomed, Transform());
+    played.playState = ScenePlayState::PLAYING;
+    PlaySessionTestAccess::beginSession(project, 532);
+    {
+        PlayPauseFrames frames(scene);
+        frames.run(3);
+        // ten frames of game time
+        ObjectManager::destroy(&scene, doomed, 10.0f / 60.0f);
+        const double time = Engine::getGameTime();
+        const uint64_t count = Engine::getGameFrames();
+        const double fixed = Engine::getFixedTime();
+        const double frame = 1.0 / 60.0;
+
+        project.pause(532);
+        ASSERT_EQ(played.playState, ScenePlayState::PAUSED);
+        frames.run(20);
+        EXPECT_EQ(Engine::getGameTime(), time) << "Time.time holds while paused";
+        EXPECT_EQ(Engine::getGameFrames(), count) << "Time.frameCount holds while paused";
+        EXPECT_EQ(Engine::getFixedTime(), fixed) << "Time.fixedTime holds while paused";
+        EXPECT_EQ(Engine::getDeltatime(), 0.0f) << "Time.deltaTime is 0 while paused";
+        EXPECT_TRUE(scene.isEntityCreated(doomed)) << "a delayed Destroy waits for game time";
+
+        frames.step(project, 532);
+        EXPECT_NEAR(Engine::getGameTime(), time + frame, 1e-9) << "Step runs one frame";
+        EXPECT_EQ(Engine::getGameFrames(), count + 1);
+        EXPECT_NEAR(Engine::getFixedTime(), fixed + Engine::getUpdateTime(), 1e-9) << "and its fixed step";
+        frames.run(20);
+        EXPECT_NEAR(Engine::getGameTime(), time + frame, 1e-9) << "then holds again";
+
+        project.resume(532);
+        frames.run(1);
+        EXPECT_NEAR(Engine::getGameTime(), time + 2.0 * frame, 1e-9) << "Resume goes on from there, the pause is no game time";
+        EXPECT_EQ(Engine::getGameFrames(), count + 2);
+        EXPECT_TRUE(scene.isEntityCreated(doomed)) << "two of its ten frames went by";
+        frames.run(10);
+        EXPECT_FALSE(scene.isEntityCreated(doomed)) << "and it goes when its game time is up";
+    }
+    ObjectManager::forgetScene(&scene);
+    PlaySessionTestAccess::endSession(project);
+    Engine::pauseGameEvents(false);
+}
+
+// Owner decision 2026-12-08: a paused Play put the Splines in edit mode, which places the prefab
+// pieces again: on Pause, on each Step and on Resume they were destroyed and made anew, and what the
+// game did to them was gone
+TEST(PlayPause, SplinePrefabPiecesStayAsTheGameLeftThem) {
+    PrefabManager::registerPrefab(953101, "playpause/post.prefab", [](Scene* scene, Entity root){
+        if (!scene->findComponent<Transform>(root)) scene->addComponent<Transform>(root, Transform());
+    });
+    Project project;
+    SceneProject& played = addScene(project, 533, "Splines");
+    played.scene = new Scene();
+    Scene& scene = *played.scene;
+    const Entity fence = scene.createEntity();
+    scene.addComponent<Transform>(fence, Transform());
+    std::vector<spline::SplineKnot> knots(3);
+    for (size_t i = 0; i < knots.size(); i++) knots[i].position = Vector3(10.0f * (float)i, 0.0f, 0.0f);
+    SplineComponent curve;
+    curve.spline.setKnots(knots);
+    scene.addComponent<SplineComponent>(fence, curve);
+    SplineInstantiateComponent instantiate;
+    SplinePoolEntry post;
+    post.asset.path = "playpause/post.prefab";
+    instantiate.items.push_back(post);
+    instantiate.spacing = 5.0f;
+    scene.addComponent<SplineInstantiateComponent>(fence, instantiate);
+    SplineSystem& splines = *scene.getSystem<SplineSystem>();
+    splines.rebuildNow(fence);
+    const std::vector<Entity> pieces = playPauseSorted(splines.getGeneratedEntities(fence));
+    ASSERT_GE(pieces.size(), 2u);
+
+    played.playState = ScenePlayState::PLAYING;
+    PlaySessionTestAccess::beginSession(project, 533);
+    {
+        PlayPauseFrames frames(scene);
+        frames.run(2);
+        // the game moved a piece
+        scene.getComponent<Transform>(pieces[0]).position.y = 4.0f;
+        frames.run(1);
+        const auto stays = [&](const char* when){
+            // (a rebuild that was started is finished here: it would replace the pieces)
+            splines.rebuildNow(fence);
+            EXPECT_EQ(playPauseSorted(splines.getGeneratedEntities(fence)), pieces) << when;
+            ASSERT_TRUE(scene.isEntityCreated(pieces[0])) << when;
+            EXPECT_EQ(scene.getComponent<Transform>(pieces[0]).position.y, 4.0f) << when << ": the game's move stays";
+        };
+
+        project.pause(533);
+        frames.run(2);
+        EXPECT_FALSE(splines.isRebuildPending(fence)) << "a paused Play rebuilds nothing";
+        stays("paused");
+        frames.step(project, 533);
+        frames.run(1);
+        stays("after a Step");
+        project.resume(533);
+        frames.run(2);
+        stays("resumed");
+    }
+    PlaySessionTestAccess::endSession(project);
+    Engine::pauseGameEvents(false);
+}
+
+#if JASPERENGINE_VOXEL
+// Owner decision 2026-12-08: a paused Play put the Voxel Volumes in edit mode, which swaps Play's copy
+// of the tables for the asset's: what the game dug was not shown while paused and was lost on Resume
+// (a new copy of the asset) and on each Step
+TEST(PlayPause, VoxelVolumesKeepThePlayCopyTheGameEdited) {
+    voxel::VolumeDesc desc;
+    desc.dimensions = voxel::Int3{32, 32, 32};
+    voxel::GeneratorDesc generator;
+    generator.kind = "empty";
+    const std::shared_ptr<VoxelAsset> asset = VoxelAssets::create("mem://playpause", desc, generator, 1);
+    Project project;
+    SceneProject& played = addScene(project, 534, "Voxels");
+    played.scene = new Scene();
+    Scene& scene = *played.scene;
+    const Entity volume = scene.createEntity();
+    scene.addComponent<Transform>(volume, Transform());
+    VoxelVolumeComponent component;
+    component.volumeData.path = "mem://playpause";
+    component.collision = false;
+    scene.addComponent<VoxelVolumeComponent>(volume, component);
+    VoxelSystem& voxels = *scene.getSystem<VoxelSystem>();
+
+    played.playState = ScenePlayState::PLAYING;
+    PlaySessionTestAccess::beginSession(project, 534);
+    {
+        PlayPauseFrames frames(scene);
+        frames.run(1);
+        voxel::Store* const copy = voxels.getStore(volume);
+        ASSERT_NE(copy, nullptr);
+        ASSERT_NE(copy, asset->store.get()) << "Play works on a copy";
+        voxel::EditOp op;
+        op.kind = voxel::EditKind::Add;
+        op.shape.kind = voxel::ShapeKind::Sphere;
+        op.shape.center = voxel::Vec3d{16.0, 16.0, 16.0};
+        op.shape.radius = 6.0;
+        ASSERT_TRUE(voxels.edit(volume, std::span<const voxel::EditOp>(&op, 1), voxel::EditOptions{}).ok);
+        frames.run(1);
+
+        project.pause(534);
+        frames.run(2);
+        EXPECT_EQ(voxels.getStore(volume), copy) << "a paused Play shows the copy the game edited";
+        frames.step(project, 534);
+        EXPECT_EQ(voxels.getStore(volume), copy) << "a Step goes on with it";
+        project.resume(534);
+        frames.run(2);
+        EXPECT_EQ(voxels.getStore(volume), copy) << "and Resume";
+        voxels.finishPendingWork();
+    }
+    PlaySessionTestAccess::endSession(project);
+    Engine::pauseGameEvents(false);
+}
+#endif
 
 }  // namespace PlayStartupScenesTest_cpp
