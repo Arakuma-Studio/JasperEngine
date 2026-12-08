@@ -542,6 +542,8 @@ editor::Project::~Project(){
         CommandHistory::selectionHooks = CommandHistory::SelectionHooks();
         CommandHistory::beforeMutation = nullptr;
     }
+    // a command-line tool's project ends here: its writes are done, its lock file goes (#594)
+    if (projectLock) projectLock->releaseAndRemove();
 }
 
 void editor::Project::installUndoHooks(){
@@ -8595,6 +8597,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         if (CodeEditor* codeEditor = editor::getEditorHost().getCodeEditor()) {
             codeEditor->retargetProject(oldPath);
         }
+        // the old folder is closed cleanly: its lock file goes (#594)
+        if (previousLock) previousLock->releaseAndRemove();
         previousLock.reset();
         // the temporary project moved; a saved one stays as it was last saved
         if (wasTemp) {

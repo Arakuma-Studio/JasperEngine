@@ -25,7 +25,11 @@ goes wrong, and the rules code that writes files or adds serialized data follows
 - **One editor per project.** Opening a project another editor has open shows
   *"MyGame" is already open in another JasperEngine editor (PID 4242 on host "ws1", since 09:12).*
   with **Cancel** and **Open Anyway**. The lock is `.jasperengine/user/editor.lock`; the
-  operating system releases it when that editor exits or crashes, so a stale lock never blocks.
+  operating system releases it when that editor exits or crashes, so a stale lock never blocks:
+  the next editor takes over the file a crashed one left. An editor that closes the project
+  (quits, opens another one) deletes the file. The PID in the file is only for the message; a
+  lock still held after that PID ended (a process it started still has it) keeps the project
+  locked, and the message says so.
   On a network share without file locks the editor warns once and opens the project unlocked.
 - **Editor settings are shared safely.** Two editors saving the global `settings.yaml` merge
   their changes (each writes only the settings it changed; recent projects are merged). A
