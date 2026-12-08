@@ -312,5 +312,101 @@ class GraphicsRecord(unittest.TestCase):
         self.assertEqual([line.startswith("mesa: ") for line in record.read_text().splitlines()].count(True), 1)
 
 
+class AfterPlayerBuilds(unittest.TestCase):
+    """run_tests.py -j 2 with the run's prebuilt player runtimes (JASPER_SLOW_BUILD=1): a file that declares
+    AFTER_PLAYER_BUILDS (its tests compile) starts once the runtime build is over, the other files meanwhile;
+    a runtime the release brings (only an archive to wait for) and a run without builds hold nothing back."""
+
+    # tools/players/build_linux_player.sh's arguments; held until <gate>.release exists
+    FAKE_BUILD = """#!/bin/sh
+while [ "${1#--}" != "$1" ]; do shift 2; done
+touch "$FAKE_BUILD_GATE.started"
+while [ ! -f "$FAKE_BUILD_GATE.release" ]; do sleep 0.1; done
+mkdir -p "$4/linux-x64-$1-$2"
+echo '{"id": "linux-x64-'$1-$2'"}' > "$4/linux-x64-$1-$2/player-info.json"
+"""
+    # the runner, with build_cache's sources and build script swapped for the fakes
+    DRIVER = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import build_cache, run_tests
+build_cache.REPO, build_cache.BUILD_SCRIPT = Path(sys.argv[2]), Path(sys.argv[3])
+sys.argv = ["run_tests.py", "-j", "2", *sys.argv[4:]]
+sys.exit(run_tests.main())
+"""
+
+    def setUp(self):
+        import build_cache
+        from test_build_cache import FAKE_EDITOR
+        self.tmp = Path(tempfile.mkdtemp(prefix="jasper-after-builds-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for root in build_cache.SOURCE_ROOTS:
+            (self.tmp / "repo" / root).mkdir(parents=True)
+        for name, text in (("build.sh", self.FAKE_BUILD), ("editor.sh", FAKE_EDITOR), ("driver.py", self.DRIVER)):
+            (self.tmp / name).write_text(text)
+            (self.tmp / name).chmod(0o755)
+        self.gate = self.tmp / "gate"
+        self.cache = self.tmp / "cache"
+        self.env = dict(os.environ, JASPER_SLOW_BUILD="1", JASPER_EDITOR=str(self.tmp / "editor.sh"),
+                        JASPER_MCP_BUILD_JOBS="1", FAKE_BUILD_GATE=str(self.gate), JASPER_MCP_BUILD_CACHE=str(self.cache),
+                        JASPER_MCP_SHARED_BUILD_CACHE="", JASPER_MCP_FILE_SECONDS=str(self.tmp / "file-seconds.json"),
+                        JASPER_MCP_TEST_SECONDS=str(self.tmp / "test-seconds.json"))
+        for name in ("JASPER_MCP_RELEASE_PLAYERS", "JASPER_MCP_GRAPHICS_RECORD", "CCACHE_DIR"):
+            self.env.pop(name, None)
+
+    def write(self, name: str, text: str) -> str:
+        (self.tmp / name).write_text(text)
+        return str(self.tmp / name)
+
+    def run_files(self, *files: str, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(self.tmp / "driver.py"), str(HERE), str(self.tmp / "repo"),
+                               str(self.tmp / "build.sh"), *files], env={**self.env, **env}, capture_output=True,
+                              text=True, timeout=180)
+
+    def test_a_compiling_file_starts_once_the_build_is_over(self):
+        built = self.cache / "linux-x64-glcore-development" / "players" / "linux-x64-glcore-development" / "player-info.json"
+        r = self.run_files(
+            self.write("test_compiles.py", f'AFTER_PLAYER_BUILDS = "compiles"\n\nasync def test_after_the_build():\n'
+                                           f'    assert __import__("pathlib").Path({str(built)!r}).is_file(), '
+                                           f'"started while the runtime was being built"\n'),
+            # (the other worker's file lets the build end once it has started)
+            self.write("test_meanwhile.py", f'import asyncio\nfrom pathlib import Path\nTIMEOUT = 60\n\n'
+                                            f'async def test_lets_the_build_end():\n'
+                                            f'    while not Path({str(self.gate) + ".started"!r}).is_file():\n'
+                                            f'        await asyncio.sleep(0.1)\n'
+                                            f'    Path({str(self.gate) + ".release"!r}).touch()\n'),
+            self.write("test_needs.py", 'PREBUILT_PLAYERS = ["glcore-development"]\n\nasync def test_nothing():\n    pass\n'))
+        self.assertIn("3 passed, 0 failed, 0 skipped", r.stdout, r.stdout[-3000:] + r.stderr[-1000:])
+        self.assertIn("test_compiles.py start(s) while no prebuilt player runtime is being built", r.stdout)
+
+    def test_no_wait_for_a_release_archive_or_without_builds(self):
+        import zipfile
+        rid = "linux-x64-glcore-release"
+        release = self.tmp / "release"
+        (release / "archives").mkdir(parents=True)
+        with zipfile.ZipFile(release / "archives" / f"{rid}.zip", "w") as z:
+            z.writestr("player-info.json", f'{{"id": "{rid}", "engineVersion": "selftest"}}')
+        (release / "pending").write_text(rid + "\n")
+        status = f'{{"version": "nightly-1", "from": "run 1", "why": "", "archives": {{"{rid}": "archives/{rid}.zip"}}}}'
+        started = self.tmp / "compiles.started"
+        compiles = self.write("test_compiles.py", f'AFTER_PLAYER_BUILDS = "compiles"\n\nasync def test_starts():\n'
+                                                  f'    __import__("pathlib").Path({str(started)!r}).touch()\n')
+        r = self.run_files(
+            compiles,
+            # (the release's archive comes only once the compiling file has started: a wait for it would time out)
+            self.write("test_brings.py", f'import asyncio\nfrom pathlib import Path\nTIMEOUT = 60\n\n'
+                                         f'async def test_the_archive_comes():\n'
+                                         f'    while not Path({str(started)!r}).is_file():\n'
+                                         f'        await asyncio.sleep(0.1)\n'
+                                         f'    Path({str(release / "status.json")!r}).write_text({status!r})\n'),
+            self.write("test_needs.py", 'PREBUILT_PLAYERS = ["glcore-release"]\n\nasync def test_nothing():\n    pass\n'),
+            JASPER_MCP_RELEASE_PLAYERS=str(release))
+        self.assertIn("3 passed, 0 failed, 0 skipped", r.stdout, r.stdout[-3000:] + r.stderr[-1000:])
+        self.assertFalse(self.gate.with_suffix(".started").exists(), "nothing was built")
+        r = self.run_files(compiles, JASPER_SLOW_BUILD="")
+        self.assertIn("1 passed, 0 failed, 0 skipped", r.stdout, r.stdout[-3000:] + r.stderr[-1000:])
+        self.assertNotIn("AFTER_PLAYER_BUILDS", r.stdout, "a run without the builds holds no file back")
+
+
 if __name__ == "__main__":
     unittest.main()

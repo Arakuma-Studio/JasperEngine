@@ -26,6 +26,7 @@ from harness import Editor, skip
 CI = True
 EDITOR = {"create": True, "name": "Cpp Physics Libs"}
 TIMEOUT = 2400
+AFTER_PLAYER_BUILDS = "a C++ script built for Play"
 
 HEADER = """#pragma once
 

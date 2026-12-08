@@ -18,6 +18,7 @@ CI = True
 EDITOR = {"create": True, "name": "Cpp Reload CI"}
 
 TIMEOUT = 2400
+AFTER_PLAYER_BUILDS = "six C++ builds of the scripts (Play, then each reload)"
 
 HEADER = """#pragma once
 

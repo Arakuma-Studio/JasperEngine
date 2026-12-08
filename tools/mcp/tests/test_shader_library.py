@@ -21,6 +21,7 @@ EDITOR = {"create": True}
 CI_EXCLUDED = ("long-running (about 15 minutes: the shader library's compile matrix on every graphics API); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = 900
+AFTER_PLAYER_BUILDS = "the shader library's compile matrix"
 
 # a mesh fork with a manifest whose @property names no member and whose @texture is undeclared
 BAD_MANIFEST_FRAG = """#version 450

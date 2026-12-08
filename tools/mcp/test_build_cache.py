@@ -10,7 +10,10 @@ a live run holds; a dead build's staging directory is cleaned up; the run's play
 links to the entry; the local cache (no shared one) still builds and reuses as before. A release's
 runtimes (JASPER_MCP_RELEASE_PLAYERS): one it brought, of this editor's version, is installed by the
 editor and used without a build, also when the run had to wait for it; one it does not fetch builds at
-once without a wait; one of another editor version, or one that did not come, builds.
+once without a wait; one of another editor version, or one that did not come, builds. The runner's
+prewarm says when no runtime is being built or still to come (`quiet`, run_tests.py's
+AFTER_PLAYER_BUILDS files start then): not while one builds, also when the release's archive did not
+come and it builds after all; while one only waits for the release's archive; always when it ends.
 """
 
 from __future__ import annotations
@@ -84,6 +87,38 @@ DRIVER = textwrap.dedent("""\
         sys.stdin.read(1)   # a run that keeps using the runtime until released
 """)
 
+# the runner's prewarm (run_tests.py): each line on stdin asks for `quiet` and the runtimes' `ready`; at
+# the end of stdin it waits for the prewarm and says them once more
+PREWARM = textwrap.dedent("""\
+    import os, sys, threading
+    sys.path.insert(0, sys.argv[1])
+    import build_cache
+    from pathlib import Path
+    build_cache.REPO = Path(sys.argv[2])
+    build_cache.BUILD_SCRIPT = Path(sys.argv[3])
+    names = sys.argv[4].split(",")
+    ready = {name: threading.Event() for name in names}
+    quiet = threading.Event()
+
+    def warm_or_exit():
+        try:
+            build_cache.prewarm(names, ready, quiet)
+        except BaseException as e:   # (the test reads the driver's end, not a hang)
+            print(f"PREWARM FAILED {type(e).__name__}: {e}", flush=True)
+            os._exit(1)
+
+    warm = threading.Thread(target=warm_or_exit, daemon=True)
+    warm.start()
+
+    def say(what):
+        print(f"{what} quiet={int(quiet.is_set())} ready={''.join(str(int(ready[n].is_set())) for n in names)}", flush=True)
+
+    for _ in sys.stdin:
+        say("STATE")
+    warm.join()
+    say("END")
+""")
+
 
 def main() -> int:
     root = Path(tempfile.mkdtemp(prefix="jasper-build-cache-test-"))
@@ -104,6 +139,8 @@ def main() -> int:
         editor.chmod(0o755)
         driver = root / "driver.py"
         driver.write_text(DRIVER)
+        prewarm_driver = root / "prewarm.py"
+        prewarm_driver.write_text(PREWARM)
         count = root / "builds.txt"
         shared = root / "shared"
         env = dict(os.environ, JASPER_EDITOR=str(editor), JASPER_MCP_BUILD_JOBS="1", FAKE_BUILD_COUNT=str(count),
@@ -114,6 +151,13 @@ def main() -> int:
         def start(backend="glcore", flavour="release", hold="", **extra):
             proc = subprocess.Popen([sys.executable, "-I", str(driver), str(HERE), str(repo), str(script), backend,
                                      flavour, hold], env={**env, **extra}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, start_new_session=True)
+            children.append(proc)
+            return proc
+
+        def start_prewarm(names: str, **extra):
+            proc = subprocess.Popen([sys.executable, "-I", str(prewarm_driver), str(HERE), str(repo), str(script), names],
+                                    env={**env, **extra}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, start_new_session=True)
             children.append(proc)
             return proc
@@ -316,6 +360,72 @@ def main() -> int:
         out_w = waited + w.communicate(timeout=60)[0]
         ok(runtime_of(out_w).startswith("RUNTIME") and builds() == n + 3 and "the release's runtime" in out_w,
            f"a runtime on its way is waited for and used: {out_w[-400:]}")
+
+        # the runner's prewarm: `quiet` (the AFTER_PLAYER_BUILDS files start) only while nothing builds or may
+        def state(proc) -> str:
+            proc.stdin.write("?\n")
+            proc.stdin.flush()
+            return until(proc, "STATE").splitlines()[-1]
+
+        def state_when(proc, ready: str) -> str:
+            # (each runtime's `ready` is set after prewarm settled it: wait for that, then read `quiet`)
+            deadline = time.monotonic() + 60
+            while not (line := state(proc)).endswith(f"ready={ready}") and time.monotonic() < deadline:
+                time.sleep(0.2)
+            return line
+
+        def built_and_end(proc) -> str:
+            with open(str(gate) + ".release", "w") as go:
+                go.write("release\n")
+            return proc.communicate(timeout=60)[0]
+
+        def started(proc) -> None:
+            until(proc, ": building (")
+            with open(str(gate) + ".started") as s:
+                s.read()
+
+        n = builds()
+        pw = start_prewarm("glcore-release", FAKE_BUILD_GATE=str(gate), **{**local_env, "JASPER_MCP_BUILD_CACHE": str(root / "pw1")})
+        started(pw)
+        during = state(pw)
+        out_pw = built_and_end(pw)
+        ok(during == "STATE quiet=0 ready=0" and "END quiet=1 ready=1" in out_pw and builds() == n + 1,
+           f"prewarm is not quiet while it builds a runtime, and is when it is built: {during} | {out_pw[-300:]}")
+        # with a release: a runtime it fetches builds nothing while its archive is on its way
+        mixed = release("release4", {"linux-x64-glcore-release": "selftest"}, pending=["linux-x64-glcore-release"])
+        pw = start_prewarm("glcore-release,glcore-development", FAKE_BUILD_GATE=str(gate), JASPER_MCP_RELEASE_PLAYERS=str(mixed),
+                           **{**rel_env, "JASPER_MCP_BUILD_CACHE": str(root / "pw2")})
+        started(pw)
+        during = state(pw)
+        with open(str(gate) + ".release", "w") as go:
+            go.write("release\n")
+        waiting = state_when(pw, "01")
+        (mixed / "status.json").write_text(json.dumps({"version": "nightly-1", "from": "run 1", "why": "",
+                                                        "archives": {"linux-x64-glcore-release": "archives/linux-x64-glcore-release.zip"}}))
+        pw.stdin.close()
+        out_pw = pw.stdout.read()
+        pw.wait(timeout=60)
+        ok(during == "STATE quiet=0 ready=00" and waiting == "STATE quiet=1 ready=01" and "END quiet=1 ready=11" in out_pw
+           and builds() == n + 2, f"prewarm is quiet while a runtime only waits for the release's archive: "
+           f"{during} | {waiting} | {out_pw[-300:]}")
+        # ... and not again when that archive did not come and the runtime builds after all
+        lost = release("release5", {"linux-x64-glcore-release": "selftest"}, pending=["linux-x64-glcore-release"])
+        pw = start_prewarm("glcore-release", FAKE_BUILD_GATE=str(gate), JASPER_MCP_RELEASE_PLAYERS=str(lost),
+                           **{**rel_env, "JASPER_MCP_BUILD_CACHE": str(root / "pw3")})
+        until(pw, "waiting for the release's archive")
+        waiting = state(pw)
+        (lost / "status.json").write_text(json.dumps({"version": "nightly-1", "from": "run 1", "archives": {},
+                                                       "why": "the players job failed"}))
+        started(pw)
+        during = state(pw)
+        out_pw = built_and_end(pw)
+        ok(waiting == "STATE quiet=1 ready=0" and during == "STATE quiet=0 ready=0" and "END quiet=1 ready=1" in out_pw
+           and builds() == n + 3, f"prewarm is not quiet once a release's runtime that did not come builds here: "
+           f"{waiting} | {during} | {out_pw[-300:]}")
+        # a failed build ends it quiet too: nothing waits for a build that is over
+        pw = start_prewarm("glcore-development", FAKE_BUILD_FAIL="1", **{**local_env, "JASPER_MCP_BUILD_CACHE": str(root / "pw4")})
+        out_pw = pw.communicate("", timeout=60)[0]
+        ok("END quiet=1 ready=1" in out_pw and "the build failed" in out_pw, f"prewarm ends quiet after a failed build: {out_pw[-300:]}")
         print(f"build cache selftest: {checks} checks passed")
         return 0
     finally:
