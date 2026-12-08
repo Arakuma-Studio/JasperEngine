@@ -5,6 +5,7 @@ prefab saved before a field was added gives its new instances that field (#582);
 stored values when a default changes (scripting.changed_property_defaults = keep, #580)."""
 
 import os
+import re
 from pathlib import Path
 
 from harness import Editor
@@ -187,3 +188,77 @@ async def test_enum_range_and_errors(ed: Editor):
     ed.check_eq([kind["value"], kind["options"]], ["Archer", ["Grunt", "Mage"]])
     ed.check_eq([i["kind"] for i in kind["issues"]], ["invalid_enum"])
     ed.check_in("Grunt, Mage", kind["issues"][0]["fix"])
+
+
+# #581 after #627: fields added to a script after its scene was saved, references among them, as the
+# script sees them on every load: the scene loaded at runtime (Transition.loadScene in Play, the
+# game's path) and the scene the editor opens (its Inspector values, then Play of it)
+LATE_ITEM = """---@dataasset
+local LateItem = { properties = { { name = "label", type = "string", default = "none" } } }
+return LateItem
+"""
+LATE_BEFORE = """local Late = { properties = { { name = "speed", type = "float", default = 5.0 } } }
+return Late
+"""
+LATE_AFTER = """local Late = { properties = {
+    { name = "speed", type = "float", default = 5.0 },
+    { name = "target", type = "GameObject" },
+    { name = "crowd", type = "list", of = "GameObject" },
+    { name = "item", type = "LateItem", default = "%s" },
+    { name = "boss", type = "Prefab" },
+} }
+function Late:init()
+    print("late " .. tostring(self.speed) .. " " .. tostring(self.target) .. " " .. type(self.crowd) .. tostring(self.crowd and #self.crowd) ..
+          " " .. tostring(self.item and self.item.label) .. " " .. tostring(self.boss))
+end
+return Late
+"""
+
+
+def late_lines(entries: list[dict]) -> list[str]:
+    return [e["message"] for e in entries if e["message"].startswith("late ")]
+
+
+async def test_fields_added_after_the_save_on_every_load(ed: Editor):
+    await ed.call("tool_groups", enable=["scripting"])
+    await ed.call("create_script", kind="lua", name="LateItem", content=LATE_ITEM)
+    made = await ed.call("edit_data_asset", action="create", path="assets/items/late.dataasset", **{"class": "LateItem"},
+                         values={"label": "Lantern"})
+    item_path = re.search(r'DataAsset\.load\("([^"]+)"\)', made["next"]).group(1)
+
+    late = (await ed.call("create_scene", name="Late"))["scene"]["id"]
+    holder = (await ed.call("create_entity", scene=late, name="Holder", type="empty"))["entity_id"]
+    script = await ed.call("create_script", kind="lua", name="Late", content=LATE_BEFORE, entity=holder)
+    await ed.call("save_scene", scene=late, path="Late.scene")
+    start = (await ed.call("create_scene", name="LateStart"))["scene"]["id"]
+    await ed.call("save_scene", scene=start, path="LateStart.scene")
+    await ed.call("close_scene", scene="Late")
+
+    touch_write(ed.project / script["path"], LATE_AFTER % item_path)
+    await ed.call("editor_status")
+    expected = ["late 5.0 nil table0 Lantern nil"]
+
+    await ed.console_since(None)
+    await ed.call("play", action="start", scene=start, auto_pause=True, fixed_fps=60)
+    try:
+        await ed.call("eval_lua", code="Transition.loadScene('Late')")
+        waited = await ed.call_raw("wait", {"until": "SceneManager.currentSceneName == 'Late'", "timeout_seconds": 60})
+        ed.check(not waited.is_error, f"Late loads: {waited.text[:300]}")
+        await ed.call("wait", frames=2)
+        ed.check_eq(late_lines(await ed.console_since()), expected,
+                    "Transition.loadScene: a reference is nil, a list of them empty, a declared default applies")
+    finally:
+        await ed.call("play", action="stop")
+
+    opened = (await ed.call("open_scene", scene="Late.scene"))["scene"]["id"]
+    listed = (await ed.call("list_scripts", entity="Holder"))["scripts"][0]
+    values = {p["name"]: p["value"] for p in listed["properties"]}
+    ed.check_eq((values["target"], values["crowd"], values["boss"]), (None, [], None), f"the Inspector's values: {values}")
+    ed.check(item_path in str(values["item"]), f"the Inspector shows the declared default: {values['item']}")
+    await ed.console_since()
+    await ed.call("play", action="start", scene=opened, auto_pause=True, fixed_fps=60)
+    try:
+        await ed.call("wait", frames=2)
+        ed.check_eq(late_lines(await ed.console_since()), expected, "Play of the opened scene: the same values")
+    finally:
+        await ed.call("play", action="stop")
