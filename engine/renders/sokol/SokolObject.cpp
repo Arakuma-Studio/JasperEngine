@@ -858,7 +858,7 @@ uint32_t SokolObject::getPipelineSortKey(PipelineType pipType) const{
     const int index = pipelineIndex(pipType);
     if (index >= PIPELINE_TYPES || pipelines[index].id == SG_INVALID_ID)
         return 0;
-    return pipelineSortKeys[index];
+    return SokolPipelineCache::sortKey(pipelines[index]);
 }
 
 void SokolObject::setImmediatePipelines(bool immediate){
@@ -1164,7 +1164,7 @@ bool SokolObject::endLoad(uint32_t types, const RenderState& state, int samples)
         uint64_t key = SokolPipelineCache::descHash(desc) ^ (shaderIdentity * 1099511628211ull);
         key ^= key >> 32;
         key ^= key >> 16;
-        pipelineSortKeys[pipelineIndex(type)] = (uint16_t)key != 0 ? (uint16_t)key : 1;
+        SokolPipelineCache::setSortKey(pipeline, (uint16_t)key != 0 ? (uint16_t)key : 1);
     }
 
     return true;

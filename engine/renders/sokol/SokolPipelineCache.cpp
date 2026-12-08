@@ -431,6 +431,36 @@ size_t SokolPipelineCache::internedBaseCount(){
     return pool.alive;
 }
 
+namespace {
+    // per pipeline pool slot: the handle's generation (its upper 16 bits) and the sort key
+    std::unique_ptr<std::atomic<uint32_t>[]> sortKeyTable;
+    std::atomic<int> sortKeySlots{0};
+}
+
+void SokolPipelineCache::reserveSortKeys(int pipelinePoolSize){
+    if (pipelinePoolSize <= sortKeySlots.load())
+        return;
+    // (once, before any pipeline: SokolSystem::setup)
+    sortKeySlots = 0;
+    sortKeyTable.reset(new std::atomic<uint32_t>[(size_t)pipelinePoolSize + 1]());
+    sortKeySlots = pipelinePoolSize + 1;
+}
+
+void SokolPipelineCache::setSortKey(sg_pipeline pipeline, uint16_t key){
+    const uint32_t slot = pipeline.id & 0xFFFFu;
+    if (pipeline.id == SG_INVALID_ID || (int)slot >= sortKeySlots.load())
+        return;
+    sortKeyTable[slot].store((pipeline.id & 0xFFFF0000u) | key, std::memory_order_relaxed);
+}
+
+uint16_t SokolPipelineCache::sortKey(sg_pipeline pipeline){
+    const uint32_t slot = pipeline.id & 0xFFFFu;
+    if (pipeline.id == SG_INVALID_ID || (int)slot >= sortKeySlots.load(std::memory_order_relaxed))
+        return 0;
+    const uint32_t entry = sortKeyTable[slot].load(std::memory_order_relaxed);
+    return (entry & 0xFFFF0000u) == (pipeline.id & 0xFFFF0000u) ? (uint16_t)(entry & 0xFFFFu) : 0;
+}
+
 uint64_t SokolPipelineCache::descHash(const sg_pipeline_desc& d){
     uint64_t h = 14695981039346656037ull;
     h = mix(h, d.compute);

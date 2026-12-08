@@ -205,9 +205,6 @@ namespace jasperengine{
         // the pipeline types (PipelineType), by bit index
         static constexpr int PIPELINE_TYPES = 17;
         sg_pipeline pipelines[PIPELINE_TYPES];
-        // per pipeline type, its description by content (getPipelineSortKey), set when it is made
-        // (16 bits: what a sort groups by; a repeat draw compares the handles)
-        uint16_t pipelineSortKeys[PIPELINE_TYPES] = {};
 
         // what setShader, setIndex and addAttribute write, from beginLoad to endLoad or
         // endLoadDynamic only (a description is 808 bytes: every render object kept two for life)
