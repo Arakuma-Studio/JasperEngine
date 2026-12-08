@@ -9,6 +9,7 @@
 #include "jobs/JobSystem.h"
 #include "jobs/detail/TimedWait.h"
 
+#include "AllocationCounter.h"
 #include "JobsTestUtil.h"
 #include "TestPack.h"
 
@@ -17,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -207,6 +209,108 @@ TEST_P(AssetIO, RetryHalfWrittenFile){
     writer.join();
     ASSERT_EQ(task.status(), TaskStatus::Completed);
     EXPECT_EQ(task.get(), "arrived");
+}
+
+namespace{
+    struct RetryHooks {
+        ~RetryHooks(){
+            AssetIOService::setRetryHookForTesting(nullptr);
+            AssetIOService::setRetryWindowForTesting(0);
+        }
+    };
+}
+
+TEST_P(AssetIO, CancelledReadOfMissingFileStopsRetrying){
+    // the load is cancelled at the first failed attempt: the retry window (wide here, so a read
+    // that ignores the cancel retries for its whole length) ends at once
+    RetryHooks hooks;
+    const std::string path = dir.file("gone.png");
+    AssetIOService::ReadRequest request;
+    request.path = path;
+    Outcome outcome;
+    outcome.attach(request);
+    CancelToken token = request.cancel;
+    std::atomic<int> retries{0};
+    AssetIOService::setRetryWindowForTesting(20000);
+    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+        if (attempted != path)
+            return;
+        retries++;
+        token.cancel();
+    });
+    const auto start = std::chrono::steady_clock::now();
+    Task<int> task = service->submitRead(request, [](std::vector<uint8_t>&&){ return 1; });
+    finish(task);
+    const double ms = testsupport::elapsedMs(start);
+    std::printf("[ budget   ] cancelled read of a missing file: %.1f ms\n", ms);
+    EXPECT_EQ(retries.load(), 1) << "a cancelled read retried";
+    EXPECT_NE(task.status(), TaskStatus::Completed);
+    EXPECT_EQ(outcome.total(), 1);
+    if (GetParam() > 0){
+        std::lock_guard<std::mutex> lock(outcome.mutex);
+        EXPECT_TRUE(AssetIOService::isCancellation(outcome.error)) << outcome.error;
+    }
+    if (const double slack = testsupport::perfSlack(); slack > 0.0)
+        EXPECT_LE(ms, 50.0 * slack);
+}
+
+TEST_P(AssetIO, ReadFileInACancelledJobStopsRetrying){
+    // the synchronous read of a job whose CancelToken is cancelled while the file is missing
+    // (the shape of a terrain world's overview job when its world goes)
+    RetryHooks hooks;
+    const std::string path = dir.file("tile.jtile");
+    CancelToken token;
+    std::atomic<int> retries{0};
+    AssetIOService::setRetryWindowForTesting(20000);
+    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+        if (attempted != path)
+            return;
+        retries++;
+        token.cancel();
+    });
+    SubmitOptions options{Lane::Background, GateClass::Default, "read-in-job"};
+    options.cancel = &token;
+    const auto start = std::chrono::steady_clock::now();
+    Task<std::string> task = system->submit([path]{
+        std::vector<uint8_t> bytes;
+        std::string error;
+        AssetIOService::readFile(path, 0, 0, bytes, error);
+        return error;
+    }, options);
+    finish(task);
+    const double ms = testsupport::elapsedMs(start);
+    std::printf("[ budget   ] cancelled job reading a missing file: %.1f ms\n", ms);
+    EXPECT_EQ(retries.load(), 1) << "a cancelled job's read retried";
+    ASSERT_EQ(task.status(), TaskStatus::Completed);
+    EXPECT_TRUE(AssetIOService::isCancellation(task.get())) << task.get();
+    if (const double slack = testsupport::perfSlack(); slack > 0.0)
+        EXPECT_LE(ms, 50.0 * slack);
+}
+
+TEST_P(AssetIO, ReadFileInAnUncancelledJobKeepsTheWindow){
+    RetryHooks hooks;
+    const std::string path = dir.file("absent.jtile");
+    CancelToken token;
+    std::atomic<int> retries{0};
+    AssetIOService::setRetryWindowForTesting(100);
+    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+        if (attempted == path)
+            retries++;
+    });
+    SubmitOptions options{Lane::Background, GateClass::Default, "read-in-job"};
+    options.cancel = &token;
+    Task<double> task = system->submit([path]{
+        const auto start = std::chrono::steady_clock::now();
+        std::vector<uint8_t> bytes;
+        std::string error;
+        EXPECT_FALSE(AssetIOService::readFile(path, 0, 0, bytes, error));
+        EXPECT_FALSE(AssetIOService::isCancellation(error)) << error;
+        return testsupport::elapsedMs(start);
+    }, options);
+    finish(task);
+    ASSERT_EQ(task.status(), TaskStatus::Completed);
+    EXPECT_GE(task.get(), 100.0) << "an uncancelled read gets the whole window";
+    EXPECT_GE(retries.load(), 2);
 }
 
 TEST_P(AssetIO, EmptyFileIsRetriedThenFails){
