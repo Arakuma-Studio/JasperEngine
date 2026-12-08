@@ -73,7 +73,10 @@ something missing.
   save; one that only Build Settings or the warm-up list still names is
   left out with `W-SHADER-FORK-MISSING`. Stop adds the variants of what scripts made during Play
   (also in scenes a load replaced) to the warm-up list (`ShaderWarmup.json`), so the build ships
-  them; it writes no scene file.
+  them; it writes no scene file. In the editor a build first waits, up to 60 s, for the scenes it
+  draws to load (their objects name the variants they load with), then warns naming what is still
+  loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
+  variants come from its content, as a closed scene's do, which names the same set.
 - **A scene never saved**, or one with unsaved changes, ships as the editor holds it (`W-SCENE-UNSAVED`;
   Build Settings lists a never-saved one with a **Save...** button). A never-saved scene that is not
   open fails the build.
