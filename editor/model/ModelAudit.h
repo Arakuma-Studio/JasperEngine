@@ -37,6 +37,8 @@ namespace jasperengine::editor {
         std::string assetPath;      // asset-relative
         std::string projectPath;    // project-relative
         ModelFamily family = ModelFamily::Desktop;
+        // an .obj: no cook, no import settings; its numbers and open edges are the file's
+        bool obj = false;
         bool headerRead = false;
         std::string headerError;
         ModelHeader header;
@@ -61,7 +63,7 @@ namespace jasperengine::editor {
         uint64_t memoryBytes() const;
         uint64_t downloadBytes() const;
         int lodLevels() const;
-        std::string status() const;     // "cooked", "cooking", "failed", "not cooked"
+        std::string status() const;     // "cooked", "cooking", "failed", "not cooked", "source" (OBJ)
     };
 
     class ModelAudit {

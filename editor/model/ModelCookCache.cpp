@@ -144,7 +144,7 @@ Json ModelCookRecord::toJson() const{
             {"passThrough", passThrough}, {"requiredExtensions", requiredExtensions}, {"sourceExtensions", sourceExtensions},
             {"keptOrder", keptOrder}, {"warnings", warnings}, {"diagnostics", diagnosticsJson}, {"transcoded", transcoded},
             {"authoredLodPrimitives", authoredLodPrimitives}, {"secondUvLevels", secondUvLevels}, {"openMeshes", openMeshes},
-            {"facetedMeshes", facetedMeshes}, {"cookMs", cookMs}};
+            {"facetedMeshes", facetedMeshes}, {"holedMeshes", holedMeshes}, {"cookMs", cookMs}};
 }
 
 bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
@@ -186,6 +186,7 @@ bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
             out.secondUvLevels.push_back(levels.is_number_unsigned() ? levels.get<uint32_t>() : 0);
     out.openMeshes = stringsOf(json, "openMeshes");
     out.facetedMeshes = stringsOf(json, "facetedMeshes");
+    out.holedMeshes = stringsOf(json, "holedMeshes");
     out.cookMs = json.value("cookMs", 0.0);
     return !out.key.empty();
 }

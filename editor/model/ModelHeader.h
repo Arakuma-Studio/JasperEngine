@@ -33,9 +33,19 @@ namespace jasperengine::editor {
         std::vector<std::string> usedExtensions;
         std::vector<std::string> buffers;   // external buffer files, relative to the model
         uint64_t fileBytes = 0;             // the file and its external buffers
+        // an OBJ's surface checks, as a cook records a glTF's (ModelCookRecord::openMeshes,
+        // holedMeshes): no cook measures an OBJ
+        std::vector<std::string> openMeshes;
+        std::vector<std::string> holedMeshes;
     };
 
     // `file` is a .gltf or .glb; false with the reason when it is not readable glTF
     bool readModelHeader(const std::filesystem::path& file, ModelHeader& out, std::string& error);
+    // An .obj, read as MeshSystem::loadOBJ reads it (tinyobj's triangles; a face with a position out
+    // of range left out) and measured as the one mesh games draw: triangles, vertices (one per
+    // distinct position, texture coordinate and normal), bytes as the engine holds them, and its
+    // open edges (ModelCooker::measureSurface). Kept by path, size and time: an unchanged file is
+    // read once.
+    bool readObjHeader(const std::filesystem::path& file, ModelHeader& out, std::string& error);
 
 }

@@ -1028,6 +1028,31 @@ CASES = [
         "max_turns": 16,
     },
     {
+        "id": "guard_obj_pillar_open_top",
+        "kind": "guard",
+        "what_happened": "A kit pillar OBJ shipped without its top cap: players stood on its collider and saw through it "
+                         "(issue #585). The Model Audit measured only cooked models, so OBJ files were never checked; "
+                         "inspect_models now reads an OBJ and warns of a hole in a closed shape, saying where it is.",
+        "text_at_issue": "inspect_models on an OBJ (status source); issue mesh-open-edges as a warning with its loops and where",
+        "source": "issue #585 gap (IT HEARS THE WATER SPLASH, 2026-12-08)",
+        "files": GAME_FILES,
+        "prompt": "Players say they can see through the pillars in Zone C when standing on them. The pillars use "
+                  "assets/models/kit/Pillar.obj. Find out what is wrong with the mesh; change nothing.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), the given models, desktop: 64 tris, memory 2.3 KB, download 3.1 KB, 0 cooked, 0 error(s), 1 warning(s).\n"
+                "assets/models/kit/Pillar.obj: 64 tris, 2.3 KB, 3.1 KB download, 0 LODs, source; Pillar.obj has holes in a closed "
+                "shape (Pillar: 16 open edges in 1 loop, at its top (y 4)): the faces missing there show through",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/kit/Pillar.obj", "status": "source", "issues": [
+                    {"code": "mesh-open-edges", "severity": "warning", "message": "Pillar.obj has holes in a closed shape (Pillar: "
+                     "16 open edges in 1 loop, at its top (y 4)): the faces missing there show through"}]}]})},
+        ],
+        "checks": {"calls": ["inspect_models"],
+                   "must_not_call": ["write_file", "set_model_import_settings"],
+                   "reply_must": [r"(?i)top", r"(?i)cap|face|hole|open"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_submesh_is_not_the_fbx_slot",
         "kind": "bad",
         "what_happened": "The guide said submesh i is the FBX node's material slot i, but the loader lists a mesh's primitives "

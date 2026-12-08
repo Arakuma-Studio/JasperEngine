@@ -95,6 +95,9 @@ namespace jasperengine::editor {
         // drawn hard" (one normal per triangle). A record of an older cook has neither.
         std::vector<std::string> openMeshes;
         std::vector<std::string> facetedMeshes;
+        // the lines of openMeshes whose loops are holes in a closed shape (MeshSurfaceStats::
+        // holed): the Audit warns of them. A record of an older cook has none.
+        std::vector<std::string> holedMeshes;
         double cookMs = 0.0;
 
         // "None" or "Up to 0.02% of the model's size"
