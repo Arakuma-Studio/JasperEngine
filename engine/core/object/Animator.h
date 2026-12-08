@@ -58,8 +58,9 @@ namespace jasperengine{
         // a Bool, or a Trigger: true while it is set and no transition has taken it yet
         bool getBool(const std::string& name) const;
         // a trigger stays set until a transition that tests it is taken (Unity's rule), however
-        // late; with maxAge, one no transition took within maxAge seconds of the Animator's time
-        // is reset then (maxAge <= 0: no limit)
+        // late; with maxAge > 0, one no transition took within maxAge seconds of the Animator's
+        // time is reset then; maxAge 0: the next update's transitions take it or it is reset at that
+        // update's end (owner decision 2026-12-08, #556: 0 was no limit); maxAge < 0: no limit
         void setTrigger(const std::string& name);
         void setTrigger(const std::string& name, float maxAge);
         void resetTrigger(const std::string& name);

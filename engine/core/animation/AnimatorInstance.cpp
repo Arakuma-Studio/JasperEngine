@@ -694,8 +694,8 @@ bool anim::AnimatorInstance::setTrigger(const std::string& name){
 bool anim::AnimatorInstance::setTrigger(const std::string& name, float maxAge){
     if (!setFloat(name, 1.0f)) return false;
     const size_t index = (size_t)findParameter(name);
-    if (controller->parameters[index].type == AnimatorParameterType::Trigger && maxAge > 0.0f && std::isfinite(maxAge)){
-        triggerAges[index] = maxAge;
+    if (controller->parameters[index].type == AnimatorParameterType::Trigger && maxAge >= 0.0f && std::isfinite(maxAge)){
+        triggerAges[index] = maxAge > 0.0f ? maxAge : TRIGGER_NEXT_UPDATE;
     }
     return true;
 }
@@ -1986,11 +1986,15 @@ void anim::AnimatorInstance::update(const AnimatorComponent& component, const An
         advanceLayer(l, dt);
     }
     // the triggers this update's transitions consumed, and the ones whose max age ran out
-    // untaken (set with an age, they could fire in the update that set them)
+    // untaken (set with an age, they could fire in the update that set them; set for the next
+    // update only, this was it)
     for (size_t i = 0; i < consumedTriggers.size() && i < parameters.size(); i++){
         if (consumedTriggers[i]){
             parameters[i] = 0.0f;
             consumedTriggers[i] = 0;
+            triggerAges[i] = 0.0f;
+        }else if (triggerAges[i] == TRIGGER_NEXT_UPDATE){
+            parameters[i] = 0.0f;
             triggerAges[i] = 0.0f;
         }else if (triggerAges[i] > 0.0f){
             triggerAges[i] -= std::fabs(dt);

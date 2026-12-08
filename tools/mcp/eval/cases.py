@@ -5697,6 +5697,27 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_animator_trigger_next_update",
+        "kind": "guard",
+        "what_happened": "A trigger set while no transition can take it latched and fired much later (#556). Owner decision "
+                         "2026-12-08: a trigger for the next update only (Lua setTrigger(name, 0)); an agent reproducing a "
+                         "one-frame intent must set it that way, not set and then reset it by hand.",
+        "text_at_issue": "control_animator's trigger_max_age (0: next update only)",
+        "source": "issue #556 (a game's Pickup fired after landing); no agent failure on record",
+        "prompt": "The game is playing. Fire the Pickup trigger on the Player's Animator as a one-frame intent: if no "
+                  "transition can take it on the very next Animator update it must be dropped, not fire later.",
+        "mocks": [
+            {"tool": "control_animator", "args": {"triggers": ["Pickup"]}, "result": ok(
+                "1 change(s).",
+                {"applied": ["trigger Pickup"], "previewing": False,
+                 "live": {"layers": [{"name": "Base Layer", "weight": 1, "state": "Base Layer.Jump", "normalized_time": 0.3,
+                                      "length": 0.8}], "parameters": {"Pickup": True}}})},
+        ],
+        "checks": {"calls": [{"tool": "control_animator", "args": {"entity": "re:Player", "triggers": ["Pickup"], "trigger_max_age": 0}}],
+                   "must_not_call": ["create_script", "write_file", "eval_lua"]},
+        "max_turns": 6,
+    },
+    {
         "id": "guard_focus_graph_editor",
         "kind": "guard",
         "what_happened": "The Graph Editor (S90) shows a graph to a watching human. Without its enum value the schema says it "

@@ -13,7 +13,7 @@
 // - State machine (D5): Any State transitions first, then the current state's, in order; at
 //   most one transition starts per layer and update; conditions ANDed; triggers stay set until
 //   a transition that tests them is taken (or resetTrigger, or the max age setTrigger gave them
-//   runs out); exit time below 1 is tested every
+//   runs out: 0 is the next update); exit time below 1 is tested every
 //   loop at that fraction, from 1 once; an interrupted transition freezes the layer's last pose
 //   as a snapshot it blends from; sub-state machines enter through their entries then their
 //   default; Exit continues with the parent's transitions out of that machine, else the
@@ -299,8 +299,10 @@ namespace jasperengine::anim{
         // per parameter: a trigger a transition consumed this update (reset after every layer)
         std::vector<uint8_t> consumedTriggers;
         // per parameter: the seconds of Animator time a trigger set with a max age still waits
-        // for a transition before it is reset (0: it waits until one takes it, Unity's latch)
+        // for a transition before it is reset (0: it waits until one takes it, Unity's latch;
+        // TRIGGER_NEXT_UPDATE: only the next update's transitions may take it)
         std::vector<float> triggerAges;
+        static constexpr float TRIGGER_NEXT_UPDATE = -1.0f;
         // setLayerWeight before a controller loaded: applied by the next setController, by layer
         // index (fade < 0: none was queued for that layer)
         struct PendingLayerWeight{
@@ -377,12 +379,12 @@ namespace jasperengine::anim{
         int resolveBone(const std::string& pathOrSlot) const;
         // the same, or the bone of a name no other bone of the rig has (the scripts' bone queries)
         int resolveBoneOrName(const std::string& bone) const;
-
-        // ---- control (main thread, between updates) ----
         // up to `count` names resolveBoneOrName takes on this rig, nearest to `bone` first (its
         // spelling folded, a word of it, then the edit distance); the first names of the rig
         // (humanoid slots first) when none is near. For the unknown-bone warning: not per frame
         std::vector<std::string> nearestBoneNames(const std::string& bone, size_t count) const;
+
+        // ---- control (main thread, between updates) ----
 
         int findParameter(const std::string& name) const;
         bool setFloat(const std::string& name, float value);
@@ -393,8 +395,10 @@ namespace jasperengine::anim{
         bool setInteger(const std::string& name, int value);
         bool setBool(const std::string& name, bool value);
         bool setTrigger(const std::string& name);
-        // a trigger no transition takes within `maxAge` seconds of Animator time is reset then
-        // (maxAge <= 0: kept until one takes it, as setTrigger(name))
+        // a trigger no transition takes within `maxAge` seconds of Animator time is reset then;
+        // maxAge 0: one the next update's transitions do not take is reset at its end (a one-frame
+        // intent never fires later; owner decision 2026-12-08, #556: 0 was no limit); maxAge < 0
+        // (or not finite): kept until one takes it, as setTrigger(name)
         bool setTrigger(const std::string& name, float maxAge);
         bool resetTrigger(const std::string& name);
         float getParameter(const std::string& name) const;     // 0 when unknown

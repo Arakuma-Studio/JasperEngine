@@ -491,6 +491,11 @@ Unit tests in `engine/tests/core/animation/` (`Animator*.cpp`), editor tests in
     `getBoneRotation` return nil (C++ `std::optional`) for a bone the rig does not have (warned
     once with the nearest names it has) and until the rig is bound, as Unity's
     `GetBoneTransform` returns null; they gave zero / identity. `hasBone` never warns.
+13. **Owner decision 2026-12-08 (#556): triggers for one update.** AC3's latch stays the default,
+    `setTrigger(name, maxAge)` (#556's first fix) resets one untaken after `maxAge` seconds, and
+    `maxAge` 0, which meant no limit, now means the next update only: that update's transitions
+    take it or it is reset at the update's end. A negative `maxAge` is no limit. MCP
+    `control_animator` reaches it with `trigger_max_age`.
 
 ## 11. Progress
 
