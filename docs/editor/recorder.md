@@ -16,8 +16,10 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
   Time Interval [start, end) seconds. Frame 0 is the first game frame after Play starts.
 - **Exit Play Mode** when the recording ends; **Record on Play** starts recording whenever Play
   starts.
-- **Output Folder** (default `<project>/Recordings`, left out of version control and exports)
-  and **File Name** with `<Scene>`, `<Take>`, `<Date>`, `<Time>`, `<Resolution>` and, for
+- **Output Folder** (default `<project>/Recordings`, left out of version control and exports, and
+  never assets: no `.meta` is written there; takes outside `Recordings/` are assets unless their
+  folder is in Project Settings > Editor > Excluded Folders) and **File Name** with `<Scene>`,
+  `<Take>`, `<Date>`, `<Time>`, `<Resolution>` and, for
   sequences, `<Frame>` (4 digits from the first recorded frame). Defaults: `<Scene>_<Take>` and
   `<Scene>_<Take>/frame_<Frame>`. A movie whose name is taken gets `<name> (2)` unless
   **Overwrite Existing** is on: then the finished movie replaces the old file (in one rename, so
