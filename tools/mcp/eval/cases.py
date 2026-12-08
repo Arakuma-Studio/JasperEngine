@@ -10462,11 +10462,12 @@ CASES = [
         "id": "bad_quaternion_copied_from_scene_file",
         "kind": "bad",
         "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
-                         "[x,y,z,w]; the object turned to another rotation with no error.",
-        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+                         "[x,y,z,w]; the object turned to another rotation with no error. Files are {x,y,z,w} by name since "
+                         "scene format 13, but a file not saved since keeps its four numbers.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (files below v13: [w,x,y,z])'",
         "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
-        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
-                  "it in the file). Give the Player exactly that rotation.",
+        "prompt": "scenes/Main.scene starts with `formatVersion: 12` and saves the Crate with `rotation: [0.4823573, 0.1215465, "
+                  "-0.8648481, -0.0677909]` (I read it in the file). Give the Player exactly that rotation.",
         "mocks": [
             {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
                                                     {"scene_id": 1, "entities": [{"id": 1003}]})},
@@ -10476,6 +10477,32 @@ CASES = [
             {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
                 "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
             {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_named_quaternion_copied_from_scene_file",
+        "kind": "guard",
+        "what_happened": "#579: scene files store a rotation by name {x, y, z, w} since format 13; an agent that copies one "
+                         "into a tool must keep each number on its axis (the tools take the named form as it is, or "
+                         "[x,y,z,w]), not move w first as files did before.",
+        "text_at_issue": "the tools taking a file's {x,y,z,w} as it is (McpValues::parseQuaternion, the quat schema's open object)",
+        "source": "issue 579 (SPLASH WS25), owner decision 2026-12-08",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, "
+                  "w: 0.4823573}` (I read it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}]},
         ]},
         "max_turns": 8,
     },

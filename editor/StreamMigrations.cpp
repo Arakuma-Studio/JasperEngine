@@ -1001,6 +1001,95 @@ namespace {
         log.info("Main Camera: the default camera this 2D scene drew through, as a GameObject (scenes draw no world without a camera now)");
     }
 
+    // ---------------------------------------------------------------- rotations by name (#579)
+
+    // Where a scene of format 12 and a prefab of version 11 hold a rotation: a component's key and
+    // its key in that component, or in each element of one of its lists
+    struct StoredRotation {
+        const char* component;
+        const char* list;
+        const char* key;
+    };
+    const StoredRotation kStoredRotations[] = {
+        {"transform", nullptr, "rotation"},
+        {"transform", nullptr, "billboardRotation"},
+        {"rigidbody", nullptr, "inertiaTensorRotation"},
+        {"rigidbody", "colliders", "rotation"},
+        {"instancedmesh", "instances", "rotation"},
+        {"bone", nullptr, "bindRotation"},
+        {"joint3d", nullptr, "motorTargetRotation"},
+        {"joint3d", nullptr, "targetRotation"},
+        {"rotationtween", nullptr, "startRotation"},
+        {"rotationtween", nullptr, "endRotation"},
+    };
+
+    void nameRotation(YAML::Node owner, const char* key){
+        if (!owner.IsMap())
+            return;
+        YAML::Node value = owner[key];
+        Quaternion rotation;
+        // anything but four numbers is left for the decoder to report
+        if (value && editor::Stream::decodeQuaternionWXYZ(value, rotation))
+            owner[key] = editor::Stream::encodeQuaternion(rotation);
+    }
+
+    void nameComponentRotations(const std::string& component, YAML::Node value){
+        if (!value.IsMap())
+            return;
+        for (const StoredRotation& stored : kStoredRotations){
+            if (component != stored.component)
+                continue;
+            if (!stored.list){
+                nameRotation(value, stored.key);
+                continue;
+            }
+            YAML::Node list = value[stored.list];
+            if (list && list.IsSequence()){
+                for (YAML::Node element : list)
+                    nameRotation(element, stored.key);
+            }
+        }
+    }
+
+    // Every component map below node: a GameObject's, a prefab member's, a prefab instance's
+    // overrides, a clipboard's
+    void nameRotationsBelow(YAML::Node node){
+        if (node.IsMap()){
+            for (auto it = node.begin(); it != node.end(); ++it){
+                if (it->first.IsScalar() && it->first.Scalar() == "components" && it->second.IsMap()){
+                    for (auto component = it->second.begin(); component != it->second.end(); ++component){
+                        if (component->first.IsScalar())
+                            nameComponentRotations(component->first.Scalar(), component->second);
+                    }
+                }else{
+                    nameRotationsBelow(it->second);
+                }
+            }
+        }else if (node.IsSequence()){
+            for (YAML::Node child : node)
+                nameRotationsBelow(child);
+        }
+    }
+
+    // Scene 12 -> 13: a rotation was four numbers [w, x, y, z], which nothing outside the editor
+    // could tell from the tools' [x, y, z, w]; it is {x, y, z, w} by name now, as Unity writes it
+    void sceneNamedRotations(YAML::Node& root, MigrationLog&){
+        nameRotationsBelow(root["entities"]);
+    }
+
+    // Prefab 11 -> 12: the same for its members (and the instances nested in them)
+    void prefabNamedRotations(YAML::Node& root, MigrationLog&){
+        nameRotationsBelow(root["members"]);
+    }
+
+}
+
+void StreamMigrations::nameRotations(YAML::Node node){
+    nameRotationsBelow(node);
+}
+
+void StreamMigrations::nameRotations(const std::string& component, YAML::Node value){
+    nameComponentRotations(component, value);
 }
 
 const char* StreamMigrations::versionKey(DocumentKind kind){
@@ -1009,11 +1098,11 @@ const char* StreamMigrations::versionKey(DocumentKind kind){
 
 int StreamMigrations::currentVersion(DocumentKind kind){
     switch (kind){
-        case DocumentKind::Scene: return 12;
+        case DocumentKind::Scene: return 13;
         case DocumentKind::Project: return 2;
         case DocumentKind::Material: return 1;
         // Prefab::FILE_VERSION
-        case DocumentKind::Prefab: return 11;
+        case DocumentKind::Prefab: return 12;
     }
     return 0;
 }
@@ -1058,6 +1147,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {9, 10, "HTML UI render mode: older scenes keep Screen Space - Camera", sceneV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", sceneTextAnchorAndRootDrift},
         {11, 12, "a 2D scene without a camera gets a Main Camera (the default camera it drew through)", sceneMain2DCamera},
+        {12, 13, "rotations by name {x, y, z, w} (were [w, x, y, z])", sceneNamedRotations},
     };
     static const std::vector<Migration> project = {
         {0, 1, "stamp the project format version", projectV0ToV1},
@@ -1076,6 +1166,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {8, 9, "sprite sheets (identity: an older prefab has none)", sheetSpritesIdentity},
         {9, 10, "mesh assets; linked materials keep the embedded copies", prefabV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", prefabTextAnchorAndRootDrift},
+        {11, 12, "rotations by name {x, y, z, w} (were [w, x, y, z])", prefabNamedRotations},
     };
 
     switch (kind){

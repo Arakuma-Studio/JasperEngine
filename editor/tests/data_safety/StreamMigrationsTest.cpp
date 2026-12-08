@@ -128,7 +128,7 @@ TEST(StreamMigrations, SceneV1ToV2ShadowBiasInTexels){
     // controllers: none here), 6 -> 7 (S27's curve form: no lines), 7 -> 8 (S44's sheet sprites:
     // identity), 8 -> 9 (S98's mesh assets: identity), 9 -> 10 (S92's) and 10 -> 11 (S94's Text
     // alignment: no texts) and 11 -> 12 (the no-camera spec's 2D Main Camera: not a 2D scene)
-    ASSERT_EQ(result.applied.size(), 11u);
+    ASSERT_EQ(result.applied.size(), 12u);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     EXPECT_EQ(root["scene"]["shadowQuality"].as<std::string>(), "auto");
     EXPECT_FLOAT_EQ(root["entities"][0]["components"]["light"]["shadowBias"].as<float>(), 1.0f);
@@ -184,7 +184,7 @@ TEST(StreamMigrations, SceneV2ToV3ParticleSystemsMoveToTheirTargets){
     EXPECT_EQ(result.versionRead, 2);
     // 2 -> 3, then S29's 3 -> 4, S18's identity 4 -> 5, S21's 5 -> 6, S27's curve form 6 -> 7, the
     // identities 7 -> 8 (S44) and 8 -> 9 (S98), S92's 9 -> 10, S94's 10 -> 11 and the 2D Main Camera's 11 -> 12
-    ASSERT_EQ(result.applied.size(), 10u);
+    ASSERT_EQ(result.applied.size(), 11u);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
 
     const YAML::Node fire = root["entities"][0]["components"];
@@ -287,7 +287,7 @@ TEST(StreamMigrations, SceneV5ToV6AnimationPlayerControllersMoveToAnimators){
         " components: {animationplayer: {controller: anim/other.controller, controllerGuid: 0000111122223333444455556666aaaa}}}]}}]}");
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
     EXPECT_EQ(result.versionRead, 5);
-    ASSERT_EQ(result.applied.size(), 7u) << "5 -> 6, S27's curve form 6 -> 7 (no lines), S44's sheet sprites 7 -> 8, S98's mesh assets 8 -> 9, S92's 9 -> 10, S94's 10 -> 11, then the 2D Main Camera's 11 -> 12";
+    ASSERT_EQ(result.applied.size(), 8u) << "5 -> 6, S27's curve form 6 -> 7 (no lines), S44's sheet sprites 7 -> 8, S98's mesh assets 8 -> 9, S92's 9 -> 10, S94's 10 -> 11, the 2D Main Camera's 11 -> 12, then the rotations by name 12 -> 13";
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
 
     const YAML::Node granjero = root["entities"][0]["components"];
@@ -501,7 +501,7 @@ TEST(StreamMigrations, SceneV9ToV10KeepsTheCameraRenderMode){
     // its screen documents in the camera pass, so it keeps Screen Space - Camera
     YAML::Node root = YAML::Load("{formatVersion: 9, scene: {backgroundColor: [0, 0, 0, 1]}, entities: []}");
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
-    ASSERT_EQ(result.applied.size(), 3u) << "S92's 9 -> 10, S94's 10 -> 11 (no texts or animators), then 11 -> 12 (no 2D scene)";
+    ASSERT_EQ(result.applied.size(), 4u) << "S92's 9 -> 10, S94's 10 -> 11 (no texts or animators), 11 -> 12 (no 2D scene), then 12 -> 13";
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     EXPECT_EQ(root["scene"]["htmlUiRenderMode"].as<std::string>(), "camera");
     ASSERT_EQ(result.log.lines.size(), 1u);
@@ -581,6 +581,87 @@ TEST(StreamMigrations, SceneV11To12Gives2DScenesTheirMainCamera){
     YAML::Node current = migrated("{formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) +
                                   ", sceneType: scene_2d, mainCamera: 0, entities: []}");
     EXPECT_EQ(current["entities"].size(), 0u);
+}
+
+namespace {
+    // (w, x, y, z) of the rotations the fixtures hold as [w, x, y, z]
+    const Quaternion kStreamMigrationsTurn(0.4823573f, 0.1215465f, -0.8648481f, -0.0677909f);
+    const Quaternion kStreamMigrationsYaw(0.9238795f, 0.0f, 0.3826834f, 0.0f);
+
+    // a rotation the migration wrote: a map of exactly x, y, z and w
+    Quaternion streamMigrationsNamed(const YAML::Node& node){
+        EXPECT_TRUE(node.IsMap() && node.size() == 4) << YAML::Dump(node);
+        if (!node.IsMap()) return Quaternion(0.0f, 0.0f, 0.0f, 0.0f);
+        return Quaternion(node["w"].as<float>(), node["x"].as<float>(), node["y"].as<float>(), node["z"].as<float>());
+    }
+}
+
+// #579 (owner decision 2026-12-08): scene 12 -> 13 writes every rotation a scene of format 12 holds
+// as [w, x, y, z] by name, {x, y, z, w}, in its GameObjects, their children and prefab instance
+// overrides; four numbers under another key (a shader uniform named rotation) and a rotation already
+// named (a hand edit) stay as they are
+TEST(StreamMigrations, SceneV12To13NamesRotations){
+    YAML::Node root = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/scene-v12-rotations.scene")));
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
+    ASSERT_TRUE(result.migrated());
+    EXPECT_EQ(result.versionRead, 12);
+    EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
+
+    const YAML::Node turned = root["entities"][0]["components"];
+    EXPECT_EQ(streamMigrationsNamed(turned["transform"]["rotation"]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(turned["transform"]["billboardRotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(turned["rigidbody"]["inertiaTensorRotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(turned["rigidbody"]["colliders"][0]["rotation"]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(turned["joint3d"]["targetRotation"]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(turned["joint3d"]["motorTargetRotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(turned["rotationtween"]["startRotation"]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(turned["rotationtween"]["endRotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(turned["bone"]["bindRotation"]), kStreamMigrationsTurn);
+    const YAML::Node rows = root["entities"][0]["children"][0]["components"];
+    EXPECT_EQ(streamMigrationsNamed(rows["transform"]["rotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(rows["instancedmesh"]["instances"][0]["rotation"]), kStreamMigrationsTurn);
+    const YAML::Node uniform = root["entities"][1]["components"]["skybox"]["shaderUniforms"]["rotation"];
+    ASSERT_TRUE(uniform.IsSequence());
+    EXPECT_EQ(uniform.size(), 4u);
+
+    // a prefab instance's override, a rotation already named, one that is no rotation at all
+    YAML::Node instance = YAML::Load("{formatVersion: 12, entities: [{type: Entity, entity: 20, components: {transform: "
+                                     "{rotation: {x: 0, y: 1, z: 0, w: 0}, scale: [1, 1, 1]}}, prefabInstance: {version: 3, overrides: "
+                                     "[{registryEntity: 1002, properties: {transform: [rotation]}, components: {transform: "
+                                     "{rotation: [0.9238795, 0, 0.3826834, 0]}}}]}}, {type: Entity, entity: 21, components: "
+                                     "{transform: {rotation: [1, 2, 3]}}}]}");
+    StreamMigrations::migrate(DocumentKind::Scene, instance);
+    const YAML::Node entity = instance["entities"][0];
+    EXPECT_EQ(streamMigrationsNamed(entity["prefabInstance"]["overrides"][0]["components"]["transform"]["rotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(entity["components"]["transform"]["rotation"]), Quaternion(0.0f, 0.0f, 1.0f, 0.0f));
+    EXPECT_EQ(instance["entities"][1]["components"]["transform"]["rotation"].size(), 3u) << "left for the decoder to report";
+
+    // a file of the current format is not touched: four numbers there are refused when read
+    YAML::Node current = YAML::Load("{formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) +
+                                    ", entities: [{type: Entity, entity: 1, components: {transform: {rotation: [1, 0, 0, 0]}}}]}");
+    StreamMigrations::migrate(DocumentKind::Scene, current);
+    EXPECT_TRUE(current["entities"][0]["components"]["transform"]["rotation"].IsSequence());
+}
+
+TEST(StreamMigrations, PrefabV11To12NamesRotations){
+    YAML::Node prefab = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/prefab-v11-rotations.prefab")));
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Prefab, prefab);
+    ASSERT_TRUE(result.migrated());
+    EXPECT_EQ(prefab["version"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Prefab));
+    const YAML::Node root = prefab["members"][0];
+    EXPECT_EQ(streamMigrationsNamed(root["components"]["transform"]["rotation"]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(root["components"]["rigidbody"]["colliders"][0]["rotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(root["children"][0]["components"]["transform"]["rotation"]), kStreamMigrationsYaw);
+}
+
+// the clipboard text of an older editor (version 1) holds a component's rotations as [w, x, y, z]
+TEST(StreamMigrations, ComponentValueRotationsByName){
+    YAML::Node value = YAML::Load("{type: static, colliders: [{type: box, rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]}]}");
+    StreamMigrations::nameRotations("rigidbody", value);
+    EXPECT_EQ(streamMigrationsNamed(value["colliders"][0]["rotation"]), kStreamMigrationsTurn);
+    YAML::Node light = YAML::Load("{rotation: [1, 0, 0, 0]}");
+    StreamMigrations::nameRotations("light", light);
+    EXPECT_TRUE(light["rotation"].IsSequence()) << "no rotation of a Light";
 }
 
 }  // namespace StreamMigrationsTest_cpp
