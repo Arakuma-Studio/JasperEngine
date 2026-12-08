@@ -23,7 +23,6 @@
 
 #include "support/PosixCompat.h"
 
-#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -417,7 +416,10 @@ TEST(TitleArtBakeTest, RefsVisitEveryAssetKind) {
 // A committed bake is fresh for the editor of this tree: a change of what the source hash reads (a
 // field the writer adds, as S87's language members did) makes every committed bake stale, and an
 // export then bakes it again, stamping its editor's version (export parity, nightly of 12-08). It
-// fails in the change that makes it, naming the fixture's generator
+// fails in the change that makes it. The fix is a re-bake of the document alone, not its fixture's
+// generator: title3d-fixed's generator rewrites the scene and project that the reflection goldens
+// pin (tools/fixtures/reflection-parity/golden), which only an editor from before S08 may re-capture.
+// Only source_hash is compared: the recipe's editor_version is whichever editor baked it
 TEST(TitleArtBakeTest, CommittedBakesAreFresh) {
     const fs::path repo = JASPER_TEST_REPO_DIR;
     size_t checked = 0;
@@ -437,18 +439,15 @@ TEST(TitleArtBakeTest, CommittedBakesAreFresh) {
             TitleBakeInfo info;
             std::string error;
             ASSERT_TRUE(TitleBakeInfo::parse(sideText, info, error)) << sidecar.string() << ": " << error;
-            // the fixture's own generator, by the tools/fixtures/make_<name>_fixture.py convention
-            const fs::path relative = sidecar.lexically_relative(repo);
-            std::string generator = "its generator";
-            if (std::distance(relative.begin(), relative.end()) > 2 && *relative.begin() == "tools" && *std::next(relative.begin()) == "fixtures") {
-                std::string fixture = std::next(relative.begin(), 2)->string();
-                std::replace(fixture.begin(), fixture.end(), '-', '_');
-                const fs::path script = repo / "tools/fixtures" / ("make_" + fixture + "_fixture.py");
-                if (fs::is_regular_file(script))
-                    generator = "uv run --no-project --with-requirements tools/mcp/requirements.txt python " + script.lexically_relative(repo).generic_string();
-            }
+            // the project folder holding it: the nearest project.yaml above the document
+            fs::path project = document.parent_path();
+            while (!project.empty() && project != repo && !fs::is_regular_file(project / "project.yaml")) project = project.parent_path();
+            const std::string inProject = document.lexically_relative(project).generic_string();
             EXPECT_EQ(info.sourceHash, titleArtSourceHash(parsed.doc))
-                << relative.generic_string() << " is stale for this editor (an export bakes it again): regenerate it with " << generator;
+                << sidecar.lexically_relative(repo).generic_string() << " is stale for this editor (an export bakes it again). Re-bake it on a "
+                << "scratch copy of " << project.lexically_relative(repo).generic_string() << ": jasperengine-editor call --project <copy> "
+                << "export_title --path " << inProject << ", then copy back only " << inProject << ".png and " << inProject
+                << ".bake.json (not the fixture's generator: it rewrites the scene and project the reflection goldens pin)";
             checked++;
         }
     }
