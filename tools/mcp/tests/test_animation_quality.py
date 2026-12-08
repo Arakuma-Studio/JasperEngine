@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import shutil
 import subprocess
 import tempfile
@@ -557,7 +558,10 @@ SPINE = "Rig/B-root/B-hips/B-spine"
 
 async def test_layer_blend_twist_then_fixed(ed: Editor):
     # AC4's setup: Run (hips turned 90 degrees) under Attack (hips turned -20 degrees) masked from the spine
-    # the B- rig lives outside the fixture project, so opening the project cooks no extra model
+    # the B- rig lives outside the fixture project, so opening the project cooks no extra model. It is
+    # copied in once the project is open (a call waits for that): a file there when it opens is no new
+    # import, and keeps the old naming rules that map no "B-" bone (pose/HumanoidMap.h)
+    await ed.call("editor_status")
     shutil.copyfile(PROXY_SOURCE, ed.project / PROXY_MODEL)
     await ed.call("sync_files")
     await ed.call("set_model", path=PROXY_MODEL, create={"name": "Proxy", "position": [3, 0, 0]})
@@ -618,3 +622,9 @@ async def test_layer_blend_twist_then_fixed(ed: Editor):
     slowed = (await ed.call("check_animation", entity="Proxy", layer_blend={"layer": "Upper Body"}))["layer_blend"]
     ed.check_eq([s["time"] for s in slowed["samples"]], [0, 0.25, 0.5, 0.75, 1], f"and the Animator at speed 0.5: {slowed}")
     await ed.call("undo", scope="project")
+
+    # the model rewritten on disk: the call picks it up and waits for the Animator to bind again (models and clips reload)
+    stamp = (ed.project / PROXY_MODEL).stat().st_mtime + 10
+    os.utime(ed.project / PROXY_MODEL, (stamp, stamp))
+    r = await ed.call_raw("check_animation", {"entity": "Proxy", "layer_blend": {"layer": "Upper Body"}})
+    ed.check(not r.is_error and r.structured["layer_blend"]["samples"], f"checked after the reload: {r.text[:400]}")
