@@ -14,6 +14,10 @@
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "io/watch/FileWatcher.h"
 #include "mcp/McpAutoSync.h"
+#include "procmat/ProceduralBake.h"
+#include "spritenormals/SpriteNormalsCheck.h"
+#include "spritenormals/SpriteNormalsRecipe.h"
+#include "texsynth/SynthesisRecipe.h"
 #include "../command/UndoFakeCommand.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
@@ -357,6 +361,51 @@ TEST_F(ExcludedFoldersProject, RecordingsHoldNoAssets) {
     ASSERT_NE(search.findByPath("assets/Recordings"), nullptr) << "the search walked the folders";
     EXPECT_EQ(search.findByPath("Recordings"), nullptr);
     EXPECT_EQ(search.findByPath("Recordings/Main_002"), nullptr);
+}
+
+// The per-file checks of assets (a PNG's embedded recipe: Texture Synthesis, Sprite Normals,
+// procedural bakes) open none of a recording's frames (owner decision 2026-12-08): findProjectFiles
+// lists them, and a take can hold thousands. Each frame carries a garbled recipe of every generator,
+// so a frame looked at is counted or reported; the same PNG among the assets is (the control)
+TEST(ExcludedFolders, RecordedFramesAreNotChecked) {
+    ExcludedFoldersReset reset;
+    jasperengine::test::TestTempDir dir{"recorded-frames-checks"};
+    std::vector<uint8_t> png(kPng, kPng + sizeof(kPng));
+    for (const char* keyword : {texsynth::kRecipeKeyword, spritenormals::kRecipeKeyword, procmat::BAKE_RECIPE_KEYWORD}) {
+        std::vector<uint8_t> out;
+        std::string error;
+        ASSERT_TRUE(texsynth::insertRecipeChunk(png, "not json", out, error, keyword)) << error;
+        png = std::move(out);
+    }
+    writeBytes(dir.path() / "assets" / "garbled.png", png.data(), png.size());
+    writeBytes(dir.path() / "assets" / "Recordings" / "clip.png", png.data(), png.size());
+    const auto underRecordings = [](const std::vector<ProjectChecks::Finding>& findings) {
+        size_t count = 0;
+        for (const ProjectChecks::Finding& finding : findings) count += finding.path.rfind("Recordings/", 0) == 0 ? 1 : 0;
+        return count;
+    };
+    const ProjectChecks::SynthesisCheck synthesisBefore = ProjectChecks::checkSynthesisRecipes(dir.path(), {});
+    const spritenormals::NormalsCheck normalsBefore = spritenormals::checkSpriteNormals(dir.path(), {});
+    const procmat::MaterialsCheck bakesBefore = procmat::checkMaterials(dir.path(), {});
+    ASSERT_EQ(synthesisBefore.pngs, 2u) << "the control: both asset PNGs are looked at";
+    ASSERT_FALSE(bakesBefore.findings.empty()) << "the control: a garbled bake recipe is reported";
+
+    constexpr int FRAMES = 40;
+    for (int i = 0; i < FRAMES; i++) {
+        writeBytes(dir.path() / "Recordings" / "Main_001" / ("frame_" + std::to_string(i) + ".png"), png.data(), png.size());
+    }
+    ASSERT_EQ(ProjectChecks::findProjectFiles(dir.path(), {".png"}).size(), 2u + FRAMES) << "the walk itself lists them";
+    const ProjectChecks::SynthesisCheck synthesis = ProjectChecks::checkSynthesisRecipes(dir.path(), {});
+    EXPECT_EQ(synthesis.pngs, synthesisBefore.pngs) << "Texture Synthesis looked at a recorded frame";
+    EXPECT_EQ(synthesis.findings.size(), synthesisBefore.findings.size());
+    EXPECT_EQ(underRecordings(synthesis.findings), 0u);
+    const spritenormals::NormalsCheck normals = spritenormals::checkSpriteNormals(dir.path(), {});
+    EXPECT_EQ(normals.recipes, normalsBefore.recipes) << "Sprite Normals looked at a recorded frame";
+    EXPECT_EQ(normals.findings.size(), normalsBefore.findings.size());
+    EXPECT_EQ(underRecordings(normals.findings), 0u);
+    const procmat::MaterialsCheck bakes = procmat::checkMaterials(dir.path(), {});
+    EXPECT_EQ(bakes.findings.size(), bakesBefore.findings.size()) << "the bake check looked at a recorded frame";
+    EXPECT_EQ(underRecordings(bakes.findings), 0u);
 }
 
 // The setting through its row (the Project Settings window and set_project_settings): applied at
