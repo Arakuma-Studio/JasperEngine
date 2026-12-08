@@ -4,6 +4,7 @@
 #include "ModelAudit.h"
 
 #include "Project.h"
+#include "model/ModelCooker.h"
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
 
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -90,7 +92,12 @@ std::string ModelAuditRow::status() const{
     return "not cooked";
 }
 
-ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, ModelFamily family){
+ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, ModelFamily family, const ModelCookState* cooked,
+                              ModelCookCache* cache){
+    ModelCookQueue& queue = ModelCookQueue::get();
+    const bool editorQueue = queue.getProject() == &project;
+    if (!cache && editorQueue)
+        cache = &queue.getCache();
     ModelAuditRow row;
     row.assetPath = assetPath;
     row.family = family;
@@ -99,7 +106,7 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
     row.obj = isObjModel(assetPath);
     if (row.obj){
         // read from the file alone: no settings, no cook state, no load findings to show
-        row.headerRead = readObjHeader(absolute, row.header, row.headerError);
+        row.headerRead = readObjHeader(absolute, row.header, row.headerError, cache);
         row.usage = ModelUsageIndex::get().usageOf(assetPath);
         row.issues = issues(row);
         return row;
@@ -114,8 +121,12 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
         row.headerError = "its import settings cannot be read: " + error;
     row.resolved = row.stored.resolve(family, project.getModelSettings());
     row.materialCreationMode = row.stored.materialCreationMode.value_or(project.getModelSettings().materialCreationMode);
-    ModelCookQueue& queue = ModelCookQueue::get();
-    row.hasState = queue.getProject() == &project && queue.getState(assetPath, family, row.state);
+    if (cooked){
+        row.hasState = true;
+        row.state = *cooked;
+    }else{
+        row.hasState = editorQueue && queue.getState(assetPath, family, row.state);
+    }
     ModelUsageIndex& usage = ModelUsageIndex::get();
     row.usage = usage.usageOf(assetPath);
     const bool baked = row.hasState && row.state.status == ModelCookStatus::Cooked && row.state.record.lodPrimitives > 0;
@@ -134,6 +145,61 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
     }
     row.issues = issues(row);
     return row;
+}
+
+ModelCheckRun ModelAudit::check(Project& project, std::vector<std::string> assetPaths, ModelFamily family,
+                                const std::function<void(const std::string&)>& say){
+    ModelCheckRun run;
+    ModelCookCache cache;
+    cache.open(project.getProjectInternalPath() / "cache" / "models" / "v1", (uint64_t)std::max(project.getModelSettings().cacheSizeMB, 64) << 20);
+    ModelUsageIndex::get().refresh(project);
+    if (assetPaths.empty())
+        assetPaths = projectModelSources(project, true);
+    std::vector<ModelBatchItem> items;
+    std::map<std::string, ModelCookState> states;
+    int missing = 0;
+    for (const std::string& path : assetPaths){
+        if (!isModelSource(path))
+            continue;
+        ModelBatchItem item;
+        item.assetPath = path;
+        item.family = family;
+        std::string error, key;
+        if (!gatherModelCookRequest(project, path, family, nullptr, item.request, error)){
+            states[path].status = ModelCookStatus::Failed;
+            states[path].error = error;
+            continue;
+        }
+        if (!ModelCooker::planKey(cache, item.request, key, error) || !cache.has(key))
+            missing++;
+        items.push_back(std::move(item));
+    }
+    if (missing > 0 && say)
+        say(std::to_string(missing) + " of " + std::to_string(items.size()) + " model(s) are not in the cook cache: cooking them (later runs read them)");
+    int cookedNow = 0;
+    ModelBatchCook::run(cache, items, 0, [&](int, int, const std::string& path){
+        for (const ModelBatchItem& item : items)
+            if (item.assetPath == path && item.result.ok && !item.result.cacheHit && say)
+                say("cooked " + project.normalizeToProjectRelative(project.getAssetsPath() / FileUtils::pathFromUtf8(path)).generic_string() + " (" +
+                    std::to_string(++cookedNow) + " of " + std::to_string(missing) + ")");
+    }, nullptr);
+    for (const ModelBatchItem& item : items){
+        ModelCookState& state = states[item.assetPath];
+        state.status = item.result.ok ? ModelCookStatus::Cooked : ModelCookStatus::Failed;
+        state.error = item.result.error;
+        state.key = item.result.key;
+        state.cacheHit = item.result.cacheHit;
+        state.resolved = item.request.settings;
+        state.record = item.result.record;
+        if (item.result.ok && item.result.cacheHit) run.cached++;
+        else if (item.result.ok) run.cooked++;
+    }
+    for (const std::string& path : assetPaths){
+        auto state = states.find(path);
+        run.rows.push_back(row(project, path, family, state == states.end() ? nullptr : &state->second, &cache));
+    }
+    cache.saveSources();
+    return run;
 }
 
 std::vector<ModelIssue> ModelAudit::issues(const ModelAuditRow& row){

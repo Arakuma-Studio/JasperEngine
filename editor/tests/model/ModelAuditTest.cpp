@@ -11,11 +11,13 @@
 #include "support/TestTempDir.h"
 
 #include "model/ModelAudit.h"
+#include "model/ModelCookCache.h"
 #include "model/ModelCookQueue.h"
 
 #include "json.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <memory>
 
@@ -171,6 +173,45 @@ TEST(ModelAudit, AnObjIsReadFromItsFileWithTheSameOpenSurfaceRule){
 
     fs::remove(file);
     EXPECT_FALSE(readObjHeader(file, header, error));
+}
+
+// check --models and the editor share an OBJ's reading through the project's model cache: a
+// process that has not read the file finds it there (keyed by the bytes, not the time)
+TEST(ModelAudit, AnObjsReadingIsKeptInTheModelCache){
+    jasperengine::test::TestTempDir dir{"model-audit-obj-cache"};
+    const fs::path file = dir.path() / "Crate.obj";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n"
+               "f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 1 5 8 4\n";
+    }
+    ModelCookCache cache;
+    cache.open(dir.path() / "cache", 0);
+    ModelHeader header;
+    std::string error;
+    ASSERT_TRUE(readObjHeader(file, header, error, &cache)) << error;
+    EXPECT_EQ(header.holedMeshes, std::vector<std::string>{"Crate: 4 open edges in 1 loop, at its top (y 1)"});
+    fs::path record;
+    for (const auto& entry : fs::recursive_directory_iterator(dir.path() / "cache"))
+        if (entry.path().filename().string().find(".obj.json") != std::string::npos)
+            record = entry.path();
+    ASSERT_FALSE(record.empty());
+    nlohmann::json json;
+    {
+        std::ifstream in(record);
+        json = nlohmann::json::parse(in);
+    }
+    json["triangles"] = 999;
+    {
+        std::ofstream out(record, std::ios::binary | std::ios::trunc);
+        out << json.dump();
+    }
+    // the same bytes at a later time: this process's memory misses, the cache answers
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(2));
+    ASSERT_TRUE(readObjHeader(file, header, error, &cache)) << error;
+    EXPECT_EQ(header.triangles, 999);
+    EXPECT_EQ(header.holedMeshes.size(), 1u);
+    cache.close();
 }
 
 }  // namespace ModelAuditTest_cpp

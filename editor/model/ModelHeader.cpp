@@ -3,7 +3,9 @@
 
 #include "ModelHeader.h"
 
+#include "htmlui/compat/Hash.h"
 #include "model/GltfDocument.h"
+#include "model/ModelCookCache.h"
 #include "model/ModelCooker.h"
 
 #include "tiny_obj_loader.h"
@@ -148,7 +150,14 @@ bool editor::readModelHeader(const fs::path& file, ModelHeader& out, std::string
     return true;
 }
 
-bool editor::readObjHeader(const fs::path& file, ModelHeader& out, std::string& error){
+namespace {
+
+    // an OBJ's surface record in the model cache, beside the cooks' .glb and .json
+    constexpr const char* kObjSurfaceSuffix = ".obj.json";
+
+}
+
+bool editor::readObjHeader(const fs::path& file, ModelHeader& out, std::string& error, ModelCookCache* cache){
     out = ModelHeader();
     std::error_code ec;
     const uintmax_t bytes = fs::file_size(file, ec);
@@ -168,6 +177,34 @@ bool editor::readObjHeader(const fs::path& file, ModelHeader& out, std::string& 
         if (it != kept.end() && it->second.bytes == bytes && it->second.written == written){
             out = it->second.header;
             return true;
+        }
+    }
+    auto keep = [&](){
+        std::lock_guard<std::mutex> lock(mutex);
+        kept[key] = {bytes, written, out};
+    };
+    // the project's cache: what another run (the editor, check) measured of these bytes
+    std::string cacheKey;
+    if (cache && cache->isOpen()){
+        std::string sha;
+        if (cache->sourceHash(file, {}, sha)){
+            cacheKey = htmlui::compat::sha256Hex("jasperengine-obj-surface\nversion " + std::to_string(kObjSurfaceVersion) + "\nsource " + sha + "\n");
+            Json record;
+            if (cache->loadRecord(cacheKey, kObjSurfaceSuffix, record) && record.value("version", 0) == kObjSurfaceVersion){
+                out.fileBytes = (uint64_t)bytes;
+                out.meshes = 1;
+                out.triangles = record.value("triangles", 0LL);
+                out.vertices = record.value("vertices", 0LL);
+                out.vertexBytes = record.value("vertexBytes", (uint64_t)0);
+                out.indexBytes = record.value("indexBytes", (uint64_t)0);
+                for (const char* name : {"openMeshes", "holedMeshes"})
+                    if (record.contains(name) && record[name].is_array())
+                        for (const auto& line : record[name])
+                            if (line.is_string())
+                                (name[0] == 'o' ? out.openMeshes : out.holedMeshes).push_back(line.get<std::string>());
+                keep();
+                return true;
+            }
         }
     }
     std::ifstream in(file, std::ios::binary);
@@ -223,7 +260,13 @@ bool editor::readObjHeader(const fs::path& file, ModelHeader& out, std::string& 
         if (stats.holed())
             out.holedMeshes.push_back(out.openMeshes.back());
     }
-    std::lock_guard<std::mutex> lock(mutex);
-    kept[key] = {bytes, written, out};
+    keep();
+    if (!cacheKey.empty()){
+        // a cache that cannot be written measures again next time: nothing else depends on it
+        std::string ignored;
+        cache->storeRecord(cacheKey, kObjSurfaceSuffix, {{"version", kObjSurfaceVersion}, {"triangles", out.triangles}, {"vertices", out.vertices},
+                           {"vertexBytes", out.vertexBytes}, {"indexBytes", out.indexBytes}, {"openMeshes", out.openMeshes},
+                           {"holedMeshes", out.holedMeshes}}, ignored);
+    }
     return true;
 }

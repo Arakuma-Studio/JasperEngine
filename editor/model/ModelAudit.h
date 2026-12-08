@@ -14,6 +14,7 @@
 
 #include "mcp/McpJson.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -66,12 +67,28 @@ namespace jasperengine::editor {
         std::string status() const;     // "cooked", "cooking", "failed", "not cooked", "source" (OBJ)
     };
 
+    // `check --models`' run: each model's row, and where its cook came from
+    struct ModelCheckRun {
+        std::vector<ModelAuditRow> rows;
+        int cooked = 0;     // cooked by this run (the cache did not hold them)
+        int cached = 0;     // read from the cache
+    };
+
     class ModelAudit {
     public:
         // Main thread: reads the model's header, its settings, its cook state and its uses
-        // (refresh the usage index first)
-        static ModelAuditRow row(Project& project, const std::string& assetPath, ModelFamily family);
+        // (refresh the usage index first). The cook state and the cache are the editor's cook
+        // queue's when it holds this project; `check --models` gives its own (its batch's result
+        // and the cache it opened).
+        static ModelAuditRow row(Project& project, const std::string& assetPath, ModelFamily family, const ModelCookState* cooked = nullptr,
+                                 ModelCookCache* cache = nullptr);
         static std::vector<ModelIssue> issues(const ModelAuditRow& row);
+        // check --models: the rows of `assetPaths` (empty: every model, OBJ files too) for one
+        // platform, each cook read from the project's cache or cooked into it (atomic writes: an
+        // interrupted run leaves no half entry), so a second run measures nothing again.
+        // `say` gets a line before the cooks and one per model cooked.
+        static ModelCheckRun check(Project& project, std::vector<std::string> assetPaths, ModelFamily family,
+                                   const std::function<void(const std::string&)>& say);
 
         // inspect_models' record of one model (snake_case)
         static Json toJson(const ModelAuditRow& row, bool details);

@@ -364,6 +364,28 @@ bool ModelCookCache::store(const std::string& key, const std::vector<uint8_t>& g
     return true;
 }
 
+bool ModelCookCache::loadRecord(const std::string& key, const char* suffix, Json& out) const{
+    std::vector<uint8_t> bytes;
+    if (!readAll(artifactPath(key, suffix), bytes))
+        return false;
+    out = Json::parse(bytes.begin(), bytes.end(), nullptr, false);
+    if (out.is_discarded() || !out.is_object())
+        return false;
+    touch(artifactPath(key, suffix));
+    return true;
+}
+
+bool ModelCookCache::storeRecord(const std::string& key, const char* suffix, const Json& record, std::string& error){
+    io::AtomicWriteOptions options;
+    options.durability = io::Durability::Cache;
+    const io::WriteResult result = io::writeFileAtomic(artifactPath(key, suffix), record.dump(1), options);
+    if (!result.ok()){
+        error = result.message;
+        return false;
+    }
+    return true;
+}
+
 uint64_t ModelCookCache::totalBytes() const{
     uint64_t total = 0;
     std::error_code ec;
