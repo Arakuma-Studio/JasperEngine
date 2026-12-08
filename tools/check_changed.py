@@ -140,8 +140,16 @@ SELF_TESTS = {"tools/check_changed.py": "tools/test_check_changed.py", "tools/ch
               "tools/ci/pr-evidence.sh": "tools/ci/test_pr_evidence.py", "tools/ci/test_pr_evidence.py": "tools/ci/test_pr_evidence.py"}
 # tools/<dir>/test_<x>.py beside a changed tools/<dir>/<x>.py is its owner test, unless it needs what
 # only its lane has (it takes arguments)
-SELF_TESTS_ELSEWHERE = {"tools/crash/test_symbolicate.py": "takes the built jasperengine-crash-test",
+SELF_TESTS_ELSEWHERE = {"tools/crash/test_symbolicate.py": "takes the built jasperengine-crash-test (the crash ctests run it)",
                         "tools/ci/test_player_cli.py": "needs a built editor and the runtime image (the smoke lane)"}
+# the crash diagnostics' child-process tests: the core tree's CTest tests labelled crash
+# (engine/tests/core/CMakeLists.txt), which tools/build.sh runs after the core gtests with UNIT_CTEST.
+# A change of the crash handler, its tests or tools/crash selects them, with the gtest suites of
+# CRASH_GTESTS; so does a change that a source of jasperengine-crash-test (CRASH_TEST_SOURCES) includes
+CRASH_CTEST_LABEL = "crash"
+CRASH_CTEST_PATHS = ("engine/core/diag/*", "engine/tests/crash/*", "tools/crash/*")
+CRASH_TEST_SOURCES = "engine/tests/crash/"
+CRASH_GTESTS = "engine/tests/core/diag"
 # the shader lint, with its own tests, when an engine shader changes (.claude/rules/rendering.md)
 SHADER_LINT_TEST = "tools/ci/test_check_shader_lod.py"
 # an MCP test file, or what classifies it, changes: every file must stay classified for the CI suite
@@ -368,6 +376,7 @@ class Plan:
     self_tests: list[str] = field(default_factory=list)      # tools' own Python tests
     lints: list[str] = field(default_factory=list)           # area lints: "<script> [--self-test]"
     unit_notes: list[str] = field(default_factory=list)
+    unit_ctest: str = ""                                     # why the crash ctests run (CRASH_CTEST_PATHS)
     mcp_all: bool = False
     mcp_ci: bool = False
     mcp_files: list[str] = field(default_factory=list)
@@ -465,6 +474,10 @@ def plan_builds(files: list[str], plan: Plan) -> None:
         plan.add_build("web", f"{web[0]} changed (the engine's web build)")
     if android:
         plan.add_build("android", f"{android[0]} changed (Android's own code)")
+    crash = [f for f in files if match(f, CRASH_CTEST_PATHS)]
+    if crash:
+        plan.add_build("unit-tests", f"{crash[0]} changed (the crash diagnostics' ctests)")
+        plan.unit_ctest = f"{crash[0]} changed"
     navigation = [f for f in files if match(f, NAVIGATION_OFF_PATHS)]
     if navigation:
         plan.add_build("navigation-off", f"{navigation[0]} changed (the engine without Recast/Detour: NavStubTest)")
@@ -665,11 +678,21 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
                 units += [u for u in near if u not in units]
                 plan.unit_notes.append(f"{name}: no test unit includes {f}: {len(near)} that include its nearest consumers "
                                        f"({steps} include step{'s' if steps > 1 else ''})")
+        crash = next((u for u in units if u.startswith(CRASH_TEST_SOURCES)), None) if name == "core" else None
+        if crash and not plan.unit_ctest:
+            plan.unit_ctest = f"jasperengine-crash-test's {crash} " + ("changed" if why.get(crash) == crash else f"includes {why.get(crash)}")
         getattr(plan, f"unit_{name}").extend(suites)
         record_units(plan, name, why)
         if units:
             plan.unit_notes.append(f"{name}: {len(units)} test unit(s) see the change: {', '.join(units[:6])}"
                                    f"{' ...' if len(units) > 6 else ''}")
+    # the crash ctests run in the core job: with the crash diagnostics' own gtest suites, so it runs
+    if plan.unit_ctest:
+        diag = sorted({s for p in sorted((ROOT / CRASH_GTESTS).glob("*Test.cpp")) for s in gtest_suites(p.read_text(errors="replace"))})
+        plan.unit_core = sorted(set(plan.unit_core) | set(diag))
+        plan.add_suites("core", diag, "policy", f"the crash ctests run ({plan.unit_ctest}): the crash diagnostics' suites")
+        plan.unit_notes.append(f"the crash ctests (ctest -L {CRASH_CTEST_LABEL}), {plan.unit_ctest}, with the "
+                               f"{len(diag)} suites of {CRASH_GTESTS}")
     # a shader is compiled when the test runs, no C++ unit includes it: the suites that draw
     if [f for f in changes.files if f.startswith(("engine/shaders/", "engine/shaderlib/"))]:
         drawing = gpu_suites(ROOT / "engine" / "tests" / "core")
@@ -1264,13 +1287,16 @@ def run_steps(runner: Runner, plan: Plan, changes: Changes, args, finish_plan=No
     # 3. unit tests
     unit_build = ("build the unit tests",)
     if "unit-tests" in plan.builds:
+        ctest = {"UNIT_CTEST": CRASH_CTEST_LABEL} if unit_ctest(plan) else {}
         if plan.unit_all:
-            runner.run("unit tests (all)", ["tools/build.sh", "unit-tests"], build_env, "unit", unit_build)
+            runner.run("unit tests (all)", ["tools/build.sh", "unit-tests"], dict(build_env, **ctest), "unit", unit_build)
         else:
             for suite, names in (("core", plan.unit_core), ("editor", plan.unit_editor)):
                 if names:
-                    runner.run(f"unit tests ({suite}: {len(names)} suite(s))", ["tools/build.sh", "unit-tests"],
-                               dict(build_env, UNIT_SUITE=suite, UNIT_TEST_ARGS=f"--gtest_filter={suite_filter(names)}"),
+                    runner.run(f"unit tests ({suite}: {len(names)} suite(s){', the crash ctests' if ctest and suite == 'core' else ''})",
+                               ["tools/build.sh", "unit-tests"],
+                               dict(build_env, UNIT_SUITE=suite, UNIT_TEST_ARGS=f"--gtest_filter={suite_filter(names)}",
+                                    **(ctest if suite == "core" else {})),
                                "unit", unit_build)
     if "htmlui-tests" in plan.builds:
         htmlui_build = ("build the HTML UI tests",)
@@ -1339,6 +1365,8 @@ def describe(changes: Changes, plan: Plan, cmap_info: str) -> str:
     else:
         lines.append("unit tests: none see the change")
     lines += [f"  {n}" for n in plan.unit_notes if not plan.unit_all]
+    if unit_ctest(plan):
+        lines.append(f"  and the crash ctests (ctest -L {CRASH_CTEST_LABEL}): {plan.unit_ctest or 'every unit test runs'}")
     if plan.lints:
         lines.append("lints: " + ", ".join(plan.lints))
     if plan.self_tests:
@@ -1382,6 +1410,12 @@ def use_root(root: Path) -> None:
     HTMLUI_TREE = root / "build" / "linux" / "htmlui-tests-glcore"
 
 
+def unit_ctest(plan: Plan) -> str:
+    """The CTest label the core unit tests run with (tools/build.sh UNIT_CTEST): the crash ctests when
+    they are selected or every unit test runs, else none."""
+    return CRASH_CTEST_LABEL if "unit-tests" in plan.builds and (plan.unit_all or plan.unit_ctest) else ""
+
+
 def plan_document(changes: Changes, plan: Plan, cmap_info: str, deps_from: Path | None) -> dict:
     """--plan-json: the plan as data (tools/ci/plan_lanes.py turns it into CI lanes)."""
     def suites(all_: bool, names: list[str]) -> str | list[str]:
@@ -1397,6 +1431,8 @@ def plan_document(changes: Changes, plan: Plan, cmap_info: str, deps_from: Path 
         "source": changes.source, "files": changes.files, "deleted": changes.deleted, "untracked": changes.untracked,
         "builds": plan.builds, "build_reasons": plan.reasons,
         "unit": "all" if all(v == "all" for v in unit.values()) else unit,
+        # the core job's CTest label (tools/build.sh UNIT_CTEST): "" runs none
+        "unit_ctest": unit_ctest(plan),
         "mcp": "all" if plan.mcp_all else "ci" if plan.mcp_ci else selected,
         "mcp_selected": selected,
         # suite -> [kind, why] per test binary (REASON_KINDS)

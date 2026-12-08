@@ -2,7 +2,8 @@
 """Unit tests of tools/ci/gtest-gate.py (python3 tools/ci/test_gtest_gate.py; CI's unit job).
 
 The XML fixtures are what googletest writes: a run with a failure, a skip and a disabled test, a
---gtest_filter that matched nothing, and a crash that left no file.
+--gtest_filter that matched nothing, and a crash that left no file; and what `ctest --output-junit`
+writes (tools/build.sh UNIT_CTEST).
 """
 
 from __future__ import annotations
@@ -137,6 +138,40 @@ class GtestGateTest(unittest.TestCase):
         second.write_text(document(PASSED))
         out = io.StringIO()
         self.assertEqual(gtest_gate.gate([first, second], 2, 0, out), 0, out.getvalue())
+
+
+def ctest_case(name: str, status: str = "run", body: str = "") -> str:
+    return f'<testcase name="{name}" classname="{name}" time="1.5" status="{status}">{body}<system-out>out</system-out></testcase>'
+
+
+def ctest_document(*cases: str) -> str:
+    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="Linux-c++" tests="{len(cases)}" failures="0" '
+            f'disabled="0" skipped="0" hostname="" time="3" timestamp="2026-12-08T00:00:00">{"".join(cases)}</testsuite>')
+
+
+class CtestJunitTest(unittest.TestCase):
+    setUp, tearDown, gate = GtestGateTest.setUp, GtestGateTest.tearDown, GtestGateTest.gate
+
+    def test_passing_ctests_pass(self):
+        status, out = self.gate(ctest_document(ctest_case("native-crash-reports"), ctest_case("crash.symbolicate")))
+        self.assertEqual(status, 0, out)
+        self.assertIn("2 ran, 0 failed", out)
+
+    def test_failed_ctest_fails_by_its_name(self):
+        status, out = self.gate(ctest_document(ctest_case("native-crash-reports"),
+                                               ctest_case("native-crash-journal", "fail", '<failure message="Failed"/>')))
+        self.assertEqual(status, 1)
+        self.assertIn("FAILED:   native-crash-journal", out)
+
+    def test_not_run_ctest_counts_as_skipped(self):
+        status, out = self.gate(ctest_document(ctest_case("crash.symbolicate", "notrun", '<skipped message="Not Run"/>')))
+        self.assertEqual(status, 1)
+        self.assertIn("skipped:  crash.symbolicate", out)
+
+    def test_no_ctest_matched_fails(self):
+        status, out = self.gate(ctest_document())
+        self.assertEqual(status, 1)
+        self.assertIn("no test ran", out)
 
 
 if __name__ == "__main__":

@@ -60,16 +60,18 @@ endif()
 add_test(NAME native-crash-reports COMMAND ${Python3_EXECUTABLE} -I
     ${CMAKE_CURRENT_SOURCE_DIR}/../crash/test_crash.py $<TARGET_FILE:jasperengine-crash-test>
     --symbolicate ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/crash/symbolicate.py ${JASPER_CRASH_TEST_FLAGS})
-set_tests_properties(native-crash-reports PROPERTIES TIMEOUT 180)
+# the label `crash`: the ctests CI runs in the unit (core) job (UNIT_CTEST=crash, docs/testing.md)
+set_tests_properties(native-crash-reports PROPERTIES TIMEOUT 180 LABELS crash)
 # journal.txt beside crash.txt, from the fatal handler (docs/specs/shipped-game-diagnostics.md AC5)
 add_test(NAME native-crash-journal COMMAND ${Python3_EXECUTABLE} -I
     ${CMAKE_CURRENT_SOURCE_DIR}/../crash/test_crash.py $<TARGET_FILE:jasperengine-crash-test>
     --symbolicate ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/crash/symbolicate.py --journal)
-set_tests_properties(native-crash-journal PROPERTIES TIMEOUT 60)
+set_tests_properties(native-crash-journal PROPERTIES TIMEOUT 60 LABELS crash)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT JASPERENGINE_UNITY_BUILD)
     add_test(NAME posix-crash-signal-safety COMMAND ${Python3_EXECUTABLE} -I
         ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/crash/check_posix_symbols.py
         ${CMAKE_BINARY_DIR}/CMakeFiles/jasperengine.dir/core/diag/CrashHandlerPosix.cpp.o)
+    set_tests_properties(posix-crash-signal-safety PROPERTIES LABELS crash)
 endif()
 
 # The terrain goldens hash what TerrainGoldenSequences.h computes in the test's own unit: no
@@ -191,7 +193,7 @@ if(Python3_Interpreter_FOUND AND NOT WIN32)
     add_test(NAME crash.symbolicate
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/crash/test_symbolicate.py
                      $<TARGET_FILE:jasperengine-crash-test>)
-    set_tests_properties(crash.symbolicate PROPERTIES LABELS unit)
+    set_tests_properties(crash.symbolicate PROPERTIES LABELS "unit;crash")
 endif()
 
 # HexTilingTest compiles the hex lattice block of the shader library as C++: the lines between

@@ -323,6 +323,50 @@ class Units(unittest.TestCase):
         self.assertEqual(p.unit_reasons["core"]["Foo"], ("dependency", "engine/tests/core/FooTest.cpp includes engine/core/Foo.h"))
         self.assertEqual(p.unit_reasons["core"]["Bar"], ("owner", "engine/tests/core/BarTest.cpp changed"))
 
+    def test_the_crash_ctests(self):
+        # the crash diagnostics' child-process ctests (tools/build.sh UNIT_CTEST=crash), which no gtest
+        # filter reaches: by path (the handler, its tests, tools/crash), or through what a source of
+        # jasperengine-crash-test includes; with the crash diagnostics' own suites, so the core job runs
+        deps = DEPS + """
+tests/core/CMakeFiles/jasperengine-crash-test.dir/__/crash/CrashTestMain.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/engine/tests/crash/CrashTestMain.cpp
+    /src/engine/core/Bar.h
+"""
+        tmp = Path(tempfile.mkdtemp(prefix="cc-crash-"))
+        try:
+            cc.use_root(tmp)
+            for unit, text in {**SOURCES, "engine/tests/core/diag/CrashReportsTest.cpp": "TEST(CrashReports, A) {}\n",
+                               "engine/tests/crash/CrashTestMain.cpp": "int main() {}\n",
+                               "tools/crash/symbolicate.py": "", "tools/crash/test_symbolicate.py": ""}.items():
+                (tmp / unit).parent.mkdir(parents=True, exist_ok=True)
+                (tmp / unit).write_text(text)
+            for files, suites, why in ((["engine/core/diag/CrashHandlerPosix.cpp"], ["CrashReports"],
+                                        "engine/core/diag/CrashHandlerPosix.cpp changed"),
+                                       (["tools/crash/symbolicate.py"], ["CrashReports"], "tools/crash/symbolicate.py changed"),
+                                       (["engine/core/Bar.h"], ["Bar", "CrashReports"],
+                                        "jasperengine-crash-test's engine/tests/crash/CrashTestMain.cpp includes engine/core/Bar.h"),
+                                       (["engine/tests/crash/CrashTestMain.cpp"], ["CrashReports"],
+                                        "engine/tests/crash/CrashTestMain.cpp changed")):
+                p = cc.Plan()
+                cc.plan_builds(files, p)
+                cc.plan_units(cc.Changes("b", "x", files), p, deps, deps)
+                self.assertEqual((p.unit_core, p.unit_ctest, cc.unit_ctest(p)), (suites, why, "crash"), files)
+                self.assertEqual(p.unit_reasons["core"]["CrashReports"][0], "policy", files)
+                self.assertNotIn("tools/crash/test_symbolicate.py", p.self_tests)
+            # anything else: no ctest, unless every unit test runs
+            p = cc.Plan()
+            cc.plan_builds(["engine/core/Foo.cpp"], p)
+            cc.plan_units(cc.Changes("b", "x", ["engine/core/Foo.cpp"]), p, deps, deps)
+            self.assertEqual((p.unit_core, cc.unit_ctest(p)), (["Foo", "FooFixture", "FooParam"], ""))
+            p = cc.Plan()
+            cc.plan_builds(["tools/build.sh"], p)
+            self.assertTrue(p.unit_all)
+            self.assertEqual(cc.unit_ctest(p), "crash")
+            self.assertEqual(cc.unit_ctest(cc.Plan()), "")
+        finally:
+            cc.use_root(REAL_ROOT)
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_a_source_no_test_includes_selects_its_nearest_consumers(self):
         # Qux.cpp is linked into the test binary, but no test unit includes Qux.h: Foo.cpp does, so the
         # tests of Foo (which include Foo.h) run Qux's code. Before: no suite at all
@@ -744,6 +788,19 @@ class Runs(unittest.TestCase):
         self.assertRegex(out, r"\nFAIL +header fan-out limits +\d+s +\(exit 1\)\n +fix: python3 -I tools/check_fanout.py\n")
         self.assertTrue((self.root / "headers.txt").is_file(), out)
         self.assertEqual((self.root / "headers.txt").read_text(), "editor/App.h")
+
+    def test_the_crash_ctests_run_with_the_core_unit_tests(self):
+        (self.root / "tools/build.sh").write_text(FAKE_BUILD.replace('UNIT_TEST_ARGS=${UNIT_TEST_ARGS:-}"',
+                                                                     'UNIT_TEST_ARGS=${UNIT_TEST_ARGS:-} UNIT_CTEST=${UNIT_CTEST:-}"'))
+        (self.root / "tools/crash").mkdir(parents=True)
+        (self.root / "tools/crash/symbolicate.py").write_text("print('x')\n")
+        code, out = self.run_main("--no-cache", "--no-mcp", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("the crash ctests (ctest -L crash)", out)
+        # (no dependency database here: every unit test, the ctests with them)
+        code, out = self.run_main("--no-cache", "--no-mcp")
+        self.assertEqual(code, 0, out)
+        self.assertIn("unit-tests RUN= UNIT_SUITE= UNIT_TEST_ARGS= UNIT_CTEST=crash", self.calls())
 
     def test_a_core_header_builds_the_engine_with_every_module_off(self):
         (self.root / "tools/check-physics-off.sh").write_text('echo "$@ WERROR=$WERROR" > args.txt\nexit "${MODULES_OFF_RC:-0}"\n')

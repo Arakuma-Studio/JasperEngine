@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""No-silent-green gate over googletest XML results (docs/testing.md).
+"""No-silent-green gate over googletest XML results (docs/testing.md), and CTest's JUnit XML
+(`ctest --output-junit`, root <testsuite>: tools/build.sh UNIT_CTEST).
 
     python3 tools/ci/gtest-gate.py --xml build/test-results/core.xml --min-tests 300 --max-skipped 0
 
@@ -43,6 +44,9 @@ def read_results(path: Path, totals: Totals, allow_reasons: list[str] = ()) -> s
         root = ET.parse(path).getroot()
     except ET.ParseError as error:
         return f"{path}: not valid XML ({error})"
+    if root.tag == "testsuite":
+        read_ctest(root, totals)
+        return None
     if root.tag != "testsuites":
         return f"{path}: not googletest XML (root element <{root.tag}>)"
     for suite in root.iter("testsuite"):
@@ -65,6 +69,22 @@ def read_results(path: Path, totals: Totals, allow_reasons: list[str] = ()) -> s
             if case.find("failure") is not None or case.find("error") is not None:
                 totals.failed.append(name)
     return None
+
+
+def read_ctest(root: ET.Element, totals: Totals) -> None:
+    """CTest's JUnit: status run (passed), fail (with <failure>), notrun (skipped: SKIP_RETURN_CODE, a
+    missing requirement) or disabled; a test is named by itself (the suite is the build's name)."""
+    for case in root.iter("testcase"):
+        name, status = case.get("name", "?"), case.get("status")
+        if status == "disabled":
+            totals.disabled.append(name)
+        elif status == "notrun":
+            totals.skipped += 1
+            totals.skipped_names.append(name)
+        else:
+            totals.ran += 1
+            if status != "run" or case.find("failure") is not None:
+                totals.failed.append(name)
 
 
 def gate(files: list[Path], min_tests: int, max_skipped: int, out=sys.stdout,
@@ -104,7 +124,7 @@ def gate(files: list[Path], min_tests: int, max_skipped: int, out=sys.stdout,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--xml", action="append", required=True, type=Path, help="googletest XML file (repeatable)")
+    parser.add_argument("--xml", action="append", required=True, type=Path, help="googletest or CTest JUnit XML file (repeatable)")
     parser.add_argument("--min-tests", type=int, default=1, help="tests that must have run (default 1)")
     parser.add_argument("--max-skipped", type=int, default=0, help="skipped tests allowed (default 0)")
     parser.add_argument("--allow-skip-reason", action="append", default=[], metavar="REGEX",

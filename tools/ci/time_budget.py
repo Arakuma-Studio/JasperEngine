@@ -61,7 +61,8 @@ def problems(budget: dict) -> list[str]:
 
 
 def measure(files: list[Path]) -> dict[str, float]:
-    """{test: seconds} of the tests that ran, from googletest XML and run_tests.py --json results"""
+    """{test: seconds} of the tests that ran, from googletest XML, CTest's JUnit XML (a test named by
+    itself: tools/build.sh UNIT_CTEST) and run_tests.py --json results"""
     tests: dict[str, float] = {}
     for path in files:
         path = Path(path)
@@ -70,12 +71,14 @@ def measure(files: list[Path]) -> dict[str, float]:
                 root = ET.parse(path).getroot()
             except (ET.ParseError, OSError):
                 continue
+            ctest = root.tag == "testsuite"
             for suite in root.iter("testsuite"):
                 for case in suite.iter("testcase"):
-                    if case.get("status") == "notrun" or case.get("result") in ("suppressed", "skipped") or case.find("skipped") is not None:
+                    if case.get("status") in ("notrun", "disabled") or case.get("result") in ("suppressed", "skipped") or case.find("skipped") is not None:
                         continue
+                    name = case.get("name", "?") if ctest else f"{suite.get('name', '?')}.{case.get('name', '?')}"
                     try:
-                        tests[f"{suite.get('name', '?')}.{case.get('name', '?')}"] = float(case.get("time") or 0)
+                        tests[name] = float(case.get("time") or 0)
                     except ValueError:
                         continue
         elif path.suffix == ".json" and path.name.startswith("mcp") and "seconds" not in path.name:

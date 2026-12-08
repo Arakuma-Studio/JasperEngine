@@ -21,7 +21,7 @@ The design and acceptance record is `docs/specs/S02-build-ci-tests.md`.
 | Upgrade from origin/main | a game an origin/main editor made (`tools/test-projects/upgrade-from-main`) opened, migrated, played, exported for Linux and the web in this editor, against the old editor's transcripts ([upgrading-from-main.md](upgrading-from-main.md)) | `tools/build.sh linux`, then `tools/ci/upgrade_from_main/check.sh` (the editor part also in the MCP suite: `test_upgrade_from_main.py`) | `build/upgrade-from-main/check/report.md` |
 | Web gate | the web build in headless Chrome (WebGL2 on SwiftShader) | `tools/build.sh web`, then `tools/build.sh web-gate` | `build/test-results/web/` |
 | Android render gate | an APK on the Android emulator: logcat, GLES errors, and the screen against goldens (a lit 3D scene, 2D/UI, HTML UI) | `ANDROID_PROJECT=render-gate ANDROID_ABIS=x86_64 tools/build.sh android`, then `tools/android-emulator-test.sh` (below; KVM servers A and C) | `build/android-emulator/<scene>/` |
-| Crash diagnostics | the crash handler's report folders, sessions, hook and ring, the hang watchdog (`HangWatchdog.*`, `Crash*` in `jasperengine-core-tests`, which start `jasperengine-crash-test`, `engine/tests/crash/CrashTestMain.cpp`), the symbolication tool, the web crash hooks | `tools/build.sh unit-tests`; `python3 -I tools/crash/test_symbolicate.py <jasperengine-crash-test>`; `WEB_PROJECT=crash-diagnostics tools/build.sh web`, then `GATE=crash-diagnostics tools/build.sh web-gate` | as above |
+| Crash diagnostics | the crash handler's report folders, sessions, hook and ring, the hang watchdog (`HangWatchdog.*`, `Crash*` in `jasperengine-core-tests`, which start `jasperengine-crash-test`, `engine/tests/crash/CrashTestMain.cpp`), the symbolication tool, the web crash hooks | `tools/build.sh unit-tests`; `UNIT_CTEST=crash UNIT_SUITE=core tools/build.sh unit-tests` (the child-process ctests, below); `WEB_PROJECT=crash-diagnostics tools/build.sh web`, then `GATE=crash-diagnostics tools/build.sh web-gate` | as above |
 | Android packaging | what Build makes for Android, run for real: APK and App Bundle from the prebuilt player, the bundletool download (real URL), the debug and release keys, wrong passwords, `publish prepare`, then both installed on the emulator and their screens compared with the golden | `tools/ci/android_packaging.sh` (needs `tools/build.sh linux`, the Android player; KVM: server A) | `build/android-packaging/` |
 | iOS packaging | what Build makes for iOS on a Mac: the Xcode project through `xcodebuild`, installed and launched on a simulator device of its own (no window), a device build as far as signing, the IPA path without a developer account, `publish prepare` | `tools/ci/ios_packaging.sh` (needs the editor on a Mac with Xcode, `tools/players/ios_player.sh`; `IOS_PACKAGING_GOLDEN=1` compares the screen with `tools/fixtures/unified-lighting/golden/ios/screen.png`, from an iPhone 17 simulator) | `build/ios-packaging/` |
 | Tool checks | the shader lint, the CI scripts' own tests, the presets, the HTML UI golden ledger, the exported projects' `jasperengine.py`, C++ scripts linking Box2D and Jolt (run it on Windows and macOS by hand: nothing else checks those), the Android Gradle files | `python3 tools/ci/test_check_shader_lod.py` (with `python3 tools/check_shader_lod.py`: no implicit derivatives in a shader loop with a per-fragment exit or branch), `python3 tools/ci/test_gtest_gate.py`, `python3 -I tools/ci/test_pr_evidence.py`, `python3 tools/ci/test_smoke_jit_hangs.py`, `python3 tools/ci/test_android_screen_check.py`, `python3 tools/ci/test_check_notices.py`, `python3 tools/ci/test_jasperengine_py.py`, `python3 tools/ci/check-script-physics-link.py <editor>`, `python3 tools/ci/test_check_gradle_warnings.py` (and `tools/build.sh android` runs `check_gradle_warnings.py` on its Gradle log: a deprecation in our Gradle files fails the build), `python3 tools/ci/test_check_golden_ledger.py`, `python3 tools/htmlui/check_golden_ledger.py`, `python3 tools/check-editor-modals.py` (`--self-test`), `tools/build.sh exec linux tools/ci/check-presets.sh`, `python3 tools/procmat/test_import_mm_nodes.py` (S90's node importer: licences, the deny-list, what is data) | stdout |
@@ -56,6 +56,7 @@ RUN=0 tools/build.sh unit-tests                             # build only
 UNIT_SHARD=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # shard 1 of 2 of the selected tests
 UNIT_PROCESSES=6 tools/build.sh unit-tests                  # each binary in 6 processes, one after another
 UNIT_BUILD_PART=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # compile part 1 of 2 of the objects, then stop
+UNIT_CTEST=crash UNIT_SUITE=core tools/build.sh unit-tests  # then the core tree's ctests labelled crash (below)
 ```
 
 `UNIT_SHARD=K/N` runs whole suites, balanced by test count, out of what the filter selects (the filter
@@ -478,12 +479,24 @@ frame timing (SwiftShader draws a frame in tens to hundreds of milliseconds).
 
 ### Native crash diagnostics
 
-`jasperengine-crash-test` is built with core tests. `ctest --test-dir build/linux/core-tests
--R 'native-crash|posix-crash' --output-on-failure` runs each deliberate fatal mode in a child,
+`jasperengine-crash-test` is built with core tests. The ctests labelled `crash`
+(`native-crash-reports`, `native-crash-journal`, `posix-crash-signal-safety`, `crash.symbolicate`)
+run each deliberate fatal mode in a child,
 checks registers, frames, log tail, the Gameplay Journal's `journal.txt`, signal chaining and overflow reporting, and checks the POSIX
-object for allocation/stdio/mutex imports. It also verifies a main-thread hang frame. These
-checks work in the ASan/UBSan tree too (`core-tests-address-undefined`). Windows/macOS desktop
-CTest builds register the same child-process checks; Windows additionally requires a minidump.
+object for allocation/stdio/mutex imports. It also verifies a main-thread hang frame, and
+`tools/crash/symbolicate.py` against the binary. `UNIT_CTEST=crash UNIT_SUITE=core tools/build.sh
+unit-tests` runs them after the core gtests (`ctest -L '^crash$'`, CTest's JUnit in
+`build/test-results/core-ctest.xml`, through the gtest gate: a failed, skipped or missing one fails);
+alone, in a built tree: `tools/build.sh exec linux ctest --test-dir build/linux/core-tests -L '^crash$'
+--output-on-failure`. These checks work in the ASan/UBSan tree too (`core-tests-address-undefined`).
+Windows/macOS desktop CTest builds register the child-process checks (`crash.symbolicate` not on
+Windows, `posix-crash-signal-safety` on Linux only); Windows additionally requires a minidump. CI runs
+them on Linux only: in the `unit (core)` job whenever it runs every core test (the merge queue
+without a selection, the advisory run, `full=true` runs, a change that selects everything),
+and on a pull request or a selecting queue when `tools/check-changed` selects them
+(`CRASH_CTEST_PATHS`: `engine/core/diag/`, `engine/tests/crash/`, `tools/crash/`; or a change a source
+of `jasperengine-crash-test` includes), with the gtest suites of `engine/tests/core/diag/` so the job
+runs. A failed one is in the lane's report with its own repro command.
 
 For Android, build `ANDROID_PROJECT=crash-diagnostics tools/build.sh android`,
 then `tools/android-emulator-test.sh build/android-crash-diagnostics/app-debug.apk
@@ -550,7 +563,8 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
 - Unit tests: the gtest suites (`TEST`, `TEST_F`, `TEST_P`, typed) of the test units that see the
   change, in `jasperengine-core-tests` and `jasperengine-editor-tests` (`--gtest_filter`, through
   `tools/build.sh unit-tests` and its no-silent-green gate); a changed test file always runs; a
-  CMake change, or test trees not built yet, run them all. A changed source the tree links but no test
+  CMake change, or test trees not built yet, run them all. The crash ctests run with the core tests
+  (`UNIT_CTEST=crash`) when every unit test runs or a crash path selects them ("Native crash diagnostics"). A changed source the tree links but no test
   unit includes (a `.cpp` whose functions only other sources call) runs the units that include its
   nearest consumers: the sources that include it, through their own headers, a step at a time until a
   test unit includes one (`nearest_consumers`; on `main`'s dumps of 2026-11-20 it takes the core
@@ -1185,7 +1199,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `changes` | `tools/ci/plan_lanes.py`: `tools/check-changed`'s plan for the diff, widened by CI's rules below; uploads it as the artifact `plan` |
 | `lint` | the repository's and the workflows' lints |
 | `linux` | `WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
-| `unit` (one job per test binary: `core`; `editor-1`, `editor-2`) | `UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus the scalar picking rerun (core); each editor part with `UNIT_SHARD=<k>/2`, after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
+| `unit` (one job per test binary: `core`; `editor-1`, `editor-2`) | `UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus the scalar picking rerun (core) and, when planned, the crash ctests (`UNIT_CTEST=crash`, core: "Native crash diagnostics"); each editor part with `UNIT_SHARD=<k>/2`, after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`) |
 | `htmlui` | `JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests` |
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files, `-j 2`, without the fixture project |

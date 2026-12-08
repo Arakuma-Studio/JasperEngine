@@ -78,6 +78,17 @@ class Measure(unittest.TestCase):
         xml = gtest_xml(self.tmp / "core.xml", {"Math.Add": 0.5, "Slow.Big": 30.0}, disabled=("Math.DISABLED_Old",))
         self.assertEqual(ttb.measure([xml]), {"Math.Add": 0.5, "Slow.Big": 30.0})
 
+    def test_ctest_times_are_named_by_the_test(self):
+        # ctest --output-junit (tools/build.sh UNIT_CTEST): its suite is the build's name, not part of the test's
+        xml = self.tmp / "core-ctest.xml"
+        xml.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="Linux-c++" tests="3">'
+                       '<testcase name="native-crash-reports" classname="native-crash-reports" time="41.5" status="run"/>'
+                       '<testcase name="crash.symbolicate" classname="crash.symbolicate" time="0" status="notrun">'
+                       '<skipped message="Not Run"/></testcase>'
+                       '<testcase name="native-crash-journal" classname="native-crash-journal" time="2" status="fail">'
+                       '<failure message="Failed"/></testcase></testsuite>')
+        self.assertEqual(ttb.measure([xml]), {"native-crash-reports": 41.5, "native-crash-journal": 2.0})
+
     def test_mcp_times_leave_out_skips(self):
         js = mcp_json(self.tmp / "mcp.json", {"test_a.py::test_x": ("pass", 2.0), "test_a.py::test_y": ("skip", 0.0),
                                                "test_b.py::test_z": ("fail", 9.0)})
