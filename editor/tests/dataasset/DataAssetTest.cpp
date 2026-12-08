@@ -296,7 +296,7 @@ TEST_F(DataAssetTest, ScriptPropertiesTheEntryLacksGetTheirDefaults) {
 
     // the same scene cooked for a player (CookedSceneLoader, as Transition.loadScene in an exported game)
     clearLog();
-    const std::vector<uint8_t> bytes = cook::SceneCooker::cookScene(scene, 4242, {mover}, NULL_ENTITY, SceneResources{});
+    const std::vector<uint8_t> bytes = editor::cook::SceneCooker::cookScene(scene, 4242, {mover}, NULL_ENTITY, SceneResources{});
     Scene* cooked = newScene();
     std::string error;
     ASSERT_TRUE(CookedSceneLoader::loadScene(cooked, std::span<const uint8_t>(bytes.data(), bytes.size()), &error)) << error;
