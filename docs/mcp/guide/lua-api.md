@@ -132,7 +132,8 @@ of these names is an error (the script does not run until it is renamed).
 
 Update methods (`onUpdate`, `onFixedUpdate`, `onPostUpdate`, input events) are called **only if
 registered** with `RegisterEngineEvent`, and are skipped while the script's GameObject is
-inactive or the script disabled. `RegisterEvent` (component/physics events) is not guarded.
+inactive or the script disabled. A function named like an Engine event that is still not
+registered when the script's `start` has ended is logged at Info level, once per script and Play. `RegisterEvent` (component/physics events) is not guarded.
 Disabling a script does not stop what it started (tweens, sounds); deactivating its GameObject
 pauses its updates. Unity names (`Awake`, `Start`, `Update`, `OnEnable`, ...) are never called:
 `check_script` warns about them.
