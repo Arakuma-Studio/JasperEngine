@@ -32,6 +32,9 @@ Fixtures in tools/ci/fixtures/report/, and where each comes from:
   mcp/mcp-shard-passing-error.log
                             trimmed from CI run 47773864846's mcp (5) log: a passing test that prints a tool's
                             "error: project_unavailable ..." before its PASS line, a failed test, the gate
+  mcp/mcp-nightly-audio-noise.json
+                            trimmed from the 2026-12-08 nightly (run 47977589788) mcp (10)'s mcp.json: a failed test
+                            whose detail ends in its editor's stderr tail, 40 ALSA/JACK lines
   time/nightly-47977589788.json
                             from the 2026-12-08 nightly (run 47977589788, issue #36): its MCP shards' test seconds
                             (mcp.json) of the files its budget section named or that PR shards never run, each
@@ -74,6 +77,8 @@ spec.loader.exec_module(report)
 
 UNIT_REPRO = "UNIT_TEST_ARGS='--gtest_filter=*' WERROR=1 tools/build.sh unit-tests"
 MCP_REPRO = "tools/ci/mcp_shard.sh 3 build/ci-plan"
+# the nightly's (nightly.yml: mcp_shard.sh sets JASPER_SLOW_BUILD=1 for MCP_WEB_BUILD=1)
+NIGHTLY_MCP_REPRO = "JASPER_MCP_HEAP_CHECK=1 MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh 10 build/ci-plan"
 
 
 def titles(failures):
@@ -374,6 +379,36 @@ class McpTest(unittest.TestCase):
         self.assertEqual(failures[1]["repro"], "tools/build.sh mcp-tests tools/mcp/tests/test_crashes.py")
         self.assertEqual(left_out, [{"file": "test_ecs.py", "reason": "long-running: the nightly full suite runs it"}])
 
+    def test_audio_backend_lines_do_not_hide_the_failure(self):
+        # the nightly's test_lines_trails.py failure: its excerpt was 30 ALSA/JACK lines and "--- end ---"
+        _, failures, _ = report.parse_mcp_json(FIXTURES / "mcp" / "mcp-nightly-audio-noise.json", NIGHTLY_MCP_REPRO)
+        excerpt = failures[0]["excerpt"].splitlines()
+        self.assertIn('  File "tools/mcp/tests/test_lines_trails.py", line 644, in test_2d_hierarchy_order', excerpt)
+        self.assertIn("harness.TestFailure: the 2D trail draws", excerpt)
+        self.assertIn("(40 audio backend lines left out: ALSA, JACK)", excerpt)
+        for noise in ("ALSA lib", "Cannot connect to server", "jack server", "JackShmReadWritePtr"):
+            self.assertFalse([line for line in excerpt if noise in line], noise)
+        rendered = report.render_failure(report.sanitise_report({"lane": "mcp-10", "status": "failure",
+                                                                 "failures": failures})["failures"][0], "https://run")
+        self.assertIn("harness.TestFailure: the 2D trail draws", rendered)
+
+    def test_a_long_output_keeps_the_last_frame_and_the_exception(self):
+        frames = [f'  File "/src/tools/mcp/tests/test_x.py", line {n}, in helper_{n}\n    step({n})' for n in range(1, 9)]
+        detail = "\n".join(frames + ["harness.TestFailure: the panel is not drawn", "--- editor stderr tail (x) ---"]
+                           + [f"editor line {n}" for n in range(1, 41)] + ["ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM dmix",
+                                                                         "--- end ---"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mcp.json"
+            path.write_text(json.dumps({"results": [{"name": "test_x.py::test_y", "status": "fail", "detail": detail}]}))
+            _, failures, _ = report.parse_mcp_json(path, MCP_REPRO)
+        excerpt = failures[0]["excerpt"].splitlines()
+        self.assertLessEqual(len(excerpt), report.EXCERPT_LINES)
+        self.assertIn('  File "tools/mcp/tests/test_x.py", line 8, in helper_8', excerpt)
+        self.assertEqual(excerpt[excerpt.index("harness.TestFailure: the panel is not drawn") - 1], "    step(8)")
+        self.assertEqual(excerpt[-2:], ["(1 audio backend line left out: ALSA, JACK)", "--- end ---"])
+        self.assertIn("editor line 40", excerpt)
+        self.assertNotIn('  File "tools/mcp/tests/test_x.py", line 1, in helper_1', excerpt)
+
     def test_mcp_run_log_is_not_parsed_twice(self):
         self.assertEqual(report.parse_log(FIXTURES / "mcp" / "mcp-run.log", MCP_REPRO), [])
 
@@ -457,6 +492,77 @@ class CollectTest(unittest.TestCase):
         data = report.collect("mcp-3", self.results, self.results / "ci-report" / "mcp-3.json", self.env("failure", MCP_REPRO))
         self.assertEqual(data["tests"], {"ran": 2, "failed": 2, "skipped": 1, "disabled": 0})
         self.assertEqual(data["left_out"], [{"file": "test_ecs.py", "reason": "long-running: the nightly full suite runs it"}])
+
+    def mcp_repros(self, repro: str, extra_env: dict | None = None) -> dict[str, str]:
+        """collect's repro of each failed test of these test files (a file's tests share one editor unless
+        TESTS_INDEPENDENT says not; test_export.py's is test_tilemap_export.py's shape)"""
+        tests = self.root / "tests"
+        tests.mkdir(exist_ok=True)
+        slow = '    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):\n        skip("set JASPER_SLOW_BUILD=1")\n'
+        files = {
+            # (out of name order: the runner runs a file's tests in source order)
+            "test_export.py": "import os\nfrom harness import skip\nEDITOR = {\"create\": True}\n\n"
+                              "async def test_setup_and_move_the_image(ed):\n    pass\n\n"
+                              "async def test_source_export(ed):\n    pass\n\n"
+                              f"async def test_desktop_player_draws_the_layer(ed):\n{slow}\n"
+                              f"async def test_a_level_plays(ed):\n{slow}",
+            "test_split.py": "TESTS_INDEPENDENT = (\"each gate test owns its project\", [\"test_gate_*\"])\n\n"
+                             "async def test_setup(ed):\n    pass\n\nasync def test_gate_a():\n    pass\n\n"
+                             "async def test_gate_b():\n    pass\n\nasync def test_after(ed):\n    pass\n",
+            "test_alone.py": "TESTS_INDEPENDENT = \"each test makes its own scene\"\n\n"
+                             "async def test_a(ed):\n    pass\n\nasync def test_b(ed):\n    pass\n",
+            "test_cpp.py": "import os\n\nasync def test_cpp(ed):\n    if not os.environ.get(\"JASPER_SLOW_TESTS\"):\n"
+                           "        pass\n",
+        }
+        for name, text in files.items():
+            (tests / name).write_text(text)
+        failed = ["test_export.py::test_setup_and_move_the_image", "test_export.py::test_desktop_player_draws_the_layer",
+                  "test_export.py::test_a_level_plays", "test_split.py::test_after", "test_split.py::test_gate_b",
+                  "test_alone.py::test_b", "test_cpp.py::test_cpp", "test_gone.py::test_x"]
+        (self.results / "mcp.json").write_text(json.dumps(
+            {"results": [{"name": n, "status": "fail", "detail": "AssertionError"} for n in failed]}))
+        with mock.patch.object(report, "MCP_TESTS", tests, create=True):
+            data = report.collect("mcp-1", self.results, self.results / "ci-report" / "mcp-1.json",
+                                  {**self.env("failure", repro), **(extra_env or {})})
+        return {f["title"]: f["repro"] for f in data["failures"] if f["kind"] == "test"}
+
+    def test_an_mcp_test_reproduces_after_the_tests_it_shares_an_editor_with(self):
+        repros = self.mcp_repros(MCP_REPRO)
+        run = "tools/build.sh mcp-tests tools/mcp/tests/"
+        self.assertEqual(repros, {
+            "test_export.py::test_setup_and_move_the_image": f"MCP_TEST_ARGS='-k test_setup_and_move_the_image' {run}test_export.py",
+            "test_export.py::test_desktop_player_draws_the_layer":
+                "MCP_TEST_ARGS='-k test_setup_and_move_the_image -k test_source_export -k test_desktop_player_draws_the_layer' "
+                f"{run}test_export.py",
+            "test_export.py::test_a_level_plays": f"{run}test_export.py",
+            "test_split.py::test_after": f"MCP_TEST_ARGS='-k test_setup -k test_after' {run}test_split.py",
+            "test_split.py::test_gate_b": f"MCP_TEST_ARGS='-k test_gate_b' {run}test_split.py",
+            "test_alone.py::test_b": f"MCP_TEST_ARGS='-k test_b' {run}test_alone.py",
+            # every shard runs with JASPER_SLOW_TESTS=1 (tools/ci/mcp_shard.sh)
+            "test_cpp.py::test_cpp": f"JASPER_SLOW_TESTS=1 {run}test_cpp.py",
+            "test_gone.py::test_x": f"MCP_TEST_ARGS='-k test_x' {run}test_gone.py",
+        })
+
+    def test_a_nightly_mcp_test_reproduces_with_its_slow_builds_on(self):
+        repros = self.mcp_repros(NIGHTLY_MCP_REPRO)
+        run = "tools/build.sh mcp-tests tools/mcp/tests/"
+        self.assertEqual(repros["test_export.py::test_desktop_player_draws_the_layer"],
+                         "JASPER_SLOW_BUILD=1 MCP_TEST_ARGS='-k test_setup_and_move_the_image -k test_source_export "
+                         f"-k test_desktop_player_draws_the_layer' {run}test_export.py")
+        self.assertEqual(repros["test_export.py::test_a_level_plays"], f"JASPER_SLOW_BUILD=1 {run}test_export.py")
+        # a file that does not read it runs as on a PR
+        self.assertEqual(repros["test_split.py::test_after"], f"MCP_TEST_ARGS='-k test_setup -k test_after' {run}test_split.py")
+        # the nightly lane named by JASPER_CI_LANE in the job's environment
+        repros = self.mcp_repros(MCP_REPRO, {"JASPER_CI_LANE": "nightly"})
+        self.assertEqual(repros["test_export.py::test_a_level_plays"], f"JASPER_SLOW_BUILD=1 {run}test_export.py")
+
+    def test_the_opt_ins_an_mcp_lane_ran_with(self):
+        self.assertEqual(report.mcp_opt_ins(MCP_REPRO, {}), {"JASPER_SLOW_TESTS": "1"})
+        self.assertEqual(report.mcp_opt_ins(NIGHTLY_MCP_REPRO, {}), {"JASPER_SLOW_BUILD": "1", "JASPER_SLOW_TESTS": "1"})
+        self.assertEqual(report.mcp_opt_ins("JASPER_SLOW_BUILD=0 " + NIGHTLY_MCP_REPRO, {}), {"JASPER_SLOW_TESTS": "1"})
+        self.assertEqual(report.mcp_opt_ins(MCP_REPRO, {"JASPER_SLOW_BUILD": "1"}), {"JASPER_SLOW_BUILD": "1", "JASPER_SLOW_TESTS": "1"})
+        self.assertEqual(report.mcp_opt_ins("JASPER_SLOW_BUILD=1 tools/build.sh mcp-tests", {}), {"JASPER_SLOW_BUILD": "1"})
+        self.assertEqual(report.mcp_opt_ins("tools/build.sh mcp-tests", {"MCP_WEB_BUILD": "1"}), {})
 
     def test_mcp_lane_names_its_crash_reports_and_build_ids(self):
         shutil.copy(FIXTURES / "mcp" / "mcp.json", self.results / "mcp.json")
