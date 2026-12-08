@@ -1840,7 +1840,15 @@ it; the next run's `changes` reads it.
   `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
   `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), saved when the test fails on the
   file's editor or as the test's own editor closes; at most 16 MiB a shard. A passing test keeps nothing.
-  The comment names them under the failure.
+  The comment names them under the failure. Its excerpt leaves out the lines the audio backends print on a
+  runner with no sound card (ALSA, JACK: `tools/ci/report.py` `AUDIO_NOISE_RE`, one line counts them) and,
+  when still long, keeps the traceback's last frame and the exception line, then the end of the editor's
+  stderr tail.
+- **An MCP test's Reproduce** runs it as it ran: after the tests of its file before it (one `-k` each, in
+  source order; they share its editor), unless the file's `TESTS_INDEPENDENT` covers it; with no `-k` when
+  that is the whole file; and with each of `JASPER_SLOW_BUILD`, `JASPER_SLOW_TESTS` the file reads that the
+  lane ran with (`tools/ci/mcp_shard.sh` sets `JASPER_SLOW_TESTS=1`, and `JASPER_SLOW_BUILD=1` in the
+  nightly).
 
 ```sh
 gh pr checks <N> --watch                       # wait for Check

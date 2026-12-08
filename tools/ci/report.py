@@ -30,7 +30,9 @@ JASPER_CI_REPORT_AUTHOR (default github-actions[bot]). Standard library only.
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as dt
+import fnmatch
 import json
 import os
 import posixpath
@@ -304,11 +306,88 @@ def narrow_ctest(base: str, result_stem: str, test: str) -> str:
     return f"{join_env(env, rest)} && tools/build.sh exec linux ctest --test-dir {tree} -R {regex} --output-on-failure"
 
 
-def narrow_mcp(test_file: str, test: str | None) -> str:
-    path = f"tools/mcp/tests/{Path(test_file).name}"
-    if test:
-        return f"MCP_TEST_ARGS={shlex.quote('-k ' + test)} tools/build.sh mcp-tests {path}"
-    return f"tools/build.sh mcp-tests {path}"
+MCP_TESTS = Path(__file__).resolve().parents[2] / "tools" / "mcp" / "tests"
+# the MCP suite's opt-ins a test reads (tools/build.sh forwards them into the image)
+MCP_OPT_INS = ("JASPER_SLOW_BUILD", "JASPER_SLOW_TESTS")
+
+
+def mcp_opt_ins(repro_base: str, env: dict) -> dict[str, str]:
+    """The opt-ins an MCP lane's tests ran with: the lane's command's own NAME=value words over the job's
+    environment, and for tools/ci/mcp_shard.sh what it sets itself (JASPER_SLOW_TESTS=1; JASPER_SLOW_BUILD=1
+    in the nightly lane, MCP_WEB_BUILD=1 or JASPER_CI_LANE=nightly, unless JASPER_SLOW_BUILD is set)."""
+    cmd_env, rest = split_env(repro_base)
+    seen = {**{k: v for k, v in env.items() if isinstance(v, str)}, **dict(cmd_env)}
+    values = {name: seen.get(name, "") for name in MCP_OPT_INS}
+    if re.match(r"tools/ci/mcp_shard\.sh(?=\s|$)", rest):
+        nightly = seen.get("MCP_WEB_BUILD") == "1" or seen.get("JASPER_CI_LANE", "mcp") == "nightly"
+        values["JASPER_SLOW_BUILD"] = values["JASPER_SLOW_BUILD"] or ("1" if nightly else "0")
+        values["JASPER_SLOW_TESTS"] = "1"
+    return {k: v for k, v in values.items() if v not in ("", "0")}
+
+
+_MCP_SHARD: list = []
+
+
+def _load_mcp_shard():
+    """tools/mcp/shard.py (TESTS_INDEPENDENT), or None where only tools/ci is checked out (then every test
+    counts as sharing its file's editor: more tests in the repro, never too few)"""
+    if not _MCP_SHARD:
+        import importlib.util
+        path = Path(__file__).resolve().parents[1] / "mcp" / "shard.py"
+        name = "ci_mcp_shard_of_report"
+        spec = importlib.util.spec_from_file_location(name, path) if path.is_file() else None
+        module = None
+        if spec is not None:
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module   # (its dataclasses look their module up there)
+            try:
+                spec.loader.exec_module(module)
+            except Exception as error:  # noqa: BLE001  (a repro of more tests beats no report)
+                print(f"report.py: tools/mcp/shard.py did not load: {error!r}", file=sys.stderr)
+                module = None
+        _MCP_SHARD.append(module)
+    return _MCP_SHARD[0]
+
+
+def mcp_file_tests(path: Path) -> tuple[list[str], list[str], set[str]]:
+    """A test file's tests in run order (tools/mcp/run_tests.py: source order), its TESTS_INDEPENDENT patterns,
+    and which MCP_OPT_INS its code reads (a string constant of that name: os.environ.get("JASPER_SLOW_BUILD"))."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, SyntaxError, ValueError):
+        return [], [], set()
+    tests = [node.name for node in sorted((n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+                                           and n.name.startswith("test_")), key=lambda n: n.lineno)]
+    reads = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and node.value in MCP_OPT_INS}
+    shard = _load_mcp_shard()
+    try:
+        patterns = shard.independent_patterns(path) if shard else []
+    except (OSError, SyntaxError, ValueError):
+        patterns = []
+    return tests, patterns, reads
+
+
+def narrow_mcp(test_file: str, test: str | None, opt_ins: dict[str, str] | None = None,
+               tests_dir: Path | None = None) -> str:
+    """The command that runs one MCP test again as it ran. A file's tests share one editor and run in source
+    order, so a test also needs the ones before it: they are selected too (one -k each), unless the file's
+    TESTS_INDEPENDENT covers the test (it alone), and when that is every test of the file it runs whole.
+    The opt-ins the lane ran with that the file reads come first (without JASPER_SLOW_BUILD=1 its game
+    builds skip)."""
+    name = Path(test_file).name
+    path = f"tools/mcp/tests/{name}"
+    tests, patterns, reads = mcp_file_tests(Path(tests_dir or MCP_TESTS) / name)
+    env = " ".join(f"{k}={shlex.quote(v)}" for k, v in (opt_ins or {}).items() if k in reads)
+    prefix = env + " " if env else ""
+    if not test:
+        return f"{prefix}tools/build.sh mcp-tests {path}"
+    selected = [test]
+    if test in tests and not any(fnmatch.fnmatchcase(test, p) for p in patterns):
+        selected = [t for t in tests[:tests.index(test)] if not any(fnmatch.fnmatchcase(t, p) for p in patterns)] + [test]
+        if selected == tests:
+            return f"{prefix}tools/build.sh mcp-tests {path}"
+    args = " ".join(f"-k {t}" for t in selected)
+    return f"{prefix}MCP_TEST_ARGS={shlex.quote(args)} tools/build.sh mcp-tests {path}"
 
 
 # ---------------------------------------------------------------------------
@@ -412,8 +491,51 @@ def parse_ctest_junit(root: ET.Element, path: Path, repro_base: str) -> tuple[di
     return tests, failures
 
 
-def parse_mcp_json(path: Path, repro_base: str, logs: list[Path] = ()) -> tuple[dict, list[dict], list[dict]]:
-    """run_tests.py --json: failed and crashed tests, the counts, and the files --suite ci left out."""
+# what the editor's audio backends print to stderr on a machine with no sound card or JACK server (every CI
+# runner), dozens of lines into each failed test's editor stderr tail: harmless, and they buried the failure
+AUDIO_NOISE_RE = re.compile(r"^(?:ALSA lib [\w.-]+:\d+:\(\w+\) .*"
+                            r"|Cannot connect to server socket err = .*"
+                            r"|Cannot connect to server request channel"
+                            r"|jack server is not running or cannot be started"
+                            r"|JackShmReadWritePtr::~JackShmReadWritePtr - Init not done for -?\d+, skipping unlock)$")
+
+
+def without_audio_noise(lines: list[str]) -> list[str]:
+    """The lines without AUDIO_NOISE_RE's, one line saying how many went where the first was."""
+    kept, dropped, at = [], 0, -1
+    for line in lines:
+        if AUDIO_NOISE_RE.match(line.strip()):
+            dropped += 1
+            at = len(kept) if at < 0 else at
+        else:
+            kept.append(line)
+    if dropped:
+        kept.insert(at, f"({dropped} audio backend line{'s' if dropped != 1 else ''} left out: ALSA, JACK)")
+    return kept
+
+
+def mcp_excerpt(lines: list[str]) -> list[str]:
+    """A failed MCP test's output for its excerpt: without_audio_noise, and when still too long, the
+    traceback's last frame and the exception line, then the end of what follows (the editor's stderr tail,
+    newest last)."""
+    kept = without_audio_noise(lines)
+    if len(kept) <= EXCERPT_LINES:
+        return kept
+    frames = [i for i, line in enumerate(kept) if PY_FRAME_RE.match(line)]
+    start = frames[-1] if frames else 0
+    # the exception line: the first unindented line after the last frame (its source line and carets are indented)
+    end = next((i for i in range(start + 1, len(kept)) if kept[i][:1].strip()), start) if frames else start
+    # earlier frames, whole, while they fit in a third
+    head = min(i for i in frames + [start] if i >= start - max(0, EXCERPT_LINES // 3 - (end - start + 1)))
+    room = max(0, EXCERPT_LINES - (end + 1 - head) - 1)
+    rest = kept[end + 1:]
+    return kept[head:end + 1] + ([f"… {len(rest) - room} lines"] + rest[len(rest) - room:] if len(rest) > room else rest)
+
+
+def parse_mcp_json(path: Path, repro_base: str, logs: list[Path] = (), opt_ins: dict[str, str] | None = None,
+                   tests_dir: Path | None = None) -> tuple[dict, list[dict], list[dict]]:
+    """run_tests.py --json: failed and crashed tests, the counts, and the files --suite ci left out.
+    opt_ins: mcp_opt_ins of the lane, for the repro commands; tests_dir: where the test files are."""
     tests = {"ran": 0, "failed": 0, "skipped": 0, "disabled": 0}
     data = load_json(path, max_bytes=64 * 1024 * 1024)
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
@@ -434,7 +556,8 @@ def parse_mcp_json(path: Path, repro_base: str, logs: list[Path] = ()) -> tuple[
             file, _, test = name.partition("::")
             detail = str(r.get("detail", ""))
             failures.append(make_failure("test", name, f"tools/mcp/tests/{Path(file).name}",
-                                         relative_text(tail(detail.splitlines(), EXCERPT_LINES)), narrow_mcp(file, test)))
+                                         relative_text("\n".join(mcp_excerpt(detail.splitlines()))),
+                                         narrow_mcp(file, test, opt_ins, tests_dir)))
     log_lines = []
     for log in logs:
         log_lines += read_lines(log)
@@ -450,8 +573,8 @@ def parse_mcp_json(path: Path, repro_base: str, logs: list[Path] = ()) -> tuple[
             block = log_lines[start:end]
         tests["failed"] += 1
         failures.append(make_failure("test", f"{label} crashed", f"tools/mcp/tests/{file}" if file else "",
-                                     relative_text(tail(block, EXCERPT_LINES)) or label,
-                                     narrow_mcp(file, None) if file else repro_base))
+                                     relative_text(tail(without_audio_noise(block), EXCERPT_LINES)) or label,
+                                     narrow_mcp(file, None, opt_ins, tests_dir) if file else repro_base))
     left_out = [{"file": str(x.get("file", "")), "reason": str(x.get("reason", ""))}
                 for x in data.get("left_out") or [] if isinstance(x, dict)]
     return tests, failures, left_out
@@ -910,7 +1033,7 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
                 add(counts)
                 failures += found
             elif path.suffix == ".json" and path.name.startswith("mcp") and "seconds" not in path.name:
-                counts, found, left = parse_mcp_json(path, repro, logs)
+                counts, found, left = parse_mcp_json(path, repro, logs, mcp_opt_ins(repro, env))
                 add(counts)
                 failures += found
                 left_out += left
