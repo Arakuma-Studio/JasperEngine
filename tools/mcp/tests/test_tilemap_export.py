@@ -88,6 +88,9 @@ async def test_setup_and_move_the_image(ed: Editor):
     made = await ed.call("create_scene", name="Map", type="2d", path="scenes/Map")
     sid = made["scene"]["id"]
     await ed.call("select_scene", scene=sid)
+    # the exported game draws its world through a camera of its own (no-camera spec, #798): without
+    # one the player shows nothing
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", select=False)
     painted = await ed.call("edit_tilemap", scene=sid, create={"name": "World"}, tileset=TILESET,
                             ops=[{"op": "fill", "tile": 0, "from": [-80, -50], "to": [80, 50]}], return_grid=False)
     layer = painted["tilemap"]["id"]

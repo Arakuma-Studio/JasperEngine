@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests of tools/ci/time_budget.py and its use by tools/ci/report.py
-(python3 -I tools/ci/test_time_budget.py). Fixtures are written by the tests themselves."""
+(python3 -I tools/ci/test_time_budget.py). Fixtures are written by the tests themselves, except
+fixtures/report/time/nightly-47977589788.json (tools/ci/test_report.py says where it comes from)."""
 
 from __future__ import annotations
 
@@ -9,10 +10,12 @@ import json
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+NIGHTLY = HERE / "fixtures" / "report" / "time" / "nightly-47977589788.json"
 
 
 def load(name: str, file: str):
@@ -130,6 +133,177 @@ class Check(unittest.TestCase):
         self.assertIn("Math.Add", text)
         self.assertIn("tools/ci/time_budget.py allow core Math.Add 11", text)
         self.assertIn("--reason", text)
+
+
+def test_files(directory: Path, files: dict[str, str]) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (directory / name).write_text(textwrap.dedent(text))
+    return directory
+
+
+def nightly_tests(fixture: dict, directory: Path) -> Path:
+    """The fixture's MCP files as they were declared: CI = True or not, and a JASPER_SLOW_BUILD gate in
+    the tests that had one"""
+    tests: dict[str, set[str]] = {}
+    for lane in fixture["lanes"].values():
+        for name in lane:
+            file, test = name.split("::")
+            tests.setdefault(file, set()).add(test)
+    files = {}
+    for file, names in tests.items():
+        declared = fixture["files"][file]
+        lines = ["import os", "", "CI = True" if declared["ci"] else 'CI_EXCLUDED = "long-running"', ""]
+        for test in sorted(names):
+            lines += [f"async def {test}(ed):",
+                      '    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):\n        return' if test in declared["slow"]
+                      else "    pass", ""]
+        files[file] = "\n".join(lines)
+    return test_files(directory, files)
+
+
+class NotJudged(unittest.TestCase):
+    """The MCP tests PR and merge-queue shards never run have no PR budget unless an entry names them"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.tests = test_files(self.tmp / "tests", {
+            "test_long.py": """\
+                CI_EXCLUDED = "long-running (about an hour); in the nightly"
+
+                async def test_golden(ed):
+                    pass
+                """,
+            "test_export.py": """\
+                \"\"\"Set JASPER_SLOW_BUILD=1 to build the players.\"\"\"
+                import os
+
+                CI = True
+                SLOW_BUILD = os.environ.get("JASPER_SLOW_BUILD", "") not in ("", "0")
+
+                def _slow():
+                    return os.environ.get("JASPER_SLOW_BUILD") == "1"
+
+                def _needs_player():
+                    if not _slow():
+                        raise RuntimeError("skip")
+
+                async def test_inline(ed):
+                    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
+                        return
+
+                async def test_constant(ed):
+                    if not SLOW_BUILD:
+                        return
+
+                async def test_helper_of_a_helper(ed):
+                    _needs_player()
+
+                async def test_quick(ed):
+                    \"\"\"Not the JASPER_SLOW_BUILD=1 build: its docstring only names it.\"\"\"
+                """,
+        })
+
+    def test_files_outside_the_ci_suite_and_game_builds_are_named_with_why(self):
+        names = ["test_long.py::test_golden", "test_export.py::test_inline", "test_export.py::test_constant",
+                 "test_export.py::test_helper_of_a_helper", "test_export.py::test_quick", "test_gone.py::test_x"]
+        self.assertEqual(ttb.not_judged(names, self.tests), {
+            "test_long.py::test_golden": "not_in_ci", "test_export.py::test_inline": "slow_build",
+            "test_export.py::test_constant": "slow_build", "test_export.py::test_helper_of_a_helper": "slow_build"})
+        # no sources (the report job checks out tools/ci only): nothing is left out
+        self.assertEqual(ttb.not_judged(names, self.tmp / "none"), {})
+
+    def test_they_take_no_cap_but_an_entry_of_their_own_still_budgets_one(self):
+        tests = {"test_long.py::test_golden": 900.0, "test_export.py::test_inline": 700.0, "test_a.py::test_long": 260.0}
+        exempt = {"test_long.py::test_golden": "not_in_ci", "test_export.py::test_inline": "slow_build",
+                  "test_a.py::test_long": "slow_build"}
+        over = ttb.check(BUDGET, "mcp", tests, exempt)
+        self.assertEqual([(f["kind"], f["name"], f["budget"]) for f in over], [("test", "test_a.py::test_long", 100)])
+
+    def test_a_files_cap_counts_its_judged_tests_only(self):
+        tests = {"test_export.py::test_inline": 700.0, "test_export.py::test_quick": 59.0}
+        self.assertEqual(ttb.check(BUDGET, "mcp", tests, {"test_export.py::test_inline": "slow_build"}), [])
+        tests["test_export.py::test_constant"] = 59.0
+        tests["test_export.py::test_helper_of_a_helper"] = 10.0
+        over = ttb.check(BUDGET, "mcp", tests, {"test_export.py::test_inline": "slow_build"})
+        self.assertEqual([(f["kind"], f["name"], f["seconds"]) for f in over], [("file", "test_export.py", 128.0)])
+
+    def test_a_shard_that_ran_them_gives_the_caps_the_tolerance(self):
+        # a nightly shard (it ran what PR shards never run) is loaded by those: a CI-suite test there may take
+        # its cap times the tolerance, as an entry may; in a PR shard the cap holds
+        results = self.tmp / "results"
+        results.mkdir()
+        js = mcp_json(results / "mcp.json", {"test_export.py::test_quick": ("pass", 85.0), "test_b.py::test_y": ("pass", 95.0)})
+        pr = ttb.lane_summary("mcp-3", [js], "tools/ci/mcp_shard.sh 3 build/ci-plan", BUDGET, self.tests)
+        self.assertEqual([f["name"] for f in pr["over"]], ["test_b.py::test_y", "test_export.py::test_quick"])
+        self.assertNotIn("not_judged", pr)
+        mcp_json(js, {"test_export.py::test_quick": ("pass", 85.0), "test_b.py::test_y": ("pass", 95.0),
+                      "test_export.py::test_inline": ("pass", 700.0), "test_long.py::test_golden": ("fail", 30.4)})
+        nightly = ttb.lane_summary("mcp-3", [js], "tools/ci/mcp_shard.sh 3 build/ci-plan", BUDGET, self.tests)
+        self.assertEqual([f["name"] for f in nightly["over"]], ["test_b.py::test_y"])
+        self.assertEqual(nightly["not_judged"], {"not_in_ci": {"tests": 1, "seconds": 30}, "slow_build": {"tests": 1, "seconds": 700}})
+
+    def test_the_line_says_how_many_and_why(self):
+        line = ttb.render_not_judged({"not_in_ci": {"tests": 183, "seconds": 6130.4}, "slow_build": {"tests": 40, "seconds": 3870}})
+        self.assertIn("183 tests (6,130 s) of files outside the CI suite", line)
+        self.assertIn("40 tests (3,870 s) that build a real game", line)
+        self.assertIn("time-budget.json", line)
+        self.assertEqual(ttb.render_not_judged({}), "")
+
+
+class Nightly1208(unittest.TestCase):
+    """The nightly of 2026-12-08 (run 47977589788): its budget section listed 27 findings in 8 shards, 24 of
+    them tests PR shards never run (files outside the CI suite, game builds) against the PR caps; of the CI
+    suite's three, one took over twice its budget"""
+
+    def setUp(self):
+        self.fixture = json.loads(NIGHTLY.read_text())
+        self.tests = nightly_tests(self.fixture, Path(tempfile.mkdtemp()) / "tests")
+
+    def test_without_the_rule_the_fixture_is_the_reports_section(self):
+        found = sorted((f["kind"], f["name"]) for lane in self.fixture["lanes"].values()
+                       for f in ttb.check(self.fixture["budget"], "mcp", lane))
+        self.assertEqual(found, [
+            ("file", "test_audio_module_compile.py"),
+            ("file", "test_build.py"),
+            ("file", "test_build_parity.py"),
+            ("file", "test_compile_without_modules.py"),
+            ("file", "test_html_ui_examples.py"),
+            ("test", "test_audio_module_compile.py::test_a_compile_build_without_the_features_leaves_the_module_out"),
+            ("test", "test_build.py::test_desktop_build_and_run"),
+            ("test", "test_build_parity.py::test_compile_and_prebuilt_match"),
+            ("test", "test_compile_without_modules.py::test_a_compile_build_that_needs_no_module_builds_and_runs"),
+            ("test", "test_cpp_reload.py::test_cpp_reload_keeps_state"),
+            ("test", "test_foliage_export.py::test_prebuilt_lite_player_draws_foliage"),
+            ("test", "test_html_ui_effects_export.py::test_desktop_player_draws_the_effects"),
+            ("test", "test_html_ui_examples.py::test_dialogue_play_golden"),
+            ("test", "test_html_ui_examples.py::test_hud_play_golden"),
+            ("test", "test_html_ui_examples.py::test_inventory_play_golden"),
+            ("test", "test_html_ui_examples.py::test_loading_play_golden"),
+            ("test", "test_html_ui_examples.py::test_main_menu_play_golden"),
+            ("test", "test_html_ui_examples.py::test_quest_log_play_golden"),
+            ("test", "test_html_ui_examples.py::test_settings_play_golden"),
+            ("test", "test_html_ui_examples.py::test_shop_play_golden"),
+            ("test", "test_html_ui_examples.py::test_video_menu_play_golden"),
+            ("test", "test_html_ui_video_export.py::test_desktop_build_plays_the_video"),
+            ("test", "test_hub.py::test_create_from_templates"),
+            ("test", "test_physics_2d.py::test_exported_player_runs_the_car"),
+            ("test", "test_post_fx_golden.py::test_cavity"),
+            ("test", "test_shader_library.py::test_cli_library_matrix_all_backends"),
+            ("test", "test_stochastic_tiling.py::test_lit_tiling_and_offset")])
+
+    def test_only_the_ci_suite_test_over_twice_its_budget_is_left(self):
+        found, not_judged = [], {}
+        for lane, tests in self.fixture["lanes"].items():
+            path = Path(tempfile.mkdtemp()) / "mcp.json"
+            mcp_json(path, {n: ("pass", s) for n, s in tests.items()})
+            summary = ttb.lane_summary(lane, [path], f"tools/ci/mcp_shard.sh {lane[4:]} build/ci-plan", self.fixture["budget"], self.tests)
+            found += [(lane, f["kind"], f["name"], f["seconds"], f["budget"]) for f in summary["over"]]
+            for key, count in summary.get("not_judged", {}).items():
+                tests_before, seconds_before = not_judged.get(key, (0, 0))
+                not_judged[key] = (tests_before + count["tests"], seconds_before + count["seconds"])
+        self.assertEqual(found, [("mcp-13", "test", "test_cpp_reload.py::test_cpp_reload_keeps_state", 423.3, 95)])
+        self.assertEqual(not_judged, {"not_in_ci": (183, 6131), "slow_build": (40, 3871)})
 
 
 class Edit(unittest.TestCase):

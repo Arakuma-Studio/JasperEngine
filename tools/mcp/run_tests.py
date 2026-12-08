@@ -21,6 +21,9 @@ Module variable PREBUILT_PLAYERS = ["glcore-release", ...] names the prebuilt pl
 file's tests build games with (tools/mcp/build_cache.py): with JASPER_SLOW_BUILD=1 and no -k, the
 run starts building them (once, for every worker) as it starts, and -j N starts such a file once
 its runtimes are built (the other files run meanwhile).
+Module variable AFTER_PLAYER_BUILDS = "why" marks a file whose tests compile (C++ scripts, the shader
+library's matrix): -j N starts it while that build is not running nor still to come, so its compiles
+do not share the CPUs with it. A runtime that only waits for a release's archive holds nothing back.
 With -j N the longest files start first, by each file's wall time in the last unfiltered run
 (build/test-results/mcp-file-seconds.json, JASPER_MCP_FILE_SECONDS; files it has no time for go
 first, in their order): a long file never starts last and alone.
@@ -284,6 +287,15 @@ def ci_excluded(path: Path) -> str | None:
     return None
 
 
+def after_player_builds(path: Path) -> str | None:
+    """A module-level AFTER_PLAYER_BUILDS = "why" (the file's tests compile: it starts once the run's
+    prebuilt player runtimes are not being built)."""
+    value = _module_assignments(path).get("AFTER_PLAYER_BUILDS")
+    if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.strip():
+        return value.value.strip()
+    return None
+
+
 def prebuilt_players(files: list[Path]) -> list[str]:
     """The prebuilt player runtimes the files declare (PREBUILT_PLAYERS = ["glcore-release", ...]:
     their tests build games with them, tools/mcp/build_cache.py), in the order the run needs them."""
@@ -502,6 +514,7 @@ def main() -> int:
     os.environ.setdefault("JASPER_MCP_SESSION", f"{os.getpid()}-{int(time.time())}")
     prewarm = None
     ready: dict[str, threading.Event] = {}
+    quiet: threading.Event | None = None
     if not (args.fake or args.url or args.k) and os.environ.get("JASPER_SLOW_BUILD", "") not in ("", "0"):
         wanted = prebuilt_players(files)
         if wanted:
@@ -509,7 +522,8 @@ def main() -> int:
             print(f"run_tests: building the prebuilt player runtime(s) {', '.join(wanted)} as the run starts "
                   f"(tools/mcp/build_cache.py, {build_cache.shared_root() or build_cache.cache_root()})", flush=True)
             ready = {name: threading.Event() for name in wanted}
-            prewarm = threading.Thread(target=build_cache.prewarm, args=(wanted, ready), daemon=True)
+            quiet = threading.Event()
+            prewarm = threading.Thread(target=build_cache.prewarm, args=(wanted, ready, quiet), daemon=True)
             prewarm.start()
 
     tmp = Path(tempfile.mkdtemp(prefix="jasper-mcp-results-"))
@@ -576,11 +590,16 @@ def main() -> int:
                        "editors": written.get("editors", [])})
         return chunk, p.returncode, out, results
 
-    # -j N: each worker takes the first chunk whose runtimes are built, and waits while only chunks
-    # that wait for one are left (the prewarm sets every event, built or failed): a test's own time and
-    # TIMEOUT never hold the wait (nightly 46746928762: 57 min waits in export tests, one timed out);
-    # a GPU chunk when one of the GPU's displays is free
+    # -j N: each worker takes the first chunk whose runtimes are built (an AFTER_PLAYER_BUILDS one: while
+    # none is being built or still to come), and waits while only chunks that wait are left (the prewarm
+    # sets every event, built or failed, and `quiet` as it ends): a test's own time and TIMEOUT never hold
+    # the wait (nightly 46746928762: 57 min waits in export tests, one timed out); a GPU chunk when one of
+    # the GPU's displays is free
     needs = {c.file: [n for n in prebuilt_players([c.file]) if n in ready] for c in chunks} if ready else {}
+    after_builds = {c.file for c in chunks if after_player_builds(c.file)} if quiet is not None else set()
+    if after_builds:
+        print(f"run_tests: {', '.join(sorted(f.name for f in after_builds))} start(s) while no prebuilt player "
+              "runtime is being built (AFTER_PLAYER_BUILDS)", flush=True)
     queue = list(enumerate(chunks))
     queue_lock = threading.Lock()
     free_displays = list(gpu_displays)
@@ -593,7 +612,8 @@ def main() -> int:
                 eligible = [(i, item) for i, item in enumerate(queue)
                             if not (gpu_env and item[1].lane == "gpu" and gpu_displays and not free_displays)]
                 for i, (index, c) in eligible:
-                    if all(ready[n].is_set() for n in needs.get(c.file, ())):
+                    if all(ready[n].is_set() for n in needs.get(c.file, ())) and \
+                            (c.file not in after_builds or quiet.is_set()):
                         break
                 else:
                     i, (index, c) = None, (None, None)

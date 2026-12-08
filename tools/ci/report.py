@@ -1104,7 +1104,12 @@ def sanitise_time(data: dict) -> dict | None:
                 or not TIME_NAME_RE.match(f["name"]) or number_field(f.get("seconds")) is None or number_field(f.get("budget")) is None:
             continue
         over.append({"kind": f["kind"], "name": f["name"], "seconds": number_field(f["seconds"]), "budget": number_field(f["budget"])})
-    return {"suite": data["suite"], "seconds": int_field(data.get("seconds")), "complete": data.get("complete") is True, "over": over[:20]}
+    not_judged = {}
+    for key, count in (data.get("not_judged") if isinstance(data.get("not_judged"), dict) else {}).items():
+        if isinstance(key, str) and re.match(r"^[a-z_]{1,20}$", key) and isinstance(count, dict) and len(not_judged) < 10:
+            not_judged[key] = {"tests": int_field(count.get("tests")), "seconds": number_field(count.get("seconds")) or 0.0}
+    return {"suite": data["suite"], "seconds": int_field(data.get("seconds")), "complete": data.get("complete") is True, "over": over[:20],
+            "not_judged": not_judged}
 
 
 def load_reports(directory: Path) -> dict[str, dict]:
@@ -1525,14 +1530,22 @@ def time_section(reports: dict[str, dict], label) -> list[str]:
     if budget is None:
         return []
     lines = []
+    not_judged: dict[str, dict] = {}
     for name, t in sorted(times.items()):
         if t["over"]:
             lines += [f"{md(label(name))}:"] + tb.render(t["over"], t["suite"])
+        for key, count in t.get("not_judged", {}).items():
+            entry = not_judged.setdefault(key, {"tests": 0, "seconds": 0.0})
+            entry["tests"] += count["tests"]
+            entry["seconds"] += count["seconds"]
     for total in tb.check_totals(budget, list(times.values())):
         lines += tb.render([total], total["name"])
+    # (what took no cap is counted, so that nothing leaves the report silently)
+    note = tb.render_not_judged(not_judged)
     if not lines:
-        return []
-    return ["**Test time over budget** (advisory, not counted by `Check`; `tools/ci/time-budget.json`):", ""] + lines[:60] + [""]
+        return [f"**Test time**: nothing over budget. {note}", ""] if note else []
+    return ["**Test time over budget** (advisory, not counted by `Check`; `tools/ci/time-budget.json`):", ""] + lines[:60] \
+        + ([note] if note else []) + [""]
 
 
 # ---------------------------------------------------------------------------

@@ -622,8 +622,10 @@ async def test_check_findings(ed: Editor):
 
 
 async def test_2d_hierarchy_order(ed: Editor):
-    await ed.call("create_scene", name="Lines2D", path=SCENE_2D, type="2D")
+    scene = (await ed.call("create_scene", name="Lines2D", path=SCENE_2D, type="2D"))["scene"]["id"]
     S["scene"] = SCENE_2D
+    # a 2D scene draws its sprites and trails through a camera of its own (no-camera spec, #798)
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera")
     # a red trail, then a later white sprite over it: the sprite wins where they overlap
     mover = find_key(await ed.call("create_entity", type="empty", name="Runner", position=[100, 250, 0]), "entity_id", "id")
     trail = find_key(await ed.call("create_entity", type="trail_renderer", name="RunnerTrail", parent="Runner"), "entity_id", "id")

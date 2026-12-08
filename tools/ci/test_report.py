@@ -32,6 +32,11 @@ Fixtures in tools/ci/fixtures/report/, and where each comes from:
   mcp/mcp-shard-passing-error.log
                             trimmed from CI run 47773864846's mcp (5) log: a passing test that prints a tool's
                             "error: project_unavailable ..." before its PASS line, a failed test, the gate
+  time/nightly-47977589788.json
+                            from the 2026-12-08 nightly (run 47977589788, issue #36): its MCP shards' test seconds
+                            (mcp.json) of the files its budget section named or that PR shards never run, each
+                            file's declaration then (CI = True, its tests reading JASPER_SLOW_BUILD) and the
+                            tools/ci/time-budget.json entries then
   web/web-gate.log, web/web/sample-project.log
                             a real tools/web/browser_gate.py run in the web image on a page logging
                             a console error
@@ -56,6 +61,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -1318,6 +1324,48 @@ class IssueWiringTest(unittest.TestCase):
         self.assertIn("is green: https://github.com/o/r/actions/runs/99", calls[1]["--body-file"])
         args, _ = self.run_step(step, True, [["issue list", "", 0]])
         self.assertEqual([a[:2] for a in args], [["issue", "list"]])
+
+
+class NightlyTimeTest(unittest.TestCase):
+    """The nightly's test-time section (run 47977589788): the tests PR and merge-queue shards never run are
+    counted in a line, not listed against the PR caps"""
+
+    def test_the_section_lists_the_ci_suite_and_counts_the_rest(self):
+        fixture = json.loads((FIXTURES / "time" / "nightly-47977589788.json").read_text())
+        with tempfile.TemporaryDirectory(prefix="nightly-time-") as tmp:
+            tmp = Path(tmp)
+            sources = tmp / "tests"
+            sources.mkdir()
+            names: dict[str, set[str]] = {}
+            for tests in fixture["lanes"].values():
+                for name in tests:
+                    names.setdefault(name.split("::")[0], set()).add(name.split("::")[1])
+            for file, tests in names.items():
+                declared = fixture["files"][file]
+                lines = ["import os", "CI = True" if declared["ci"] else 'CI_EXCLUDED = "long-running"']
+                for test in sorted(tests):
+                    gate = 'os.environ.get("JASPER_SLOW_BUILD")' if test in declared["slow"] else "None"
+                    lines += [f"async def {test}(ed):", f"    return {gate}"]
+                (sources / file).write_text("\n".join(lines) + "\n")
+            tb = report.time_budget()
+            tb.load_budget = lambda path=None: fixture["budget"]
+            tb.MCP_TESTS = sources
+            reports = {}
+            with mock.patch.object(report, "time_budget", lambda: tb):
+                for lane, tests in fixture["lanes"].items():
+                    results = tmp / lane
+                    results.mkdir()
+                    (results / "mcp.json").write_text(json.dumps(
+                        {"results": [{"name": n, "status": "pass", "seconds": t} for n, t in tests.items()]}))
+                    env = {"JASPER_CI_STATUS": "success", "JASPER_CI_REPRO": f"tools/ci/mcp_shard.sh {lane[4:]} build/ci-plan"}
+                    reports[lane] = report.sanitise_report(report.collect(lane, results, results / "out" / f"{lane}.json", env=env))
+                section = "\n".join(report.time_section(reports, lambda n: n))
+        listed = [line for line in section.splitlines() if line.startswith("- ")]
+        self.assertEqual(listed, ["- test `test_cpp_reload.py::test_cpp_reload_keeps_state`: 423 s, budget 95 s"])
+        for noise in ("test_build.py", "test_html_ui_examples.py", "test_shader_library.py", "test_post_fx_golden.py"):
+            self.assertNotIn(noise, section)
+        self.assertIn("183 tests (6,131 s) of files outside the CI suite", section)
+        self.assertIn("40 tests (3,871 s) that build a real game", section)
 
 
 if __name__ == "__main__":

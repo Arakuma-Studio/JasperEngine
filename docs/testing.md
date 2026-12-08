@@ -228,7 +228,12 @@ takes about a second. So an MCP test compiles only when the compile path is what
   its tests use (`PREBUILT_PLAYERS = ["glcore-release"]`). With `JASPER_SLOW_BUILD=1` and no
   `-k`, the runner starts building them as the run starts. It starts a file that needs one only
 once that runtime is built, and runs the other files meanwhile; when only such files are left, the workers wait
-  for it outside them, so no test's time or `TIMEOUT` holds the wait. A file whose tests name a runtime its
+  for it outside them, so no test's time or `TIMEOUT` holds the wait. A file whose own tests compile (C++
+  scripts or plugins built for Play, the shader library's compile matrix) declares
+  `AFTER_PLAYER_BUILDS = "why"`: it starts only while no runtime is being built or still to come, so its
+  compiles do not share the CPUs with that build (in the nightly's shards they took up to 4.6 times as long
+  beside it). A runtime that only waits for the release's archive builds nothing and holds nothing back;
+  a run without the builds (PR and merge-queue shards, `-k`) holds no file. A file whose tests name a runtime its
   `PREBUILT_PLAYERS` leaves out stops the CI suite. A test gets one
   with `await build_cache.player_runtime(ed, "glcore", "release")` (it waits under `ed.busy()`
   while another worker builds it) and points its editor at it with
@@ -1856,6 +1861,10 @@ gh run download <run> -p 'ci-report-*'         # its JSON, per lane
 files above a cap are listed with their measured seconds and a reason. `report.py collect` measures
 each lane's tests against it and the PR comment lists what is over, marked advisory: `Check` does not
 count it. A listed test may grow by `tolerance` (2: one runner measured the same tests 1.4 to 1.7 times another), a total by `total_tolerance` (1.5).
+The MCP tests PR and merge-queue shards never run (a file without `CI = True`, a test that reads
+`JASPER_SLOW_BUILD`: the nightly's long-running ones) take no cap: only an entry of their own budgets one,
+and the report counts them in one line. A shard that ran them (the nightly's) is loaded by their builds,
+so its other tests may take their cap times `tolerance` too.
 What is over gets cheaper (above, "Writing load-robust tests"; one owner per contract, a smaller check
 where it covers the same contract) or its budget raised in the PR, with the reason a reviewer reads:
 
