@@ -25,7 +25,8 @@
 //            crashTestParkedA/B/C, "Foreign park" (a raw pthread: no alternate stack, as Mesa's) in
 //            crashTestParkedForeign, "Blocked park" with every signal blocked; then segfaults
 //   heap_smash  (Linux, glibc's allocator) parks "Park A", overwrites a freed chunk's free-list links
-//            and allocates: glibc aborts inside malloc ("corrupted ... list") with its arena locked
+//            and allocates: glibc aborts inside malloc ("corrupted ... list") or faults following
+//            the smashed link, with its arena locked either way
 //
 // --journal configures a 16 KiB Gameplay Journal before the install and logs three entries
 // (test.one, test.two, test.three) before the mode runs.
@@ -354,7 +355,7 @@ int main(int argc, char** argv) {
         volatile uint64_t* links = reinterpret_cast<volatile uint64_t*>(freed);
         links[0] = 0x4141414141414141ull;
         links[1] = 0x4242424242424242ull;
-        // the next allocation walks the unsorted bin: glibc aborts, its arena lock held
+        // the next allocation walks the unsorted bin: glibc aborts or faults, its arena lock held
         char* again = static_cast<char*>(allocate(0x600));
         std::fprintf(stderr, "heap_smash: glibc did not abort (%p %p)\n", static_cast<void*>(guard), static_cast<void*>(again));
         return 1;

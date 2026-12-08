@@ -89,6 +89,9 @@ def main():
                     # Darwin can deliver SIGBUS for a pthread stack guard fault.
                     if sys.platform == "darwin" and mode in ("stack_overflow", "worker_stack_overflow"):
                         fatal_signals.add(signal.SIGBUS)
+                    # glibc either aborts on the smashed links or follows one and faults first
+                    if mode == "heap_smash":
+                        fatal_signals.add(signal.SIGSEGV)
                     reported_signal = int(re.search(r"^signal: (\d+)$", report, re.M)[1])
                     if mode == "chain_after_return":
                         # The first report is the handled SIGTRAP; the later SIGSEGV
