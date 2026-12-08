@@ -57,10 +57,10 @@ class Ui:
     def xdo(self, *args: str) -> str:
         return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
 
-    async def click(self, x: float, y: float, double: bool = False):
+    async def click(self, x: float, y: float):
         self.xdo("mousemove", str(int(x)), str(int(y)))
         await asyncio.sleep(0.3)
-        self.xdo("click", "--repeat", "2" if double else "1", "--delay", "80", "1")
+        self.xdo("click", "1")
         await asyncio.sleep(0.6)
 
     async def wheel(self, at, down: bool, notches: int):

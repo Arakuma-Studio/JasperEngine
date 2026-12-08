@@ -211,7 +211,7 @@ SokolObject::LoadingDesc::LoadingDesc(){
     loadingDescs++;
 }
 
-SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc){
+SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc), shaderIdentity(other.shaderIdentity){
     loadingDescs++;
 }
 
@@ -583,6 +583,7 @@ namespace {
 
 void SokolObject::setShader(ShaderRender* shader){
     loadingDesc().shader = shader->backend.get();
+    loadDesc.make().shaderIdentity = shader->identity;
     shaderInputs = 0;
     for (const ShaderStage& stage : shader->shaderData.stages){
         if (stage.type != ShaderStageType::VERTEX)
@@ -853,6 +854,13 @@ uint32_t SokolObject::getPipelineId(PipelineType pipType) const{
     return index < PIPELINE_TYPES ? pipelines[index].id : (uint32_t)SG_INVALID_ID;
 }
 
+uint32_t SokolObject::getPipelineSortKey(PipelineType pipType) const{
+    const int index = pipelineIndex(pipType);
+    if (index >= PIPELINE_TYPES || pipelines[index].id == SG_INVALID_ID)
+        return 0;
+    return SokolPipelineCache::sortKey(pipelines[index]);
+}
+
 void SokolObject::setImmediatePipelines(bool immediate){
     immediatePipelines = immediate;
 }
@@ -1120,6 +1128,7 @@ void SokolObject::checkVertexInputs(){
 bool SokolObject::endLoad(uint32_t types, const RenderState& state, int samples){
     loadState = state;
     checkVertexInputs();
+    const uint64_t shaderIdentity = loadDesc.make().shaderIdentity;
     // the working description becomes the shared base the pipelines and variants are made from
     base = SokolPipelineCache::internBase(loadingDesc());
     shader = base->shader;
@@ -1144,10 +1153,18 @@ bool SokolObject::endLoad(uint32_t types, const RenderState& state, int samples)
             continue;
         }
         sg_pipeline& pipeline = pipelineOf(type);
-        pipeline = makePipeline(makePipelineDesc(type), immediatePipelines);
+        sg_pipeline_desc desc = makePipelineDesc(type);
+        pipeline = makePipeline(desc, immediatePipelines);
         if (pipeline.id == SG_INVALID_ID){
             return false;
         }
+        // the shader by identity, not by handle (a program ShaderPool did not make keeps its handle)
+        if (shaderIdentity != 0)
+            desc.shader.id = 0;
+        uint64_t key = SokolPipelineCache::descHash(desc) ^ (shaderIdentity * 1099511628211ull);
+        key ^= key >> 32;
+        key ^= key >> 16;
+        SokolPipelineCache::setSortKey(pipeline, (uint16_t)key != 0 ? (uint16_t)key : 1);
     }
 
     return true;

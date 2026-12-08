@@ -13,6 +13,7 @@ import struct
 import zlib
 
 from harness import Editor
+import ui_input
 from ui_input import Ui
 
 CI = True
@@ -65,10 +66,7 @@ async def open_folder(ed: Editor, ui: Ui, name: str, inside: str) -> None:
         ed.check(rect is not None, f"{name} in the Project window: {sorted(ed.ui_items())[:30]}")
         # (probe rects are window pixels of the harness's Xvfb, whose window sits at its origin: as
         # test_sprite_normals_window.py opens its folder)
-        ui.xdo("mousemove", str(int((rect[0] + rect[2]) / 2)), str(int((rect[1] + rect[3]) / 2)))
-        await ed.call("wait", frames=4)
-        ui.xdo("click", "--repeat", "2", "--delay", "80", "1")
-        await ed.call("wait", frames=10)
+        await ui.double_click(((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2), until=ui_input.project_folder_open(ed, name))
     ed.check(await ed.ui_rect(f"project.file.{inside}", timeout=5.0) is not None, f"{name} opened: {sorted(ed.ui_items())[:30]}")
 
 

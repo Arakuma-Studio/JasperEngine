@@ -156,6 +156,9 @@ void editor::UIProbe::flush() {
     static unsigned long frame = 0;
     frame++;
     const std::map<std::string, int> begins = multipleBegins();
+    // a text field taking the keys (a drag field's double click turns it into one): a test waits
+    // for it before it types, instead of typing into the field's drag (tools/mcp/ui_input.py)
+    if (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) current()["imgui.text_input"] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (current() != written() || currentClipped() != writtenClipped() || currentScroll() != writtenScroll() || begins != writtenBegins() ||
         probeCounts() != writtenProbeCounts()) {
         std::ostringstream json;

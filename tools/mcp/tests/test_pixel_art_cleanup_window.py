@@ -604,7 +604,14 @@ async def test_frames_boxes_move_resize_add_exclude(ed: Editor):
 
     state = await window_state(ed)
     current = added["sheet"]["frames"]
-    await ui.double_click(ui.at(box_screen(state, current[1], 0.5, 0.5)))
+    # a toggle: a second double click would undo a slow first one, so it waits for the edit's undo
+    # step (no pointer move, unlike Copy Recipe) and resends only when none came
+    depth = state["undo_depth"]
+
+    async def edited() -> bool:
+        return (await window_state(ed))["undo_depth"] > depth
+
+    ed.check(await ui.double_click(ui.at(box_screen(state, current[1], 0.5, 0.5)), until=edited, effect_frames=60), "the double click edits the recipe")
     excluded = await recipe_where(ed, lambda r: not r["sheet"]["frames"][1]["include"], "a double-click excludes the box")
     ed.check(excluded["sheet"]["frames"][0]["include"], "only that box")
     await shot(ed, "7-frames-edited")

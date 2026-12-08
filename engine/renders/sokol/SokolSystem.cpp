@@ -321,6 +321,7 @@ void SokolSystem::setup(){
     desc.sampler_pool_size = limits.samplers;
     desc.view_pool_size = limits.views; // texture, storage-buffer and attachment views
     desc.pipeline_pool_size = limits.pipelines;
+    SokolPipelineCache::reserveSortKeys(limits.pipelines);
     desc.shader_pool_size = limits.shaders; // one per ShaderType+properties variant
     desc.uniform_buffer_size = limits.uniformBytes; // per frame (Vulkan, Metal, WebGPU): reserveUniformBytes
     desc.vulkan.stream_staging_buffer_size = limits.streamStagingBytes; // per frame: reserveStreamBytes

@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 
 from harness import Editor
+import ui_input
 from ui_input import Ui
 
 CI = True
@@ -100,7 +101,7 @@ async def open_fire(ed: Editor, ui: Ui) -> None:
             break
         for folder in ("fx", "assets"):
             if "project.file." + folder in items:
-                await ui.double_click(centre(ui, items["project.file." + folder]))
+                await ui.double_click(centre(ui, items["project.file." + folder]), until=ui_input.project_folder_open(ed, folder))
                 break
     else:
         ed.fail(f"the Project window never lists Fire.particles: {sorted(ed.ui_items())}")

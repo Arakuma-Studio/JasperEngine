@@ -48,13 +48,14 @@ namespace {
         float target[4], info[4], clock[4], pointer[4], pointerPrev[4], pointerVel[4], splatInfo[4];
         float splatPos[8][4], splatVel[8][4], splatColor[8][4];
     };
-    static_assert(sizeof(EffectStepBlock) == 496, "u_fs_effectStep is 496 bytes");
+    static_assert(sizeof(EffectStepBlock) == kEffectStepBlockBytes, "u_fs_effectStep is 496 bytes");
 
     // u_vs_effectScatter
     struct EffectScatterBlock {
         float target[4];
         float place[4];
     };
+    static_assert(sizeof(EffectScatterBlock) == kEffectScatterBlockBytes, "u_vs_effectScatter is 32 bytes");
 
     void set4(float out[4], float x, float y, float z, float w){
         out[0] = x;
@@ -513,14 +514,17 @@ bool EffectRenderer::runPass(EffectInstance& instance, EffectSimulation& simulat
         applied(sizeof(EffectFrameBlock));
     }
     if (program->params.slot >= 0 && !instance.params.empty()){
-        if (program->params.data.size() == instance.params.size() || program->params.data.size() == 0)
+        // the size this variant declares (CustomUniformBlock::resolve: a block the shader declares
+        // holds its rounded size, never 0): the instance's bytes when they are that many, else
+        // zero-filled or cut to it. Never fewer: sokol reads the declared size from the data
+        if (program->params.data.size() == instance.params.size())
             program->object.applyUniformBlock(program->params.slot, (unsigned int)instance.params.size(), instance.params.data());
         else{
             std::vector<uint8_t> bytes(program->params.data.size(), 0);
             std::memcpy(bytes.data(), instance.params.data(), std::min(bytes.size(), instance.params.size()));
             program->object.applyUniformBlock(program->params.slot, (unsigned int)bytes.size(), bytes.data());
         }
-        applied(std::max(program->params.data.size(), instance.params.size()));
+        applied(program->params.data.size());
     }
     if (program->trailSlot >= 0){
         program->object.applyUniformBlock(program->trailSlot, sizeof(instance.trail), instance.trail);
