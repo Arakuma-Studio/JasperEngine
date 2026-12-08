@@ -679,6 +679,12 @@ std::string startupFailure;
 void startupError(const std::string& reason) {
     startupFailure = reason;
     editor::Out::error("%s", reason.c_str());
+    // once the Console window exists the terminal gets no log lines: an MCP client or a shell
+    // still reads why the editor stopped there
+    if (!editor::Out::consoleSinkId()) {
+        std::fprintf(stderr, "Error: %s\n", reason.c_str());
+        std::fflush(stderr);
+    }
 }
 
 int failStartup() {
