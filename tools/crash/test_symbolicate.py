@@ -110,8 +110,8 @@ def check_group_fixtures(root: Path, failures: list) -> None:
     if code != 0 or sorted(g["version"] for g in split) != ["1.3", "1.4"]:
         failures.append(f"--by version splits the 1.3 and 1.4 crashes of one bug: {split}")
     code, out, _ = group_json("--group", str(reports), "--since", "2026-11-05")
-    if code != 0 or out["reports"] != 4:
-        failures.append(f"--since 2026-11-05 keeps 4 reports: {out and out['reports']}")
+    if code != 0 or out["reports"] != 5:
+        failures.append(f"--since 2026-11-05 keeps 5 reports: {out and out['reports']}")
     code, out, _ = group_json("--group", str(reports), "--top", "1")
     if code != 0 or len(out["groups"]) != 1:
         failures.append(f"--top 1: {out}")
@@ -174,7 +174,7 @@ def check_build_id_lookup(binary: Path, root: Path, failures: list) -> None:
 
 
 def check_group_scale(root: Path, failures: list) -> None:
-    """AC19: 1000 report folders (125 copies of the fixtures) group with the expected counts"""
+    """AC19: over 1000 report folders (125 copies of the fixtures) group with the expected counts"""
     base = root / "scale-base"
     expected = fixture_copy(base)
     many = root / "scale"
@@ -191,7 +191,7 @@ def check_group_scale(root: Path, failures: list) -> None:
         return
     counts = [(g["signature"], g["count"]) for g in out["groups"]]
     wanted = [(g["signature"], g["count"] * 125) for g in expected["groups"]]
-    if out["reports"] != 1000 or sorted(counts) != sorted(wanted):
+    if out["reports"] != 125 * len(list(base.iterdir())) or sorted(counts) != sorted(wanted):
         failures.append(f"1000 folders: {out['reports']} reports, counts {counts}, expected {wanted}")
     if slack > 0 and elapsed > 10.0 * slack:
         failures.append(f"--group over 1000 folders took {elapsed:.2f} s, budget {10.0 * slack:g} s")

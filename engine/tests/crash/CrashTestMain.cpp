@@ -126,7 +126,8 @@ namespace je_crash_test {
     // which the report's "threads:" section must show under the thread's name
     std::atomic<int> parked{0};
     std::atomic<bool> unpark{false};
-    void parkStep(long nanoseconds) {
+    // (not inlined: a symbolizer names an inlined call's frame after it, not after the parked function)
+    __attribute__((noinline)) void parkStep(long nanoseconds) {
         const timespec pause{0, nanoseconds};
         nanosleep(&pause, nullptr);
     }
