@@ -379,6 +379,10 @@ namespace jasperengine::anim{
         int resolveBoneOrName(const std::string& bone) const;
 
         // ---- control (main thread, between updates) ----
+        // up to `count` names resolveBoneOrName takes on this rig, nearest to `bone` first (its
+        // spelling folded, a word of it, then the edit distance); the first names of the rig
+        // (humanoid slots first) when none is near. For the unknown-bone warning: not per frame
+        std::vector<std::string> nearestBoneNames(const std::string& bone, size_t count) const;
 
         int findParameter(const std::string& name) const;
         bool setFloat(const std::string& name, float value);

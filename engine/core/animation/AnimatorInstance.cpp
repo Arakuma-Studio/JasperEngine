@@ -13,9 +13,11 @@
 #include "animation/ModelSubClips.h"
 #include "component/Transform.h"
 #include "pose/HumanBones.h"
+#include "util/NearestName.h"
 #include "subsystem/MeshSystem.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 using namespace jasperengine;
@@ -307,6 +309,65 @@ int anim::AnimatorInstance::resolveBoneOrName(const std::string& bone) const{
         named = (int)i;
     }
     return named;
+}
+
+std::vector<std::string> anim::AnimatorInstance::nearestBoneNames(const std::string& bone, size_t count) const{
+    // what a script can name: the mapped humanoid slots, then each bone name no other bone has
+    std::vector<std::string> names;
+    if (humanoid.valid){
+        for (int s = 0; s < pose::HUMAN_BONE_COUNT; s++){
+            if (humanoid.slotBones[(size_t)s] >= 0) names.push_back(pose::humanBoneName(pose::boneAt(s)));
+        }
+    }
+    for (size_t i = 0; i < rig.bones.size(); i++){
+        const std::string& name = rig.bones[i].name;
+        if (!name.empty() && resolveBoneOrName(name) == (int)i) names.push_back(name);
+    }
+    // the words of the name asked ("hand.R": "hand")
+    const std::string folded = FoldedName(bone);
+    std::vector<std::string> words;
+    std::string word;
+    for (size_t i = 0; i <= bone.size(); i++){
+        const unsigned char c = i < bone.size() ? (unsigned char)bone[i] : ' ';
+        if (std::isalnum(c)){
+            word.push_back((char)std::tolower(c));
+        }else{
+            if (word.size() >= 3) words.push_back(word);
+            word.clear();
+        }
+    }
+    const size_t cap = std::max<size_t>(2, folded.size() / 3);
+    std::vector<std::pair<size_t, size_t>> ranked;   // (score, index in names): lower is nearer
+    for (size_t i = 0; i < names.size(); i++){
+        const std::string candidate = FoldedName(names[i]);
+        size_t score = 0;
+        if (candidate == folded){
+            score = 1;
+        }else if (!folded.empty() && (candidate.find(folded) != std::string::npos || folded.find(candidate) != std::string::npos)){
+            score = 2;
+        }else{
+            const size_t distance = LevenshteinCapped(folded, candidate, cap);
+            if (distance <= cap){
+                score = 3 + distance;
+            }else{
+                for (const std::string& w : words){
+                    if (candidate.find(w) != std::string::npos){
+                        score = 4 + cap;
+                        break;
+                    }
+                }
+            }
+        }
+        if (score > 0) ranked.push_back({score, i});
+    }
+    std::stable_sort(ranked.begin(), ranked.end(), [](const std::pair<size_t, size_t>& x, const std::pair<size_t, size_t>& y){
+        return x.first < y.first;
+    });
+    std::vector<std::string> out;
+    for (size_t r = 0; r < ranked.size() && out.size() < count; r++) out.push_back(names[ranked[r].second]);
+    // nothing near: what this rig has, from the top
+    for (size_t i = 0; ranked.empty() && i < names.size() && out.size() < count; i++) out.push_back(names[i]);
+    return out;
 }
 
 bool anim::AnimatorInstance::humanoidSource(const AnimatorClipSlot& slot, const AnimatorComponent& component,

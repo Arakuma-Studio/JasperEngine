@@ -487,6 +487,10 @@ Unit tests in `engine/tests/core/animation/` (`Animator*.cpp`), editor tests in
 11. **Component order**: `AnimatorComponent` registers after the navigation components (67-72)
     and S18's splines (73-76): component 77; its Catalog reload flag is bit 45 (S18 took 44). No
     scene or prefab format bump.
+12. **Owner decision 2026-12-08 (#587): bones the rig lacks give nil.** `getBonePosition` /
+    `getBoneRotation` return nil (C++ `std::optional`) for a bone the rig does not have (warned
+    once with the nearest names it has) and until the rig is bound, as Unity's
+    `GetBoneTransform` returns null; they gave zero / identity. `hasBone` never warns.
 
 ## 11. Progress
 

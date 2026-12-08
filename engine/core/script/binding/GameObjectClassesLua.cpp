@@ -5222,8 +5222,16 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setLookAt",
             luabridge::overload<const Vector3&>(&Animator::setLookAt),
             luabridge::overload<const Vector3&, float>(&Animator::setLookAt))
+        // true when getBonePosition / getBoneRotation give this bone now; false (no warning) for a
+        // bone the rig does not have and until the Animator's rig is bound
         .addFunction("hasBone", &Animator::hasBone)
+        // world position of the bone's last evaluated pose, or nil: nil until the Animator's rig is
+        // bound, i.e. while its model loads, and for a bone the rig does not have (warned once, with
+        // the nearest names); test with hasBone or `if p then`
         .addFunction("getBonePosition", &Animator::getBonePosition)
+        // world rotation of the bone's last evaluated pose, or nil: nil until the Animator's rig is
+        // bound, i.e. while its model loads, and for a bone the rig does not have (warned once, with
+        // the nearest names); test with hasBone or `if r then`
         .addFunction("getBoneRotation", &Animator::getBoneRotation)
         .addProperty("speed", &Animator::getSpeed, &Animator::setSpeed)
         // fps (0 = smooth): every track holds on whole steps from its previous key, transitions
