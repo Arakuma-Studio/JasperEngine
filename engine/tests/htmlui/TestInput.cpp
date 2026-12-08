@@ -868,6 +868,9 @@ TEST_F(InputTest, PointersOutsideTheCanvasFocusLossAndPauseReleaseControls){
     EXPECT_EQ(stick.getAttribute("data-pressed"), "false");
     EXPECT_FALSE(documentSystem(scene()).getContext()->hasTouch(2));
     Engine::systemResume();
+    // the pause took the focus and a resume does not give it back: the platform does, as here, so
+    // the next test starts from a focused app (its focus loss would otherwise be no change)
+    Engine::systemFocus(true);
     InputActions::resetRuntimeState();
 }
 
@@ -940,6 +943,8 @@ TEST_F(InputTest, ComponentUIPointersOutsideTheCanvasFocusLossAndPauseAreCancell
     Engine::systemPause();
     EXPECT_FALSE(control.pressed);
     Engine::systemResume();
+    // the platform gives the focus back after a resume: the next test starts from a focused app
+    Engine::systemFocus(true);
     Engine::systemTouchEnd(2, 560, 240);
     button.getComponent<ButtonComponent>().onRelease.remove(callbackTag);
     InputActions::resetRuntimeState();
