@@ -1,6 +1,6 @@
-formatVersion: 12
-guid: db304d8a3390182747613f739c8ccf83
-id: 2649113669
+formatVersion: 7
+guid: bf38a3576304e7a1f945ab419a9ac709
+id: 1255658311
 name: Title3D
 scene:
   backgroundColor: [0.525, 0.525, 0.525, 1]
@@ -14,7 +14,6 @@ scene:
   litQuality: high
   ambientLight2DIntensity: 1
   ambientLight2DColor: [1, 1, 1]
-  ambientLight2DWithoutLights: true
   shadow2DQuality: low
   ssaoEnabled: false
   ssaoRadius: 0.5
@@ -28,8 +27,6 @@ scene:
   ssrBlur: 0
   gravity2D: [0, -9.81]
   gravity3D: [0, -9.81, 0]
-  physics2DContinuousChains: true
-  physics2DContinuousPairs: true
   fixedResolutionEnabled: false
   fixedResolutionWidth: 640
   fixedResolutionHeight: 360
@@ -53,8 +50,6 @@ shaderKeys:
     properties: 25
   - type: titleart
     properties: 42
-  - type: titleart
-    properties: 43
   - type: titlelit
     properties: 131073
   - type: titlelit
@@ -133,6 +128,7 @@ entities:
       titleart:
         enabled: true
         title: assets/titles/logo.titleart
-        titleGuid: 3e7cdd3be092ce284f40516ffea9e42e
+        titleGuid: c327204e68addb1d11571afcd4b1c6ae
         renderMode: realtime
         prebakeInitialState: false
+        liveTime: 0.057365134
