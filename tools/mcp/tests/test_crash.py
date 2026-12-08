@@ -596,7 +596,7 @@ async def test_crash_reports_folder_group(ed: Editor):
     ed.check(texts.get("user.txt", "").startswith("JasperEngine user report v1"), f"and user.txt: {texts}")
     crashes = await ed.call("get_crash_reports", folder=str(root / "reports"), kinds=["crash", "hang"], limit=100)
     ed.check_eq(sorted({r["kind"] for r in crashes["reports"]}), ["crash", "hang"], "two kinds")
-    ed.check_eq(len(crashes["reports"]), 6, "5 crashes and a hang")
+    ed.check_eq(len(crashes["reports"]), 7, "6 crashes and a hang")
 
     missing = root / "nothing-here"
     text = await ed.call("get_crash_reports", folder=str(missing), expect_error=True)
@@ -611,10 +611,10 @@ async def test_crash_reports_folder_group(ed: Editor):
     started = time.monotonic()
     big = await ed.call("get_crash_reports", folder=str(many), group=True)
     elapsed = time.monotonic() - started
-    ed.check_eq(big["reports_read"], 104, "104 folders read")
+    ed.check_eq(big["reports_read"], 117, "117 folders read")
     ed.check_eq(sorted((g["signature"], g["count"]) for g in big["groups"]),
                 sorted((g["signature"], g["count"] * 13) for g in expected["groups"]), "the counts scale")
-    slow = harness.over_budget("get_crash_reports group over 104 folders", {"answer": elapsed}, 0.2)
+    slow = harness.over_budget("get_crash_reports group over 117 folders", {"answer": elapsed}, 0.2)
     ed.check(not slow, f"get_crash_reports group answered in {elapsed:.3f} s")
 
 
