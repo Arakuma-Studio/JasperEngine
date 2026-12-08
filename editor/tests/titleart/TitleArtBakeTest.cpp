@@ -23,9 +23,11 @@
 
 #include "support/PosixCompat.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 
 namespace TitleArtBakeTest_cpp {
@@ -410,6 +412,47 @@ TEST(TitleArtBakeTest, RefsVisitEveryAssetKind) {
     EXPECT_EQ(seen["layers[0].font"], titleart::TitleAssetKind::Font);
     EXPECT_EQ(seen["layers[0].fallback_fonts[0]"], titleart::TitleAssetKind::Font);
     EXPECT_EQ(seen["layers[0].style.face.reflection.map"], titleart::TitleAssetKind::Environment);
+}
+
+// A committed bake is fresh for the editor of this tree: a change of what the source hash reads (a
+// field the writer adds, as S87's language members did) makes every committed bake stale, and an
+// export then bakes it again, stamping its editor's version (export parity, nightly of 12-08). It
+// fails in the change that makes it, naming the fixture's generator
+TEST(TitleArtBakeTest, CommittedBakesAreFresh) {
+    const fs::path repo = JASPER_TEST_REPO_DIR;
+    size_t checked = 0;
+    for (const char* tree : {"tools/fixtures", "tools/test-projects", "editor/resources/templates"}) {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(repo / tree, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            const fs::path sidecar = it->path();
+            const std::string name = sidecar.filename().string();
+            const std::string suffix = ".titleart.bake.json";
+            if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+            const fs::path document = sidecar.parent_path() / name.substr(0, name.size() - std::string(".bake.json").size());
+            std::ifstream docIn(document, std::ios::binary), sideIn(sidecar, std::ios::binary);
+            const std::string docText((std::istreambuf_iterator<char>(docIn)), std::istreambuf_iterator<char>());
+            const std::string sideText((std::istreambuf_iterator<char>(sideIn)), std::istreambuf_iterator<char>());
+            const titleart::TitleArtParseResult parsed = titleart::parseTitleArt(docText);
+            ASSERT_TRUE(parsed.ok) << document.string() << ": " << parsed.error.message;
+            TitleBakeInfo info;
+            std::string error;
+            ASSERT_TRUE(TitleBakeInfo::parse(sideText, info, error)) << sidecar.string() << ": " << error;
+            // the fixture's own generator, by the tools/fixtures/make_<name>_fixture.py convention
+            const fs::path relative = sidecar.lexically_relative(repo);
+            std::string generator = "its generator";
+            if (std::distance(relative.begin(), relative.end()) > 2 && *relative.begin() == "tools" && *std::next(relative.begin()) == "fixtures") {
+                std::string fixture = std::next(relative.begin(), 2)->string();
+                std::replace(fixture.begin(), fixture.end(), '-', '_');
+                const fs::path script = repo / "tools/fixtures" / ("make_" + fixture + "_fixture.py");
+                if (fs::is_regular_file(script))
+                    generator = "uv run --no-project --with-requirements tools/mcp/requirements.txt python " + script.lexically_relative(repo).generic_string();
+            }
+            EXPECT_EQ(info.sourceHash, titleArtSourceHash(parsed.doc))
+                << relative.generic_string() << " is stale for this editor (an export bakes it again): regenerate it with " << generator;
+            checked++;
+        }
+    }
+    EXPECT_GE(checked, 1u) << "tools/fixtures/title3d-fixed holds a committed bake";
 }
 
 TEST(ImageDiffTest, PremultipliedIgnoresColourUnderZeroAlpha) {
