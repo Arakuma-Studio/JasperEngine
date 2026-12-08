@@ -89,6 +89,20 @@ namespace {
         return saveFaultInjector() ? saveFaultInjector()(step, path) : std::error_code();
     }
 
+    // setAfterWorkerWriteForTesting's
+    std::function<void()>& afterWorkerWriteHook(){
+        static std::function<void()> hook;
+        return hook;
+    }
+    void afterWorkerWrite(){
+        std::function<void()> hook;
+        {
+            std::lock_guard<std::mutex> lock(saveFaultMutex());
+            hook = afterWorkerWriteHook();
+        }
+        if (hook) hook();
+    }
+
     Migrator& registeredMigrator(){
         static Migrator migrator;
         return migrator;
@@ -602,6 +616,7 @@ namespace jasperengine::savegame {
                 }
                 if (!job->claim()) return;
                 self->run(*job);
+                afterWorkerWrite();
                 jobs::postToMain([self, job]{
                     if (job->epoch == self->epoch) self->land(job->slot, job);
                 });
@@ -1479,6 +1494,11 @@ size_t SyncWaiters::waiting() const{
 
 void setMigrator(Migrator migrator){
     registeredMigrator() = std::move(migrator);
+}
+
+void setAfterWorkerWriteForTesting(std::function<void()> hook){
+    std::lock_guard<std::mutex> lock(saveFaultMutex());
+    afterWorkerWriteHook() = std::move(hook);
 }
 
 void setFileFaultInjector(FileFaultInjector injector){
