@@ -394,7 +394,11 @@ async def test_rig_and_metrics_on_the_preview_model(ed: Editor):
 async def test_b_rig_maps_and_notes_its_spine_proxy(ed: Editor):
     # Kevin Iglesias' B- names map every required slot of a new import; the animated spine proxy
     # node beside the hips is said once in the notes (mesh-space-rotation R1, R3)
-    # the B- rig lives outside the fixture project, so opening the project cooks no extra model
+    # the B- rig lives outside the fixture project, so opening the project cooks no extra model. It is
+    # copied in once the project is open (a call waits for that): a model found while the project opens is
+    # not a new import and keeps the old naming rules, which map no "B-" bone, until a reimport
+    # (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
+    await ed.call("editor_status")
     shutil.copyfile(B_RIG_SOURCE, ed.project / B_RIG)
     await ed.call("sync_files")
     path = "assets/anim/b_rig.poseanim"

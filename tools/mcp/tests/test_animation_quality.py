@@ -559,8 +559,9 @@ SPINE = "Rig/B-root/B-hips/B-spine"
 async def test_layer_blend_twist_then_fixed(ed: Editor):
     # AC4's setup: Run (hips turned 90 degrees) under Attack (hips turned -20 degrees) masked from the spine
     # the B- rig lives outside the fixture project, so opening the project cooks no extra model. It is
-    # copied in once the project is open (a call waits for that): a file there when it opens is no new
-    # import, and keeps the old naming rules that map no "B-" bone (pose/HumanoidMap.h)
+    # copied in once the project is open (a call waits for that): a model found while the project opens is
+    # not a new import and keeps the old naming rules, which map no "B-" bone, until a reimport
+    # (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
     await ed.call("editor_status")
     shutil.copyfile(PROXY_SOURCE, ed.project / PROXY_MODEL)
     await ed.call("sync_files")
