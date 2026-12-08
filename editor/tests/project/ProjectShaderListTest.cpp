@@ -206,7 +206,7 @@ TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
     const uint64_t cursor = Out::lastLogId();
     Exporter exporter;
     const std::set<ShaderKey> keys = ExporterTestAccess::resolveShaderKeys(exporter, &project);
-    for (const LogEntry& entry : Out::getLogsSince(cursor)) {
+    for (const editor::LogEntry& entry : Out::getLogsSince(cursor)) {
         EXPECT_EQ(entry.message.find("still loading"), std::string::npos) << entry.message;
     }
     std::set<ShaderKey> sceneKeys;
