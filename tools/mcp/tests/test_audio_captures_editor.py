@@ -9,6 +9,7 @@ import shutil
 import harness
 from audio_refs import capture_sessions, write_tone
 from harness import Editor
+import ui_input
 from ui_input import Ui
 
 EDITOR = {"xvfb": "harness", "create": True, "name": "Captures", "ui_probe": True}
@@ -69,25 +70,29 @@ async def test_lists_the_session_shows_the_lanes_and_plays_a_moment(ed: Editor):
     sessions = capture_sessions(ed.project)
     ed.check_eq(len(sessions), 1, f"{sessions}")
     await ed.call("audio_session", action="check", session=sessions[0].name)
-    await rect_of(ed, "audioCaptures.session." + sessions[0].name)
-    await rect_of(ed, "audioCaptures.timeline")
+    # the check's rows come in above the lanes and push them past the window's bottom edge: the
+    # layout settles first, then each item is scrolled into view before it is used (a clipped item
+    # is no UIProbe item)
     await rect_of(ed, "audioCaptures.verdict")
-    await rect_of(ed, "audioCaptures.listenBanner")
-    moment = await rect_of(ed, "audioCaptures.moment.0")
-    await rect_of(ed, "audioCaptures.moment.2")
+    ui = Ui(ed)
+    await ui.wait_probe("audioCaptures.timeline")
+    await keep_shot(ed, "captures-lanes")
+    await ui.wait_probe("audioCaptures.session." + sessions[0].name)
+    await ui.wait_probe("audioCaptures.listenBanner")
+    await ui.wait_probe("audioCaptures.moment.2")
+    moment = await ui.wait_probe("audioCaptures.moment.0")
     await keep_shot(ed, "captures")
 
-    ui = Ui(ed)
     ui.focus()
     await ui.click(middle(ui, moment))
-    await rect_of(ed, "audioCaptures.previewPlaying", 30.0)
+    await ui.wait_probe("audioCaptures.previewPlaying", frames=600)
     await keep_shot(ed, "moment-playing")
     await ui.key("Escape")
     await ui.frames(10)
-    ed.check("audioCaptures.previewPlaying" not in ed.ui_items(), "Escape stops it")
+    ed.check(not ui_input.probe_drawn(ed, "audioCaptures.previewPlaying"), "Escape stops it")
     await ui.key("Down")
     await ui.key("Return")
-    await rect_of(ed, "audioCaptures.previewPlaying", 30.0)
+    await ui.wait_probe("audioCaptures.previewPlaying", frames=600)
     await ui.key("Escape")
     await ui.frames(5)
     ed.check_eq(capture_sessions(ed.project), sessions, "a moment is not a capture")
