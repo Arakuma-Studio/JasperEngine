@@ -250,8 +250,9 @@ TEST_P(AssetIO, CancelledReadOfMissingFileStopsRetrying){
         std::lock_guard<std::mutex> lock(outcome.mutex);
         EXPECT_TRUE(AssetIOService::isCancellation(outcome.error)) << outcome.error;
     }
-    if (const double slack = testsupport::perfSlack(); slack > 0.0)
+    if (const double slack = testsupport::perfSlack(); slack > 0.0){
         EXPECT_LE(ms, 50.0 * slack);
+    }
 }
 
 TEST_P(AssetIO, ReadFileInACancelledJobStopsRetrying){
@@ -283,8 +284,9 @@ TEST_P(AssetIO, ReadFileInACancelledJobStopsRetrying){
     EXPECT_EQ(retries.load(), 1) << "a cancelled job's read retried";
     ASSERT_EQ(task.status(), TaskStatus::Completed);
     EXPECT_TRUE(AssetIOService::isCancellation(task.get())) << task.get();
-    if (const double slack = testsupport::perfSlack(); slack > 0.0)
+    if (const double slack = testsupport::perfSlack(); slack > 0.0){
         EXPECT_LE(ms, 50.0 * slack);
+    }
 }
 
 TEST_P(AssetIO, ReadFileInAnUncancelledJobKeepsTheWindow){
