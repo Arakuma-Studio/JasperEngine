@@ -3099,7 +3099,7 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 
 | `CameraShake` (static, a dot) | Notes |
 |---|---|
-| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); invalid with a warning when there is none |
+| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); with none, an invalid handle and a warning on every such call (as `shakeAt`, `kick`, `addTrauma`): add a Camera Shaker (Global on) to the camera that should shake |
 | `shakeAt(position, radius, preset [, options])` | the same, strength and roughness scaled by `max(0, 1 - d / radius)` (d from the shaker, x/y only in 2D); none at d >= radius |
 | `addTrauma(amount)` | every global shaker; trauma in [0, 1], shake = trauma ^ power, decaying linearly |
 | `kick(amplitudePx, seconds)` | a pixel kick (pixelfx's hit shake: whole pixels, decaying) on every global shaker; a `ShakeInstance` |
