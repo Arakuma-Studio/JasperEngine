@@ -1856,6 +1856,10 @@ gh run download <run> -p 'ci-report-*'         # its JSON, per lane
 files above a cap are listed with their measured seconds and a reason. `report.py collect` measures
 each lane's tests against it and the PR comment lists what is over, marked advisory: `Check` does not
 count it. A listed test may grow by `tolerance` (2: one runner measured the same tests 1.4 to 1.7 times another), a total by `total_tolerance` (1.5).
+The MCP tests PR and merge-queue shards never run (a file without `CI = True`, a test that reads
+`JASPER_SLOW_BUILD`: the nightly's long-running ones) take no cap: only an entry of their own budgets one,
+and the report counts them in one line. A shard that ran them (the nightly's) is loaded by their builds,
+so its other tests may take their cap times `tolerance` too.
 What is over gets cheaper (above, "Writing load-robust tests"; one owner per contract, a smaller check
 where it covers the same contract) or its budget raised in the PR, with the reason a reviewer reads:
 
