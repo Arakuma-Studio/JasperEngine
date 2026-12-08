@@ -28,6 +28,8 @@
 #include "registry/EntityRegistry.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
 
 using namespace jasperengine;
 namespace fs = std::filesystem;
@@ -458,6 +460,34 @@ void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<De
         }
         collectRegistry(prefab.registry.get(), referrer, DepEdgeKind::PrefabComponent, edges[referrer]);
     }
+}
+
+bool editor::Project::applyOpenAssetChanges(double budgetMs) {
+    if (openAssetChangesDone >= openAssetChanges.size()) {
+        return true;
+    }
+    // as a refresh's changes, applied after Play
+    if (isAnyScenePlaying()) {
+        return true;
+    }
+    // in batches as a walk reports them, so the per-batch work (references, tilesets) runs once
+    // per batch and a large set of new files does not hold one frame
+    constexpr size_t batch = 16;
+    const auto started = std::chrono::steady_clock::now();
+    while (openAssetChangesDone < openAssetChanges.size()) {
+        const size_t end = std::min(openAssetChanges.size(), openAssetChangesDone + batch);
+        const std::vector<AssetDatabase::Change> changes(openAssetChanges.begin() + (std::ptrdiff_t)openAssetChangesDone,
+                                                         openAssetChanges.begin() + (std::ptrdiff_t)end);
+        openAssetChangesDone = end;
+        onAssetFilesChanged(changes);
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() >= budgetMs) break;
+    }
+    if (openAssetChangesDone < openAssetChanges.size()) {
+        return false;
+    }
+    openAssetChanges.clear();
+    openAssetChangesDone = 0;
+    return true;
 }
 
 void editor::Project::onAssetFilesChanged(const std::vector<AssetDatabase::Change>& changes) {
