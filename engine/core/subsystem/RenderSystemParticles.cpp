@@ -364,7 +364,7 @@ uint64_t RenderSystem::particleRenderKey(const particles::CompiledEffect& effect
     h = mix(h, (uint64_t)hasFog);
     h = mix(h, (uint64_t)postColorProperty(ShaderType::PARTICLES));
     h = mix(h, (uint64_t)pixelSnapVariants);
-    h = mix(h, (uint64_t)getScenePipelines());
+    h = mix(h, (uint64_t)particlePipelines);
     h = mix(h, (uint64_t)msaaPipelineSamples);
     return h;
 }
