@@ -8,6 +8,7 @@
 #if JASPERENGINE_TERRAIN_WORLD
 
 #include "Scene.h"
+#include "jobs/JobSystem.h"
 #include "component/TerrainWorldComponent.h"
 #include "object/Terrain.h"
 #include "script/LuaBinding.h"
@@ -21,8 +22,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace TerrainWorldLuaTest_cpp {
 
@@ -98,6 +101,26 @@ namespace {
             terrain.reset();
             scene.reset();
             TerrainWorldSystem::setHost(TerrainWorldSystem::Host());
+            // the world's overview job (no overview file here: it assembles one from the tiles, whose
+            // file is missing too) is cancelled with the world but, once running, reads the tile file
+            // through AssetIOService's 200 ms retry window before it ends: the test ends with it, not
+            // the next ones
+            EXPECT_TRUE(jobsIdle(std::chrono::seconds(5))) << "the world's jobs did not end after it went";
+        }
+
+        // the job system with nothing queued or running, within `limit`
+        static bool jobsIdle(std::chrono::milliseconds limit) {
+            const auto deadline = std::chrono::steady_clock::now() + limit;
+            for (;;) {
+                if (!jobs::hasSystem()) return true;
+                const jobs::Stats stats = jobs::stats();
+                uint32_t left = 0;
+                for (const jobs::LaneStats& lane : stats.lanes) left += lane.queued + lane.running;
+                for (const jobs::ChannelStats& channel : stats.channels) left += channel.queued + channel.running;
+                if (left == 0) return true;
+                if (std::chrono::steady_clock::now() > deadline) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
         }
 
         std::string run(const std::string& code) {
