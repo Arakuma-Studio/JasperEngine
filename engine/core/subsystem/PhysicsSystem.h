@@ -119,6 +119,8 @@ namespace jasperengine{
 		b2WorldId world2D;
 		float pointsToMeterScale2D;
 		bool steppingWorld2D = false;
+		// TileCells' clock when the 2D queries last brought the generated colliders up to date
+		uint64_t queriedCellsRevision = 0;
 
 		// Layer Collision Matrix rows the 2D world last applied, and GameObjects whose
 		// layer changed inside a step (Box2D is locked then), applied after it
@@ -884,6 +886,11 @@ namespace jasperengine{
 #ifdef JASPERENGINE_PHYSICS_2D
 		b2WorldId getWorld2D() const;
 		b2BodyId getBody(Entity entity);
+		// Every 2D query calls it first: cells written since the last step or query (a
+		// TilemapLayer:setCell earlier in the same callback, or between frames) rebuild their
+		// chunks' Tilemap Collider 2D shapes now, once for all the writes made since (#416).
+		// One clock compare when no cell changed; on the main thread outside jobs only
+		void prepareQueries2D();
 
 		bool loadRigidbody2D(Entity entity);
 		void destroyRigidbody2D(Rigidbody2DComponent& body);
