@@ -180,6 +180,8 @@ namespace jasperengine { namespace jobs {
     JASPERENGINE_API void postToMain(std::function<void()> fn);
     // Runs what postToMain queued (main thread). Returns the number run.
     JASPERENGINE_API size_t drainMainQueue();
+    // What postToMain queued and no drain ran yet (the test suites' leftover check).
+    JASPERENGINE_API size_t mainQueueSize();
 
     // Inside a running job: whether its CancelToken was cancelled. False outside a job.
     JASPERENGINE_API bool cancelRequested();

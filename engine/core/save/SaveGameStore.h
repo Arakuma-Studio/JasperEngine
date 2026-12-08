@@ -152,6 +152,10 @@ namespace jasperengine::savegame {
     // folder; a non-empty error code makes that step fail with it. Empty function: no-op
     using FileFaultInjector = std::function<std::error_code(std::string_view step, const std::filesystem::path& path)>;
     JASPERENGINE_API void setFileFaultInjector(FileFaultInjector injector);
+    // Test seam: called on the worker that ran a queued write, once its file is written and before
+    // the write's landing is queued for the main thread (both before a flush waiting for it returns).
+    // Empty function: no-op
+    JASPERENGINE_API void setAfterWorkerWriteForTesting(std::function<void()> hook);
 
     class JASPERENGINE_API SaveGameStore {
     public:

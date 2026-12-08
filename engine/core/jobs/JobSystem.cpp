@@ -2095,6 +2095,11 @@ size_t drainMainQueue(){
     return pending.size();
 }
 
+size_t mainQueueSize(){
+    std::lock_guard<std::mutex> lock(mainQueueMutex());
+    return mainQueue().size();
+}
+
 bool cancelRequested(){
     const jobs::detail::CancelState* cancel = threadState.body.cancel;
     return cancel && cancel->cancelled.load(std::memory_order_acquire);

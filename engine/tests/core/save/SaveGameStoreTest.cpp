@@ -349,6 +349,45 @@ TEST_F(SaveGameStoreTest, WritesLandAfterTheJobSystemRestarts){
     EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g2.jsave"));
 }
 
+// A flush returns only when nothing of the writes it waited for is still to reach the main queue: a
+// worker that ran the write queued its landing after the flush returned, so the next drain, in a later
+// test, ran it (JobsMain.PostToMainRunsOnDrain counted 2 on Windows CI, run 48004382656, after
+// DialogueVariablesTest's flush-then-drain). The worker here waits between its write and its landing
+TEST_F(SaveGameStoreTest, AFlushLeavesNoLandingForALaterDrain){
+    std::atomic<bool> wrote{false};
+    std::atomic<bool> released{false};
+    savegame::setAfterWorkerWriteForTesting([&]{
+        wrote = true;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!released && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    jobs::drainMainQueue();
+    ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"a":1})"), savegame::WriteOptions(), nullptr).ok());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!wrote && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_TRUE(wrote) << "a worker ran the write";
+    // the flush waits for the worker's write; the worker is between its write and its landing
+    std::thread release([&]{
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        released = true;
+    });
+    EXPECT_TRUE(store.flush("slot1").ok());
+    jobs::drainMainQueue();
+    release.join();
+    // what the worker still does once released: nothing may be queued after the drain
+    const auto idle = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (jobs::hasSystem() && std::chrono::steady_clock::now() < idle) {
+        uint32_t running = 0;
+        for (const auto& lane : jobs::stats().lanes) running += lane.queued + lane.running;
+        for (const auto& channel : jobs::stats().channels) running += channel.queued + channel.running;
+        if (running == 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    savegame::setAfterWorkerWriteForTesting(nullptr);
+    EXPECT_EQ(jobs::mainQueueSize(), 0u) << "the worker queued the landing after the flush and its drain";
+    jobs::drainMainQueue();
+}
+
 TEST_F(SaveGameStoreTest, TooLargeNamesTheNamespaces){
     savegame::SaveSettings small;
     small.maxSlotMiB = 1;
