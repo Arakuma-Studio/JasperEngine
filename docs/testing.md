@@ -228,7 +228,12 @@ takes about a second. So an MCP test compiles only when the compile path is what
   its tests use (`PREBUILT_PLAYERS = ["glcore-release"]`). With `JASPER_SLOW_BUILD=1` and no
   `-k`, the runner starts building them as the run starts. It starts a file that needs one only
 once that runtime is built, and runs the other files meanwhile; when only such files are left, the workers wait
-  for it outside them, so no test's time or `TIMEOUT` holds the wait. A file whose tests name a runtime its
+  for it outside them, so no test's time or `TIMEOUT` holds the wait. A file whose own tests compile (C++
+  scripts or plugins built for Play, the shader library's compile matrix) declares
+  `AFTER_PLAYER_BUILDS = "why"`: it starts only while no runtime is being built or still to come, so its
+  compiles do not share the CPUs with that build (in the nightly's shards they took up to 4.6 times as long
+  beside it). A runtime that only waits for the release's archive builds nothing and holds nothing back;
+  a run without the builds (PR and merge-queue shards, `-k`) holds no file. A file whose tests name a runtime its
   `PREBUILT_PLAYERS` leaves out stops the CI suite. A test gets one
   with `await build_cache.player_runtime(ed, "glcore", "release")` (it waits under `ed.busy()`
   while another worker builds it) and points its editor at it with

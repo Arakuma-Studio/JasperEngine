@@ -15,6 +15,7 @@ CI = True
 EDITOR = {"create": True, "name": "Script Status CI"}
 
 TIMEOUT = 2400
+AFTER_PLAYER_BUILDS = "C++ script rebuilds (the badge's building, up to date and failed)"
 
 HEADER = """#pragma once
 

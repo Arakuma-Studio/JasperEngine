@@ -13,7 +13,10 @@ from this checkout's engine sources with tools/players/build_linux_player.sh (wh
 
 A file whose tests need runtimes declares them (PREBUILT_PLAYERS = ["glcore-release"]); the runner
 starts building those as the run starts (JASPER_SLOW_BUILD=1, no -k filter), and starts such a file
-once its runtimes are built (the other files run meanwhile).
+once its runtimes are built (the other files run meanwhile). A file whose own tests compile (C++
+scripts, the shader library's matrix) declares AFTER_PLAYER_BUILDS = "why" and starts while no
+runtime is being built (prewarm's `quiet`): next to a build, test_cpp_reload.py took 177 to 524 s, 113 s
+without one.
 The tests that check the compile path itself compile with method="compile" (docs/testing.md,
 "Compiled and prebuilt game builds").
 
@@ -738,35 +741,70 @@ async def player_runtime(ed, backend: str = "glcore", flavour: str = "release") 
             ed.fail(str(e))
 
 
-def prewarm(wanted: list[str], ready: dict | None = None) -> None:
+def _release_fetches(backend: str, flavour: str) -> bool:
+    """Whether the release's runtimes (JASPER_MCP_RELEASE_PLAYERS) bring this one, or are fetching it."""
+    root = release_root()
+    rid = runtime_id(backend, flavour)
+    if root is None or rid in _not_released:
+        return False
+    said = _release_file(root, time.monotonic() + RELEASE_PENDING_SECONDS, pending=True)
+    if isinstance(said, list):
+        return rid in said
+    return bool((said or {}).get("archives", {}).get(rid))
+
+
+def prewarm(wanted: list[str], ready: dict | None = None, quiet: threading.Event | None = None) -> None:
     """Builds the runtimes the run's files declare (PREBUILT_PLAYERS), one after another: the
     runner calls it from a thread as the run starts, and starts the files that need a runtime
     once its event in `ready` is set. A failure is the tests' to report (they fail with the log).
     With a release's runtimes (JASPER_MCP_RELEASE_PLAYERS) each is waited for in a thread of its own,
-    so a runtime the release lacks builds meanwhile; the builds still run one at a time."""
+    so a runtime the release lacks builds meanwhile; the builds still run one at a time.
+    `quiet` is set while no runtime is being built or still may be (one only waiting for the release's
+    archive builds nothing), and when prewarm returns: the AFTER_PLAYER_BUILDS files start then."""
     one_build = threading.Lock()
+    unsettled = set(wanted)
+    settling = threading.Lock()
+
+    def settle(name: str, building: bool = False) -> None:
+        with settling:
+            if building:
+                unsettled.add(name)
+            else:
+                unsettled.discard(name)
+            if quiet is not None and unsettled:
+                quiet.clear()
+            elif quiet is not None:
+                quiet.set()
 
     def take(name: str) -> None:
         backend, _, flavour = name.partition("-")
         try:
+            if _release_fetches(backend, flavour):
+                settle(name)
             if release_runtime(backend, flavour) is None:
+                settle(name, building=True)
                 with one_build:
                     ensure_player(backend, flavour)
         except Exception as e:  # noqa: BLE001
             _log(f"{name}: {str(e).splitlines()[0]}")
         finally:
+            settle(name)
             if ready and name in ready:
                 ready[name].set()
 
-    if release_root() is None:
-        for name in wanted:
-            take(name)
-        return
-    threads = [threading.Thread(target=take, args=(name,), daemon=True) for name in wanted]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    try:
+        if release_root() is None:
+            for name in wanted:
+                take(name)
+            return
+        threads = [threading.Thread(target=take, args=(name,), daemon=True) for name in wanted]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        if quiet is not None:
+            quiet.set()
 
 
 def status(names: list[str]) -> dict[str, bool]:
