@@ -39,6 +39,9 @@ Environment:
     JASPER_MCP_PERF_SLACK   the factor wall-clock budgets are enforced with (over_budget); unset
                      or 0: budgets are printed only (the benchmark run sets it, docs/testing.md)
     JASPER_MCP_TOKEN bearer token for url mode (the editor's MCP window copies it)
+    JASPER_MCP_HEAP_CHECK=1  glibc's heap checks in every editor (heap_check_env; CI: the nightly)
+    JASPER_MCP_GRAPHICS_RECORD  a file: run_tests.py appends what the editors render with (graphics_record;
+                     CI: tools/ci/mcp_shard.sh, the shard's mcp-build-ids.txt)
     JASPER_MCP_CALL_LOG  a directory: every tool call's tool, test, arguments (shortened) and
                      seconds, one JSON line per call in <dir>/<file stem>.jsonl (where a slow
                      test's time goes: tools/mcp/call_profile.py sums it up)
@@ -601,6 +604,7 @@ def launch_spec(scratch: Scratch, *, create: bool = False, name: str = "Scratch"
         env["JASPER_UI_PROBE"] = str(scratch.root / "ui-probe.json")
     else:
         env.pop("JASPER_UI_PROBE", None)
+    env.update(heap_check_env(env))
     env.update(extra_env or {})
     _empty_compile_home(env)
     return cmd + args, env, scratch.root
@@ -769,6 +773,68 @@ def mesa_shader_cache() -> Path:
     the machine), else the checkout's build/.cache/mesa-shader-cache."""
     shared = os.environ.get("JASPER_MCP_SHARED_BUILD_CACHE", "")
     return Path(shared) / "mesa-shader-cache" if shared else REPO / "build" / ".cache" / "mesa-shader-cache"
+
+
+# JASPER_MCP_HEAP_CHECK=1 (the nightly's MCP shards): glibc's heap checks in each editor, for heap damage
+# ASan cannot see (Mesa's llvmpipe is no sanitizer build). check=3 aborts at the first bad free or
+# overrun past an allocation's end instead of a later "corrupted double-linked list"; perturb fills
+# freed memory with 0xa5 and new memory with 0x5a, so a use after free reads garbage at once. Since
+# glibc 2.34 the check lives in libc_malloc_debug.so, which must be preloaded for it to act.
+HEAP_CHECK_TUNABLES = "glibc.malloc.check=3:glibc.malloc.perturb=165"
+HEAP_CHECK_PRELOAD = "libc_malloc_debug.so.0"
+
+
+def heap_check_env(env: dict[str, str]) -> dict[str, str]:
+    """GLIBC_TUNABLES and LD_PRELOAD of an editor with glibc's heap checks on (JASPER_MCP_HEAP_CHECK=1),
+    added to what `env` already has; empty when the variable is off."""
+    if not _env_flag("JASPER_MCP_HEAP_CHECK"):
+        return {}
+    return {"GLIBC_TUNABLES": ":".join(t for t in (env.get("GLIBC_TUNABLES", ""), HEAP_CHECK_TUNABLES) if t),
+            "LD_PRELOAD": " ".join(p for p in (HEAP_CHECK_PRELOAD, env.get("LD_PRELOAD", "")) if p)}
+
+
+def graphics_record() -> list[str]:
+    """What the editors render with, as "key: value" lines (tools/ci/mcp_shard.sh appends them to the
+    shard's mcp-build-ids.txt, through JASPER_MCP_GRAPHICS_RECORD): the Mesa package, glxinfo's renderer
+    and OpenGL version on a private Xvfb with the editors' LP_NUM_THREADS, GALLIUM_DRIVER when set, the
+    machine's CPUs and the share of them this run may use, and the heap checks when on. What cannot be
+    read says why; nothing here raises."""
+    lines = []
+    try:
+        version = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "libgl1-mesa-dri"],
+                                 capture_output=True, text=True, timeout=20).stdout.strip()
+        lines.append(f"mesa: libgl1-mesa-dri {version or 'not installed'}")
+    except (OSError, subprocess.SubprocessError) as error:
+        lines.append(f"mesa: unknown ({error})")
+    threads = os.environ.get("LP_NUM_THREADS") or str(render_threads() or "")
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    if threads:
+        env["LP_NUM_THREADS"] = threads
+    xvfb = Xvfb("64x64x24")
+    found = {}
+    try:
+        env["DISPLAY"] = xvfb.start()
+        out = subprocess.run(["glxinfo", "-B"], env=env, capture_output=True, text=True, timeout=60).stdout
+        for line in out.splitlines():
+            key, _, value = line.strip().partition(": ")
+            if key in ("OpenGL renderer string", "OpenGL core profile version string", "OpenGL version string"):
+                found.setdefault("renderer" if "renderer" in key else "gl", value.strip())
+    except (HarnessError, OSError, subprocess.SubprocessError) as error:
+        found.setdefault("renderer", f"unknown ({error})")
+    finally:
+        xvfb.stop()
+    lines.append(f"renderer: {found.get('renderer', 'unknown (glxinfo named none)')}")
+    if "gl" in found:
+        lines.append(f"gl: {found['gl']}")
+    lines.append(f"LP_NUM_THREADS: {threads or 'unset (Mesa: a thread per CPU)'}")
+    if os.environ.get("GALLIUM_DRIVER"):
+        lines.append(f"GALLIUM_DRIVER: {os.environ['GALLIUM_DRIVER']}")
+    lines.append(f"cpus: {os.cpu_count()} (this run may use {cpu_allowance()})")
+    heap = heap_check_env({})
+    if heap:
+        lines.append("heap check: " + " ".join(f"{k}={v}" for k, v in heap.items()))
+    return lines
 
 
 def perf_slack() -> float:

@@ -29,6 +29,21 @@ session and leaves phase and occupancy reporting active. On Windows, the faultin
 at most eight seconds for the prestarted writer; a blocked DbgHelp/loader lock cannot prevent
 OS exception handling. A busy DbgHelp lock yields a text report with saved PC/SP and no dump.
 
+**The other threads (Linux desktop).** Once `crash.txt`, `log-tail.txt`, `journal.txt` and the log's
+FATAL block are written, the fatal handler appends every other thread's stack to `crash.txt`: so a
+heap corruption caught in one thread shows what the others (the job workers, a GPU driver's
+threads) were doing, and a failure in this part loses nothing written before it. The threads come
+from `/proc/self/task` through raw syscalls (the heap may be corrupt: nothing is allocated); each is
+asked with `SIGRTMIN+6` to write its frames into a preallocated slot of its own (a late answer
+cannot overwrite another thread's), at most 100 ms each and 1.5 s for all, well inside the eight
+seconds another faulting thread waits. A thread made by `thread::spawnNamed` answers on its
+alternate stack; a foreign one (Mesa's) on its own stack, where the handler only unwinds. A thread
+that blocks signals (Mesa blocks them in its threads), does not answer in time, or faulted too and
+waits for this report is listed without frames: with its state and, when not asked, where it
+waits (`/proc/<tid>/syscall`, its PC as a frame). When a library has a handler on `SIGRTMIN+6`,
+threads are listed without stacks. macOS, Android, iOS and Windows report the faulting thread
+only (no `/proc`; Android's unwinder and Windows' minidump are left as they are).
+
 `JASPERENGINE_CRASH_CORE=1` raises the POSIX core limit to its hard limit at installation.
 Linux reports include `/proc/self/maps` and the core pattern (or a `coredumpctl` hint). Apple
 reports record the main module UUID; use the matching dSYM and the authoritative OS `.ips`.
@@ -75,7 +90,11 @@ drawn frame then (0 before the first): with `time_since_start_ms` they place a r
 timeline. The fatal handlers format them without allocating (`clock_gettime` / `GetSystemTimeAsFileTime`);
 the frame is one relaxed atomic store a frame. A report written without a signal (the editor's lost X
 display) says `stack: none (no signal: ...)` instead of frames. Readers accept v1 and ignore keys
-they do not know. A hang report has `stalled_ms, threshold_ms, phase, busy_scopes, time_utc,
+they do not know. A Linux desktop `crash.txt` then has `threads: <count>` and per other thread
+`--- thread <tid> <name> (state <R|S|D|...>)[: <why it has no frames>]`, its frames, and for one not
+asked `syscall: <nr> <args> <sp> <pc>` (or `running`): grouping and the editor's signature read
+the crash's frames only (up to `threads:`), `symbolicate.py` names the other threads' frames too
+(`--json`: `threads`). A hang report has `stalled_ms, threshold_ms, phase, busy_scopes, time_utc,
 time_since_start_ms, frame, last_frame_ms, play_state, scene, lua` (in a Lua phase), `stack`, and
 what each job thread runs.
 

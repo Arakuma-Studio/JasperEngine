@@ -119,6 +119,8 @@ REPRO_WHERE = {"windows": " (Windows, x64 Native Tools shell)", "macos": " (macO
 # frames, <module>+0x<offset>
 CRASH_FILE_RE = re.compile(r"^(?:crash|hang-\d{3,6})\.txt$")
 BUILD_ID_RE = re.compile(r"^[0-9a-f]{8,128}$")
+# what the editors rendered with, "key: value" lines after the build IDs (tools/mcp/harness.py graphics_record)
+GRAPHICS_KEYS = ("mesa", "renderer", "gl", "LP_NUM_THREADS", "GALLIUM_DRIVER", "cpus", "heap check")
 CRASH_REPORTS_SHOWN = 4
 # each failed MCP test's editor logs (tools/mcp/harness.py save_failed_logs): <dir>/<test>/test.txt names it
 FAILED_LOGS_DIR = "mcp-failed-logs"
@@ -255,19 +257,23 @@ def with_filter(args: str, test: str) -> str:
 
 
 def narrow_gtest(base: str, result_stem: str, test: str) -> str:
-    """The lane's command run for one googletest test (result_stem: the XML's name, core-asan, editor...)."""
+    """The lane's command run for one googletest test (result_stem: the XML's name, core-asan, editor...).
+    A shuffled run (--gtest_shuffle) keeps its tests and shard: the test alone would not run after the
+    tests it failed after, and its seed orders only the same set the same way."""
     env, rest = split_env(base)
     if "htmlui-tests" in rest or "htmlui-editor-tests" in rest:
         current = dict(env).get("HTMLUI_TEST_ARGS", "")
-        set_env(env, "HTMLUI_TEST_ARGS", with_filter(current, test))
+        if "--gtest_shuffle" not in current:
+            set_env(env, "HTMLUI_TEST_ARGS", with_filter(current, test))
     elif "unit-tests" in rest:
         suite = "editor" if result_stem.startswith("editor") else "core" if result_stem.startswith("core") else ""
         if suite:
             set_env(env, "UNIT_SUITE", suite)
-        # (a shard's own run: one test needs none)
-        env = [pair for pair in env if pair[0] != "UNIT_SHARD"]
         current = dict(env).get("UNIT_TEST_ARGS", "")
-        set_env(env, "UNIT_TEST_ARGS", with_filter(current, test))
+        if "--gtest_shuffle" not in current:
+            # (a shard's own run: one test needs none)
+            env = [pair for pair in env if pair[0] != "UNIT_SHARD"]
+            set_env(env, "UNIT_TEST_ARGS", with_filter(current, test))
     elif script := re.match(r"tools/ci/(?:windows|macos)\.sh(?=\s|$)", rest):
         # the lane's command is the bare script (it builds, then tests): its tests step, one suite
         suite = "editor" if result_stem.startswith("editor") else "core" if result_stem.startswith("core") else ""
@@ -917,10 +923,14 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
                 display_lost.append(path.relative_to(results).as_posix())
         else:
             crash_reports.append(path.relative_to(results).as_posix())
-    build_ids = []
+    build_ids, graphics = [], []
     for path in files:
         if path.name.endswith("build-ids.txt"):
-            for line in read_lines(path)[:10]:
+            for line in read_lines(path)[:20]:
+                key, _, value = line.strip().partition(": ")
+                if key in GRAPHICS_KEYS and value and len(graphics) < len(GRAPHICS_KEYS):
+                    graphics.append({"key": key, "value": value[:200]})
+                    continue
                 build_id, _, binary = line.strip().partition(" ")
                 if BUILD_ID_RE.match(build_id) and binary:
                     build_ids.append({"id": build_id, "file": Path(binary).name})
@@ -945,6 +955,8 @@ def collect(lane: str, results: Path, out: Path, env: dict | None = None) -> dic
     if crash_reports:
         data["crash_reports"] = crash_reports[:20]
         data["build_ids"] = build_ids[:10]
+        if graphics:
+            data["graphics"] = graphics
     try:
         tb = time_budget()
         summary = tb.lane_summary(lane, files, "\n".join(commands)) if tb else None
@@ -1026,6 +1038,10 @@ def sanitise_report(data) -> dict | None:
                       for b in (data.get("build_ids") or [])[:10]
                       if isinstance(b, dict) and isinstance(b.get("id"), str) and BUILD_ID_RE.match(b["id"])]
         if isinstance(data.get("build_ids"), list) else [],
+        "graphics": [{"key": g["key"], "value": text_field(g.get("value"), 200)}
+                     for g in (data.get("graphics") or [])[:len(GRAPHICS_KEYS)]
+                     if isinstance(g, dict) and g.get("key") in GRAPHICS_KEYS]
+        if isinstance(data.get("graphics"), list) else [],
         **({"time": sanitise_time(data["time"])} if isinstance(data.get("time"), dict) and sanitise_time(data["time"]) else {}),
     }
 
@@ -1263,6 +1279,9 @@ def crash_lines(report: dict) -> list[str]:
     ids = ", ".join(f"{code(b['file'])} {code(b['id'])}" for b in report.get("build_ids") or [])
     lines.append(f"Their frames (`<module>+0x<offset>`): `addr2line -f -C -e <module> 0x<offset>`, the module from the "
                  f"artifact `{SYMBOLS_ARTIFACT}` of this run" + (f", whose build IDs must be {ids}." if ids else "."))
+    graphics = report.get("graphics") or []
+    if graphics:
+        lines.append("The editors rendered with " + ", ".join(f"{g['key']} {code(g['value'])}" for g in graphics) + ".")
     return lines
 
 

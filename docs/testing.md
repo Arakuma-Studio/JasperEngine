@@ -1185,7 +1185,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `changes` | `tools/ci/plan_lanes.py`: `tools/check-changed`'s plan for the diff, widened by CI's rules below; uploads it as the artifact `plan` |
 | `lint` | the repository's and the workflows' lints |
 | `linux` | `WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
-| `unit` (one job per test binary: `core`; `editor-1`, `editor-2`) | `UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus the scalar picking rerun (core); each editor part with `UNIT_SHARD=<k>/2`, after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below) |
+| `unit` (one job per test binary: `core`; `editor-1`, `editor-2`) | `UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus the scalar picking rerun (core); each editor part with `UNIT_SHARD=<k>/2`, after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`) |
 | `htmlui` | `JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests` |
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files, `-j 2`, without the fixture project |
@@ -1283,7 +1283,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 | `windows (engine-d3d11)`, `windows (engine-vulkan)` | with `windows`, when one of their inputs changed (below) | the same; the nightly builds both every night | yes (no build; `engine-vulkan` saves the Vulkan SDK's cache) | the same as the queue | yes |
 | `macos` | when an Apple-only input changed (below) | when the macOS build compiles or links the change (below) | yes, to warm its cache | no | yes |
 | `ios` | when an Apple-only input changed (below) | the same; the nightly builds it every night | no (no cache) | no | yes |
-| `unit`, `htmlui` | the suites the plan selects, blocking (affected tests, below) | the same | build only (the caches, the deps dumps) | while advisory all, unfiltered | all |
+| `unit`, `htmlui` | the suites the plan selects, blocking (affected tests, below) | the same | build only (the caches, the deps dumps) | while advisory all, unfiltered; `unit` shuffled (below) | all |
 | `asan` | the unit lane's suites when a path the sanitizers see changed; every test when the lane's settings did; else no (below) | all, unfiltered; not while advisory | build only (each binary's cache) | while advisory all | all |
 | `mcp` | the planned CI-suite files, blocking (affected tests, below) | the planned files, over the group's diff against `main`, blocking | no | while advisory the planned files, over the diff since the last advisory run | the whole CI suite |
 | `smoke` | when a game-building path changed | yes; not while advisory | when a game-building path changed (its cache) | while advisory yes | yes |
@@ -1296,6 +1296,12 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   `tools/mcp/ci-timings.json` runs only `changes` and `Check`, on a PR and in the queue. The rest of `docs/` counts as building:
   the editor embeds the MCP guide, and tests read other docs.
 - **Ledgers** ride in the PR of the work they record, so they cost no run of their own.
+- **Shuffled unit tests**: the advisory run's `unit` jobs and the nightly's TSan suite add
+  `--gtest_shuffle --gtest_random_seed=<seed>` to `UNIT_TEST_ARGS`, the seed fixed by the tested commit
+  (`python3 -I tools/ci/unit_split.py order --sha <sha>`; an editor part shuffles its own shard). The job's
+  summary and each failure's Reproduce give the command that runs that order again. Every other run keeps
+  googletest's order, as does `htmlui` (`InputTest.PointersOutsideTheCanvasFocusLossAndPauseReleaseControls`
+  fails with seed 13).
 - **The website** (`tools/ci/plan_lanes.py` `WEBSITE_PATHS`): a change under `website/` runs only the
   `website` lane, which nothing else plans but its own definition (its job in `ci.yml`, its rule in
   `plan_lanes.py`); in the queue every other lane is a planned skip (`queue_off`). A change to
@@ -1717,7 +1723,9 @@ it; the next run's `changes` reads it.
   and under ASan, TSan, texture formats on lavapipe, the unity builds of the editor, the engine and
   both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
-  inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
+  inputs") and the nightly's own shard timings (the `mcp-timings` cache). Its MCP shards' editors run with glibc's heap
+  checks (`JASPER_MCP_HEAP_CHECK=1`: the `glibc.malloc.check=3` and `perturb` tunables, `libc_malloc_debug.so`
+  preloaded; `tools/mcp/harness.py` `heap_check_env`), so heap damage aborts where it happens; no other run has them. A failure opens or updates the issue
   labelled `nightly`, and the first green run of `main` closes it. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
   are kept); the slow lanes do not hold it back.
 - **Who starts the scheduled workflows**: GitHub's `schedule` is best effort (a 03:17 nightly fired 10 h late,
@@ -1800,7 +1808,9 @@ it; the next run's `changes` reads it.
   `test-results-mcp-<k>` (`JASPER_MCP_CRASH_DIR`, `tools/mcp/harness.py` `save_crash_reports`): every
   report of an editor that failed, and a crash of one that passed unless `debug_crash` made it; text
   files only, 512 KiB each, 10 folders a shard. `mcp-build-ids.txt` beside it holds the GNU build IDs
-  of the editor and `libjasperengine.so` that ran. The comment lists the reports and how to symbolize
+  of the editor and `libjasperengine.so` that ran, then what the editors render with (the Mesa package, glxinfo's
+  renderer and version, `LP_NUM_THREADS`, `GALLIUM_DRIVER`, the CPUs, the heap checks: `harness.graphics_record`),
+  which the comment shows after the build IDs. The comment lists the reports and how to symbolize
   them: the install is stripped (frames read `<module>+0x<offset>`), so the `linux` job uploads
   `editor-symbols` (4.3 MB, 14 days): the build tree's symbol tables of both (`objcopy --only-keep-debug`,
   `tools/ci/editor_install.sh symbols`; function names, no file:line, as a Release build has no DWARF),

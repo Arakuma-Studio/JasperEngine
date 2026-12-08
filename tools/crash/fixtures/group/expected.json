@@ -49,6 +49,23 @@
       "unresolved": false
     },
     {
+      "signature": "crash | abort | game::Save::write",
+      "kind": "crash",
+      "count": 1,
+      "versions": {
+        "1.5": 1
+      },
+      "platforms": {
+        "linux-x86_64": 1
+      },
+      "first_seen": "2026-11-08T08:00:30Z",
+      "last_seen": "2026-11-08T08:00:30Z",
+      "report_ids": [
+        "20261108T080000Z-8001"
+      ],
+      "unresolved": false
+    },
+    {
       "signature": "abnormal_exit",
       "kind": "abnormal_exit",
       "count": 1,

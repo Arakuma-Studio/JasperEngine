@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Tests of tools/ci/unit_split.py (python3 -I tools/ci/test_unit_split.py; stdlib only, no build).
 
-The compile parts (disjoint, covering, the same in every job), the test shards (checked with a
-googletest filter matcher: the shards of a filter partition what the filter selects), the ccache
-pack, the wait for the other part (a fake GitHub API and clock), and the command line with a fake
-Ninja and a fake test binary.
+The compile parts (disjoint, covering, the same in every job), the shuffled order's seed, the
+test shards (checked with a googletest filter matcher: the shards of a filter partition what the
+filter selects), the ccache pack, the wait for the other part (a fake GitHub API and clock), and
+the command line with a fake Ninja and a fake test binary.
 """
 
 from __future__ import annotations
@@ -190,6 +190,26 @@ class Shards(unittest.TestCase):
         self.assertEqual(us.split_filter([]), ([], None))
 
 
+class Order(unittest.TestCase):
+    def test_the_seed_is_the_commit_prefix_modulo_99999_plus_1(self):
+        # main at 7da3d317f9: 0x7da3d317 = 2107888407 = 21079 * 99999 + 9486
+        self.assertEqual(us.order_args("7da3d317f9f32182f71022760f71249e9039bbd4"),
+                         "--gtest_shuffle --gtest_random_seed=9487")
+        self.assertEqual(us.order_args("7DA3D317"), "--gtest_shuffle --gtest_random_seed=9487")
+
+    def test_the_seed_stays_in_googletests_range(self):
+        # 0 would seed from the clock; googletest takes at most 99999
+        self.assertEqual(us.order_args("00000000" + "0" * 32), "--gtest_shuffle --gtest_random_seed=1")
+        self.assertEqual(us.order_args(f"{99998:08x}" + "0" * 32), "--gtest_shuffle --gtest_random_seed=99999")
+        self.assertEqual(us.order_args(f"{99999:08x}" + "0" * 32), "--gtest_shuffle --gtest_random_seed=1")
+        self.assertEqual(us.order_args("ffffffff" + "0" * 32), "--gtest_shuffle --gtest_random_seed=10246")
+
+    def test_not_a_sha_is_an_error(self):
+        for sha in ("", "7da3d31", "main", "7da3d317 ", "g" * 40):
+            with self.assertRaises(ValueError, msg=sha):
+                us.order_args(sha)
+
+
 class Pack(unittest.TestCase):
     def test_pack_takes_what_the_part_wrote(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -337,6 +357,13 @@ class Cli(unittest.TestCase):
         r = self.run_cli("args", "--binary", str(binary), "--shard", "1/2", "--", "--gtest_filter=Nope.*")
         self.assertEqual(r.returncode, 1)
         self.assertIn("no test", r.stderr)
+
+    def test_order(self):
+        r = self.run_cli("order", "--sha", "7da3d317f9f32182f71022760f71249e9039bbd4")
+        self.assertEqual((r.returncode, r.stdout), (0, "--gtest_shuffle --gtest_random_seed=9487\n"), r.stderr)
+        r = self.run_cli("order", "--sha", "HEAD")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("not a commit SHA", r.stderr)
 
     def test_snapshot_then_pack_writes_outputs(self):
         cache = self.dir / "ccache"

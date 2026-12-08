@@ -3,9 +3,9 @@ name: Nightly
 # Once a day on main (or on demand for the chosen branch), docs/superpowers/specs/2026-11-12-ci-design.md
 # §7.2, §10.2, §12.1:
 # - the suites too slow or too heavy for every PR (docs/testing.md): the HTML UI suite on Vulkan and
-#   under ASan + UBSan, the unit tests under TSan, the cooked texture formats on lavapipe, the unity
-#   builds, the threaded web build through the browser gate, and the prebuilt player's parity with the
-#   Compile path;
+#   under ASan + UBSan, the unit tests under TSan (shuffled, seeded by the commit), the cooked texture
+#   formats on lavapipe, the unity builds, the threaded web build through the browser gate, and the
+#   prebuilt player's parity with the Compile path;
 # - the whole MCP suite CI can run (tools/ci/plan_lanes.py --event nightly), sharded, with the slow
 #   opt-ins, and the two export comparisons that need a smoke run first; its per-test seconds become the `mcp-timings` cache PRs plan shards with;
 # - the coverage map, recorded by a coverage-instrumented editor over the same shards and merged,
@@ -59,6 +59,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       runs_on: ${{ steps.runners.outputs.runs_on }}
+      gtest_order: ${{ steps.order.outputs.gtest_order }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/runners
@@ -66,6 +67,12 @@ jobs:
         with:
           workflow: nightly
           namespace: ${{ vars.NAMESPACE_RUNNERS }}
+      # the TSan suite's shuffled order, seeded by the commit, as ci.yml's advisory run's (tools/ci/unit_split.py order)
+      - name: Unit test order
+        id: order
+        run: |
+          order="$(python3 -I tools/ci/unit_split.py order --sha "$GITHUB_SHA")"
+          echo "gtest_order=$order" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------------- slow suites ---
   slow:
@@ -105,7 +112,8 @@ jobs:
             image: linux
             ccache: nightly-tsan
             cap: 4G
-            run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
+            # shuffled: each of the 6 processes runs its share in the commit's order
+            run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu* ${{ needs.runners.outputs.gtest_order }}' tools/build.sh unit-tests
           - name: Cooked texture formats (Vulkan, lavapipe)
             id: texture-formats-vulkan
             image: linux
@@ -168,7 +176,11 @@ jobs:
         env:
           RUN: ${{ matrix.suite.run }}
           ID: ${{ matrix.suite.id }}
-        run: tools/ci/logged.sh "$ID" "$RUN"
+        run: |
+          if [[ "$RUN" == *--gtest_shuffle* ]]; then
+              printf "Test order: shuffled; the same order again: \`%s\`\n\n" "$RUN" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          tools/ci/logged.sh "$ID" "$RUN"
       # a CI lane's cache: its statistics only; the suite's own: trimmed and cut on its volume, which Namespace
       # commits from main. Never an Actions-cache entry off the volume: that budget is CI's
       - uses: ./.github/actions/ccache-save
@@ -496,9 +508,12 @@ jobs:
       # list says run in the nightly must run (mcp_shard.sh turns the slow opt-ins on itself)
       MCP_WEB_BUILD: '1'
       MCP_RELEASE_PLAYERS: ${{ needs.decide.outputs.players }}
+      # glibc's heap checks in the editors (tools/mcp/harness.py heap_check_env), the nightly's alone: a heap
+      # overrun or bad free aborts where it happens instead of in a later Mesa draw
+      JASPER_MCP_HEAP_CHECK: '1'
       JASPER_CI_REPRO: >-
         ${{ needs.decide.outputs.players && format('MCP_RELEASE_PLAYERS=''{0}'' ', needs.decide.outputs.players) || ''
-        }}MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
+        }}JASPER_MCP_HEAP_CHECK=1 MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
