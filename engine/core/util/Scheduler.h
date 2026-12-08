@@ -186,7 +186,7 @@ namespace jasperengine {
         std::vector<uint32_t> freeSlots;
         std::vector<uint32_t> ownerFreed;      // freed by the owner thread, handed back in batches
         std::vector<InboxEntry> inbox;
-        std::vector<InboxEntry> inboxWork;     // the swapped inbox (owner thread)
+        std::vector<InboxEntry> inboxWork;     // a spare buffer processPosted swaps the inbox into (owner thread)
         std::atomic<size_t> inboxSize{0};
         std::vector<HeapEntry> heaps[TIME_DOMAIN_COUNT];
         std::vector<HeapEntry> deferred;       // scheduled during a process(): back after it

@@ -489,14 +489,20 @@ size_t Scheduler::process(TimeDomain domain) {
 size_t Scheduler::processPosted() {
     if (remoteCancels.exchange(0, std::memory_order_acq_rel) > 0) sweepCancelled();
     if (inboxSize.load(std::memory_order_acquire) == 0) return 0;
+    // each call its own batch: a posted task may wait and process the posted ones itself (the
+    // editor's close waiting for the Play's stop), and that call must take only what was posted
+    // since, not the batch this one is still running (which would run the waiting task again and
+    // leave the ones behind it where no later call looks)
+    std::vector<InboxEntry> work;
+    work.swap(inboxWork);   // the spare buffer of an earlier call, its capacity kept
     {
         std::lock_guard<std::mutex> lock(mutex);
-        inboxWork.swap(inbox);
+        work.swap(inbox);
         inboxSize.store(0, std::memory_order_release);
     }
     size_t count = 0;
     const bool guarded = CrashHook::active();
-    for (const InboxEntry& entry : inboxWork) {
+    for (const InboxEntry& entry : work) {
         Slot& slot = slotAt(entry.slot);
         if (!slot.inUse || je_scheduler::generationOf(slot.state.load(std::memory_order_acquire)) != entry.generation) continue;
         if (entry.posted) {
@@ -508,7 +514,8 @@ size_t Scheduler::processPosted() {
         if (entry.delay >= 0.0) slot.due = time[static_cast<size_t>(slot.domain)] + entry.delay;
         push(slot.domain, entry.slot, slot);
     }
-    inboxWork.clear();
+    work.clear();
+    if (work.capacity() > inboxWork.capacity()) inboxWork.swap(work);
     returnFreed();
     return count;
 }
