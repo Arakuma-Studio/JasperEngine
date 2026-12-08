@@ -30,7 +30,7 @@ export const SPONSORS: Sponsor[] = [
         name: 'Namespace',
         gives: {
             en: 'CI runners through its open-source program',
-            es: 'runners de CI con su programa para proyectos de código abierto',
+            es: 'máquinas de integración continua con su programa para proyectos de código abierto',
         },
         href: 'https://namespace.so/github-actions/?utm_source=oss&utm_campaign=jasperengine',
         logo: namespaceLogo,
