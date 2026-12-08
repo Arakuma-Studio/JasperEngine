@@ -95,7 +95,7 @@ clock origin. `anime`'s `clock = "game"` follows the fixed scaled game delta. Re
 mid-Play preserves the current UI origin; finishing releases the UI clock at its last
 recorded time so playback continues smoothly, or restores a clock that was already pinned.
 
-From a shell: `jasperengine-editor call --project P --wait-job record_game --frames 90 --format mp4 --output out.mp4`.
+From a shell: `jasperengine-editor call --project P record_game --frames 90 --format mp4 --output out.mp4`.
 
 Check a recording by reading back a frame (`view_asset` on a PNG) or the sidecar's frame count;
 don't compare movie bytes (encoders differ).

@@ -74,10 +74,12 @@ export_one() {  # editor, project, platform, output
     # (or the project's own .jasperengine/builds), and both editors read this file
     mkdir -p "$copy/.jasperengine/user"
     printf 'exports:\n  sourceCode:\n    targetDir: "%s"\n' "$out" > "$copy/.jasperengine/user/build.yaml"
-    # --wait-job: build_project returns its still-running job after its own timeout_seconds (120 s by default);
-    # without it a slow export would end with the one-shot editor, half written, and `call` would still exit 0
-    HOME="$OUT/home" dbus-run-session -- "$editor" call --project "$copy" --timeout 600 --wait-job build_project --mode source --platform "$platform" \
-        --output-dir "$out" > "$out.log" 2>&1 || { tail -n 30 "$out.log"; return 1; }
+    # Both editors must wait for the export job (a one-shot editor stops it on closing, half written): the previous
+    # nightly's waits only with --wait-job, this commit's waits by default and takes the flag as a no-op. No --timeout:
+    # this commit's would bound the whole export by it. --timeout-seconds 60 makes build_project hand over its running
+    # job before the previous editor's default 120 s request timeout, then --wait-job follows it.
+    HOME="$OUT/home" dbus-run-session -- "$editor" call --project "$copy" --wait-job build_project --mode source --platform "$platform" \
+        --timeout-seconds 60 --output-dir "$out" > "$out.log" 2>&1 || { tail -n 30 "$out.log"; return 1; }
     rm -rf "$copy"
 }
 explained=""

@@ -88,7 +88,7 @@ hidden files, never a damaged movie under its name).
 There is no separate command: record through MCP's `record_game` with `call`:
 
 ```sh
-jasperengine-editor call --project MyGame --wait-job record_game --frames 90 --format mp4 --output out.mp4
+jasperengine-editor call --project MyGame record_game --frames 90 --format mp4 --output out.mp4
 ```
 
 `record_game` takes `frames` or `seconds`, `start_frame`, `fps`, `width`/`height`, `format`
