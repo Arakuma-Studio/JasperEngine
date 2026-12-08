@@ -2260,7 +2260,7 @@ answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).
 | `layer` | rw integer |
 | `activeSelf`, `activeInHierarchy` | ro |
 | `entityOwned` | rw |
-| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods |
+| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods; the physics bodies under a switched-off GameObject leave the world in the next physics step (a level section: its root) |
 | `getScript(className)` | method: the Lua script instance of that class on this GameObject (enabled or not; Unity's `GetComponent<Enemy>()`), or nil |
 | `getScripts([className])` | method: a list of its script instances (all, or of that class), component order |
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |

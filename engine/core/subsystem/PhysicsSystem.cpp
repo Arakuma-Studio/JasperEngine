@@ -4844,11 +4844,20 @@ void PhysicsSystem::fixedUpdate(double dt){
             JPH::BodyInterface& bodyInterface = getBodyInterface3D();
             if (bodyInterface.IsAdded(body.body) != simulate){
                 if (simulate){
-                    bodyInterface.AddBody(body.body, body.type == BodyType::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+                    // forces a script added while it was out of the world were never stepped: they
+                    // would all land in its first step back
+                    {
+                        JPH::BodyLockWrite lock(getBodyLockInterface3D(), body.body);
+                        if (lock.Succeeded() && lock.GetBody().IsDynamic()){
+                            lock.GetBody().ResetForce();
+                            lock.GetBody().ResetTorque();
+                        }
+                    }
+                    (body.type == BodyType::STATIC ? joiningStatic3D : joiningMoving3D).push_back(body.body);
                 }else{
                     // what rests on it falls (Unity): Jolt leaves a sleeping body on a floor it removes asleep
                     wakeAround3D(body.body);
-                    bodyInterface.RemoveBody(body.body);
+                    leaving3D.push_back(body.body);
                 }
             }
 
@@ -4857,6 +4866,21 @@ void PhysicsSystem::fixedUpdate(double dt){
 
                 body.newBody = false;
             }
+        }
+    }
+    // in batches: one broad phase insert for a whole level section, not one per body
+    if (!leaving3D.empty()){
+        getBodyInterface3D().RemoveBodies(leaving3D.data(), static_cast<int>(leaving3D.size()));
+        leaving3D.clear();
+    }
+    for (std::vector<JPH::BodyID>* joining : {&joiningStatic3D, &joiningMoving3D}){
+        if (!joining->empty()){
+            JPH::BodyInterface& bodyInterface = getBodyInterface3D();
+            const int count = static_cast<int>(joining->size());
+            const JPH::BodyInterface::AddState state = bodyInterface.AddBodiesPrepare(joining->data(), count);
+            bodyInterface.AddBodiesFinalize(joining->data(), count, state,
+                                            joining == &joiningStatic3D ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+            joining->clear();
         }
     }
     composeAttached3D();

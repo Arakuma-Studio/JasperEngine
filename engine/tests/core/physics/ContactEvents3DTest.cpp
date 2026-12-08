@@ -19,10 +19,14 @@
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "../ecs/EcsTestUtil.h"
+#include "support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
@@ -286,6 +290,297 @@ TEST_F(ContactEvents3DTest, DeactivatingSeveralBodyRootsAtOnceKeepsStepping){
     physics->onContactAdded3D.remove("test");
     physics->onContactPersisted3D.remove("test");
     physics->onContactRemoved3D.remove("test");
+}
+
+TEST_F(ContactEvents3DTest, BodiesOfSwitchedOffRootsStayAsleepWhateverDrivesThem){
+    // #432 as the kart race has it: five kart roots (a dynamic capsule, a trigger child) on a road
+    // of static mesh pieces, driven by a race script on another GameObject that sets every kart's
+    // velocities each fixed step, switched-off karts included. A velocity, force, impulse or pose
+    // set on a body out of the world woke it, and Jolt stepped it outside its broad phase
+    // (QuadTree::NotifyBodiesAABBChanged from CheckSleepAndUpdateBounds on a job thread)
+    const Entity road = test::makeTransformEntity(*scene);
+    std::vector<Entity> pieces;
+    for (int i = 0; i < 3; i++){
+        const Entity piece = test::makeTransformEntity(*scene, road);
+        Transform& transform = scene->getComponent<Transform>(piece);
+        transform.position = Vector3(i * 16.0f - 16.0f, 0.0f, 0.0f);
+        transform.needUpdate = true;
+        RigidbodyComponent rigidbody;
+        rigidbody.type = BodyType::STATIC;
+        Collider3D quad;
+        quad.type = Collider3DType::MESH;
+        quad.source = Collider3DSource::RAW_MESH;
+        quad.vertices = {Vector3(-8, 0, -8), Vector3(-8, 0, 8), Vector3(8, 0, 8), Vector3(8, 0, -8)};
+        quad.indices = {0, 1, 2, 0, 2, 3};
+        rigidbody.colliders = {quad};
+        scene->addComponent<RigidbodyComponent>(piece, rigidbody);
+        pieces.push_back(piece);
+    }
+    std::vector<Entity> karts;
+    std::vector<Entity> triggers;
+    for (int i = 0; i < 5; i++){
+        const Entity kart = test::makeTransformEntity(*scene);
+        Transform& transform = scene->getComponent<Transform>(kart);
+        transform.position = Vector3(i * 1.6f - 3.2f, 0.45f, 0.0f);
+        transform.needUpdate = true;
+        RigidbodyComponent rigidbody;
+        // CCar's init: rotation about X and Z locked, no gravity, no friction
+        rigidbody.type = BodyType::DYNAMIC;
+        rigidbody.friction = 0.0f;
+        rigidbody.gravityFactor = 0.0f;
+        rigidbody.allowedDOFs = static_cast<uint8_t>(RigidbodyAllowedDOF_TranslationX | RigidbodyAllowedDOF_TranslationY |
+                                                     RigidbodyAllowedDOF_TranslationZ | RigidbodyAllowedDOF_RotationY);
+        rigidbody.colliders.resize(1);
+        rigidbody.colliders[0].type = Collider3DType::CAPSULE;
+        rigidbody.colliders[0].radius = 0.4f;
+        rigidbody.colliders[0].halfHeight = 0.3f;
+        rigidbody.colliders[0].rotation = Quaternion(0.70710677f, 0.70710677f, 0.0f, 0.0f);
+        scene->addComponent<RigidbodyComponent>(kart, rigidbody);
+        karts.push_back(kart);
+
+        const Entity trigger = test::makeTransformEntity(*scene, kart);
+        RigidbodyComponent area;
+        area.type = BodyType::KINEMATIC;
+        area.sensor = true;
+        area.colliders.resize(1);
+        area.colliders[0].type = Collider3DType::BOX;
+        area.colliders[0].width = 2.0f;
+        area.colliders[0].height = 1.0f;
+        area.colliders[0].depth = 2.0f;
+        scene->addComponent<RigidbodyComponent>(trigger, area);
+        triggers.push_back(trigger);
+    }
+
+    // the race script: every kart, whether its GameObject is active or not (CRace:onFixedUpdate)
+    int frame = 0;
+    const auto drive = [&](){
+        for (size_t i = 0; i < karts.size(); i++){
+            if (!scene->isEntityCreated(karts[i])) continue;
+            Rigidbody rb(scene.get(), karts[i]);
+            const float angle = frame * 0.05f + (float)i;
+            const Vector3 position = rb.getPosition();
+            rb.getRotation();
+            rb.getCenterOfMassPosition();
+            rb.setLinearVelocity(Vector3(std::cos(angle) * 4.0f, -0.5f, std::sin(angle) * 4.0f));
+            rb.setAngularVelocity(Vector3(0.0f, 1.5f, 0.0f));
+            ASSERT_TRUE(std::isfinite(position.x + position.y + position.z));
+        }
+    };
+    // every other call a script can make on a body
+    const auto poke = [&](Entity kart){
+        Rigidbody rb(scene.get(), kart);
+        rb.applyForce(Vector3(1.0e6f, 0.0f, 0.0f));
+        rb.applyForce(Vector3(10.0f, 0.0f, 0.0f), rb.getPosition() + Vector3(0.0f, 0.3f, 0.0f));
+        rb.applyTorque(Vector3(0.0f, 5.0f, 0.0f));
+        rb.applyImpulse(Vector3(0.0f, 0.0f, 2.0f));
+        rb.applyImpulse(Vector3(0.0f, 0.0f, 2.0f), rb.getPosition());
+        rb.applyAngularImpulse(Vector3(0.0f, 1.0f, 0.0f));
+        rb.setLinearVelocityClamped(Vector3(1.0f, 0.0f, 0.0f));
+        rb.setAngularVelocityClamped(Vector3(0.0f, 1.0f, 0.0f));
+        rb.setPosition(rb.getPosition() + Vector3(0.0f, 0.0f, 0.01f));
+        rb.setRotation(rb.getRotation());
+        rb.movePosition(rb.getPosition() + Vector3(0.05f, 0.0f, 0.0f));
+        rb.wakeUp();
+        rb.activate();
+    };
+
+    bool switchFromCallback = false;
+    bool destroyFromCallback = false;
+    int roadContacts = 0;
+    const auto onContact = [&](Rigidbody a, Rigidbody b){
+        const bool onRoad = std::find(pieces.begin(), pieces.end(), a.getEntity()) != pieces.end() ||
+                            std::find(pieces.begin(), pieces.end(), b.getEntity()) != pieces.end();
+        if (onRoad) roadContacts++;
+        if (switchFromCallback){
+            switchFromCallback = false;
+            for (Entity kart : karts){
+                scene->setEntityActive(kart, false);
+                poke(kart);
+            }
+        }
+        if (destroyFromCallback){
+            destroyFromCallback = false;
+            scene->destroyEntity(triggers.back());
+            scene->destroyEntity(karts.back());
+        }
+    };
+    physics->onContactAdded3D.add("test", std::function<void(Rigidbody, Rigidbody, Contact3D)>([&](Rigidbody a, Rigidbody b, Contact3D){ onContact(a, b); }));
+    physics->onContactPersisted3D.add("test", std::function<void(Rigidbody, Rigidbody, Contact3D)>([&](Rigidbody a, Rigidbody b, Contact3D){ onContact(a, b); }));
+
+    JPH::BodyInterface& bodies = physics->getBodyInterface3D();
+    const auto bodyOf = [&](Entity entity){ return scene->getComponent<RigidbodyComponent>(entity).body; };
+    const auto race = [&](int count, const std::function<void()>& check){
+        for (int i = 0; i < count; i++, frame++){
+            drive();
+            resolveTransforms();
+            scene->fixedUpdate(CONTACT_DT);
+            resolveTransforms();
+            check();
+        }
+    };
+    const auto allOut = [&](){
+        for (Entity entity : karts){
+            if (!scene->isEntityCreated(entity)) continue;
+            const JPH::BodyID id = bodyOf(entity);
+            ASSERT_FALSE(bodies.IsAdded(id));
+            ASSERT_FALSE(bodies.IsActive(id)) << "a body out of the world was woken";
+        }
+        for (Entity entity : triggers){
+            if (!scene->isEntityCreated(entity)) continue;
+            ASSERT_FALSE(bodies.IsAdded(bodyOf(entity)));
+            ASSERT_FALSE(bodies.IsActive(bodyOf(entity)));
+        }
+    };
+    const auto allIn = [&](){
+        for (Entity entity : karts){
+            if (!scene->isEntityCreated(entity)) continue;
+            ASSERT_TRUE(bodies.IsAdded(bodyOf(entity)));
+            ASSERT_TRUE(bodies.IsActive(bodyOf(entity)));
+        }
+        for (Entity entity : triggers){
+            if (!scene->isEntityCreated(entity)) continue;
+            ASSERT_TRUE(bodies.IsAdded(bodyOf(entity)));
+        }
+    };
+
+    race(60, allIn);
+    ASSERT_GT(roadContacts, 0);
+
+    // switched off from script time, between two frames, then driven on and poked
+    for (Entity kart : karts) scene->setEntityActive(kart, false);
+    race(1, allOut);
+    for (Entity kart : karts) poke(kart);
+    allOut();
+    race(30, allOut);
+
+    // back on: bodies, contacts and motion as before
+    std::vector<Vector3> before;
+    for (Entity kart : karts) before.push_back(Rigidbody(scene.get(), kart).getPosition());
+    for (Entity kart : karts) scene->setEntityActive(kart, true);
+    roadContacts = 0;
+    race(1, allIn);
+    for (size_t i = 0; i < karts.size(); i++){
+        EXPECT_LT(Rigidbody(scene.get(), karts[i]).getLinearVelocity().length(), 10.0f) << "kart " << i << " got the forces of while it was off";
+    }
+    race(29, allIn);
+    EXPECT_GT(roadContacts, 0) << "the karts touch the road again";
+    for (size_t i = 0; i < karts.size(); i++){
+        const Vector3 now = Rigidbody(scene.get(), karts[i]).getPosition();
+        EXPECT_GT((now - before[i]).length(), 0.5f) << "kart " << i << " drives again";
+        EXPECT_GT(now.y, 0.0f) << "kart " << i << " fell through the road";
+    }
+
+    // switched off from inside a contact callback, poked there and driven on; one kart destroyed
+    // from a callback while the others are off
+    switchFromCallback = true;
+    race(2, [](){});
+    EXPECT_FALSE(switchFromCallback);
+    race(30, allOut);
+    destroyFromCallback = true;
+    for (Entity kart : karts) scene->setEntityActive(kart, true);
+    race(10, allIn);
+    EXPECT_FALSE(destroyFromCallback);
+    EXPECT_FALSE(scene->isEntityCreated(karts.back()));
+    race(30, allIn);
+    physics->onContactAdded3D.remove("test");
+    physics->onContactPersisted3D.remove("test");
+}
+
+TEST_F(ContactEvents3DTest, ALevelSectionSwitchesOffAndOnUnderRestingBodies){
+    // #433: a level section is switched with setActive on its root: 400 road pieces (static mesh
+    // colliders) and 200 props (static boxes) leave the world and come back together, as often as
+    // a game swaps circuits, while dynamic bodies rest on it. They fall to the ground below while it
+    // is off, and rest on it again when put back. A switch costs one batch in the next step, not a
+    // broad phase insert per body
+    box(Vector3(0.0f, -3.5f, 0.0f), Vector3(100.0f, 1.0f, 100.0f), BodyType::STATIC);
+    const Entity section = test::makeTransformEntity(*scene);
+    std::vector<Entity> parts;
+    for (int x = 0; x < 20; x++){
+        for (int z = 0; z < 20; z++){
+            const Entity piece = test::makeTransformEntity(*scene, section);
+            Transform& transform = scene->getComponent<Transform>(piece);
+            transform.position = Vector3(x * 2.0f - 19.0f, 0.0f, z * 2.0f - 19.0f);
+            transform.needUpdate = true;
+            RigidbodyComponent rigidbody;
+            rigidbody.type = BodyType::STATIC;
+            Collider3D quad;
+            quad.type = Collider3DType::MESH;
+            quad.source = Collider3DSource::RAW_MESH;
+            quad.vertices = {Vector3(-1, 0, -1), Vector3(-1, 0, 1), Vector3(1, 0, 1), Vector3(1, 0, -1)};
+            quad.indices = {0, 1, 2, 0, 2, 3};
+            rigidbody.colliders = {quad};
+            scene->addComponent<RigidbodyComponent>(piece, rigidbody);
+            parts.push_back(piece);
+        }
+    }
+    for (int i = 0; i < 200; i++){
+        const Entity prop = box(Vector3((i % 20) * 2.0f - 19.0f, 0.25f, i < 100 ? -19.5f : 19.5f), Vector3(0.5f, 0.5f, 0.5f), BodyType::STATIC);
+        scene->addEntityChild(section, prop, false);
+        parts.push_back(prop);
+    }
+    std::vector<Entity> crates;
+    for (int i = 0; i < 16; i++){
+        crates.push_back(box(Vector3((i % 4) * 3.0f - 4.5f, 0.5f, (i / 4) * 3.0f - 4.5f), Vector3(1.0f, 1.0f, 1.0f), BodyType::DYNAMIC));
+    }
+
+    JPH::BodyInterface& bodies = physics->getBodyInterface3D();
+    const auto partsIn = [&](){
+        size_t in = 0;
+        for (Entity part : parts){
+            if (bodies.IsAdded(scene->getComponent<RigidbodyComponent>(part).body)) in++;
+        }
+        return in;
+    };
+    const auto height = [&](size_t i){ return Rigidbody(scene.get(), crates[i]).getPosition().y; };
+    using Clock = std::chrono::steady_clock;
+    const auto timedStep = [&](){
+        resolveTransforms();
+        const auto start = Clock::now();
+        scene->fixedUpdate(CONTACT_DT);
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        resolveTransforms();
+        return ms;
+    };
+
+    steps(60);
+    ASSERT_EQ(partsIn(), parts.size());
+    double steadyMs = 1e9, offMs = 0.0, onMs = 0.0;
+    for (int cycle = 0; cycle < 6; cycle++){
+        for (size_t i = 0; i < crates.size(); i++){
+            EXPECT_GT(height(i), 0.3f) << "cycle " << cycle << ": crate " << i << " rests on the section";
+        }
+        steadyMs = std::min(steadyMs, timedStep());
+
+        scene->setEntityActive(section, false);
+        offMs = std::max(offMs, timedStep());
+        EXPECT_EQ(partsIn(), 0u);
+        steps(60);
+        for (size_t i = 0; i < crates.size(); i++){
+            EXPECT_LT(height(i), -2.0f) << "cycle " << cycle << ": crate " << i << " falls to the ground once the section is off";
+        }
+
+        scene->setEntityActive(section, true);
+        onMs = std::max(onMs, timedStep());
+        EXPECT_EQ(partsIn(), parts.size());
+        for (size_t i = 0; i < crates.size(); i++){
+            Rigidbody crate(scene.get(), crates[i]);
+            crate.setPosition(Vector3((i % 4) * 3.0f - 4.5f, 0.5f, (i / 4) * 3.0f - 4.5f));
+            crate.setRotation(Quaternion());
+            crate.setLinearVelocity(Vector3(0.0f, 0.0f, 0.0f));
+            crate.setAngularVelocity(Vector3(0.0f, 0.0f, 0.0f));
+        }
+        steps(60);
+    }
+
+    // a switch may cost a few steady steps, never a stall: printed always, enforced with perfSlack()
+    const double limit = std::max(8.0, steadyMs * 4.0);
+    std::printf("[bench] level section of %zu static bodies: steady step %.3f ms, switch off %.3f ms, switch on %.3f ms (budget %.3f)\n",
+                parts.size(), steadyMs, offMs, onMs, limit);
+    const double slack = testsupport::perfSlack();
+    if (slack > 0.0){
+        EXPECT_LE(offMs, limit * slack);
+        EXPECT_LE(onMs, limit * slack);
+    }
 }
 
 }  // namespace ContactEvents3DTest_cpp
