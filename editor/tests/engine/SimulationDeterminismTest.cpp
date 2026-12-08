@@ -387,6 +387,9 @@ namespace {
             Engine::removeAllScenes();
             bodies.clear();
             stepsRun = 0;
+            // the clocks start with the run, as in run(): a part of a fixed step an earlier test's
+            // frames left (CoroutineTest's Engine::systemDraw) added a step to the first frame
+            Engine::restartGameClocks();
             scriptedInputs = false;
             driven.clear();
             Scene* scene = newScene();

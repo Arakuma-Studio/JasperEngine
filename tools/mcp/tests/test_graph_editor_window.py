@@ -141,9 +141,7 @@ async def test_double_click_opens_the_graph(ed: Editor):
         if entry:
             break
         if "project.file.assets" in items:
-            await move(ed, *center(items["project.file.assets"]))
-            xdo(ed, "click", "--repeat", "2", "--delay", "80", "1")
-            await frames(ed, 6)
+            await ui_input.for_editor(ed).double_click(center(items["project.file.assets"]), until=ui_input.project_folder_open(ed, "assets"))
     ed.check(entry, f"the Project window lists the graph file: {sorted(ed.ui_items())[:80]}")
     await move(ed, *center(entry))
     # (sent again while the window stays shut: a loaded frame pair loses ImGui's double click)

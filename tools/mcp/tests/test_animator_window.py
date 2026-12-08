@@ -49,9 +49,9 @@ class Ui:
         self.xdo("mousemove", str(int(x)), str(int(y)))
         await asyncio.sleep(0.25)
 
-    async def click(self, x: float, y: float, button: int = 1, double: bool = False):
+    async def click(self, x: float, y: float, button: int = 1):
         await self.move(x, y)
-        self.xdo("click", "--repeat", "2" if double else "1", "--delay", "80", str(button))
+        self.xdo("click", str(button))
         await asyncio.sleep(0.5)
 
     async def drag(self, a, b, steps: int = 8):
@@ -96,7 +96,8 @@ class Ui:
                 return rect
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await self.click(*center(items["project.file." + folder]), double=True)
+                    await ui_input.for_editor(self.ed).double_click(center(items["project.file." + folder]),
+                                                                     until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}: {sorted(self.ed.ui_items())}")
 

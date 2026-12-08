@@ -503,7 +503,8 @@ async def project_file(ed: Editor, ui: ui_input.Ui, name: str, folders=("assets"
         for folder in reversed(folders):
             if "project.file." + folder in items:
                 r = items["project.file." + folder]
-                await ui.double_click((int(ui.origin[0] + (r[0] + r[2]) / 2), int(ui.origin[1] + (r[1] + r[3]) / 2)))
+                await ui.double_click((int(ui.origin[0] + (r[0] + r[2]) / 2), int(ui.origin[1] + (r[1] + r[3]) / 2)),
+                                      until=ui_input.project_folder_open(ed, folder))
                 break
     ed.fail(f"the Project window never lists {name}: {sorted(ed.ui_items())}")
 

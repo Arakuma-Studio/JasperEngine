@@ -61,12 +61,35 @@ namespace jasperengine::editor::test {
         bool releaseOffThread() const override { return offThread; }
     };
 
-    // Resets the histories' static settings around a test (other tests and a Project install
-    // hooks)
+    // Resets the histories' static settings for a test (other tests and a Project install hooks)
+    // and puts back what was there when it ends: a Project another suite keeps open, and the
+    // Animation window's history timeline chained into onSceneModified, find their hooks again
     class UndoStatics {
     public:
-        UndoStatics() { reset(); }
-        ~UndoStatics() { reset(); }
+        UndoStatics()
+            : maxEntries(CommandHistory::maxEntries), memoryLimit(CommandHistory::memoryLimit),
+              offThreadRelease(CommandHistory::offThreadRelease), beforeMutation(CommandHistory::beforeMutation),
+              beforeRecord(CommandHistory::beforeRecord), deferReleases(CommandHistory::deferReleases),
+              selectionHooks(CommandHistory::selectionHooks), onSceneModified(CommandHistory::onSceneModified),
+              onUndoPastSave(CommandHistory::onUndoPastSave), projectHistory(UndoTimeline::getProjectHistory()),
+              selectedScene(UndoTimeline::selectedScene), historyName(UndoTimeline::historyName), warn(UndoTimeline::warn) {
+            reset();
+        }
+        ~UndoStatics() {
+            CommandHistory::maxEntries = maxEntries;
+            CommandHistory::memoryLimit = memoryLimit;
+            CommandHistory::offThreadRelease = offThreadRelease;
+            CommandHistory::beforeMutation = beforeMutation;
+            CommandHistory::beforeRecord = beforeRecord;
+            CommandHistory::deferReleases = deferReleases;
+            CommandHistory::selectionHooks = selectionHooks;
+            CommandHistory::onSceneModified = onSceneModified;
+            CommandHistory::onUndoPastSave = onUndoPastSave;
+            UndoTimeline::setProjectHistory(projectHistory);
+            UndoTimeline::selectedScene = selectedScene;
+            UndoTimeline::historyName = historyName;
+            UndoTimeline::warn = warn;
+        }
 
         static void reset() {
             CommandHistory::maxEntries = CommandHistory::DEFAULT_MAX_ENTRIES;
@@ -83,6 +106,21 @@ namespace jasperengine::editor::test {
             UndoTimeline::historyName = nullptr;
             UndoTimeline::warn = nullptr;
         }
+
+    private:
+        decltype(CommandHistory::maxEntries) maxEntries;
+        decltype(CommandHistory::memoryLimit) memoryLimit;
+        decltype(CommandHistory::offThreadRelease) offThreadRelease;
+        decltype(CommandHistory::beforeMutation) beforeMutation;
+        decltype(CommandHistory::beforeRecord) beforeRecord;
+        decltype(CommandHistory::deferReleases) deferReleases;
+        decltype(CommandHistory::selectionHooks) selectionHooks;
+        decltype(CommandHistory::onSceneModified) onSceneModified;
+        decltype(CommandHistory::onUndoPastSave) onUndoPastSave;
+        CommandHistory* projectHistory;
+        decltype(UndoTimeline::selectedScene) selectedScene;
+        decltype(UndoTimeline::historyName) historyName;
+        decltype(UndoTimeline::warn) warn;
     };
 
 }

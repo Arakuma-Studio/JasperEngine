@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pngdiff
 from harness import REPO, Editor
+import ui_input
 
 EDITOR = {"create": True, "name": "Sprite Preview", "xvfb": "harness", "ui_probe": True}
 CI = True
@@ -62,11 +63,11 @@ class Ui:
     async def frames(self, n: int = 3):
         await self.ed.call("wait", frames=n)
 
-    async def click(self, rect, double: bool = False):
+    async def click(self, rect):
         x, y = center(rect)
         self.xdo("mousemove", str(int(x)), str(int(y)))
         await asyncio.sleep(0.3)
-        self.xdo("click", "--repeat", "2" if double else "1", "--delay", "80", "1")
+        self.xdo("click", "1")
         await asyncio.sleep(0.4)
         await self.frames(4)
 
@@ -144,7 +145,8 @@ class Ui:
                 return rect
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await self.click(items["project.file." + folder], double=True)
+                    await ui_input.for_editor(self.ed).double_click(center(items["project.file." + folder]),
+                                                                     until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}: {sorted(self.items())}")
 

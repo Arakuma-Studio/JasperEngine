@@ -210,6 +210,8 @@ namespace jasperengine{
         // endLoadDynamic only (a description is 808 bytes: every render object kept two for life)
         struct LoadingDesc {
             sg_pipeline_desc desc = {};
+            // the loading shader's ShaderRender::identity (setShader), for the sort keys endLoad makes
+            uint64_t shaderIdentity = 0;
             LoadingDesc();
             LoadingDesc(const LoadingDesc& other);
             LoadingDesc& operator=(const LoadingDesc& other) = default;
@@ -415,6 +417,10 @@ namespace jasperengine{
         void setImmediatePipelines(bool immediate);
         bool isReady() const;
         uint32_t getPipelineId(PipelineType pipType) const;
+        // the pipeline of the type by its description's content, its shader by identity: equal
+        // for equal pipelines, and the same in every run (getPipelineId's handle is given as
+        // programs finish compiling); 0 when it has none
+        uint32_t getPipelineSortKey(PipelineType pipType) const;
         bool prewarmWith(ShaderRender* shader);
         bool isDrawWaiting() const;
         static uint32_t getWaitingDrawCount();

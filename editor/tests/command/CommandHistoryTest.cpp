@@ -85,14 +85,18 @@ namespace {
         Journal journal;
         std::unique_ptr<CommandHistory> history = std::make_unique<CommandHistory>(7);
         std::vector<std::pair<size_t, bool>> modified;
+        // the listener another suite left (the Animation window's history timeline chained into
+        // it, a still-open project's): put back when the test ends
+        std::function<void(size_t, bool)> previousOnSceneModified;
 
         void SetUp() override{
+            previousOnSceneModified = CommandHistory::onSceneModified;
             CommandHistory::onSceneModified = [this](size_t sceneId, bool structural){
                 modified.emplace_back(sceneId, structural);
             };
         }
         void TearDown() override{
-            CommandHistory::onSceneModified = nullptr;
+            CommandHistory::onSceneModified = previousOnSceneModified;
         }
 
         FakeCommand* make(const std::string& name, bool merges = false, bool structural = true){

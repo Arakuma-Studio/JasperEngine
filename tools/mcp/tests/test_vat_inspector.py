@@ -49,10 +49,10 @@ class Ui:
     def xdo(self, *args: str) -> str:
         return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
 
-    async def click(self, x: float, y: float, double: bool = False):
+    async def click(self, x: float, y: float):
         self.xdo("mousemove", str(int(x)), str(int(y)))
         await asyncio.sleep(0.3)
-        self.xdo("click", "--repeat", "2" if double else "1", "--delay", "80", "1")
+        self.xdo("click", "1")
         await asyncio.sleep(0.6)
 
     async def drag(self, start, end, steps: int = 12):
@@ -163,7 +163,8 @@ class Ui:
                 return rect
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await self.click(*center(items["project.file." + folder]), double=True)
+                    await ui_input.for_editor(self.ed).double_click(center(items["project.file." + folder]),
+                                                                     until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}: {sorted(self.ed.ui_items())}")
 
@@ -371,7 +372,8 @@ async def test_vat_asset_view(ed: Editor):
 
     # a clip renamed by typing
     rect = await ui.reveal("vatAsset.clip.1.name")
-    await ui.click(*center(rect), double=True)
+    ed.check(await ui_input.for_editor(ed).double_click(center(rect), until=lambda: ui_input.text_input_active(ed)),
+             "the double click opens the name's text input")
     await ui.type_text("Rest")
     await ui.frames(5)
     ed.check_eq(vat_text(ed)["clips"][1]["name"], "Rest", f"renamed: {vat_text(ed)['clips']}")
