@@ -440,7 +440,19 @@ def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_o
         result["dispatch_advisory"] = (any(e["run"] for n, e in lanes.items() if n != "changes")
                                        and bool(set(advisory) & {*QUEUE_DEFERRABLE, *report.TEST_REPORTS}))
     result["lanes"] = {name: result["lanes"][name] for name in LANES}
+    result["unit_ctest"] = unit_ctest(plan, result)
     return result
+
+
+def unit_ctest(plan: dict | None, result: dict) -> str:
+    """The unit (core) job's CTest label (tools/build.sh UNIT_CTEST): the crash ctests whenever the job runs
+    every core test, or the plan selected them (check-changed's CRASH_CTEST_PATHS and what
+    jasperengine-crash-test includes), else none."""
+    if not result["unit_run"]["core"]:
+        return ""
+    if not result["unit_filter"]["core"] or (plan or {}).get("unit_ctest"):
+        return cc.CRASH_CTEST_LABEL
+    return ""
 
 
 def website_path(path: str) -> bool:
@@ -800,6 +812,8 @@ def selection(event: str, plan: dict | None, result: dict, ci: list[str]) -> dic
             unit[binary] = {"mode": "suites", "kind": "", "why": lane_why, "suites": [
                 {"suite": n, "kind": known.get(n, ["dependency", ""])[0], "why": known.get(n, ["", "sees the change"])[1]}
                 for n in names]}
+    if result.get("unit_ctest"):
+        unit["core"]["ctest"] = result["unit_ctest"]
     mcp = result["mcp"]
     picked = {f.rsplit("/", 1)[-1] for f in mcp["files"]}
     if mcp["mode"] in ("ci", "nightly"):
@@ -832,6 +846,8 @@ def selection_markdown(sel: dict, fallbacks: list[str], manifest: dict) -> str:
             picked, why = f"{len(entry['suites'])} suites", _kinds(entry["suites"])
         else:
             picked, why = entry["mode"], (f"{entry['kind']}: {entry['why']}" if entry["kind"] else entry["why"])
+        if entry.get("ctest"):
+            picked += f", ctest -L {entry['ctest']}"
         lines.append(f"| {titles[binary]} | {picked} | {why.replace('|', '/')} |")
     m = sel["mcp"]
     if m["mode"] in ("ci", "nightly"):
@@ -1617,6 +1633,8 @@ def github_output(doc: dict, unit_run: dict) -> str:
     lines += [f"unit_filter_core={doc['unit_filter']['core']}", f"unit_filter_editor={doc['unit_filter']['editor']}",
               f"unit_run_core={'true' if unit_run['core'] else 'false'}",
               f"unit_run_editor={'true' if unit_run['editor'] else 'false'}",
+              # the unit (core) job's CTest label (tools/build.sh UNIT_CTEST): "" runs none
+              f"unit_ctest={doc.get('unit_ctest', '')}",
               # the unit lane's matrix: one job per planned test binary, the editor's in parts, side by side
               f"unit_jobs={json.dumps(unit_jobs(unit_run, doc.get('event') != 'push'), separators=(',', ':'))}",
               # the asan lane's matrix: one job per test binary it runs
@@ -1781,6 +1799,7 @@ def main(argv: list[str]) -> int:
                "base": None if args.event == "advisory" and not found else resolve(root, base) or base,
                "head": resolve(root, "HEAD") or args.head, "lanes": result["lanes"], "unit_filter": result["unit_filter"],
                "unit_run": result["unit_run"], "unit_jobs": unit_job_names(result["unit_run"], args.event != "push"),
+               "unit_ctest": result["unit_ctest"],
                "asan_run": result["asan_run"], "asan_filter": result["asan_filter"],
                "asan_jobs": asan_job_names(planned_asan_run(result["lanes"], result["asan_run"])),
                "htmlui_filter": result["htmlui_filter"],

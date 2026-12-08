@@ -33,6 +33,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -289,6 +290,20 @@ def narrow_gtest(base: str, result_stem: str, test: str) -> str:
     return join_env(env, rest)
 
 
+def narrow_ctest(base: str, result_stem: str, test: str) -> str:
+    """The lane's command for one CTest test of <result_stem>.xml (tools/build.sh UNIT_CTEST: core-ctest,
+    core-vulkan-ctest...): the core tree built without its gtests (RUN=0), then that test alone in the image."""
+    env, rest = split_env(base)
+    if "unit-tests" not in rest:
+        return base
+    env = [pair for pair in env if pair[0] not in ("UNIT_TEST_ARGS", "UNIT_SHARD", "UNIT_CTEST")]
+    set_env(env, "UNIT_SUITE", "core")
+    set_env(env, "RUN", "0")
+    tree = "build/linux/" + result_stem.removesuffix("-ctest").replace("core", "core-tests", 1)
+    regex = shlex.quote("^" + test.replace(".", "[.]") + "$")
+    return f"{join_env(env, rest)} && tools/build.sh exec linux ctest --test-dir {tree} -R {regex} --output-on-failure"
+
+
 def narrow_mcp(test_file: str, test: str | None) -> str:
     path = f"tools/mcp/tests/{Path(test_file).name}"
     if test:
@@ -333,6 +348,8 @@ def parse_gtest_xml(path: Path, repro_base: str) -> tuple[dict, list[dict]]:
         root = ET.parse(path).getroot()
     except (ET.ParseError, OSError):
         return tests, failures
+    if root.tag == "testsuite":
+        return parse_ctest_junit(root, path, repro_base)
     if root.tag != "testsuites":
         return tests, failures
     for suite in root.iter("testsuite"):
@@ -365,6 +382,33 @@ def parse_gtest_xml(path: Path, repro_base: str) -> tuple[dict, list[dict]]:
                 body += lines
             failures.append(make_failure("test", name, location, relative_text("\n".join(body)),
                                          narrow_gtest(repro_base, path.stem, name)))
+    return tests, failures
+
+
+PY_FRAME_RE = re.compile(r'^\s*File "(.+?)", line (\d+)')
+
+
+def parse_ctest_junit(root: ET.Element, path: Path, repro_base: str) -> tuple[dict, list[dict]]:
+    """CTest's JUnit (`ctest --output-junit`, tools/build.sh UNIT_CTEST), counted as tools/ci/gtest-gate.py
+    counts it; a failure's excerpt is the tail of the test's output, its location the last Python frame."""
+    tests = {"ran": 0, "failed": 0, "skipped": 0, "disabled": 0}
+    failures: list[dict] = []
+    for case in root.iter("testcase"):
+        name, status = case.get("name", "?"), case.get("status")
+        if status in ("disabled", "notrun"):
+            tests["disabled" if status == "disabled" else "skipped"] += 1
+            continue
+        tests["ran"] += 1
+        if status == "run" and case.find("failure") is None:
+            continue
+        tests["failed"] += 1
+        out = case.findtext("system-out") or ""
+        lines = [clean_line(line) for line in out.splitlines()]
+        frames = [m for m in (PY_FRAME_RE.match(line) for line in lines) if m]
+        # (CTest runs the script by a path through the test's own directory: tests/core/../crash/)
+        location = f"{posixpath.normpath(relative_path(frames[-1].group(1)))}:{frames[-1].group(2)}" if frames else ""
+        failures.append(make_failure("test", name, location, relative_text(tail(lines, EXCERPT_LINES)),
+                                     narrow_ctest(repro_base, path.stem, name)))
     return tests, failures
 
 

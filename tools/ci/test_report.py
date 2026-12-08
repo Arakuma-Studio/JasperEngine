@@ -9,6 +9,8 @@ Fixtures in tools/ci/fixtures/report/, and where each comes from:
   buildlogs/web-build.log       real em++ / wasm-ld errors in the web image (jasperengine/web-build)
   gtest/core.xml, unit.log  a real googletest run (libs/googletest) with two failures, a skip and a
                             disabled test, plus tools/ci/gtest-gate.py's verdict
+  gtest/core-ctest.xml      a real `ctest --output-junit` of the crash ctests (tools/build.sh UNIT_CTEST=crash),
+                            native-crash-journal made to fail
   gtest/crash.log           the same binary segfaulting inside a test: no XML, the gate's message
   gtest/asan-*.log          the same googletest built with -fsanitize=address,undefined: a UBSan runtime
                             error and a LeakSanitizer report after a green run; a heap-use-after-free abort
@@ -126,6 +128,25 @@ class GtestTest(unittest.TestCase):
         self.assertEqual(failures[0]["kind"], "test")
         self.assertEqual(failures[0]["repro"],
                          "UNIT_TEST_ARGS=--gtest_filter=MeshBvh.Refit WERROR=1 UNIT_SUITE=core tools/build.sh unit-tests")
+
+    def test_ctest_junit_failure_counts_and_repro(self):
+        # a real `ctest --output-junit` of the crash ctests (tools/build.sh UNIT_CTEST=crash), native-crash-journal
+        # made to fail: named by itself, located at the script's assertion, reproduced alone in the built tree
+        repro = "UNIT_SUITE=core UNIT_CTEST=crash UNIT_TEST_ARGS='--gtest_filter=CrashReports.*' WERROR=1 tools/build.sh unit-tests"
+        tests, failures = report.parse_gtest_xml(FIXTURES / "gtest" / "core-ctest.xml", repro)
+        self.assertEqual(tests, {"ran": 4, "failed": 1, "skipped": 0, "disabled": 0})
+        self.assertEqual(titles(failures), ["native-crash-journal"])
+        self.assertEqual(locations(failures), ["engine/tests/crash/test_crash.py:143"])
+        self.assertIn("AssertionError: ('capacity: 16385'", failures[0]["excerpt"])
+        self.assertNotIn("/src/", failures[0]["excerpt"])
+        self.assertEqual(failures[0]["repro"],
+                         "UNIT_SUITE=core WERROR=1 RUN=0 tools/build.sh unit-tests && tools/build.sh exec linux ctest "
+                         "--test-dir build/linux/core-tests -R '^native-crash-journal$' --output-on-failure")
+        # another tree's (a sanitizer's, Vulkan's) and a dotted name
+        self.assertEqual(report.narrow_ctest("SANITIZE=address,undefined UNIT_SUITE=core UNIT_CTEST=crash tools/build.sh unit-tests",
+                                             "core-address-undefined-ctest", "crash.symbolicate"),
+                         "SANITIZE=address,undefined UNIT_SUITE=core RUN=0 tools/build.sh unit-tests && tools/build.sh exec linux "
+                         "ctest --test-dir build/linux/core-tests-address-undefined -R '^crash[.]symbolicate$' --output-on-failure")
 
     def test_a_shard_reproduces_the_test_alone(self):
         # an editor part's run (UNIT_SHARD): one failing test needs no shard to run

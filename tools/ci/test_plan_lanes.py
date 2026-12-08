@@ -429,6 +429,38 @@ class Rules(unittest.TestCase):
         r = pl.decide("push", p, "", CI, LEFT_OUT, NIGHTLY_OUT, full_selection=True)
         self.assertEqual(r["mcp"]["mode"], "none")
 
+    def test_the_core_job_runs_the_crash_ctests_when_selected_or_whole(self):
+        # tools/build.sh UNIT_CTEST=crash: the crash diagnostics' child-process ctests, which no gtest filter reaches
+        crash = dict(plan(["engine/core/diag/CrashHandlerPosix.cpp"], builds=("linux", "unit-tests"),
+                          unit={"core": ["CrashReports"], "editor": [], "htmlui": []}), unit_ctest="crash")
+        other = plan(["engine/core/Foo.cpp"], builds=("linux", "unit-tests"), unit={"core": ["Foo"], "editor": [], "htmlui": []})
+        for event in ("pull_request", "workflow_dispatch"):
+            self.assertEqual(decide(event, crash)["unit_ctest"], "crash", event)
+            self.assertEqual(decide(event, other)["unit_ctest"], "", event)
+        # every core test runs: the ctests too (the merge queue whole, the advisory run, full runs, a .github/ change)
+        self.assertEqual(decide("merge_group", other, affected=False)["unit_ctest"], "crash")
+        self.assertEqual(decide("advisory", other, advisory=ADVISORY)["unit_ctest"], "crash")
+        self.assertEqual(decide("full", None)["unit_ctest"], "crash")
+        self.assertEqual(decide("pull_request", plan([".github/workflows/ci.yml"], builds=()))["unit_ctest"], "crash")
+        # no core job, no ctests
+        editor = plan(["editor/App.cpp"], builds=("linux", "unit-tests"), unit={"core": [], "editor": ["App"], "htmlui": []})
+        self.assertEqual(decide("pull_request", dict(editor, unit_ctest="crash"))["unit_ctest"], "")
+        r = decide("pull_request", crash)
+        doc = {"full": False, "lanes": r["lanes"], "unit_filter": r["unit_filter"], "htmlui_filter": r["htmlui_filter"],
+               "asan_run": r["asan_run"], "asan_filter": r["asan_filter"], "mcp": dict(r["mcp"], shards=[]),
+               "unit_ctest": r["unit_ctest"]}
+        self.assertIn("unit_ctest=crash", pl.github_output(doc, r["unit_run"]).splitlines())
+        sel = pl.selection("pull_request", crash, r, CI)
+        self.assertEqual(sel["unit"]["core"]["ctest"], "crash")
+        self.assertIn("1 suites, ctest -L crash", pl.selection_markdown(sel, [], {}))
+        # ci.yml: the output reaches the core job's command and its repro
+        text = (HERE.parent.parent / ".github/workflows/ci.yml").read_text()
+        self.assertIn("unit_ctest: ${{ steps.plan.outputs.unit_ctest }}", text)
+        unit = text[text.index("\n  unit:"):text.index("\n  asan:")]
+        self.assertIn("CTEST: ${{ matrix.suite == 'core' && needs.changes.outputs.unit_ctest || '' }}", unit)
+        self.assertIn('[[ -n "$CTEST" ]] && args="UNIT_CTEST=$CTEST $args"', unit)
+        self.assertIn("format('UNIT_CTEST={0} ', needs.changes.outputs.unit_ctest)", unit)
+
     def test_github_output(self):
         r = decide("pull_request", plan(["engine/core/Foo.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []}))
         doc = {"full": False, "lanes": r["lanes"], "unit_filter": r["unit_filter"], "htmlui_filter": r["htmlui_filter"],
@@ -436,7 +468,7 @@ class Rules(unittest.TestCase):
         lines = pl.github_output(doc, r["unit_run"]).splitlines()
         keys = [line.split("=", 1)[0] for line in lines]
         self.assertEqual(keys, ["full", *[f"run_{n}" for n in pl.LANES], "unit_filter_core", "unit_filter_editor",
-                                "unit_run_core", "unit_run_editor", "unit_jobs", "asan_jobs", "asan_filter_core",
+                                "unit_run_core", "unit_run_editor", "unit_ctest", "unit_jobs", "asan_jobs", "asan_filter_core",
                                 "asan_filter_editor", "htmlui_filter", "mcp_shards", "windows_parts",
                                 "build_only", "unbuilt", "macos_full", "dispatch_advisory", "engine_libs_override", "runs_on"])
         self.assertIn("dispatch_advisory=false", lines)

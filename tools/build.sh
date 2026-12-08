@@ -53,7 +53,9 @@
 # runs each binary's tests in N processes one after another, each a shard of them with its own
 # <result>-<k>.xml (the TSan lane: its runtime keeps the memory of everything a process ran);
 # UNIT_BUILD_PART=K/N compiles only part K of N of the test binary's objects and stops (CI's unit
-# jobs share their parts through ccache, tools/ci/unit_split.py objects); JASPER_TEST_UPDATE_GOLDEN=1
+# jobs share their parts through ccache, tools/ci/unit_split.py objects); UNIT_CTEST=<label> also runs
+# the core tree's CTest tests of that label after its gtests, into <result>-ctest.xml through the same
+# gate (crash: the crash diagnostics' child-process tests, CI's unit (core) job); JASPER_TEST_UPDATE_GOLDEN=1
 # rewrites the core goldens (glcore only) and the reflection snapshot; JASPER_REFLECT_WRITE_FIXTURE=1
 # regenerates tools/fixtures/reflection-parity/AllComponents.scene (docs/specs/S08-reflection.md);
 # JASPER_BENCH_ENTITIES sets the reflection codec benchmark's scene size (ReflectCodecBench).
@@ -729,6 +731,8 @@ unit-tests)
     UNIT_PROCESSES="${UNIT_PROCESSES:-1}"
     [[ "$UNIT_PROCESSES" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_PROCESSES is a positive number" >&2; exit 1; }
     UNIT_BUILD_PART="${UNIT_BUILD_PART:-}"
+    UNIT_CTEST="${UNIT_CTEST:-}"
+    [[ "$UNIT_CTEST" =~ ^[a-z0-9_-]*$ ]] || { echo "UNIT_CTEST is a CTest label (e.g. crash)" >&2; exit 1; }
     for part in "$UNIT_SHARD" "$UNIT_BUILD_PART"; do
         [[ -z "$part" || "$part" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "UNIT_SHARD and UNIT_BUILD_PART are K/N, e.g. 1/2" >&2; exit 1; }
     done
@@ -801,6 +805,13 @@ unit-tests)
         }
         if [[ $CORE == 1 ]]; then
             run_binary $CORE_DIR/tests/core/jasperengine-core-tests $CORE_RESULT $CORE_MIN $VK_ENV || status=1
+            # the CTest tests of the label (CTest's JUnit XML, which the gate reads too)
+            if [[ -n '$UNIT_CTEST' ]]; then
+                rm -f $RESULTS/$CORE_RESULT-ctest.xml
+                ctest --test-dir $CORE_DIR -L '^$UNIT_CTEST\$' --output-on-failure \
+                    --output-junit \$PWD/$RESULTS/$CORE_RESULT-ctest.xml || status=1
+                $GTEST_GATE --xml $RESULTS/$CORE_RESULT-ctest.xml --max-skipped 0 || status=1
+            fi
         fi
         if [[ $EDITOR == 1 ]]; then
             run_binary $EDITOR_DIR/jasperengine-editor-tests $EDITOR_RESULT $EDITOR_MIN || status=1
