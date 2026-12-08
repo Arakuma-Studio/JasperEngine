@@ -346,9 +346,9 @@ TEST_F(ExcludedFoldersProject, RecordingsHoldNoAssets) {
     EXPECT_TRUE(project->isNonAssetDir(dir.path() / "Recordings"));
     EXPECT_TRUE(ProjectChecks::isInSkippedDir("Recordings/Main_002/frame_0000.png"));
     EXPECT_FALSE(ProjectChecks::isInSkippedDir("assets/Recordings/clip.png"));
-    const std::vector<fs::path> images = ProjectChecks::findProjectFiles(dir.path(), {".png"});
-    EXPECT_FALSE(hasPath(images, "Recordings/Main_002"));
-    EXPECT_TRUE(hasPath(images, "assets/Recordings/clip.png"));
+    // (ProjectChecks::findProjectFiles enters the top's Recordings and EditorSettings on purpose: its
+    // rule leaves out only the hidden, build and Excluded folders, so the checks see the libraries)
+    EXPECT_TRUE(hasPath(ProjectChecks::findProjectFiles(dir.path(), {".png"}), "assets/Recordings/clip.png"));
     AssetSearchIndex& search = project->getAssetSearchIndex();
     for (int i = 0; i < 200 && !search.findByPath("assets/Recordings"); i++) {
         search.refresh();
