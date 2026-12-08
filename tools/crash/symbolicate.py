@@ -48,6 +48,8 @@ from pathlib import Path
 
 FRAME = re.compile(r"^#(?P<index>\d+)\s+(?P<module>\S+?)\+0x(?P<offset>[0-9a-fA-F]+)(?:\s+\[(?P<symbol>.*)\])?\s*$")
 WASM_FRAME = re.compile(r"wasm-function\[(?P<index>\d+)\]")
+# "--- thread <tid> <name> (state <S>)[: <why it has no frames>]" (the name may hold spaces)
+THREAD_HEADER = re.compile(r"^--- thread (?P<tid>\d+) (?P<name>.*?) \(state (?P<state>\S+)\)(?:: (?P<note>.*))?$")
 # /proc/self/maps: start-end perms offset dev inode path
 MAPS_LINE = re.compile(r"^[0-9a-fA-F]+-[0-9a-fA-F]+\s+\S+\s+[0-9a-fA-F]+\s+\S+\s+\d+\s+(?P<path>/.+)$")
 
@@ -368,6 +370,9 @@ def main_module(text: str) -> str:
 def report_frames(text: str) -> list[dict]:
     frames = []
     for line in text.splitlines():
+        # the other threads' stacks after "threads:" are not the crash's (CrashGroups stops there too)
+        if line.startswith("threads:"):
+            break
         match = FRAME.match(line.strip())
         if match:
             frames.append({"index": int(match.group("index")), "module": match.group("module"),
@@ -835,11 +840,24 @@ def main() -> int:
     symbol_map = read_symbol_map(args.symbol_map) if args.symbol_map else {}
     known = module_paths(text)
     frames = []
+    # the other threads (Linux reports, after "threads:"): a header line each, its frames, and a
+    # "syscall:" line for a thread that was not asked
+    threads: list[dict] = []
     for line in text.splitlines():
+        if line.startswith("--- thread "):
+            header = THREAD_HEADER.match(line)
+            threads.append({"header": line.strip(), "tid": int(header.group("tid")) if header else 0,
+                            "name": header.group("name") if header else "", "note": (header.group("note") or "") if header else "",
+                            "syscall": "", "frames": []})
+            continue
+        if threads and line.startswith("syscall: "):
+            threads[-1]["syscall"] = line[len("syscall: "):].strip()
+            continue
         match = FRAME.match(line.strip())
         if match:
-            frames.append({"index": int(match.group("index")), "module": match.group("module"),
-                           "offset": int(match.group("offset"), 16), "symbol": match.group("symbol") or "", "line": line.strip()})
+            frame = {"index": int(match.group("index")), "module": match.group("module"),
+                     "offset": int(match.group("offset"), 16), "symbol": match.group("symbol") or "", "line": line.strip()}
+            (threads[-1]["frames"] if threads else frames).append(frame)
             continue
         wasm = WASM_FRAME.search(line)
         if wasm and symbol_map:
@@ -848,7 +866,8 @@ def main() -> int:
                            "line": line.strip(), "resolved": symbol_map.get(index, "")})
 
     maps = mappings(text)
-    for frame in frames:
+    every = frames + [frame for thread in threads for frame in thread["frames"]]
+    for frame in every:
         if frame["module"] == "module?":
             found = resolve_unknown(frame["offset"], maps)
             if found:
@@ -857,7 +876,7 @@ def main() -> int:
                 frame["module"], frame["offset"] = os.path.basename(path), offset
 
     by_module: dict[str, list[dict]] = {}
-    for frame in frames:
+    for frame in every:
         if frame["module"] not in ("wasm", "module?"):
             by_module.setdefault(frame["module"], []).append(frame)
     for name, group in by_module.items():
@@ -873,12 +892,22 @@ def main() -> int:
 
     named = sum(1 for f in frames if f.get("resolved"))
     if args.json:
-        print(json.dumps({"report": str(report_file), "platform": platform, "build_id": build_id, "frames": frames}, indent=2))
+        print(json.dumps({"report": str(report_file), "platform": platform, "build_id": build_id, "frames": frames,
+                          "threads": threads}, indent=2))
     else:
         print(f"{report_file} ({platform}, build {build_id or 'none'}): {named} of {len(frames)} frames named")
         for frame in frames:
             resolved = frame.get("resolved") or frame["symbol"] or "?"
             print(f"  {frame['line']}  =>  {resolved}")
+        if threads:
+            print(f"the other threads ({len(threads)}):")
+        for thread in threads:
+            print(f"  {thread['header']}")
+            if thread["syscall"]:
+                print(f"    syscall: {thread['syscall']}")
+            for frame in thread["frames"]:
+                resolved = frame.get("resolved") or frame["symbol"] or "?"
+                print(f"    {frame['line']}  =>  {resolved}")
     return 0 if named > 0 else 1
 
 

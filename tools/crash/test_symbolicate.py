@@ -94,8 +94,8 @@ def check_group_fixtures(root: Path, failures: list) -> None:
     got = [{k: g[k] for k in GROUP_KEYS} for g in out["groups"]]
     if got != expected["groups"]:
         failures.append("--group differs from expected.json:\n" + json.dumps(got, indent=1))
-    if out["reports"] != 8:
-        failures.append(f"8 fixture reports, read {out['reports']}")
+    if out["reports"] != 9:
+        failures.append(f"9 fixture reports, read {out['reports']}")
     print(f"--group: {len(got)} groups of {out['reports']} fixture reports")
     module = tool_module()
     for symbol, name in expected["short_names"]:
@@ -110,8 +110,8 @@ def check_group_fixtures(root: Path, failures: list) -> None:
     if code != 0 or sorted(g["version"] for g in split) != ["1.3", "1.4"]:
         failures.append(f"--by version splits the 1.3 and 1.4 crashes of one bug: {split}")
     code, out, _ = group_json("--group", str(reports), "--since", "2026-11-05")
-    if code != 0 or out["reports"] != 4:
-        failures.append(f"--since 2026-11-05 keeps 4 reports: {out and out['reports']}")
+    if code != 0 or out["reports"] != 5:
+        failures.append(f"--since 2026-11-05 keeps 5 reports: {out and out['reports']}")
     code, out, _ = group_json("--group", str(reports), "--top", "1")
     if code != 0 or len(out["groups"]) != 1:
         failures.append(f"--top 1: {out}")
@@ -174,7 +174,7 @@ def check_build_id_lookup(binary: Path, root: Path, failures: list) -> None:
 
 
 def check_group_scale(root: Path, failures: list) -> None:
-    """AC19: 1000 report folders (125 copies of the fixtures) group with the expected counts"""
+    """AC19: over 1000 report folders (125 copies of the fixtures) group with the expected counts"""
     base = root / "scale-base"
     expected = fixture_copy(base)
     many = root / "scale"
@@ -191,7 +191,7 @@ def check_group_scale(root: Path, failures: list) -> None:
         return
     counts = [(g["signature"], g["count"]) for g in out["groups"]]
     wanted = [(g["signature"], g["count"] * 125) for g in expected["groups"]]
-    if out["reports"] != 1000 or sorted(counts) != sorted(wanted):
+    if out["reports"] != 125 * len(list(base.iterdir())) or sorted(counts) != sorted(wanted):
         failures.append(f"1000 folders: {out['reports']} reports, counts {counts}, expected {wanted}")
     if slack > 0 and elapsed > 10.0 * slack:
         failures.append(f"--group over 1000 folders took {elapsed:.2f} s, budget {10.0 * slack:g} s")
@@ -239,6 +239,25 @@ def main() -> int:
         empty.write_text("JasperEngine crash report v1\nplatform: linux-x86_64\nframes:\n#0 missing.so+0x10\n")
         if symbolicate(str(empty)).returncode != 1:
             failures.append("a report with nothing named must exit 1")
+
+        # the other threads (Linux "threads:"): each under its header, named too, not the crash's frames
+        threads = root / "threads.txt"
+        threads.write_text("JasperEngine crash report v1\nplatform: linux-x86_64\nbuild_id: none\nbacktrace:\n"
+                           f"#0 {binary.name}+0x{offset + 4:x}\nmodules:\ncore: core\nthreads: 2\n"
+                           f"--- thread 41 Park A (state S)\n#0 libc.so.6+0x91035\n#1 {binary.name}+0x{offset + 5:x}\n"
+                           "--- thread 42 llvmpipe-0 (state S): not asked: it blocks signals\n"
+                           "syscall: 202 0x1 0x80 0x0 0x0 0x0 0x0 0x7f0000001000 0x7f0000002000\n")
+        result = symbolicate(str(threads), "--json", "--binary-dir", str(binary.parent))
+        try:
+            data = json.loads(result.stdout)
+        except ValueError:
+            data = {}
+        listed = data.get("threads", [])
+        if len(data.get("frames", [])) != 1 or [t["name"] for t in listed] != ["Park A", "llvmpipe-0"]:
+            failures.append(f"the threads section: {result.stdout} {result.stderr}")
+        elif not listed[0]["frames"][1].get("resolved", "").startswith("main") or listed[1]["note"] != "not asked: it blocks signals" \
+                or not listed[1]["syscall"].startswith("202 "):
+            failures.append(f"a thread's frames named, a blocked one's note and syscall: {listed}")
 
         check_group_fixtures(root, failures)
         check_build_id_lookup(binary, root, failures)
