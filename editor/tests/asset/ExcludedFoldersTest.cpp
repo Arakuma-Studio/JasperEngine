@@ -307,6 +307,58 @@ TEST_F(ExcludedFoldersProject, EveryWalkerLeavesOutTheSameFolders) {
     }
 }
 
+// The recorder's Recordings at the project's top holds no assets (S27 R31, owner decision
+// 2026-12-08): a take's sidecar and an image sequence's frames get no identity and no .meta, and are
+// not listed or searched; a .meta an older editor wrote there stays as it is, unread. A Recordings
+// folder deeper down is the user's asset folder
+TEST_F(ExcludedFoldersProject, RecordingsHoldNoAssets) {
+    writeText(dir.path() / "Recordings" / "Main_001.mp4.recording.json", "{\"frames\": 30}\n");
+    writeBytes(dir.path() / "Recordings" / "Main_002" / "frame_0000.png", kPng, sizeof(kPng));
+    writeBytes(dir.path() / "Recordings" / "Input" / "run" / "frame_0001.png", kPng, sizeof(kPng));
+    writeBytes(dir.path() / "Recordings" / "old.png", kPng, sizeof(kPng));
+    const std::string oldMeta = "metaVersion: 1\nguid: 0123456789abcdef0123456789abcdef\n";
+    writeText(dir.path() / "Recordings" / "old.png.meta", oldMeta);
+    writeBytes(dir.path() / "assets" / "Recordings" / "clip.png", kPng, sizeof(kPng));
+    load();
+
+    for (const char* file : {"Recordings/Main_001.mp4.recording.json", "Recordings/Main_002/frame_0000.png",
+                             "Recordings/Input/run/frame_0001.png", "Recordings/old.png"}) {
+        EXPECT_TRUE(guidOf(file).empty()) << file;
+        EXPECT_EQ(AssetTypes::find(file, "assets"), nullptr) << file;
+    }
+    EXPECT_FALSE(guidOf("assets/Recordings/clip.png").empty()) << "a Recordings folder below the top is an asset folder";
+    project->refreshAssetDatabase(true);
+    EXPECT_EQ(countMetas(dir.path() / "Recordings"), 1u) << "no .meta written there; the old one stays";
+    {
+        std::ifstream in(dir.path() / "Recordings" / "old.png.meta");
+        EXPECT_EQ(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), oldMeta);
+    }
+    EXPECT_FALSE(project->getAssetDatabase().contains("0123456789abcdef0123456789abcdef")) << "the old .meta is not read";
+    bool listed = false;
+    project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
+        if (info.path.rfind("Recordings/", 0) == 0) listed = true;
+    });
+    EXPECT_FALSE(listed);
+
+    // every walker gives the same answer, at the top only
+    EXPECT_TRUE(AssetTypes::isSkippedDirectoryAt(dir.path() / "Recordings"));
+    EXPECT_FALSE(AssetTypes::isSkippedDirectoryAt(dir.path() / "assets" / "Recordings"));
+    EXPECT_TRUE(project->isNonAssetDir(dir.path() / "Recordings"));
+    EXPECT_TRUE(ProjectChecks::isInSkippedDir("Recordings/Main_002/frame_0000.png"));
+    EXPECT_FALSE(ProjectChecks::isInSkippedDir("assets/Recordings/clip.png"));
+    const std::vector<fs::path> images = ProjectChecks::findProjectFiles(dir.path(), {".png"});
+    EXPECT_FALSE(hasPath(images, "Recordings/Main_002"));
+    EXPECT_TRUE(hasPath(images, "assets/Recordings/clip.png"));
+    AssetSearchIndex& search = project->getAssetSearchIndex();
+    for (int i = 0; i < 200 && !search.findByPath("assets/Recordings"); i++) {
+        search.refresh();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_NE(search.findByPath("assets/Recordings"), nullptr) << "the search walked the folders";
+    EXPECT_EQ(search.findByPath("Recordings"), nullptr);
+    EXPECT_EQ(search.findByPath("Recordings/Main_002"), nullptr);
+}
+
 // The setting through its row (the Project Settings window and set_project_settings): applied at
 // once, one undo step, project.yaml written; its .meta files never deleted
 TEST_F(ExcludedFoldersProject, ChangedAtOnceAndUndone) {
