@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_set>
 #include <mutex>
@@ -140,11 +141,15 @@ namespace jasperengine::editor {
         // `yieldToFile` (an identity the database chose): nothing is written over a valid GUID the file
         // holds by now, nor into a file that is empty or does not parse (another program is writing
         // it, or it is not that asset yet); false and *yielded set, as writeIdentity's metas
-        // `seenSize`: the size the file had when it was found without its identity; another size now
-        // means its writer is still going, and the write yields too
+        // `seen`: the file's size and modification time when it was found without its identity;
+        // another stamp now means its writer is still going, and the write yields too
+        // (no member initializers: a default argument of this class names it before the class is complete)
+        struct SeenStamp {
+            uint64_t size;
+            std::filesystem::file_time_type time;
+        };
         static bool writeInFileIdentity(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
-                                        bool yieldToFile = false, bool* yielded = nullptr, uint64_t seenSize = NOT_SEEN);
-        static constexpr uint64_t NOT_SEEN = UINT64_MAX;
+                                        bool yieldToFile = false, bool* yielded = nullptr, std::optional<SeenStamp> seen = std::nullopt);
 
         // ---- lifecycle
 
@@ -295,7 +300,7 @@ namespace jasperengine::editor {
     private:
         // One read, edit and write; *superseded: the file changed between the read and the write
         static bool writeInFileIdentityOnce(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
-                                            bool* superseded, bool yieldToFile, bool* yielded, uint64_t seenSize);
+                                            bool* superseded, bool yieldToFile, bool* yielded, std::optional<SeenStamp> seen);
         struct Entry {
             std::string path;                 // project-relative, as on disk
             AssetType type = AssetType::Unknown;
@@ -444,7 +449,11 @@ namespace jasperengine::editor {
         // there now with another GUID (written by another program meanwhile), or one still being
         // written, is not written over: false, *yielded set, and adoptFileIdentity reads it. The
         // same for an in-file identity (writeInFileIdentity's `yieldToFile`)
-        bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr, uint64_t seenSize = NOT_SEEN) const;
+        bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr,
+                           std::optional<SeenStamp> seen = std::nullopt) const;
+        // The stamp the walk took of an entry's file (writeInFileIdentity's `seen`); none for a folder
+        // asset, whose walk stamp is its folder's and not its manifest's
+        static std::optional<SeenStamp> seenStampOf(const Entry& entry);
         // After a yielded write: the identity the meta on disk gives, under the duplicate rule (a
         // GUID another asset has makes this one a copy: a new GUID, the meta's other sections kept)
         bool adoptFileIdentity(Entry& entry);
@@ -476,8 +485,9 @@ namespace jasperengine::editor {
         void collectOrphans(const std::vector<std::string>& metas, const std::map<std::string, Entry>& cached,
                             const std::unordered_set<std::string>* presentKeys = nullptr);
         // A new identity for a file that has none (R3), written to disk
-        // `seenSize`: the file's size when the walk found it without identity (writeInFileIdentity)
-        Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid, uint64_t seenSize = NOT_SEEN);
+        // `seen`: the file's stamp when the walk found it without identity (writeInFileIdentity)
+        Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid,
+                       std::optional<SeenStamp> seen = std::nullopt);
 
         void queueHash(const std::string& relative);
         void stopHashing();
