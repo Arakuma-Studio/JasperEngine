@@ -326,6 +326,7 @@ namespace jasperengine::anim{
         std::vector<std::pair<Entity, std::string>> models;
         float rebindRetry = 0.0f;           // unresolved paths: retried at 4 Hz after hierarchy changes
         bool bindFailed = false;            // another Animator owns one of its entities
+        uint64_t binds = 0;                 // bind() calls: a reader holding rig indices sees a rebind
         std::vector<uint64_t> maskGenerations;  // per layer: the mask's pool generation at bind
         RetargetTarget humanoid;            // the rig's humanoid (retargeting, slot names, root motion)
         std::vector<bool> writeMask;        // per bone: written to its entity (writeBones)

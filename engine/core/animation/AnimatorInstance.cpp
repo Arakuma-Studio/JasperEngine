@@ -401,6 +401,7 @@ void anim::AnimatorInstance::bind(Scene* scene, Entity root, const AnimatorCompo
     std::vector<std::pair<std::string, std::pair<ClipChannel, int>>> channelPaths;
     std::vector<RigPropertyRequest> propertyPaths;
     rigRequests(component, paths, channelPaths, &propertyPaths);
+    binds++;
     rig.build(scene, root, paths, channelPaths, rest, propertyPaths);
     humanoid.build(rig, modelPath);
     hierarchyRevision = scene->hierarchyRevision();
