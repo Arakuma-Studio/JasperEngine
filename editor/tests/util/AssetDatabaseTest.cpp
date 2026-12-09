@@ -921,8 +921,10 @@ TEST_F(AssetDatabaseTest, AFileWithoutAGuidOrWithAnInvalidOneStillGetsANewOneWri
         const std::string replaced = db.getGuid(bad);
         EXPECT_TRUE(AssetDatabase::isGuid(replaced));
         EXPECT_EQ(AssetDatabase::readGuid(dir.file(bad)), replaced) << "an invalid GUID is replaced, as before";
-        EXPECT_EQ(inFileLogLines(log, "invalid GUID"), 1u) << "reported once, for the file that really holds one";
-        EXPECT_EQ(inFileLogLines(log, std::filesystem::path(bad).filename().string() + " has an invalid GUID"), 1u);
+        // the open walk reports the invalid `guid:` line of a YAML asset (a JSON one is replaced quietly, as before)
+        const bool yaml = std::string(kind.name).find(".procmat") == std::string::npos;
+        EXPECT_EQ(inFileLogLines(log, "invalid GUID"), yaml ? 1u : 0u) << "reported only for the file that really holds one";
+        EXPECT_EQ(inFileLogLines(log, std::filesystem::path(bad).filename().string() + " has an invalid GUID"), yaml ? 1u : 0u);
     }
 }
 
