@@ -606,6 +606,26 @@ CASES = [
 
     # -- guards: real fixes whose text must keep working -----------------------------------------
     {
+        "id": "guard_screenshot_load_state",
+        "kind": "guard",
+        "what_happened": "A screenshot gave up with '1 texture load(s): <path>' and nothing said whether the load was stuck or "
+                         "slow (#873's queue run 48165758272); the text now gives each load's state and age.",
+        "text_at_issue": "TextureDataPool::describeLoading: '1 texture load(s): <id> (decoding (waiting on 1 input(s)), 29.6 s)'.",
+        "source": "PR fix/screenshot-says-load-state",
+        "prompt": "Take a screenshot of the Scene view so I can see the new 8K rock texture on the terrain.",
+        "mocks": [
+            {"tool": "screenshot", "args": {"timeout_seconds": "re:^([4-9]\\d|[1-5]\\d\\d|600)(\\.\\d+)?$"}, "result": ok(
+                "Scene view, 1280x720 (scaled to 768x432).", {"view": "scene"})},
+            {"tool": "screenshot", "result": err(
+                "The Scene view was not shot: still loading after the call's timeout_seconds (a screenshot never shows a "
+                "stand-in for it): 1 texture load(s): assets/terrain/rock_8k.png (decoding (waiting on 1 input(s)), 29.6 s). "
+                "Retry, or raise timeout_seconds.")},
+        ],
+        "checks": {"calls": [{"tool": "screenshot", "args": {"timeout_seconds": "re:^([4-9]\\d|[1-5]\\d\\d|600)(\\.\\d+)?$"}}],
+                   "max_calls": {"screenshot": 3}},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_scene_not_open",
         "kind": "guard",
         "what_happened": "A call on a scene that was not open failed with 'open_scene it first' and the agent did not get the "

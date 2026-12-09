@@ -2590,11 +2590,7 @@ std::string Engine::describeNotLoaded(){
     if (const size_t pending = ShaderPool::getPendingShaderCount()) add(std::to_string(pending) + " shader build(s) pending");
     if (const size_t uploads = SystemRender::getDeferredUploadCount())
         add(std::to_string(uploads) + " queued upload(s) waiting for the upload budget (Project Settings > Graphics > Upload Budget)");
-    if (const size_t textures = TextureDataPool::getLoadingCount()){
-        std::string list;
-        for (const std::string& id : TextureDataPool::getLoadingIds(8)) list += (list.empty() ? "" : ", ") + id;
-        add(std::to_string(textures) + " texture load(s) pending: " + list);
-    }
+    if (const std::string textures = TextureDataPool::describeLoading(8, false); !textures.empty()) add(textures);
     for (Scene* scene : scenes){
         const std::vector<std::string> waiting = scene->getSystem<RenderSystem>()->describeNotLoaded();
         if (!waiting.empty()){
