@@ -577,3 +577,61 @@ async def test_stop_writes_no_scene(ed: Editor):
     ed.check(warmup.read_bytes() == listed, "a second identical Play leaves ShaderWarmup.json as it was")
     ed.check_eq(scene_hashes(), before, "nor any .scene file")
     ed.check(any("PBR_CLEARCOAT" in n for n in await build_names()), "the build ships the variant")
+
+
+TILE_OBJ = ("mtllib Tile.mtl\no Tile\nusemtl tile\nv -8 0 8\nv 8 0 8\nv 8 0 -8\nv -8 0 -8\nvt 0 1\nvt 1 1\nvt 1 0\nvt 0 0\n"
+            "vn 0 1 0\nf 1/1/1 2/2/1 3/3/1 4/4/1\n")
+
+
+def tile_png(rgb) -> bytes:
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + bytes(rgb) * 8 for _ in range(8))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) +
+            chunk(b"IEND", b""))
+
+
+async def test_stop_leaves_open_scenes_unmodified(ed: Editor):
+    """A scene that is only open while another plays is as it was after Stop: not marked modified, so the
+    next Play start does not write it again (#477 E18; a game's zones after every Stop). Its OBJ tiles (no
+    tangents) link a .material naming its textures by path alone, as a file does: Stop reads the linked
+    files again for every open scene, and a copy with the GUIDs its load resolved is that same material."""
+    for rel, data in {"assets/tiles/Tile.obj": TILE_OBJ.encode(), "assets/tiles/Tile.mtl": b"newmtl tile\nKd 0.8 0.8 0.8\n",
+                      "assets/tiles/base.png": tile_png([200, 180, 150]), "assets/tiles/normal.png": tile_png([128, 128, 255])}.items():
+        (ed.project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ed.project / rel).write_bytes(data)
+    texture = "  textureType: 2D\n  source: path\n  path: {}\n  releaseDataAfterLoad: true\n"
+    (ed.project / "assets/tiles/Tile.material").write_text(
+        "formatVersion: 1\nbaseColorTexture:\n" + texture.format("assets/tiles/base.png") +
+        "normalTexture:\n" + texture.format("assets/tiles/normal.png") + "baseColorTexCoord: 0\nnormalTexCoord: 0\n")
+    await ed.call("sync_files")
+    zone = (await ed.call("create_scene", name="OpenZone", type="3D", path="scenes/OpenZone"))["scene"]["id"]
+    for name in ("TileA", "TileB"):
+        await ed.call("create_entity", scene=zone, type="model", model="assets/tiles/Tile.obj", name=name)
+        await ed.call("link_material", scene=zone, entity=name, material="assets/tiles/Tile.material")
+    played = (await ed.call("create_scene", name="PlayedBoot", type="3D", path="scenes/PlayedBoot"))["scene"]["id"]
+    await ed.call("create_entity", scene=played, type="cube", name="Box")
+    await ed.call("save_scene", all=True)
+    await ed.call("select_scene", scene=played)
+    zone_file = ed.project / "scenes/OpenZone.scene"
+    saved, saved_at = zone_file.read_bytes(), zone_file.stat().st_mtime_ns
+    ed.check(saved.count(b"hasNormalMap: true") == 2, "the tiles' normal map is in the scene")
+
+    async def zone_modified() -> bool:
+        scenes = (await ed.call("list_scenes"))["scenes"]
+        return next(s for s in scenes if s["id"] == zone)["modified"]
+
+    ed.check(not await zone_modified(), "saved: not modified")
+    await ed.call("play", action="start", scene=played)
+    await ed.call("wait", game_seconds=1)
+    await ed.call("play", action="stop", keep_changes="none")
+    for _ in range(3):
+        await ed.call("editor_status")
+    ed.check(not await zone_modified(), "an open scene that did not play is not modified after Stop")
+    await ed.call("play", action="start", scene=played)
+    await ed.call("play", action="stop", keep_changes="none")
+    ed.check(zone_file.read_bytes() == saved and zone_file.stat().st_mtime_ns == saved_at,
+             "nor written by the next Play start: its bytes and its mtime are what its save left")

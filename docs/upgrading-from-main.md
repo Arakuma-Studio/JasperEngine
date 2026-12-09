@@ -189,8 +189,9 @@ Two more that origin/main has are fixed in this editor (also found by the upgrad
   `open_scene`) added a scene file project.yaml did not list to `scenes:`, so a scene opened to look
   at shipped. Now it opens out of the build, as Unity leaves Build Settings alone: Build Settings
   shows it greyed with **Add Open Scenes**, and `edit_build_scenes add` adds it. The workspace
-  reopens it with the project. A scene a listed scene uses as a child scene, and one `create_scene`
-  makes (unless `in_build: false`), are in the build as before. Taking a scene out of the build
+  reopens it with the project. A scene a listed scene uses as a child scene is in the build as
+  before; one MCP `create_scene` makes is out of it unless `in_build: true`, so an agent script that
+  makes a game scene passes `in_build: true` or runs `edit_build_scenes add`. Taking a scene out of the build
   (Build Settings, `edit_build_scenes remove`) leaves an open one open with its changes; a closed one
   leaves the editor until it is opened again.
 - **Stop writes no scene file.** origin/main's Stop saved the shader variants a Play session drew

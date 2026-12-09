@@ -80,7 +80,7 @@ EXPECT = """# tools/smoke-test.sh: lines the exported game logs (tools/fixtures/
 async def main() -> int:
     target = REPO / "tools" / "fixtures" / "tween-curve"
     async with Editor(create=True, name="Tween Curve", label="fixture-tween-curve") as ed:
-        made = await ed.call("create_scene", name="TweenCurve", type="3D", path="TweenCurve", close_previous=True, unsaved="discard")
+        made = await ed.call("create_scene", name="TweenCurve", type="3D", path="TweenCurve", close_previous=True, unsaved="discard", in_build=True)
         sid = made["scene"]["id"]
         await ed.call("edit_build_scenes", action="set_start", scene=sid)
         cube = (await ed.call("create_entity", scene=sid, type="cube", name="Mover"))["entity_id"]

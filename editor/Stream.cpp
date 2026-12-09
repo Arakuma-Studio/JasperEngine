@@ -4963,6 +4963,38 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
     }
 
+    // the workspace's view of a scene file: display settings, the Scene view's state and its camera
+    const auto applySceneState = [&workspace](SceneProject& loadedScene, const std::string& relStr) {
+        const Workspace::SceneState* state = workspace.getSceneState(relStr);
+        if (!state) {
+            return;
+        }
+        if (state->hasDisplaySettings) {
+            loadedScene.displaySettings = state->displaySettings;
+        }
+        // the Scene view's own state (S26): applied once the camera below is in place
+        loadedScene.viewState = state->viewState;
+        if (!state->editorCamera.IsDefined()) {
+            return;
+        }
+
+        loadedScene.editorCameraState = YAML::Clone(state->editorCamera);
+        Camera* editorCam = loadedScene.sceneRender ? loadedScene.sceneRender->getCamera() : nullptr;
+        if (!editorCam) {
+            return;
+        }
+
+        float zoom = 0.0f;
+        float walkSpeedOffset = 0.0f;
+        Stream::decodeEditorCamera(editorCam, state->editorCamera, zoom, walkSpeedOffset);
+        if ((loadedScene.sceneType == SceneType::SCENE_2D || loadedScene.sceneType == SceneType::SCENE_UI) && zoom > 0.0f) {
+            static_cast<SceneRender2D*>(loadedScene.sceneRender)->setZoom(zoom);
+        }
+        if (loadedScene.sceneType == SceneType::SCENE_3D) {
+            static_cast<SceneRender3D*>(loadedScene.sceneRender)->setWalkSpeedOffset(walkSpeedOffset);
+        }
+    };
+
     bool isFirstScene = true;
     size_t listPosition = 0;
     std::unordered_set<std::string> listedFiles;
@@ -5016,39 +5048,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
                 continue;
             }
 
-            const Workspace::SceneState* state = workspace.getSceneState(relStr);
-            if (!state) {
-                continue;
-            }
-
-            SceneProject& loadedScene = scenes.back();
-            if (state->hasDisplaySettings) {
-                loadedScene.displaySettings = state->displaySettings;
-            }
-            // the Scene view's own state (S26): applied once the camera below is in place
-            loadedScene.viewState = state->viewState;
-            if (!state->editorCamera.IsDefined()) {
-                continue;
-            }
-
-            loadedScene.editorCameraState = YAML::Clone(state->editorCamera);
-            if (!loadedScene.sceneRender) {
-                continue;
-            }
-            Camera* editorCam = loadedScene.sceneRender->getCamera();
-            if (!editorCam) {
-                continue;
-            }
-
-            float zoom = 0.0f;
-            float walkSpeedOffset = 0.0f;
-            Stream::decodeEditorCamera(editorCam, state->editorCamera, zoom, walkSpeedOffset);
-            if ((loadedScene.sceneType == SceneType::SCENE_2D || loadedScene.sceneType == SceneType::SCENE_UI) && zoom > 0.0f) {
-                static_cast<SceneRender2D*>(loadedScene.sceneRender)->setZoom(zoom);
-            }
-            if (loadedScene.sceneType == SceneType::SCENE_3D) {
-                static_cast<SceneRender3D*>(loadedScene.sceneRender)->setWalkSpeedOffset(walkSpeedOffset);
-            }
+            applySceneState(scenes.back(), relStr);
         }
     }
 
@@ -5068,6 +5068,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (project->loadScene(scenePath, true, true, true)) {
                 if (SceneProject* opened = project->getScene(project->findSceneByPath(scenePath))) {
                     opened->inBuild = false;
+                    applySceneState(*opened, tab.filepath);
                 }
             }
         }

@@ -254,7 +254,7 @@ async def test_play_created_objects_record_variants(ed: Editor):
 
 
 async def test_never_saved_scene_ships(ed: Editor):
-    created = await ed.call("create_scene", name="Draft")
+    created = await ed.call("create_scene", name="Draft", in_build=True)
     draft_id = created["scene"]["id"]
     out = ed.scratch.root / "export-unsaved"
     job = await source_export(ed, out)
@@ -568,7 +568,7 @@ async def test_a_map_the_editor_just_wrote_is_not_missing():
     """A terrain heightmap set_terrain_maps has just written is on disk before any file watcher walk lists it:
     an export right after takes it as it is, not as a reference to a missing asset (T5's foliage export hit this)"""
     async with Editor(create=True, name="Fresh Map") as ed:
-        sid = (await ed.call("create_scene", name="Land", type="3d", path="scenes/Land"))["scene"]["id"]
+        sid = (await ed.call("create_scene", name="Land", type="3d", path="scenes/Land", in_build=True))["scene"]["id"]
         terrain = (await ed.call("create_entity", scene=sid, name="Land", type="terrain"))["entity_id"]
         await ed.call("set_terrain_maps", scene=sid, entity=terrain, heightmap={"generate": "fractal_noise", "resolution": 129, "seed": 3})
         await ed.call("save_scene", scene=sid)

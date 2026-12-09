@@ -39,7 +39,7 @@ def parity_lines(lines) -> list[str]:
 async def test_play_and_export_log_the_same_callbacks(ed: Editor):
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Desktop player (compiles the engine)")
-    sid = (await ed.call("create_scene", name="ContactsParity", type="3d"))["scene"]["id"]
+    sid = (await ed.call("create_scene", name="ContactsParity", type="3d", in_build=True))["scene"]["id"]
     floor = (await ed.call("create_entity", scene=sid, name="Floor", type="cube", position=[0, -0.5, 0], scale=[20, 1, 20]))["entity_id"]
     await ed.call("edit_colliders", scene=sid, entity=floor, body_type="static", add=[{"shape": "box"}])
     lander = (await ed.call("create_entity", scene=sid, name="Lander", type="cube", position=[-3, 2, 0]))["entity_id"]

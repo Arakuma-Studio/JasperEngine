@@ -380,3 +380,33 @@ async def test_a_folder_deleted_file_by_file_leaves_no_meta(ed: Editor):
     ed.check(metas[2].exists(), "a meta deleted alone was not written again")
     ed.check_eq(meta_guid(ed, "assets/kept_by_hand/kept.png"), guid, "the meta written again has another GUID")
     ed.check(not folder.exists(), "the deleted folder came back")
+
+
+async def test_runtime_built_paths_are_named_not_counted(ed: Editor):
+    """#261: a texture a script names only through a path it builds at runtime has no reference, and
+    find_references says which scripts may name it; a path joined from literals is a reference"""
+    png = (ed.project / "assets/textures/mask.png").read_bytes()
+    for rel in ("assets/runtime_ui/icons/sword.png", "assets/runtime_ui/joined/coin.png"):
+        (ed.project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ed.project / rel).write_bytes(png)
+    (ed.project / "scripts/RuntimeIcons.lua").write_text(
+        'local DIR = "/runtime_ui/"\n'
+        'local function icon(name)\n'
+        '    return "/runtime_ui/icons/" .. name .. ".png"\n'
+        'end\n'
+        'local coin = DIR .. "joined/" .. "coin.png"\n'
+        'return { icon = icon, coin = coin }\n')
+    await ed.call("sync_files")
+    deadline = time.monotonic() + 20
+    sword = {}
+    while time.monotonic() < deadline:
+        sword = await ed.call("find_references", asset="assets/runtime_ui/icons/sword.png")
+        if sword.get("runtime_paths"):
+            break
+        await asyncio.sleep(0.2)
+    ed.check_eq(sword["references"], [], "a runtime-built path counted as a reference")
+    ed.check_eq(sword.get("runtime_paths"), [{"script": "scripts/RuntimeIcons.lua", "line": 3, "pattern": "assets/runtime_ui/icons/*.png"}])
+    ed.check("runtime_paths" in sword.get("next", ""), f"{sword.get('next')}")
+    coin = await ed.call("find_references", asset="assets/runtime_ui/joined/coin.png")
+    ed.check_eq([(r["referrer"]["path"], r["locator"]) for r in coin["references"]], [("scripts/RuntimeIcons.lua", "text:5")])
+    ed.check("runtime_paths" not in coin, f"{coin}")
