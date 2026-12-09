@@ -1178,6 +1178,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/NativeNeeds.cpp
     ${EDITOR_DIR}/util/BackgroundRelease.cpp
     ${EDITOR_DIR}/util/ImePreedit.cpp
+    ${EDITOR_DIR}/util/DoubleClicks.cpp
     ${EDITOR_DIR}/util/PointerGestures.cpp
     ${EDITOR_DIR}/window/HierarchyKeys.cpp
     ${EDITOR_DIR}/reload/HotReloadService.cpp

@@ -13,6 +13,7 @@
 #include "WglWorkerContext.h"
 #include "renderer/Renderer.h"
 #include "util/ImePreedit.h"
+#include "util/DoubleClicks.h"
 #include "util/FileUtils.h"
 #include "util/PointerGestures.h"
 #include "util/TextEncoding.h"
@@ -31,6 +32,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <windowsx.h>
 #include <dwmapi.h>
 #include <imm.h>
 #include <shellapi.h>
@@ -533,6 +535,17 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             case WM_MBUTTONUP:
             case WM_XBUTTONDOWN:
             case WM_XBUTTONUP:
+                // a press at its message time: a double click is counted by it, not by the frames that
+                // took the two presses (util/DoubleClicks.h)
+                if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN) {
+                    const int button = message == WM_LBUTTONDOWN ? 0 : message == WM_RBUTTONDOWN ? 1 : message == WM_MBUTTONDOWN ? 2
+                                     : (GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? 3 : 4);
+                    // (ImGui's coordinates: the client area's, the screen's with viewports, as imgui_impl_win32 posts them)
+                    POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                    if (ImGui::GetCurrentContext() && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)) ClientToScreen(window, &at);
+                    editor::DoubleClicks::press(button, editor::DoubleClicks::fromMilliseconds(static_cast<uint32_t>(GetMessageTime())),
+                                                static_cast<float>(at.x), static_cast<float>(at.y));
+                }
                 if (!winIsPointerMouseMessage())
                     setNativePenPressure(-1.0f);
                 backend->redrawRequested = true;
@@ -1030,6 +1043,8 @@ int editor::Backend::init(int argc, char* argv[]) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    // the user's double-click speed (Control Panel > Mouse), not ImGui's 0.3 s
+    ImGui::GetIO().MouseDoubleClickTime = static_cast<float>(GetDoubleClickTime()) / 1000.0f;
     if (!initImGuiPlatform()) {
         ImGui::DestroyContext();
         NFD_Quit();
