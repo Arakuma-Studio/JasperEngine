@@ -2643,6 +2643,9 @@ TEST_F(VatBaker_, TwoDScenesRefuseThePlacement) {
     EXPECT_NE(error.find("3D scene"), std::string::npos) << error;
     // a GameObject source of a 2D scene can still bake its files
     vatBakerProject()->setSelectedSceneId(threeD);
+    // the 2D scene goes, as the other tests' second scenes do: left open, it is the one selected
+    // once a later test closes the 3D one, and a file source's placement checks against it
+    ASSERT_TRUE(vatBakerProject()->closeSceneNow(flat, UnsavedChoice::Discard, &error)) << error;
 }
 
 TEST_F(VatBaker_, AGameObjectBakesAgainAfterBakesPlacementsAndADeleteUndone) {
