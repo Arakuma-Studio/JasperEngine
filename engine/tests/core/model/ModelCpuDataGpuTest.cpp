@@ -789,6 +789,22 @@ namespace ModelCpuDataViewLoss {
         Engine::systemViewChanged();
     }
 
+    // no mesh of `scene` holds a shared GPU buffer of a lost render context (its handle names
+    // nothing, or another buffer, in the current one)
+    void expectNoLostContextBuffers(Scene& scene, const std::string& when){
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        size_t lost = 0;
+        for (int i = 0; i < (int)meshes->size(); i++){
+            MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int b = 0; b < mesh.numExternalBuffers; b++){
+                const BufferRender& render = *mesh.eBuffers[b].getRender();
+                if (render.shared && render.shared->context != SystemRender::getContextId())
+                    lost++;
+            }
+        }
+        EXPECT_EQ(lost, 0u) << when << ": mesh buffers still bound to a GPU buffer of the lost context";
+    }
+
 }
 
 // #900: a visit whose models' CPU copies were released, the view lost and back with no load in
@@ -813,6 +829,7 @@ TEST_F(ModelCpuDataGpu, ReleasedModelsDrawAgainAfterAViewLoss){
     const size_t reads = ModelCpuData::getRereadCount();
 
     ModelCpuDataViewLoss::loseTheView();
+    ModelCpuDataViewLoss::expectNoLostContextBuffers(shown->scene, "as the view comes back");
     ASSERT_TRUE(shown->settle()) << log.describeErrors();
     expectOwnSources(*shown, files, "after the view loss");
     EXPECT_EQ(differingPixels(reference, frame()), 0u) << "after the view loss";
