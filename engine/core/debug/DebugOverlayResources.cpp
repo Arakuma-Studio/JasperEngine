@@ -27,6 +27,7 @@ namespace {
     </div>
     <div id="popup" class="hidden"><div id="popup-warn" class="count-warn">0</div><div id="popup-error" class="count-error">0</div></div>
     <div id="console" class="hidden half">
+        <div id="tabs"><div id="tab-console" class="btn tab on">Console</div><div id="tab-variables" class="btn tab">Variables</div></div>
         <div id="toolbar">
             <div id="filter-info" class="btn toggle on">Info <span id="count-info" class="badge">0</span></div>
             <div id="filter-warn" class="btn toggle on">Warn <span id="count-warn" class="badge count-warn">0</span></div>
@@ -44,6 +45,12 @@ namespace {
         <div id="empty" class="hidden">No messages</div>
         <div id="commandbar"><input type="text" id="command" placeholder="Command (type help)"/></div>
         <div id="chips" class="hidden"></div>
+        <div id="vars" class="hidden">
+            <div id="vars-bar"><input type="text" id="vars-filter" placeholder="Filter variables"/><div id="vars-reset-all" class="btn">Reset All</div></div>
+            <div id="vars-off" class="hidden">Console commands are off (Project Settings &gt; Debug &gt; Console Commands)</div>
+            <div id="vars-empty" class="hidden">No variables (DebugOverlay.addVariable adds them)</div>
+            <div id="vars-box"><div id="vars-list"></div></div>
+        </div>
     </div>
 </body>
 </rml>
@@ -146,8 +153,32 @@ scrollbarvertical { width: 0.4615rem; }
 scrollbarvertical sliderbar { background-color: #ffffff40; border-radius: 0.2308rem; min-height: 1.5385rem; }
 scrollbarhorizontal { height: 0px; }
 
+/* ---- tabs and the Variables tab: groups by dotted prefix, a row per variable */
+#tabs { display: flex; flex-direction: row; flex: 0 0 auto; padding: 0.2308rem 0.2308rem 0px 0.2308rem; }
+.btn.tab { color: #9aa3b5; }
+.btn.tab.on { color: #ffffff; background-color: #3d6bff55; }
+#vars { flex: 1 1 0px; display: flex; flex-direction: column; }
+#vars-bar { flex: 0 0 auto; display: flex; flex-direction: row; padding: 0.1538rem 0.3846rem; }
+#vars-filter { flex: 1 1 auto; width: auto; }
+#vars-off, #vars-empty { flex: 0 0 auto; padding: 0.4615rem 0.7692rem; color: #7d8496; }
+#vars-box { flex: 1 1 0px; position: relative; }
+#vars-list { position: absolute; left: 0px; top: 0px; right: 0px; bottom: 0px; overflow-y: auto; padding: 0px 0.3846rem; }
+.var-group { padding: 0.4615rem 0.3077rem 0.1538rem 0.3077rem; color: #9aa3b5; font-size: 0.9231rem; }
+.var-row { display: flex; flex-direction: row; align-items: center; height: 2.3077rem; border-bottom: 0.0769rem #ffffff0d; }
+.var-dot { flex: 0 0 auto; width: 0.4615rem; height: 0.4615rem; margin: 0px 0.4615rem 0px 0.3077rem; border-radius: 0.2308rem; }
+.var-row.changed .var-dot { background-color: #ffcc55; }
+.var-name { flex: 0 0 auto; width: 10rem; white-space: nowrap; overflow: hidden; }
+.var-control { flex: 1 1 auto; display: flex; flex-direction: row; align-items: center; }
+.var-value { flex: 0 0 auto; width: 4.6154rem; margin-left: 0.4615rem; white-space: nowrap; }
+.var-control input { flex: 1 1 auto; width: auto; }
+input.range { height: 1.5385rem; padding: 0px; background-color: transparent; }
+input.range slidertrack { height: 0.3077rem; margin-top: 0.6154rem; background-color: #ffffff30; border-radius: 0.1538rem; }
+input.range sliderbar { width: 1.0769rem; height: 1.0769rem; margin-top: 0.2308rem; border-radius: 0.5385rem; background-color: #cfd3dc; }
+input.range sliderarrowdec, input.range sliderarrowinc { width: 0px; height: 0px; }
+
 /* last, and as specific as the rules that set a display: hidden panels take no input */
-.hidden, #console.hidden, #stats.hidden, #popup.hidden, .count.hidden, #chips.hidden, #commandbar.hidden { display: none; }
+.hidden, #console.hidden, #stats.hidden, #popup.hidden, .count.hidden, #chips.hidden, #commandbar.hidden,
+#toolbar.hidden, #searchbar.hidden, #list-box.hidden, #vars.hidden, #vars-bar.hidden, #vars-box.hidden { display: none; }
 )rcss";
 
     struct Resource {
