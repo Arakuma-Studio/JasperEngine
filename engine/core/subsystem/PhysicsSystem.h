@@ -119,6 +119,8 @@ namespace jasperengine{
 		b2WorldId world2D;
 		float pointsToMeterScale2D;
 		bool steppingWorld2D = false;
+		// TileCells' clock when the 2D queries last brought the generated colliders up to date
+		uint64_t queriedCellsRevision = 0;
 
 		// Layer Collision Matrix rows the 2D world last applied, and GameObjects whose
 		// layer changed inside a step (Box2D is locked then), applied after it
@@ -209,6 +211,11 @@ namespace jasperengine{
 		// adds them, so the step does not. Added here too, a body would sit in the broad phase twice
 		// (the second add ignores the first), and the update after its removal walks a stale leaf
 		std::unordered_set<uint32_t> batchAdding3D;
+		// the bodies whose GameObject or Rigidbody was switched on or off since the last step, joining
+		// or leaving the world in one batch each (a level section is hundreds of them)
+		std::vector<JPH::BodyID> joiningStatic3D;
+		std::vector<JPH::BodyID> joiningMoving3D;
+		std::vector<JPH::BodyID> leaving3D;
 
 		// the CharacterControllers (S22 P2): Jolt CharacterVirtuals in world3D, so after it
 		// (destroyed first, while the world their inner bodies are in still exists)
@@ -887,6 +894,11 @@ namespace jasperengine{
 #ifdef JASPERENGINE_PHYSICS_2D
 		b2WorldId getWorld2D() const;
 		b2BodyId getBody(Entity entity);
+		// Every 2D query calls it first: cells written since the last step or query (a
+		// TilemapLayer:setCell earlier in the same callback, or between frames) rebuild their
+		// chunks' Tilemap Collider 2D shapes now, once for all the writes made since (#416).
+		// One clock compare when no cell changed; on the main thread outside jobs only
+		void prepareQueries2D();
 
 		bool loadRigidbody2D(Entity entity);
 		void destroyRigidbody2D(Rigidbody2DComponent& body);

@@ -2882,12 +2882,15 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // their defaults
     if (project->isSimulateTouchFromMouse())
         root["simulateTouchFromMouse"] = true;
-    if (project->getFixedTimestep() != Project::defaultFixedTimestep || project->getMaximumDeltaTime() != Project::defaultMaximumDeltaTime) {
+    if (project->getFixedTimestep() != Project::defaultFixedTimestep || project->getMaximumDeltaTime() != Project::defaultMaximumDeltaTime ||
+        project->getSmoothStartFrames() != 0) {
         YAML::Node time;
         if (project->getFixedTimestep() != Project::defaultFixedTimestep)
             time["fixedTimestep"] = project->getFixedTimestep();
         if (project->getMaximumDeltaTime() != Project::defaultMaximumDeltaTime)
             time["maximumDeltaTime"] = project->getMaximumDeltaTime();
+        if (project->getSmoothStartFrames() != 0)
+            time["smoothStartFrames"] = project->getSmoothStartFrames();
         root["time"] = time;
     }
     // Project Settings > Input, omitted at its defaults
@@ -3875,6 +3878,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         };
         project->setFixedTimestep(timeValue("fixedTimestep", Project::defaultFixedTimestep));
         project->setMaximumDeltaTime(timeValue("maximumDeltaTime", Project::defaultMaximumDeltaTime));
+        // out of range: 0 (off)
+        const YAML::Node frames = timeMap ? time["smoothStartFrames"] : YAML::Node();
+        const int smoothStart = frames.IsDefined() && frames.IsScalar() ? frames.as<int>(0) : 0;
+        project->setSmoothStartFrames(smoothStart >= 0 && smoothStart <= Project::maxSmoothStartFrames ? smoothStart : 0);
     }
 
     {

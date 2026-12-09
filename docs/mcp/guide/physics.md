@@ -25,7 +25,8 @@ reasoning.
   position by half the added height to keep the bottom in place.
 - 2D primitives and polygon/chain points are in GameObject-local 2D units (points).
 - To switch a level section on or off in Play, call `setActive(false)` / `setActive(true)` on its
-  root: the bodies under it leave the world and come back, joints to them are removed and remade.
+  root, from any script or callback: the bodies under it leave the world in the next physics step,
+  in one batch, and come back the same way; joints to them are removed and remade.
 
 ### `edit_colliders`
 
