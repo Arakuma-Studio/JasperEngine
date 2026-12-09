@@ -26,6 +26,11 @@ members:
       - 0
       - 0.3826834
       - 0
+      worldRotation:
+      - 0.4823573
+      - 0.1215465
+      - -0.8648481
+      - -0.0677909
   children:
   - type: Entity
     entity: 1002

@@ -1013,6 +1013,9 @@ namespace {
     const StoredRotation kStoredRotations[] = {
         {"transform", nullptr, "rotation"},
         {"transform", nullptr, "billboardRotation"},
+        // not written since scene 4 / prefab 6, but read when a file has it: a prefab of version 1
+        // or 2 still does (no step strips it there)
+        {"transform", nullptr, "worldRotation"},
         {"rigidbody", nullptr, "inertiaTensorRotation"},
         {"rigidbody", "colliders", "rotation"},
         {"instancedmesh", "instances", "rotation"},

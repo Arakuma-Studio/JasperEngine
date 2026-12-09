@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 namespace StreamMigrationsTest_cpp {
 
@@ -654,9 +655,73 @@ TEST(StreamMigrations, PrefabV11To12NamesRotations){
     EXPECT_EQ(streamMigrationsNamed(root["children"][0]["components"]["transform"]["rotation"]), kStreamMigrationsYaw);
 }
 
+namespace {
+    // Every rotation a component's file text can hold (its reflected Quaternion fields that a file is
+    // read for, at its top level, in a struct of it or in each element of a list of structs), by
+    // its keys below the component's value
+    struct StreamMigrationsStoredQuat {
+        std::string path;
+        std::string component;
+        std::vector<std::string> keys;
+    };
+
+    void streamMigrationsStoredQuats(const reflect::StructDesc& desc, const std::string& component, const std::string& prefix,
+                                     std::vector<std::string> keys, std::vector<StreamMigrationsStoredQuat>& out){
+        for (const reflect::FieldDesc& field : desc.fields){
+            if (!reflect::isSaved(field)) continue;
+            const std::string key = field.yamlKey ? field.yamlKey : field.name;
+            std::vector<std::string> below = keys;
+            below.push_back(key);
+            if (field.kind == reflect::Kind::Quat){
+                out.push_back({prefix + key, component, below});
+            }else if ((field.kind == reflect::Kind::Struct || field.kind == reflect::Kind::Array) && field.structDesc){
+                if (field.kind == reflect::Kind::Array) below.push_back("[]");
+                streamMigrationsStoredQuats(*field.structDesc, component, prefix + key + (field.kind == reflect::Kind::Array ? "[]." : "."), below, out);
+            }
+        }
+    }
+
+    // the node at keys below value ("[]": the first element of a list), made on the way (reset, not
+    // =, moves the handle: = would write into the node it holds)
+    YAML::Node streamMigrationsAt(YAML::Node value, const std::vector<std::string>& keys, size_t count){
+        for (size_t i = 0; i < count; i++){
+            if (keys[i] == "[]"){
+                if (value.size() == 0) value.push_back(YAML::Node(YAML::NodeType::Map));
+                value.reset(value[0]);
+            }else{
+                if (!value[keys[i]]) value[keys[i]] = (i + 1 < keys.size() && keys[i + 1] == "[]") ? YAML::Node(YAML::NodeType::Sequence)
+                                                                                                  : YAML::Node(YAML::NodeType::Map);
+                value.reset(value[keys[i]]);
+            }
+        }
+        return value;
+    }
+}
+
+// #579: the migration names every rotation a file can hold, not a list that a new Quaternion field
+// leaves behind (the decoder refuses four numbers in a file of the current format)
+TEST(StreamMigrations, EveryStoredRotationIsNamed){
+    std::vector<StreamMigrationsStoredQuat> quats;
+    for (const reflect::ComponentDesc* desc : reflect::all()){
+        streamMigrationsStoredQuats(desc->body, desc->key, std::string(desc->key) + ".", {}, quats);
+    }
+    ASSERT_GE(quats.size(), 11u) << "the walk found the rotations of Transform, Rigidbody, Joint 3D, Bone, Rotation Tween and Mesh Instancing";
+    std::vector<std::string> unnamed;
+    for (const StreamMigrationsStoredQuat& quat : quats){
+        YAML::Node value(YAML::NodeType::Map);
+        streamMigrationsAt(value, quat.keys, quat.keys.size() - 1)[quat.keys.back()] = YAML::Load("[0.9238795, 0, 0.3826834, 0]");
+        StreamMigrations::nameRotations(quat.component, value);
+        const YAML::Node named = streamMigrationsAt(value, quat.keys, quat.keys.size());
+        if (!named.IsMap() || named.size() != 4 || streamMigrationsNamed(named) != kStreamMigrationsYaw){
+            unnamed.push_back(quat.path);
+        }
+    }
+    EXPECT_TRUE(unnamed.empty()) << "left as four numbers: " << ::testing::PrintToString(unnamed);
+}
+
 // A prefab of version 1 or 2 runs no step of the table (Prefab::loadRegistry converts its layout and
 // tells it by its version), but its rotations are named all the same: in the block style older tools
-// wrote too, and in a version 1 file that is one GameObject
+// wrote too, the world rotation these files still hold, and in a version 1 file that is one GameObject
 TEST(StreamMigrations, LegacyPrefabNamesRotations){
     YAML::Node prefab = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/prefab-v2-rotations.prefab")));
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Prefab, prefab);
@@ -665,6 +730,7 @@ TEST(StreamMigrations, LegacyPrefabNamesRotations){
     const YAML::Node keep = prefab["members"][0];
     EXPECT_EQ(streamMigrationsNamed(keep["components"]["transform"]["rotation"]), kStreamMigrationsTurn);
     EXPECT_EQ(streamMigrationsNamed(keep["components"]["transform"]["billboardRotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(keep["components"]["transform"]["worldRotation"]), kStreamMigrationsTurn) << "an older editor wrote it";
     EXPECT_EQ(streamMigrationsNamed(keep["children"][0]["components"]["transform"]["rotation"]), kStreamMigrationsYaw);
 
     YAML::Node single = YAML::Load("{type: Entity, entity: 1050, name: Gem, components: {transform: {rotation: [0.9238795, 0, 0.3826834, 0]}}}");
