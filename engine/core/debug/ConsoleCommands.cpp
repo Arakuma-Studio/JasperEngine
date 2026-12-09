@@ -1217,6 +1217,16 @@ namespace {
             if (!holder.empty())
                 problem = "'" + spec.name + "' is taken by '" + holder + "' (an alias)";
         }
+        // a command replaces a command and a variable a variable; neither takes the other's name
+        if (problem.empty()){
+            for (const CommandSpec& existing : r.game){
+                if (existing.name == spec.name && static_cast<bool>(existing.variable) != static_cast<bool>(spec.variable)){
+                    problem = "'" + spec.name + "' is taken by the " + (existing.variable ? "variable" : "command") + " '" + spec.name +
+                              "' (remove it first)";
+                    break;
+                }
+            }
+        }
         if (problem.empty()){
             for (const std::string& alias : spec.aliases){
                 const std::string holder = holderOf(alias, true);

@@ -683,6 +683,18 @@ TEST_F(ConsoleVariables, RegistrationRulesAndReplaceKeepsValue){
     std::string error;
     EXPECT_FALSE(console::addVariable(floatVariable("g", "0", 0, 1), &error)) << "an alias of give";
     EXPECT_EQ(error, "'g' is taken by 'give' (an alias)");
+    // a command's name refuses a variable, and a variable's name a command (both directions)
+    EXPECT_FALSE(console::addVariable(floatVariable("give", "0", 0, 1), &error));
+    EXPECT_EQ(error, "'give' is taken by the command 'give' (remove it first)");
+    ASSERT_NE(console::find("give"), nullptr);
+    EXPECT_EQ(console::find("give")->variable, nullptr) << "the command stays";
+    ASSERT_TRUE(console::addVariable(floatVariable("held", "0", 0, 1)));
+    console::execute("held 0.5");
+    Recorder held;
+    EXPECT_FALSE(addRecorded("held", {}, held, false, {}, &error));
+    EXPECT_EQ(error, "'held' is taken by the variable 'held' (remove it first)");
+    EXPECT_EQ(console::variable("held")->f, 0.5) << "the variable and its value stay";
+    console::remove("held");
     EXPECT_FALSE(console::addVariable(floatVariable("Bad Name", "0", 0, 1), &error));
     EXPECT_FALSE(console::addVariable(floatVariable("speed", "30", 0, 10), &error)) << "a default out of range";
     EXPECT_EQ(error, "'speed': the default value must be a number from 0 to 10 (got \"30\").");

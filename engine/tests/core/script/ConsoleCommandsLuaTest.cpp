@@ -246,7 +246,9 @@ TEST_F(ConsoleCommandsLua, SetVariableResultAndDifferences){
         local all = DebugOverlay.getVariables()
         assert(#all == 2 and all[1].name == "gfx.quality" and all[1].variable.choices[2] == "high")
         assert(DebugOverlay.getVariable("nope") == nil)
-        assert(DebugOverlay.removeVariable("gfx.quality") == true and DebugOverlay.removeVariable("help") == false)
+        assert(DebugOverlay.removeVariable("GFX.Quality") == true, "any case")
+        assert(DebugOverlay.getVariable("gfx.quality") == nil, "and it is gone")
+        assert(DebugOverlay.removeVariable("help") == false)
         assert(DebugOverlay.consoleTab == "console")
         DebugOverlay.consoleTab = "variables"
         assert(DebugOverlay.consoleTab == "variables", "the console opens on the Variables tab")

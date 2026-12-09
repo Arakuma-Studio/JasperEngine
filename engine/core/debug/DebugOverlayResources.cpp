@@ -49,6 +49,7 @@ namespace {
             <div id="vars-bar"><input type="text" id="vars-filter" placeholder="Filter variables"/><div id="vars-reset-all" class="btn">Reset All</div></div>
             <div id="vars-off" class="hidden">Console commands are off (Project Settings &gt; Debug &gt; Console Commands)</div>
             <div id="vars-empty" class="hidden">No variables (DebugOverlay.addVariable adds them)</div>
+            <div id="vars-msg" class="hidden"></div>
             <div id="vars-box"><div id="vars-list"></div></div>
         </div>
     </div>
@@ -161,6 +162,7 @@ scrollbarhorizontal { height: 0px; }
 #vars-bar { flex: 0 0 auto; display: flex; flex-direction: row; padding: 0.1538rem 0.3846rem; }
 #vars-filter { flex: 1 1 auto; width: auto; }
 #vars-off, #vars-empty { flex: 0 0 auto; padding: 0.4615rem 0.7692rem; color: #7d8496; }
+#vars-msg { flex: 0 0 auto; padding: 0.3077rem 0.7692rem; color: #ffe3a3; }
 #vars-box { flex: 1 1 0px; position: relative; }
 #vars-list { position: absolute; left: 0px; top: 0px; right: 0px; bottom: 0px; overflow-y: auto; padding: 0px 0.3846rem; }
 .var-group { padding: 0.4615rem 0.3077rem 0.1538rem 0.3077rem; color: #9aa3b5; font-size: 0.9231rem; }

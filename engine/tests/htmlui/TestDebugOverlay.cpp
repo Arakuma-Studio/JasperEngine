@@ -1442,6 +1442,18 @@ TEST_F(DebugOverlayTest, VariablesTabEditsAndResets){
     speed.type = console::ArgType::Int;
     speed.defaultValue = "5";
     ASSERT_TRUE(console::addVariable(speed));
+    console::VariableSpec at;
+    at.name = "spawn.at";
+    at.type = console::ArgType::Vector3;
+    ASSERT_TRUE(console::addVariable(at));
+    // a game's own reset and toggle commands (a level restart): the tab's buttons never run them
+    int gameCommands = 0;
+    for (const char* name : {"reset", "toggle"}){
+        console::CommandSpec shadow;
+        shadow.name = name;
+        shadow.run = [&gameCommands](console::Call&){ gameCommands++; };
+        ASSERT_TRUE(console::add(shadow));
+    }
     openWithCommands();
     click("tab-variables");
     GpuEnvironment::drawFrames(1);
@@ -1453,7 +1465,7 @@ TEST_F(DebugOverlayTest, VariablesTabEditsAndResets){
     EXPECT_TRUE(console::variable("player.god")->b);
     EXPECT_EQ(text("varbool-0"), "On");
     EXPECT_TRUE(byId("var-0")->IsClassSet("changed")) << "off its default: the dot";
-    EXPECT_TRUE(logged("> toggle player.god")) << "a console line, as typed";
+    EXPECT_TRUE(logged("> player.god true")) << "the variable's own line, as typed";
 
     // an int without a range: a text field applied on Enter
     auto* field = rmlui_dynamic_cast<Rml::ElementFormControl*>(byId("vartext-1"));
@@ -1477,8 +1489,23 @@ TEST_F(DebugOverlayTest, VariablesTabEditsAndResets){
     EXPECT_FALSE(console::variable("player.god")->b);
     EXPECT_EQ(console::variable("player.speed")->i, 5);
     EXPECT_FALSE(byId("var-0")->IsClassSet("changed"));
-    console::remove("player.god");
-    console::remove("player.speed");
+    EXPECT_EQ(gameCommands, 0) << "the game's reset and toggle commands did not run";
+
+    // a vector typed with spaces; a refused value says why in the tab
+    auto* vector = rmlui_dynamic_cast<Rml::ElementFormControl*>(byId("vartext-2"));
+    ASSERT_NE(vector, nullptr);
+    vector->SetValue("1, 2, 3");
+    vector->DispatchEvent(Rml::EventId::Change, enter);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(console::variable("spawn.at")->v.y, 2.0f);
+    EXPECT_FALSE(shown("vars-msg"));
+    vector->SetValue("up");
+    vector->DispatchEvent(Rml::EventId::Change, enter);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(shown("vars-msg"));
+    EXPECT_NE(text("vars-msg").find("spawn.at: value must be x,y,z"), std::string::npos) << text("vars-msg");
+    for (const char* name : {"player.god", "player.speed", "spawn.at", "reset", "toggle"})
+        console::remove(name);
 }
 
 // R12: with Console Commands off the tab says so instead of rows

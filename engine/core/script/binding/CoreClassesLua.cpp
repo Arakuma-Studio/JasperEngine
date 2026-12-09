@@ -9,6 +9,7 @@
 #include "log/Logger.h"
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 #include "lua.hpp"
@@ -2458,10 +2459,12 @@ namespace {
         luaL_checkstring(L, 1);
         bool removed = false;
         {
-            const std::string name = stackString(L, 1);
+            // names are lower case (the console's lookups fold the case; remove matches exactly)
+            std::string name = stackString(L, 1);
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
             if (console::variable(name)){
                 console::remove(name);
-                removed = true;
+                removed = !console::variable(name);
             }
         }
         lua_pushboolean(L, removed);

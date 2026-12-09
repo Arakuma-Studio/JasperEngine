@@ -209,6 +209,10 @@ namespace {
         bool varsDirty = true;
         int varsCommands = -1;          // the rows show for this state of console::commandsEnabled
         std::string varsFilter;
+        // what each row shows ("*" when off its default, then the value): a row is filled only
+        // when this differs; the last refused edit's reason (shown in the tab)
+        std::vector<std::string> varShown;
+        std::string varsMessage;
         // the overlay sets a control's value: the change event that follows is its own
         bool settingVars = false;
         // a slider being dragged: its row and value, applied at sliderInterval
@@ -1324,11 +1328,6 @@ namespace {
         return index >= 0 && static_cast<size_t>(index) < s.varNames.size() ? static_cast<int>(index) : -1;
     }
 
-    // a line the tab runs: the console's own rules (gate, clamp, cheats, callbacks)
-    void runVariableLine(const std::string& line){
-        console::execute(line, console::Source::Overlay);
-    }
-
     std::string quotedValue(const std::string& text){
         if (text.find_first_of(" \t\"'\\") == std::string::npos && !text.empty())
             return text;
@@ -1339,6 +1338,63 @@ namespace {
             out += c;
         }
         return out + "\"";
+    }
+
+    // Sets a variable through its own line, `name value` (the console's rules: gate, clamp, cheats,
+    // callbacks, the echo). Never `reset` or `toggle`: a game command of that name would run instead
+    // (a game command may shadow a built-in; nothing shadows a variable's own name). A refusal shows
+    // in the tab, where the Console's warning line is out of sight.
+    void setVariableFromTab(const std::string& name, const std::string& text){
+        OverlayState& s = state();
+        const console::Result result = console::execute(name + " " + quotedValue(text), console::Source::Overlay);
+        s.varsMessage = result.ok() ? std::string() : result.error + (result.usage.empty() ? std::string() : " Usage: " + result.usage);
+        if (Rml::Element* message = byId("vars-msg")){
+            setText(message, s.varsMessage);
+            setHidden(message, s.varsMessage.empty());
+        }
+    }
+
+    // the value a toggle steps to: a bool flipped, an enum's next choice (wrapping); "" for another type
+    std::string toggledText(const std::string& name){
+        const console::ArgValue* value = console::variable(name);
+        const console::CommandSpec* spec = console::find(name);
+        if (!value || !spec || !spec->variable)
+            return std::string();
+        if (value->type == console::ArgType::Bool)
+            return value->b ? "false" : "true";
+        if (value->type != console::ArgType::Enum)
+            return std::string();
+        const nlohmann::json choices = console::describe(*spec)["variable"].value("choices", nlohmann::json::array());
+        for (size_t i = 0; i < choices.size(); i++){
+            if (choices[i].get<std::string>() == value->text)
+                return choices[(i + 1) % choices.size()].get<std::string>();
+        }
+        return choices.empty() ? std::string() : choices[0].get<std::string>();
+    }
+
+    void resetVariableFromTab(const std::string& name){
+        if (const console::ArgValue* fallback = console::variableDefault(name))
+            setVariableFromTab(name, console::valueText(*fallback));
+    }
+
+    // what a typed field holds as the variable's word: a vector3's "1, 2, 3" as 1,2,3
+    std::string variableFieldText(const std::string& name, std::string text){
+        const console::ArgValue* value = console::variable(name);
+        if (value && value->type == console::ArgType::Vector3)
+            text.erase(std::remove_if(text.begin(), text.end(), [](unsigned char c){ return std::isspace(c) != 0; }), text.end());
+        return text;
+    }
+
+    // a slider's value as the variable's word: an int slider says 3.000000 for 3
+    std::string sliderText(const std::string& name, const std::string& text){
+        const console::ArgValue* value = console::variable(name);
+        if (!value || value->type != console::ArgType::Int)
+            return text;
+        char* end = nullptr;
+        const double number = std::strtod(text.c_str(), &end);
+        if (end == text.c_str())
+            return text;
+        return std::to_string(static_cast<long long>(std::llround(number)));
     }
 
     bool variableChanged(const console::ArgValue* value, const console::ArgValue* fallback){
@@ -1353,10 +1409,18 @@ namespace {
         const console::ArgValue* value = console::variable(name);
         if (!spec || !value)
             return;
+        const bool changed = variableChanged(value, console::variableDefault(name));
+        const std::string text = console::valueText(*value);
+        // a row whose value is what it shows is not touched (a script setting one variable every
+        // frame updates that row alone)
+        const std::string shown = (changed ? "*" : " ") + text;
+        if (index < s.varShown.size() && s.varShown[index] == shown)
+            return;
+        if (index < s.varShown.size())
+            s.varShown[index] = shown;
         const std::string suffix = std::to_string(index);
         if (Rml::Element* row = byId(("var-" + suffix).c_str()))
-            row->SetClass("changed", variableChanged(value, console::variableDefault(name)));
-        const std::string text = console::valueText(*value);
+            row->SetClass("changed", changed);
         s.settingVars = true;
         if (Rml::Element* toggle = byId(("varbool-" + suffix).c_str())){
             setText(toggle, value->b ? "On" : "Off");
@@ -1388,6 +1452,7 @@ namespace {
         while (list->GetNumChildren() > 0)
             list->RemoveChild(list->GetChild(list->GetNumChildren() - 1));
         s.varNames.clear();
+        s.varShown.clear();
         s.pendingVar = -1;
         struct Entry {
             std::string group, name;
@@ -1461,6 +1526,7 @@ namespace {
             reset->SetClass("btn", true);
             reset->AppendChild(s.document->CreateTextNode("Reset"));
         }
+        s.varShown.assign(s.varNames.size(), std::string());
         for (size_t i = 0; i < s.varNames.size(); i++)
             fillVariableRow(i);
         setHidden(byId("vars-empty"), !s.varNames.empty() || !s.varsFilter.empty());
@@ -1486,7 +1552,7 @@ namespace {
             const size_t index = static_cast<size_t>(s.pendingVar);
             s.pendingVar = -1;
             if (index < s.varNames.size())
-                runVariableLine(s.varNames[index] + " " + s.pendingValue);
+                setVariableFromTab(s.varNames[index], sliderText(s.varNames[index], s.pendingValue));
         }
         if (s.varsDirty || s.varsGeneration != console::generation()){
             s.varsDirty = false;
@@ -1584,11 +1650,17 @@ namespace {
                 }else if (button == "tab-console" || button == "tab-variables"){
                     showTab(button == "tab-variables");
                 }else if (button == "vars-reset-all"){
-                    runVariableLine("reset *");
+                    for (const console::CommandSpec* spec : console::variables()){
+                        if (variableChanged(console::variable(spec->name), console::variableDefault(spec->name)))
+                            resetVariableFromTab(spec->name);
+                    }
                 }else if (int toggled = variableRowOf(button, "varbool-"); toggled >= 0 || (toggled = variableRowOf(button, "varenum-")) >= 0){
-                    runVariableLine("toggle " + s.varNames[static_cast<size_t>(toggled)]);
+                    const std::string& name = s.varNames[static_cast<size_t>(toggled)];
+                    const std::string next = toggledText(name);
+                    if (!next.empty())
+                        setVariableFromTab(name, next);
                 }else if (int resetRow = variableRowOf(button, "varreset-"); resetRow >= 0){
-                    runVariableLine("reset " + s.varNames[static_cast<size_t>(resetRow)]);
+                    resetVariableFromTab(s.varNames[static_cast<size_t>(resetRow)]);
                 }else if (Rml::Element* rowElement = nullptr; Row* row = rowOf(target, rowElement)){
                     row->expanded = !row->expanded;
                     if (row->expanded) s.expandedRows++;
@@ -1630,7 +1702,7 @@ namespace {
                         }
                     }else if (const int field = variableRowOf(id, "vartext-"); field >= 0 && event.GetParameter<bool>("linebreak", false)){
                         if (auto* control = rmlui_dynamic_cast<Rml::ElementFormControl*>(target))
-                            runVariableLine(s.varNames[static_cast<size_t>(field)] + " " + quotedValue(control->GetValue()));
+                            setVariableFromTab(s.varNames[static_cast<size_t>(field)], variableFieldText(s.varNames[static_cast<size_t>(field)], control->GetValue()));
                     }
                 }
                 break;
