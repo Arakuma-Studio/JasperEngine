@@ -193,7 +193,15 @@ namespace {
         int plates;
         int indexBits;
         int copies;
+        // its plates drawn by a PNG the file holds (glTF images: TextureDataPool's generators)
+        bool textured = false;
     };
+
+    // a 4x4 orange PNG
+    const unsigned char kVisitPng[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x04,
+        0x00, 0x00, 0x00, 0x04, 0x08, 0x02, 0x00, 0x00, 0x00, 0x26, 0x93, 0x09, 0x29, 0x00, 0x00, 0x00, 0x10, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63,
+        0x78, 0x56, 0x21, 0x02, 0x47, 0x0c, 0xc4, 0x71, 0x00, 0x66, 0xb2, 0x17, 0x21, 0xed, 0xb3, 0xb2, 0xed, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+        0x44, 0xae, 0x42, 0x60, 0x82};
     const std::vector<VisitFile> kCircuitFiles = {{"road", 1, 16, 12}, {"turn", 3, 8, 4}, {"collision", 1, 32, 4}, {"bank", 6, 16, 2}};
     // the port's most shared road piece (186 entities) and its sibling collision file: one draw
     // automatic GPU instancing (S55) makes of all of them
@@ -235,12 +243,13 @@ namespace {
         for (int p = 0; p < file.plates; p++){
             const int quads = 2 + p;
             const int vertices = 2 * (quads + 1);
-            std::string positions, normals, indices;
+            std::string positions, normals, uvs, indices;
             for (int k = 0; k <= quads; k++){
                 const float x = (float)p + 0.9f * (float)k / (float)quads;
                 for (float z : {-0.4f, 0.4f}){
                     appendValue(positions, x); appendValue(positions, 0.0f); appendValue(positions, z);
                     appendValue(normals, 0.0f); appendValue(normals, 1.0f); appendValue(normals, 0.0f);
+                    appendValue(uvs, (float)k / (float)quads); appendValue(uvs, z < 0.0f ? 0.0f : 1.0f);
                 }
             }
             for (int q = 0; q < quads; q++){
@@ -255,18 +264,29 @@ namespace {
             const std::string bounds = ",\"min\":[" + std::to_string(p) + ",0,-0.4],\"max\":[" + std::to_string((float)p + 0.9f) + ",0,0.4]";
             const int position = add(positions, 34962, "VEC3", 5126, vertices, bounds);
             const int normal = add(normals, 34962, "VEC3", 5126, vertices, "");
+            const int uv = file.textured ? add(uvs, 34962, "VEC2", 5126, vertices, "") : -1;
             const int index = add(indices, 34963, "SCALAR", indexType, (size_t)quads * 6, "");
             meshes += std::string(p ? "," : "") + "{\"primitives\":[{\"attributes\":{\"POSITION\":" + std::to_string(position) + ",\"NORMAL\":" +
-                      std::to_string(normal) + "},\"indices\":" + std::to_string(index) + ",\"material\":" + std::to_string(p) + "}]}";
+                      std::to_string(normal) + (uv >= 0 ? ",\"TEXCOORD_0\":" + std::to_string(uv) : std::string()) + "},\"indices\":" + std::to_string(index) + ",\"material\":" + std::to_string(p) + "}]}";
             nodes += std::string(p ? "," : "") + "{\"mesh\":" + std::to_string(p) + ",\"name\":\"Plate " + std::to_string(p) + "\"}";
             roots += std::string(p ? "," : "") + std::to_string(p);
             materials += std::string(p ? "," : "") + "{\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[" + std::to_string(shade) + "," +
-                         std::to_string(0.2f + 0.7f * (float)p / (float)file.plates) + ",0.3,1],\"metallicFactor\":0,\"roughnessFactor\":1}}";
+                         std::to_string(0.2f + 0.7f * (float)p / (float)file.plates) + ",0.3,1]" +
+                         (file.textured ? ",\"baseColorTexture\":{\"index\":0}" : "") + ",\"metallicFactor\":0,\"roughnessFactor\":1}}";
+        }
+        std::string images;
+        if (file.textured){
+            while (bin.size() % 4 != 0)
+                bin.push_back('\0');
+            const size_t offset = bin.size();
+            bin.append(reinterpret_cast<const char*>(kVisitPng), sizeof(kVisitPng));
+            views += ",{\"buffer\":0,\"byteOffset\":" + std::to_string(offset) + ",\"byteLength\":" + std::to_string(sizeof(kVisitPng)) + "}";
+            images = ",\"images\":[{\"bufferView\":" + std::to_string(viewCount++) + ",\"mimeType\":\"image/png\"}],\"textures\":[{\"source\":0}]";
         }
         while (bin.size() % 4 != 0)
             bin.push_back('\0');
         std::string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + roots + "]}],\"nodes\":[" + nodes +
-                           "],\"meshes\":[" + meshes + "],\"materials\":[" + materials + "],\"buffers\":[{\"byteLength\":" +
+                           "],\"meshes\":[" + meshes + "],\"materials\":[" + materials + "]" + images + ",\"buffers\":[{\"byteLength\":" +
                            std::to_string(bin.size()) + "}],\"bufferViews\":[" + views + "],\"accessors\":[" + accessors + "]}";
         while (json.size() % 4 != 0)
             json.push_back(' ');
@@ -289,6 +309,8 @@ namespace {
         TempDir dir;
         std::vector<std::string> paths;
         std::vector<std::unique_ptr<tinygltf::Model>> sources;
+        // the cook's Keep CPU Copies (a game's script reads the meshes)
+        bool keepCpuData = false;
 
         bool write(){
             for (int f = 0; f < (int)visitFileTable().size(); f++){
@@ -301,11 +323,12 @@ namespace {
                 }
             }
             std::vector<std::string> cooked = paths;
-            CookedModels::setProvider([cooked](const std::string& assetPath, CookedModelEntry& out){
+            const bool keep = keepCpuData;
+            CookedModels::setProvider([cooked, keep](const std::string& assetPath, CookedModelEntry& out){
                 for (int f = 0; f < (int)visitFileTable().size(); f++){
                     if (assetPath == std::string("models/visit_") + visitFileTable()[f].name + ".glb"){
                         out.file = cooked[(size_t)f];
-                        out.keepCpuData = false;
+                        out.keepCpuData = keep;
                         return true;
                     }
                 }
@@ -817,6 +840,36 @@ TEST_F(ModelCpuDataGpu, AVisitKeptOffTheScreenDrawsItsOwnBytesAfterAViewLoss){
     leaveVisit(kept);
     leaveVisit(shown);
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// A glTF image's pooled pixels go once its GPU texture is made (TextureDataPool's generator makes
+// them again from the model). A view loss drops the GPU texture and the pooled entry: the Texture
+// made again after it needs the generator, or the plates draw white. The meshes' CPU copies are
+// kept, so only the image's way back is under test
+TEST_F(ModelCpuDataGpu, AModelsImageDrawsAgainAfterAViewLoss){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = {{"painted", 2, 16, 6, true}};
+    VisitFiles files;
+    files.keepCpuData = true;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+
+    Engine::systemViewDestroyed();
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "the model's image after the view loss";
+
+    leaveVisit(shown);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+    visitFileTable() = kCircuitFiles;
 }
 
 // AC7: a golden of the cook at Medium, which its source's image matches within the golden's limits
