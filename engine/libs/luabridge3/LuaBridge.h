@@ -3047,6 +3047,73 @@ inline void check_usable_self([[maybe_unused]] lua_State* L, [[maybe_unused]] co
     }
 }
 
+// JasperEngine (change 11): a pointer Lua keeps may outlive its object, or the object may stop being
+// usable (a Scene kept by a script after its scene was unloaded). A class opts in by declaring
+// `void luabridgePointerToken(const C*, luabridge::detail::PointerToken&)` beside it (it fills the
+// token; the header beside the class needs only a declaration of the struct), found by
+// argument-dependent lookup: each push of a C* then stores that token in its userdata (the same single allocation, larger). The
+// token is checked, without touching the object, before a member call and when the pointer is
+// decoded as an argument: its lifetime first (expired: the object was deleted), then its stamp
+// (changed: the object is stale). A base class opts in for the check alone with a token without a
+// kind, as its own pointers carry none. Every other class keeps the default overload: nothing is
+// stored or checked.
+struct PointerTokenKind
+{
+    // the object's current stamp; called only while the lifetime has not expired
+    std::uint32_t (*stampOf)(const void* object) = nullptr;
+    // raised by a member call on a stale / deleted object
+    const char* staleSelf = nullptr;
+    const char* deletedSelf = nullptr;
+    // "<class> expected, got <this>" for an argument
+    const char* staleArgument = nullptr;
+    const char* deletedArgument = nullptr;
+};
+
+struct PointerToken
+{
+    std::weak_ptr<const void> life;
+    const PointerTokenKind* kind = nullptr;
+    std::uint32_t stamp = 0;
+};
+
+enum class PointerState
+{
+    Live,
+    Stale,
+    Deleted
+};
+
+struct NoPointerToken
+{
+};
+
+inline NoPointerToken luabridgePointerToken(const void*, PointerToken&)
+{
+    return {};
+}
+
+template <class T>
+inline constexpr bool has_pointer_token_v =
+    ! std::is_same_v<decltype(luabridgePointerToken(std::declval<const T*>(), std::declval<PointerToken&>())), NoPointerToken>;
+
+// A class must be complete where its pointers cross: the hook is declared beside the class, so a
+// source seeing it incomplete would decide has_pointer_token_v differently from the others (two
+// definitions of one template). Costs no code
+template <class T>
+inline constexpr void assert_complete_class()
+{
+    static_assert(sizeof(T) > 0, "LuaBridge change 11: include the class's header where its pointer is pushed or read");
+}
+
+inline PointerState pointer_token_state(const PointerToken* token, const void* object) noexcept
+{
+    if (token == nullptr)
+        return PointerState::Live;
+    if (token->life.expired())
+        return PointerState::Deleted;
+    return token->kind->stampOf(object) == token->stamp ? PointerState::Live : PointerState::Stale;
+}
+
 class Userdata
 {
 private:
@@ -3165,6 +3232,34 @@ private:
 
     }
 
+    // JasperEngine (change 11): in an argument decode, recorded as a bad argument (raised once the
+    // arguments decoded so far are gone); outside one (an engine read of a field), no object
+    LUABRIDGE_COLD_NOINLINE static Userdata* staleArgument(lua_State* L, int index, const PointerToken* token, PointerState state)
+    {
+        ArgumentDecodeScope& scope = argument_decode_state().scope;
+        if (scope.L != L || lua_gettop(L) < scope.slot || lua_touserdata(L, scope.slot) != scope.token)
+            return nullptr;
+
+        if (! scope.failed)
+        {
+            scope.failed = true;
+            scope.index = index;
+            lua_getmetatable(L, index);
+            lua_rawgetp(L, -1, getTypeKey());
+            // the type name the class metatable holds stays valid after the pop (the registry keeps it)
+            scope.expected = lua_isstring(L, -1) ? lua_tostring(L, -1) : "object";
+            lua_pop(L, 2);
+            scope.got = state == PointerState::Deleted ? token->kind->deletedArgument : token->kind->staleArgument;
+        }
+        return nullptr;
+    }
+
+    [[noreturn]] LUABRIDGE_COLD_NOINLINE static void refuseStaleSelf(lua_State* L, const PointerToken* token, PointerState state)
+    {
+        lua_pushstring(L, state == PointerState::Deleted ? token->kind->deletedSelf : token->kind->staleSelf);
+        raise_pushed_error(L);
+    }
+
     // the class table getClass pushed is on the top of the stack
     static Userdata* badArgument(lua_State* L, int index)
     {
@@ -3247,6 +3342,7 @@ public:
     template <class T>
     static T* get(lua_State* L, int index, bool canBeConst)
     {
+        assert_complete_class<T>();
         if (lua_isnil(L, index))
             return nullptr;
 
@@ -3254,7 +3350,39 @@ public:
         if (! clazz)
             return nullptr;
 
+        // JasperEngine (change 11): a stale or deleted object is no argument
+        if constexpr (has_pointer_token_v<T>)
+        {
+            const PointerState state = pointer_token_state(clazz->pointerToken(), clazz->getPointer());
+            if (state != PointerState::Live)
+                return staleArgument(L, index, clazz->pointerToken(), state);
+        }
+
         return static_cast<T*>(clazz->getPointer());
+    }
+
+    // JasperEngine (change 11): the object at `index` as its token says (Live for an object without
+    // one), without touching the object: what a probe such as Scene.exists answers
+    static PointerState pointerState(lua_State* L, int index)
+    {
+        if (lua_type(L, index) != LUA_TUSERDATA)
+            return PointerState::Live;
+        const auto* ud = static_cast<const Userdata*>(lua_touserdata(L, index));
+        return pointer_token_state(ud->pointerToken(), ud->getPointer());
+    }
+
+    // JasperEngine (change 11): a member call's object that its token refuses raises its kind's
+    // message (argument 1 is a T, already confirmed)
+    template <class T>
+    static void checkSelfToken(lua_State* L, const Userdata* clazz)
+    {
+        if constexpr (has_pointer_token_v<T>)
+        {
+            const PointerToken* token = clazz->pointerToken();
+            const PointerState state = pointer_token_state(token, clazz->getPointer());
+            if (state != PointerState::Live)
+                refuseStaleSelf(L, token, state);
+        }
     }
 
     // JasperEngine (S92, S95 REQ-2): a member call's object, argument 1. Unlike get, nil is not
@@ -3263,12 +3391,31 @@ public:
     template <class T>
     static T* getSelf(lua_State* L, bool canBeConst)
     {
+        assert_complete_class<T>();
         auto* clazz = getClass(L, 1, detail::getConstRegistryKey<T>(), detail::getClassRegistryKey<T>(), canBeConst);
         LUABRIDGE_ASSERT(clazz != nullptr);
 
+        checkSelfToken<T>(L, clazz);
         T* self = static_cast<T*>(clazz->getPointer());
         check_usable_self(L, self);
         return self;
+    }
+
+    // JasperEngine (change 11): a token's object, when argument 1 is one (functions bound as members)
+    template <class T>
+    static void checkSelfTokenAt1(lua_State* L)
+    {
+        if constexpr (has_pointer_token_v<T>)
+        {
+            if (lua_type(L, 1) == LUA_TUSERDATA && isInstance<T>(L, 1))
+                checkSelfToken<T>(L, static_cast<const Userdata*>(lua_touserdata(L, 1)));
+        }
+    }
+
+    // the token of a pointer pushed with one (change 11), else null
+    virtual const PointerToken* pointerToken() const noexcept
+    {
+        return nullptr;
     }
 
     template <class T>
@@ -3408,8 +3555,19 @@ public:
     template <class T>
     static Result push(lua_State* L, T* ptr)
     {
+        assert_complete_class<T>();
         if (ptr)
+        {
+            // JasperEngine (change 11)
+            if constexpr (has_pointer_token_v<T>)
+            {
+                PointerToken token;
+                luabridgePointerToken(static_cast<const T*>(ptr), token);
+                if (token.kind != nullptr)
+                    return pushWithToken(L, ptr, getClassRegistryKey<T>(), std::move(token));
+            }
             return push(L, ptr, getClassRegistryKey<T>());
+        }
 
         lua_pushnil(L);
         return {};
@@ -3418,14 +3576,27 @@ public:
     template <class T>
     static Result push(lua_State* L, const T* ptr)
     {
+        assert_complete_class<T>();
         if (ptr)
+        {
+            // JasperEngine (change 11)
+            if constexpr (has_pointer_token_v<T>)
+            {
+                PointerToken token;
+                luabridgePointerToken(ptr, token);
+                if (token.kind != nullptr)
+                    return pushWithToken(L, ptr, getConstRegistryKey<T>(), std::move(token));
+            }
             return push(L, ptr, getConstRegistryKey<T>());
+        }
 
         lua_pushnil(L);
         return {};
     }
 
 private:
+    static Result pushWithToken(lua_State* L, const void* ptr, const void* key, PointerToken token);
+
     
     static Result push(lua_State* L, const void* ptr, const void* key)
     {
@@ -3458,6 +3629,58 @@ private:
         m_p = ptr;
     }
 };
+
+// JasperEngine (change 11): a pointer pushed with its token
+class UserdataPtrToken : public Userdata
+{
+public:
+    UserdataPtrToken(const UserdataPtrToken&) = delete;
+    UserdataPtrToken operator=(const UserdataPtrToken&) = delete;
+
+    static Result push(lua_State* L, const void* ptr, const void* key, PointerToken token)
+    {
+        auto* udptr = new (lua_newuserdata_x<UserdataPtrToken>(L, sizeof(UserdataPtrToken))) UserdataPtrToken(const_cast<void*>(ptr), std::move(token));
+
+        lua_rawgetp(L, LUA_REGISTRYINDEX, key);
+
+        if (!lua_istable(L, -1))
+        {
+            lua_pop(L, 1); 
+
+            udptr->~UserdataPtrToken();
+
+#if LUABRIDGE_RAISE_UNREGISTERED_CLASS_USAGE
+            return throw_or_error_code<LuaException>(L, ErrorCode::ClassNotRegistered);
+#else
+            return makeErrorCode(ErrorCode::ClassNotRegistered);
+#endif
+        }
+
+        lua_setmetatable(L, -2);
+
+        return {};
+    }
+
+    const PointerToken* pointerToken() const noexcept override
+    {
+        return &m_token;
+    }
+
+private:
+    UserdataPtrToken(void* ptr, PointerToken token)
+        : m_token(std::move(token))
+    {
+        LUABRIDGE_ASSERT(ptr != nullptr);
+        m_p = ptr;
+    }
+
+    PointerToken m_token;
+};
+
+inline Result UserdataPtr::pushWithToken(lua_State* L, const void* ptr, const void* key, PointerToken token)
+{
+    return UserdataPtrToken::push(L, ptr, key, std::move(token));
+}
 
 template <class T>
 class UserdataValueExternal : public Userdata
@@ -7242,6 +7465,9 @@ inline void check_proxy_self([[maybe_unused]] lua_State* L)
 
     // JasperEngine (#417, #599): and an object its class refuses, as a member function's object
     using C = std::remove_cv_t<std::remove_pointer_t<std::remove_reference_t<Self>>>;
+    // JasperEngine (change 11): or one its token refuses
+    if constexpr (std::is_class_v<C> && has_pointer_token_v<C>)
+        Userdata::checkSelfTokenAt1<C>(L);
     if constexpr (std::is_class_v<C> && has_self_check_v<C>)
     {
         if (Userdata::isInstance<C>(L, 1))

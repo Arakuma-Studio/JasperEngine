@@ -1321,6 +1321,7 @@ Entities are plain integers (`0` = none).
 
 | Method / property | Notes |
 |---|---|
+| `exists` | ro: false once the scene was unloaded or deleted (a Scene kept across a scene load); never raises |
 | `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found) |
 | `findByTag(tag)` / `findEntityByTag(tag)` | -> Entity |
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
@@ -2247,6 +2248,10 @@ table across a scene load), raises a Lua error on any call ("GameObject 12 no lo
 was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
 `exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
 answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+A Scene kept the same way (`self.scene` stored in a module, a coroutine's local) raises "Scene no
+longer exists: it was unloaded" (or "...: it was deleted") on any call or when passed as an argument,
+from the end of its unload's `onDestroy` calls; storing, comparing and printing it never raise. Test
+`scene.exists` before using a kept Scene.
 
 ### 4.1 EntityHandle (base of everything)
 

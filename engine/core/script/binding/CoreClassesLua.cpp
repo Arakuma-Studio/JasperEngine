@@ -2168,6 +2168,32 @@ namespace {
         return 1;
     }
 
+    // A Scene Lua keeps (engine/libs/luabridge3/PATCHES.md, change 11): stale once unloaded
+    // (ScriptRuntime::unloadScenes, after its onDestroy calls), as a GameObject handle is
+    const luabridge::detail::PointerTokenKind sceneTokenKind = {
+        [](const void* scene) { return static_cast<const Scene*>(scene)->getUnloadCount(); },
+        "Scene no longer exists: it was unloaded (a Scene kept across a scene load); test scene.exists first",
+        "Scene no longer exists: it was deleted (a Scene kept across a scene load); test scene.exists first",
+        "a Scene that was unloaded (kept across a scene load; test scene.exists first)",
+        "a Scene that was deleted (kept across a scene load; test scene.exists first)",
+    };
+
+    // scene.exists: false for a Scene kept past its unload or deletion, read from its token alone
+    int luaSceneExists(lua_State* L){
+        lua_pushboolean(L, luabridge::detail::Userdata::pointerState(L, 1) == luabridge::detail::PointerState::Live);
+        return 1;
+    }
+
+}
+
+void jasperengine::luabridgePointerToken(const Scene* scene, luabridge::detail::PointerToken& token){
+    token.life = scene->getLifetime();
+    token.kind = &sceneTokenKind;
+    token.stamp = scene->getUnloadCount();
+}
+
+// an EntityRegistry pushed as itself carries no token: only its members' check on a Scene
+void jasperengine::luabridgePointerToken(const EntityRegistry*, luabridge::detail::PointerToken&){
 }
 
 void LuaBinding::registerCoreClasses(lua_State *L){
@@ -4291,6 +4317,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
     luabridge::getGlobalNamespace(L)
         .deriveClass<Scene, EntityRegistry>("Scene")
         .addConstructor <void (*) (void), void (*) (EntityPool)> ()
+        .addProperty("exists", &luaSceneExists)
         .addFunction("load", &Scene::load)
         .addFunction("destroy", &Scene::destroy)
         .addFunction("draw", &Scene::draw)

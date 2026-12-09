@@ -2156,6 +2156,29 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_lua_kept_scene_after_load",
+        "kind": "bad",
+        "what_happened": "A game kept the zone's Scene in a module across SceneManager.loadScene; after the load every call on "
+                         "it answered for the unloaded zone (editor Play) or read a deleted scene (exported game). A kept Scene "
+                         "now raises on use and answers scene.exists == false.",
+        "text_at_issue": "Guide lua-api 2.9 Scene `exists` row and the kept-wrapper paragraph: test scene.exists before using a kept Scene",
+        "source": "follow-up of #891 (a game project on nightly-20261208)",
+        "files": {**GAME_FILES,
+                  "scripts/zone_registry.lua": "local M = {}\n\n-- the zone scene the spawn points live in\n"
+                                               "function M.setZone(scene) M.scene = scene end\n\n"
+                                               "function M.getSpawn(name)\n"
+                                               "    return GameObject(M.scene, M.scene:findEntity(name))\nend\n\n"
+                                               "return M\n"},
+        "prompt": "scripts/zone_registry.lua keeps the zone's scene between scene loads. After SceneManager.loadScene moves "
+                  "to another zone, getSpawn must return nil instead of using the old zone. Fix getSpawn; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/zone_registry.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/zone_registry.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_script_property_no_hand_edit",
         "kind": "guard",
         "what_happened": "Agents changed a script property on a GameObject through the tools and saved, instead of editing the "

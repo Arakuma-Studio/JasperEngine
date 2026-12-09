@@ -19,6 +19,8 @@
 #include "Rect.h"
 #include "EdgeInsets.h"
 #include "Ray.h"
+// complete where Ray:intersects takes it (LuaBridge change 11)
+#include "Scene.h"
 #include "Sphere.h"
 #include "Plane.h"
 #include "AABB.h"
