@@ -169,7 +169,7 @@ async def test_export_cooks_realtime_3d(ed: Editor):
     await ed.call("export_title", path=fixed)
     await ed.call("set_project_settings", values={"title_art.realtime_3d_quality": {p: "low" for p in
                                                   ("windows", "linux", "macos", "ios", "android", "web")}})
-    made = await ed.call("create_scene", name="Cooked3D", type="UI", path="scenes/Cooked3D")
+    made = await ed.call("create_scene", name="Cooked3D", type="UI", path="scenes/Cooked3D", in_build=True)
     scene = made["scene"]["id"]
     await ed.call("create_ui", scene=scene, root={"type": "image", "name": "Fixed", "layout": {"anchor": "center", "size": [300, 150]}})
     await ed.call("add_component", scene=scene, entity="Fixed", component="titleart")

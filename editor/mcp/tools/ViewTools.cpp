@@ -222,11 +222,8 @@ std::string describeLoading(SceneProject* sp) {
     if (!ShaderPool::isCreationIdle()) add("shaders or pipelines being made");
     if (const size_t uploads = SystemRender::getDeferredUploadCount())
         add(std::to_string(uploads) + " queued upload(s) waiting for the upload budget");
-    if (const size_t textures = TextureDataPool::getLoadingCount()) {
-        std::string list;
-        for (const std::string& id : TextureDataPool::getLoadingIds(8)) list += (list.empty() ? "" : ", ") + id;
-        add(std::to_string(textures) + " texture load(s): " + list);
-    }
+    // (only built when a wait gives up: each load's state goes to the log too)
+    if (const std::string textures = TextureDataPool::describeLoading(8, true); !textures.empty()) add(textures);
     if (sp && sp->scene) {
         if (auto rs = sp->scene->getSystem<RenderSystem>()) {
             const std::vector<std::string> waiting = rs->describeNotLoaded();

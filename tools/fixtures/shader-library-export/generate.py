@@ -844,26 +844,26 @@ async def main(out: Path) -> None:
         await ed.call("attach_script", scene=lit, entity=r["entity_id"], path="SceneSelect.lua")
         await ed.call("save_scene", scene=lit, path="Lit.scene")
 
-        blend = scene_id(await ed.call("create_scene", name="Blend", path="Blend.scene"))
+        blend = scene_id(await ed.call("create_scene", name="Blend", path="Blend.scene", in_build=True))
         await build_blend(ed, blend)
         await ed.call("save_scene", scene=blend)
 
-        two_d = scene_id(await ed.call("create_scene", name="2D", path="2D.scene"))
+        two_d = scene_id(await ed.call("create_scene", name="2D", path="2D.scene", in_build=True))
         await build_2d(ed, two_d)
         await ed.call("save_scene", scene=two_d)
 
-        ui = scene_id(await ed.call("create_scene", name="UI", path="UI.scene", type="UI"))
+        ui = scene_id(await ed.call("create_scene", name="UI", path="UI.scene", type="UI", in_build=True))
         await build_ui(ed, ui)
         await ed.call("save_scene", scene=ui)
 
-        stencil = scene_id(await ed.call("create_scene", name="Stencil", path="Stencil.scene"))
+        stencil = scene_id(await ed.call("create_scene", name="Stencil", path="Stencil.scene", in_build=True))
         await build_stencil(ed, stencil)
         await ed.call("save_scene", scene=stencil)
 
-        phase3a = scene_id(await ed.call("create_scene", name="Phase3A", path="Phase3A.scene"))
+        phase3a = scene_id(await ed.call("create_scene", name="Phase3A", path="Phase3A.scene", in_build=True))
         await build_phase3a(ed, phase3a)
         await ed.call("save_scene", scene=phase3a)
-        phase3b = scene_id(await ed.call("create_scene", name="Phase3B", path="Phase3B.scene"))
+        phase3b = scene_id(await ed.call("create_scene", name="Phase3B", path="Phase3B.scene", in_build=True))
         await build_phase3b(ed, phase3b)
         await ed.call("save_scene", scene=phase3b)
 

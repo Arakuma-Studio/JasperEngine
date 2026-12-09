@@ -54,6 +54,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -862,6 +863,11 @@ struct LayerBlendCall {
     double limitDeg = LAYER_TWIST_LIMIT_DEG;
     bool meshSpace = false;
     bool loading = false;               // the evaluation failed only because the Animator is not bound yet
+    std::chrono::steady_clock::time_point loadingSince;     // a sample waiting for the Animator to bind again
+    uint64_t binds = 0;                 // the bind the bones and states were resolved on (prepare)
+    bool rebound = false;               // the Animator bound again since: its rig indices are another rig's
+    std::vector<std::string> askedNames;    // as the call gave them (a rebind resolves them again)
+    std::vector<float> askedTimes;
     std::string baseFull, stateFull;    // the states played, full paths
     size_t done = 0;
     Json samples = Json::array();
@@ -916,6 +922,13 @@ bool evaluateLayerBlend(LayerBlendCall& call, float time, bool prepare, LayerBle
     if (!instance || !instance->bound || !instance->controller) {
         error = "the Animator is not bound yet (models or clips loading)";
         call.loading = true;
+        return done(false);
+    }
+    if (prepare) {
+        call.binds = instance->binds;
+    } else if (instance->binds != call.binds) {
+        error = "the Animator bound again (its model or clips reloaded)";
+        call.rebound = true;
         return done(false);
     }
     const anim::CompiledController& controller = *instance->controller;
@@ -1077,13 +1090,56 @@ void layerBlendTick(const LayerBlendCallPtr& state) {
         state->job->markCancelled("Cancelled; check_animation writes nothing.");
         return;
     }
-    const float time = state->times[state->done];
+    // the model or its clips reloaded under the check (changed on disk after it started): it waits for
+    // the Animator to bind again, as the start does, and samples again from the first time, so every
+    // sample of the result comes from one bind (the bones are resolved on its new rig)
+    auto again = [&state]() {
+        state->ctx->app().requestRedraw();
+        getEditorHost().enqueueMainThreadTask([state]() { layerBlendTick(state); });
+    };
     LayerBlendPose pose;
     std::string error;
-    if (!evaluateLayerBlend(*state, time, false, &pose, error)) {
+    bool sampled = false;
+    state->loading = false;
+    if (state->rebound) {
+        state->bones.clear();
+        state->boundary.clear();
+        state->names = state->askedNames;
+        state->times = state->askedTimes;
+        state->chest = -1;
+        state->samples = Json::array();
+        state->done = 0;
+        state->maxAngle = 0.0;
+        state->worstBone.clear();
+        state->worstTime = 0.0f;
+        state->facing.reset();
+        if (evaluateLayerBlend(*state, 0.0f, true, nullptr, error)) {
+            state->rebound = false;
+            state->loadingSince = {};
+            again();
+            return;
+        }
+    } else if (evaluateLayerBlend(*state, state->times[state->done], false, &pose, error)) {
+        sampled = true;
+        state->loadingSince = {};
+    } else if (state->rebound) {
+        again();
+        return;
+    }
+    if (!sampled) {
+        const auto now = std::chrono::steady_clock::now();
+        if (state->loading) {
+            state->rebound = true;
+            if (state->loadingSince == std::chrono::steady_clock::time_point{}) state->loadingSince = now;
+            if (now - state->loadingSince < std::chrono::milliseconds(LAYER_BLEND_BIND_WAIT_MS)) {
+                again();
+                return;
+            }
+        }
         state->job->fail("layer_blend: " + error + ".");
         return;
     }
+    const float time = state->times[state->done];
     Json bones = Json::object();
     double worst = -1.0;
     std::string worstBone;
@@ -1182,6 +1238,8 @@ void checkLayerBlend(const CallPtr& call, SceneProject* sceneProject, Entity ent
     if (given.contains("bones")) {
         for (const Json& b : given["bones"]) state->names.push_back(b.get<std::string>());
     }
+    state->askedNames = state->names;
+    state->askedTimes = state->times;
     std::string error;
     if (evaluateLayerBlend(*state, 0.0f, true, nullptr, error)) {
         startLayerBlend(call, state);

@@ -106,6 +106,11 @@ async def test_import_files_writes_bytes_and_meta(ed: Editor):
     ed.check(not Path(str(ed.project / fresh["imported"][0]) + ".meta").exists(), "and their metas")
     await ed.call("redo", scope="project")
     ed.check((ed.project / fresh["imported"][0]).exists(), "redo")
+    # #606: a to_dir named after the clips' group takes them directly (red before: assets/sfx/door/door/)
+    doors = sorted(f"assets/sfx/door/{i.split('/')[1]}.ogg" for i in m if i.startswith("door/"))
+    door = await ed.call("import_files", sources=["essentials:door/*"], to_dir="assets/sfx/door/")
+    ed.check_eq(sorted(door["imported"]), doors, "no second group folder")
+    ed.check(all((ed.project / path).is_file() for path in doors), f"the files are there: {doors}")
 
 
 async def test_import_sound_essentials_command(ed: Editor):

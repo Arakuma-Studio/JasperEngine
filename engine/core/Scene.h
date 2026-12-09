@@ -66,6 +66,7 @@ namespace jasperengine{
         // Alive from construction to the start of the destructor (see getLifetime)
         std::shared_ptr<char> lifetime;
         bool tearingDown = false;
+        uint32_t unloadCount = 0;
 
         void init();
         Entity createDefaultCamera();
@@ -158,6 +159,14 @@ namespace jasperengine{
         // can be after its scene was deleted (a Play copy at play stop, or any scene before
         // lua_close at shutdown). The scene destroys all its entities, so nothing leaks.
         std::weak_ptr<char> getLifetime() const;
+
+        // How many times the scene was unloaded (ScriptRuntime::unloadScenes: a scene load
+        // replaced it, Play stopped). A Scene can outlive its unload (the editor keeps a replaced
+        // Play scene until Stop, and plays a scene it switched away from again in the same
+        // Scene): to a script, a handle made before the last unload is stale all the same
+        // (EntityHandle::hasLoadedScene), even where an entity of the same id lives now
+        uint32_t getUnloadCount() const { return unloadCount; }
+        void markUnloaded() { unloadCount++; }
 
         // Being deleted (set first thing in the destructor): what goes with it sends no
         // callbacks (physics contact Exits...). Not Scene::destroy, which also runs when a

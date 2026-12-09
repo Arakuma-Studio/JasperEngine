@@ -220,13 +220,24 @@ def main() -> int:
         # a library loaded after install: an absolute address, placed through the maps copy
         late = root / "late.txt"
         start = 0x55d000000000
+        # 4 GiB: a sanitizer build's main lies past 256 MiB
         late.write_text("JasperEngine crash report v1\nplatform: linux-x86_64\nbuild_id: none\nbacktrace:\n"
                         f"#0 module?+0x{start + offset + 4:x}\nmodules:\n"
-                        f"{start:x}-{start + 0x10000000:x} r-xp 00000000 08:01 42 {binary}\n")
+                        f"{start:x}-{start + 0x100000000:x} r-xp 00000000 08:01 42 {binary}\n")
         result = symbolicate(str(late))
         print(result.stdout)
         if result.returncode != 0 or "=>  main" not in result.stdout:
             failures.append(f"a late library's frame was not placed through the maps: {result.stdout} {result.stderr}")
+        if f"({binary.name}+0x{offset + 4:x})" not in result.stdout:
+            failures.append(f"a placed module? frame shows its module and offset: {result.stdout}")
+        # one in a library that is not here: placed all the same, unnamed
+        gone = root / "gone.txt"
+        gone.write_text("JasperEngine crash report v1\nplatform: linux-x86_64\nbuild_id: none\nbacktrace:\n"
+                        f"#0 {binary.name}+0x{offset + 4:x}\n#1 module?+0x{start + 0x68c9c1:x}\nmodules:\n"
+                        f"{start:x}-{start + 0x10000000:x} r-xp 00000000 08:01 42 /usr/lib/x86_64-linux-gnu/dri/swrast_dri.so\n")
+        result = symbolicate(str(gone), "--binary-dir", str(binary.parent))
+        if "(swrast_dri.so+0x68c9c1)" not in result.stdout:
+            failures.append(f"a frame of a library not here still shows where it is: {result.stdout}")
 
         windows = root / "win" / "crash.txt"
         windows.parent.mkdir()

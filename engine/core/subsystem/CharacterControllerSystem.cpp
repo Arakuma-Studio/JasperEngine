@@ -266,10 +266,11 @@ void CharacterControllerSystem::destroy(CharacterControllerComponent& controller
 }
 
 CharacterControllerSystem::Runtime* CharacterControllerSystem::ensure(Entity entity, CharacterControllerComponent& controller){
-    if (Runtime* runtime = find(entity))
-        return runtime;
+    // switched off: a move is ignored from then on, not only once the next step removed it (#432)
     if (!controller.enabled || !scene->isEntityActiveInHierarchy(entity))
         return nullptr;
+    if (Runtime* runtime = find(entity))
+        return runtime;
     // Scripts start (Lua init()) before the first step: a move then makes the character
     if (physics->steppingWorld3D || !create(entity, controller))
         return nullptr;
