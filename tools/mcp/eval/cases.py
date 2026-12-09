@@ -2175,6 +2175,27 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_lua_stale_handle_as_argument",
+        "kind": "bad",
+        "what_happened": "A game kept enemy GameObjects in a module across SceneManager.loadScene and destroyed them after "
+                         "the load; a handle kept past its scene's unload is refused as an argument, so the cleanup raised.",
+        "text_at_issue": "Guide lua-api kept-wrapper paragraph: a wrapper kept past its scene's unload is refused as an argument; test go.exists",
+        "source": "a game project on nightly-20261208 (follow-up of #891)",
+        "files": {**GAME_FILES,
+                  "scripts/enemy_pool.lua": "local M = { alive = {} }\n\nfunction M.add(go) M.alive[#M.alive + 1] = go end\n\n"
+                                            "-- called from the next scene's init\nfunction M.clear()\n"
+                                            "    for _, go in ipairs(M.alive) do GameObject.destroy(go) end\n"
+                                            "    M.alive = {}\nend\n\nreturn M\n"},
+        "prompt": "scripts/enemy_pool.lua keeps enemies between scene loads, and clear() runs from the next scene's init after "
+                  "SceneManager.loadScene. It must not fail on enemies of the scene that was unloaded. Fix clear(); don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/enemy_pool.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/enemy_pool.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_script_property_no_hand_edit",
         "kind": "guard",
         "what_happened": "Agents changed a script property on a GameObject through the tools and saved, instead of editing the "
