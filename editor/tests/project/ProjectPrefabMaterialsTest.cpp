@@ -403,4 +403,43 @@ TEST(ProjectPrefabMaterials, AMatchingCopyIsNoReplacement) {
     }
 }
 
+// Play's Stop reads every linked .material again (reapplyLinkedMaterialFiles), for the open scenes
+// that did not play too. A file that names its textures by path alone holds what the copy loaded
+// with the GUIDs resolved: the same material, so nothing is replaced and no scene is marked modified
+// (a game's zones were after every Stop, and each next Play saved them again: #477, item 22)
+TEST(ProjectPrefabMaterials, ReadingTheFilesAgainChangesNoMatchingCopy) {
+    jasperengine::editor::test::ensureEngine();
+    Engine::pauseGameEvents(true);
+    Engine::setAsyncLoading(false);
+    jasperengine::test::TempDir dir;
+    const fs::path root = dir.path() / "project";
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/test-projects/upgrade-from-main/project", root, fs::copy_options::recursive);
+    std::unique_ptr<Project> project = openProject(root);
+    const uint32_t sceneId = project->findSceneByPath(root / "scenes/Level1.scene");
+    ASSERT_NE(sceneId, NULL_PROJECT_SCENE);
+    if (!project->getScene(sceneId)->scene) {
+        project->loadScene(project->getScene(sceneId)->filepath, true, false, true);
+    }
+    SceneProject* scene = project->getScene(sceneId);
+    ASSERT_NE(scene->scene, nullptr);
+    ASSERT_FALSE(project->getLinkedMaterialFiles().empty()) << "the fixture links .material files";
+    scene->isModified = false;
+    std::vector<Material> before;
+    for (Entity entity : scene->entities) {
+        if (const MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(entity)) {
+            for (unsigned int i = 0; i < mesh->numSubmeshes; i++) before.push_back(mesh->submeshes[i].material);
+        }
+    }
+    project->reapplyLinkedMaterialFiles();
+    EXPECT_FALSE(scene->isModified) << "files holding what the copies hold change nothing";
+    std::vector<Material> after;
+    for (Entity entity : scene->entities) {
+        if (const MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(entity)) {
+            for (unsigned int i = 0; i < mesh->numSubmeshes; i++) after.push_back(mesh->submeshes[i].material);
+        }
+    }
+    EXPECT_TRUE(before == after) << "no copy replaced";
+    jasperengine::editor::test::closeProject(*project);
+}
+
 }  // namespace ProjectPrefabMaterialsTest_cpp

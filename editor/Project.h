@@ -2872,6 +2872,9 @@ namespace jasperengine::editor{
         bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
         // the GUIDs of a material's references by path alone, as a load resolves them
         void resolveMaterialRefGuids(Material& material) const;
+        // a linked submesh's copy holds the .material file's values, its references compared once both
+        // have their GUIDs (a file names textures by path alone)
+        bool sameLinkedMaterial(const Material& copy, const Material& fileMaterial) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode
