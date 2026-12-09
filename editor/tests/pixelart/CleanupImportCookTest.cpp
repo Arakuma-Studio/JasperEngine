@@ -116,8 +116,9 @@ TEST(CleanupImportCook, ATextureWithoutAStepKeepsItsKey) {
     std::string error;
     ASSERT_TRUE(TextureCooker::plan(bench.cache, bench.request(), plain, error)) << error;
     // the key a texture without the key has always had: nothing joins the hash
-    EXPECT_EQ(plain.key, TextureCookCache::key(plain.sourceSha256, plain.resolved, TextureFamily::Desktop, plain.choice));
-    EXPECT_NE(plain.key, TextureCookCache::key(plain.sourceSha256, plain.resolved, TextureFamily::Desktop, plain.choice, "step"));
+    EXPECT_EQ(plain.key, TextureCookCache::key(plain.analysis.pixelsSha256, plain.resolved, TextureFamily::Desktop, plain.choice));
+    EXPECT_NE(plain.key, TextureCookCache::key(plain.analysis.pixelsSha256, plain.resolved, TextureFamily::Desktop, plain.choice, "step",
+                                               plain.sourceSha256));
     EXPECT_TRUE(plain.analysis.stepState.empty());
     EXPECT_EQ(plain.analysis.width, 32);
     // the raw cook: same bytes and no step recorded

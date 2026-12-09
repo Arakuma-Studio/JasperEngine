@@ -13,6 +13,7 @@
 #include "Backend.h"
 #include "Engine.h"
 #include "window/PlayInput.h"
+#include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
 #include "Log.h"
 #include "Platform.h"
@@ -25,6 +26,7 @@
 #include "profiler/Profile.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -195,12 +197,21 @@ bool EditorFrame::run(EditorFrameState& state){
         Engine::updateGpuCreation();
     }
 
+    // JASPER_TEST_FRAME_DELAY_MS: every frame takes this much longer, so a test holds the editor's
+    // frames slow (a double click across slow frames, util/DoubleClicks.h)
+    static const int testFrameDelayMs = [] {
+        const char* value = std::getenv("JASPER_TEST_FRAME_DELAY_MS");
+        return value ? std::max(0, std::atoi(value)) : 0;
+    }();
+    if (testFrameDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(testFrameDelayMs));
     renderer->newFrame();
     platformNewFrame();
     // the system's CJK and emoji fonts join the editor's fonts between frames, once found
     app->applySystemFonts();
     PointerGestures::beginFrame();
     ImGui::NewFrame();
+    // the clicks this frame took, counted by the OS's times (a double click across slow frames)
+    DoubleClicks::apply(ImGui::GetIO());
 
     // the frames after a scene opened or the game started do known long work (until the end of
     // this frame)
