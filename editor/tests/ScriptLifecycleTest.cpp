@@ -14,6 +14,7 @@
 #include "script/ScriptMessages.h"
 #include "component/CameraComponent.h"
 #include "object/GameObject.h"
+#include "pixelart/ScreenTransition.h"
 
 #include <algorithm>
 #include <cstring>
@@ -456,6 +457,96 @@ TEST_F(ScriptLifecycleTest, SceneLoadUnloadsOldScenesBeforeNewInit) {
     EXPECT_FALSE(ScriptRuntime::hasStarted(first));
     EXPECT_TRUE(ScriptRuntime::hasStarted(second));
     EXPECT_TRUE(SceneManager::getUnloadingScenes().empty());
+    Engine::removeAllScenes();
+}
+
+// A handle kept in a module across a scene load (SceneManager.loadScene, Transition.loadScene)
+// is stale once the old scene's onDestroy ran, though its Scene lives on as the editor's Play
+// keeps it, and stays stale when the same Scene plays again with that GameObject's id (a game
+// project on nightly-20261208: exists was true and the fields read after engine.scene_unloaded)
+TEST_F(ScriptLifecycleTest, HandlesKeptAcrossASceneLoadGoStale) {
+    writeScript("Keeper", "return {}\n");
+    writeScript("Holder",
+        "local Keeper = require('Keeper')\n"
+        "local M = {}\n"
+        "function M:init()\n"
+        "  Keeper.go = self.gameObject\n"
+        "  Keeper.base = EntityHandle(self.scene, self.entity)\n"
+        "  Keeper.outline = Outline(self.scene, self.entity)\n"
+        "end\n"
+        "function M:onDestroy() log[#log + 1] = 'destroy' .. tostring(Keeper.go.exists) .. Keeper.go.name end\n"
+        "return M\n");
+    Scene* first = newScene();
+    Scene* second = newScene();
+    const Entity player = entity(first, "Player");
+    addScript(first, player, "Holder");
+    entity(second, "Other");
+    // the same Scene each time, its GameObjects kept: as the editor plays a scene again
+    SceneManager::registerScene(1, "First", [first]() {
+        LuaBinding::cleanupLuaScripts(first);
+        LuaBinding::initializeLuaScripts(first);
+        Engine::setScene(first);
+    });
+    SceneManager::registerScene(2, "Second", [second]() {
+        LuaBinding::cleanupLuaScripts(second);
+        LuaBinding::initializeLuaScripts(second);
+        Engine::setScene(second);
+    });
+    const std::string staleChecks =
+        "for i, handle in ipairs(kept) do\n"
+        "  assert(handle.exists == false, 'exists ' .. i)\n"
+        "  assert(handle.scene == nil, 'scene ' .. i)\n"
+        "  local ok, message = pcall(function() return handle.name end)\n"
+        "  assert(not ok and tostring(message):find('its scene was unloaded', 1, true), 'name ' .. i .. ': ' .. tostring(message))\n"
+        "  ok, message = pcall(handle.setActive, handle, false)\n"
+        "  assert(not ok and tostring(message):find('its scene was unloaded', 1, true), 'setActive ' .. i .. ': ' .. tostring(message))\n"
+        "end\n"
+        "local ok, message = pcall(kept[1].getWorldPosition, kept[1])\n"
+        "assert(not ok and tostring(message):find('its scene was unloaded', 1, true), 'getWorldPosition: ' .. tostring(message))\n"
+        "ok, message = pcall(function() return kept[3].enabled end)\n"
+        "assert(not ok and tostring(message):find('its scene was unloaded', 1, true), 'Outline.enabled: ' .. tostring(message))\n"
+        "return 'stale'";
+    const std::string keep = "local K = require('Keeper'); kept = {K.go, K.base, K.outline}; "
+                             "for i, h in ipairs(kept) do assert(h.exists, 'valid ' .. i) end; return kept[1].name";
+
+    ASSERT_TRUE(SceneManager::loadScene("First"));
+    ASSERT_EQ(lua(keep), "Player");
+    const GameObject cppKept(first, player);
+    clearLog();
+
+    ASSERT_TRUE(SceneManager::loadScene("Second"));
+    SceneManager::applyPendingLoad();
+    ASSERT_EQ(SceneManager::getCurrentSceneName(), "Second");
+    EXPECT_EQ(takeLog(), "destroytruePlayer") << "valid in the unload's own onDestroy";
+    ASSERT_TRUE(first->isEntityCreated(player)) << "the replaced Scene is still alive, with its data";
+    EXPECT_EQ(lua(staleChecks), "stale");
+    EXPECT_FALSE(cppKept.existsInLoadedScene()) << "a C++ handle (compiled scripts) too";
+    EXPECT_EQ(cppKept.getLoadedScene(), nullptr);
+    EXPECT_TRUE(cppKept.exists()) << "the editor's own handles into its played scene live on";
+
+    // the same Scene again, the Player with the same id: the new init's handles work, the kept
+    // ones never come back
+    ASSERT_TRUE(SceneManager::loadScene("First"));
+    SceneManager::applyPendingLoad();
+    ASSERT_EQ(SceneManager::getCurrentSceneName(), "First");
+    clearLog();
+    EXPECT_EQ(lua("local K = require('Keeper'); return tostring(K.go.exists and K.go.entity == kept[1].entity) .. K.go.name"),
+              "truePlayer");
+    EXPECT_EQ(lua(staleChecks), "stale");
+    EXPECT_FALSE(cppKept.existsInLoadedScene());
+    EXPECT_TRUE(GameObject(first, player).existsInLoadedScene());
+
+    // Transition.loadScene: valid while the transition covers the old scene, stale after the load
+    ASSERT_EQ(lua(keep), "Player");
+    EXPECT_EQ(lua("Transition.loadScene('Second', 'fade', 0); return tostring(kept[1].exists)"), "true");
+    for (int i = 0; i < 10 && SceneManager::getCurrentSceneName() != "Second"; i++) {
+        frame();
+    }
+    ASSERT_EQ(SceneManager::getCurrentSceneName(), "Second");
+    EXPECT_EQ(takeLog(), "destroytruePlayer");
+    EXPECT_EQ(lua(staleChecks), "stale");
+    pixelart::ScreenTransition::stop();
+    lua("kept = nil");
     Engine::removeAllScenes();
 }
 

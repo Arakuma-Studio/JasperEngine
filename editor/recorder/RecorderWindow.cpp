@@ -245,7 +245,7 @@ void RecorderWindow::show() {
             }
         }
 
-        row("Output Folder", "Relative to the project, or absolute");
+        row("Output Folder", "Relative to the project, or absolute. Takes outside Recordings/ are assets unless their folder is in Excluded Folders");
         const float browse = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - browse);
         inputText("##folder", current.outputFolder);

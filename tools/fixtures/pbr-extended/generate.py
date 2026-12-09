@@ -229,26 +229,26 @@ async def build_benchmarks(out: Path) -> None:
         await ed.call("save_scene", scene=first, path="Lit Baseline.scene")
         names.append("Lit Baseline")
 
-        sid = scene_id(await ed.call("create_scene", name="Lobes Off", path="Lobes Off.scene"))
+        sid = scene_id(await ed.call("create_scene", name="Lobes Off", path="Lobes Off.scene", in_build=True))
         await sphere_grid(ed, sid, material(lobes_off()))
         await ed.call("save_scene", scene=sid)
         names.append("Lobes Off")
 
         for lobe, pbr in LOBES.items():
             name = f"Lobe {lobe}"
-            sid = scene_id(await ed.call("create_scene", name=name, path=f"{name}.scene"))
+            sid = scene_id(await ed.call("create_scene", name=name, path=f"{name}.scene", in_build=True))
             await sphere_grid(ed, sid, material(pbr, T + "floor_tiles.png" if lobe == "Hex" else None))
             await ed.call("save_scene", scene=sid)
             names.append(name)
 
         for name, hexed in (("Terrain Baseline", False), ("Hex Terrain", True)):
-            sid = scene_id(await ed.call("create_scene", name=name, path=f"{name}.scene"))
+            sid = scene_id(await ed.call("create_scene", name=name, path=f"{name}.scene", in_build=True))
             await terrain(ed, sid, hexed)
             await ed.call("save_scene", scene=sid)
             names.append(name)
 
         # T3 R35: nine overlapping PBR layers, what the tiers are measured on
-        sid = scene_id(await ed.call("create_scene", name="Terrain Nine", path="Terrain Nine.scene"))
+        sid = scene_id(await ed.call("create_scene", name="Terrain Nine", path="Terrain Nine.scene", in_build=True))
         await terrain_nine(ed, sid)
         await ed.call("save_scene", scene=sid)
         names.append("Terrain Nine")
@@ -297,7 +297,7 @@ async def build_export(out: Path) -> None:
         await ed.call("attach_script", scene=lobes, entity=made["entity_id"], path="SceneSelect.lua")
         await ed.call("save_scene", scene=lobes, path="Lobes.scene")
 
-        sid = scene_id(await ed.call("create_scene", name="Transmission", path="Transmission.scene"))
+        sid = scene_id(await ed.call("create_scene", name="Transmission", path="Transmission.scene", in_build=True))
         wall = await ed.call("create_entity", scene=sid, type="cube", name="Wall", select=False, position=[0, 1, -2], scale=[8, 4, 0.1])
         await ed.call("set_properties", scene=sid, entity=wall["entity_id"], values={"mesh": {M + "baseColorTexture": T + "stripes.png"}})
         glass = await ed.call("create_entity", scene=sid, type="sphere", name="Glass", select=False, position=[0, 1, 0], scale=[2, 2, 2])
@@ -309,7 +309,7 @@ async def build_export(out: Path) -> None:
         await camera(ed, sid, (0, 1, 5), (0, 1, 0))
         await ed.call("save_scene", scene=sid)
 
-        sid = scene_id(await ed.call("create_scene", name="Hex", path="Hex.scene"))
+        sid = scene_id(await ed.call("create_scene", name="Hex", path="Hex.scene", in_build=True))
         await terrain(ed, sid, True)
         floor = await ed.call("create_entity", scene=sid, type="plane", name="Floor", select=False, position=[0, 8, 30], scale=[6, 1, 6])
         await ed.call("set_properties", scene=sid, entity=floor["entity_id"], values={"mesh": {

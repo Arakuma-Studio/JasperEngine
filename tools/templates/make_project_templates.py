@@ -118,7 +118,7 @@ def nodes_of(tree: dict) -> list[dict]:
 
 async def main_scene(ed: Editor, type_: str) -> int:
     """A scene "Main" saved as Main.scene, the project's only scene."""
-    made = await ed.call("create_scene", name="Main", type=type_, path=ASSETS + "scenes/Main", close_previous=True, unsaved="discard")
+    made = await ed.call("create_scene", name="Main", type=type_, path=ASSETS + "scenes/Main", close_previous=True, unsaved="discard", in_build=True)
     sid = made["scene"]["id"]
     scenes = await ed.call("list_scenes")
     for scene in scenes.get("scenes", []):

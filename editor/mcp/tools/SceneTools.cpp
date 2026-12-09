@@ -242,7 +242,9 @@ void createSceneTool(const CallPtr& call) {
         }
     }
     const bool overwrite = args.value("overwrite", false);
-    const std::optional<bool> inBuild = args.contains("in_build") ? std::optional<bool>(args["in_build"].get<bool>()) : std::nullopt;
+    // a new scene stays out of the build unless asked, as Unity leaves Build Settings alone (#575): only one
+    // replacing a project scene keeps its place by default
+    std::optional<bool> inBuild = args.contains("in_build") ? std::optional<bool>(args["in_build"].get<bool>()) : std::nullopt;
     std::error_code ec;
     const bool exists = !path.empty() && fs::exists(project->getProjectPath() / path, ec);
     if (exists && !overwrite) {
@@ -267,6 +269,7 @@ void createSceneTool(const CallPtr& call) {
             return;
         }
         const uint32_t previous = project->getSceneBehindPrefabStage(project->getSelectedSceneId());
+        if (!inBuild && project->findSceneByPath(path) == NULL_PROJECT_SCENE) inBuild = false;
         auto* cmd = new OverwriteSceneCmd(project, path, args.value("name", std::string()), type, inBuild);
         if (!runProjectCommand(project, cmd, error, "The scene file could not be overwritten.")) {
             call->fail(error);
@@ -280,7 +283,7 @@ void createSceneTool(const CallPtr& call) {
         if (ProjectWindow* window = call->ctx().projectWindow()) window->refreshCurrentDirectory();
     } else {
         id = project->createSceneNow(args.value("name", std::string()), type, path, args.value("close_previous", false), unsaved,
-                                     &error, inBuild.value_or(true));
+                                     &error, inBuild.value_or(false));
     }
     SceneProject* scene = id != NULL_PROJECT_SCENE ? project->getScene(id) : nullptr;
     if (!scene) {
@@ -295,10 +298,16 @@ void createSceneTool(const CallPtr& call) {
     }
     data["in_build"] = scene->inBuild;
     if (exists) data["overwritten"] = true;
+    std::string next;
+    if (!scene->inBuild)
+        next = "Not in the build: an exported game lacks it, and closing it takes it out of the editor. For a game "
+               "scene: edit_build_scenes add, or create_scene in_build: true.";
     // the new scene has no camera (the menu's New Scene gives one; this tool leaves it to the caller)
     if (project->isNoCameraRendering(id))
-        data["next"] = "The scene has no camera: the Game view and a build draw no world (only its UI) until "
-                       "create_entity {type: \"camera\"} adds one, which becomes its main camera.";
+        next += std::string(next.empty() ? "" : " ") +
+                "The scene has no camera: the Game view and a build draw no world (only its UI) until "
+                "create_entity {type: \"camera\"} adds one, which becomes its main camera.";
+    if (!next.empty()) data["next"] = next;
     call->ok(std::string(exists ? "Overwrote" : "Created") + " scene " + std::to_string(id) + " \"" + scene->name + "\" (" +
              McpRefs::sceneTypeName(type) + ")" +
              (scene->filepath.empty() ? ", not saved yet (save_scene with a path)" : " at " + data["scene"]["path"].get<std::string>()) +
@@ -2358,7 +2367,7 @@ void registerSceneTools(McpRegistry& registry) {
             {"path", assetPath(".scene path.")},
             {"close_previous", boolean("")},
             {"unsaved", unsavedSchema()},
-            {"in_build", boolean("")},
+            {"in_build", withDefault(boolean(""), false)},
             {"overwrite", boolean("Replace it; GUID and id stay.")}
         });
         tool.allowedWhilePlaying = false;
