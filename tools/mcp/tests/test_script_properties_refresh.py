@@ -257,7 +257,7 @@ async def test_fields_added_after_the_save_on_every_load(ed: Editor):
     await ed.call("attach_script", scene=opened, entity=fresh, path=script["path"])
     fresh_values = {p["name"]: p["value"] for p in (await ed.call("list_scripts", entity=fresh))["scripts"][0]["properties"]}
     ed.check_eq(values, fresh_values, "the Inspector shows the stale scene's fields as a new instance's")
-    ed.check_eq((values["target"], values["crowd"]), (None, []), f"the Inspector's values: {values}")
+    ed.check_eq((values["target"], values["crowd"], values["boss"]), (None, [], None), f"the Inspector's values: {values}")
     ed.check(item_path in str(values["item"]), f"the Inspector shows the declared default: {values['item']}")
     await ed.call("delete_entities", entity=fresh)
     await ed.console_since()
@@ -267,3 +267,13 @@ async def test_fields_added_after_the_save_on_every_load(ed: Editor):
         ed.check_eq(late_lines(await ed.console_since()), expected, "Play of the opened scene: the same values")
     finally:
         await ed.call("play", action="stop")
+
+    # an unset Prefab reads as null, as an unset GameObject; a set one as its asset, and null clears it
+    source = (await ed.call("create_entity", scene=opened, name="BossSource", type="box"))["entity_id"]
+    await ed.call("create_prefab", entity=source, path="prefabs/Boss.prefab")
+    await ed.call("set_script_properties", entity="Holder", values={"boss": "prefabs/Boss.prefab"})
+    boss = next(p for p in (await ed.call("list_scripts", entity="Holder"))["scripts"][0]["properties"] if p["name"] == "boss")
+    ed.check(isinstance(boss["value"], dict) and str(boss["value"].get("path", "")).endswith("Boss.prefab"), f"set: {boss['value']}")
+    await ed.call("set_script_properties", entity="Holder", values={"boss": None})
+    boss = next(p for p in (await ed.call("list_scripts", entity="Holder"))["scripts"][0]["properties"] if p["name"] == "boss")
+    ed.check_eq(boss["value"], None, "null clears it")
