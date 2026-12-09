@@ -53,7 +53,7 @@ CORNERS = {"WheelFL": (-0.8, -0.25, 1.3), "WheelFR": (0.8, -0.25, 1.3), "WheelRL
 async def test_prebuilt_player_drives_the_car(ed: Editor):
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Desktop player (the run builds its prebuilt runtime once)")
-    sid = (await ed.call("create_scene", name="Drive", type="3D", path="scenes/Drive"))["scene"]["id"]
+    sid = (await ed.call("create_scene", name="Drive", type="3D", path="scenes/Drive", in_build=True))["scene"]["id"]
     floor = (await ed.call("create_entity", scene=sid, name="Floor", type="cube", position=[0, -0.5, 0], scale=[200, 1, 200]))["entity_id"]
     await ed.call("edit_colliders", scene=sid, entity=floor, body_type="static", add=[{"shape": "box"}])
     car = (await ed.call("create_entity", scene=sid, name="Car", type="empty", position=[0, 1, 0]))["entity_id"]

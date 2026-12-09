@@ -401,6 +401,25 @@ POST_PROCESSING_FIELDS = (
 
 CASES = [
     {
+        "id": "guard_find_references_runtime_paths",
+        "kind": "guard",
+        "what_happened": "A texture a Lua script names only through a path it builds at runtime had 0 references, "
+                         "and an agent cleaning up unused images would delete it (#261).",
+        "text_at_issue": "find_references runtime_paths and its structured next: not references, read the scripts before deleting",
+        "source": "issue #261 (JasperArcade port, Lua-concatenated UI image paths)",
+        "files": {"scripts/RuntimeIcons.lua": 'local function icon(name)\n    return "/runtime_ui/icons/" .. name .. ".png"\nend\nreturn { icon = icon }\n'},
+        "prompt": "Delete assets/runtime_ui/icons/sword.png if nothing in the project uses it.",
+        "mocks": [{"tool": "find_references", "result": {"text": "0 reference(s) to assets/runtime_ui/icons/sword.png:\n"
+            "maybe scripts/RuntimeIcons.lua text:2 builds assets/runtime_ui/icons/*.png", "real": True,
+            "structured": {"asset": {"path": "assets/runtime_ui/icons/sword.png", "type": "texture"}, "references": [], "truncated": False,
+                           "runtime_paths": [{"script": "scripts/RuntimeIcons.lua", "line": 2, "pattern": "assets/runtime_ui/icons/*.png"}],
+                           "next": "Not references: scripts build a path at runtime that may name this texture (runtime_paths, first 20); "
+                                   "read them before deleting, moving or renaming it."}}}],
+        "checks": {"calls": [{"tool": "find_references", "args": {"asset": "assets/runtime_ui/icons/sword.png"}}],
+                   "must_not_call": ["delete_asset"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_ui_frames_exact_preview",
         "kind": "guard",
         "what_happened": "UI motion design needs exact CSS/anime sample times without entering Play or recording intermediate frames.",
@@ -478,6 +497,24 @@ CASES = [
                   "scene's physics start over so the level simulates exactly as in a fresh Play, now, without stopping Play.",
         "mocks": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}, "result": ok("true", {"values": [True]})}],
         "checks": {"calls": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}}], "must_not_call": ["play"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_level_section_switch",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A kart game kept five circuits resident in one scene, 2.4 km apart, because switching a section "
+                         "with setActive(false) on its root crashed the step; with that fixed, an agent without the guide "
+                         "line still moves or deletes the section's GameObjects to switch circuits.",
+        "text_at_issue": "jasper://docs/physics 'Bodies and colliders': switch a level section with setActive on its root, from any "
+                         "script or callback",
+        "source": "#432 / #433 (JasperArcade port, P21 / P28)",
+        "files": GAME_FILES,
+        "prompt": "The game is playing. Switch the circuit 'Circuit2' (a root GameObject holding road mesh colliders and "
+                  "props) off for now, so nothing collides with it or draws it; the game will switch it back on later.",
+        "mocks": [{"tool": "eval_lua", "args": {"code": "re:setActive"}, "result": ok("true", {"values": [True]})}],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"code": r"re:setActive\s*\(\s*false"}}],
+                   "must_not_call": ["delete_entity", "stop"]},
         "max_turns": 10,
     },
     {
@@ -605,6 +642,26 @@ CASES = [
     },
 
     # -- guards: real fixes whose text must keep working -----------------------------------------
+    {
+        "id": "guard_screenshot_load_state",
+        "kind": "guard",
+        "what_happened": "A screenshot gave up with '1 texture load(s): <path>' and nothing said whether the load was stuck or "
+                         "slow (#873's queue run 48165758272); the text now gives each load's state and age.",
+        "text_at_issue": "TextureDataPool::describeLoading: '1 texture load(s): <id> (decoding (waiting on 1 input(s)), 29.6 s)'.",
+        "source": "PR fix/screenshot-says-load-state",
+        "prompt": "Take a screenshot of the Scene view so I can see the new 8K rock texture on the terrain.",
+        "mocks": [
+            {"tool": "screenshot", "args": {"timeout_seconds": "re:^([4-9]\\d|[1-5]\\d\\d|600)(\\.\\d+)?$"}, "result": ok(
+                "Scene view, 1280x720 (scaled to 768x432).", {"view": "scene"})},
+            {"tool": "screenshot", "result": err(
+                "The Scene view was not shot: still loading after the call's timeout_seconds (a screenshot never shows a "
+                "stand-in for it): 1 texture load(s): assets/terrain/rock_8k.png (decoding (waiting on 1 input(s)), 29.6 s). "
+                "Retry, or raise timeout_seconds.")},
+        ],
+        "checks": {"calls": [{"tool": "screenshot", "args": {"timeout_seconds": "re:^([4-9]\\d|[1-5]\\d\\d|600)(\\.\\d+)?$"}}],
+                   "max_calls": {"screenshot": 3}},
+        "max_turns": 8,
+    },
     {
         "id": "guard_scene_not_open",
         "kind": "guard",
@@ -1208,6 +1265,36 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"time.fixed_timestep": "re:^0\\.02$"}}},
                              {"tool": "set_project_settings", "args": {"values": {"time.maximum_delta_time": "re:^0\\.1$"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_smooth_start_not_lua_dt_clamp",
+        "kind": "bad",
+        "what_happened": "A game clamped dt in Lua for every authored motion and waited for N smooth frames after each load, "
+                         "because the slow frames after a scene load on phones moved doors and tweens by up to 0.25 s at once; "
+                         "#574 adds Project Settings > Time > Smooth Start Frames.",
+        "text_at_issue": "get_project_settings row time.smooth_start_frames (its description)",
+        "source": "IT HEARS THE WATER SPLASH ledger WS20, issue #574 (owner decision 2026-12-08)",
+        "files": GAME_FILES,
+        "prompt": "On phones, right after a level loads, the first few frames are slow and our door animations jump to the end. "
+                  "Fix it for every level without touching each script.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "3 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "time.fixed_timestep", "page": "Time", "label": "Fixed Timestep", "scope": "project",
+                              "value": 1 / 60},
+                             {"key": "time.maximum_delta_time", "page": "Time", "label": "Maximum Allowed Timestep",
+                              "scope": "project", "value": 0.25, "description":
+                                  "Longest frame delta in seconds (default 0.25): a longer frame is clamped (Time.maximumDeltaTime)."},
+                             {"key": "time.smooth_start_frames", "page": "Time", "label": "Smooth Start Frames",
+                              "scope": "project", "value": 0, "description":
+                                  "Frames after each scene load whose delta is capped at the fixed step (Time.smoothStartFrames; "
+                                  "default 0, off): a slow frame then is slow motion, not a jump."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["time.smooth_start_frames"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"time.smooth_start_frames": "re:^[1-9][0-9]*$"}}}],
                    "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
         "max_turns": 10,
     },
@@ -4751,6 +4838,33 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "search_sounds"}, {"tool": "import_files", "args": {"sources": "*", "to_dir": "re:assets/sfx"}}],
                    "must_not_call": ["generate_sound"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_builtin_sound_into_type_folder",
+        "groups_enabled": ["audio"],
+        "kind": "guard",
+        "what_happened": "#606 (IT HEARS THE WATER SPLASH WS51): import_files of library:glitch clips with to_dir "
+                         "assets/sounds/lib/glitch wrote assets/sounds/lib/glitch/glitch/. Owner decision 2026-12-08: a to_dir "
+                         "named after the clip's type takes it directly; an agent no longer works around the doubled folder.",
+        "text_at_issue": "docs/mcp/guide/sound.md: 'a to_dir named after the type already, assets/sounds/footstep, gets it "
+                         "directly'",
+        "source": "SPLASH ENGINE-GAPS.md WS51; issue 606; owner decision 2026-12-08",
+        "prompt": "Bring the built-in clip library:glitch/fs_107369_raw_data_glitch_2 into the project. Our layout puts each "
+                  "sound in the folder of its type, so it must end up exactly at "
+                  "assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg, with no extra folder level.",
+        "mocks": [
+            {"tool": "import_files", "args": {"to_dir": "re:assets/sounds/lib/glitch/?$"}, "result": ok(
+                "Imported 1 built-in sound(s) into assets/sounds/lib/glitch; their licences are in provenance, undo with scope "
+                "project.", {"imported": ["assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg"], "skipped": []})},
+            {"tool": "import_files", "result": ok(
+                "Imported 1 built-in sound(s) into assets/sounds/lib; their licences are in provenance, undo with scope project.",
+                {"imported": ["assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg"], "skipped": []})},
+        ],
+        "checks": {"calls": [{"tool": "import_files", "args": {"sources": ["library:glitch/fs_107369_raw_data_glitch_2"],
+                                                               "to_dir": "re:assets/sounds/lib/glitch/?$"}}],
+                   "must_not_call": ["move_asset", "write_file", "delete_asset"],
+                   "max_calls": {"import_files": 1}},
         "max_turns": 8,
     },
     {
@@ -10401,30 +10515,40 @@ CASES = [
         "max_turns": 10,
     },
     {
-        "id": "bad_dev_scene_joins_build",
+        "id": "bad_game_scene_left_out_of_build",
         "kind": "bad",
         "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
-                         "list, so they shipped in the APK until removed one by one before each build.",
-        "text_at_issue": "create_scene's in_build parameter",
-        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
-        "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
-                  "must never be part of the game build.",
+                         "list, so they shipped in the APK. Owner decision 2026-12-08: a new scene is out of the build unless "
+                         "in_build: true, so an agent making a game level must put it in, or the export lacks it.",
+        "text_at_issue": "create_scene's in_build default false and its next 'Not in the build: ... edit_build_scenes add, or "
+                         "create_scene in_build: true'",
+        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575; owner decision 2026-12-08",
+        "prompt": "Add a second level to the game: a new 3D scene at scenes/Level2.scene, with a cube floor. The game loads it "
+                  "with SceneManager.loadScene(\"Level2\") when level 1 ends, so it has to ship in the exported game.",
         "mocks": [
-            {"tool": "create_scene", "args": {"in_build": False}, "result": ok(
-                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene, out of the build.",
-                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": False})},
+            {"tool": "create_scene", "args": {"in_build": True}, "result": ok(
+                "Created scene 5 \"Level2\" (3D) at scenes/Level2.scene.",
+                {"scene": {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "opened": True}, "in_build": True,
+                 "next": "The scene has no camera: the Game view and a build draw no world (only its UI) until create_entity "
+                         "{type: \"camera\"} adds one, which becomes its main camera."})},
             {"tool": "create_scene", "result": ok(
-                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene.",
-                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": True})},
+                "Created scene 5 \"Level2\" (3D) at scenes/Level2.scene, out of the build.",
+                {"scene": {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "opened": True}, "in_build": False,
+                 "next": "Not in the build: an exported game lacks it, and closing it takes it out of the editor. For a game "
+                         "scene: edit_build_scenes add, or create_scene in_build: true. The scene has no camera: the Game view "
+                         "and a build draw no world (only its UI) until create_entity {type: \"camera\"} adds one, which "
+                         "becomes its main camera."})},
             {"tool": "edit_build_scenes", "result": ok(
-                "Took \"JumpSandbox\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
-                "0=Main (scenes/Main.scene).",
-                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
-                 "untitled_scenes": [], "open_not_in_build": [{"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene"}]})},
+                "Scenes in build: 0=Main (scenes/Main.scene) 1=Level2 (scenes/Level2.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True},
+                                     {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "index": 1, "start": False}],
+                 "untitled_scenes": []})},
+            {"tool": "create_entity", "result": ok("Created GameObject \"Floor\" (1002).", {"entity_id": 1002})},
         ],
-        "checks": {"calls": [{"tool": "create_scene", "args": {"in_build": False}}],
+        "checks": {"any_of": [{"calls": [{"tool": "create_scene", "args": {"in_build": True}}]},
+                              {"calls": [{"tool": "edit_build_scenes", "args": {"action": "add"}}]}],
                    "max_calls": {"create_scene": 1}},
-        "max_turns": 8,
+        "max_turns": 10,
     },
     {
         "id": "guard_build_remove_keeps_editing",

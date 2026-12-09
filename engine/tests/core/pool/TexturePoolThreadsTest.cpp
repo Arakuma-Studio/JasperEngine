@@ -30,14 +30,18 @@
 
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
+#include "TestTempDir.h"
+#include "io/AssetIOService.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -222,6 +226,93 @@ TEST(TextureDataPoolThreads, ABuildNobodyTakesFreesItsPixels){
     }
     Engine::setAsyncLoading(wasAsync);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A wait that gives up names each texture load's state and age, so one occurrence tells a stuck
+// load from a slow one: its read queued (no slot), its read running (here held in the missing
+// file's retry), its decode not run yet (every worker busy)
+TEST(TextureDataPoolThreads, AStalledLoadSaysItsState){
+    const bool wasAsync = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(true);
+    TestTempDir dir("load_state");
+    const std::string file = (dir.path() / "stalled.png").string();
+    const std::array<std::string, 6> paths = {file, "", "", "", "", ""};
+    auto describes = [](const std::string& words){
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        std::string text;
+        while (std::chrono::steady_clock::now() < deadline){
+            text = Engine::describeNotLoaded();
+            if (text.find(words) != std::string::npos && text.find("stalled.png (") != std::string::npos)
+                return testing::AssertionSuccess() << text;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return testing::AssertionFailure() << "never \"" << words << "\": " << text;
+    };
+    auto settle = [&](){
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (TextureDataPool::loadFromFile(file, paths, 1).state == ResourceLoadState::Loading && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        TextureDataPool::remove(file);
+    };
+    std::filesystem::copy_file(UNCLAIMED_IMAGE, file);
+
+    // no gate slot for its read
+    {
+        jobs::BackgroundGate& gate = jobs::system().getGate();
+        gate.setMaxOverride(1);
+        ASSERT_TRUE(gate.tryAcquire(jobs::GateClass::Default));
+        EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
+        EXPECT_TRUE(describes("file read queued"));
+        gate.release(jobs::GateClass::Default);
+        gate.setMaxOverride(0);
+        settle();
+    }
+
+    // its read retrying a missing file, held there until the file is back
+    {
+        std::filesystem::remove(file);
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool release = false;
+        AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+            if (attempted != file) return;
+            std::unique_lock<std::mutex> lock(mutex);
+            changed.wait_for(lock, std::chrono::seconds(20), [&]{ return release; });
+        });
+        EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
+        EXPECT_TRUE(describes("file read running"));
+        std::filesystem::copy_file(UNCLAIMED_IMAGE, file);
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            release = true;
+        }
+        changed.notify_all();
+        AssetIOService::setRetryHookForTesting(nullptr);
+        settle();
+    }
+
+    // read, its decode waiting: every worker holds a job until it is told
+    {
+        std::atomic<bool> go{false};
+        std::atomic<int> started{0};
+        std::vector<jobs::Task<void>> busy;
+        const int workers = jobs::system().getWorkerCount();
+        for (int i = 0; i < workers; i++){
+            busy.push_back(jobs::submit([&]{
+                started++;
+                while (!go.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }, {jobs::Lane::High, jobs::GateClass::Default, "hold-worker"}));
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (started.load() < workers && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
+        EXPECT_TRUE(describes("decoding (waiting on 1 input(s))"));
+        go = true;
+        for (auto& task : busy) task.wait();
+        settle();
+    }
+    Engine::setAsyncLoading(wasAsync);
 }
 
 // A thumbnail's preview on its strand next to the frames, every step as ProjectWindow takes it
