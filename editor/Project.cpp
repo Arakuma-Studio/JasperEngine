@@ -5987,8 +5987,12 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
     }
 
     // a never-saved scene (or one out of the build) leaves the editor as it closes, and the played
-    // one is in use
-    const bool leaves = it->filepath.empty() || !it->inBuild;
+    // one is in use. A child scene of a scene still in the editor stays with it, closed, so that one
+    // plays with it: as a scene of the build does
+    const bool usedAsChild = std::any_of(scenes.begin(), scenes.end(), [this, sceneId](const SceneProject& other) {
+        return other.id != sceneId && hasChildScene(other.id, sceneId);
+    });
+    const bool leaves = it->filepath.empty() || (!it->inBuild && !usedAsChild);
     if ((leaves || it->id == getPlaySessionSceneId()) &&
         refuseSceneRemovalWhilePlaying("close scene '" + it->name + "'")) {
         return;

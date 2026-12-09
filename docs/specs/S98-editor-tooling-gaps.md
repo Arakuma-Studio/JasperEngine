@@ -746,7 +746,11 @@ Avoiding conflicts:
   `next` says the scene is not in the build and how to add it, and `build_project` with no scene in the
   build names `edit_build_scenes add` and the open scenes out of it. File > New Scene is unchanged: its
   untitled scene joins the build when saved (`SceneProject::inBuild`'s default, which the tool's
-  default does not use).
+  default does not use). With more scenes out of the build, two things such a scene lost now stay:
+  closing one that is a child scene of a scene still in the editor keeps it there, closed, so the
+  parent plays with it; and the workspace reopening it with the project brings back its Scene view
+  state (camera, display, bookmarks), as for a listed scene. One closed in a session still leaves the
+  editor with that state.
 - **F1 brought into scope (WP-7, E1): the `.mesh` asset.** The coordinator moved F1 out of the
   follow-ups. Decisions, each Unity's behaviour unless noted:
   - **Format.** A binary file (`engine/core/model/MeshAsset.h`): magic `JMSH`, u16 major and minor
