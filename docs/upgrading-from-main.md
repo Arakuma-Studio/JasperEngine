@@ -130,8 +130,9 @@ behaviour and are not written while at their defaults.
 - Rigs whose bones are named with a `B-` prefix (`B-hips`, `B-spine`, `B-upperArm.L`) are detected as humanoids
   with no `.humanoid` map when they are imported from now on, and a bone named `proxy` is never mapped. A model
   already in the project keeps what it was (a `B-` rig: not a humanoid, its masks' body parts fall back to their
-  default weight) until you reimport it (Project window > Reimport); its Avatar notes say so. The import writes
-  `"name_rules": 2` into the model's `.humanoid` file; commit it with the model.
+  default weight) until you reimport it (Project window > Reimport); its Avatar notes say so. A model copied into
+  the project while the editor was closed is an import too, once this editor has opened the project before. The
+  import writes `"name_rules": 2` into the model's `.humanoid` file; commit it with the model.
 
 ## Fixed for the upgrade
 

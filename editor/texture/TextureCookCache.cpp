@@ -77,7 +77,8 @@ void addStepFields(const TextureSourceAnalysis& analysis, Json& json){
 
 Json TextureSourceAnalysis::toJson() const{
     Json json = {{"width", width}, {"height", height}, {"faces", faces}, {"inputAlpha", inputAlpha}, {"grayAlpha", grayAlpha},
-                 {"float", floatSource}, {"sixteenBit", sixteenBit}, {"singleChannel", singleChannel}, {"bytes", bytes}};
+                 {"float", floatSource}, {"sixteenBit", sixteenBit}, {"singleChannel", singleChannel}, {"bytes", bytes},
+                 {"pixels", pixelsSha256}};
     addStepFields(*this, json);
     return json;
 }
@@ -97,6 +98,7 @@ bool TextureSourceAnalysis::fromJson(const Json& json, TextureSourceAnalysis& ou
     out.stepGuard = json.value("stepGuard", std::string());
     out.stepVerdict = json.value("stepVerdict", std::string());
     out.bytes = json.value("bytes", (uint64_t)0);
+    out.pixelsSha256 = json.value("pixels", std::string());
     return out.width > 0 && out.height > 0;
 }
 
@@ -161,7 +163,9 @@ void TextureCookCache::open(const fs::path& projectCache, const std::string& glo
                 entry.size = value.value("size", (uint64_t)0);
                 entry.mtime = value.value("mtime", (int64_t)0);
                 entry.sha256 = value.value("sha256", std::string());
-                if (entry.sha256.size() == 64 && value.contains("analysis") && TextureSourceAnalysis::fromJson(value["analysis"], entry.analysis))
+                // (an entry from before cooks were named by their pixels has none: decoded once more)
+                if (entry.sha256.size() == 64 && value.contains("analysis") && TextureSourceAnalysis::fromJson(value["analysis"], entry.analysis) &&
+                    entry.analysis.pixelsSha256.size() == 64)
                     sources[path] = entry;
             }
         }
@@ -233,25 +237,55 @@ void TextureCookCache::saveSources(){
         sourcesDirty = false;
 }
 
-std::string TextureCookCache::key(const std::string& sourceSha256, const ResolvedTextureSettings& settings, TextureFamily family,
-                                  const TextureFormatChoice& choice, const std::string& stepKey){
-    const ITextureEncoder& encoder = textureEncoderFor(choice);
-    std::ostringstream text;
-    text.imbue(std::locale::classic());
-    text << "jasperengine-texture-cook\n"
-         << "version " << kTextureCookVersion << "\n"
-         << "source " << sourceSha256 << "\n"
-         << "settings " << settings.canonical() << "\n"
-         << "family " << textureFamilyName(family) << "\n"
-         << "codec " << textureCodecName(choice.codec) << " format " << gpuFormatName(choice.format)
-         << " rdo " << textureCanonicalNumber(choice.rdoLambda) << " etc1s " << choice.etc1sQuality << " zstd " << choice.zstdLevel
-         << " opaque " << choice.opaqueBc7 << " multiple " << choice.sizeMultiple << " uncompressed " << choice.uncompressed << "\n"
-         << "encoder " << encoder.name() << " " << encoder.version() << "\n";
-    if (!encoder.isaInvariant())
-        text << "isa " << textureEncoderIsa() << "\n";
+namespace {
+    // `identity` is the source's line(s) of the key's text
+    std::string textureCookKeyOf(const std::string& identity, const ResolvedTextureSettings& settings, TextureFamily family,
+                                 const TextureFormatChoice& choice, const std::string& stepKey){
+        const ITextureEncoder& encoder = textureEncoderFor(choice);
+        std::ostringstream text;
+        text.imbue(std::locale::classic());
+        text << "jasperengine-texture-cook\n"
+             << "version " << kTextureCookVersion << "\n"
+             << identity
+             << "settings " << settings.canonical() << "\n"
+             << "family " << textureFamilyName(family) << "\n"
+             << "codec " << textureCodecName(choice.codec) << " format " << gpuFormatName(choice.format)
+             << " rdo " << textureCanonicalNumber(choice.rdoLambda) << " etc1s " << choice.etc1sQuality << " zstd " << choice.zstdLevel
+             << " opaque " << choice.opaqueBc7 << " multiple " << choice.sizeMultiple << " uncompressed " << choice.uncompressed << "\n"
+             << "encoder " << encoder.name() << " " << encoder.version() << "\n";
+        if (!encoder.isaInvariant())
+            text << "isa " << textureEncoderIsa() << "\n";
+        if (!stepKey.empty())
+            text << "step " << stepKey << "\n";
+        return htmlui::compat::sha256Hex(text.str());
+    }
+}
+
+std::string TextureCookCache::key(const std::string& pixelsSha256, const ResolvedTextureSettings& settings, TextureFamily family,
+                                  const TextureFormatChoice& choice, const std::string& stepKey, const std::string& sourceSha256){
+    std::string identity = "pixels " + pixelsSha256 + "\n";
     if (!stepKey.empty())
-        text << "step " << stepKey << "\n";
-    return htmlui::compat::sha256Hex(text.str());
+        identity += "source " + sourceSha256 + "\n";
+    return textureCookKeyOf(identity, settings, family, choice, stepKey);
+}
+
+std::string TextureCookCache::legacyKey(const std::string& sourceSha256, const ResolvedTextureSettings& settings, TextureFamily family,
+                                        const TextureFormatChoice& choice, const std::string& stepKey){
+    return textureCookKeyOf("source " + sourceSha256 + "\n", settings, family, choice, stepKey);
+}
+
+bool TextureCookCache::adoptLegacy(const std::string& legacy, const std::string& key){
+    if (has(key))
+        return true;
+    TextureCookRecord record;
+    if (!has(legacy) || !load(legacy, record))
+        return false;
+    std::vector<uint8_t> ktx2, cpuCopy;
+    if (!readArtifact(legacy, ktx2) || (record.cpuBytes > 0 && !readArtifact(legacy, cpuCopy, ".cpu.ktx2")))
+        return false;
+    record.key = key;
+    std::string error;
+    return store(key, ktx2, record.cpuBytes > 0 ? &cpuCopy : nullptr, record, error);
 }
 
 fs::path TextureCookCache::artifactPath(const std::string& key, const char* suffix) const{

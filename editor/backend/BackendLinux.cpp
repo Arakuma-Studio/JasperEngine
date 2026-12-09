@@ -13,6 +13,7 @@
 #include "X11Pen.h"
 #include "GlxWorkerContext.h"
 #include "renderer/Renderer.h"
+#include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
 
 #include "Engine.h"
@@ -1936,7 +1937,17 @@ void processEvent(XEvent& event) {
                 io.AddMouseWheelEvent(horizontal, vertical);
             } else {
                 const int button = mouseButton(event.xbutton.button);
-                if (button >= 0) io.AddMouseButtonEvent(button, pressed);
+                if (button >= 0) {
+                    // the press at the X server's time: a double click is counted by it, not by the
+                    // frames that took the two presses (util/DoubleClicks.h)
+                    if (pressed) {
+                        const bool screen = (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
+                        editor::DoubleClicks::press(button, editor::DoubleClicks::fromMilliseconds(static_cast<uint32_t>(event.xbutton.time)),
+                                            static_cast<float>(screen ? event.xbutton.x_root : event.xbutton.x),
+                                            static_cast<float>(screen ? event.xbutton.y_root : event.xbutton.y));
+                    }
+                    io.AddMouseButtonEvent(button, pressed);
+                }
             }
             break;
         }
