@@ -137,7 +137,11 @@ namespace jasperengine::editor {
         // In-file identity with the former GUIDs (`formerGuids:` right after `guid:`); a flow
         // style document is parsed when read and written again in block style, identity first
         static bool readInFileIdentity(const std::filesystem::path& fullPath, Guid& guid, std::vector<Guid>& formerGuids);
-        static bool writeInFileIdentity(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids);
+        // `yieldToFile` (a new identity the database chose): nothing is written over a valid GUID the
+        // file holds by now, nor into a file modified moments ago that does not parse yet (another
+        // program is writing it); false and *yielded set, as writeIdentity's metas
+        static bool writeInFileIdentity(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
+                                        bool yieldToFile = false, bool* yielded = nullptr);
 
         // ---- lifecycle
 
@@ -288,7 +292,7 @@ namespace jasperengine::editor {
     private:
         // One read, edit and write; *superseded: the file changed between the read and the write
         static bool writeInFileIdentityOnce(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
-                                            bool* superseded);
+                                            bool* superseded, bool yieldToFile, bool* yielded);
         struct Entry {
             std::string path;                 // project-relative, as on disk
             AssetType type = AssetType::Unknown;
@@ -435,7 +439,8 @@ namespace jasperengine::editor {
         // what changed meanwhile is read again and the identity put into it. `yieldToFile`: the
         // caller decided the identity without a meta (identify, restoreIdentity), so a meta that is
         // there now with another GUID (written by another program meanwhile), or one still being
-        // written, is not written over: false, *yielded set, and adoptFileIdentity reads it
+        // written, is not written over: false, *yielded set, and adoptFileIdentity reads it. The
+        // same for an in-file identity (writeInFileIdentity's `yieldToFile`)
         bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr) const;
         // After a yielded write: the identity the meta on disk gives, under the duplicate rule (a
         // GUID another asset has makes this one a copy: a new GUID, the meta's other sections kept)
@@ -447,6 +452,9 @@ namespace jasperengine::editor {
         // right after the write), the stamp is left unknown so the next refresh reads it again
         // instead of taking that save as identified.
         void stampAfterIdentityWrite(Entry& entry, bool written) const;
+        // `unsettled` (a yielded in-file identity that adoptFileIdentity could not read): the stamp
+        // is left unknown, so the next refresh reads the file again
+        void forgetStampOfUnsettled(Entry& entry, bool unsettled) const;
         // Sub-assets of a model file matched against the ones it had (§6.4)
         bool refreshSubAssets(Entry& entry, const Entry* previous) const;
 
