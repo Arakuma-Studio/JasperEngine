@@ -191,8 +191,8 @@ TEST_F(ProjectShaderList, EveryConsumerGetsTheSameList) {
 // names, as a closed scene's is, and the export does not wait for a draw that never comes (it
 // waited 60 s and warned the scene was still loading, every time)
 TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
-    const SceneProject* open = nullptr;
-    for (const SceneProject& scene : project.getScenes()) {
+    SceneProject* open = nullptr;
+    for (SceneProject& scene : project.getScenes()) {
         if (scene.name == "Open") open = &scene;
     }
     ASSERT_NE(open, nullptr);
@@ -203,9 +203,13 @@ TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
     ASSERT_EQ(open->sceneRender->getRenderSystemUpdates(), 0u) << "nothing has drawn it";
     ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
 
+    if (!Out::memorySinkId()) Out::startLogging();
+    // a scene the export waits for is asked for a frame
+    open->needUpdateRender = false;
     const uint64_t cursor = Out::lastLogId();
     Exporter exporter;
     const std::set<ShaderKey> keys = ExporterTestAccess::resolveShaderKeys(exporter, &project);
+    EXPECT_FALSE(open->needUpdateRender) << "the export waited for the scene to be drawn";
     for (const editor::LogEntry& entry : Out::getLogsSince(cursor)) {
         EXPECT_EQ(entry.message.find("still loading"), std::string::npos) << entry.message;
     }
