@@ -27,6 +27,7 @@
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -42,6 +43,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 using namespace jasperengine;
@@ -86,6 +88,11 @@ bool start(const std::string&, std::string* error){
 }
 void stop(){}
 bool running(){ return false; }
+bool takeTokenFile(const std::string&, std::string&, std::string& problem){
+    problem.clear();
+    return false;
+}
+void setQueueWaitForTests(int){}
 int port(){ return 0; }
 bool pending(){ return false; }
 void serviceRequests(){}
@@ -122,8 +129,14 @@ namespace {
     constexpr int REMOTE_ACCEPT_WAIT_MS = 200;
     // a client that says nothing this long is closed (the editor connects per request)
     constexpr int REMOTE_CLIENT_IDLE_MS = 60000;
-    // how long a request waits for the main thread (a game held in a breakpoint, a long load)
-    constexpr int REMOTE_ANSWER_WAIT_MS = 30000;
+    // a client must say the token this soon after it connects: one that trickles bytes cannot
+    // hold the listener, which serves one client at a time
+    constexpr int REMOTE_HANDSHAKE_MS = 2000;
+    // how long a request may wait for the main thread to take it (a breakpoint, a long load, an
+    // app in the background); past it the request is dropped and the answer says it did not run.
+    // Shorter than the editor's wait (DeviceRuns::CONSOLE_TIMEOUT_MS), so that answer reaches it:
+    // the answer is authoritative, a line reported as not run never runs later
+    int remoteQueueWaitMs = 5000;
 
     struct RemoteWaiting {
         uint64_t serial = 0;
@@ -140,6 +153,9 @@ namespace {
         std::condition_variable answered;
         std::deque<RemoteWaiting> waiting;
         std::map<uint64_t, nlohmann::json> answers;
+        // requests the main thread took whose client went before the answer: their answers are
+        // dropped when they come
+        std::set<uint64_t> abandoned;
         uint64_t nextSerial = 1;
     };
 
@@ -173,11 +189,15 @@ namespace {
     }
 
     // one line from the client (without the newline); false when it went, said nothing for
-    // REMOTE_CLIENT_IDLE_MS, sent a line past MAX_REQUEST_BYTES, or the server stops
-    bool remoteReadLine(RemoteServer& server, RemoteSocket client, std::string& buffer, std::string& line, bool& tooLong){
+    // REMOTE_CLIENT_IDLE_MS, sent no whole line before `deadlineMs` (0: none), sent a line past
+    // MAX_REQUEST_BYTES, or the server stops
+    bool remoteReadLine(RemoteServer& server, RemoteSocket client, std::string& buffer, std::string& line, bool& tooLong, int deadlineMs = 0){
         tooLong = false;
         int idle = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(deadlineMs);
         while (true){
+            if (deadlineMs > 0 && std::chrono::steady_clock::now() >= deadline)
+                return false;
             const size_t newline = buffer.find('\n');
             if (newline != std::string::npos){
                 line = buffer.substr(0, newline);
@@ -220,34 +240,71 @@ namespace {
         return difference == 0;
     }
 
-    // a request to the main thread and its answer back (empty when the server stops first)
-    nlohmann::json remoteAsk(RemoteServer& server, nlohmann::json request){
+    // the client closed its end (a read would give 0 bytes); data it sent is left in place
+    bool remoteClientGone(RemoteSocket client){
+        if (remoteWaitReadable(client, 0) <= 0)
+            return false;
+        char byte = 0;
+        return ::recv(client, &byte, 1, MSG_PEEK) <= 0;
+    }
+
+    // (lock held) takes the request back if the main thread has not; true when it was still waiting
+    bool remoteWithdraw(RemoteServer& server, uint64_t serial){
+        for (auto it = server.waiting.begin(); it != server.waiting.end(); ++it){
+            if (it->serial == serial){
+                server.waiting.erase(it);
+                remoteRequestsWaiting.store(!server.waiting.empty());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A request to the main thread and its answer back. Not taken within remoteQueueWaitMs, or
+    // its client gone first: withdrawn, and it never runs ({"error"} says so; null when the
+    // client went). Taken: the answer, however long the line runs (unless the client goes, when
+    // the answer is dropped on arrival, or the server stops).
+    nlohmann::json remoteAsk(RemoteServer& server, RemoteSocket client, nlohmann::json request){
+        const nlohmann::json id = request.contains("id") ? request["id"] : nlohmann::json(nullptr);
         std::unique_lock<std::mutex> lock(server.mutex);
         const uint64_t serial = server.nextSerial++;
         server.waiting.push_back({serial, std::move(request)});
         remoteRequestsWaiting.store(true);
-        const bool got = server.answered.wait_for(lock, std::chrono::milliseconds(REMOTE_ANSWER_WAIT_MS), [&server, serial](){
-            return server.answers.count(serial) > 0 || !server.running.load();
-        });
-        if (!got || !server.answers.count(serial)){
-            for (auto it = server.waiting.begin(); it != server.waiting.end(); ++it){
-                if (it->serial == serial){
-                    server.waiting.erase(it);
-                    break;
+        const auto queuedUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(remoteQueueWaitMs);
+        while (true){
+            server.answered.wait_for(lock, std::chrono::milliseconds(REMOTE_ACCEPT_WAIT_MS), [&server, serial](){
+                return server.answers.count(serial) > 0 || !server.running.load();
+            });
+            if (server.answers.count(serial)){
+                nlohmann::json answer = std::move(server.answers[serial]);
+                server.answers.erase(serial);
+                return answer;
+            }
+            const bool stopping = !server.running.load();
+            const bool gone = !stopping && remoteClientGone(client);
+            const bool late = std::chrono::steady_clock::now() >= queuedUntil;
+            if (stopping || gone || late){
+                if (remoteWithdraw(server, serial)){
+                    if (gone)
+                        return nlohmann::json();
+                    return {{"id", id}, {"error", std::string("the game did not take the line in ") + std::to_string(remoteQueueWaitMs / 1000) +
+                                                  " s (its main thread is held: a breakpoint, a load, the app in the background, or the game is "
+                                                  "quitting); it did not run"}};
+                }
+                // taken: it runs now; only a client gone or the end of the server stop the wait
+                if (stopping || gone){
+                    server.abandoned.insert(serial);
+                    return gone ? nlohmann::json() : nlohmann::json{{"id", id}, {"error", "the game stopped while the line ran"}};
                 }
             }
-            return nlohmann::json();
         }
-        nlohmann::json answer = std::move(server.answers[serial]);
-        server.answers.erase(serial);
-        return answer;
     }
 
     void remoteServeClient(RemoteServer& server, RemoteSocket client){
         std::string buffer, line;
         bool tooLong = false;
-        // the token first
-        if (!remoteReadLine(server, client, buffer, line, tooLong))
+        // the token first, and soon
+        if (!remoteReadLine(server, client, buffer, line, tooLong, REMOTE_HANDSHAKE_MS))
             return;
         const nlohmann::json hello = nlohmann::json::parse(line, nullptr, false);
         const bool trusted = hello.is_object() && hello.contains("token") && hello["token"].is_string() &&
@@ -271,10 +328,10 @@ namespace {
             if (request.is_discarded() || !request.is_object()){
                 answer = {{"id", nullptr}, {"error", "a request is one JSON object a line"}};
             }else{
-                const nlohmann::json id = request.contains("id") ? request["id"] : nlohmann::json(nullptr);
-                answer = remoteAsk(server, std::move(request));
+                answer = remoteAsk(server, client, std::move(request));
+                // its client went: nothing to say, nobody to say it to
                 if (answer.is_null())
-                    answer = {{"id", id}, {"error", "the game did not run the request (it stopped, or its main thread is held)"}};
+                    return;
             }
             if (!remoteSendAll(client, answer.dump() + "\n"))
                 return;
@@ -316,6 +373,7 @@ namespace {
         if (server.listener == REMOTE_NO_SOCKET){
 #if defined(_WIN32)
             error = "no socket (" + std::to_string(::WSAGetLastError()) + ")";
+            ::WSACleanup();
 #else
             error = "no socket (errno " + std::to_string(errno) + ")";
 #endif
@@ -330,6 +388,9 @@ namespace {
             error = "cannot listen on 127.0.0.1";
             remoteClose(server.listener);
             server.listener = REMOTE_NO_SOCKET;
+#if defined(_WIN32)
+            ::WSACleanup();
+#endif
             return false;
         }
         sockaddr_in bound{};
@@ -363,7 +424,8 @@ bool start(const std::string& token, std::string* error){
         }
         delete server;
     }
-    Log::error("Remote console: %s", why.c_str());
+    // the editor fails its request at once on this line (CANNOT_LISTEN_PREFIX)
+    Log::error("%s%s", CANNOT_LISTEN_PREFIX, why.c_str());
     if (error)
         *error = why;
     return false;
@@ -391,6 +453,48 @@ void stop(){
 
 bool running(){
     return remoteServer && remoteServer->running.load();
+}
+
+bool takeTokenFile(const std::string& path, std::string& token, std::string& problem){
+    problem.clear();
+#if defined(_WIN32)
+    (void)path;
+    (void)token;
+    return false;
+#else
+    struct stat info{};
+    if (::lstat(path.c_str(), &info) != 0)
+        return false;
+    bool ok = false;
+    if (!S_ISREG(info.st_mode)){
+        problem = "the token file is not a plain file";
+    }else if (info.st_uid != ::getuid()){
+        problem = "the token file belongs to another user";
+    }else if ((info.st_mode & 077) != 0){
+        problem = "the token file may be read by others (mode " + std::to_string(info.st_mode & 0777) + ")";
+    }else{
+        const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+        char text[256];
+        const ssize_t n = fd >= 0 ? ::read(fd, text, sizeof(text) - 1) : -1;
+        if (fd >= 0)
+            ::close(fd);
+        if (n > 0){
+            token.assign(text, static_cast<size_t>(n));
+            while (!token.empty() && (token.back() == '\n' || token.back() == '\r' || token.back() == ' '))
+                token.pop_back();
+            ok = token.size() >= 16;
+        }
+        if (!ok)
+            problem = "the token file is empty or unreadable";
+    }
+    // used once, whatever it held
+    ::unlink(path.c_str());
+    return ok;
+#endif
+}
+
+void setQueueWaitForTests(int ms){
+    remoteQueueWaitMs = ms > 0 ? ms : 5000;
 }
 
 int port(){
@@ -421,7 +525,9 @@ void serviceRequests(){
         nlohmann::json answer = handle(next.request);
         {
             std::lock_guard<std::mutex> lock(server->mutex);
-            server->answers[next.serial] = std::move(answer);
+            // a client that went while its line ran leaves no answer behind
+            if (!server->abandoned.erase(next.serial))
+                server->answers[next.serial] = std::move(answer);
         }
         server->answered.notify_all();
     }

@@ -10,11 +10,15 @@
 
 #include "Log.h"
 
+#include "AllocationCounter.h"
 #include "LogCapture.h"
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -29,8 +33,10 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -57,11 +63,17 @@ namespace {
                 call.setValue(call.args()[0].i);
             };
             ASSERT_TRUE(console::add(ping));
+            CommandSpec count;
+            count.name = "count";
+            count.run = [this](Call&){ counted++; };
+            ASSERT_TRUE(console::add(count));
         }
         void TearDown() override{
             remote::stop();
+            remote::setQueueWaitForTests(0);
             console::reset();
         }
+        int counted = 0;
     };
 
 #if defined(_WIN32)
@@ -212,6 +224,139 @@ TEST_F(RemoteConsole, LoopbackListenerNeedsTheToken){
     Client late;
     EXPECT_FALSE(late.connectTo(port) && !late.receive().empty()) << "nothing listens once stopped";
 }
+
+// review finding 2: an answer is authoritative. A line the main thread does not take in time is
+// dropped and reported as not run, and never runs later; a line whose client went is dropped too.
+TEST_F(RemoteConsole, HeldMainThreadOrGoneClientDropsTheLine){
+    remote::setQueueWaitForTests(300);
+    ASSERT_TRUE(remote::start(token));
+    const int port = remote::port();
+    nlohmann::json answer;
+    std::thread held([&](){
+        Client editor;
+        if (editor.connectTo(port)){
+            editor.send(nlohmann::json({{"token", token}}).dump());
+            editor.receive();
+            editor.send(nlohmann::json({{"id", 9}, {"command", "count"}}).dump());
+            answer = nlohmann::json::parse(editor.receive(), nullptr, false);
+        }
+    });
+    // the main thread is held (no serviceRequests) past the queue wait
+    held.join();
+    EXPECT_EQ(answer["id"], 9);
+    ASSERT_TRUE(answer.contains("error")) << answer.dump();
+    EXPECT_NE(answer["error"].get<std::string>().find("it did not run"), std::string::npos) << answer.dump();
+    EXPECT_FALSE(remote::pending()) << "withdrawn";
+    remote::serviceRequests();
+    EXPECT_EQ(counted, 0) << "a line reported as not run never runs";
+
+    // a client that sends and goes: its line is withdrawn before the main thread takes it
+    remote::setQueueWaitForTests(5000);
+    {
+        Client gone;
+        ASSERT_TRUE(gone.connectTo(port));
+        gone.send(nlohmann::json({{"token", token}}).dump());
+        gone.receive();
+        gone.send(nlohmann::json({{"id", 10}, {"command", "count"}}).dump());
+    }
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (remote::pending() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_FALSE(remote::pending()) << "the gone client's line left the queue";
+    remote::serviceRequests();
+    EXPECT_EQ(counted, 0);
+}
+
+// review finding 6: a client that never says its token cannot hold the listener past the handshake
+TEST_F(RemoteConsole, StalledClientCannotHoldTheListener){
+    ASSERT_TRUE(remote::start(token));
+    const int port = remote::port();
+    Client staller;
+    ASSERT_TRUE(staller.connectTo(port));
+    // one byte, never a whole line (Client::send would end it with a newline)
+    ASSERT_EQ(::send(staller.socket, "{", 1, 0), 1);
+    std::atomic<bool> done{false};
+    nlohmann::json answer;
+    const auto started = std::chrono::steady_clock::now();
+    std::thread client([&](){
+        Client editor;
+        if (editor.connectTo(port)){
+            editor.send(nlohmann::json({{"token", token}}).dump());
+            editor.receive();
+            editor.send(nlohmann::json({{"id", 1}, {"command", "ping"}}).dump());
+            answer = nlohmann::json::parse(editor.receive(), nullptr, false);
+        }
+        done = true;
+    });
+    serveWhile(client, done);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    EXPECT_EQ(answer["result"]["lines"], (nlohmann::json{"pong x1"})) << answer.dump();
+    EXPECT_GE(seconds, 1.5) << "the staller held the listener until its handshake ran out";
+    EXPECT_LT(seconds, 4.0) << "the staller was closed after the 2 s handshake";
+}
+
+// R26: one console line over the loopback listener, the main thread servicing at once: at most
+// 50 ms (enforced with JASPER_TEST_PERF_SLACK)
+TEST_F(RemoteConsole, LoopbackRoundTripBudget){
+    ASSERT_TRUE(remote::start(token));
+    const int port = remote::port();
+    constexpr int trips = 20;
+    std::atomic<bool> done{false};
+    double ms = 0.0;
+    int ok = 0;
+    std::thread client([&](){
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < trips; i++){
+            Client editor;
+            if (!editor.connectTo(port))
+                break;
+            editor.send(nlohmann::json({{"token", token}}).dump());
+            editor.receive();
+            editor.send(nlohmann::json({{"id", i}, {"command", "help"}}).dump());
+            const nlohmann::json answer = nlohmann::json::parse(editor.receive(), nullptr, false);
+            ok += answer.contains("result") ? 1 : 0;
+        }
+        ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / trips;
+        done = true;
+    });
+    serveWhile(client, done);
+    EXPECT_EQ(ok, trips);
+    std::printf("[bench] remote console loopback round trip of help: %.3f ms (budget 50)\n", ms);
+    if (testsupport::perfSlack() > 0.0){
+        EXPECT_LE(ms, 50.0 * testsupport::perfSlack());
+    }
+}
+
+#if !defined(_WIN32)
+// review finding 1: on Android the token is a file in the app's own folder; the player takes it only
+// when no other user may read it, and deletes it whatever it held
+TEST_F(RemoteConsole, TokenFileOnlyWhenPrivate){
+    const std::string path = ::testing::TempDir() + "je-remote-console-token-test";
+    std::string token, problem;
+    ::unlink(path.c_str());
+    EXPECT_FALSE(remote::takeTokenFile(path, token, problem));
+    EXPECT_TRUE(problem.empty()) << "no file: a run the editor did not start";
+
+    auto write = [&path](const char* text, mode_t mode){
+        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        ASSERT_GE(fd, 0);
+        ASSERT_EQ(::write(fd, text, std::strlen(text)), static_cast<ssize_t>(std::strlen(text)));
+        ::close(fd);
+        ASSERT_EQ(::chmod(path.c_str(), mode), 0);
+    };
+    write("0123456789abcdef0123456789abcdef\n", 0600);
+    EXPECT_TRUE(remote::takeTokenFile(path, token, problem)) << problem;
+    EXPECT_EQ(token, "0123456789abcdef0123456789abcdef");
+    EXPECT_NE(::access(path.c_str(), F_OK), 0) << "deleted once read";
+
+    token.clear();
+    write("0123456789abcdef0123456789abcdef\n", 0644);
+    EXPECT_FALSE(remote::takeTokenFile(path, token, problem));
+    EXPECT_NE(problem.find("may be read by others"), std::string::npos) << problem;
+    EXPECT_TRUE(token.empty());
+    EXPECT_NE(::access(path.c_str(), F_OK), 0) << "a file others could read is deleted, not used";
+}
+#endif
 
 #endif
 

@@ -35,6 +35,7 @@
 #include "input/TextEntry.h"
 #include "Screen.h"
 #include "Log.h"
+#include "debug/RemoteConsole.h"
 #include "render/GpuWorkerContext.h"
 #include "render/SystemRender.h"
 #include "util/StringUtils.h"
@@ -447,11 +448,18 @@ NativeEngine::NativeEngine(struct android_app *app) {
         std::istringstream words(property);
         for (std::string word; words >> word;) launchArgs.push_back(word);
     }
-    // the remote console's token, set by the editor's Build And Run (cleared once the game is
-    // ready): a property of its own, so the run's options stay what the developer gave
-    char consoleToken[PROP_VALUE_MAX] = {};
-    if (__system_property_get("debug.jasperengine.console", consoleToken) > 0)
-        launchArgs.insert(std::find(launchArgs.begin(), launchArgs.end(), std::string("--")), {"--remote-console", consoleToken});
+#if JASPERENGINE_REMOTE_CONSOLE
+    // the remote console's token: a file the editor's Build And Run wrote into this app's own
+    // files folder with run-as (only this app's user can read it; never a system property, which
+    // every app reads), deleted once read
+    {
+        std::string consoleToken, problem;
+        if (jasperengine::console::remote::takeTokenFile(mInternalDataPath + "/" + jasperengine::console::remote::ANDROID_TOKEN_FILE, consoleToken, problem))
+            launchArgs.insert(std::find(launchArgs.begin(), launchArgs.end(), std::string("--")), {"--remote-console", consoleToken});
+        else if (!problem.empty())
+            __android_log_print(ANDROID_LOG_ERROR, "JasperEngine", "%s%s", jasperengine::console::remote::CANNOT_LISTEN_PREFIX, problem.c_str());
+    }
+#endif
     // the platform's System is made first: a player reads its content (game.json, the content
     // manifest) inside the APK's assets/game, which only the asset manager behind it can open
     JasperEngineAndroid* system = new JasperEngineAndroid();

@@ -45,6 +45,13 @@ int jasperengine::player::launch(const std::vector<std::string>& args, ParseMode
         if (const char* token = std::getenv(console::remote::TOKEN_VARIABLE))
             options.remoteConsoleToken = token;
     }
+    // and it goes from the environment: a process the game starts (a browser for a URL, a helper)
+    // must not inherit it
+#if defined(_WIN32)
+    _putenv_s(console::remote::TOKEN_VARIABLE, "");
+#else
+    unsetenv(console::remote::TOKEN_VARIABLE);
+#endif
     RunControl::configure(options);
     // before the render device is set up: quirks resolve once, there
     GpuQuirks::setCommandLineOverrides(options.gpuQuirks);

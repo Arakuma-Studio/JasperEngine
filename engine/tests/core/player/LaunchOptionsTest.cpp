@@ -299,6 +299,13 @@ TEST(LaunchOptions, RemoteConsoleTokenFromOptionOrEnvironment) {
 #endif
     EXPECT_EQ(launch({}, ParseMode::Strict), -1);
     EXPECT_EQ(RunControl::options().remoteConsoleToken, "fromtheenvironment0001");
+    const char* left = std::getenv("JASPERENGINE_REMOTE_CONSOLE");
+    EXPECT_TRUE(left == nullptr || left[0] == '\0') << "read, then gone: a process the game starts does not inherit it";
+#if defined(_WIN32)
+    _putenv_s("JASPERENGINE_REMOTE_CONSOLE", "fromtheenvironment0001");
+#else
+    setenv("JASPERENGINE_REMOTE_CONSOLE", "fromtheenvironment0001", 1);
+#endif
     EXPECT_EQ(launch({"--remote-console", "fromtheoption00000001"}, ParseMode::Strict), -1);
     EXPECT_EQ(RunControl::options().remoteConsoleToken, "fromtheoption00000001") << "the option wins";
 #if defined(_WIN32)
