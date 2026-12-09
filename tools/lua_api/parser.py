@@ -3075,6 +3075,8 @@ for _coll, _body, _contact in (('Collision', 'Rigidbody', 'ContactPoint'), ('Col
         'doc': ['Contact point `index` (0-based, an error out of range). Allocates nothing, unlike `contacts`.'],
         'overloads': [([('index', 'integer')], _contact)]}
 PROPERTY_OVERRIDES[('Collision2D', 'otherRigidbody')] = ('Rigidbody2D|nil', False)
+# a kept Scene (LuaBridge change 11): false once it was unloaded or deleted, read from its push
+PROPERTY_OVERRIDES[('Scene', 'exists')] = ('boolean', True)
 # S106 TilemapLayer.valueTable (engine/core/script/binding/stubs/TilemapLayer.lua)
 PROPERTY_OVERRIDES[('TilemapLayer', 'valueTable')] = ('TilemapValueInfo[]', True)
 
