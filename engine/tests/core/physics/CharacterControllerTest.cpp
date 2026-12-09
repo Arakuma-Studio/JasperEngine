@@ -600,7 +600,7 @@ TEST_F(CharacterControllerTest, MoveKinematicKeepsToAScriptedPath){
     }));
     // off the landing: move sticks down to the floor (stepOffset 0.3), the path keeps its height
     const Vector3 stepMotion = Vector3(2.0f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT;
-    steps(45, [&](){
+    steps(75, [&](){
         byMove.move(stepMotion);
         byPath.moveKinematic(stepMotion);
     });
