@@ -193,6 +193,34 @@ void WebServe::queueCommand(const std::string& command) {
     commands.push_back(command);
 }
 
+void WebServe::setToken(const std::string& value) {
+    std::lock_guard<std::mutex> lock(mutex);
+    token = value;
+}
+
+bool WebServe::console(nlohmann::json request, nlohmann::json& answer, int timeoutMs, std::string& error) {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (!listening.load()) {
+        error = "the web server is not running";
+        return false;
+    }
+    const uint64_t id = nextConsoleId++;
+    request["id"] = id;
+    commands.push_back({{"kind", "console"}, {"id", id}, {"request", request}});
+    const bool got = consoleAnswered.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this, id]() { return consoleAnswers.count(id) > 0; });
+    if (!got) {
+        // a request the page never took goes with the wait
+        commands.erase(std::remove_if(commands.begin(), commands.end(), [id](const nlohmann::json& command) {
+            return command.is_object() && command.value("id", uint64_t(0)) == id;
+        }), commands.end());
+        error = "the page sent no answer in " + std::to_string(timeoutMs / 1000) + " s (is it open, a development build, and not in a background tab?)";
+        return false;
+    }
+    answer = std::move(consoleAnswers[id]);
+    consoleAnswers.erase(id);
+    return true;
+}
+
 bool WebServe::resolve(const fs::path& root, const std::string& target, fs::path& file) {
     std::string path = target.substr(0, target.find_first_of("?#"));
     bool ok = false;
@@ -242,6 +270,8 @@ bool WebServe::serve(const fs::path& folder, std::string& error) {
         std::lock_guard<std::mutex> lock(mutex);
         servedRoot = folder;
         commands.clear();
+        consoleAnswers.clear();
+        token.clear();
     }
     if (listening.load()) return true;
     if (!net::initialize()) {
@@ -299,7 +329,9 @@ void WebServe::stop() {
     servedRoot.clear();
     logHandler = nullptr;
     screenshotHandler = nullptr;
+    token.clear();
     listenPort = 0;
+    consoleAnswered.notify_all();
 }
 
 void WebServe::acceptLoop(intptr_t listenFd) {
@@ -356,6 +388,35 @@ void WebServe::serveConnection(intptr_t clientFd) {
             answer(403, "text/plain", "only the page this editor serves may post here\n");
             return;
         }
+        // the run's page holds its token; another process sending the right Origin does not
+        std::string expected;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            expected = token;
+        }
+        const std::string given = request.headers.count("x-jasper-token") ? request.headers["x-jasper-token"] : "";
+        if (!expected.empty() && given != expected) {
+            answer(403, "text/plain", "only the page of the editor's run may post here\n");
+            return;
+        }
+        if (path == "/__jasper/console") {
+            if (tooLarge || request.body.size() > MAX_LOG_BYTES) {
+                answer(413, "text/plain", "a console answer holds at most 1 MB\n");
+                return;
+            }
+            const nlohmann::json body = nlohmann::json::parse(request.body, nullptr, false);
+            if (body.is_discarded() || !body.is_object() || !body.contains("id") || !body["id"].is_number_unsigned()) {
+                answer(400, "text/plain", "expected the remote console's answer {\"id\", ...}\n");
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                consoleAnswers[body["id"].get<uint64_t>()] = body;
+            }
+            consoleAnswered.notify_all();
+            answer(200, "text/plain", "ok\n");
+            return;
+        }
         if (path == "/__jasper/log") {
             if (tooLarge || request.body.size() > MAX_LOG_BYTES) {
                 answer(413, "text/plain", "a log post holds at most 1 MB\n");
@@ -376,7 +437,7 @@ void WebServe::serveConnection(intptr_t clientFd) {
             std::string crash;
             if (body.contains("crash") && body["crash"].is_object()) crash = body["crash"].value("message", "unknown error");
             LogHandler handler;
-            std::vector<std::string> pending;
+            std::vector<nlohmann::json> pending;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 handler = logHandler;
@@ -432,9 +493,15 @@ const std::string& webDevelopmentReporter() {
 // Build And Run's log channel (docs/specs/build-and-run-on-device.md R11): a development page served
 // by the editor posts its console lines, its crash report and requested screenshots back to it
 (function () {
-  var port = new URLSearchParams(location.search).get("editor-port");
+  var params = new URLSearchParams(location.search);
+  var port = params.get("editor-port");
   if (!port || location.port !== port || !window.fetch) return;
+  // the run's token: the editor's server refuses posts without it
+  var token = params.get("editor-token") || "";
   var queue = [], crash = null, sending = false, last = 0, stopped = false;
+  function post(path, type, body) {
+    return fetch(path, { method: "POST", headers: { "Content-Type": type, "X-Jasper-Token": token }, body: body });
+  }
   ["log", "info", "warn", "error", "debug"].forEach(function (level) {
     if (!console[level]) return;
     var original = console[level].bind(console);
@@ -452,12 +519,21 @@ const std::string& webDevelopmentReporter() {
     if (typeof previousCrash == "function") previousCrash(report);
   };
   function run(command) {
-    if (command === "screenshot") {
+    if (command && command.kind === "console") {
+      // the remote console: the player's own entry runs the request between frames
+      var answer;
+      try {
+        answer = Module.ccall("jasperengine_remote_console", "string", ["string"], [JSON.stringify(command.request)]);
+      } catch (e) {
+        answer = JSON.stringify({ id: command.id, error: "this page's player has no remote console (a release build?): " + e });
+      }
+      post("/__jasper/console", "application/json", answer).catch(function () {}).then(flush);
+    } else if (command === "screenshot") {
       var canvas = document.getElementById("canvas") || document.querySelector("canvas");
       if (!canvas) return;
       requestAnimationFrame(function () {
         canvas.toBlob(function (blob) {
-          if (blob) fetch("/__jasper/screenshot", { method: "POST", headers: { "Content-Type": "image/png" }, body: blob });
+          if (blob) post("/__jasper/screenshot", "image/png", blob);
         }, "image/png");
       });
     } else if (command === "quit") {
@@ -473,7 +549,7 @@ const std::string& webDevelopmentReporter() {
     if (crash) { body.crash = crash; crash = null; }
     sending = true;
     last = Date.now();
-    fetch("/__jasper/log", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    post("/__jasper/log", "application/json", JSON.stringify(body))
       .then(function (answer) { return answer.json(); })
       .then(function (answer) { (answer.commands || []).forEach(run); })
       .catch(function () {})
