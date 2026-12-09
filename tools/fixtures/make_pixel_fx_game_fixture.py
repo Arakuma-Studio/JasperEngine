@@ -145,8 +145,8 @@ async def main() -> int:
         # the window the export test compares at (tools/mcp/tests/test_pixel_fx_export.py)
         await ed.call("set_project_settings", values={"graphics.canvas_width": 320, "graphics.canvas_height": 180,
                                                       "player.window_width": 1280, "player.window_height": 720})
-        main = (await ed.call("create_scene", name="Main", type="2D", path="Main", close_previous=True, unsaved="discard"))["scene"]["id"]
-        level = (await ed.call("create_scene", name="Level", type="2D", path="Level"))["scene"]["id"]
+        main = (await ed.call("create_scene", name="Main", type="2D", path="Main", close_previous=True, unsaved="discard", in_build=True))["scene"]["id"]
+        level = (await ed.call("create_scene", name="Level", type="2D", path="Level", in_build=True))["scene"]["id"]
         await ed.call("edit_build_scenes", action="add", scene=level)
         await ed.call("edit_build_scenes", action="set_start", scene=main)
         value = {"path": TEXTURE, "min_filter": "nearest", "mag_filter": "nearest"}

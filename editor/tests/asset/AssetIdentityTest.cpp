@@ -858,6 +858,142 @@ TEST(AssetIndex, HtmlUiPathsFromTheAssetsRoot) {
     index.close();
 }
 
+// #261 reopened: an image named only in a style="" attribute is a reference, read through the same
+// CSS scan and path resolution as a stylesheet's (the port's two documents, then the other forms)
+TEST(AssetIndex, HtmlUiInlineStylePaths) {
+    AssetTestDir dir;
+    const fs::path project = dir.path / "project";
+    assetIdentityWrite(project / "project.yaml", "name: inlinestyles\nassetsDir: assets\n");
+    for (const char* texture : {"Textures/white_root.png", "Textures/img_root.png", "Textures/b_style_blk.png", "Textures/a_inl_unq.png",
+                                "ui/t/d_inl_rel.png", "ui/img/up.png", "ui/t/my pic.png", "ui/t/deco.png", "Textures/deco_root.png",
+                                "ui/t/sheet.png", "Textures/cursor.png", "ui/t/css_deco.png"}) {
+        assetIdentityWrite(project / "assets" / texture, "png");
+    }
+    assetIdentityWrite(project / "assets/ui/t/rootref.html",
+                       "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><title>U127</title></head>\n<body>\n"
+                       "  <div style=\"width:100px;height:100px;background-image:url('/Textures/white_root.png')\"></div>\n"
+                       "  <img src=\"/Textures/img_root.png\" style=\"width:50px;height:50px\">\n</body>\n</html>\n");
+    assetIdentityWrite(project / "assets/ui/t/rootref2.html",
+                       "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>U127b</title>\n"
+                       "<style> .x { background-image: url(\"/Textures/b_style_blk.png\"); } </style></head>\n<body>\n"
+                       "<div style=\"background-image:url(/Textures/a_inl_unq.png)\"></div>\n<div class=\"x\"></div>\n"
+                       "<div style=\"background-image:url(d_inl_rel.png)\"></div>\n</body></html>\n");
+    assetIdentityWrite(project / "assets/ui/t/forms.html",
+                       "<body>\n<div style='background: url(\"../img/up.png\") no-repeat'></div>\n"
+                       "<div style=\"background-image: url(&quot;my%20pic.png&quot;)\"></div>\n"
+                       "<div style=\"decorator: image(deco.png)\"></div>\n"
+                       "<div style=\"decorator: image( /Textures/deco_root.png contain ); cursor: url(/Textures/cursor.png), auto\"></div>\n"
+                       "</body>\n");
+    assetIdentityWrite(project / "assets/ui/t/forms.css",
+                       ".d { decorator: image(css_deco.png); }\n@spritesheet icons { src: sheet.png; a: 0px 0px 8px 8px; }\n");
+    AssetDatabase database;
+    database.open(project, "assets");
+    AssetIndex index;
+    index.open(&database, project, {"assets"});
+    index.waitUntilReady();
+
+    auto referrers = [&](const std::string& path) {
+        std::set<std::string> owners;
+        for (const DepEdge& edge : index.referencesTo(database.getAssetGuid(path), path, false, 1000)) {
+            owners.insert(index.referrerPath(edge.referrer) + "|" + edge.field + "|" + depEdgeKindName(edge.kind));
+        }
+        return owners;
+    };
+    // the port's counts: these were 1, 1, 1 and 0, 0, 0
+    EXPECT_EQ(referrers("assets/Textures/img_root.png"), (std::set<std::string>{"assets/ui/t/rootref.html|text:6|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/b_style_blk.png"), (std::set<std::string>{"assets/ui/t/rootref2.html|text:3|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/white_root.png"), (std::set<std::string>{"assets/ui/t/rootref.html|text:5|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/a_inl_unq.png"), (std::set<std::string>{"assets/ui/t/rootref2.html|text:5|ui_image"}));
+    EXPECT_EQ(referrers("assets/ui/t/d_inl_rel.png"), (std::set<std::string>{"assets/ui/t/rootref2.html|text:7|ui_image"}));
+    // '..', an entity-quoted percent-encoded name, RCSS decorators (beside the file and from the
+    // root), a cursor, and a stylesheet's decorator and sprite sheet
+    EXPECT_EQ(referrers("assets/ui/img/up.png"), (std::set<std::string>{"assets/ui/t/forms.html|text:2|ui_image"}));
+    EXPECT_EQ(referrers("assets/ui/t/my pic.png"), (std::set<std::string>{"assets/ui/t/forms.html|text:3|ui_image"}));
+    EXPECT_EQ(referrers("assets/ui/t/deco.png"), (std::set<std::string>{"assets/ui/t/forms.html|text:4|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/deco_root.png"), (std::set<std::string>{"assets/ui/t/forms.html|text:5|ui_image"}));
+    EXPECT_EQ(referrers("assets/Textures/cursor.png"), (std::set<std::string>{"assets/ui/t/forms.html|text:5|ui_image"}));
+    EXPECT_EQ(referrers("assets/ui/t/css_deco.png"), (std::set<std::string>{"assets/ui/t/forms.css|text:1|ui_image"}));
+    EXPECT_EQ(referrers("assets/ui/t/sheet.png"), (std::set<std::string>{"assets/ui/t/forms.css|text:2|ui_image"}));
+    index.close();
+}
+
+// #261 reopened: a script's path joined from literals (and locals assigned one literal once) is a
+// reference; one with a runtime part is a pattern that may name textures, never a reference, and
+// only when it names a folder below the root
+namespace luapaths {
+    const char* const kTextures[] = {"Layer Lab/GUI/IconMisc/Icon_Sword03.png", "Layer Lab/GUI/IconMisc/Icon_Shield.png", "TeamSeasRTX/Sprites/UI/fish.png",
+                                     "TeamSeasRTX/Sprites/UI/fish.jpg", "ui/joined.png", "ui/moved.png", "ui/top.png", "ui/css/bg_1.png"};
+    const char* const kCards =
+        "local LL = \"/Layer Lab/GUI/\"\n"                                             // 1
+        "local card = { icon = LL .. \"IconMisc/Icon_Sword03.png\" }\n"                 // 2
+        "local function sprite(name) return \"/TeamSeasRTX/Sprites/UI/\" .. name .. \".png\" end\n"  // 3
+        "local joined = \"/ui/\" .. \"joined.png\"\n"                                  // 4
+        "local MOVED = \"/ui/\"\n"                                                      // 5
+        "MOVED = \"/elsewhere/\"\n"                                                     // 6
+        "local moved = MOVED .. \"moved.png\"\n"                                        // 7
+        "local any = \"/ui/\" .. name\n"                                               // 8
+        "el.style = \"background-image: url('/ui/css/bg_\" .. n .. \".png')\"\n";      // 9
+
+    void write(const fs::path& project) {
+        assetIdentityWrite(project / "project.yaml", "name: luapaths\nassetsDir: assets\n");
+        for (const char* texture : kTextures) assetIdentityWrite(project / "assets" / texture, "png");
+        assetIdentityWrite(project / "scripts/Cards.lua", kCards);
+    }
+}
+
+TEST(AssetIndex, LuaPathsJoinedFromLiterals) {
+    AssetTestDir dir;
+    const fs::path project = dir.path / "project";
+    luapaths::write(project);
+    AssetDatabase database;
+    database.open(project, "assets");
+    AssetIndex index;
+    index.open(&database, project, {"assets", "scripts"});
+    index.waitUntilReady();
+    auto referrers = [&](const std::string& path) {
+        std::set<std::string> owners;
+        for (const DepEdge& edge : index.referencesTo(database.getAssetGuid(path), path, false, 1000)) {
+            owners.insert(index.referrerPath(edge.referrer) + "|" + edge.field);
+        }
+        return owners;
+    };
+    EXPECT_EQ(referrers("assets/Layer Lab/GUI/IconMisc/Icon_Sword03.png"), (std::set<std::string>{"scripts/Cards.lua|text:2"}));
+    EXPECT_EQ(referrers("assets/ui/joined.png"), (std::set<std::string>{"scripts/Cards.lua|text:4"}));
+    // a local assigned twice is no constant, and a runtime-built path is no reference
+    EXPECT_TRUE(referrers("assets/ui/moved.png").empty());
+    EXPECT_TRUE(referrers("assets/TeamSeasRTX/Sprites/UI/fish.png").empty());
+    EXPECT_TRUE(referrers("assets/ui/css/bg_1.png").empty());
+    index.close();
+}
+
+TEST(AssetIndex, LuaRuntimeBuiltPathsArePatterns) {
+    AssetTestDir dir;
+    const fs::path project = dir.path / "project";
+    luapaths::write(project);
+    AssetDatabase database;
+    database.open(project, "assets");
+    AssetIndex index;
+    index.open(&database, project, {"assets", "scripts"});
+    index.waitUntilReady();
+    auto runtime = [&](const std::string& path) {
+        std::set<std::string> patterns;
+        size_t total = 0;
+        for (const AssetIndex::RuntimePathMatch& match : index.runtimePathsTo(path, 100, total)) {
+            patterns.insert(match.referrerPath + "|" + std::to_string(match.pattern.line) + "|" + match.pattern.prefix + "*" + match.pattern.suffix);
+        }
+        EXPECT_EQ(total, patterns.size());
+        return patterns;
+    };
+    EXPECT_EQ(runtime("assets/TeamSeasRTX/Sprites/UI/fish.png"), (std::set<std::string>{"scripts/Cards.lua|3|assets/TeamSeasRTX/Sprites/UI/*.png"}));
+    EXPECT_TRUE(runtime("assets/TeamSeasRTX/Sprites/UI/fish.jpg").empty());
+    EXPECT_EQ(runtime("assets/ui/css/bg_1.png"), (std::set<std::string>{"scripts/Cards.lua|9|assets/ui/css/bg_*.png"}));
+    // "/ui/" alone names half a project; a joined path is no pattern
+    EXPECT_TRUE(runtime("assets/ui/top.png").empty());
+    EXPECT_TRUE(runtime("assets/ui/moved.png").empty());
+    EXPECT_TRUE(runtime("assets/Layer Lab/GUI/IconMisc/Icon_Shield.png").empty());
+    index.close();
+}
+
 // ==================================================================== AssetRefSchema
 
 // AC12: every Catalog property that holds a reference, of every component, is a row. (The rows come

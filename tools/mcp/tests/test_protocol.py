@@ -286,6 +286,41 @@ async def test_stdio_raw():
             raw.fail(f"non-JSON-RPC stdout during shutdown: {raw.bad_lines[:3]!r}")
 
 
+SHADER_CLOSE_ERRORS = re.compile(r"Shader build failed|Shader resource creation failed|failed to (cross-)?compile")
+
+
+async def test_close_new_project_logs_no_shader_error():
+    """A new project closed over MCP (stdin closed) while its first shaders may still build logs no
+    shader error (the close stops them, it does not fail them) and leaves no shader cache file in the
+    project. Closed at once and after a second and a half of frames."""
+    for frames in (0, 6):
+        async with RawEditor(create=True, name="Close Shaders") as raw:
+            init = await raw.initialize()
+            if "error" in init:
+                raw.fail(f"initialize failed: {init['error']}")
+            raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "editor_status", "arguments": {}}})
+            await raw.response(2)
+            for i in range(frames):
+                raw.send({"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call",
+                          "params": {"name": "wait", "arguments": {"seconds": 0.25}}})
+                await raw.response(10 + i)
+            code = await raw.close_stdin_and_wait(120)
+            logs = {name: (raw.scratch.root / name).read_text(errors="replace") if (raw.scratch.root / name).exists() else ""
+                    for name in ("editor.log", "editor.stderr.log")}
+            bad = [f"{name}: {line}" for name, text in logs.items() for line in text.splitlines() if SHADER_CLOSE_ERRORS.search(line)]
+            if bad:
+                first = next(text for text in logs.values() if SHADER_CLOSE_ERRORS.search(text))
+                at = SHADER_CLOSE_ERRORS.search(first).start()
+                raw.fail(f"closing a new project after {frames} wait(s) logged shader errors:\n" + "\n".join(bad[:10]) +
+                         f"\n--- context ---\n{first[max(0, at - 2500):at + 2500]}")
+            if code != 0:
+                raw.fail(f"the editor must exit cleanly after stdin closes, got {code!r}")
+            # the shader cache lives in the user's cache folder, written whole: nothing of it in the project
+            stray = [str(p) for p in raw.scratch.project.rglob("*") if p.suffix == ".sdat" or ".tmp" in p.name]
+            if stray:
+                raw.fail(f"shader cache files in the project after the close: {stray[:5]}")
+
+
 async def test_version_fallback():
     """An unknown client version gets the newest supported one."""
     async with RawEditor(create=True, name="MCP Protocol") as raw:
