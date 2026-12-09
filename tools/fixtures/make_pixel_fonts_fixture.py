@@ -89,7 +89,7 @@ async def main() -> int:
         (ed.project / "assets" / "ui" / "hud.html").write_text(HTML)
         await ed.call("sync_files", full=False)
         await ed.call("set_project_settings", values={"graphics.canvas_width": 320, "graphics.canvas_height": 180})
-        made = await ed.call("create_scene", name="PixelFonts", type="UI", path="PixelFonts", close_previous=True, unsaved="discard")
+        made = await ed.call("create_scene", name="PixelFonts", type="UI", path="PixelFonts", close_previous=True, unsaved="discard", in_build=True)
         sid = made["scene"]["id"]
         await ed.call("edit_build_scenes", action="set_start", scene=sid)
         await ed.call("set_scene_settings", scene=sid, settings={"background_color": [0.05, 0.05, 0.1, 1]})

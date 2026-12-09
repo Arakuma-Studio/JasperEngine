@@ -99,7 +99,7 @@ async def main() -> int:
             {"op": "set", "values": {"scene_3d.environment.preset": "softbox", "scene_3d.environment.rotation": 25}}])
         # the bake's sidecar gives the frame a Realtime image covers
         await ed.call("export_title", path=DOC)
-        made = await ed.call("create_scene", name="Title3D", type="UI", path="scenes/Title3D", close_previous=True, unsaved="discard")
+        made = await ed.call("create_scene", name="Title3D", type="UI", path="scenes/Title3D", close_previous=True, unsaved="discard", in_build=True)
         sid = made["scene"]["id"]
         await ed.call("edit_build_scenes", action="set_start", scene=sid)
         await ed.call("create_ui", scene=sid, root={"type": "image", "name": "Logo", "layout": {"anchor": "center", "size": [400, 200]}})

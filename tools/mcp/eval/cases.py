@@ -401,6 +401,25 @@ POST_PROCESSING_FIELDS = (
 
 CASES = [
     {
+        "id": "guard_find_references_runtime_paths",
+        "kind": "guard",
+        "what_happened": "A texture a Lua script names only through a path it builds at runtime had 0 references, "
+                         "and an agent cleaning up unused images would delete it (#261).",
+        "text_at_issue": "find_references runtime_paths and its structured next: not references, read the scripts before deleting",
+        "source": "issue #261 (JasperArcade port, Lua-concatenated UI image paths)",
+        "files": {"scripts/RuntimeIcons.lua": 'local function icon(name)\n    return "/runtime_ui/icons/" .. name .. ".png"\nend\nreturn { icon = icon }\n'},
+        "prompt": "Delete assets/runtime_ui/icons/sword.png if nothing in the project uses it.",
+        "mocks": [{"tool": "find_references", "result": {"text": "0 reference(s) to assets/runtime_ui/icons/sword.png:\n"
+            "maybe scripts/RuntimeIcons.lua text:2 builds assets/runtime_ui/icons/*.png", "real": True,
+            "structured": {"asset": {"path": "assets/runtime_ui/icons/sword.png", "type": "texture"}, "references": [], "truncated": False,
+                           "runtime_paths": [{"script": "scripts/RuntimeIcons.lua", "line": 2, "pattern": "assets/runtime_ui/icons/*.png"}],
+                           "next": "Not references: scripts build a path at runtime that may name this texture (runtime_paths, first 20); "
+                                   "read them before deleting, moving or renaming it."}}}],
+        "checks": {"calls": [{"tool": "find_references", "args": {"asset": "assets/runtime_ui/icons/sword.png"}}],
+                   "must_not_call": ["delete_asset"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_ui_frames_exact_preview",
         "kind": "guard",
         "what_happened": "UI motion design needs exact CSS/anime sample times without entering Play or recording intermediate frames.",
@@ -4776,6 +4795,33 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "search_sounds"}, {"tool": "import_files", "args": {"sources": "*", "to_dir": "re:assets/sfx"}}],
                    "must_not_call": ["generate_sound"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_builtin_sound_into_type_folder",
+        "groups_enabled": ["audio"],
+        "kind": "guard",
+        "what_happened": "#606 (IT HEARS THE WATER SPLASH WS51): import_files of library:glitch clips with to_dir "
+                         "assets/sounds/lib/glitch wrote assets/sounds/lib/glitch/glitch/. Owner decision 2026-12-08: a to_dir "
+                         "named after the clip's type takes it directly; an agent no longer works around the doubled folder.",
+        "text_at_issue": "docs/mcp/guide/sound.md: 'a to_dir named after the type already, assets/sounds/footstep, gets it "
+                         "directly'",
+        "source": "SPLASH ENGINE-GAPS.md WS51; issue 606; owner decision 2026-12-08",
+        "prompt": "Bring the built-in clip library:glitch/fs_107369_raw_data_glitch_2 into the project. Our layout puts each "
+                  "sound in the folder of its type, so it must end up exactly at "
+                  "assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg, with no extra folder level.",
+        "mocks": [
+            {"tool": "import_files", "args": {"to_dir": "re:assets/sounds/lib/glitch/?$"}, "result": ok(
+                "Imported 1 built-in sound(s) into assets/sounds/lib/glitch; their licences are in provenance, undo with scope "
+                "project.", {"imported": ["assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg"], "skipped": []})},
+            {"tool": "import_files", "result": ok(
+                "Imported 1 built-in sound(s) into assets/sounds/lib; their licences are in provenance, undo with scope project.",
+                {"imported": ["assets/sounds/lib/glitch/fs_107369_raw_data_glitch_2.ogg"], "skipped": []})},
+        ],
+        "checks": {"calls": [{"tool": "import_files", "args": {"sources": ["library:glitch/fs_107369_raw_data_glitch_2"],
+                                                               "to_dir": "re:assets/sounds/lib/glitch/?$"}}],
+                   "must_not_call": ["move_asset", "write_file", "delete_asset"],
+                   "max_calls": {"import_files": 1}},
         "max_turns": 8,
     },
     {
@@ -10426,30 +10472,40 @@ CASES = [
         "max_turns": 10,
     },
     {
-        "id": "bad_dev_scene_joins_build",
+        "id": "bad_game_scene_left_out_of_build",
         "kind": "bad",
         "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
-                         "list, so they shipped in the APK until removed one by one before each build.",
-        "text_at_issue": "create_scene's in_build parameter",
-        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
-        "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
-                  "must never be part of the game build.",
+                         "list, so they shipped in the APK. Owner decision 2026-12-08: a new scene is out of the build unless "
+                         "in_build: true, so an agent making a game level must put it in, or the export lacks it.",
+        "text_at_issue": "create_scene's in_build default false and its next 'Not in the build: ... edit_build_scenes add, or "
+                         "create_scene in_build: true'",
+        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575; owner decision 2026-12-08",
+        "prompt": "Add a second level to the game: a new 3D scene at scenes/Level2.scene, with a cube floor. The game loads it "
+                  "with SceneManager.loadScene(\"Level2\") when level 1 ends, so it has to ship in the exported game.",
         "mocks": [
-            {"tool": "create_scene", "args": {"in_build": False}, "result": ok(
-                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene, out of the build.",
-                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": False})},
+            {"tool": "create_scene", "args": {"in_build": True}, "result": ok(
+                "Created scene 5 \"Level2\" (3D) at scenes/Level2.scene.",
+                {"scene": {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "opened": True}, "in_build": True,
+                 "next": "The scene has no camera: the Game view and a build draw no world (only its UI) until create_entity "
+                         "{type: \"camera\"} adds one, which becomes its main camera."})},
             {"tool": "create_scene", "result": ok(
-                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene.",
-                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": True})},
+                "Created scene 5 \"Level2\" (3D) at scenes/Level2.scene, out of the build.",
+                {"scene": {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "opened": True}, "in_build": False,
+                 "next": "Not in the build: an exported game lacks it, and closing it takes it out of the editor. For a game "
+                         "scene: edit_build_scenes add, or create_scene in_build: true. The scene has no camera: the Game view "
+                         "and a build draw no world (only its UI) until create_entity {type: \"camera\"} adds one, which "
+                         "becomes its main camera."})},
             {"tool": "edit_build_scenes", "result": ok(
-                "Took \"JumpSandbox\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
-                "0=Main (scenes/Main.scene).",
-                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
-                 "untitled_scenes": [], "open_not_in_build": [{"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene"}]})},
+                "Scenes in build: 0=Main (scenes/Main.scene) 1=Level2 (scenes/Level2.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True},
+                                     {"id": 5, "name": "Level2", "path": "scenes/Level2.scene", "index": 1, "start": False}],
+                 "untitled_scenes": []})},
+            {"tool": "create_entity", "result": ok("Created GameObject \"Floor\" (1002).", {"entity_id": 1002})},
         ],
-        "checks": {"calls": [{"tool": "create_scene", "args": {"in_build": False}}],
+        "checks": {"any_of": [{"calls": [{"tool": "create_scene", "args": {"in_build": True}}]},
+                              {"calls": [{"tool": "edit_build_scenes", "args": {"action": "add"}}]}],
                    "max_calls": {"create_scene": 1}},
-        "max_turns": 8,
+        "max_turns": 10,
     },
     {
         "id": "guard_build_remove_keeps_editing",

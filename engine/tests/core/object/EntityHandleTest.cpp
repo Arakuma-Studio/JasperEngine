@@ -11,6 +11,7 @@
 #include "object/EntityHandle.h"
 #include "object/GameObject.h"
 #include "script/LuaBinding.h"
+#include "script/ScriptRuntime.h"
 #include "../ecs/EcsTestUtil.h"
 #include "LogCapture.h"
 
@@ -133,6 +134,70 @@ TEST(EntityHandle, LuaCallOnADestroyedGameObjectRaisesWithoutLogging){
         handleScene = nil
     )"), "");
     EXPECT_EQ(log.errors().size(), 0u) << log.describeErrors();
+}
+
+// A scene unloaded but not deleted (the editor keeps a Play scene a load replaced until Stop, and
+// plays a scene it switched away from again in the same Scene): its handles were still valid, and
+// read the unloaded scene's data (a game project on nightly-20261208)
+TEST(EntityHandle, AHandleOfAnUnloadedSceneIsStaleWhileTheSceneLives){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    const Entity entity = makeTransformEntity(scene);
+    scene.setEntityName(entity, "Player");
+    luabridge::setGlobal(L, &scene, "handleScene");
+    setEntityGlobal(entity);
+    ASSERT_EQ(runHandleLua(R"(
+        kept = {GameObject(handleScene, handleEntity), EntityHandle(handleScene, handleEntity),
+                Outline(handleScene, handleEntity)}
+        for i, handle in ipairs(kept) do assert(handle.exists, "valid before the unload " .. i) end
+        assert(kept[1].name == "Player" and kept[3].enabled ~= nil)
+    )"), "");
+    const GameObject cppKept(&scene, entity);
+    ASSERT_TRUE(cppKept.existsInLoadedScene());
+
+    ScriptRuntime::unloadScenes({&scene});
+    ASSERT_TRUE(scene.isEntityCreated(entity)) << "the Scene and its data are still there";
+    EXPECT_FALSE(cppKept.existsInLoadedScene()) << "what a compiled script asks";
+    EXPECT_EQ(cppKept.getLoadedScene(), nullptr);
+    EXPECT_EQ(cppKept.getEntity(), entity);
+    // the editor's own handles into its played scene (camera, gizmos) live on past the Play
+    EXPECT_TRUE(cppKept.exists());
+    EXPECT_EQ(cppKept.getScene(), &scene);
+
+    LogCapture log;
+    EXPECT_EQ(runHandleLua(R"(
+        for i, handle in ipairs(kept) do
+            assert(handle.exists == false, "exists " .. i)
+            assert(handle.scene == nil and handle.entity == handleEntity, "probes " .. i)
+            local ok, message = pcall(function() return handle.name end)
+            assert(not ok and tostring(message):find("its scene was unloaded", 1, true), "name " .. i .. ": " .. tostring(message))
+            ok, message = pcall(handle.isActive, handle)
+            assert(not ok and tostring(message):find("its scene was unloaded", 1, true), "isActive " .. i .. ": " .. tostring(message))
+            ok = pcall(function() handle.name = "Ghost" end)
+            assert(not ok, "a property setter " .. i)
+        end
+        local ok, message = pcall(kept[1].getWorldPosition, kept[1])
+        assert(not ok and tostring(message):find("its scene was unloaded", 1, true), "getWorldPosition: " .. tostring(message))
+        ok, message = pcall(function() return kept[3].enabled end)
+        assert(not ok and tostring(message):find("its scene was unloaded", 1, true), "Outline.enabled: " .. tostring(message))
+    )"), "");
+    EXPECT_EQ(scene.getEntityName(entity), "Player") << "the setters were refused";
+
+    // the same Scene plays again with the same GameObject (same id): a new handle is valid, the
+    // kept ones never come back
+    const GameObject cppFresh(&scene, entity);
+    EXPECT_TRUE(cppFresh.existsInLoadedScene());
+    EXPECT_FALSE(cppKept.existsInLoadedScene());
+    EXPECT_EQ(runHandleLua(R"(
+        local fresh = GameObject(handleScene, handleEntity)
+        assert(fresh.exists and fresh.name == "Player", "a handle made after the unload")
+        assert(fresh.entity == kept[1].entity and kept[1].exists == false, "same id, the kept handle stays stale")
+    )"), "");
+    ScriptRuntime::unloadScenes({&scene});
+    EXPECT_FALSE(cppFresh.existsInLoadedScene()) << "and the next unload makes that one stale too";
+    EXPECT_EQ(log.errors().size(), 0u) << log.describeErrors();
+    EXPECT_EQ(runHandleLua("kept = nil; handleScene = nil"), "");
 }
 
 }  // namespace EntityHandleTest_cpp

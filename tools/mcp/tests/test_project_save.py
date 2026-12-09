@@ -10,8 +10,9 @@ scenes in the build, and opening a scene file leaves it alone (test_open_unliste
   get_build_info leaves it out; the workspace reopens it with the project, still out of the build;
 - edit_build_scenes add puts it in; a listed scene that takes an unlisted one as a child scene
   brings it into the build; closing an unlisted scene takes it out of the editor;
-- create_scene still adds a new scene to the build, unless in_build is false
-  (test_build_list_is_not_the_project);
+- create_scene makes a scene out of the build unless in_build is true, and its result says how to put
+  it in (#575, owner decision 2026-12-08; test_build_list_is_not_the_project); build_project with no
+  scene in the build names edit_build_scenes add (test_open_unlisted_scene_stays_out);
 - edit_build_scenes remove takes a scene out of the build only: an open one stays open with its
   unsaved changes, a closed one leaves the editor and open_scene brings it back.
 
@@ -118,11 +119,11 @@ async def test_stop_keeps_child_scene_file():
     third = None
     try:
         async with first as ed:
-            main = (await ed.call("create_scene", name="Main", type="3D", path="scenes/Main"))["scene"]["id"]
+            main = (await ed.call("create_scene", name="Main", type="3D", path="scenes/Main", in_build=True))["scene"]["id"]
             await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8])
             await ed.call("set_main_camera", scene=main, entity="Main Camera")
             await ed.call("create_entity", scene=main, type="cube", name="Floor", scale=[4, 0.2, 4])
-            hud = (await ed.call("create_scene", name="Hud", type="3D", path="scenes/Hud"))["scene"]["id"]
+            hud = (await ed.call("create_scene", name="Hud", type="3D", path="scenes/Hud", in_build=True))["scene"]["id"]
             await ed.call("create_entity", scene=hud, type="camera", name="Hud Camera", position=[0, 0, 8])
             await ed.call("set_main_camera", scene=hud, entity="Hud Camera")
             await ed.call("create_entity", scene=hud, type="cube", name="Box", position=[1, 2, 3])
@@ -209,14 +210,17 @@ async def test_open_unlisted_scene_stays_out():
     second = None
     try:
         async with first as ed:
-            main = (await ed.call("create_scene", name="Main", type="3D", path="scenes/Main"))["scene"]["id"]
-            await ed.call("create_entity", scene=main, type="cube", name="Floor")
-            # two scene files project.yaml does not list (written by the editor, then taken off the list)
+            # two scene files project.yaml does not list (create_scene's default, #575)
             for name in ("Extra", "Other"):
                 made = (await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}"))["scene"]["id"]
                 await ed.call("create_entity", scene=made, type="cube", name=f"{name}Box")
                 await ed.call("save_scene", scene=made)
-                await ed.call("edit_build_scenes", action="remove", scene=made)
+            ed.check("Extra.scene" not in (ed.project / "project.yaml").read_text(), "project.yaml does not list them")
+            # nothing in the build: the refusal names the fix and the open scenes it could take
+            refused = await ed.check_error("build_project", contains="edit_build_scenes add")
+            ed.check("Extra" in refused and "Other" in refused, f"it names the open scenes out of the build: {refused}")
+            main = (await ed.call("create_scene", name="Main", type="3D", path="scenes/Main", in_build=True))["scene"]["id"]
+            await ed.call("create_entity", scene=main, type="cube", name="Floor")
             await ed.call("save_scene", all=True)
             project_file = ed.project / "project.yaml"
             listed_bytes = project_file.read_bytes()
@@ -271,10 +275,12 @@ async def test_open_unlisted_scene_stays_out():
             ed.check_eq(open_list_names(added), [], "nothing is left out")
             ed.check("scenes/Extra.scene" in project_file.read_text(), "project.yaml lists it")
 
-            # create_scene still adds the new scene to the build
+            # create_scene leaves the new scene out of the build (#575), in_build: true puts it in
             await ed.call("create_scene", name="Fresh", type="3D", path="scenes/Fresh")
-            ed.check("scenes/Fresh.scene" in project_file.read_text(), "create_scene lists the new scene")
-            ed.check("Fresh" in build_list_names(await ed.call("edit_build_scenes")), "and it is in the build")
+            ed.check("scenes/Fresh.scene" not in project_file.read_text(), "create_scene does not list the new scene")
+            ed.check("Fresh" in open_list_names(await ed.call("edit_build_scenes")), "it is open, out of the build")
+            await ed.call("create_scene", name="Shipped", type="3D", path="scenes/Shipped", in_build=True)
+            ed.check("scenes/Shipped.scene" in project_file.read_text(), "in_build: true lists it")
     finally:
         for editor in (first, second):
             if editor and editor.scratch:
@@ -292,19 +298,21 @@ def file_identity(path) -> tuple:
 
 
 async def test_build_list_is_not_the_project(ed: Editor):
-    """#575: create_scene in_build=false keeps a dev scene out of Scenes in Build. #602: edit_build_scenes
+    """#575: create_scene keeps a dev scene out of Scenes in Build by default (owner decision 2026-12-08;
+    red before: the default listed it) and its next says how to put it in; in_build true lists it. #602: edit_build_scenes
     remove leaves an open scene open with its unsaved changes (red before: the scene left the editor, or
     remove was refused for the changes); a closed one leaves the editor and open_scene brings it back."""
     project_file = ed.project / "project.yaml"
-    await ed.call("create_scene", name="BuildMain", type="3D", path="scenes/BuildMain")
-    dev = await ed.call("create_scene", name="DevOnly", type="3D", path="scenes/DevOnly", in_build=False)
+    await ed.call("create_scene", name="BuildMain", type="3D", path="scenes/BuildMain", in_build=True)
+    dev = await ed.call("create_scene", name="DevOnly", type="3D", path="scenes/DevOnly")
     ed.check_eq(dev["in_build"], False, f"the result says it is out of the build: {dev}")
+    ed.check("edit_build_scenes add" in dev.get("next", ""), f"and how to put it in: {dev}")
     ed.check("scenes/DevOnly.scene" not in project_file.read_text(), "project.yaml does not list the dev scene")
     listed = await ed.call("edit_build_scenes")
     ed.check("DevOnly" not in build_list_names(listed) and "DevOnly" in open_list_names(listed), f"open, not in the build: {listed}")
 
-    level = (await ed.call("create_scene", name="BuildLevel", type="3D", path="scenes/BuildLevel"))["scene"]["id"]
-    ed.check("scenes/BuildLevel.scene" in project_file.read_text(), "create_scene lists a scene by default")
+    level = (await ed.call("create_scene", name="BuildLevel", type="3D", path="scenes/BuildLevel", in_build=True))["scene"]["id"]
+    ed.check("scenes/BuildLevel.scene" in project_file.read_text(), "in_build: true lists the scene")
     await ed.call("create_entity", scene=level, type="cube", name="Unsaved")
     removed = await ed.call("edit_build_scenes", action="remove", scene=level)
     ed.check("BuildLevel" not in build_list_names(removed), f"out of the build: {removed}")
@@ -317,7 +325,7 @@ async def test_build_list_is_not_the_project(ed: Editor):
     ed.check("Unsaved" in (ed.project / "scenes/BuildLevel.scene").read_text(), "it saves to its file")
     ed.check("scenes/BuildLevel.scene" not in project_file.read_text(), "and stays out of the build")
 
-    closed = (await ed.call("create_scene", name="BuildClosed", type="3D", path="scenes/BuildClosed"))["scene"]["id"]
+    closed = (await ed.call("create_scene", name="BuildClosed", type="3D", path="scenes/BuildClosed", in_build=True))["scene"]["id"]
     await ed.call("select_scene", scene="BuildMain")
     await ed.call("close_scene", scene=closed)
     await ed.call("edit_build_scenes", action="remove", scene="BuildClosed")
@@ -333,7 +341,7 @@ async def test_create_scene_overwrite_keeps_identity(ed: Editor):
     it with open_scene"). #520: overwrite replaces the file keeping its GUID and scene id, in its place in
     the build list (red before: no overwrite, and a recreated file had a new GUID)."""
     project_file = ed.project / "project.yaml"
-    first = (await ed.call("create_scene", name="Again", type="3D", path="scenes/Again"))["scene"]["id"]
+    first = (await ed.call("create_scene", name="Again", type="3D", path="scenes/Again", in_build=True))["scene"]["id"]
     await ed.call("create_entity", scene=first, type="cube", name="OldContent")
     await ed.call("save_scene", scene=first)
     scene_file = ed.project / "scenes/Again.scene"
@@ -346,7 +354,7 @@ async def test_create_scene_overwrite_keeps_identity(ed: Editor):
     message = await ed.check_error("create_scene", path="scenes/Again", contains="not in the project")
     ed.check("overwrite" in message and "delete_scene" in message, f"the error names the kept file and overwrite: {message}")
 
-    made = await ed.call("create_scene", path="scenes/Again", type="2D", overwrite=True)
+    made = await ed.call("create_scene", path="scenes/Again", type="2D", overwrite=True, in_build=True)
     ed.check(made.get("overwritten"), f"the result says it overwrote: {made}")
     ed.check_eq(file_identity(scene_file), (guid, sid), "the file keeps its GUID and scene id")
     ed.check("OldContent" not in scene_file.read_text() and "scene_2d" in scene_file.read_text(), "a new 2D scene")
@@ -354,11 +362,15 @@ async def test_create_scene_overwrite_keeps_identity(ed: Editor):
     await ed.call("undo", scope="project")
     ed.check("OldContent" in scene_file.read_text(), "project undo puts the old file back")
     ed.check(sid not in [s["id"] for s in (await ed.call("list_scenes"))["scenes"]], "and the scene out of the project again")
+    # an unlisted file's new scene is out of the build by default, as a new one (#575)
+    unlisted = await ed.call("create_scene", path="scenes/Again", overwrite=True)
+    ed.check_eq(unlisted["in_build"], False, f"out of the build: {unlisted}")
+    ed.check("scenes/Again.scene" not in project_file.read_text(), "project.yaml does not list it")
 
     # a project scene: replaced where it stands in the build list, start scene kept
     order = ["OverA", "OverB", "OverC"]
     for name in order:
-        await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}")
+        await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}", in_build=True)
     await ed.call("create_entity", scene="OverB", type="cube", name="BContent")
     await ed.call("save_scene", scene="OverB")
     await ed.call("edit_build_scenes", action="set_start", scene="OverB")
