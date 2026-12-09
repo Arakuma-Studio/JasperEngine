@@ -171,7 +171,7 @@ TEST(LuaBindingBench, CallsAndProperties){
         {"GameObject method returning a value", "local p = go:getWorldPosition()", 1},
         {"GameObject property get (position)", "local p = go.position", 1},
         {"EntityRegistry method (isEntityCreated)", "local b = benchScene:isEntityCreated(benchEntity)", 1},
-        // a Scene pushed with its token (LuaBridge change 11): its own property, and as an argument
+        // a Scene pushed with its token (LuaBridge change 12): its own property, and as an argument
         {"Scene property get (sceneTime)", "local t = benchScene.sceneTime", 1},
         {"Scene as an argument (EntityHandle constructor)", "local h = EntityHandle(benchScene, benchEntity)", 1},
         {"static property (Engine.deltatime)", "local d = Engine.deltatime", 1},

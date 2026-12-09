@@ -630,7 +630,7 @@ namespace jasperengine {
         StructuralDeferScope& operator=(const StructuralDeferScope&) = delete;
     };
 
-    // A Scene kept by a Lua script (engine/libs/luabridge3/PATCHES.md, change 11): each push of a
+    // A Scene kept by a Lua script (engine/libs/luabridge3/PATCHES.md, change 12): each push of a
     // Scene stores its lifetime and unload count, so a call on one the script kept past its unload
     // or deletion is refused without reading it; the EntityRegistry members a Scene inherits are
     // checked the same way (an EntityRegistry pushed as itself carries no token). Declared here,

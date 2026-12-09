@@ -2249,6 +2249,9 @@ table across a scene load), raises a Lua error on any call ("GameObject 12 no lo
 was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
 `exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
 answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+A wrapper kept past its scene's unload is refused as an argument too (`GameObject.destroy(go)`,
+`other:addChild(go)`, `obj.parent = go`): the call raises "...: its scene was unloaded" or takes it
+as no GameObject; one C++ hands a script after the unload is live.
 A Scene kept the same way (`self.scene` stored in a module, a coroutine's local) raises "Scene no
 longer exists: it was unloaded" (or "...: it was deleted") on any call or when passed as an argument,
 from the end of its unload's `onDestroy` calls; storing, comparing and printing it never raise. Test

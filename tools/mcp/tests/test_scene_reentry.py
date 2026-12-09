@@ -10,7 +10,7 @@ test_lifecycle.py covers the scripts and is out of the CI suite.
 A GameObject handle kept across those loads (a game project on nightly-20261208: `exists` stayed
 true and its fields read after engine.scene_unloaded, the replaced Play scene being still alive)
 answers `exists == false` and raises on use, and stays so once A is built again with a Mover; so
-does the Scene object taken from it (LuaBridge change 11).
+does the Scene object taken from it (LuaBridge change 12).
 """
 
 from __future__ import annotations

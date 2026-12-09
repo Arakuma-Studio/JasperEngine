@@ -78,7 +78,23 @@ namespace patchtypes {
     int sidesOf(const Shape* shape) { return shape->getSides(); }
     void grow(Shape* shape) { shape->sides++; }
 
-    // change 11: a Hall pushed as a pointer carries a token (its lifetime, its closings); its base
+    // change 11: a torn Ticket is refused as an argument, still usable as a member call's object
+    struct Ticket {
+        bool torn = false;
+        bool isTorn() const { return torn; }
+    };
+    struct Booth {
+        Ticket ticket;
+        Booth() = default;
+        explicit Booth(const Ticket& t) : ticket(t) {}
+    };
+    int punch(const Ticket& ticket) { return ticket.torn ? -1 : 1; }
+    int punchFor(const Ticket* ticket, std::string name) { return ticket ? static_cast<int>(name.size()) : 0; }
+    const char* luabridgeRefuseArgument(const Ticket* ticket) {
+        return ticket->torn ? "the ticket was torn" : nullptr;
+    }
+
+    // change 12: a Hall pushed as a pointer carries a token (its lifetime, its closings); its base
     // Room is checked on a Hall's token and carries none of its own
     struct Room {
         int doors = 2;
@@ -155,6 +171,16 @@ namespace patchtypes {
             .beginClass<Other>("Other")
                 .addConstructor<void()>()
             .endClass()
+            .beginClass<Ticket>("Ticket")
+                .addConstructor<void()>()
+                .addFunction("isTorn", &Ticket::isTorn)
+            .endClass()
+            .beginClass<Booth>("Booth")
+                .addConstructor<void (*) (), void (*) (const Ticket&)>()
+                .addProperty("ticket", &Booth::ticket, &Booth::ticket)
+            .endClass()
+            .addFunction("punch", &punch)
+            .addFunction("punchFor", &punchFor)
             .beginClass<Room>("Room")
                 .addFunction("getDoors", &Room::getDoors)
             .endClass()
@@ -299,7 +325,29 @@ TEST(LuaBridgePatches, ClassIdentityConfirmsOnlyTheExactClass) {
     EXPECT_EQ(constShape.sides, 5) << "the const object was not written";
 }
 
-// Change 11: a pointer pushed with a token is refused as a member call's object (its own members,
+// Change 11 (#417): a class refuses an object as an argument, in an in-place decode (raised at
+// once), a decode holding memory (raised once it is destroyed), a property's value and a
+// constructor's argument; the object is still a member call's object; nil still passes as a pointer
+TEST(LuaBridgePatches, RefusedArgumentRaisesAtTheDecode) {
+    LuaState state;
+    Ticket torn;
+    torn.torn = true;
+    luabridge::setGlobal(state.L, &torn, "torn");
+    EXPECT_EQ(state.run(R"LUA(
+        local good = Ticket()
+        assert(punch(good) == 1 and punchFor(good, "ada") == 3 and punchFor(nil, "ada") == 0, "a usable ticket")
+        local booth = Booth(good)
+        booth.ticket = good
+        for _, call in ipairs({ function() return punch(torn) end, function() return punchFor(torn, "ada") end,
+                                function() booth.ticket = torn end, function() return Booth(torn) end }) do
+            local ok, message = pcall(call)
+            assert(not ok and tostring(message):find("the ticket was torn", 1, true), tostring(message))
+        end
+        assert(torn:isTorn(), "still a member call's object")
+    )LUA"), "");
+}
+
+// Change 12: a pointer pushed with a token is refused as a member call's object (its own members,
 // its base class's, functions bound as members) and as an argument once its object is stale or
 // deleted, without reading the object; storing, comparing, a table key and tostring never raise;
 // the token's probe answers; a later push is live
@@ -355,7 +403,7 @@ TEST(LuaBridgePatches, PointerTokenRefusesAStaleOrDeletedObject) {
     )LUA"), "");
 }
 
-// Change 11 costs no allocation: a pointer pushed with a token is one userdata, as one without
+// Change 12 costs no allocation: a pointer pushed with a token is one userdata, as one without
 TEST(LuaBridgePatches, PointerTokenPushIsOneAllocation) {
     LuaState state(true);
     Hall hall;

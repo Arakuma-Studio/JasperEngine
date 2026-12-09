@@ -551,7 +551,7 @@ TEST_F(ScriptLifecycleTest, HandlesKeptAcrossASceneLoadGoStale) {
 }
 
 // A Scene object a script keeps (`self.scene` in a module, a coroutine's argument) goes stale with
-// its scene as a handle does (engine/libs/luabridge3/PATCHES.md, change 11): it still answers in the
+// its scene as a handle does (engine/libs/luabridge3/PATCHES.md, change 12): it still answers in the
 // unload's own onDestroy, then raises; a hot reload keeps its instance's live one; the persistent
 // scene and an additive scene taken off screen (removeChildScene) are not unloaded; the same Scene
 // played again gives a live one and the kept one stays stale

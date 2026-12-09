@@ -2168,7 +2168,7 @@ namespace {
         return 1;
     }
 
-    // A Scene Lua keeps (engine/libs/luabridge3/PATCHES.md, change 11): stale once unloaded
+    // A Scene Lua keeps (engine/libs/luabridge3/PATCHES.md, change 12): stale once unloaded
     // (ScriptRuntime::unloadScenes, after its onDestroy calls), as a GameObject handle is
     const luabridge::detail::PointerTokenKind sceneTokenKind = {
         [](const void* scene) { return static_cast<const Scene*>(scene)->getUnloadCount(); },
