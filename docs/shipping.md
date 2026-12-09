@@ -350,8 +350,27 @@ folders; a plain folder path names everything below it). Exclude From Build appl
 modes and wins over Always Include. The Project window's context menu adds or removes the
 selection with **Exclude From Build** and **Always Include in Build** (each one undo step).
 
-A path a script builds at runtime (`"level" .. n .. ".png"`) is the one reference the build
-cannot see: put those files in Always Include. The Build Report (Window > Analysis > Build Report,
+A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
+keeps every asset it may name (more ships, never less):
+
+- a concatenation that starts with a literal from the assets root (`"/ui/icons/" .. name ..
+  ".png"`, `"asset://sfx/" .. id`), the same rule `find_references` lists as `runtime_paths`;
+- an assets-relative one (`"levels/level" .. n .. ".png"`) when it is handed to a loader
+  (`Texture`, `loadTextureFromFile`, `loadSound`, `loadModel`, `loadGLTF`, `loadOBJ`, the
+  `set...Texture` setters, `DataAsset.load`), directly or through a local assigned it once, or
+  when its literal end is an asset's extension. Text such as `"score: " .. n` is never a path;
+- a literal that a local assigned once holds counts as written (`local DIR = "/ui/"` then
+  `DIR .. "icons/" .. name`).
+
+The pattern must name a folder below the assets folder and a folder or a name start in it. A
+shorter one (`"/" .. name`, `"/ui/" .. name`, `name .. ".png"`) is too broad to tell: the build
+keeps everything it may name and warns `W-RUNTIME-PATH-BROAD` with the script, line, count and
+size; name the folder in the script, or leave out what the game never loads with Exclude From
+Build. The Build Report lists every pattern under "Kept: possibly loaded by a path built at
+runtime" (`runtime_paths_kept` in `build-report.json`). What the index cannot see still needs
+Always Include: scene names (`SceneManager.loadScene(name .. n)`; the build's scene list
+decides), `require` (Lua sources ship whole), paths C++ or a data file builds, and paths put
+together across files or functions. The Build Report (Window > Analysis > Build Report,
 `build-report.json` next to the build) lists every asset left out with its size and its reason
 (`unreferenced`, or `excluded: <glob>`), and `build_project` gives `stripped_count` and
 `stripped_bytes`. A **Development Build** also lists them in `content-manifest.json`: when the
