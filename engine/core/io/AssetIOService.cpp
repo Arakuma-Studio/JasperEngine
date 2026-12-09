@@ -556,10 +556,10 @@ AssetIOService::IOStats AssetIOService::stats() const{
     for (size_t level = 0; level < kIOPriorityCount; level++){
         result.queuedByPriority[level] = (uint32_t)queues[level].size();
         for (const IoRequest* io : queues[level])
-            result.inFlight.push_back({io->id, io->request.path, io->request.priority, false});
+            result.inFlight.push_back({io->id, io->request.path, io->request.priority, false, io->request.cancel.getState()});
     }
     for (const IoRequest* io : claimedReads)
-        result.inFlight.push_back({io->id, io->request.path, io->request.priority, true});
+        result.inFlight.push_back({io->id, io->request.path, io->request.priority, true, io->request.cancel.getState()});
     result.readers = (int)readers.size();
     result.inlineMode = inlineMode;
     result.running = running;

@@ -235,6 +235,7 @@ void applySettings(const PlayerConfig& game) {
     // Project Settings > Time and Input > Simulate Touch From Mouse, before the first scene's init (S95 REQ-12, REQ-13)
     Engine::setProjectUpdateTime(game.fixedTimestep);
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));
+    Engine::setSmoothStartFrames(game.smoothStartFrames);
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);

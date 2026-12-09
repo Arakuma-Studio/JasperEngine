@@ -3742,6 +3742,21 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+        {
+            Setting s;
+            s.key = "time.smooth_start_frames";
+            s.type = "int";
+            s.description = "Frames after each scene load whose delta is capped at the fixed step (Time.smoothStartFrames; "
+                            "default 0, off): a slow frame then is slow motion, not a jump.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getSmoothStartFrames()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                long long v;
+                if (!readInt(value, 0, Project::maxSmoothStartFrames, v, error)) return false;
+                if (apply) ctx.project()->setSmoothStartFrames(static_cast<int>(v));
+                return true;
+            };
+            add(std::move(s));
+        }
 
         // Input > Gamepad Cursor (GamepadCursor's project values)
         {
@@ -5249,6 +5264,7 @@ const Placement placements[] = {
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},
+    {"time.smooth_start_frames", "Time", "", "Smooth Start Frames", "time smooth start load scene hitch teleport delta cap frames"},
     {"input.gamepad_cursor.speed", "Input", "Gamepad Cursor", "Cursor Speed", "gamepad cursor pointer virtual mouse stick speed"},
     {"input.gamepad_cursor.acceleration_time", "Input", "Gamepad Cursor", "Acceleration Time", "gamepad cursor pointer acceleration ramp"},
     {"input.gamepad_cursor.slow_over_controls", "Input", "Gamepad Cursor", "Slow Over Controls", "gamepad cursor pointer slow buttons aim"},

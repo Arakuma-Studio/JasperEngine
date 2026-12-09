@@ -113,6 +113,8 @@ namespace jasperengine::player {
         // Project Settings > Time, seconds: the fixed step and the frame delta cap
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;
+        // Smooth Start Frames (Time.smoothStartFrames): 0 off
+        int smoothStartFrames = 0;
         // Project Settings > Scripting > Shared Script Modules (#565, LuaBinding::setSharedScriptModules);
         // "scripting" written only when on
         bool sharedScriptModules = false;

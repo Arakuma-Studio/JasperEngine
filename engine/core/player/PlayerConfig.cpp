@@ -142,8 +142,10 @@ json PlayerConfig::toJson() const {
     if (simulateTouchFromMouse)
         out["input"]["simulateTouchFromMouse"] = true;
     // (only when set: a game at the defaults keeps its file)
-    if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime)
+    if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime || smoothStartFrames != 0) {
         out["time"] = {{"fixedTimestep", fixedTimestep}, {"maximumDeltaTime", maximumDeltaTime}};
+        if (smoothStartFrames != 0) out["time"]["smoothStartFrames"] = smoothStartFrames;
+    }
     if (sharedScriptModules)
         out["scripting"] = {{"sharedModules", true}};
     if (!localization.empty()) out["localization"] = localization;
@@ -389,6 +391,8 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             };
             config.fixedTimestep = seconds("fixedTimestep", config.fixedTimestep);
             config.maximumDeltaTime = seconds("maximumDeltaTime", config.maximumDeltaTime);
+            if (const auto frames = time->find("smoothStartFrames"); frames != time->end() && frames->is_number_integer())
+                config.smoothStartFrames = std::clamp(frames->get<int>(), 0, 1000);
         }
         if (const auto voxel = in.find("voxel"); voxel != in.end()) {
             config.voxelMaxDimension = voxel->value("maxDimension", 0);
