@@ -19946,6 +19946,7 @@ void RenderSystem::update(double dt){
     // what the Visual Effects' ribbons load with (drawVfxRibbon)
     vfxPipelines = pipelines;
 #endif
+    particlePipelines = pipelines;
     updateParticleRenders(pipelines);
     // UI elements and UI particles under a FLATTEN Canvas Group draw into an offscreen layer:
     // with any group in the scene (a script can switch one to FLATTEN) they also load the
