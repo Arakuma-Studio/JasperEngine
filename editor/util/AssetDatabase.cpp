@@ -1007,12 +1007,13 @@ bool editor::AssetDatabase::writeInFileIdentityOnce(const fs::path& assetPath, c
         return false;
     }
     // in the bytes this edit starts from: a GUID the file holds now (it was being written when it was
-    // first read: truncated, then written) is its own, and a file another program is still writing
-    // gets nothing put into it
+    // first read: truncated, then written) is its own; and a file that is empty or does not parse is
+    // not that asset yet, whatever its age (a slow writer, a checkout under load): nothing is put
+    // into it, or published over the bytes its writer is still adding to the file
     if (yieldToFile) {
         bool parses = false;
         const Guid held = heldInFileGuid(fullPath, text, parses);
-        if ((!held.isNull() && held != guid) || (!parses && metaBeingWritten(read))) {
+        if ((!held.isNull() && held != guid) || !parses) {
             *yielded = true;
             return false;
         }
@@ -1423,13 +1424,22 @@ void editor::AssetDatabase::stampAfterIdentityWrite(Entry& entry, bool written) 
 }
 
 void editor::AssetDatabase::forgetStampOfUnsettled(Entry& entry, bool unsettled) const {
-    // an in-file identity that could not be read or written (the file was being written): the next
-    // refresh reads the file again, whatever its stamp, and settles it as it is then
+    // an in-file identity that could not be read or written (an empty file, or one still being
+    // written): the stamp of the bytes that did not parse, so the next refresh reads the file once it
+    // changes; when it parses by now (its writer finished meanwhile) the stamp is left unknown, so
+    // the next refresh reads it at once
     if (!unsettled || AssetTypes::info(entry.type).identity != AssetIdentity::InFile) {
         return;
     }
-    entry.writeTime = fs::file_time_type{};
-    entry.size = 0;
+    statFile(entry.path, entry.writeTime, entry.size);
+    std::string text;
+    bool parses = false;
+    const fs::path fullPath = AssetTypes::identityFileOf(projectPath / entry.path);
+    if (assetio::readFile(fullPath, text)) heldInFileGuid(fullPath, text, parses);
+    if (parses) {
+        entry.writeTime = fs::file_time_type{};
+        entry.size = 0;
+    }
 }
 
 bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, bool* yielded) const {

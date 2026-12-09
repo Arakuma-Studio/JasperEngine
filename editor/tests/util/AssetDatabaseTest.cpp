@@ -816,6 +816,27 @@ TEST_F(AssetDatabaseTest, AFileFirstSeenEmptyGetsNoWriteAndItsGuidOnceComplete){
     }
 }
 
+TEST_F(AssetDatabaseTest, AFileLeftEmptyLongerThanAMomentIsStillNotWrittenTo){
+    for (const InFileKind& kind : inFileKinds) {
+        SCOPED_TRACE(kind.name);
+        TempDir dir;
+        AssetDatabase db;
+        dir.write(kind.name, kind.complete(assetDatabaseGuidA));
+        db.open(dir.path());
+        // a slow writer: truncated, and nothing more written for a long while
+        dir.write(kind.name, "");
+        touchOld(dir.file(kind.name));
+        db.refresh();
+        db.refresh();
+        EXPECT_EQ(dir.read(kind.name), "") << "no GUID line is put into a file that is not that asset yet";
+        EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA) << "it keeps its identity meanwhile";
+        dir.write(kind.name, kind.complete(assetDatabaseGuidA));
+        db.refresh();
+        EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA);
+        EXPECT_EQ(dir.read(kind.name), kind.complete(assetDatabaseGuidA)) << "the writer's bytes, untouched";
+    }
+}
+
 TEST_F(AssetDatabaseTest, AFileWithoutAGuidOrWithAnInvalidOneStillGetsANewOneWritten){
     for (const InFileKind& kind : inFileKinds) {
         SCOPED_TRACE(kind.name);

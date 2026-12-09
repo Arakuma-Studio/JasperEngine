@@ -137,9 +137,9 @@ namespace jasperengine::editor {
         // In-file identity with the former GUIDs (`formerGuids:` right after `guid:`); a flow
         // style document is parsed when read and written again in block style, identity first
         static bool readInFileIdentity(const std::filesystem::path& fullPath, Guid& guid, std::vector<Guid>& formerGuids);
-        // `yieldToFile` (a new identity the database chose): nothing is written over a valid GUID the
-        // file holds by now, nor into a file modified moments ago that does not parse yet (another
-        // program is writing it); false and *yielded set, as writeIdentity's metas
+        // `yieldToFile` (an identity the database chose): nothing is written over a valid GUID the file
+        // holds by now, nor into a file that is empty or does not parse (another program is writing
+        // it, or it is not that asset yet); false and *yielded set, as writeIdentity's metas
         static bool writeInFileIdentity(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
                                         bool yieldToFile = false, bool* yielded = nullptr);
 
@@ -452,8 +452,8 @@ namespace jasperengine::editor {
         // right after the write), the stamp is left unknown so the next refresh reads it again
         // instead of taking that save as identified.
         void stampAfterIdentityWrite(Entry& entry, bool written) const;
-        // `unsettled` (a yielded in-file identity that adoptFileIdentity could not read): the stamp
-        // is left unknown, so the next refresh reads the file again
+        // `unsettled` (a yielded in-file identity that adoptFileIdentity could not read): the next
+        // refresh reads the file again once it changes, or at once when it parses by now
         void forgetStampOfUnsettled(Entry& entry, bool unsettled) const;
         // Sub-assets of a model file matched against the ones it had (§6.4)
         bool refreshSubAssets(Entry& entry, const Entry* previous) const;
