@@ -84,6 +84,7 @@ we can. Specs describe WHAT and the acceptance bar, not a step-by-step implement
 | S20 | Particles: processor stack, forces, collisions, trails, sub-emitters, render modes, fixed tick, prewarm, scrub; high performance | 2 |
 | S21 | Animation: blend spaces, state machine, layers/masks/additive, montages, IK, root motion, events, retargeting, curve editor | 2 |
 | S22 | Gameplay: Jolt character controller, buoyancy + CPU waves, input edge queries & action maps | 2 |
+| [physics-gameplay-volumes](physics-gameplay-volumes.md) | Physics gameplay volumes and surfaces: launch solver and `predictTrajectory`, Launch Pad (2D, 3D), Area and Surface Effectors (2D, 3D) with Affected By Effectors on controllers, per-part physics materials (Mesh Collider slots, Terrain Layers) in casts and contacts, debug view by material, `query_physics` trajectory | Physics gameplay (spec-first) |
 | S23 | Scripting: Lua hot reload in Play, native toolchain fingerprint, compile status, script editor menus, graph data model, numeric expressions, console click-to-source, single JSON API description | 2 |
 | S24 | Undo: names, depth cap, Esc-cancel, selection undo, one timeline, history panel, play-mode change review | 1 |
 | S25 | Editor search & organisation: command palette, layout presets, asset filters/labels, smart folders, settings search, bookmarks, rebindable shortcuts | 3 |
