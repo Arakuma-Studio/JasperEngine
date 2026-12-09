@@ -654,6 +654,25 @@ TEST(StreamMigrations, PrefabV11To12NamesRotations){
     EXPECT_EQ(streamMigrationsNamed(root["children"][0]["components"]["transform"]["rotation"]), kStreamMigrationsYaw);
 }
 
+// A prefab of version 1 or 2 runs no step of the table (Prefab::loadRegistry converts its layout and
+// tells it by its version), but its rotations are named all the same: in the block style older tools
+// wrote too, and in a version 1 file that is one GameObject
+TEST(StreamMigrations, LegacyPrefabNamesRotations){
+    YAML::Node prefab = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/prefab-v2-rotations.prefab")));
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Prefab, prefab);
+    EXPECT_FALSE(result.migrated());
+    EXPECT_EQ(prefab["version"].as<int>(), 2) << "the legacy layout is told by its version";
+    const YAML::Node keep = prefab["members"][0];
+    EXPECT_EQ(streamMigrationsNamed(keep["components"]["transform"]["rotation"]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(keep["components"]["transform"]["billboardRotation"]), kStreamMigrationsYaw);
+    EXPECT_EQ(streamMigrationsNamed(keep["children"][0]["components"]["transform"]["rotation"]), kStreamMigrationsYaw);
+
+    YAML::Node single = YAML::Load("{type: Entity, entity: 1050, name: Gem, components: {transform: {rotation: [0.9238795, 0, 0.3826834, 0]}}}");
+    StreamMigrations::migrate(DocumentKind::Prefab, single);
+    EXPECT_FALSE(single["version"]);
+    EXPECT_EQ(streamMigrationsNamed(single["components"]["transform"]["rotation"]), kStreamMigrationsYaw);
+}
+
 // the clipboard text of an older editor (version 1) holds a component's rotations as [w, x, y, z]
 TEST(StreamMigrations, ComponentValueRotationsByName){
     YAML::Node value = YAML::Load("{type: static, colliders: [{type: box, rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]}]}");

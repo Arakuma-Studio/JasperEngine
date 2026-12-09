@@ -202,6 +202,25 @@ TEST(Migrations, FourNumbersInACurrentFileAreRefused) {
     EXPECT_EQ(decoded.report.dropped(), 1u);
 }
 
+// A prefab of version 2 (before the root-GameObject layout) loads its rotations as the [w, x, y, z]
+// it was written in, with nothing to report: they were refused as four numbers and kept as authored
+TEST(Migrations, LegacyPrefabRotationsRead) {
+    LoadReport report;
+    Prefab prefab;
+    {
+        ScopedLoadReport scope(report);
+        prefab.loadRegistry(DocumentFiles::read(fixture("migrations/prefab-v2-rotations.prefab"), DocumentKind::Prefab).root, "Castle");
+    }
+    EXPECT_TRUE(report.empty()) << report.issues.size();
+    ASSERT_TRUE(prefab.registry);
+    ASSERT_TRUE(prefab.registry->findComponent<Transform>(1001));
+    ASSERT_TRUE(prefab.registry->findComponent<Transform>(1002));
+    EXPECT_EQ(prefab.registry->getComponent<Transform>(1001).rotation, kMigrationsTurn);
+    EXPECT_EQ(prefab.registry->getComponent<Transform>(1001).billboardRotation, kMigrationsYaw);
+    EXPECT_EQ(prefab.registry->getComponent<Transform>(1002).rotation, kMigrationsYaw);
+    EXPECT_TRUE(prefab.needsUpgrade);
+}
+
 // #570: a scene of format 12 loads its On-Screen Stick's Background and Handle with Ignore Scissor,
 // so the knob at full tilt is drawn whole, and only those two; the save keeps it
 TEST(Migrations, OldStickKnobsAreNotClipped) {

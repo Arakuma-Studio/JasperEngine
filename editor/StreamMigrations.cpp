@@ -1257,6 +1257,13 @@ MigrationResult StreamMigrations::migrate(DocumentKind kind, YAML::Node& root){
     result.versionCurrent = currentVersion(kind);
     if (!root || !root.IsMap() || result.newer() || result.versionRead == result.versionCurrent)
         return result;
+    // A prefab of version 1 or 2 runs no step: Prefab::loadRegistry converts its layout, which it
+    // tells by that version, so the file keeps it. Its rotations are [w, x, y, z] all the same, and
+    // the decoder takes only named ones (#579)
+    if (kind == DocumentKind::Prefab && result.versionRead < table(kind).front().from){
+        nameRotationsBelow(root);
+        return result;
+    }
 
     int version = result.versionRead;
     for (const Migration& migration : table(kind)){
