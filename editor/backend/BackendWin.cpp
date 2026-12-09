@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "Backend.h"
+#include "AppSettings.h"
+#include "Out.h"
 #include "diag/HangWatchdog.h"
 #include "EditorHost.h"
 #include "EditorFrame.h"
@@ -12,7 +14,9 @@
 #include "renderer/Renderer.h"
 #include "util/ImePreedit.h"
 #include "util/DoubleClicks.h"
+#include "util/FileUtils.h"
 #include "util/PointerGestures.h"
+#include "util/TextEncoding.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -46,6 +50,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -679,6 +684,37 @@ void shutdownWindow() {
     nativeWindowHandle = {};
 }
 
+// Why the editor could not start, written to editor.log and stderr at once and, when the start
+// fails, shown to a user who started it from Explorer: such a process has no stderr, and it ended
+// with no window and only the log's banner
+std::string startupFailure;
+
+void startupError(const std::string& reason) {
+    startupFailure = reason;
+    editor::Out::error("%s", reason.c_str());
+    // once the Console window exists the terminal gets no log lines: an MCP client or a shell
+    // still reads why the editor stopped there
+    if (!editor::Out::consoleSinkId()) {
+        std::fprintf(stderr, "Error: %s\n", reason.c_str());
+        std::fflush(stderr);
+    }
+}
+
+int failStartup() {
+    std::string message = "JasperEngine could not start.\n\n";
+    message += startupFailure.empty() ? std::string("The editor window could not be created.") : startupFailure;
+#if !defined(SOKOL_VULKAN)
+    if (startupFailure.find("OpenGL") != std::string::npos) {
+        message += "\n\nThe editor needs OpenGL 4.1. Install the graphics card maker's driver (NVIDIA, AMD or "
+                   "Intel), not the one Windows Update or a remote desktop session provides.";
+    }
+#endif
+    const std::filesystem::path log = editor::AppSettings::getConfigDirectory() / "editor.log";
+    message += "\n\nDetails: " + editor::FileUtils::pathToUtf8(log);
+    editor::TextEncoding::showErrorWithoutStderr(message);
+    return -1;
+}
+
 // Window-system half of the renderer, see renderer/Renderer.h
 #if defined(SOKOL_VULKAN)
 
@@ -812,13 +848,13 @@ editor::RendererPlatform rendererPlatform() {
     platform.createContext = []() {
         HDC deviceContext = GetDC(backend->window);
         if (!deviceContext) {
-            std::fprintf(stderr, "Error: Could not acquire the OpenGL device context.\n");
+            startupError("Could not acquire the OpenGL device context.");
             return false;
         }
         PIXELFORMATDESCRIPTOR descriptor = pixelFormatDescriptor();
         pixelFormat = ChoosePixelFormat(deviceContext, &descriptor);
         if (!pixelFormat || !SetPixelFormat(deviceContext, pixelFormat, &descriptor)) {
-            std::fprintf(stderr, "Error: No OpenGL pixel format available.\n");
+            startupError("No OpenGL pixel format available.");
             ReleaseDC(backend->window, deviceContext);
             return false;
         }
@@ -827,12 +863,12 @@ editor::RendererPlatform rendererPlatform() {
         // wglCreateContextAttribsARB is only reachable through a current context
         HGLRC legacy = wglCreateContext(deviceContext);
         if (!legacy) {
-            std::fprintf(stderr, "Error: Could not create an OpenGL context.\n");
+            startupError("Could not create an OpenGL context.");
             return false;
         }
         if (!wglMakeCurrent(deviceContext, legacy)) {
             wglDeleteContext(legacy);
-            std::fprintf(stderr, "Error: Could not activate the OpenGL context.\n");
+            startupError("Could not activate the OpenGL context.");
             return false;
         }
         auto createContext = wglProc<CreateContextAttribsProc>(
@@ -865,12 +901,12 @@ editor::RendererPlatform rendererPlatform() {
         wglMakeCurrent(nullptr, nullptr);
         if (!glContext) {
             wglDeleteContext(legacy);
-            std::fprintf(stderr, "Error: Could not create an OpenGL 4.1 core context.\n");
+            startupError("Could not create an OpenGL 4.1 core context.");
             return false;
         }
         wglDeleteContext(legacy);
         if (!wglMakeCurrent(deviceContext, glContext)) {
-            std::fprintf(stderr, "Error: Could not activate the OpenGL 4.1 context.\n");
+            startupError("Could not activate the OpenGL 4.1 context.");
             return false;
         }
         swapIntervalEXT = wglProc<SwapIntervalProc>("wglSwapIntervalEXT");
@@ -995,14 +1031,14 @@ int editor::Backend::init(int argc, char* argv[]) {
     if (!initializeWindow(initialWidth, initialHeight,
                           app.getInitialWindowMaximized())) {
         shutdownWindow();
-        return -1;
+        return failStartup();
     }
     processMessages(0.0);
 
     if (NFD_Init() != NFD_OKAY) {
-        std::fprintf(stderr, "Error: NFD_Init failed: %s\n", NFD_GetError());
+        startupError(std::string("The file dialogs could not start (NFD_Init): ") + NFD_GetError());
         shutdownWindow();
-        return -1;
+        return failStartup();
     }
 
     IMGUI_CHECKVERSION();
@@ -1013,7 +1049,7 @@ int editor::Backend::init(int argc, char* argv[]) {
         ImGui::DestroyContext();
         NFD_Quit();
         shutdownWindow();
-        return -1;
+        return failStartup();
     }
     ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
     backend->createImGuiWindow = platformIO.Platform_CreateWindow;
@@ -1033,7 +1069,7 @@ int editor::Backend::init(int argc, char* argv[]) {
         NFD_Quit();
         backend->renderer.reset();
         shutdownWindow();
-        return -1;
+        return failStartup();
     }
     processMessages(0.0);
 
