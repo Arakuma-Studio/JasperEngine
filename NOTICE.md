@@ -9,6 +9,8 @@ JasperEngine is a fork of [Doriax](https://github.com/doriaxengine/doriax) by Ed
 
 Bundled third-party libraries under `libs/`, `engine/libs/`, and `engine/libs/shadercompiler/libs/` keep their own licenses. Every one of them has a row below and a licence file in its directory; `tools/ci/check-notices.py` checks both in CI. The editor install carries this file, `LICENSE` and a `licenses/` folder with each shipped library's licence file (`<library>-LICENSE`); exported games get theirs from the export pipeline (S30).
 
+The Windows editor also ships Microsoft's Visual C++ runtime DLLs (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, from Visual Studio's `VC\Redist\MSVC`) beside its executables, as the Visual Studio license allows for its redistributable code.
+
 Libraries of the engine, the editor and the tools:
 
 | Library | Version | Location | License | Used for |
