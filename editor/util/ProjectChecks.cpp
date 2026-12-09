@@ -207,6 +207,10 @@ bool editor::ProjectChecks::isInSkippedDir(const fs::path& relative) {
     return false;
 }
 
+bool editor::ProjectChecks::isInNonAssetFolder(const fs::path& projectRoot, const fs::path& file) {
+    return isInSkippedDir(editor::FileUtils::pathFromUtf8(projectRelative(projectRoot, file)));
+}
+
 bool editor::ProjectChecks::readFile(const fs::path& path, std::string& content) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
@@ -2041,6 +2045,7 @@ editor::ProjectChecks::SynthesisCheck editor::ProjectChecks::checkSynthesisRecip
     std::set<fs::path> givenPngs;
     if (files.empty()) {
         for (const fs::path& png : findProjectFiles(projectRoot, {".png"})) {
+            if (isInNonAssetFolder(projectRoot, png)) continue;
             if (std::optional<Json> recipe = recipeOf(png)) checked.push_back({png, *recipe});
         }
     } else {
@@ -2057,7 +2062,7 @@ editor::ProjectChecks::SynthesisCheck editor::ProjectChecks::checkSynthesisRecip
         if (!givenSources.empty()) {
             // the textures made from the given files
             for (const fs::path& png : findProjectFiles(projectRoot, {".png"})) {
-                if (givenPngs.count(png.lexically_normal())) continue;
+                if (givenPngs.count(png.lexically_normal()) || isInNonAssetFolder(projectRoot, png)) continue;
                 std::optional<Json> recipe = recipeOf(png);
                 if (!recipe) continue;
                 bool uses = false;

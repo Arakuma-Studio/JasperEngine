@@ -6,7 +6,7 @@ or an agent without an MCP client:
 ```sh
 jasperengine-editor call --project ~/games/demo create-entity --name Box --type box
 jasperengine-editor call --port 47615 set_properties --entity Player/Gun --values transform='{"position":[0,1,0]}'
-jasperengine-editor call --json --wait-job --port 47615 build_project '{"mode":"desktop","build_type":"Release"}'
+jasperengine-editor call --json --port 47615 build_project '{"mode":"desktop","build_type":"Release"}'
 jasperengine-editor call screenshot --view game --image-dir build/shots
 printf '%s\n' '{"tool":"create_scene","arguments":{"name":"A"}}' '{"tool":"save_scene","arguments":{"path":"scenes/A"}}' \
   | jasperengine-editor batch --project ~/games/demo --atomic
@@ -38,13 +38,14 @@ Options go **before** the tool name; everything after it belongs to the tool (ex
 | `--port N` | the port of a running editor (started with `--mcp-port N`, or MCP enabled in Editor Settings) |
 | `--token T` | bearer token; else `JASPER_MCP_TOKEN`; else `mcp.http_token` of that editor's `settings.yaml` |
 | `--project DIR` | the running editor that has DIR open, else a one-shot headless editor on DIR |
-| `--timeout S` | seconds per call (default 120); then the CLI cancels the call and exits 3 |
+| `--timeout S` | give up after S seconds and exit 3 (the CLI cancels the request). Default 120 s for the tool's reply (or the tool's own `timeout_seconds` and 30 s), and no limit while a job this call started is running; an explicit value bounds the whole call, its jobs included |
 | `--json` | exactly one JSON envelope line per call on stdout |
 | `--structured` | print `structuredContent` (indented JSON) instead of the text |
 | `--quiet` | no progress or status lines on stderr |
 | `--dry-run` | convert and validate, print `{"tool", "arguments"}`, contact no editor |
 | `--image-dir D` | where images go (default `.`) |
-| `--wait-job` | when the call started a job (`job_id`, status `running`), poll `get_job` every 500 ms until it ends |
+| `--no-wait` | return a job the call started while it still runs (exit 0), for an editor that stays open; with a one-shot editor it is a usage error (exit 2) |
+| `--wait-job` | accepted for old scripts: waiting is the default ([Jobs](#jobs)) |
 | `--client NAME` | who the calls are; else `JASPER_MCP_CLIENT`. `play` start saves only the scenes its own client changed (others play unsaved); every `call` without a name is one client, so two agents that share an editor each name themselves |
 
 ## Which editor answers
@@ -118,7 +119,7 @@ A version mismatch between the CLI and the editor is a warning on stderr.
 
   ```json
   {"ok": true, "exit_code": 0, "code": null, "tool": "create_entity", "text": "...", "structured": {...},
-   "images": [{"path": "screenshot-1.png", "mime_type": "image/png", "bytes": 48213}], "error": null,
+   "images": [{"path": "screenshot-1.png", "mime_type": "image/png", "bytes": 48213}], "error": null, "job": null,
    "editor": {"url": "http://127.0.0.1:47615/mcp", "pid": 4242, "project": "/home/me/games/demo", "spawned": false, "version": "v1.4.0"}}
   ```
 
@@ -131,9 +132,9 @@ A version mismatch between the CLI and the editor is a warning on stderr.
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 1 | the tool answered with an error (refusals such as busy, play mode or an open dialog included); a `--wait-job` job that failed or was cancelled |
+| 1 | the tool answered with an error (refusals such as busy, play mode or an open dialog included); a job the call waited for that failed or was cancelled |
 | 2 | usage: a bad option, flag or value, an unknown tool, several editors and no target |
-| 3 | connection: refused, wrong token (401/403), unknown session, timeout (after `notifications/cancelled`), Ctrl-C, the one-shot editor failed to start, `project_locked` |
+| 3 | connection: refused, wrong token (401/403), unknown session, timeout (after `notifications/cancelled`), Ctrl-C, the one-shot editor failed to start, `project_locked`; with a job still running, the `--json` envelope's `job` is `{"id": ..., "status": "running"}` |
 | 4 | internal: malformed JSON-RPC, an unsupported protocol version, an unexpected error |
 
 When the editor stops answering during a call, the exit-3 message says why: a one-shot editor's exit
@@ -142,14 +143,34 @@ stderr, or that it closed its output while it still runs; an attached (HTTP) edi
 runs, and when it does not, the end of its `editor.log` (its stderr is not the CLI's to read).
 
 A tool can set the exit code of a successful call: an integer `cli_exit` (1 to 125) in its
-`structuredContent` (or in a `--wait-job` job's result) becomes the exit code. `apply_palette
+`structuredContent` (or in the result of a job the call waited for) becomes the exit code. `apply_palette
 --measure-only` sets it from its verdict, as the pixel-art checks do: 0 `clean`, 3 `fixable`, 4
 `needs_person` (and 2 for a usage error, as every call). Those numbers are also the CLI's
 `connection` and `internal` codes: in a script, tell them apart with `--json`, whose `code` is
 `"tool_exit"` for the tool's own code (and `ok` true), or by the verdict on stdout. `batch` does not
 stop at a tool's own exit code.
 
-Ctrl-C during `--wait-job` sends `cancel_job` for the job, then exits 3.
+## Jobs
+
+A tool that starts a long operation (a build, bake, import, test run, recording...) replies with
+its `job_id` and status `running` when its own `wait` is false or its `timeout_seconds` runs out.
+`call` never exits with such a job still running: it polls `get_job` every 500 ms until the job
+ends, prints the job's end as the call's result (its exit code: 0 succeeded, 1 failed or
+cancelled), and on stderr says once that it waits and then the job's progress as it changes.
+
+- A one-shot editor (`--project` with no editor open) stops every job when it closes, so `call`
+  also waits for the jobs that started during the call without being named in its reply (an FBX
+  import, a scene cook). Ctrl-C, or an explicit `--timeout` running out, asks the editor to cancel
+  the job and exits 3.
+- An attached editor keeps its jobs: Ctrl-C, or an explicit `--timeout` running out, stops
+  waiting and exits 3 with the job left running; the message names the job for `get_job` and
+  `cancel_job`. `--no-wait` returns the running job at once with exit 0.
+- A tool's own `wait` and `timeout_seconds` decide only when the tool replies, not when `call`
+  returns. `batch` follows the same rule per line (`--atomic`: per call of the batch).
+- `render_ui_frames --watch` waits until Ctrl-C, which cancels the watch.
+
+The `--json` envelope's `job` is `{"id", "status"}` of the job the call waited for (`null` when
+there was none): status `running` only when the call gave up on it (exit 3).
 
 ## batch
 

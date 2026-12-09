@@ -18,9 +18,11 @@
 #include "texture/TextureDecode.h"
 #include "texture/TextureEncoders.h"
 #include "texture/TexturePrepare.h"
+#include "util/PngWriter.h"
 
 #include <cmath>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -115,6 +117,72 @@ namespace {
         double floor;
     };
 
+    std::string pngChunk(const char* type, const std::string& data){
+        std::string chunk;
+        for (int shift = 24; shift >= 0; shift -= 8)
+            chunk += (char)((data.size() >> shift) & 0xff);
+        chunk += std::string(type, 4) + data;
+        uint32_t crc = 0xffffffffu;
+        for (size_t i = 4; i < chunk.size(); i++){
+            crc ^= (uint8_t)chunk[i];
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        }
+        crc ^= 0xffffffffu;
+        for (int shift = 24; shift >= 0; shift -= 8)
+            chunk += (char)((crc >> shift) & 0xff);
+        return chunk;
+    }
+
+    // An RGBA8 PNG with stored (uncompressed) deflate blocks and an iTXt chunk holding `recipe`,
+    // as a title-art bake carries its recipe: another file than writePng's for the same pixels
+    bool writeTestPng(const fs::path& path, const CorpusImage& image, const std::string& recipe){
+        std::string raw;
+        for (int y = 0; y < image.height; y++){
+            raw += '\0';
+            raw.append(reinterpret_cast<const char*>(image.rgba.data()) + (size_t)y * image.width * 4, (size_t)image.width * 4);
+        }
+        std::string zlib = "\x78\x01";
+        for (size_t at = 0; at < raw.size() || at == 0; at += 65535){
+            const size_t length = std::min<size_t>(65535, raw.size() - at);
+            zlib += (char)(at + length >= raw.size() ? 1 : 0);
+            zlib += (char)(length & 0xff);
+            zlib += (char)(length >> 8);
+            zlib += (char)(~length & 0xff);
+            zlib += (char)((~length >> 8) & 0xff);
+            zlib += raw.substr(at, length);
+        }
+        uint32_t s1 = 1, s2 = 0;
+        for (char ch : raw){
+            s1 = (s1 + (uint8_t)ch) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        const uint32_t adler = (s2 << 16) | s1;
+        for (int shift = 24; shift >= 0; shift -= 8)
+            zlib += (char)((adler >> shift) & 0xff);
+        std::string header;
+        for (uint32_t value : {(uint32_t)image.width, (uint32_t)image.height})
+            for (int shift = 24; shift >= 0; shift -= 8)
+                header += (char)((value >> shift) & 0xff);
+        header += std::string("\x08\x06\x00\x00\x00", 5);
+        const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + pngChunk("IHDR", header) +
+                                pngChunk("iTXt", std::string("jasperengine.recipe\0\0\0\0\0", 24) + recipe) + pngChunk("IDAT", zlib) +
+                                pngChunk("IEND", std::string());
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(png.data(), (std::streamsize)png.size());
+        return (bool)out;
+    }
+
+    bool readTestFile(const fs::path& path, std::string& out){
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return false;
+        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return true;
+    }
+
     const std::vector<std::string>& colourCorpus(){
         static const std::vector<std::string> names = {"photo", "albedo", "gradient"};
         return names;
@@ -154,7 +222,10 @@ TEST(TextureCookKey, EveryInputChangesIt){
     auto differs = [&](const std::string& key, const char* what){
         EXPECT_TRUE(keys.insert(key).second) << what;
     };
-    differs(TextureCookCache::key(std::string(63, 'a') + "b", settings, TextureFamily::Desktop, choice), "source");
+    differs(TextureCookCache::key(std::string(63, 'a') + "b", settings, TextureFamily::Desktop, choice), "pixels");
+    // under a step the file's own hash joins (the step's outcome reads it, S46 R33)
+    differs(TextureCookCache::key(sha, settings, TextureFamily::Desktop, choice, "step", sha), "step");
+    differs(TextureCookCache::key(sha, settings, TextureFamily::Desktop, choice, "step", std::string(64, 'c')), "the file under a step");
     differs(TextureCookCache::key(sha, settings, TextureFamily::Mobile, choice), "family");
     TextureFormatChoice other = choice;
     other.format = GpuTextureFormat::BC7;
@@ -198,25 +269,143 @@ TEST(TextureCookKey, FollowsTheContentNotTheName){
     EXPECT_EQ(second.plan.key, first.plan.key);
     EXPECT_TRUE(second.cacheHit);
 
-    // one byte of the source: another key
-    std::fstream file(b, std::ios::in | std::ios::out | std::ios::binary);
-    file.seekp(-20, std::ios::end);
-    char byte = 0;
-    file.seekg(-20, std::ios::end);
-    file.read(&byte, 1);
-    byte = (char)(byte ^ 0x01);
-    file.seekp(-20, std::ios::end);
-    file.write(&byte, 1);
-    file.close();
-    // a new mtime too: the source table hashes again
-    fs::last_write_time(b, fs::last_write_time(b) + std::chrono::seconds(2));
+    // one decoded pixel of the source: another key (a byte the decoder does not read, such as
+    // the zlib checksum, no longer is one: owner decision 2026-12-08)
+    CorpusImage image = corpusImage("albedo", 64, 64);
+    image.rgba[0] = (uint8_t)(image.rgba[0] ^ 0x01);
+    const fs::path changedDir = bench.scratch.path / "changed";
+    const fs::path changed = writeCorpusImage(image, changedDir);
     TextureCookPlan plan;
     std::string error;
     TextureCookRequest request;
-    request.source = b;
+    request.source = changed;
     request.settings = settings;
     ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
     EXPECT_NE(plan.key, first.plan.key);
+}
+
+TEST(TextureCookKey, FollowsThePixelsNotTheFileBytes){
+    // the title3d-fixed case: a re-bake writes the same pixels with another editor_version in its
+    // recipe chunk, and another encoder may compress them otherwise
+    CookBench bench("cook-key-pixels");
+    const CorpusImage image = corpusImage("albedo", 64, 64);
+    const fs::path dir = bench.scratch.path / "src";
+    const fs::path a = dir / "a.png", b = dir / "b.png", c = dir / "c.png";
+    ASSERT_TRUE(writeTestPng(a, image, "{\"editor_version\":\"nightly-20261207\"}"));
+    ASSERT_TRUE(writeTestPng(b, image, "{\"editor_version\":\"nightly-20261208\"}"));
+    ASSERT_TRUE(writePng(c, image.width, image.height, 4, image.rgba.data(), image.width * 4, io::Durability::Cache));
+    std::string bytesA, bytesB, bytesC;
+    ASSERT_TRUE(readTestFile(a, bytesA) && readTestFile(b, bytesB) && readTestFile(c, bytesC));
+    ASSERT_NE(bytesA, bytesB);
+    ASSERT_NE(bytesA, bytesC);
+
+    const TextureImportSettings settings = cookSettings(TextureImportType::Default, TextureCookQuality::Normal);
+    const TextureCookResult first = bench.cook(a, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(first.ok) << first.error;
+    EXPECT_FALSE(first.cacheHit);
+    for (const fs::path& other : {b, c}){
+        const TextureCookResult again = bench.cook(other, settings, TextureFamily::Desktop);
+        ASSERT_TRUE(again.ok) << again.error;
+        EXPECT_EQ(again.plan.key, first.plan.key) << other.filename();
+        EXPECT_NE(again.plan.sourceSha256, first.plan.sourceSha256) << other.filename();
+        EXPECT_TRUE(again.cacheHit) << other.filename();
+        // the report's source size is the file's own
+        EXPECT_EQ(again.record.sourceBytes, (uint64_t)fs::file_size(other)) << other.filename();
+    }
+
+    // the same pixels with another import setting: another key
+    const TextureCookResult high = bench.cook(b, cookSettings(TextureImportType::Default, TextureCookQuality::High), TextureFamily::Desktop);
+    ASSERT_TRUE(high.ok) << high.error;
+    EXPECT_NE(high.plan.key, first.plan.key);
+}
+
+TEST(TextureCook, AnUnchangedSourceIsNotDecodedAgain){
+    CookBench bench("cook-decodes");
+    const CorpusImage image = corpusImage("albedo", 64, 64);
+    const fs::path file = bench.scratch.path / "src" / "logo.png";
+    ASSERT_TRUE(writeTestPng(file, image, "{\"editor_version\":\"nightly-20261207\"}"));
+    const TextureImportSettings settings = cookSettings(TextureImportType::Default, TextureCookQuality::Normal);
+    const TextureCookResult first = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(first.ok) << first.error;
+
+    uint64_t decodes = TextureCooker::sourceDecodes(), encodes = TextureCooker::encodes();
+    const TextureCookResult unchanged = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(unchanged.ok) << unchanged.error;
+    EXPECT_TRUE(unchanged.cacheHit);
+    EXPECT_EQ(TextureCooker::sourceDecodes() - decodes, 0u);
+    EXPECT_EQ(TextureCooker::encodes() - encodes, 0u);
+
+    // a re-bake with the same pixels: decoded once to hash them, nothing encoded
+    ASSERT_TRUE(writeTestPng(file, image, "{\"editor_version\":\"nightly-20261208\"}"));
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(2));
+    decodes = TextureCooker::sourceDecodes();
+    encodes = TextureCooker::encodes();
+    const TextureCookResult rebaked = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(rebaked.ok) << rebaked.error;
+    EXPECT_TRUE(rebaked.cacheHit);
+    EXPECT_EQ(rebaked.plan.key, first.plan.key);
+    EXPECT_EQ(TextureCooker::sourceDecodes() - decodes, 1u);
+    EXPECT_EQ(TextureCooker::encodes() - encodes, 0u);
+}
+
+TEST(TextureCookCache, AdoptsAnArtifactCookedUnderTheFileBytesKey){
+    // a cache of an editor before cooks were named by their pixels: its artifacts are reused
+    CookBench bench("cook-legacy");
+    const fs::path file = bench.source("albedo", 64);
+    const TextureImportSettings settings = cookSettings(TextureImportType::Default, TextureCookQuality::Normal);
+    const TextureCookResult first = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(first.ok) << first.error;
+    const TextureCookPlan& plan = first.plan;
+    const std::string legacy = TextureCookCache::legacyKey(plan.sourceSha256, plan.resolved, TextureFamily::Desktop, plan.choice);
+    ASSERT_NE(legacy, plan.key);
+    // move the artifact to the key the editor before named it by
+    TextureCookRecord record = first.record;
+    record.key = legacy;
+    const std::vector<uint8_t> ktx2 = bench.artifact(plan.key);
+    ASSERT_FALSE(ktx2.empty());
+    std::string error;
+    ASSERT_TRUE(bench.cache.store(legacy, ktx2, nullptr, record, error)) << error;
+    for (const char* suffix : {".json", ".ktx2"})
+        fs::remove(bench.cache.artifactPath(plan.key, suffix));
+    ASSERT_FALSE(bench.cache.has(plan.key));
+
+    const uint64_t encodes = TextureCooker::encodes();
+    const TextureCookResult again = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.cacheHit);
+    EXPECT_EQ(again.plan.key, plan.key);
+    EXPECT_EQ(again.record.key, plan.key);
+    EXPECT_EQ(TextureCooker::encodes() - encodes, 0u);
+    EXPECT_EQ(bench.artifact(plan.key), ktx2);
+}
+
+TEST(TextureCookCache, ASourcesEntryWithoutPixelsIsDecodedAgain){
+    // a sources.json of an editor before cooks were named by their pixels
+    CookBench bench("cook-old-sources");
+    const fs::path file = bench.source("albedo", 64);
+    const TextureImportSettings settings = cookSettings(TextureImportType::Default, TextureCookQuality::Normal);
+    const TextureCookResult first = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(first.ok) << first.error;
+    bench.cache.close();
+    const fs::path table = bench.scratch.path / "cache" / "sources.json";
+    std::string text;
+    ASSERT_TRUE(readTestFile(table, text));
+    Json json = Json::parse(text);
+    ASSERT_EQ(json["sources"].size(), 1u);
+    for (Json& entry : json["sources"])
+        entry["analysis"].erase("pixels");
+    std::ofstream(table, std::ios::binary | std::ios::trunc) << json.dump(1);
+    bench.cache.open(bench.scratch.path / "cache", "", 1ull << 32);
+
+    const uint64_t decodes = TextureCooker::sourceDecodes();
+    TextureCookPlan plan;
+    std::string error;
+    TextureCookRequest request;
+    request.source = file;
+    request.settings = settings;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    EXPECT_EQ(TextureCooker::sourceDecodes() - decodes, 1u);
+    EXPECT_EQ(plan.key, first.plan.key);
 }
 
 // ---- AC2 (the cook side): the raw path and an uncompressed cook give the same bytes

@@ -12,8 +12,14 @@ answer) and an empty working directory, which must stay empty (R15).
   enum 2, a wrong token 3, a port nobody listens on 3, a server that answers garbage 4
   (fake_server.py --broken); screenshot writes a PNG named in images[0].path, no base64 out;
 - --timeout 1 on a 5 s wait exits 3 and the editor logs the call cancelled;
-- --wait-job follows a generate_shaders job to its end; SIGINT while waiting cancels the job
-  (cancel_job) and exits 3; build_project --wait-job under JASPER_SLOW_BUILD=1;
+- a call waits for the job it started (owner decision 2026-12-08; --wait-job is the default): it
+  follows a generate_shaders job to its end, with or without --wait-job; SIGINT while waiting on an
+  attached editor exits 3 and leaves the job running; build_project under JASPER_SLOW_BUILD=1;
+- with a synthesize_texture job held unfinished (JASPER_TEST_JOB_HOLD, so on any machine): attached,
+  an explicit --timeout exits 3 with job {id, status: running} and the job still running, --no-wait
+  returns it at once with 0, a plain call waits until it is let go and exits 0; a one-shot editor
+  (`--project` copy) waits likewise, and on --timeout asks the editor to cancel it and exits 3;
+  --no-wait with a one-shot editor is a usage error before any editor starts;
 - batch: 3 lines with the second failing print 2 envelopes and exit 1, with --continue 3;
   a line failing the schema check stops the batch before any call and says nothing ran, with
   --continue it is a usage envelope of its own and the valid lines run (#57); `call batch` with a
@@ -39,15 +45,22 @@ import build_cache
 import harness
 from harness import Editor, HttpSession, free_port, wait_for_port
 
+FIXTURE = harness.REPO / "tools" / "fixtures" / "scene-inputs"
+TEXTURE = "assets/textures/checker.png"
+# a short synthesis whose job replies "running" after 1 s; held, it runs until the hold file goes
+SYNTH = json.dumps({"examples": [TEXTURE], "size": 64, "quality": "draft", "companions": "none", "timeout_seconds": 1})
+
 CI = True
 TIMEOUT = 1200
 PORT = free_port()
 TOKEN = "s31-call-token"
 # test_wait_job_build's game: built with the run's prebuilt glcore runtime (tools/mcp/build_cache.py)
 PREBUILT_PLAYERS = ["glcore-release"]
+# a job does not finish while this file is in its project (JASPER_TEST_JOB_HOLD; a dot file is no asset)
+HOLD = ".job-hold"
 EDITOR = {"create": True, "name": "CallCli", "extra_args": ["--http-port", str(PORT)],
           "settings": {"mcp": {"http_token": TOKEN}},
-          "env": {"JASPER_MCP_TRACE": "1", **build_cache.player_env("glcore", "release")}}
+          "env": {"JASPER_MCP_TRACE": "1", "JASPER_TEST_JOB_HOLD": HOLD, **build_cache.player_env("glcore", "release")}}
 ATTACH = ["--port", str(PORT), "--token", TOKEN]
 
 
@@ -283,9 +296,15 @@ async def test_wait_job(ed: Editor):
     ed.check(p.returncode == 0 and env and env[-1]["structured"]["status"] == "succeeded",
              f"--wait-job: {p.returncode} {p.stdout[-500:]} {p.stderr[-500:]}")
     ed.check("waiting for job" in p.stderr, "it waited for the job")
-    # Ctrl-C while waiting: cancel_job, exit 3
+    # waiting is the default
+    p = await cli.arun("call", *ATTACH, "--json", "generate_shaders", "--output-dir", str(ed.project / "call-cli-shaders3"),
+                       "--wait=false", timeout=900)
+    env = envelopes(p)
+    ed.check(p.returncode == 0 and env and env[-1]["structured"]["status"] == "succeeded" and env[-1]["job"]["status"] == "succeeded",
+             f"without --wait-job: {p.returncode} {p.stdout[-500:]} {p.stderr[-500:]}")
+    # Ctrl-C while waiting on an attached editor: stop waiting, exit 3, the job left to whoever polls it
     proc = await asyncio.create_subprocess_exec(
-        *harness.editor_command(), "call", *ATTACH, "--wait-job", "generate_shaders", "--output-dir", str(ed.project / "call-cli-shaders2"),
+        *harness.editor_command(), "call", *ATTACH, "generate_shaders", "--output-dir", str(ed.project / "call-cli-shaders2"),
         "--wait=false", "--backends", "all", cwd=str(cli.cwd), env=cli.env(),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     seen = ""
@@ -296,10 +315,13 @@ async def test_wait_job(ed: Editor):
         seen += line.decode()
     ed.check("waiting for job" in seen, f"the CLI waits for the job: {seen}")
     job = seen.split("waiting for job", 1)[1].split()[0]
+    ed.check("Ctrl-C stops waiting; the job keeps running" in seen, f"it says Ctrl-C leaves the job: {seen}")
     proc.send_signal(signal.SIGINT)
     rest = await asyncio.wait_for(proc.communicate(), 120)
-    ed.check(proc.returncode == 3 and "cancel job" in rest[1].decode(), f"SIGINT: {proc.returncode} {rest[1].decode()[-400:]}")
+    ed.check(proc.returncode == 3 and "is still running in the editor" in rest[1].decode() and "cancel_job" in rest[1].decode(),
+             f"SIGINT: {proc.returncode} {rest[1].decode()[-400:]}")
     ed.check(await ed.call("get_job", job_id=job) is not None, "the job is known")
+    await ed.call("cancel_job", job_id=job)
     deadline = time.monotonic() + 120
     status = None
     while time.monotonic() < deadline:
@@ -328,6 +350,101 @@ async def test_wait_job_build(ed: Editor):
     ed.check(p.returncode == 0 and env[-1]["structured"]["status"] == "succeeded", f"build: {p.stdout[-800:]}")
     result = env[-1]["structured"].get("result") or {}
     ed.check_eq((result.get("method_used"), result.get("player_id")), ("prebuilt", runtime.name), f"build: {p.stdout[-800:]}")
+
+
+async def wait_job_end(ed: Editor, job: str) -> dict:
+    state: dict = {}
+    for _ in range(600):
+        state = await ed.call("get_job", job_id=job)
+        if state["status"] != "running":
+            break
+        await asyncio.sleep(0.2)
+    return state
+
+
+async def started_waiting(proc: asyncio.subprocess.Process) -> str:
+    """The CLI's stderr up to its "waiting for job" line."""
+    seen = ""
+    while "waiting for job" not in seen:
+        line = await asyncio.wait_for(proc.stderr.readline(), 300)
+        if not line:
+            break
+        seen += line.decode()
+    return seen
+
+
+async def test_held_job_attached(ed: Editor):
+    cli: Cli = S["cli"]
+    (ed.project / TEXTURE).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(FIXTURE / TEXTURE, ed.project / TEXTURE)
+    hold = ed.project / HOLD
+    hold.write_text("")
+    jobs: list[str] = []
+    try:
+        # an explicit --timeout bounds the job too: exit 3, the job named and left running
+        p = await cli.arun("call", *ATTACH, "--json", "--timeout", "4", "synthesize_texture", SYNTH, timeout=120)
+        env = envelopes(p)
+        ed.check(p.returncode == 3 and env and (env[-1].get("job") or {}).get("status") == "running",
+                 f"--timeout with the job running: exit 3 and job running: {p.returncode} {p.stdout[-600:]} {p.stderr[-400:]}")
+        job = env[-1]["job"]["id"]
+        jobs.append(job)
+        ed.check(f'job_id "{job}"' in env[-1]["error"] and "cancel_job" in env[-1]["error"], f"it names the job: {env[-1]['error']}")
+        ed.check_eq((await ed.call("get_job", job_id=job))["status"], "running", "the attached editor keeps the job")
+        # --no-wait: the running job at once
+        p = await cli.arun("call", *ATTACH, "--json", "--no-wait", "synthesize_texture", SYNTH, timeout=120)
+        env = envelopes(p)
+        ed.check(p.returncode == 0 and env and env[-1]["structured"].get("status") == "running" and env[-1]["job"] is None,
+                 f"--no-wait: {p.returncode} {p.stdout[-600:]} {p.stderr[-400:]}")
+        jobs.append(env[-1]["structured"]["job_id"])
+        # a plain call waits until the job ends
+        proc = await asyncio.create_subprocess_exec(
+            *harness.editor_command(), "call", *ATTACH, "--json", "synthesize_texture", SYNTH, cwd=str(cli.cwd), env=cli.env(),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        seen = await started_waiting(proc)
+        ed.check("waiting for job" in seen and proc.returncode is None, f"the call waits for the held job: {seen}")
+        hold.unlink()
+        out, err = await asyncio.wait_for(proc.communicate(), 300)
+        env = [json.loads(line) for line in out.decode().splitlines() if line.strip()]
+        ed.check(proc.returncode == 0 and env and env[-1]["job"]["status"] == "succeeded" and env[-1]["structured"]["status"] == "succeeded",
+                 f"let go, the job ends and the call exits 0: {proc.returncode} {out.decode()[-600:]} {err.decode()[-400:]}")
+    finally:
+        hold.unlink(missing_ok=True)
+        for job in jobs:
+            await wait_job_end(ed, job)
+
+
+async def test_held_job_one_shot(ed: Editor):
+    cli: Cli = S["cli"]
+    project = cli.root / "one shot"
+    shutil.copytree(FIXTURE, project, ignore=shutil.ignore_patterns(".jasperengine"))
+    hold = project / HOLD
+    hold.write_text("")
+    held = {"JASPER_TEST_JOB_HOLD": HOLD}
+    try:
+        # --no-wait: the job would die with the editor; refused before one starts
+        p = await cli.arun("call", "--project", str(project), "--no-wait", "synthesize_texture", SYNTH, extra_env=held, timeout=120)
+        ed.check(p.returncode == 2 and "--no-wait" in p.stderr and "started an editor" not in p.stderr,
+                 f"--no-wait with a one-shot editor: {p.returncode} {p.stderr[-600:]}")
+        # an explicit --timeout runs out: the editor is asked to cancel the job, exit 3
+        p = await cli.arun("call", "--project", str(project), "--json", "--timeout", "8", "synthesize_texture", SYNTH,
+                           extra_env=held, timeout=600)
+        env = envelopes(p)
+        ed.check(p.returncode == 3 and env and (env[-1].get("job") or {}).get("status") == "running"
+                 and "asked the editor to cancel" in env[-1]["error"],
+                 f"one-shot --timeout with the job running: {p.returncode} {p.stdout[-600:]} {p.stderr[-600:]}")
+        # without --timeout it waits until the job ends
+        proc = await asyncio.create_subprocess_exec(
+            *harness.editor_command(), "call", "--project", str(project), "--json", "synthesize_texture", SYNTH, cwd=str(cli.cwd),
+            env=cli.env(held), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        seen = await started_waiting(proc)
+        ed.check("waiting for job" in seen and "Ctrl-C cancels it" in seen, f"the one-shot call waits for the held job: {seen}")
+        hold.unlink()
+        out, err = await asyncio.wait_for(proc.communicate(), 300)
+        env = [json.loads(line) for line in out.decode().splitlines() if line.strip()]
+        ed.check(proc.returncode == 0 and env and env[-1]["job"]["status"] == "succeeded",
+                 f"let go, the one-shot call exits 0 with the job's end: {proc.returncode} {out.decode()[-600:]} {err.decode()[-600:]}")
+    finally:
+        hold.unlink(missing_ok=True)
 
 
 def batch_lines(*calls: tuple[str, dict]) -> str:

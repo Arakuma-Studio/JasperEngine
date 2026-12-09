@@ -70,12 +70,13 @@ async def test_lists_the_session_shows_the_lanes_and_plays_a_moment(ed: Editor):
     sessions = capture_sessions(ed.project)
     ed.check_eq(len(sessions), 1, f"{sessions}")
     await ed.call("audio_session", action="check", session=sessions[0].name)
-    # the check's rows come in above the lanes and push them past the window's bottom edge: the
-    # layout settles first, then each item is scrolled into view before it is used (a clipped item
-    # is no UIProbe item)
+    # once the check's findings are drawn, the lanes are in view whole without scrolling: the
+    # findings go in a region of their own under the lanes (main's layout put them above, and they
+    # pushed the lanes past the window's bottom edge). The findings' rows are scrolled into that
+    # region's view before they are used (a clipped item is no UIProbe item)
     await rect_of(ed, "audioCaptures.verdict")
     ui = Ui(ed)
-    await ui.wait_probe("audioCaptures.timeline")
+    await rect_of(ed, "audioCaptures.timeline", 5.0)
     await keep_shot(ed, "captures-lanes")
     await ui.wait_probe("audioCaptures.session." + sessions[0].name)
     await ui.wait_probe("audioCaptures.listenBanner")
