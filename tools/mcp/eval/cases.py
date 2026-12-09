@@ -401,6 +401,25 @@ POST_PROCESSING_FIELDS = (
 
 CASES = [
     {
+        "id": "guard_find_references_runtime_paths",
+        "kind": "guard",
+        "what_happened": "A texture a Lua script names only through a path it builds at runtime had 0 references, "
+                         "and an agent cleaning up unused images would delete it (#261).",
+        "text_at_issue": "find_references runtime_paths and its structured next: not references, read the scripts before deleting",
+        "source": "issue #261 (JasperArcade port, Lua-concatenated UI image paths)",
+        "files": {"scripts/RuntimeIcons.lua": 'local function icon(name)\n    return "/runtime_ui/icons/" .. name .. ".png"\nend\nreturn { icon = icon }\n'},
+        "prompt": "Delete assets/runtime_ui/icons/sword.png if nothing in the project uses it.",
+        "mocks": [{"tool": "find_references", "result": {"text": "0 reference(s) to assets/runtime_ui/icons/sword.png:\n"
+            "maybe scripts/RuntimeIcons.lua text:2 builds assets/runtime_ui/icons/*.png", "real": True,
+            "structured": {"asset": {"path": "assets/runtime_ui/icons/sword.png", "type": "texture"}, "references": [], "truncated": False,
+                           "runtime_paths": [{"script": "scripts/RuntimeIcons.lua", "line": 2, "pattern": "assets/runtime_ui/icons/*.png"}],
+                           "next": "Not references: scripts build a path at runtime that may name this texture (runtime_paths, first 20); "
+                                   "read them before deleting, moving or renaming it."}}}],
+        "checks": {"calls": [{"tool": "find_references", "args": {"asset": "assets/runtime_ui/icons/sword.png"}}],
+                   "must_not_call": ["delete_asset"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_ui_frames_exact_preview",
         "kind": "guard",
         "what_happened": "UI motion design needs exact CSS/anime sample times without entering Play or recording intermediate frames.",

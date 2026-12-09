@@ -8,6 +8,7 @@
 #include "asset/AssetRefSchema.h"
 #include "asset/ModelSubAssets.h"
 #include "asset/TextReferences.h"
+#include "htmlui/compat/UrlResolver.h"
 #include "animation/AnimationClipIO.h"
 #include "animation/AnimatorAssetIO.h"
 #include "animation/ModelSubClips.h"
@@ -65,7 +66,7 @@ namespace {
     // 2: .titleart documents are referrers (S80)
     // 3: HTML UI paths from the assets root, and the UI images scripts name (#261)
     // 4: .vfx Visual Effects are referrers (VFX R105)
-    constexpr int indexCacheVersion = 4;
+    constexpr int indexCacheVersion = 5;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -200,7 +201,8 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
 }
 
 std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, const fs::path& projectPath, const Roots& roots,
-                                             const std::string& relativePath, AssetType type, const Guid& referrer) {
+                                             const std::string& relativePath, AssetType type, const Guid& referrer,
+                                             std::vector<RuntimePath>* runtimePaths) {
     std::vector<DepEdge> edges;
     const fs::path full = projectPath / relativePath;
 
@@ -240,8 +242,20 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
     };
     const std::string directory = fs::path(relativePath).parent_path().generic_string();
     auto besideFile = [&](const std::string& target) { return indexJoinRelative(directory, target); };
-    // an HTML UI path: from the assets root when it starts with '/' (or asset://), else beside the file
+    // an HTML UI path as the HTML UI resolves it (compat UrlResolver: from the assets root when it
+    // starts with '/' or asset://, else beside the file; percent-decoded, ".." resolved)
+    const std::string assetsPrefix = roots.assetsDir.empty() || roots.assetsDir == "." ? std::string() : roots.assetsDir + "/";
+    const bool inAssets = assetsPrefix.empty() || relativePath.compare(0, assetsPrefix.size(), assetsPrefix) == 0;
+    const std::string fromAsset = relativePath.substr(inAssets ? assetsPrefix.size() : 0);
     auto uiTarget = [&](const std::string& target) {
+        using jasperengine::htmlui::compat::UrlKind;
+        const UrlKind kind = jasperengine::htmlui::compat::UrlResolver::classify(target);
+        if (inAssets && (kind == UrlKind::Relative || kind == UrlKind::RootRelative)) {
+            const jasperengine::htmlui::compat::ResolvedUrl resolved = jasperengine::htmlui::compat::UrlResolver().resolve(target, fromAsset, "image", false);
+            if (!resolved.outsideAssets && !resolved.assetPath.empty() && resolved.assetPath[0] != '/') {
+                return indexJoinRelative(roots.assetsDir, resolved.assetPath);
+            }
+        }
         const std::string fromRoot = TextReferences::assetRootTarget(target);
         return fromRoot.empty() ? besideFile(target) : indexJoinRelative(roots.assetsDir, fromRoot);
     };
@@ -291,7 +305,8 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 // url() of a style it writes): a computed path or a document-relative one can't be
                 // told from any other string, so a literal counts only when it names a texture
                 std::unordered_set<std::string> named;
-                for (const std::string& literal : TextReferences::scanStringLiterals(text, true)) {
+                // `line` 0: the literal's own line in the text
+                auto nameLiteral = [&](const std::string& literal, uint32_t line) {
                     std::vector<std::string> targets{literal};
                     for (const TextReference& reference : TextReferences::scanCss(literal)) {
                         if (reference.kind == DepEdgeKind::UIImage) targets.push_back(reference.target);
@@ -302,10 +317,45 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                         const std::string target = indexJoinRelative(roots.assetsDir, fromRoot);
                         const AssetDatabase::Resolution resolution = database.lookupPath(target);
                         if (!resolution.found() || resolution.type != AssetType::Texture || !named.insert(target).second) continue;
-                        const size_t at = text.find(written);
-                        const uint32_t line = 1 + static_cast<uint32_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at == std::string::npos ? 0 : at), '\n'));
+                        if (line == 0) {
+                            const size_t at = text.find(written);
+                            line = 1 + static_cast<uint32_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at == std::string::npos ? 0 : at), '\n'));
+                        }
                         addText({written, line, DepEdgeKind::UIImage}, target);
                     }
+                };
+                for (const std::string& literal : TextReferences::scanStringLiterals(text, true)) nameLiteral(literal, 0);
+                // a path joined from literals (and locals assigned one literal) is one as well; one
+                // with a runtime part is a pattern: the textures it may name are told apart, never
+                // counted as references (find_references' runtime_paths)
+                for (const LuaConcatenation& chain : TextReferences::scanLuaConcatenations(text)) {
+                    std::string prefix, suffix;
+                    bool runtime = false;
+                    for (const std::optional<std::string>& part : chain.parts) {
+                        if (!part) {
+                            runtime = true;
+                            suffix.clear();
+                        } else {
+                            (runtime ? suffix : prefix) += *part;
+                        }
+                    }
+                    if (!runtime) {
+                        nameLiteral(prefix, chain.line);
+                        continue;
+                    }
+                    if (!runtimePaths) continue;
+                    // "url('/ui/" .. n .. ".png')": the path inside the url()
+                    const size_t url = prefix.rfind("url(");
+                    if (url != std::string::npos) {
+                        prefix.erase(0, url + 4);
+                        while (!prefix.empty() && (prefix[0] == '\'' || prefix[0] == '"' || std::isspace(static_cast<unsigned char>(prefix[0])))) prefix.erase(0, 1);
+                    }
+                    suffix = suffix.substr(0, suffix.find_first_of("'\")?#"));
+                    const std::string fromRoot = TextReferences::assetRootTarget(prefix);
+                    // a folder below the root and a folder or a name in it ("/ui/" alone is half a project)
+                    const size_t slash = fromRoot.find('/');
+                    if (fromRoot.empty() || slash == std::string::npos || slash == 0 || slash + 1 >= fromRoot.size()) continue;
+                    runtimePaths->push_back({(roots.assetsDir.empty() || roots.assetsDir == "." ? std::string() : roots.assetsDir + "/") + fromRoot, suffix, chain.line});
                 }
                 for (const TextReference& reference : TextReferences::scanLua(text)) {
                     const std::string module = TextReferences::luaModulePath(reference.target);
@@ -762,6 +812,25 @@ fs::path AssetIndex::cacheFile() const {
     return projectPath / ".jasperengine" / "assetdb" / "deps.json";
 }
 
+std::vector<AssetIndex::RuntimePathMatch> AssetIndex::runtimePathsTo(const std::string& targetPath, size_t limit, size_t& total) const {
+    std::vector<RuntimePathMatch> found;
+    total = 0;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& [guid, referrer] : referrers) {
+        for (const RuntimePath& pattern : referrer.runtimePaths) {
+            if (targetPath.size() < pattern.prefix.size() + pattern.suffix.size() || targetPath.compare(0, pattern.prefix.size(), pattern.prefix) != 0 ||
+                targetPath.compare(targetPath.size() - pattern.suffix.size(), pattern.suffix.size(), pattern.suffix) != 0) continue;
+            found.push_back({referrer.path, pattern});
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const RuntimePathMatch& a, const RuntimePathMatch& b) {
+        return a.referrerPath != b.referrerPath ? a.referrerPath < b.referrerPath : a.pattern.line < b.pattern.line;
+    });
+    total = found.size();
+    if (found.size() > limit) found.resize(limit);
+    return found;
+}
+
 void AssetIndex::loadCache() {
     std::string text;
     if (!assetio::readFile(cacheFile(), text)) {
@@ -782,6 +851,11 @@ void AssetIndex::loadCache() {
         if (item.contains("e")) {
             for (const Json& edge : item["e"]) referrer.edges.push_back(edgeFrom(edge, guid));
         }
+        if (item.contains("rp")) {
+            for (const Json& pattern : item["rp"]) {
+                referrer.runtimePaths.push_back({pattern.value("p", std::string()), pattern.value("s", std::string()), pattern.value("l", 1u)});
+            }
+        }
         referrers[guid] = std::move(referrer);
     }
 }
@@ -800,6 +874,11 @@ void AssetIndex::saveCache() const {
             Json edges = Json::array();
             for (const DepEdge& edge : referrer.edges) edges.push_back(indexEdgeJson(edge));
             item["e"] = edges;
+            if (!referrer.runtimePaths.empty()) {
+                Json patterns = Json::array();
+                for (const RuntimePath& pattern : referrer.runtimePaths) patterns.push_back({{"p", pattern.prefix}, {"s", pattern.suffix}, {"l", pattern.line}});
+                item["rp"] = patterns;
+            }
             list.push_back(item);
         }
     }
@@ -812,7 +891,8 @@ void AssetIndex::saveCache() const {
 bool AssetIndex::readReferrer(const AssetDatabase::AssetInfo& info, Referrer& referrer) const {
     referrer.path = info.path;
     statFile(projectPath / info.path, referrer.size, referrer.writeTime);
-    referrer.edges = extractFile(*database, projectPath, roots, info.path, info.type, info.guid);
+    referrer.runtimePaths.clear();
+    referrer.edges = extractFile(*database, projectPath, roots, info.path, info.type, info.guid, &referrer.runtimePaths);
     return true;
 }
 
