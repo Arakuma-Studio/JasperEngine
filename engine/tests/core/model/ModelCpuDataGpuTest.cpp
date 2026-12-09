@@ -24,6 +24,7 @@
 #include "pool/ModelPool.h"
 #include "render/BufferRender.h"
 #include "render/SystemRender.h"
+#include "sokol/SokolObject.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/MeshTriangles.h"
@@ -42,6 +43,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -192,11 +194,19 @@ namespace {
         int indexBits;
         int copies;
     };
-    const VisitFile kVisitFiles[] = {{"road", 1, 16, 12}, {"turn", 3, 8, 4}, {"collision", 1, 32, 4}, {"bank", 6, 16, 2}};
-    const int kVisitFileCount = (int)(sizeof(kVisitFiles) / sizeof(kVisitFiles[0]));
+    const std::vector<VisitFile> kCircuitFiles = {{"road", 1, 16, 12}, {"turn", 3, 8, 4}, {"collision", 1, 32, 4}, {"bank", 6, 16, 2}};
+    // the port's most shared road piece (186 entities) and its sibling collision file: one draw
+    // automatic GPU instancing (S55) makes of all of them
+    const std::vector<VisitFile> kInstancedFiles = {{"straight", 1, 16, 200}, {"straight_col", 1, 16, 1}};
+
+    // the files of the test that runs (set before VisitFiles::write)
+    std::vector<VisitFile>& visitFileTable(){
+        static std::vector<VisitFile> table = kCircuitFiles;
+        return table;
+    }
 
     std::string visitAsset(int file){
-        return std::string("asset://models/visit_") + kVisitFiles[file].name + ".glb";
+        return std::string("asset://models/visit_") + visitFileTable()[file].name + ".glb";
     }
 
     template <typename T>
@@ -281,8 +291,8 @@ namespace {
         std::vector<std::unique_ptr<tinygltf::Model>> sources;
 
         bool write(){
-            for (int f = 0; f < kVisitFileCount; f++){
-                paths.push_back(dir.write(std::string("visit_") + kVisitFiles[f].name + ".glb", visitGlb(kVisitFiles[f], 0.2f + 0.2f * (float)f)).generic_string());
+            for (int f = 0; f < (int)visitFileTable().size(); f++){
+                paths.push_back(dir.write(std::string("visit_") + visitFileTable()[f].name + ".glb", visitGlb(visitFileTable()[f], 0.2f + 0.2f * (float)f)).generic_string());
                 sources.push_back(std::make_unique<tinygltf::Model>());
                 std::string error;
                 if (!MeshSystem::parseGLTFFile(paths.back(), *sources.back(), &error)){
@@ -292,8 +302,8 @@ namespace {
             }
             std::vector<std::string> cooked = paths;
             CookedModels::setProvider([cooked](const std::string& assetPath, CookedModelEntry& out){
-                for (int f = 0; f < kVisitFileCount; f++){
-                    if (assetPath == std::string("models/visit_") + kVisitFiles[f].name + ".glb"){
+                for (int f = 0; f < (int)visitFileTable().size(); f++){
+                    if (assetPath == std::string("models/visit_") + visitFileTable()[f].name + ".glb"){
                         out.file = cooked[(size_t)f];
                         out.keepCpuData = false;
                         return true;
@@ -305,7 +315,7 @@ namespace {
         }
 
         ~VisitFiles(){
-            for (int f = 0; f < kVisitFileCount; f++)
+            for (int f = 0; f < (int)visitFileTable().size(); f++)
                 ModelPool::invalidate(MeshSystem::getModelFilenameKey(visitAsset(f)));
         }
     };
@@ -339,8 +349,9 @@ namespace {
             auto model = std::make_unique<Model>(&scene);
             if (!model->loadModel(visitAsset(file)))
                 return nullptr;
-            model->setPosition(-6.0f + (float)copy, 0.0f, -3.0f + 2.0f * (float)file);
-            model->setScale(0.9f / (float)kVisitFiles[file].plates);
+            // (rows of 12, a little apart, when a file has more copies)
+            model->setPosition(-6.0f + (float)(copy % 12), 0.0f, -3.0f + 2.0f * (float)file + 0.1f * (float)(copy / 12));
+            model->setScale(0.9f / (float)visitFileTable()[file].plates);
             return model;
         }
 
@@ -362,8 +373,8 @@ namespace {
         // every Model, in an order of the visit's own
         bool load(int visit){
             std::vector<std::pair<int, int>> order;
-            for (int f = 0; f < kVisitFileCount; f++)
-                for (int c = 0; c < kVisitFiles[f].copies; c++)
+            for (int f = 0; f < (int)visitFileTable().size(); f++)
+                for (int c = 0; c < visitFileTable()[f].copies; c++)
                     order.emplace_back(f, c);
             std::rotate(order.begin(), order.begin() + (size_t)((visit * 5) % (int)order.size()), order.end());
             if (visit % 2 == 1)
@@ -468,6 +479,66 @@ namespace {
         Engine::removeScene(&visit->scene);
         visit.reset();
         GpuEnvironment::drawFrames(2);
+    }
+
+    // `visits` visits of the file table's scene (fresh ones, a restart beside the last one, Models
+    // loaded after the release, meshes and Models made again over released bytes), each checked
+    // against its files and the first visit's frame; `checkFrame` after each frame drawn
+    void runVisits(const VisitFiles& files, int visits, const std::function<std::vector<uint8_t>()>& frame,
+                   const std::function<void(const std::string&)>& checkFrame){
+        std::vector<uint8_t> reference;
+        std::unique_ptr<VisitScene> previous;
+        for (int v = 0; v < visits; v++){
+            const std::string when = "visit " + std::to_string(v);
+            const bool restart = v % 4 == 1;
+            if (!restart)
+                leaveVisit(previous);
+            auto visit = std::make_unique<VisitScene>();
+            ASSERT_TRUE(visit->load(v)) << when;
+            Engine::setScene(&visit->scene);
+            if (previous){
+                // the last visit still shown while this one loads and uploads
+                Engine::addSceneLayer(&previous->scene);
+                ASSERT_TRUE(visit->settle()) << when;
+                expectOwnSources(*previous, files, when + ", the last visit beside it");
+                leaveVisit(previous);
+            }
+            ASSERT_TRUE(visit->settle()) << when;
+            expectOwnSources(*visit, files, when + ", uploaded");
+            if (v == 0){
+                reference = frame();
+                checkFrame(when + ", uploaded");
+            }else{
+                EXPECT_EQ(differingPixels(reference, frame()), 0u) << when << ", uploaded";
+                checkFrame(when + ", uploaded");
+            }
+
+            ModelCpuData::update(Engine::getSceneLayers(), true);
+            EXPECT_EQ(ModelCpuData::getPendingCount(), 0u) << when << ": " << ModelCpuData::describeHeld();
+            if (v == 0){
+                EXPECT_GT(ModelCpuData::getReleasedBytes(), 0u) << "the visit released nothing";
+            }
+
+            if (v % 4 == 2){
+                // Models of the files loaded after the release, over copies already shown
+                for (int f = 0; f < (int)visitFileTable().size(); f++)
+                    ASSERT_TRUE(visit->add(f, 0)) << when;
+                ASSERT_TRUE(visit->settle()) << when;
+            }else if (v % 4 == 3){
+                // every mesh made again over the released bytes, and every third Model re-made
+                auto meshes = visit->scene.getComponentArray<MeshComponent>();
+                for (int i = 0; i < (int)meshes->size(); i++)
+                    meshes->getComponentFromIndex(i).needReload = true;
+                for (size_t m = 0; m < visit->models.size(); m += 3)
+                    ASSERT_TRUE(visit->remake(m)) << when;
+                ASSERT_TRUE(visit->settle()) << when;
+            }
+            expectOwnSources(*visit, files, when + ", released");
+            EXPECT_EQ(differingPixels(reference, frame()), 0u) << when << ", released";
+            checkFrame(when + ", released");
+            previous = std::move(visit);
+        }
+        leaveVisit(previous);
     }
 
 }
@@ -654,62 +725,55 @@ TEST_F(ModelCpuDataGpu, TheEditorNeverReleases){
 TEST_F(ModelCpuDataGpu, EveryVisitOfSharedModelsDrawsItsOwnBytes){
     JASPER_REQUIRE_GPU();
     LogCapture log;
+    visitFileTable() = kCircuitFiles;
     VisitFiles files;
     ASSERT_TRUE(files.write());
     Engine::removeScene(&scene);
     const size_t buffersBefore = MeshBufferPool::getBufferCount();
 
-    std::vector<uint8_t> reference;
-    std::unique_ptr<VisitScene> previous;
-    for (int v = 0; v < 8; v++){
-        const std::string when = "visit " + std::to_string(v);
-        const bool restart = v % 4 == 1;
-        if (!restart)
-            leaveVisit(previous);
-        auto visit = std::make_unique<VisitScene>();
-        ASSERT_TRUE(visit->load(v)) << when;
-        Engine::setScene(&visit->scene);
-        if (previous){
-            // the last visit still shown while this one loads and uploads
-            Engine::addSceneLayer(&previous->scene);
-            ASSERT_TRUE(visit->settle()) << when;
-            expectOwnSources(*previous, files, when + ", the last visit beside it");
-            leaveVisit(previous);
-        }
-        ASSERT_TRUE(visit->settle()) << when;
-        expectOwnSources(*visit, files, when + ", uploaded");
-        if (v == 0){
-            reference = frame();
-        }else{
-            EXPECT_EQ(differingPixels(reference, frame()), 0u) << when << ", uploaded";
-        }
-
-        ModelCpuData::update(Engine::getSceneLayers(), true);
-        EXPECT_EQ(ModelCpuData::getPendingCount(), 0u) << when << ": " << ModelCpuData::describeHeld();
-        if (v == 0){
-            EXPECT_GT(ModelCpuData::getReleasedBytes(), 0u) << "the visit released nothing";
-        }
-
-        if (v % 4 == 2){
-            // Models of the files loaded after the release, over copies already shown
-            ASSERT_TRUE(visit->add(0, 0) && visit->add(1, 1) && visit->add(3, 0)) << when;
-            ASSERT_TRUE(visit->settle()) << when;
-        }else if (v % 4 == 3){
-            // every mesh made again over the released bytes, and every third Model re-made
-            auto meshes = visit->scene.getComponentArray<MeshComponent>();
-            for (int i = 0; i < (int)meshes->size(); i++)
-                meshes->getComponentFromIndex(i).needReload = true;
-            for (size_t m = 0; m < visit->models.size(); m += 3)
-                ASSERT_TRUE(visit->remake(m)) << when;
-            ASSERT_TRUE(visit->settle()) << when;
-        }
-        expectOwnSources(*visit, files, when + ", released");
-        EXPECT_EQ(differingPixels(reference, frame()), 0u) << when << ", released";
-        previous = std::move(visit);
-    }
-    leaveVisit(previous);
+    runVisits(files, 8, [this](){ return frame(); }, [](const std::string&){});
     EXPECT_EQ(MeshBufferPool::getBufferCount(), buffersBefore) << "a GPU buffer of a visit outlived it";
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// #347: the port's road piece shared by 186 entities is one automatic-instancing draw (S55): the
+// same visits with 200 Models of one released file, drawn as instances of its own buffers, give
+// what the same Models give drawn one by one
+TEST_F(ModelCpuDataGpu, ManyInstancesOfAReleasedModelDrawTheirOwnBytes){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kInstancedFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+    const size_t buffersBefore = MeshBufferPool::getBufferCount();
+
+    // the frame drawn one by one, on bytes nothing released
+    std::vector<uint8_t> unbatched;
+    {
+        Engine::setGpuInstancingEnabled(false);
+        auto visit = std::make_unique<VisitScene>();
+        ASSERT_TRUE(visit->load(0));
+        Engine::setScene(&visit->scene);
+        ASSERT_TRUE(visit->settle());
+        unbatched = frame();
+        leaveVisit(visit);
+        Engine::setGpuInstancingEnabled(true);
+        ModelCpuData::clear();
+    }
+
+    runVisits(files, 4, [this](){ return frame(); }, [&](const std::string& when){
+        const SokolDrawBatch::FrameStats& stats = SokolDrawBatch::getLastFrameStats();
+        EXPECT_GE(stats.batchedInstances, 200u) << when << ": the copies were not instanced";
+        // (instanced and single draws may round an edge pixel apart)
+        Framebuffer& target = GpuEnvironment::target();
+        std::vector<uint8_t> rgba;
+        readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba);
+        EXPECT_LT(differingPixels(unbatched, rgba), rgba.size() / 4 / 200) << when << ": the instances do not draw what the single draws draw";
+    });
+    EXPECT_EQ(MeshBufferPool::getBufferCount(), buffersBefore) << "a GPU buffer of a visit outlived it";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+    visitFileTable() = kCircuitFiles;
 }
 
 // #347 lead (2): a scene of released models kept off the screen across a view loss (Android drops
@@ -718,6 +782,7 @@ TEST_F(ModelCpuDataGpu, EveryVisitOfSharedModelsDrawsItsOwnBytes){
 TEST_F(ModelCpuDataGpu, AVisitKeptOffTheScreenDrawsItsOwnBytesAfterAViewLoss){
     JASPER_REQUIRE_GPU();
     LogCapture log;
+    visitFileTable() = kCircuitFiles;
     VisitFiles files;
     ASSERT_TRUE(files.write());
     Engine::removeScene(&scene);
