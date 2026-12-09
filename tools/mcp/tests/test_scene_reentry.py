@@ -6,6 +6,10 @@ instantiates three copies and emits particles; after a load of B and a load of A
 SceneManager.loadScene of the current scene) the transforms and active flags are the saved ones,
 the copies are gone and the particle system holds none. A pinning test: main fixed it (03727c3f1);
 test_lifecycle.py covers the scripts and is out of the CI suite.
+
+A GameObject handle kept across those loads (a game project on nightly-20261208: `exists` stayed
+true and its fields read after engine.scene_unloaded, the replaced Play scene being still alive)
+answers `exists == false` and raises on use, and stays so once A is built again with a Mover.
 """
 
 from __future__ import annotations
@@ -32,6 +36,14 @@ return p.x, p.y, p.z, mover.rotation == Quaternion(), GameObject.find('Lamp') ~=
     object('Sparks', 'ParticleSystem').particleCount
 """
 
+KEEP = "reentryKept = GameObject.find('Mover') return reentryKept.exists"
+
+KEPT = """
+local ok, message = pcall(function() return reentryKept.name end)
+return reentryKept.exists, reentryKept.scene == nil, not ok and tostring(message):find('its scene was unloaded', 1, true) ~= nil,
+    GameObject.find('Mover').exists
+"""
+
 
 async def test_reentry_rebuilds_scene(ed: Editor):
     a = (await ed.call("create_scene", name="ReentryA", type="3d"))["scene"]["id"]
@@ -54,6 +66,7 @@ async def test_reentry_rebuilds_scene(ed: Editor):
         ed.check_eq((await ed.call("eval_lua", code=STATE))["values"], saved, "the saved state at Play start")
 
         for reload in ("SceneManager.loadScene('ReentryB')", "SceneManager.loadScene(SceneManager.currentSceneName)"):
+            ed.check_eq((await ed.call("eval_lua", code=KEEP))["values"], [True], f"a handle kept before {reload}")
             await ed.call("eval_lua", code=DISTURB)
             await ed.call("wait", frames=2)
             disturbed = (await ed.call("eval_lua", code=STATE))["values"]
@@ -67,5 +80,8 @@ async def test_reentry_rebuilds_scene(ed: Editor):
                 await ed.call("eval_lua", code="SceneManager.loadScene('ReentryA')")
                 await ed.call("wait", frames=3)
             ed.check_eq((await ed.call("eval_lua", code=STATE))["values"], saved, f"A built anew after {reload}")
+            ed.check_eq((await ed.call("eval_lua", code=KEPT))["values"], [False, True, True, True],
+                        f"the handle kept across {reload} is stale, the new Mover's is not")
     finally:
+        await ed.call("eval_lua", code="reentryKept = nil")
         await ed.call("play", action="stop")

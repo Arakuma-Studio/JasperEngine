@@ -25,7 +25,8 @@ reasoning.
   position by half the added height to keep the bottom in place.
 - 2D primitives and polygon/chain points are in GameObject-local 2D units (points).
 - To switch a level section on or off in Play, call `setActive(false)` / `setActive(true)` on its
-  root: the bodies under it leave the world and come back, joints to them are removed and remade.
+  root, from any script or callback: the bodies under it leave the world in the next physics step,
+  in one batch, and come back the same way; joints to them are removed and remade.
 
 ### `edit_colliders`
 
@@ -86,18 +87,19 @@ any field.
 There is NO `applyForceToCenter` on the 3D `Rigidbody`. `wake` defaults to true (a sleeping body
 wakes, as Unity's `AddForce`); pass `false` to leave a sleeping body asleep.
 
-- Never move a body by writing its GameObject's transform from `onFixedUpdate`
+- Never move a dynamic or static body by writing its GameObject's transform from `onFixedUpdate`
   (`object.position = ...`, `setPosition`): the body is synced from the transform before the
   step and written back after it, so the write is silently discarded. Teleport through the body.
-  GameObjects without a body have no such restriction.
+  A kinematic body follows its transform written from any callback, `onFixedUpdate` and
+  coroutines included. GameObjects without a body have no such restriction.
 - A transform moved outside the fixed step (`onUpdate`, an animation, a Tween, the editor)
   moves its body at the next step by as much as it was moved, position and rotation each on
   its own: setting only the rotation leaves the body's motion alone. A dynamic or static body
   jumps; a **kinematic** body is moved with a velocity spread over the fixed steps of the
   frame, so it pushes and carries the bodies it touches (a platform carries what stands on
   it), and a part not animated keeps the velocity a script gave it. A kinematic body that a
-  fixed step would move further than its own size, or turn more than a quarter turn, is
-  teleported instead (a respawn, a reset); one without colliders (a joint anchor) is always
+  fixed step would move further than its own size, or turn more than a quarter turn (2D: more
+  than `physics2DMaxRotation` without `allowFastRotation`), is teleported instead (a respawn, a reset); one without colliders (a joint anchor) is always
   moved with a velocity. Setting the body's position, rotation, velocity or type from a
   script takes that part over from the transform.
 - Never describe transform-only movement as physics.

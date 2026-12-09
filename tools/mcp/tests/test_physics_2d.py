@@ -287,7 +287,7 @@ async def test_exported_player_runs_the_car(ed: Editor):
     (the scene goes through the Factory's generated C++)."""
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Desktop player (compiles the engine)")
-    sid = await scene2d(ed, "ExportCar")
+    sid = (await ed.call("create_scene", name="ExportCar", type="2d", in_build=True))["scene"]["id"]
     await build_car(ed, sid)
     await ed.call("create_script", kind="lua", name="CarProbe", entity="Car/FrontWheelJoint", content=CAR_PROBE)
     await ed.call("save_project", untitled_scene_dir="scenes")

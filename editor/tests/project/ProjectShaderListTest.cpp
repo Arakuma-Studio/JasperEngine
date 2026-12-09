@@ -8,11 +8,14 @@
 
 #include <gtest/gtest.h>
 
+#include "Out.h"
 #include "Project.h"
 #include "pool/ShaderPool.h"
+#include "render/SceneRender.h"
 #include "shader/ShaderBuildTypes.h"
 
 #include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include <chrono>
@@ -182,6 +185,37 @@ TEST_F(ProjectShaderList, EveryConsumerGetsTheSameList) {
     const std::set<ShaderKey> finished = project.finishBuildShaderKeys(sceneKeys, {added}, {blit});
     EXPECT_EQ(finished.count(added), 1u);
     EXPECT_EQ(finished.count(blit), 0u);
+}
+
+// The command line's `build` and `export` draw no frame: the open scene's list is what its content
+// names, as a closed scene's is, and the export does not wait for a draw that never comes (it
+// waited 60 s and warned the scene was still loading, every time)
+TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
+    SceneProject* open = nullptr;
+    for (SceneProject& scene : project.getScenes()) {
+        if (scene.name == "Open") open = &scene;
+    }
+    ASSERT_NE(open, nullptr);
+    ASSERT_NE(open->scene, nullptr);
+    ASSERT_NE(open->sceneRender, nullptr);
+    ASSERT_TRUE(open->inBuild);
+    ASSERT_EQ(project.getSelectedSceneId(), open->id);
+    ASSERT_EQ(open->sceneRender->getRenderSystemUpdates(), 0u) << "nothing has drawn it";
+    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+
+    if (!Out::memorySinkId()) Out::startLogging();
+    // a scene the export waits for is asked for a frame
+    open->needUpdateRender = false;
+    const uint64_t cursor = Out::lastLogId();
+    Exporter exporter;
+    const std::set<ShaderKey> keys = ExporterTestAccess::resolveShaderKeys(exporter, &project);
+    EXPECT_FALSE(open->needUpdateRender) << "the export waited for the scene to be drawn";
+    for (const editor::LogEntry& entry : Out::getLogsSince(cursor)) {
+        EXPECT_EQ(entry.message.find("still loading"), std::string::npos) << entry.message;
+    }
+    std::set<ShaderKey> sceneKeys;
+    project.collectBuildShaderKeys(sceneKeys);
+    EXPECT_EQ(keys, project.finishBuildShaderKeys(sceneKeys, {}, {}));
 }
 
 // A fork whose files are gone can't be built: its variants leave the list a build makes, whether a

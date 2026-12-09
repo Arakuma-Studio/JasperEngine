@@ -195,7 +195,7 @@ async def test_screen_component_world_routing_and_reload(ed: Editor):
         await ed.call("create_script", kind="lua", name="HudGame", content=HUD_GAME, scene=hud_scene, entity=ent["entity_id"])
         await ed.call("save_scene", scene=hud_scene)
 
-        made = await ed.call("create_scene", name="Phase1", type="3D", path="scenes/Phase1")
+        made = await ed.call("create_scene", name="Phase1", type="3D", path="scenes/Phase1", in_build=True)
         scene = made["scene"]["id"]
         ent = await ed.call("create_entity", scene=scene, type="ui_document", name="Terminal")
         await ed.call("set_properties", scene=scene, entity=ent["entity_id"], values={"uidocument": {"filename": WORLD}})

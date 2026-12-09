@@ -99,6 +99,8 @@ namespace jasperengine {
             std::string path;
             IOPriority priority = IOPriority::Normal;
             bool claimed = false;   // being read
+            // its load's CancelToken (identity): which load the read is for
+            const jobs::detail::CancelState* cancel = nullptr;
         };
 
         struct IOStats {
@@ -146,7 +148,8 @@ namespace jasperengine {
         static bool isCancellation(const std::string& error);
 
         // The read itself, with the hot-reload retry window for whole files. Non-throwing;
-        // false with `error` set on failure.
+        // false with `error` set on failure. Inside a job whose CancelToken is cancelled the
+        // window ends at the next retry (false with cancelledError()).
         static bool readFile(const std::string& path, uint64_t offset, uint32_t size,
                              std::vector<uint8_t>& out, std::string& error);
 
@@ -158,6 +161,9 @@ namespace jasperengine {
 
     private:
         friend struct detail::IoRequest;
+        // readFile for a queued request: its retry window ends when the request is cancelled
+        static bool readFile(const std::string& path, uint64_t offset, uint32_t size,
+                             std::vector<uint8_t>& out, std::string& error, const detail::IoRequest* io);
         friend void detail::ioPublish(AssetIOService* service, detail::IoRequest* request, jobs::detail::TaskState* task);
 
         void readerMain(int index);

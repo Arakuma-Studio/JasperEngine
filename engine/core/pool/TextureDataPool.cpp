@@ -10,6 +10,7 @@
 #include "thread/ResourceProgress.h"
 #include "render/SystemRender.h"
 #include "io/AssetIOService.h"
+#include "jobs/detail/JobCore.h"
 #include "pool/TexturePool.h"
 #include "render/SystemRender.h"
 #include "texture/BasisTranscode.h"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <cstdlib>
 #include <set>
@@ -60,6 +62,7 @@ struct TextureDataPool::Resident {
 // band of block rows at a time, ETC1S a level at a time
 struct TextureDataPool::BasisJob {
     std::string id;
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     bool replacing = false;
     BasisTranscode::Session session;
     GpuTextureFormat target = GpuTextureFormat::RGBA8;
@@ -1506,16 +1509,46 @@ size_t TextureDataPool::getLoadingCount(){
     return count;
 }
 
-std::vector<std::string> TextureDataPool::getLoadingIds(size_t max){
-    std::lock_guard<std::mutex> lock(cacheMutex);
-    std::vector<std::string> out;
-    for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
-        for (const auto& [id, pending] : *builds){
-            if (out.size() < max && !pending.task.isReady()) out.push_back(id);
+std::string TextureDataPool::describeLoading(size_t max, bool log){
+    // the reads first, outside the pool's lock: a load finds its own by the token they share
+    const AssetIOService::IOStats io = AssetIOService::instance().stats();
+    const auto now = std::chrono::steady_clock::now();
+    auto age = [now](std::chrono::steady_clock::time_point since){
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.1f s", std::chrono::duration<double>(now - since).count());
+        return std::string(text);
+    };
+    std::vector<std::string> lines;
+    size_t count = 0;
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
+            for (const auto& [id, pending] : *builds){
+                if (pending.task.isReady()) continue;
+                if (++count > max) continue;
+                bool queued = false, running = false;
+                for (const AssetIOService::ReadInfo& read : io.inFlight){
+                    if (read.cancel != pending.cancel.getState()) continue;
+                    (read.claimed ? running : queued) = true;
+                }
+                std::string state;
+                if (running) state = "file read running";
+                else if (queued) state = "file read queued";
+                else if (pending.task.status() == jobs::TaskStatus::Running) state = "combining";
+                else if (const uint32_t inputs = pending.task.getState()->pendingDeps.load(std::memory_order_relaxed)) state = "decoding (waiting on " + std::to_string(inputs) + " input(s))";
+                else state = "waiting for a worker";
+                lines.push_back(id + " (" + state + ", " + age(pending.started) + ")");
+            }
+        }
+        for (const auto& job : basisJobs){
+            if (++count <= max) lines.push_back(job->id + " (transcode waiting for the main thread, " + age(job->started) + ")");
         }
     }
-    for (const auto& job : basisJobs){
-        if (out.size() < max) out.push_back(job->id);
+    if (count == 0) return "";
+    std::string out = std::to_string(count) + " texture load(s): ";
+    for (size_t i = 0; i < lines.size(); i++){
+        out += (i ? ", " : "") + lines[i];
+        if (log) Log::print("Texture still loading: %s", lines[i].c_str());
     }
     return out;
 }

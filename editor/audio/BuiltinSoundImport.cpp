@@ -131,9 +131,17 @@ bool BuiltinSoundImport::plan(const std::vector<Clip>& clips, const fs::path& di
     plan = Plan();
     std::set<std::string> seen;
     std::map<std::string, std::string> destinations;
+    // the folder's own name ("assets/sounds/door/" too)
+    const fs::path normal = directory.lexically_normal();
+    const fs::path folderName = normal.has_filename() ? normal.filename() : normal.parent_path().filename();
     for (const Clip& clip : clips) {
         if (!clip.entry || !seen.insert(clip.reference()).second) continue;
-        const fs::path file = directory / fs::path(clip.entry->id + ".ogg");
+        // <directory>/<group>/<name>.ogg, or <directory>/<name>.ogg in a folder named after the clip's group
+        // already (#606: to_dir "assets/sounds/door" wrote door clips to door/door/)
+        const bool inGroupFolder = !clip.entry->group.empty() && folderName == fs::path(clip.entry->group);
+        fs::path name = inGroupFolder ? fs::path(clip.entry->id).filename() : fs::path(clip.entry->id);
+        name += ".ogg";
+        const fs::path file = directory / name;
         const auto taken = destinations.emplace(file.lexically_normal().generic_string(), clip.reference());
         if (!taken.second) {
             error = file.generic_string() + " is the destination of both " + taken.first->second + " and " + clip.reference();

@@ -463,6 +463,83 @@ TEST_F(PhysicsContactsTest, DeactivateAndActivateEndAndStartThePair) {
     EXPECT_EQ(sequence("Ball"), "CE CE");
 }
 
+// #433: a level section (road pieces and a trigger under one root) switched off and on with crates
+// resting on it: each crate's Exit and TriggerExit come once, in the step after the switch, in the
+// same order every time, nothing with the section after that; switched on, one Enter and one
+// TriggerEnter each. The bodies leave and join the world in one batch per step
+TEST_F(PhysicsContactsTest, SwitchedSectionEndsAndStartsItsPairsOnce) {
+    body3D("Ground", Vector3(0, -3.0f, 0), BodyType::STATIC, {box(40, 1, 40)});
+    const Entity section = entity(scene, "Section");
+    for (int i = 0; i < 4; i++) {
+        const Entity piece = body3D("Piece", Vector3(i * 4.0f - 6.0f, -0.5f, 0), BodyType::STATIC, {box(4, 1, 4)});
+        scene->addEntityChild(section, piece, false);
+    }
+    const Entity gate = body3D("Gate", Vector3(0, 1.0f, 0), BodyType::STATIC, {box(16, 2, 4)}, true);
+    scene->addEntityChild(section, gate, false);
+    std::vector<Entity> crates;
+    for (int i = 0; i < 4; i++) {
+        crates.push_back(body3D("Crate" + std::to_string(i), Vector3(i * 4.0f - 6.0f, 0.55f, 0), BodyType::DYNAMIC, {sphere(0.5f)},
+                                false, "Contacts"));
+    }
+    start();
+    run(60);
+    const auto withSection = [](const Event& event) { return event.other == "Piece" || event.other == "Gate"; };
+    std::string firstExits;
+    for (int cycle = 0; cycle < 3; cycle++) {
+        scene->setEntityActive(section, false);
+        const int off = stepNo + 1;
+        run(1);
+        std::string exits;
+        for (const Event& event : events()) {
+            if (event.step == off) exits += event.method + ":" + event.self + ":" + event.other + " ";
+        }
+        for (int i = 0; i < 4; i++) {
+            const std::string name = "Crate" + std::to_string(i);
+            int pieceExits = 0, gateExits = 0;
+            for (const Event& event : of(name)) {
+                if (event.step != off) continue;
+                if (event.method == "CX" && event.other == "Piece") pieceExits++;
+                if (event.method == "TX" && event.other == "Gate") gateExits++;
+            }
+            EXPECT_EQ(pieceExits, 1) << "cycle " << cycle << ": " << name;
+            EXPECT_EQ(gateExits, 1) << "cycle " << cycle << ": " << name;
+        }
+        if (cycle == 0) {
+            firstExits = exits;
+        } else {
+            EXPECT_EQ(exits, firstExits) << "cycle " << cycle << ": the exits in another order";
+        }
+
+        run(60);
+        for (const Event& event : events()) {
+            if (event.step > off) {
+                EXPECT_FALSE(withSection(event)) << "cycle " << cycle << ": " << event.method << " of " << event.self << " with the section after it went";
+            }
+        }
+
+        scene->setEntityActive(section, true);
+        const int on = stepNo + 1;
+        for (int i = 0; i < 4; i++) {
+            Rigidbody crate(scene, crates[i]);
+            crate.setPosition(Vector3(i * 4.0f - 6.0f, 0.55f, 0));
+            crate.setLinearVelocity(Vector3(0, 0, 0));
+            crate.setAngularVelocity(Vector3(0, 0, 0));
+        }
+        run(30);
+        for (int i = 0; i < 4; i++) {
+            const std::string name = "Crate" + std::to_string(i);
+            int pieceEnters = 0, gateEnters = 0;
+            for (const Event& event : of(name)) {
+                if (event.step < on) continue;
+                if (event.method == "CE" && event.other == "Piece") pieceEnters++;
+                if (event.method == "TE" && event.other == "Gate") gateEnters++;
+            }
+            EXPECT_EQ(pieceEnters, 1) << "cycle " << cycle << ": " << name;
+            EXPECT_EQ(gateEnters, 1) << "cycle " << cycle << ": " << name;
+        }
+    }
+}
+
 // T9: a collider resize and a scale change rebuild the body: no Exit / Enter
 TEST_F(PhysicsContactsTest, RebuildsAreInvisible) {
     floor3D("Contacts");

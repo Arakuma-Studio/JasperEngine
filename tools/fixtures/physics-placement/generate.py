@@ -192,7 +192,7 @@ async def main(out: Path) -> None:
                 await ed.call("rename_scene", scene=scene, name=name)
                 await ed.call("save_scene", scene=scene, path=f"{name}.scene")
             else:
-                scene = (await ed.call("create_scene", name=name, path=f"{name}.scene"))["scene"]["id"]
+                scene = (await ed.call("create_scene", name=name, path=f"{name}.scene", in_build=True))["scene"]["id"]
             await BUILDERS[name](ed, scene)
             await ed.call("save_scene", scene=scene)
         await ed.call("save_project")

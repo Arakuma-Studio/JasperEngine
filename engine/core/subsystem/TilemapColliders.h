@@ -5,10 +5,12 @@
 #define SUBSYSTEM_TILEMAP_COLLIDERS_H
 
 // The per-chunk colliders of a Tilemap Collider 2D (docs/specs/S50-grid-tilemap.md R38-R43, D8).
-// The TilemapSystem calls update() once per fixed step, before physics: update() finds the chunks
-// whose cells changed by their revisions (so an edit made between frames or earlier in the step is
-// in the step's world), the dirty chunks and the neighbours that see their cells rebuild on jobs,
-// and the chunks whose colliders changed are written to the Rigidbody2D's generated list (R42).
+// The TilemapSystem calls update() once per fixed step, before physics, and the PhysicsSystem
+// before a 2D query when a cell changed since (#416): update() finds the chunks whose cells
+// changed by their revisions (so an edit made between frames, earlier in the step or earlier in
+// the same callback is in the step's world and the query's), the dirty chunks and the neighbours
+// that see their cells rebuild on jobs, and the chunks whose colliders changed are written to the
+// Rigidbody2D's generated list (R42).
 // Without JASPERENGINE_PHYSICS_2D every function here does nothing.
 
 #include "Export.h"
