@@ -444,7 +444,10 @@ The curve maths and graph references (`Mathematics/Curve.h`, `AnimationClip.h:34
   clickable "Recorded N frames to <path>" message. On failure, FFmpeg's last 20 stderr lines are
   logged and the partial file is kept, renamed `*.failed.mp4`.
 - **R31** `Recordings/` and `EditorSettings/` join `.` and `build` in one predicate,
-  `Project::isNonAssetTopLevelDir`. That predicate is used by the export and scan sites in §3.
+  `Project::isNonAssetTopLevelDir`. That predicate is used by the export and scan sites in §3. The
+  asset database and the walkers below the project root (search, data assets) read the same two
+  names through `AssetTypes::isNonAssetTopLevelName`: no `.meta` is written or read under them (owner
+  decision 2026-12-08; an older editor's `.meta` files there stay on disk, unread).
   `Recordings/` is added to the generated `.gitignore` (`Project.cpp:5232`). A project's own folders
   join them through Project Settings > Editor > Excluded Folders (docs/specs/excluded-folders.md).
 

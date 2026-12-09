@@ -9,7 +9,7 @@
 #   3. open the project in the editor GUI and screenshot it
 #   4. bake a navmesh and query a path through the editor's MCP tools (tools/mcp/nav_smoke.py)
 #   (and after 2, record 30 frames of the project's start scene to PNG from the shell:
-#   `jasperengine-editor call --project ... --wait-job record_game`, S27 AC26)
+#   `jasperengine-editor call --project ... record_game`, S27 AC26)
 #
 # SMOKE_METHOD=prebuilt needs the player runtimes (tools/build.sh players, build/players;
 # SMOKE_PLAYERS_DIR=build/<dir> for others). SMOKE_QUIT_AFTER (30) frames are run there.
@@ -363,7 +363,7 @@ docker run --rm ${CPU_FLAGS[@]+"${CPU_FLAGS[@]}"} \
         # S27: the Recorder from a shell, through a one-shot headless editor (S31 call), before the
         # editor GUI opens the project (its lock would outlive the stopped GUI here)
         echo "== record"
-        dbus-run-session -- "$EDITOR" call --project project --wait-job --timeout 900 record_game --frames 30 --format png --width 320 --height 180 \
+        dbus-run-session -- "$EDITOR" call --project project --timeout 900 record_game --frames 30 --format png --width 320 --height 180 \
             --output "$PWD/recording" > record.log 2>&1 || { echo "FAIL: record"; tail -30 record.log; exit 1; }
         frames="$(find recording -name "frame_*.png" | wc -l)"
         [[ "$frames" -eq 30 ]] || { echo "FAIL: record wrote $frames frames, not 30"; tail -30 record.log; exit 1; }

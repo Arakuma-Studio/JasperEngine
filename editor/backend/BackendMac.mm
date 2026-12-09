@@ -12,6 +12,7 @@
 #include "window/PlayInput.h"
 #include "Platform.h"
 #include "util/FrameLimiter.h"
+#include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
 #include "WindowMac.h"
 #include "profiler/FrameTimes.h"
@@ -360,6 +361,12 @@ void handleBackendEvent(NSEvent* event) {
         case NSEventTypeRightMouseUp:
         case NSEventTypeOtherMouseDown:
         case NSEventTypeOtherMouseUp:
+            // a press with the system's own click count: a double click is counted by it, not by the
+            // frames that took the two presses (util/DoubleClicks.h)
+            if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown || event.type == NSEventTypeOtherMouseDown) {
+                const int button = event.type == NSEventTypeLeftMouseDown ? 0 : event.type == NSEventTypeRightMouseDown ? 1 : static_cast<int>(event.buttonNumber);
+                editor::DoubleClicks::press(button, event.timestamp, 0.0f, 0.0f, static_cast<int>(event.clickCount));
+            }
             updatePenPressure(event);
             requestRedraw();
             break;
@@ -730,6 +737,8 @@ bool renderEditorFrame() {
     app.applySystemFonts();
     editor::PointerGestures::beginFrame();
     ImGui::NewFrame();
+    // the clicks this frame took, counted by the OS's times (a double click across slow frames)
+    editor::DoubleClicks::apply(ImGui::GetIO());
 
     app.engineRender();
     app.show();
@@ -1006,6 +1015,8 @@ int editor::Backend::init(int argc, char* argv[]) {
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
+        // the user's double-click speed (System Settings > Mouse), not ImGui's 0.3 s
+        ImGui::GetIO().MouseDoubleClickTime = static_cast<float>([NSEvent doubleClickInterval]);
         const bool osxInitialized = ImGui_ImplOSX_Init(backend->view);
         bool metalInitialized = false;
         if (osxInitialized)
@@ -1172,6 +1183,7 @@ int editor::Backend::init(int argc, char* argv[]) {
                 app.applySystemFonts();
                 editor::PointerGestures::beginFrame();
                 ImGui::NewFrame();
+                editor::DoubleClicks::apply(ImGui::GetIO());
 
                 if (frameReady) {
                     app.engineRender();
