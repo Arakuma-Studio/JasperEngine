@@ -500,6 +500,42 @@ TEST_F(AssetIOReaders, AWaitRunsAQueuedReadItself){
     system->getGate().release(GateClass::Default);
 }
 
+TEST_F(AssetIOReaders, ACancelledWaiterRunningAnotherLoadsReadLetsItFinish){
+    // a job of another load waits on this read and runs it inline (no slot: no reader claims
+    // it), then its own load is cancelled while this file is still missing: the read is this
+    // load's, which nobody cancelled, so it keeps its window and finishes with the file
+    RetryHooks hooks;
+    service->start(1);
+    system->getGate().setMaxOverride(1);
+    ASSERT_TRUE(system->getGate().tryAcquire(GateClass::Default));
+    const std::string path = dir.file("late.txt");
+    CancelToken waiterLoad;
+    std::atomic<int> retries{0};
+    AssetIOService::setRetryWindowForTesting(60000);
+    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+        if (attempted != path || retries++ > 0)
+            return;
+        waiterLoad.cancel();
+        dir.write("late.tmp", "arrived");
+        fs::rename(dir.file("late.tmp"), path);
+    });
+    AssetIOService::ReadRequest request;
+    request.path = path;
+    Outcome outcome;
+    outcome.attach(request);
+    Task<std::string> read = service->submitRead(request, [](std::vector<uint8_t>&& bytes){ return assetIOServiceAsString(bytes); });
+    SubmitOptions options{Lane::Normal, GateClass::Default, "cancelled-waiter"};
+    options.cancel = &waiterLoad;
+    Task<std::string> waiter = system->submit([read]{ return read.get(); }, options);
+    testsupport::runWithWatchdog(10.0, "ACancelledWaiterRunningAnotherLoadsReadLetsItFinish", [&]{ waiter.wait(); });
+    system->getGate().release(GateClass::Default);
+    EXPECT_GE(retries.load(), 1) << "the read never met the missing file";
+    ASSERT_EQ(read.status(), TaskStatus::Completed) << outcome.error;
+    EXPECT_EQ(read.get(), "arrived");
+    ASSERT_EQ(waiter.status(), TaskStatus::Completed);
+    EXPECT_EQ(waiter.get(), "arrived");
+}
+
 TEST_F(AssetIOReaders, DecodeHoldsAGateSlot){
     service->start(2);
     system->getGate().setMaxOverride(2);

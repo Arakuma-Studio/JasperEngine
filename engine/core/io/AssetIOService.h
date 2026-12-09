@@ -159,7 +159,7 @@ namespace jasperengine {
 
     private:
         friend struct detail::IoRequest;
-        // readFile for a queued request: its retry window also ends when the request is cancelled
+        // readFile for a queued request: its retry window ends when the request is cancelled
         static bool readFile(const std::string& path, uint64_t offset, uint32_t size,
                              std::vector<uint8_t>& out, std::string& error, const detail::IoRequest* io);
         friend void detail::ioPublish(AssetIOService* service, detail::IoRequest* request, jobs::detail::TaskState* task);

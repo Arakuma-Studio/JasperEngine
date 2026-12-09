@@ -649,9 +649,9 @@ bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t
         }
         if (hook)
             hook(path);
-        // the window waits for a file being replaced; a cancelled load waits for nothing (the
-        // calling job's CancelToken, or the queued request's)
-        if (jobs::cancelRequested() || (io && io->isDead())){
+        // the window waits for a file being replaced; a cancelled load waits for nothing. A queued
+        // request asks its own state: a waiter helping it may be a job with another CancelToken
+        if (io ? io->isDead() : jobs::cancelRequested()){
             out.clear();
             error = cancelledError();
             return false;
