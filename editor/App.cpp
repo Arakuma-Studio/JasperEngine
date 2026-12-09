@@ -6174,6 +6174,10 @@ bool editor::App::recordsRecentProjects() const {
     return !options.stdio && !options.headless && !benchmarkEnabled;
 }
 
+bool editor::App::drawsScenes() const {
+    return true;
+}
+
 void editor::App::updateResourcesPath(){
     std::filesystem::path currentProjectPath = project.getProjectPath().lexically_normal();
     bool projectPathChanged = lastResourcesProjectPath != currentProjectPath;
@@ -7133,6 +7137,15 @@ void editor::App::cancelSaveDialogs() {
 
 void editor::App::processMainThreadTasks() {
     if (projectLoading) return;
+    // the assets that arrived while the editor was closed are imported first, a few per frame with
+    // the bar saying so: what runs here next (an MCP call too) sees them imported, as after a load
+    if (!project.applyOpenAssetChanges(OPEN_IMPORT_FRAME_MS)) {
+        const size_t total = project.getOpenAssetChangesTotal();
+        StatusBar::setTransientMessage("Importing assets added while the editor was closed: " +
+                                       std::to_string(total - project.getOpenAssetChangesLeft()) + "/" + std::to_string(total), 1.0);
+        requestRedraw();
+        return;
+    }
 
     // FIFO, one failing task neither drops the ones behind it (an MCP call waiting for its
     // turn would never be answered) nor takes the editor down (Scheduler logs it)

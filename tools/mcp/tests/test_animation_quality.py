@@ -559,9 +559,9 @@ SPINE = "Rig/B-root/B-hips/B-spine"
 async def test_layer_blend_twist_then_fixed(ed: Editor):
     # AC4's setup: Run (hips turned 90 degrees) under Attack (hips turned -20 degrees) masked from the spine
     # the B- rig lives outside the fixture project, so opening the project cooks no extra model. It is
-    # copied in once the project is open (a call waits for that): a model found while the project opens is
-    # not a new import and keeps the old naming rules, which map no "B-" bone, until a reimport
-    # (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
+    # copied in once the project is open (a call waits for that): a model found while the project first
+    # opens (no asset cache yet) is not a new import and keeps the old naming rules, which map no "B-"
+    # bone, until a reimport (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
     await ed.call("editor_status")
     shutil.copyfile(PROXY_SOURCE, ed.project / PROXY_MODEL)
     await ed.call("sync_files")
@@ -629,3 +629,16 @@ async def test_layer_blend_twist_then_fixed(ed: Editor):
     os.utime(ed.project / PROXY_MODEL, (stamp, stamp))
     r = await ed.call_raw("check_animation", {"entity": "Proxy", "layer_blend": {"layer": "Upper Body"}})
     ed.check(not r.is_error and r.structured["layer_blend"]["samples"], f"checked after the reload: {r.text[:400]}")
+    # and rewritten while a check samples: the check waits for the Animator to bind again and goes on
+    # (one sample a frame, each at the start: the reload lands among the 100)
+    times = [0.0] * 100
+    started = await ed.call("check_animation", entity="Proxy", layer_blend={"layer": "Upper Body", "times": times}, wait=False)
+    os.utime(ed.project / PROXY_MODEL, (stamp + 10, stamp + 10))
+    await ed.call("sync_files", paths=[PROXY_MODEL], wait=False)
+    job = await ed.call("get_job", job_id=started["job_id"])
+    ed.check(job["status"] != "succeeded", "the reload lands while the check samples (it had finished)")
+    while job["status"] == "running":
+        await ed.call("wait", frames=10)
+        job = await ed.call("get_job", job_id=started["job_id"])
+    ed.check(job["status"] == "succeeded" and len(job["result"]["layer_blend"]["samples"]) == 100,
+             f"checked through the reload: {job['status']} {job.get('message')}")

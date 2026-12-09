@@ -130,8 +130,9 @@ behaviour and are not written while at their defaults.
 - Rigs whose bones are named with a `B-` prefix (`B-hips`, `B-spine`, `B-upperArm.L`) are detected as humanoids
   with no `.humanoid` map when they are imported from now on, and a bone named `proxy` is never mapped. A model
   already in the project keeps what it was (a `B-` rig: not a humanoid, its masks' body parts fall back to their
-  default weight) until you reimport it (Project window > Reimport); its Avatar notes say so. The import writes
-  `"name_rules": 2` into the model's `.humanoid` file; commit it with the model.
+  default weight) until you reimport it (Project window > Reimport); its Avatar notes say so. A model copied into
+  the project while the editor was closed is an import too, once this editor has opened the project before. The
+  import writes `"name_rules": 2` into the model's `.humanoid` file; commit it with the model.
 
 ## Fixed for the upgrade
 
@@ -188,8 +189,9 @@ Two more that origin/main has are fixed in this editor (also found by the upgrad
   `open_scene`) added a scene file project.yaml did not list to `scenes:`, so a scene opened to look
   at shipped. Now it opens out of the build, as Unity leaves Build Settings alone: Build Settings
   shows it greyed with **Add Open Scenes**, and `edit_build_scenes add` adds it. The workspace
-  reopens it with the project. A scene a listed scene uses as a child scene, and one `create_scene`
-  makes (unless `in_build: false`), are in the build as before. Taking a scene out of the build
+  reopens it with the project. A scene a listed scene uses as a child scene is in the build as
+  before; one MCP `create_scene` makes is out of it unless `in_build: true`, so an agent script that
+  makes a game scene passes `in_build: true` or runs `edit_build_scenes add`. Taking a scene out of the build
   (Build Settings, `edit_build_scenes remove`) leaves an open one open with its changes; a closed one
   leaves the editor until it is opened again.
 - **Stop writes no scene file.** origin/main's Stop saved the shader variants a Play session drew

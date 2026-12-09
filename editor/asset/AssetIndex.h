@@ -36,6 +36,19 @@ namespace jasperengine::editor {
             std::string luaDir;
         };
 
+        // A path a script builds at runtime ("/ui/icons/" .. name .. ".png"): the textures it may
+        // name start with `prefix` and end with `suffix` (project-relative); never a reference
+        struct RuntimePath {
+            std::string prefix;
+            std::string suffix;
+            uint32_t line = 1;
+        };
+        // A pattern of a script that matches a path
+        struct RuntimePathMatch {
+            std::string referrerPath;
+            RuntimePath pattern;
+        };
+
         // In-memory edges by referrer, replacing the file's edges while it has unsaved edits
         using OverlayProvider = std::function<void(std::unordered_map<Guid, std::vector<DepEdge>>& edges)>;
 
@@ -65,6 +78,9 @@ namespace jasperengine::editor {
         // the exporter checks the saved build)
         std::vector<DepEdge> fileEdgesOf(const Guid& referrer) const;
 
+        // The scripts' runtime-built paths that may name `targetPath`, up to `limit`; `total` counts them all
+        std::vector<RuntimePathMatch> runtimePathsTo(const std::string& targetPath, size_t limit, size_t& total) const;
+
         // The path of a referrer (project.yaml for projectReferrer())
         std::string referrerPath(const Guid& referrer) const;
         // project.yaml has no GUID: its edges use this one
@@ -75,7 +91,7 @@ namespace jasperengine::editor {
         // The edges of one file, as the index reads them (the CLI and tests use it too)
         static std::vector<DepEdge> extractFile(const AssetDatabase& database, const std::filesystem::path& projectPath,
                                                 const Roots& roots, const std::string& relativePath, AssetType type,
-                                                const Guid& referrer);
+                                                const Guid& referrer, std::vector<RuntimePath>* runtimePaths = nullptr);
         // A hint relative to a base root -> project-relative (and back)
         static std::string toProjectRelative(const Roots& roots, AssetPathBase base, const std::string& hint);
         static std::string fromProjectRelative(const Roots& roots, AssetPathBase base, const std::string& projectRelative);
@@ -88,6 +104,7 @@ namespace jasperengine::editor {
             uint64_t size = 0;
             int64_t writeTime = 0;
             std::vector<DepEdge> edges;
+            std::vector<RuntimePath> runtimePaths;
         };
 
         mutable std::mutex mutex;

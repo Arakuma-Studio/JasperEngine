@@ -562,6 +562,8 @@ namespace jasperengine::editor{
         void pollExternalChanges();
         // main-thread time for the file watcher's batches per loop iteration (S05 R22)
         static constexpr double PUMP_BUDGET_MS = 1.0;
+        // the main thread's share of a frame for the assets added while the editor was closed
+        static constexpr double OPEN_IMPORT_FRAME_MS = 30.0;
         bool wantsHtmlUIRedraw(const SceneProject& sceneProject);
         void renderSceneBesideGame(SceneProject& sceneProject);
 
@@ -660,6 +662,8 @@ namespace jasperengine::editor{
         void resetLastActivatedScene() override;
         bool shouldSyncEngineApi() const override;
         bool recordsRecentProjects() const override;
+        bool drawsScenes() const override;
+        bool appliesOpenAssetChanges() const override { return true; }
         void updateResourcesPath() override;
         void updateWindowTitle(const std::string& projectName) override;
         void stopTransientPreviews() override;

@@ -700,7 +700,8 @@ MaterialsCheck jasperengine::editor::procmat::checkMaterials(const fs::path& pro
     const bool whole = files.empty();
     if (whole) graphs = ProjectChecks::findProjectFiles(projectDir, {PROCEDURAL_MATERIAL_EXTENSION});
     if (!bakes) images.clear();
-    const std::vector<fs::path> pngs = bakes && (whole || !graphs.empty()) ? ProjectChecks::findProjectFiles(projectDir, {".png"}) : std::vector<fs::path>();
+    std::vector<fs::path> pngs = bakes && (whole || !graphs.empty()) ? ProjectChecks::findProjectFiles(projectDir, {".png"}) : std::vector<fs::path>();
+    std::erase_if(pngs, [&](const fs::path& png) { return ProjectChecks::isInNonAssetFolder(projectDir, png); });
     std::set<std::string> graphGuids;
     for (const fs::path& file : graphs) {
         check.graphs++;

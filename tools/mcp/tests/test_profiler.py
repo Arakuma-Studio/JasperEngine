@@ -45,7 +45,7 @@ async def red_scene(ed: Editor) -> int:
     """A 3D scene (its sun casts shadows) with a red unlit plane filling the Scene view's centre."""
     if "scene" in S:
         return S["scene"]
-    made = await ed.call("create_scene", name="ProfilerRed", type="3D")
+    made = await ed.call("create_scene", name="ProfilerRed", type="3D", in_build=True)
     scene = made["scene"]["id"]
     await ed.call("create_entity", scene=scene, type="plane", name="Red", scale=[20, 1, 20], select=False,
                   values={"mesh": {"receiveLights": False, "submeshes[0].material.baseColorFactor": [1, 0, 0, 1]}})

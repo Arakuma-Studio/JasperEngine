@@ -77,6 +77,12 @@ namespace jasperengine::editor {
         // (editor settings). Only a person's interactive editor does: false for the command line,
         // agents' editors (stdio MCP, headless) and benchmarks, which work on scratch copies.
         virtual bool recordsRecentProjects() const;
+        // Whether the editor's frames draw its open scenes, which loads what their objects need (the
+        // App). The command line's host draws none: an open scene stays as its file loaded it.
+        virtual bool drawsScenes() const;
+        // Whether a frame loop applies the assets a project's open found added while the editor was
+        // closed (Project::applyOpenAssetChanges, spread over frames): else the load applies them
+        virtual bool appliesOpenAssetChanges() const;
         virtual void updateResourcesPath();
         virtual void updateWindowTitle(const std::string& projectName);
         virtual void stopTransientPreviews();

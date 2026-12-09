@@ -255,7 +255,7 @@ if lamp.bakeState ~= LightBakeState.BAKED then print("the lamp draws as a realti
 MCP (the `lighting` tool group, `tool_groups enable: ["lighting"]`):
 
 - `bake_lighting {scene?, mode?, quality?, settings?}`: a job (`dirty`, `full` or `clear`; `final`
-  or `preview`) whose result is the bake report; `jasperengine-editor call bake_lighting --wait-job`
+  or `preview`) whose result is the bake report; `jasperengine-editor call --project P bake_lighting`
   runs it from a shell in a headless editor.
 - `get_lighting_info {scene?, lights?, sample_effect?}`: the scene's bake, each light's state with
   its stale reasons, and the findings with their fixes; `sample_effect: {seconds}` gives an effect's

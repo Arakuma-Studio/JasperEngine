@@ -61,7 +61,7 @@ async def main() -> int:
     blast = (REPO / "tools" / "fixtures" / "vfx" / "reference_blast.vfx").read_text()
     async with Editor(create=True, name="Visual Effect Smoke", label="fixture-vfx-smoke") as ed:
         await ed.call("write_file", path=EFFECT, content=blast)
-        made = await ed.call("create_scene", name="VfxSmoke", type="3D", path="VfxSmoke", close_previous=True, unsaved="discard")
+        made = await ed.call("create_scene", name="VfxSmoke", type="3D", path="VfxSmoke", close_previous=True, unsaved="discard", in_build=True)
         sid = made["scene"]["id"]
         await ed.call("edit_build_scenes", action="set_start", scene=sid)
         host = (await ed.call("create_entity", scene=sid, name="Blast"))["entity_id"]

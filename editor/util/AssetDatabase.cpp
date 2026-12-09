@@ -36,6 +36,7 @@
 #include <set>
 #include <sstream>
 #include <unordered_set>
+#include <utility>
 #include "recorder/RecorderSettings.h"
 #include "ecs/View.h"
 #include "profiler/GpuMemory.h"
@@ -601,6 +602,7 @@ namespace {
         for (const fs::path& part : relative) {
             if (editor::AssetTypes::isSkippedDirectory(part.string())) return true;
         }
+        if (!relative.empty() && editor::AssetTypes::isNonAssetTopLevelName(relative.begin()->string())) return true;
         return editor::ExcludedFolders::isExcludedRelative(relative.generic_string());
     }
 
@@ -2012,7 +2014,7 @@ fs::path editor::AssetDatabase::cacheFile() const {
     return cacheDir() / "index.json";
 }
 
-void editor::AssetDatabase::loadCache(std::map<std::string, Entry>& cached) const {
+bool editor::AssetDatabase::loadCache(std::map<std::string, Entry>& cached) const {
     std::string text;
     if (assetio::readFile(cacheFile(), text)) {
         Json root = Json::parse(text, nullptr, false);
@@ -2054,7 +2056,7 @@ void editor::AssetDatabase::loadCache(std::map<std::string, Entry>& cached) cons
                     cached[relativeKeyOf(entry.path)] = entry;
                 }
             }
-            return;
+            return true;
         }
     }
     // The cache before S04 only told who owned a duplicated prefab GUID
@@ -2075,6 +2077,7 @@ void editor::AssetDatabase::loadCache(std::map<std::string, Entry>& cached) cons
             Out::warning("Ignoring the asset database cache: %s", e.what());
         }
     }
+    return false;
 }
 
 void editor::AssetDatabase::saveCache() const {
@@ -2166,6 +2169,11 @@ void editor::AssetDatabase::writeCache(const CacheSnapshot& snapshot) {
     fs::remove(snapshot.legacyFile, ec);
 }
 
+std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::takeOpenChanges() {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    return std::exchange(openChanges, {});
+}
+
 std::vector<fs::path> editor::AssetDatabase::takeTemporaryFiles() {
     std::lock_guard<std::recursive_mutex> lock(mutex);
     return std::move(temporaryFiles);
@@ -2187,7 +2195,8 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
     forgetWritableFolders();
 
     std::map<std::string, Entry> cached;
-    loadCache(cached);
+    const bool sessionCache = loadCache(cached);
+    openChanges.clear();
 
     std::vector<std::string> assets, metas;
     temporaryFiles.clear();
@@ -2332,6 +2341,18 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
         if (redirects) reindexRedirects();
     }
     reindexRedirects();
+
+    // what arrived since the last session (copied in while the editor was closed) is a new
+    // import, as when it arrives with the project open: a refresh reports it Added. A cached
+    // asset found at another path moved, it is not new
+    if (sessionCache && !readOnly) {
+        std::unordered_set<Guid> cachedGuids;
+        for (const auto& [k, entry] : cached) cachedGuids.insert(entry.guid);
+        for (const auto& [k, entry] : byPath) {
+            if (cached.count(k) || cachedGuids.count(entry.guid)) continue;
+            openChanges.push_back({Change::Type::Added, entry.guid.str(), entry.path, {}});
+        }
+    }
 
     // a warm open that found everything as the cache describes it writes nothing
     bool cacheCurrent = withoutIdentity.empty() && orphans.empty() && cached.size() == byPath.size();

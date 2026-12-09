@@ -1085,6 +1085,8 @@ namespace jasperengine::editor{
         // Time: the fixed step and the frame delta cap, set before init in games and at Play start
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;
+        // Smooth Start Frames: the frames after a scene load capped at the fixed step (0 off)
+        int smoothStartFrames = 0;
         // Pixel Art: the palette used where none is named (S43 R4b), project-relative, empty for none
         std::filesystem::path defaultPalette;
         PlayerCrashSettings playerCrash;
@@ -1501,6 +1503,9 @@ namespace jasperengine::editor{
         void waitForAssetScan();
         // Found while resolving references (in the middle of an import), applied on refresh
         std::vector<AssetDatabase::Change> pendingAssetChanges;
+        // what the last open found new since the session before; the first `openAssetChangesDone` applied
+        std::vector<AssetDatabase::Change> openAssetChanges;
+        size_t openAssetChangesDone = 0;
         // A tracked prefab file a read found gone before the database's walk did: the database
         // forgets it now (the file put back is then new to it, an Added that relinks the Missing
         // instances the read made), its removal waits for the next refresh
@@ -2120,6 +2125,9 @@ namespace jasperengine::editor{
         double getFixedTimestep() const { return fixedTimestep; }
         void setMaximumDeltaTime(double seconds) { maximumDeltaTime = seconds; }
         double getMaximumDeltaTime() const { return maximumDeltaTime; }
+        static constexpr int maxSmoothStartFrames = 1000;
+        void setSmoothStartFrames(int frames) { smoothStartFrames = frames; }
+        int getSmoothStartFrames() const { return smoothStartFrames; }
 
         // Project Settings > Input > Gamepad Cursor (GamepadCursor's defaults at Play and in the game)
         void setGamepadCursorSettings(const GamepadCursorSettings& settings);
@@ -2851,6 +2859,9 @@ namespace jasperengine::editor{
         bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
         // the GUIDs of a material's references by path alone, as a load resolves them
         void resolveMaterialRefGuids(Material& material) const;
+        // a linked submesh's copy holds the .material file's values, its references compared once both
+        // have their GUIDs (a file names textures by path alone)
+        bool sameLinkedMaterial(const Material& copy, const Material& fileMaterial) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode
@@ -3308,6 +3319,13 @@ namespace jasperengine::editor{
         // What a file operation (AssetOps) or the refresh found changed reaches the editor:
         // prefabs in memory, the dependency index, the loaded documents' hints
         void onAssetFilesChanged(const std::vector<AssetDatabase::Change>& changes);
+        // The files that arrived while the editor was closed (AssetDatabase::takeOpenChanges) get
+        // what a file arriving with the project open gets (onAssetFilesChanged), a few per call
+        // until `budgetMs` passes, after the load (not under its modal) and before anything else
+        // runs on the main thread. False while some are left; waits while a scene plays.
+        bool applyOpenAssetChanges(double budgetMs);
+        size_t getOpenAssetChangesLeft() const { return openAssetChanges.size() - openAssetChangesDone; }
+        size_t getOpenAssetChangesTotal() const { return openAssetChanges.size(); }
         // A scene file or a directory holding some moved: the scene list and the open tabs
         // follow (project.yaml is written); false when no scene was there
         bool moveSceneFileHints(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);

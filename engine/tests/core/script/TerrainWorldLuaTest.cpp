@@ -102,9 +102,8 @@ namespace {
             scene.reset();
             TerrainWorldSystem::setHost(TerrainWorldSystem::Host());
             // the world's overview job (no overview file here: it assembles one from the tiles, whose
-            // file is missing too) is cancelled with the world but, once running, reads the tile file
-            // through AssetIOService's 200 ms retry window before it ends: the test ends with it, not
-            // the next ones
+            // file is missing too) is cancelled with the world, and its read of the missing tile stops
+            // retrying then: a bound, so the test ends with its work, not the next ones
             EXPECT_TRUE(jobsIdle(std::chrono::seconds(5))) << "the world's jobs did not end after it went";
         }
 

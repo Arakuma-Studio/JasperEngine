@@ -218,7 +218,7 @@ async def make_project(ed: Editor) -> None:
     await ed.call("edit_tile_rules", path=RULES, output=True, groups=[{"layer": "Decor", "name": "Grass"}],
                   rules=[{"layer": "Decor", "group": "Grass", "pattern": [". _ .", ". Solid .", ". . ."], "tiles": [12], "alpha": 0.75}])
 
-    sid = (await ed.call("create_scene", name="Level", type="2d", path="scenes/Level"))["scene"]["id"]
+    sid = (await ed.call("create_scene", name="Level", type="2d", path="scenes/Level", in_build=True))["scene"]["id"]
     await ed.call("edit_build_scenes", action="set_start", scene=sid)
     await ed.call("create_entity", scene=sid, type="camera", name="Level Camera")
     await ed.call("set_main_camera", scene=sid, entity="Level Camera")
