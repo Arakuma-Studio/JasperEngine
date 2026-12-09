@@ -45,7 +45,7 @@ async def main() -> None:
     async with Editor(create=True, name="Audio Capture") as ed:
         write_tone(ed.project / "sounds/loop.wav", seconds=0.5, frequency=440.0, rate=48000)
         await ed.call("sync_files")
-        scene = (await ed.call("create_scene", name="Main", type="2D", path="scenes/Main.scene"))["scene"]["id"]
+        scene = (await ed.call("create_scene", name="Main", type="2D", path="scenes/Main.scene", in_build=True))["scene"]["id"]
         await ed.call("create_entity", scene=scene, name="Source", type="audio_source")
         await ed.call("set_properties", scene=scene, entity="Source", values={"audiosource": {"filename": "sounds/loop.wav", "looping": True, "state": "playing"}})
         await ed.call("create_script", kind="lua", name="CaptureProbe", content=PROBE, entity="Source", scene=scene)

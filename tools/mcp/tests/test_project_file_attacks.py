@@ -181,7 +181,7 @@ async def test_links_anywhere_in_the_internal_folder_stop_a_build(ed: Editor):
     project = await project_dir(ed)
     v = victim()
     internal = project / ".jasperengine"
-    await ed.call_raw("create_scene", {"name": "Main"})
+    await ed.call_raw("create_scene", {"name": "Main", "in_build": True})
     await ed.call("save_project")
     try:
         internal.mkdir(exist_ok=True)

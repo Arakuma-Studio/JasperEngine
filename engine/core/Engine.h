@@ -400,6 +400,9 @@ namespace jasperengine {
         
         static double deltatime;
         static double maxDeltatime;
+        // Time.smoothStartFrames, and the frames of it left since the last scene load
+        static int smoothStartFrames;
+        static int smoothStartFramesLeft;
         // S96 WP-E: the fixed steps a frame may run (0: automatic), and the steps dropped over it
         static int maxFixedStepsPerFrame;
         static uint64_t droppedFixedSteps;
@@ -848,6 +851,11 @@ namespace jasperengine {
         static float getMaxDeltatime();
         static void setMaxDeltatime(float seconds);
 
+        // Frames after a scene load whose delta is capped at the fixed step (Time.smoothStartFrames;
+        // Project Settings > Time > Smooth Start Frames). 0 (default) off; clamped to [0, 1000]
+        static int getSmoothStartFrames();
+        static void setSmoothStartFrames(int frames);
+
         // The fixed steps one frame may run (Time.maximumFixedStepsPerFrame). 0 (default) is
         // automatic, getFixedStepCap: as many as maxDeltatime lets through, so a frame at time
         // scale 1 drops none. A value above that bound is held at it. Negative values are taken as 0.
@@ -941,7 +949,8 @@ namespace jasperengine {
         static double getRealtimeSinceStartup();
         // Game seconds since the last scene load (SceneManager)
         static double getTimeSinceLevelLoad();
-        // A scene stack was loaded now (SceneManager): getTimeSinceLevelLoad() counts from here
+        // A scene stack was loaded now (SceneManager): getTimeSinceLevelLoad() counts from here, the
+        // next frame's delta is clamped as after a hold, and the smooth start begins
         static void markLevelLoad();
         // True inside a fixed step: onFixedUpdate, the scenes' fixed update (physics) and the
         // coroutines waiting for it

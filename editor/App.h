@@ -662,6 +662,7 @@ namespace jasperengine::editor{
         void resetLastActivatedScene() override;
         bool shouldSyncEngineApi() const override;
         bool recordsRecentProjects() const override;
+        bool drawsScenes() const override;
         bool appliesOpenAssetChanges() const override { return true; }
         void updateResourcesPath() override;
         void updateWindowTitle(const std::string& projectName) override;

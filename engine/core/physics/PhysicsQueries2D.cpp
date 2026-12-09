@@ -48,6 +48,7 @@ namespace jasperengine::physicsqueries2d {
         if (!out.physics){
             return false;
         }
+        out.physics->prepareQueries2D();
         out.world = out.physics->getWorld2D();
         out.ptm = out.physics->getPointsToMeterScale2D();
         return b2World_IsValid(out.world) && out.ptm > 0.0f;

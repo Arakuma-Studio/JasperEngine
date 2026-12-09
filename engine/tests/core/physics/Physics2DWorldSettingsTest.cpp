@@ -526,6 +526,67 @@ TEST_F(Physics2DWorldSettingsTest, WorldCenterOfMassAndPointVelocity){
     EXPECT_NEAR(moved.y, atOrigin.y, 0.03f * std::hypot(atOrigin.x, atOrigin.y));
 }
 
+// #432's hazard in 2D: a script driving the bodies of switched-off roots (velocities, forces, poses,
+// setAwake) must not bring them back into the step; Box2D keeps a disabled body in its disabled set
+// whatever is called on it, and the bodies return where they were left when switched on
+TEST_F(Physics2DWorldSettingsTest, BodiesOfSwitchedOffRootsStayOutWhateverDrivesThem){
+    box(Vector2(0.0f, -0.5f * M), Vector2(40.0f * M, 1.0f * M), BodyType::STATIC);
+    std::vector<Entity> karts;
+    for (int i = 0; i < 5; i++){
+        karts.push_back(box(Vector2((i * 1.6f - 3.2f) * M, 0.3f * M), Vector2(1.0f * M, 0.5f * M), BodyType::DYNAMIC));
+    }
+    const auto drive = [&](){
+        for (Entity kart : karts){
+            Rigidbody2D body = rb(kart);
+            body.setLinearVelocity(Vector2(3.0f * M, body.getLinearVelocity().y));
+            body.setAngularVelocity(0.5f);
+        }
+    };
+    const auto poke = [&](Entity kart){
+        Rigidbody2D body = rb(kart);
+        body.applyForceToCenter(Vector2(10.0f * M, 0.0f), true);
+        body.applyForce(Vector2(10.0f * M, 0.0f), body.getPosition(), true);
+        body.applyTorque(5.0f, true);
+        body.applyLinearImpulseToCenter(Vector2(0.0f, 2.0f * M), true);
+        body.applyLinearImpulse(Vector2(0.0f, 2.0f * M), body.getPosition(), true);
+        body.setPosition(body.getPosition() + Vector2(0.0f, 0.01f * M));
+        body.setAwake(true);
+    };
+    for (int i = 0; i < 30; i++){
+        drive();
+        steps(1);
+    }
+    for (Entity kart : karts) scene->setEntityActive(kart, false);
+    drive();
+    steps(1);
+    std::vector<Vector2> left;
+    for (Entity kart : karts){
+        poke(kart);
+        left.push_back(rb(kart).getPosition());
+    }
+    for (int i = 0; i < 30; i++){
+        drive();
+        steps(1);
+        for (Entity kart : karts){
+            ASSERT_FALSE(b2Body_IsEnabled(component(kart).body));
+            ASSERT_FALSE(b2Body_IsAwake(component(kart).body)) << "a disabled body was woken";
+        }
+    }
+    for (size_t i = 0; i < karts.size(); i++){
+        EXPECT_EQ(rb(karts[i]).getPosition().x, left[i].x) << "a switched-off body moved";
+    }
+    for (Entity kart : karts) scene->setEntityActive(kart, true);
+    for (int i = 0; i < 30; i++){
+        drive();
+        steps(1);
+    }
+    for (size_t i = 0; i < karts.size(); i++){
+        EXPECT_TRUE(b2Body_IsEnabled(component(karts[i]).body));
+        EXPECT_GT(rb(karts[i]).getPosition().x - left[i].x, 0.5f * M) << "kart " << i << " drives again";
+        EXPECT_GT(rb(karts[i]).getPosition().y, 0.0f) << "kart " << i << " fell through the ground";
+    }
+}
+
 // physics2d-new-scene-defaults: a Scene made at runtime (Lua Scene(), C++ new Scene) starts with the
 // project's New Scenes sweeps (Physics2D::setNewSceneSweeps: the editor's open project, a player's
 // game.json) and reaches the world with them; off by default, as every scene before them. Red: main
