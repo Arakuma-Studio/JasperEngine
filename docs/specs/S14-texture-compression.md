@@ -157,14 +157,15 @@ Licences: their code is MIT. libktx is Apache-2.0, but we do **not** use it (D2)
 - **R7 Cooked cache.** Each artifact is stored at `.jasperengine/cache/textures/v1/<k[0:2]>/<k>.ktx2`
   (written atomically, S03), with a `<k>.json` record (format, dims, mips, bytes, PSNR, cook ms, encoder
   versions). `k` = SHA-256 over:
-  - the source content SHA-256;
+  - the SHA-256 of the source's decoded pixels (Deviation 29), and the source file's SHA-256 too when a
+    cook step runs (S46 R33);
   - the canonical JSON of the *resolved* per-family settings;
   - the target family and the resolved format;
   - `kTextureCookVersion`, the encoder library versions, and the encoder ISA for encoders that are not
     proven ISA-invariant.
 
-  A change to any of these produces a new key. The source hash cache (path, size, mtime → hash) avoids
-  rehashing. Size is capped by LRU eviction (default 4 GB, Project Settings). An optional user-global cache
+  A change to any of these produces a new key. The source hash cache (path, size, mtime → hashes) avoids
+  rehashing and decoding again. Size is capped by LRU eviction (default 4 GB, Project Settings). An optional user-global cache
   dir is shared across projects (safe because keys are content-addressed).
 - **R8 Background cook (editor).**
   - Cooking runs on S06's background lane, with priorities. The selected texture and the active scene's
@@ -408,8 +409,8 @@ The fixture corpus is `tools/fixtures/textures/` (CC0 or generated):
 - cubemap
 
 - **AC1** `TextureCookKey.*`: the key is stable across runs, machines and `--jobs`. Changing any R7 input
-  (one source byte, each settings field, family, format, cook version, encoder version) changes the key.
-  Renaming the file does not.
+  (one decoded pixel, each settings field, family, format, cook version, encoder version) changes the key.
+  Renaming the file does not, nor does a change of its bytes that leaves its pixels as they were.
 - **AC2** `MipChain.*`:
   - A 50% grey sRGB checker filters to linear 0.5 (sRGB 188 ± 1), not 128.
   - Normal levels have |n| = 1 ± 2e-3.
@@ -687,3 +688,17 @@ alternative, recorded here).
     the tests; desktop and web games ship no ASTC, and every iOS GPU samples it). The editor uses
     the same decoders. R21's budget (Zstandard, bcdec, the KTX2 reader) is unchanged; an Android
     player carries astcenc's decompressor on top.
+29. **Cooked textures are named by their pixels (Owner decision 2026-12-08).** R7 hashed the source
+    file's bytes, so a re-saved PNG whose pixels had not changed got new cooked names: a title-art
+    re-bake writes its recipe (with the editor's version) into an iTXt chunk, and two editors'
+    exports of the same picture differed in every `je-cooked` file name and `index.json` (the
+    nightly export-parity lane, PR #855). The key now hashes the decoded image instead: its width,
+    height, decoded layout and texels, before a cube split, Remove Sun Disc or a step. Text chunks,
+    colour profiles and gAMA (which no decoder here applies), timestamps, chunk order and the PNG's
+    own compression no longer change a name. A cook step keeps the file's hash in the key too, since
+    its guard compares it (S46 R33). The pixels' hash joins the sources table, computed in the decode
+    that table already makes when a file's size or mtime changes: an unchanged file is never decoded
+    again, and a re-bake with the same pixels decodes once and encodes nothing. Every name changed
+    once when this landed; an artifact cached under its old name is stored again under the new one on
+    first use (`TextureCookCache::adoptLegacy`, removed at the next `kTextureCookVersion` bump), so
+    that first cook encodes nothing either.
