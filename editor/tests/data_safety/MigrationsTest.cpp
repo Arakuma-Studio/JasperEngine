@@ -200,6 +200,18 @@ TEST(Migrations, FourNumbersInACurrentFileAreRefused) {
     // the stand-in goes back as written; the dropped one gates the save (docs/data-safety.md)
     EXPECT_NE(encodeSceneText(decoded).find("\n        rotation: " + positional + "\n"), std::string::npos);
     EXPECT_EQ(decoded.report.dropped(), 1u);
+
+    // the Console levels of every value that does not read: kept a warning, dropped an error
+    if (!Out::memorySinkId()) Out::startLogging();
+    const uint64_t cursor = Out::lastLogId();
+    logLoadReport(decoded.report);
+    LogLevel keptLevel = LogLevel::Off, droppedLevel = LogLevel::Off;
+    for (const jasperengine::editor::LogEntry& entry : Out::getLogsSince(cursor)) {
+        if (entry.message.find(top->consoleLine()) != std::string::npos) keptLevel = entry.level;
+        if (entry.message.find(nested->consoleLine()) != std::string::npos) droppedLevel = entry.level;
+    }
+    EXPECT_EQ(keptLevel, LogLevel::Warn);
+    EXPECT_EQ(droppedLevel, LogLevel::Error);
 }
 
 // A prefab of version 2 (before the root-GameObject layout) loads its rotations as the [w, x, y, z]
