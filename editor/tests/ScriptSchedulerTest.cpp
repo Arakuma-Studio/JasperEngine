@@ -1140,14 +1140,18 @@ TEST_F(CoroutineTest, TheEditorsPauseRunsNoScriptAStepRunsOneFrame) {
         frames(20);
         EXPECT_EQ(counts(), before) << "no script runs on a paused frame";
         EXPECT_EQ(log(), "") << "and no game time passes for their waits and timers";
-        if (held) EXPECT_EQ(std::stoi(eval("return Time.frameCount")), frameCount);
+        if (held) {
+            EXPECT_EQ(std::stoi(eval("return Time.frameCount")), frameCount);
+        }
 
         // the Step: one frame with the game events on
         Engine::pauseGameEvents(false);
         frames(1);
         pause();
         EXPECT_EQ(counts(), plus(before, 1)) << "a Step runs each once, a fixed step too";
-        if (held) EXPECT_EQ(std::stoi(eval("return Time.frameCount")), frameCount + 1);
+        if (held) {
+            EXPECT_EQ(std::stoi(eval("return Time.frameCount")), frameCount + 1);
+        }
         frames(20);
         EXPECT_EQ(counts(), plus(before, 1));
         EXPECT_EQ(log(), "");
