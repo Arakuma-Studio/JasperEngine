@@ -309,6 +309,8 @@ async def test_shared_script_modules_make_require_the_attached_module(ed: Editor
                          entity=ent["entity_id"])
     module = made["path"][:-len(".lua")].replace("/", ".")
     await ed.call("save_scene", scene=scene, path="scenes/Shared.scene")
+    other = (await ed.call("create_scene", name="SharedOther", type="3D", path="scenes/SharedOther"))["scene"]["id"]
+    await ed.call("save_scene", scene=other, path="scenes/SharedOther.scene")
     probe = (f"local m = require('{module}'); local s = script('Saver', 'SaveManager', 'Shared'); "
              "return tostring(m.data.coins), rawequal(m.get, s.get), saverRuns, m.version()")
 
@@ -329,13 +331,23 @@ async def test_shared_script_modules_make_require_the_attached_module(ed: Editor
         await ed.call("reload_scripts", paths=[made["path"]], language="lua")
         ed.check_eq((await ed.call("eval_lua", code=probe))["values"], ["5", True, 2, 2],
                     "a reload runs the file once and patches the one module in place, its data kept")
+        # no instance runs it now: the module kept for later scenes takes the new code too
+        await ed.call("eval_lua", code="SceneManager.loadScene('SharedOther')")
+        await ed.call("wait", **{"until": "SceneManager.currentSceneName == 'SharedOther'", "timeout_seconds": 30})
+        await ed.call("write_file", path=made["path"], content=SAVER.format(v=3))
+        await ed.call("reload_scripts", paths=[made["path"]], language="lua")
+        await ed.call("eval_lua", code="SceneManager.loadScene('Shared')")
+        await ed.call("wait", **{"until": "SceneManager.currentSceneName == 'Shared'", "timeout_seconds": 30})
+        await ed.call("wait", frames=2)
+        ed.check_eq((await ed.call("eval_lua", code=probe))["values"], ["5", True, 3, 3],
+                    "a scene loaded after the reload: its instance takes the patched module")
     finally:
         await ed.call("play", action="stop")
 
     await ed.call("play", action="start", scene=scene)
     try:
         await ed.call("wait", frames=2)
-        ed.check_eq((await ed.call("eval_lua", code="return saverRuns, " + f"require('{module}').version()"))["values"], [1, 2],
+        ed.check_eq((await ed.call("eval_lua", code="return saverRuns, " + f"require('{module}').version()"))["values"], [1, 3],
                     "the next Play makes the module again from the file")
     finally:
         await ed.call("play", action="stop")
