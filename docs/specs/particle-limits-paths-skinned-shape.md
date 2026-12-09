@@ -163,8 +163,8 @@ Public concepts only; no other engine's code is read or copied.
 ### Functional: Skinned Mesh Renderer shape
 
 - **R12. Fields.** `ShapeType::SkinnedMeshRenderer` (`skinnedMeshRenderer`, label Skinned Mesh
-  Renderer) is appended. With it, Emit from is Vertex or Triangle (another value is an Error at
-  `shape.emitFrom`). The shape gains:
+  Renderer) is appended. With it, Emit from is Vertex or Triangle (another value, such as the Cone's
+  default Base left from before the switch, emits from triangles). The shape gains:
   - `followBone`, label Follow Bone, default false.
   - `followBoneStrength`, label Strength, 0..1, default 1.
   - `followBoneOverLifetime`, label Over Lifetime: a curve over normalized age, default constant 1.
@@ -346,19 +346,19 @@ raises the group's chars with that reason. The tool count stays 13.
 | AC3 | `fallbackDiagnostics` reports missing and cycle with their codes and the field | `ParticleInstanceLimitTest.FallbackDiagnostics` |
 | AC4 | `get_particle_stats` lists `instances_by_effect`; an edit closing a cycle is refused; the Main fields patch and undo | `test_particles_tools.py::test_instance_limit` |
 | AC5 | Endpoints bound to two moving GameObjects put Path-shape births on the segment between them; Spline binding samples the spline; an Endpoints binding with still ends calls `setPath` once over 30 frames, and again after one moves | `ParticlePathBindingTest.*` |
-| AC6 | A Visual Effect Endpoints binding with `fromObject` follows the object | `VfxSystemTest.PathBindingsFollowObjects` |
-| AC7 | Distance to Path End drives Size over Lifetime: a particle near the end is smaller, kernels (native and scalar) and the scalar twin agree; Analytic refuses it | `ParticlePathBindingTest.DistanceToPathEndDrivesSize` |
-| AC8 | `path_unbound` and `skinned_mesh_unbound` come with their Inspector rows in the fix | `ParticlePathBindingTest.UnboundWarning`, `ParticleSkinnedShapeTest.UnboundWarning` |
-| AC9 | Births land on the posed surface (a bone turned 90°: every birth within 1e-4 of the posed triangles); at most 3 vertices skinned per birth; Vertex mode lands on posed vertices | `ParticleSkinnedShapeTest.*` |
+| AC6 | A Visual Effect Endpoints binding with `fromObject` follows the object | `VfxSystem.PathBindingsFollowObjects` (VfxSystemTest.cpp) |
+| AC7 | Distance to Path End drives Velocity over Lifetime in the kernels (native and scalar give the same hash) and Size over Lifetime in the scalar twin; Analytic refuses it; the driver round-trips | `ParticlePathBindingTest.DistanceToPathEndDrivesVelocity`, `.DriverRoundTrips` |
+| AC8 | `path_unbound` and `skinned_mesh_unbound` come with their Inspector rows in the fix; an unbound skinned shape emits at the origin | `ParticlePathBindingTest.UnboundWarning`, `ParticleSkinnedShapeTest.SceneTargetEmitsOnThePosedMesh`, `.UnboundStartsAtTheOrigin` |
+| AC9 | Births land on the posed surface (a joint moved: every birth within 1e-4 of the posed triangles; a scene's character with its arm raised 90°: births on the body or the raised arm); 3 vertices skinned per birth; Vertex mode lands on posed vertices | `ParticleSkinnedShapeTest.BirthsLandOnThePosedSurface`, `.VertexModeLandsOnPosedVertices`, `.SceneTargetEmitsOnThePosedMesh`, `.EmitFromIsVertexOrTriangle` |
 | AC10 | Follow Bone at Strength 1 keeps a particle at its bone-local point while the bone moves; 0 leaves it; Over Lifetime scales it | `ParticleSkinnedShapeTest.FollowBone*` |
 | AC11 | Analytic refuses the skinned shape with `analytic_unsupported` at `modules.shape.shape` | `ParticleSkinnedShapeTest.AnalyticRefuses` |
 | AC12 | Same seed and poses give the same state hash twice | `ParticleSkinnedShapeTest.Deterministic` |
-| AC13 | Scene YAML round trip of `path`, `skinnedMeshRenderer`, `fromObject`/`toObject`; an old scene loads with defaults; clone remaps them | `StreamComponentTest.ParticleSystemBindings`, `EntityCloner` case |
+| AC13 | Scene YAML round trip of `path`, `skinnedMeshRenderer`, `fromObject`/`toObject`; an old scene loads with defaults; clone remaps them | `StreamComponent.ParticleSystemBindings`, `ParticlePathBindingTest.CloneRemapsTheBindings` |
 | AC14 | `edit_particle_effect path_binding` and `skinned_mesh_renderer` set the component in one undo step; an unskinned GameObject is an error naming `skinned_mesh_renderer` | `test_particles_tools.py::test_bindings` |
 | AC15 | `preview_particle_effect path_endpoints` gives births between the points (bounds); `skinned_model` on a fixture's animated model gives particles and the same hash twice | `test_particle_preview.py::test_path_and_skinned` |
 | AC16 | Lua: `setPathEndpoints` with GameObjects, `ps.shape.skinnedMeshRenderer`, `ps.main.maxInstances`, `ps.instanceCount` | `test_particles_lua.py::test_limits_paths_skinned` |
-| AC17 | The Inspector rows exist and edit with undo | `ParticleModuleRowsTest` case, and screenshots from an editor on a scratch project |
-| AC18 | The new MCP text has an eval case | `tools/mcp/eval/cases.py` (`limits_paths_skinned`) |
+| AC17 | The Inspector rows exist and edit with undo | `ParticleModuleRows.LimitAndSkinnedRowsAreInTheTables`, `test_bindings` (component rows' undo), and screenshots from an editor on a scratch project |
+| AC18 | The new MCP text has an eval case | `tools/mcp/eval/cases.py` (`particle_beam_between_objects`) |
 
 ## 8. Dependencies and conflicts
 
@@ -382,3 +382,13 @@ raises the group's chars with that reason. The tool count stays 13.
    scene, as the world budget is.
 
 ## Deviations
+
+- **R12, Emit from.** The spec first made any Emit from other than Vertex or Triangle an error. The
+  Shape dropdown keeps the Cone's default Base when a user switches to Skinned Mesh Renderer, so
+  that rule refused the first edit of every new skinned effect; the other values now emit from
+  triangles, as the Mesh shape already does. The spec text above says so.
+- **D5, render packing.** The packing reads Distance to Path End from the particles' positions at the
+  last tick, not the interpolated ones the quads are drawn at; the difference is one tick of motion.
+- **R15, Follow Bone between ticks.** A frame's first tick takes the joints' whole motion since the
+  last tick; further ticks in that frame see the same pose and move nothing. Seeks replay the pose
+  as it is now, so they move nothing either (Risk 4).

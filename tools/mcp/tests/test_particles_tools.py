@@ -13,6 +13,7 @@ budget, reported through harness.over_budget).
 from __future__ import annotations
 
 import os
+import shutil
 import statistics
 import time
 
@@ -28,6 +29,7 @@ TOOLS = ("create_particle_effect", "get_particle_effect", "edit_particle_effect"
          "remove_particle_module", "set_particle_effect", "control_particles", "get_particle_stats", "capture_particles",
          "get_particle_migration_report")
 
+HERO = harness.REPO / "tools" / "fixtures" / "pose-animation" / "assets" / "models" / "hero_animated.gltf"
 GOLDEN_DIR = harness.REPO / "tools" / "mcp" / "tests" / "golden" / "particles"
 UPDATE_GOLDEN = os.environ.get("JASPER_PARTICLES_UPDATE_GOLDEN") == "1"
 GOLDEN_SIZE = (320, 180)
@@ -204,6 +206,94 @@ async def test_capture_golden(ed: Editor):
         (ed.scratch.root / "capture_t2.diff.png").write_bytes(diff or b"")
         ed.keep = True
     ed.check(ok, f"capture_t2: {fraction * 100:.3f}% of the pixels differ from the golden")
+
+
+async def test_instance_limit(ed: Editor):
+    """docs/specs/particle-limits-paths-skinned-shape.md AC4: Max Instances, When Limited and Fallback Effect patch and
+    undo; Use Fallback without a fallback and a fallback chain that comes back are refused; three plays of an effect
+    limited to 2 send the third to its fallback, and get_particle_stats says so."""
+    s = await setup(ed)
+    boom = (await ed.call("create_particle_effect", path="assets/fx/boom.particles", preset="fire"))["path"]
+    lite = (await ed.call("create_particle_effect", path="assets/fx/boom_lite.particles", preset="sparks"))["path"]
+    err = await ed.call("edit_particle_effect", path=boom, patch={"maxInstances": 2, "whenLimited": "useFallback"}, expect_error=True)
+    ed.check_in("Fallback", err)
+    edited = await ed.call("edit_particle_effect", path=boom, patch={"maxInstances": 2, "whenLimited": "useFallback", "fallbackEffect": lite})
+    ed.check_eq(edited["changed"], True)
+    got = await ed.call("get_particle_effect", path=boom)
+    ed.check_eq((got["effect"]["maxInstances"], got["effect"]["whenLimited"], got["effect"]["fallbackEffect"]), (2, "useFallback", lite))
+    err = await ed.call("edit_particle_effect", path=lite, patch={"maxInstances": 1, "whenLimited": "useFallback", "fallbackEffect": boom},
+                        expect_error=True)
+    ed.check_in("comes back", err)
+    ed.check("fallbackEffect" not in (await ed.call("get_particle_effect", path=lite))["effect"], "the refused edit changed nothing")
+
+    ids = []
+    for i in range(3):
+        made = await ed.call("create_particles", scene=s["scene"], name=f"Boom{i}", preset="none", position=[2 * i, 0, -6])
+        ids.append(made["particle_system"]["id"])
+        await ed.call("set_particle_effect", scene=s["scene"], entity=ids[-1], effect=boom)
+    try:
+        for entity in ids:
+            await ed.call("control_particles", scene=s["scene"], entity=entity, action="play")
+        stats = await ed.call("get_particle_stats", scene=s["scene"])
+        rows = {row["path"]: row for row in stats["instances_by_effect"]}
+        ed.check(boom in rows, f"instances_by_effect: {stats['instances_by_effect']}")
+        ed.check_eq((rows[boom]["live"], rows[boom]["max_instances"], rows[boom]["when_limited"], rows[boom]["fell_back"]),
+                    (2, 2, "useFallback", 1))
+        ed.check_eq(rows[lite]["live"], 1, "the third plays the fallback")
+        # (which one depends on the order they started: the Scene view's preview plays the selected one too)
+        each = [(await ed.call("get_particle_stats", scene=s["scene"], entity=e))["systems"][0] for e in ids]
+        fallbacks = [(x["effect_playing"], x["fallback"]) for x in each if x["fallback"]]
+        ed.check_eq(fallbacks, [(lite, True)], "one of the three plays the fallback")
+    finally:
+        for entity in ids:
+            await ed.call("control_particles", scene=s["scene"], entity=entity, action="stop")
+    await ed.call("undo", scope="project")
+    ed.check("maxInstances" not in (await ed.call("get_particle_effect", path=boom))["effect"], "undo removes the limit")
+
+
+async def test_bindings(ed: Editor):
+    """AC8, AC14: a Path shape without a binding warns path_unbound with its Inspector row; path_binding (a GameObject
+    and a point) and skinned_mesh_renderer set the component in one undo step; a GameObject without a skinned Mesh is
+    an error naming skinned_mesh_renderer."""
+    s = await setup(ed)
+    (ed.project / "assets" / "models").mkdir(parents=True, exist_ok=True)
+    shutil.copy(HERO, ed.project / "assets" / "models" / "hero_animated.gltf")
+    await ed.call("sync_files")
+    beam = (await ed.call("create_particles", scene=s["scene"], name="Beam", preset="none", position=[0, 0, 4]))["particle_system"]["id"]
+    hand = (await ed.call("create_entity", scene=s["scene"], type="empty", name="Hand", position=[1, 1, 4], select=False))["entity_id"]
+    got = await ed.call("edit_particle_effect", scene=s["scene"], entity=beam, patch={"modules": {"shape": {"shape": "path", "radius": 0}}})
+    unbound = [d for d in got["diagnostics"] if "Inspector > Particle System > Path" in d.get("fix", "") or "Path is Authored" in d["message"]]
+    ed.check(unbound, f"path_unbound: {got['diagnostics']}")
+
+    bound = await ed.call("edit_particle_effect", scene=s["scene"], entity=beam, path_binding={"mode": "endpoints", "from": hand, "to": [0, 5, 4]})
+    ed.check_eq(bound["changed"], True)
+    ed.check_eq(bound["path_binding"]["mode"], "endpoints")
+    ed.check_eq(bound["path_binding"]["to"], [0, 5, 4])
+    ed.check(isinstance(bound["path_binding"]["from"], dict), f"from follows the GameObject: {bound['path_binding']}")
+    ed.check(not [d for d in bound["diagnostics"] if "Path is Authored" in d["message"]], f"bound: {bound['diagnostics']}")
+    await ed.call("undo", scene=s["scene"])
+    undone = await ed.call("get_particle_effect", scene=s["scene"], entity=beam)
+    ed.check([d for d in undone["diagnostics"] if "Path is Authored" in d["message"]], "undo unbinds the path")
+    err = await ed.call("edit_particle_effect", path="assets/fx/boom.particles", path_binding=None, expect_error=True)
+    ed.check_in("entity", err)
+
+    err = await ed.call("edit_particle_effect", scene=s["scene"], entity=beam, skinned_mesh_renderer=hand, expect_error=True)
+    ed.check_in("skinned_mesh_renderer", err)
+    ed.check_in("no skinned Mesh", err)
+    hero = (await ed.call("create_entity", scene=s["scene"], type="model", name="Hero", model="assets/models/hero_animated.gltf",
+                          position=[0, 0, 8], select=False))["entity_id"]
+    await ed.call("wait", frames=5)
+    skinned = await ed.call("edit_particle_effect", scene=s["scene"], entity=beam, skinned_mesh_renderer=hero,
+                            patch={"modules": {"shape": {"shape": "skinnedMeshRenderer", "emitFrom": "triangle", "followBone": True}}})
+    ed.check_eq(skinned["changed"], True)
+    ed.check(isinstance(skinned["skinned_mesh_renderer"], dict), f"skinned: {skinned}")
+    ed.check(not [d for d in skinned["diagnostics"] if d["message"].startswith("the Skinned Mesh Renderer shape has no")],
+             f"bound: {skinned['diagnostics']}")
+    await ed.call("undo", scene=s["scene"])
+    again = await ed.call("get_particle_effect", scene=s["scene"], entity=beam)
+    ed.check_eq(again["effect"]["modules"]["shape"]["shape"], "path", "the patch and the binding are one undo step")
+    err = await ed.call("edit_particle_effect", scene=s["scene"], entity=beam, path_binding={"mode": "loop"}, expect_error=True)
+    ed.check_in("path_binding.mode", err)
 
 
 async def test_playing_scene_refuses_edits(ed: Editor):

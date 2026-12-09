@@ -134,6 +134,34 @@ async def test_send_trigger(ed: Editor):
     ed.check(got[0] > 0 and got[1] == "trigger", f"onSubEmit after sendTrigger: {got}")
 
 
+async def test_limits_paths_skinned(ed: Editor):
+    """docs/specs/particle-limits-paths-skinned-shape.md R27, AC16: in Play a script sets the instance limit through
+    ps.main, binds the Path between a GameObject and a point (a wrong end is refused), sets the Skinned Mesh Renderer
+    shape and its GameObject, and reads the live instance counts (an inline effect is never counted)."""
+    await setup(ed)
+    got = await lua(ed, """
+        local ps = object('Rain', 'ParticleSystem')
+        local shape = ps.shape.shapeType
+        ps.main.maxInstances = 3
+        ps.main.whenLimited = ParticleSystemWhenLimited.UseFallback
+        local camera = object('Main Camera')
+        local bound = ps:setPathEndpoints(camera, Vector3(0, 5, 0))
+        local wrong = ps:setPathEndpoints(Vector3(0, 0, 0), 'nope')
+        ps.shape.shapeType = ParticleSystemShapeType.SkinnedMeshRenderer
+        ps.shape.skinnedMeshRenderer = camera
+        local target = ps.shape.skinnedMeshRenderer
+        local result = {ps.main.maxInstances, ps.main.whenLimited, bound, wrong, ps.shape.shapeType, target ~= nil,
+                        ps.instanceCount, ParticleSystem.getInstanceCount('assets/fx/burst.particles')}
+        ps.shape.skinnedMeshRenderer = nil
+        ps:clearPath()
+        result[9] = ps.shape.skinnedMeshRenderer == nil
+        ps.shape.shapeType = shape
+        ps.main.maxInstances = 0
+        return result
+    """)
+    ed.check_eq(got, [3, "useFallback", True, False, "skinnedMeshRenderer", True, 0, 0, True], f"Lua: {got}")
+
+
 async def test_deprecated_setters(ed: Editor):
     """An old script's setters still run: they edit the inline effect (with a deprecation warning)."""
     await setup(ed)
@@ -213,3 +241,4 @@ async def test_pixel_particles_lua(ed: Editor):
     console = await ed.call_raw("read_console", {"contains": "analytic_no_events"})
     ed.check_eq(console.text.count("analytic_no_events: Embers"), 1, f"one warning: {console.text[:600]}")
     await ed.call("play", action="stop")
+

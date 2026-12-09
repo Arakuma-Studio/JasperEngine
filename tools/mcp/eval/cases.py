@@ -3900,6 +3900,39 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "particle_beam_between_objects",
+        "kind": "guard",
+        "what_happened": "New text (particle-limits-paths-skinned-shape R24): a plain Particle System binds its Path with "
+                         "edit_particle_effect path_binding (Endpoints following two GameObjects); without it an agent "
+                         "makes a Visual Effect, or scripts the emitter's position every frame, for a beam between two objects.",
+        "text_at_issue": "edit_particle_effect's path_binding parameter; the guide's 'A Particle System binds it with its Path: "
+                         "edit_particle_effect {entity, path_binding: {mode: endpoints, from, to}}'",
+        "source": "particle-limits-paths-skinned-shape.md R6-R10, R24 (new tool text); no failure on record",
+        "prompt": "The Particle System 'Tether' (entity 20) should be a crackling beam that always runs from the GameObject "
+                  "'Wizard' (entity 21) to 'Crystal' (entity 22), even while both move. Its effect already uses the Path shape.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": ok(
+                "Inline effect: 4 modules, 1 diagnostics.",
+                {"entity": {"id": 20, "name": "Tether"}, "source": "inline", "modules": ["main", "emission", "shape", "renderer"],
+                 "effect": {"modules": {"shape": {"shape": "path", "radius": 0.05}}},
+                 "diagnostics": [{"severity": "warning", "path": "path", "code": "path_unbound",
+                                  "message": "the effect reads a path (Path shape, Follow Path or Distance to Path End) but the Path is "
+                                             "Authored: it runs on the unit segment from the origin along +X",
+                                  "fix": "bind it in Inspector > Particle System > Path (Endpoints or Spline); MCP: edit_particle_effect path_binding"}]})},
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nTether [20] particles transform\nWizard [21] mesh transform\nCrystal [22] mesh transform",
+                                                   {"entities": [{"id": 20, "path": "Tether"}, {"id": 21, "path": "Wizard"}, {"id": 22, "path": "Crystal"}]})},
+            {"tool": "edit_particle_effect", "args": {"path_binding": "*"}, "result": ok(
+                "Edited the effect and its bindings (one undo step).",
+                {"entity": {"id": 20, "name": "Tether"}, "changed": True, "diagnostics": [],
+                 "path_binding": {"mode": "endpoints", "from": {"id": 21, "name": "Wizard"}, "to": {"id": 22, "name": "Crystal"}},
+                 "skinned_mesh_renderer": None})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"entity": "re:^(20|Tether)$", "path_binding": {"from": "re:^(21|Wizard)$",
+                                                                                                                  "to": "re:^(22|Crystal)$"}}}],
+                   "must_not_call": ["create_visual_effect", "write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
         "id": "make_title_logo",
         "kind": "guard",
         "what_happened": "Logo and title requests are Title Art documents (edit_title in the title_art group, baked to a "
