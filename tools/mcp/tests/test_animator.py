@@ -370,9 +370,9 @@ async def proxy_animator(ed: Editor) -> None:
     """AC4's setup on the copied-in B- rig: Run (hips turned 90 degrees) on the base layer, Attack (hips
     turned -20 degrees) on an Upper Body layer whose mask starts at the spine"""
     # the B- rig lives outside the fixture project, so opening the project cooks no extra model. It is
-    # copied in once the project is open (a call waits for that): a model found while the project opens is
-    # not a new import and keeps the old naming rules, which map no "B-" bone, until a reimport
-    # (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
+    # copied in once the project is open (a call waits for that): a model found while the project first
+    # opens (no asset cache yet) is not a new import and keeps the old naming rules, which map no "B-"
+    # bone, until a reimport (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
     await ed.call("editor_status")
     shutil.copyfile(PROXY_SOURCE, ed.project / PROXY_MODEL)
     await ed.call("sync_files")

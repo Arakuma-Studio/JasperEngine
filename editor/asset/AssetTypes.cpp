@@ -184,7 +184,13 @@ bool editor::AssetTypes::isNestedProject(const fs::path& directory) {
 
 bool editor::AssetTypes::isSkippedDirectoryAt(const fs::path& directory) {
     return isSkippedDirectory(directory.filename().string()) || isNestedProject(directory) ||
-           (directory.is_absolute() && ExcludedFolders::isExcluded(directory));
+           (directory.is_absolute() && ExcludedFolders::isExcluded(directory)) ||
+           // the project's top is the folder holding project.yaml
+           (isNonAssetTopLevelName(directory.filename().string()) && isNestedProject(directory.parent_path()));
+}
+
+bool editor::AssetTypes::isNonAssetTopLevelName(const std::string& name) {
+    return name == "Recordings" || name == "EditorSettings";
 }
 
 bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
@@ -193,10 +199,10 @@ bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
     if (name.rfind('.', 0) == 0) {
         return true; // hidden files, the S03 atomic-write temporaries among them
     }
-    // EditorSettings at the project's top holds editor libraries (swatches, curves, the Title and
-    // Visual Effect libraries), never assets (S27 R31): a .vfx Starter saved there must not be
-    // given a GUID, indexed or rewritten (VFX R84)
-    if (normal.has_parent_path() && *normal.begin() == "EditorSettings") {
+    // Recordings and EditorSettings at the project's top hold the recorder's takes and the editor's
+    // libraries (swatches, curves, the Title and Visual Effect libraries), never assets (S27 R31): a
+    // take or a .vfx Starter saved there must not be given a GUID, indexed or rewritten (VFX R84)
+    if (normal.has_parent_path() && isNonAssetTopLevelName(normal.begin()->string())) {
         return true;
     }
     // Excluded Folders: no asset identity there (no .meta written or read)

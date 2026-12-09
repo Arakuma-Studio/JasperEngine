@@ -395,9 +395,9 @@ async def test_b_rig_maps_and_notes_its_spine_proxy(ed: Editor):
     # Kevin Iglesias' B- names map every required slot of a new import; the animated spine proxy
     # node beside the hips is said once in the notes (mesh-space-rotation R1, R3)
     # the B- rig lives outside the fixture project, so opening the project cooks no extra model. It is
-    # copied in once the project is open (a call waits for that): a model found while the project opens is
-    # not a new import and keeps the old naming rules, which map no "B-" bone, until a reimport
-    # (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
+    # copied in once the project is open (a call waits for that): a model found while the project first
+    # opens (no asset cache yet) is not a new import and keeps the old naming rules, which map no "B-"
+    # bone, until a reimport (docs/specs/mesh-space-rotation.md, Deviations, R1, R2)
     await ed.call("editor_status")
     shutil.copyfile(B_RIG_SOURCE, ed.project / B_RIG)
     await ed.call("sync_files")
@@ -422,6 +422,36 @@ async def test_b_rig_maps_and_notes_its_spine_proxy(ed: Editor):
     await ed.call("reimport_models", paths=[B_RIG])
     rig = (await ed.call("get_pose_animation", path=path))["rig"]
     ed.check_eq((rig["mapped"], rig["missing"], "error" in rig), (21, [], False), f"the reimport maps it: {rig}")
+
+
+async def test_a_b_rig_copied_in_while_closed_is_imported_at_open(ed: Editor):
+    # Owner decision 2026-12-08 (mesh-space-rotation, Deviations, R1, R2): a model copied into the project
+    # while no editor had it open is imported at the next open exactly as one arriving with it open, when
+    # the project's asset cache tells it is new; the editor's first call sees it imported
+    await ed.call("editor_status")
+    arrived = "assets/models/b_rig_arrived.gltf"
+    shutil.copyfile(B_RIG_SOURCE, ed.project / arrived)
+    await ed.call("sync_files")
+    sidecar = ed.project / (arrived + ".humanoid")
+    deadline = time.monotonic() + 60
+    while not sidecar.is_file():
+        ed.check(time.monotonic() < deadline, "the import with the project open wrote no .humanoid")
+        await asyncio.sleep(0.2)
+    # the project as this session left it (its asset cache), the same rig copied in with no editor on it
+    closed = "assets/models/b_rig_closed.gltf"
+    still = ed.scratch.root / "closed-copy"
+    shutil.copytree(ed.project, still, symlinks=True, ignore=shutil.ignore_patterns("*.je-tmp", ".git"))
+    shutil.copyfile(B_RIG_SOURCE, still / closed)
+    async with Editor(project=still, label="closed-copy") as again:
+        rigs = {}
+        for name, model in (("arrived", arrived), ("closed", closed)):
+            path = f"assets/anim/{name}.poseanim"
+            await again.call("edit_pose_animation", path=path, create={"preview_model": model}, ops=[{"op": "add_pose", "name": "Stand"}])
+            rigs[name] = (await again.call("get_pose_animation", path=path))["rig"]
+        again.check("error" not in rigs["closed"] and rigs["closed"]["mapped"] == 21, f"imported at the open: {rigs['closed']}")
+        again.check_eq(rigs["closed"]["bones"], rigs["arrived"]["bones"], "the same map as the import with the project open")
+        again.check_eq(json.loads((again.project / (closed + ".humanoid")).read_text()), json.loads(sidecar.read_text()),
+                       "the same .humanoid as the import with the project open")
 
 
 async def test_a_new_fbx_b_rig_takes_the_naming_rules_once_imported(ed: Editor):
