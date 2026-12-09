@@ -161,7 +161,7 @@ async def make_room() -> None:
         await ed.call("tool_groups", enable=["lighting"])
         await ed.call("set_project_settings", values={"graphics.canvas_width": WIDTH, "graphics.canvas_height": HEIGHT,
                                                         "player.window_width": WIDTH, "player.window_height": HEIGHT})
-        made = await ed.call("create_scene", name="Room", type="3D", path="scenes/Room", close_previous=True, unsaved="discard")
+        made = await ed.call("create_scene", name="Room", type="3D", path="scenes/Room", close_previous=True, unsaved="discard", in_build=True)
         sid = made["scene"]["id"]
         await ed.call("select_scene", scene=sid)
         await ed.call("edit_build_scenes", action="set_start", scene=sid)
@@ -253,7 +253,7 @@ async def make_bench() -> None:
         (ed.project / "assets" / "models").mkdir(parents=True, exist_ok=True)
         shutil.copy(SKINNED, ed.project / "assets" / "models" / "skinned_column.gltf")
         await ed.call("sync_files", paths=["assets/models/skinned_column.gltf"])
-        made = await ed.call("create_scene", name="BakedLightingBench", type="3D", path="bench", close_previous=True, unsaved="discard")
+        made = await ed.call("create_scene", name="BakedLightingBench", type="3D", path="bench", close_previous=True, unsaved="discard", in_build=True)
         sid = made["scene"]["id"]
         await ed.call("select_scene", scene=sid)
         await ed.call("edit_build_scenes", action="set_start", scene=sid)

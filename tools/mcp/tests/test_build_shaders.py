@@ -13,7 +13,7 @@ CI = True
 
 
 async def keys(ed: Editor) -> list[str]:
-    sid = (await ed.call("create_scene", name="Shaded", type="3d"))["scene"]["id"]
+    sid = (await ed.call("create_scene", name="Shaded", type="3d", in_build=True))["scene"]["id"]
     await ed.call("create_entity", scene=sid, name="Box", type="box")
     await ed.call("save_project", untitled_scene_dir="scenes")
     info = await ed.call("get_build_info", include_shaders=True)

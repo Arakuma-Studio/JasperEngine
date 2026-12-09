@@ -87,7 +87,7 @@ async def main() -> None:
         scenes = (await ed.call("list_scenes"))["scenes"]
         for old in [s for s in scenes if s.get("path") == "Saved.scene"]:
             await ed.call("delete_scene", scene=old["id"], delete_file=True)
-        made = await ed.call("create_scene", name="Saved", path="Saved.scene")
+        made = await ed.call("create_scene", name="Saved", path="Saved.scene", in_build=True)
         scene = made["scene"]["id"] if isinstance(made["scene"], dict) else made["scene"]
         await build(ed, scene)
         await ed.call("save_scene", scene=scene)

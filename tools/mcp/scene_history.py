@@ -91,7 +91,8 @@ class History:
     @classmethod
     async def create(cls, ed: Editor, name: str, tag: str) -> "History":
         rel = f"{name}.scene"
-        sid = (await ed.call("create_scene", name=name, type="3D", path=rel))["scene"]["id"]
+        # in the build: a round may export it (build_project refuses a scene a save would lose a GameObject of)
+        sid = (await ed.call("create_scene", name=name, type="3D", path=rel, in_build=True))["scene"]["id"]
         return cls(ed, sid, rel, tag)
 
     async def entity(self, kind: str, name: str, **args) -> int:
