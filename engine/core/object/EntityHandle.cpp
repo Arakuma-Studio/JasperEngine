@@ -10,14 +10,17 @@ EntityHandle::EntityHandle(Scene* scene){
     this->entity = scene->createEntity();
     this->entityOwned = true;
     this->sceneLifetime = scene->getLifetime();
+    this->sceneUnloads = scene->getUnloadCount();
 }
 
 EntityHandle::EntityHandle(Scene* scene, Entity entity){
     this->scene = scene;
     this->entity = entity;
     this->entityOwned = false;
-    if (scene)
+    if (scene){
         this->sceneLifetime = scene->getLifetime();
+        this->sceneUnloads = scene->getUnloadCount();
+    }
 }
 
 // The entity goes with its owning handle, unless the scene went first: it destroyed the
@@ -39,6 +42,7 @@ EntityHandle::EntityHandle(const EntityHandle& rhs){
     entity = rhs.entity;
     entityOwned = false;
     sceneLifetime = rhs.sceneLifetime;
+    sceneUnloads = rhs.sceneUnloads;
 }
 
 EntityHandle& EntityHandle::operator=(const EntityHandle& rhs){
@@ -47,6 +51,7 @@ EntityHandle& EntityHandle::operator=(const EntityHandle& rhs){
         entity = rhs.entity;
         entityOwned = false;
         sceneLifetime = rhs.sceneLifetime;
+        sceneUnloads = rhs.sceneUnloads;
     }
 
     return *this;
@@ -59,6 +64,7 @@ EntityHandle::EntityHandle(EntityHandle&& rhs) noexcept{
     entity = rhs.entity;
     entityOwned = rhs.entityOwned;
     sceneLifetime = rhs.sceneLifetime;
+    sceneUnloads = rhs.sceneUnloads;
     rhs.entityOwned = false;
 }
 
@@ -68,6 +74,7 @@ EntityHandle& EntityHandle::operator=(EntityHandle&& rhs) noexcept{
         entity = rhs.entity;
         entityOwned = rhs.entityOwned;
         sceneLifetime = rhs.sceneLifetime;
+        sceneUnloads = rhs.sceneUnloads;
         rhs.entityOwned = false;
     }
 
@@ -84,6 +91,18 @@ Entity EntityHandle::getEntity() const{
 
 bool EntityHandle::hasLiveScene() const{
     return scene && !sceneLifetime.expired();
+}
+
+bool EntityHandle::hasLoadedScene() const{
+    return hasLiveScene() && scene->getUnloadCount() == sceneUnloads;
+}
+
+Scene* EntityHandle::getLoadedScene() const{
+    return hasLoadedScene() ? scene : nullptr;
+}
+
+bool EntityHandle::existsInLoadedScene() const{
+    return hasLoadedScene() && entity != NULL_ENTITY && scene->isEntityCreated(entity);
 }
 
 bool EntityHandle::exists() const{
@@ -155,6 +174,7 @@ void EntityHandle::rebind(Scene* scene, Entity entity){
     this->scene = scene;
     this->entity = entity;
     sceneLifetime = scene ? scene->getLifetime() : std::weak_ptr<char>();
+    sceneUnloads = scene ? scene->getUnloadCount() : 0;
 }
 
 void EntityHandle::setEntityOwned(bool entityOwned){

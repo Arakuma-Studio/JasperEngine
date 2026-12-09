@@ -38,11 +38,11 @@ async def setup(ed: Editor) -> dict:
     await ed.call("edit_build_profile", action="activate", name=None)
     if (ed.project / "scenes" / "Menu.scene").exists():
         return {s["name"]: s for s in (await ed.call("list_scenes"))["scenes"]}
-    await ed.call("create_scene", name="Menu", path="scenes/Menu.scene", close_previous=True, unsaved="discard")
-    await ed.call("create_scene", name="Hud", path="scenes/Hud.scene", type="UI")
-    await ed.call("create_scene", name="Level1", path="scenes/Level1.scene")
+    await ed.call("create_scene", name="Menu", path="scenes/Menu.scene", close_previous=True, unsaved="discard", in_build=True)
+    await ed.call("create_scene", name="Hud", path="scenes/Hud.scene", type="UI", in_build=True)
+    await ed.call("create_scene", name="Level1", path="scenes/Level1.scene", in_build=True)
     await ed.call("set_child_scene", scene="Level1", child="Hud", start_active=True)
-    await ed.call("create_scene", name="Bonus", path="scenes/Bonus.scene")
+    await ed.call("create_scene", name="Bonus", path="scenes/Bonus.scene", in_build=True)
     await ed.call("save_project")
     scenes = {s["name"]: s for s in (await ed.call("list_scenes"))["scenes"]}
     for name in ("Menu", "Level1", "Bonus", "Hud"):
@@ -323,8 +323,8 @@ async def test_profile_runs_in_a_real_player(ed: Editor):
     await build_cache.player_runtime(ed, "glcore", "release")
     async with Editor(create=True, name="Box Real", env=build_cache.player_env("glcore", "release")) as real:
         await real.call("tool_groups", enable=["shipping"])
-        await real.call("create_scene", name="Menu", path="scenes/Menu.scene", close_previous=True, unsaved="discard")
-        await real.call("create_scene", name="Bonus", path="scenes/Bonus.scene")
+        await real.call("create_scene", name="Menu", path="scenes/Menu.scene", close_previous=True, unsaved="discard", in_build=True)
+        await real.call("create_scene", name="Bonus", path="scenes/Bonus.scene", in_build=True)
         await real.call("select_scene", scene="Menu")
         await real.call("create_entity", name="Probe", type="empty")
         await real.call("create_script", kind="lua", name="Probe", entity="Probe", content=(

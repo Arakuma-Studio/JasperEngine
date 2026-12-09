@@ -73,7 +73,7 @@ async def test_copied_scene_gets_its_own_id_and_name(ed: Editor):
 
 
 async def test_child_scenes_are_edited_on_open_scenes(ed: Editor):
-    parent = (await ed.call("create_scene", name="Closed", type="3D", path="scenes/Closed"))["scene"]["id"]
+    parent = (await ed.call("create_scene", name="Closed", type="3D", path="scenes/Closed", in_build=True))["scene"]["id"]
     child = (await ed.call("create_scene", name="Part", type="3D", path="scenes/Part"))["scene"]["id"]
     await ed.call("close_scene", scene=parent)
     before = (ed.project / "scenes" / "Closed.scene").read_text()
