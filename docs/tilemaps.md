@@ -119,8 +119,11 @@ local r = layer.usedRect
 print(layer.cellCount, grid.cellSize, grid.layout)
 ```
 
-Edits in one frame rebuild each touched chunk once. A Tilemap Collider 2D collides with the new cells
-from the next physics step, also when the cells change between frames. Edits in Play are not saved.
+Edits in one frame redraw each touched chunk once. A Tilemap Collider 2D has the new cells as soon as
+`setCell` returns: the next 2D query (`Physics2D.raycast`, an overlap or a cast, a Character Controller
+2D's move), in the same callback or a later one, and the next physics step see them. The edits made
+before that query or step rebuild each touched chunk once, so set many cells first and query after.
+Edits in Play are not saved.
 
 ## Values
 
