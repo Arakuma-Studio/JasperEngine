@@ -200,4 +200,34 @@ TEST(EntityHandle, AHandleOfAnUnloadedSceneIsStaleWhileTheSceneLives){
     EXPECT_EQ(runHandleLua("kept = nil; handleScene = nil"), "");
 }
 
+// A handle C++ holds across an unload of a Scene that plays again (the editor's Play stop, an HTML
+// UI document's handle a test or the engine keeps) reaches the next Play's scripts live: a pushed
+// handle is stamped when it is pushed. The one a script kept from the earlier Play stays stale
+// (main 0e6e2c1fd: IntegrationTest.PlayStopCyclesLeakNothing refused its second cycle's document)
+TEST(EntityHandle, AHandleHeldInCppAcrossAnUnloadIsLiveWhenPushedAfterIt){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    const Entity entity = makeTransformEntity(scene);
+    scene.setEntityName(entity, "Document");
+    const GameObject held(&scene, entity);
+    luabridge::setGlobal(L, held, "firstPlay");
+    ASSERT_EQ(runHandleLua("assert(firstPlay.exists and firstPlay.name == 'Document')"), "");
+
+    ScriptRuntime::unloadScenes({&scene});
+    EXPECT_FALSE(held.existsInLoadedScene()) << "the C++ object itself still says what it was bound at";
+    luabridge::setGlobal(L, held, "secondPlay");
+    const GameObject copied = held;
+    EXPECT_TRUE(copied.existsInLoadedScene()) << "a copy is stamped now";
+    LogCapture log;
+    EXPECT_EQ(runHandleLua(R"(
+        assert(secondPlay.exists and secondPlay.name == "Document", "pushed after the unload: live")
+        assert(firstPlay.exists == false, "kept by the script across it: stale")
+        local ok, message = pcall(function() return firstPlay.name end)
+        assert(not ok and tostring(message):find("its scene was unloaded", 1, true), tostring(message))
+        firstPlay, secondPlay = nil, nil
+    )"), "");
+    EXPECT_EQ(log.errors().size(), 0u) << log.describeErrors();
+}
+
 }  // namespace EntityHandleTest_cpp

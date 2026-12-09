@@ -27,8 +27,8 @@ namespace jasperengine{
         // handle (a module table holding a GameObject) after its scene was deleted, and `scene` is
         // then dangling. Copies and moves keep it, as they keep `scene`
         std::weak_ptr<char> sceneLifetime;
-        // The scene's unload count when the handle was bound (Scene::getUnloadCount): to a
-        // script the handle is stale once the scene was unloaded, though the Scene may still be
+        // The scene's unload count when the handle was bound or copied (Scene::getUnloadCount): to
+        // a script the handle is stale once the scene was unloaded, though the Scene may still be
         // alive (hasLoadedScene)
         uint32_t sceneUnloads = 0;
 
@@ -36,6 +36,9 @@ namespace jasperengine{
         // outlive it) and did not destroy it (GameObject.destroy). Only then may the
         // handle's destructor touch the scene.
         bool ownsLiveEntity() const;
+
+        // what a copy or a move records in sceneUnloads (see the .cpp)
+        uint32_t unloadsForCopy() const;
 
     public:
         EntityHandle(Scene* scene);
