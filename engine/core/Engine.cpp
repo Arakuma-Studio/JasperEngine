@@ -3398,6 +3398,9 @@ void Engine::systemShutdown(){
     SceneManager::destroyPersistentScene();
     // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
     player::endGame();
+    // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
+    // starts from nothing)
+    TextureDataPool::clearGenerators();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 
