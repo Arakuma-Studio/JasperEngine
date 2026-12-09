@@ -5038,13 +5038,7 @@ bool editor::Exporter::planAssetStripping() {
     }
     if (!strippingPlan.referencedOnly()) return true;
     // a runtime-built path too short to tell what it loads keeps all under it: said, with its cost
-    for (const RuntimePathKept& kept : strippingPlan.runtimePathsKept()) {
-        if (!kept.broad) continue;
-        warn("W-RUNTIME-PATH-BROAD", kept.script + ":" + std::to_string(kept.line) + " builds a path at runtime (" + kept.pattern +
-             ") too broad to tell what it loads: Referenced Only keeps the " + std::to_string(kept.count) + " asset(s) it may name, " +
-             BuildReport::formatBytes(kept.bytes) + ". Name the folder in the script (\"/ui/icons/\" .. name) so only it ships, or leave out what the game "
-             "never loads with Exclude From Build (Project Settings > Player > Build).");
-    }
+    for (const std::string& message : strippingPlan.broadRuntimePathWarnings()) warn("W-RUNTIME-PATH-BROAD", message);
     // REQ-12: the FBX files the build ships are imported (copyAssets copies their .glb), and the
     // textures an import links ship beside it
     const fs::path projectPath = project->getProjectPath();

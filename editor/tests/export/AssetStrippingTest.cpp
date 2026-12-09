@@ -12,6 +12,7 @@
 #include "component/Transform.h"
 #include "asset/TextReferences.h"
 #include "command/type/AssetStrippingSettingsCmd.h"
+#include "cook/BuildReport.h"
 #include "export/AssetStripping.h"
 
 #include <gtest/gtest.h>
@@ -237,6 +238,22 @@ TEST_F(AssetStrippingRuntimePathTest, ABroadRuntimePathKeepsAllUnderItAndExclude
     const AssetStrippingPlan built = AssetStrippingPlan::make(*project);
     EXPECT_EQ(built.leftOutReason("assets/bg/sky.png"), "");
     EXPECT_EQ(built.leftOutReason("assets/bg/sea.png"), "excluded: assets/bg/sea.png");
+}
+
+// the build's W-RUNTIME-PATH-BROAD: the one broad pattern, what ships through it (not what Exclude
+// From Build leaves out), and what the user can do
+TEST_F(AssetStrippingRuntimePathTest, ABroadRuntimePathWarnsWithWhatItKeeps) {
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    settings.exclude = {"assets/bg/sea.png"};
+    project->setAssetStripping(settings);
+    const std::vector<std::string> warnings = AssetStrippingPlan::make(*project).broadRuntimePathWarnings();
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].rfind("scripts/Hud.lua:5 builds a path at runtime (assets/bg/*) too broad to tell what it loads: Referenced Only keeps the 1 asset(s) it may name, " +
+                                    BuildReport::formatBytes(7) + ".", 0), 0u) << warnings[0];
+    EXPECT_NE(warnings[0].find("Name the folder in the script"), std::string::npos) << warnings[0];
+    EXPECT_NE(warnings[0].find("Exclude From Build"), std::string::npos) << warnings[0];
 }
 
 // "score: " .. n, a label's text, never becomes a pattern; a local assigned once carries its

@@ -54,6 +54,8 @@ namespace jasperengine::editor {
         const std::set<std::string>& referenced() const { return kept; }
         // the runtime-built paths of the shipped scripts and what they kept, in script order
         const std::vector<RuntimePathKept>& runtimePathsKept() const { return runtimeKept; }
+        // W-RUNTIME-PATH-BROAD: what each broad one keeps and what the user can do about it
+        std::vector<std::string> broadRuntimePathWarnings() const;
 
         // The file types Referenced Only may leave out: textures, models, audio, video, fonts,
         // materials, prefabs, UI documents and stylesheets, animation and particle assets, sprite

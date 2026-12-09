@@ -9,6 +9,7 @@
 #include "asset/AssetRefSchema.h"
 #include "asset/AssetTypes.h"
 #include "asset/TextReferences.h"
+#include "cook/BuildReport.h"
 #include "media/VideoFormats.h"
 #include "pixelart/BitmapFont.h"
 #include "util/EditorScripts.h"
@@ -80,6 +81,18 @@ std::string editor::AssetStrippingPlan::leftOutReason(const std::string& project
 
 void editor::AssetStrippingPlan::keep(const std::string& projectRelative) {
     kept.insert(projectRelative);
+}
+
+std::vector<std::string> editor::AssetStrippingPlan::broadRuntimePathWarnings() const {
+    std::vector<std::string> messages;
+    for (const RuntimePathKept& entry : runtimeKept) {
+        if (!entry.broad) continue;
+        messages.push_back(entry.script + ":" + std::to_string(entry.line) + " builds a path at runtime (" + entry.pattern +
+                           ") too broad to tell what it loads: Referenced Only keeps the " + std::to_string(entry.count) + " asset(s) it may name, " +
+                           BuildReport::formatBytes(entry.bytes) + ". Name the folder in the script (\"/ui/icons/\" .. name) so only it ships, or leave out what "
+                           "the game never loads with Exclude From Build (Project Settings > Player > Build).");
+    }
+    return messages;
 }
 
 editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
@@ -202,7 +215,8 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
             found[p].broad = patterns[p].second.broad;
         }
         database.forEachAsset([&](const AssetDatabase::AssetInfo& info) {
-            if (!isStrippable(info.path, plan.assetsDir)) return;
+            // (what Exclude From Build leaves out does not ship, so it is not counted)
+            if (!isStrippable(info.path, plan.assetsDir) || buildglob::firstMatch(plan.settings.exclude, info.path)) return;
             bool matched = false;
             for (size_t p = 0; p < patterns.size(); p++) {
                 if (!patterns[p].second.matches(info.path)) continue;
