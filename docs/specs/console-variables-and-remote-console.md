@@ -121,12 +121,14 @@ section 3.
 - **R3 Set.** `name <value>` parses with the type's rules (`vector3` as one word `x,y,z`; `string` as the
   rest of the line). A number outside the range is clamped and the line says so:
   `player.jump = 20 (clamped: 25 is above max 20)`; the result `value` is `{name, value, previous,
-  default, clamped}`. A bad value is a `usage` result naming the expected form. A set that changes the
+  default, clamped}`, with `min` and `max` when it clamped. A bad value is a `usage` result naming the expected form. A set that changes the
   value calls `onChanged(value, previous)` (C++ and Lua), once, after the value is stored; an error in a
   Lua callback is logged and the value stays set. A set of a cheat variable that ends `ok` and changes
   the value sets `cheatsUsed`.
 - **R4 Code access.** C++: `console::variable(name)` (the current `ArgValue` or null),
-  `console::setVariable(name, text)` (a `Result`, as the game's own call: not gated). Lua: R14.
+  `console::variableDefault(name)`, `console::setVariable(name, text)`: the game's own set, parsed,
+  clamped and called back like a typed line but silent (no echo, no log line: a script may set it every
+  frame), never a cheat and not gated; its `Result` has the line and value a typed set has. Lua: R14.
 - **R5 `find <text>`** lists commands and variables whose name or description contains the text,
   case-insensitively, one help line each (variables with their value), `value` the `describe` list.
   No match is `ok` with the line `no command or variable matches 'x'`.
@@ -141,8 +143,8 @@ section 3.
   toggled counts as a cheat used.
 - **R9 Help and completion.** `help` lists variables with commands, marked `(variable)`, their `describe`
   entry gaining `variable: {type, value, default, min, max, choices}`; the first word completes
-  variable names; the value word completes enum choices and bool words; `reset`, `toggle` and `find`'s
-  first argument complete variable names (and `reset` prefixes with `*`).
+  variable names; the value word completes enum choices and bool words; `reset` and `toggle` complete
+  variable names.
 - **R10 Cheat reversion.** Cheat variables go back to their defaults (with `onChanged`) when Console
   Commands turns from on to off (`setCommandsEnabled(false)`, `DebugOverlay.commandsEnabled = false`)
   and when the session ends (`endSession`: Play stop, shutdown). Variables with an owner go with their
@@ -174,6 +176,8 @@ section 3.
   (the result table of R3), `DebugOverlay.removeVariable(name)`, `DebugOverlay.getVariables()` (the
   `describe` list of variables), `DebugOverlay.differences()` (R6's value). `onChanged(value,
   previous)`. The owner rule is `addCommand`'s. Values: numbers, booleans, strings, `Vector3`.
+  `DebugOverlay.consoleTab` (`"console"` or `"variables"`, read and write) opens the console on a tab
+  (a game's Tuning button; C++ `DebugOverlay::setConsoleTab`).
 
 ### Functional: the remote console
 
@@ -192,14 +196,16 @@ section 3.
   tests, Debug and Development Builds). A release player given a token opens nothing and logs
   `Remote console: this is a release player; it has no remote console`.
 - **R17 Web.** A development web player exports `jasperengine_remote_console(json)` (no socket): the dev
-  page's reporter runs it for each `{"kind": "console", "id", "command"}` or `{"kind": "complete",
-  "id", "line", "cursor"}` the editor queues, and posts the answer to `POST /__jasper/console`.
+  page's reporter runs it (`Module.ccall`) for each `{"kind": "console", "id", "request": {"id",
+  "command"} | {"id", "complete", "cursor"}}` the editor queues, and posts the answer to
+  `POST /__jasper/console`, then polls at once for the next.
 - **R18 Fresh token per run.** Every device run gets a new 128-bit random token (hex). It never appears
   in a process's command line on this computer: the host player gets it in the environment variable
   `JASPERENGINE_REMOTE_CONSOLE`, the iOS Simulator app through `SIMCTL_CHILD_JASPERENGINE_REMOTE_CONSOLE`,
-  Android through `--remote-console <token>` in `debug.jasperengine.args` (cleared once ready, as
-  today), the web page through `editor-token=` in its URL. Players read `--remote-console` first, then
-  the environment variable.
+  Android through the system property `debug.jasperengine.console` (cleared once ready, with
+  `debug.jasperengine.args`; the Android player turns it into `--remote-console`), the web page
+  through `editor-token=` in its URL. Players read `--remote-console` first, then the environment
+  variable.
 - **R19 Web server token.** With a token set, `WebServe` refuses every POST (`log`, `screenshot`,
   `console`) without the header `X-Jasper-Token: <token>` (403): another process can no longer take the
   page's queued commands or post results. The reporter sends it.
@@ -359,8 +365,9 @@ for _, d in ipairs(DebugOverlay.differences()) do print(d.name, d.value, d.defau
 Result of a clamp: `{"mode": "play", "command": {"name": "player.jump", "status": "ok", "lines":
 ["player.jump = 20 (clamped: 25 is above max 20)"], "value": {"name": "player.jump", "value": 20,
 "previous": 4, "default": 4, "clamped": true}}, "next": "player.jump was clamped to 20 (range 1..20):
-help player.jump shows its range"}`. Parameter text: `device: "A running run_build device (id or auto):
-send command to it."`
+help player.jump shows its range"}`. Parameter text: `device: "run_build device id (or auto) to run
+command on."`; the core listing has no room for it, so `eval_lua`'s description gives up as much (the
+result-shape detail and the examples of handle kinds, which the conventions keep out of descriptions).
 
 ## 7. Acceptance criteria
 
@@ -390,9 +397,10 @@ does not exist, plus the reason given.
 - **AC11** `engine/tests/core/player/LaunchOptionsTest.cpp` `RemoteConsoleTokenFromOptionOrEnvironment`
   (R18, R33).
 - **AC12** `editor/tests/platform/DeviceConsoleTest.cpp`: `DeviceConsole.PortLineAndReleaseLine`,
-  `DeviceConsole.TokensAreFreshAndLong`, `DeviceConsole.ClampHint` (R28 text),
-  `DeviceConsole.CommandFieldCompletionAndHistory` (R23's state machine), and
-  `editor/tests/export/AndroidPackageTest.cpp` (or its existing file) `DevelopmentPackageDeclaresInternet` (R22).
+  `DeviceConsole.TokensAreFreshAndLong`, `DeviceConsole.RequestOverLoopbackNeedsTheToken`,
+  `DeviceConsole.CommandFieldCompletionAndHistory` (R23's state machine);
+  `editor/tests/export/BuildMethodTest.cpp` `AndroidPackage.DevelopmentPackageDeclaresInternet` (R22).
+  R28's text is checked in AC1 (`console::clampHint`).
 - **AC13** MCP `tools/mcp/tests/test_console_commands.py` (`CI = True`): `test_variable_clamp_next`
   (R28 in Play; `differences` and `reset` through `eval_lua`), `test_device_command_needs_a_run` (R29
   error texts: no run, `code` with `device`).
@@ -432,4 +440,13 @@ does not exist, plus the reason given.
 
 ## Deviations
 
-None so far.
+- **No `adb forward` existed.** The study notes said the device runner already used one; it did not
+  (`editor/platform/DeviceRunner.cpp` had none). The Android runner adds `adb forward tcp:0 tcp:<port>`
+  per run and removes it when the run ends.
+- **`run_build device: "host"` did not run.** `runBuildOnDevice` resolved Android, iOS and Web only;
+  R30 adds the host so `keep_running` (and with it the remote console) covers this computer.
+- **The Android token is a property of its own** (`debug.jasperengine.console`), not a word of
+  `debug.jasperengine.args`: the run's options stay what the developer gave, and a player that
+  predates the remote console never sees an option it does not know.
+- **`setVariable` from code is silent** (R4): a script that writes a variable every frame must not
+  fill the log; the console line, the overlay and agents keep the echo and the printed line.
