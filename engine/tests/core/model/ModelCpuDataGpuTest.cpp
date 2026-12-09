@@ -40,6 +40,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -916,6 +917,37 @@ TEST_F(ModelCpuDataGpu, AFileGoneAfterAViewLossIsSaidOnceAndLoadsAgainLater){
     EXPECT_EQ(differingPixels(reference, frame()), 0u) << "loaded again";
     EXPECT_EQ(log.errors().size(), said);
     leaveVisit(shown);
+}
+
+// #900 opt-in measurement (--gtest_also_run_disabled_tests): what a view loss costs 2000 Models of
+// one file to draw again, with the CPU copies kept and released ([bench] lines)
+TEST_F(ModelCpuDataGpu, DISABLED_ViewLossRestoreCost){
+    JASPER_REQUIRE_GPU();
+    for (bool release : {false, true}){
+        visitFileTable() = {{"straight", 1, 16, 2000}};
+        VisitFiles files;
+        ASSERT_TRUE(files.write());
+        Engine::removeScene(&scene);
+        auto shown = std::make_unique<VisitScene>();
+        auto start = std::chrono::steady_clock::now();
+        ASSERT_TRUE(shown->load(0));
+        Engine::setScene(&shown->scene);
+        ASSERT_TRUE(shown->settle());
+        const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (release)
+            ModelCpuData::update(Engine::getSceneLayers(), true);
+        const size_t reads = ModelCpuData::getRereadCount();
+        start = std::chrono::steady_clock::now();
+        ModelCpuDataViewLoss::loseTheView();
+        ASSERT_TRUE(shown->settle());
+        const double restoreMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        std::printf("[bench] 2000 Models of one file, copies %s: first load %.0f ms, view loss to drawn %.0f ms (%.3f ms a Model), "
+                    "%zu shared GPU buffers, %zu file(s) read again\n", release ? "released" : "kept", loadMs, restoreMs, restoreMs / 2000.0,
+                    MeshBufferPool::getBufferCount(), ModelCpuData::getRereadCount() - reads);
+        leaveVisit(shown);
+        ModelCpuData::clear();
+    }
+    visitFileTable() = kCircuitFiles;
 }
 
 // #347 lead (2): a scene of released models kept off the screen across a view loss (Android drops
