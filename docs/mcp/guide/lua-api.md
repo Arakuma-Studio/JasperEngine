@@ -1867,7 +1867,7 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop. A frame is capped at `maximumDeltaTime` (default 0.25 s) before `timeScale`: a frame that stalls (a scene load, shaders being made) still moves motion driven by `deltaTime` by up to that much at once. Motion that must be seen frame by frame needs a lower cap (Project Settings > Time > Maximum Allowed Timestep) |
+| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop. A scene load's own time is never game time: the frame after a load (`SceneManager.loadScene`, `Transition.loadScene`; not an additive `addChildScene`) runs at most one `fixedDeltaTime`, as after a pause or a resume. Any other frame is capped at `maximumDeltaTime` (default 0.25 s) before `timeScale`: a slow frame after the load (shaders being made, first draws) still moves motion driven by `deltaTime` by up to that much at once, unless `smoothStartFrames` caps it |
 | `unscaledDeltaTime` | ro | the frame delta before `timeScale` (runs at time scale 0: pause menus); inside a fixed step `fixedUnscaledDeltaTime`; 0 while the app or the editor's Play is paused |
 | `fixedDeltaTime` | rw | game seconds per fixed step (physics, `onFixedUpdate`): starts at Project Settings > Time > Fixed Timestep (`time.fixed_timestep`, default 1/60); a scene's Fixed Timestep (`scene.fixedTimestep`) applies when a load makes it the main scene; a value set here survives loads into scenes without one |
 | `fixedUnscaledDeltaTime` | ro | `fixedDeltaTime / timeScale` (0 at time scale 0) |
@@ -1879,6 +1879,7 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 | `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
 | `maximumDeltaTime` | rw | cap of a frame's delta: starts at Project Settings > Time > Maximum Allowed Timestep (`time.maximum_delta_time`, default 0.25); values <= 0 are ignored with a warning |
+| `smoothStartFrames` | rw | frames after a scene load whose delta is capped at `fixedDeltaTime`: a slow frame (shaders being made, first draws) becomes slow motion instead of a jump. Starts at Project Settings > Time > Smooth Start Frames (`time.smooth_start_frames`, default 0: off); read at each load, so a script may set it before `SceneManager.loadScene` |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
 | `droppedFixedSteps` | ro | fixed steps the cap dropped since Play (or the game) started |
 | `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 = measured frames |
@@ -2263,7 +2264,7 @@ as no GameObject; one C++ hands a script after the unload is live.
 | `layer` | rw integer |
 | `activeSelf`, `activeInHierarchy` | ro |
 | `entityOwned` | rw |
-| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods |
+| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods; the physics bodies under a switched-off GameObject leave the world in the next physics step and come back at rest where they were (a level section: switch its root) |
 | `getScript(className)` | method: the Lua script instance of that class on this GameObject (enabled or not; Unity's `GetComponent<Enemy>()`), or nil |
 | `getScripts([className])` | method: a list of its script instances (all, or of that class), component order |
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
@@ -3509,6 +3510,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `material` | rw `PhysicsMaterial` | default material of the colliders without one |
 | `motionQuality` | rw | `RigidbodyMotionQuality.DISCRETE` / `LINEAR_CAST` |
 | `friction`, `restitution`, `gravityFactor`, `sensor`, `allowSleeping`, `enabled`, `shapeDensity`, `collisionGroupID`, `categoryBitsFilter`, `maskBitsFilter`, `collideKinematicVsNonDynamic` | rw | `friction` / `restitution`: the surface of colliders without a material |
+| switched off (`enabled` false, or its GameObject inactive) | | out of the world from the next physics step; velocity, force, impulse, `move*` and wake calls are ignored (nothing is kept for later), reads give the last state; switched back on it is at rest where it was |
 | `buoyancy`, `waterDrag`, `waterAngularDrag` | rw numbers | floating in a `library:water` (2.10.1): Jolt's buoyancy at the centre of mass each fixed step of a dynamic body, 1 neutral, more floats, less sinks, 0 (default) ignores water; drags default 0.5 and 0.01 |
 | `applyForce(f)`, `applyForce(f, point)` | method | f in Vector3; single-arg = at center (no `applyForceToCenter` in 3D) |
 | `applyForceXYZ(fx, fy, fz [, px, py, pz])` | method | the same with numbers |

@@ -51,6 +51,10 @@ bool EditorHost::recordsRecentProjects() const {
     return false;
 }
 
+bool EditorHost::drawsScenes() const {
+    return false;
+}
+
 bool EditorHost::appliesOpenAssetChanges() const {
     return false;
 }
