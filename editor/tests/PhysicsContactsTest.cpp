@@ -504,12 +504,17 @@ TEST_F(PhysicsContactsTest, SwitchedSectionEndsAndStartsItsPairsOnce) {
             EXPECT_EQ(pieceExits, 1) << "cycle " << cycle << ": " << name;
             EXPECT_EQ(gateExits, 1) << "cycle " << cycle << ": " << name;
         }
-        if (cycle == 0) firstExits = exits;
-        else EXPECT_EQ(exits, firstExits) << "cycle " << cycle << ": the exits in another order";
+        if (cycle == 0) {
+            firstExits = exits;
+        } else {
+            EXPECT_EQ(exits, firstExits) << "cycle " << cycle << ": the exits in another order";
+        }
 
         run(60);
         for (const Event& event : events()) {
-            if (event.step > off) EXPECT_FALSE(withSection(event)) << "cycle " << cycle << ": " << event.method << " of " << event.self << " with the section after it went";
+            if (event.step > off) {
+                EXPECT_FALSE(withSection(event)) << "cycle " << cycle << ": " << event.method << " of " << event.self << " with the section after it went";
+            }
         }
 
         scene->setEntityActive(section, true);
