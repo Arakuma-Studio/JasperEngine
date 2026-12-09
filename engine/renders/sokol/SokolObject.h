@@ -199,6 +199,10 @@ namespace jasperengine{
                           bool normalized, bool perInstance, bool interleaved);
 
         sg_bindings bind;
+        // the render context its bindings, shader and pipelines are of (SystemRender::getContextId,
+        // set by beginLoad): an object of a lost context draws nothing and releases nothing, as
+        // sokol may have handed its ids to other objects
+        uint64_t context = 0;
         sg_buffer loadIndexBuffer;
         size_t loadIndexOffset;
 
