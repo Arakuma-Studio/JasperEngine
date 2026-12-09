@@ -154,7 +154,8 @@ async def test_lut_texture_path(ed: Editor):
 
 async def test_scene_view_toggle_persists(ed: Editor):
     ed.require_tools("set_scene_camera", "close_scene", "open_scene")
-    sid = (await ed.call("create_scene", name="Toggle", type="3d"))["scene"]["id"]
+    # a project scene: closed, it stays in the editor with its Scene view state (one out of the build leaves)
+    sid = (await ed.call("create_scene", name="Toggle", type="3d", in_build=True))["scene"]["id"]
     await ed.call("save_scene", scene=sid, path="scenes/Toggle.scene")
 
     view = await ed.call("set_scene_camera", scene=sid)

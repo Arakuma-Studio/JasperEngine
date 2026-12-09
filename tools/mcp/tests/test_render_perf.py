@@ -88,7 +88,7 @@ async def prepare_scene(ed: Editor):
     if S.get("editor") is ed:
         return
     S.clear()
-    sid = (await ed.call("create_scene", name="RenderPerf", type="3D", path="scenes/RenderPerf"))["scene"]["id"]
+    sid = (await ed.call("create_scene", name="RenderPerf", type="3D", path="scenes/RenderPerf", in_build=True))["scene"]["id"]
     S["scene"] = sid
     await ed.call("create_entity", scene=sid, type="plane", name="Ground", scale=[30, 1, 30],
                   values={"mesh": {M + "baseColorFactor": [0.7, 0.7, 0.7, 1], M + "roughnessFactor": 0.3,

@@ -10,6 +10,7 @@
 #include "asset/DepEdge.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,13 @@ namespace jasperengine::editor {
         std::string target;     // as written (without query or fragment)
         uint32_t line = 1;      // 1-based
         DepEdgeKind kind = DepEdgeKind::Other;
+    };
+
+    // A Lua string built with `..`: each operand's text when the file fixes it (a literal, or a
+    // local assigned a literal once in the file), nullopt when it is known only at runtime
+    struct LuaConcatenation {
+        std::vector<std::optional<std::string>> parts;
+        uint32_t line = 1;      // 1-based, of its first operand
     };
 
     class TextReferences {
@@ -31,6 +39,8 @@ namespace jasperengine::editor {
         // ("..", '..'), comments skipped, escapes left as written: what Referenced Only keeps when a
         // literal names a file (S98 REQ-9)
         static std::vector<std::string> scanStringLiterals(const std::string& text, bool lua);
+        // Every `a .. b ..` chain of a Lua source that has a string literal in it
+        static std::vector<LuaConcatenation> scanLuaConcatenations(const std::string& text);
 
         // A target that names a file of the project: not a URL, data URI, anchor or absolute path
         static bool isLocalTarget(const std::string& target);

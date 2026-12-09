@@ -27,6 +27,10 @@ namespace jasperengine{
         // handle (a module table holding a GameObject) after its scene was deleted, and `scene` is
         // then dangling. Copies and moves keep it, as they keep `scene`
         std::weak_ptr<char> sceneLifetime;
+        // The scene's unload count when the handle was bound (Scene::getUnloadCount): to a
+        // script the handle is stale once the scene was unloaded, though the Scene may still be
+        // alive (hasLoadedScene)
+        uint32_t sceneUnloads = 0;
 
         // Owns an entity that is still there: its scene was not deleted (a Lua handle can
         // outlive it) and did not destroy it (GameObject.destroy). Only then may the
@@ -48,13 +52,20 @@ namespace jasperengine{
         Scene* getScene() const;
         Entity getEntity() const;
 
-        // False once the handle's scene was deleted (a handle kept across a scene load): nothing
-        // may touch `scene` then
+        // False once the handle's scene was deleted: nothing may touch `scene` then
         bool hasLiveScene() const;
 
+        // What a script sees (Lua's `exists` and `scene`, the refusal of luabridgeRefuseSelf): also
+        // false / null once the scene was unloaded (a handle kept across a scene load) while its
+        // Scene lives on, as the editor's Play keeps a replaced scene until Stop and plays its own
+        // scene again after it. The editor's own handles into that scene (its camera, gizmos)
+        // keep using hasLiveScene, getScene and exists
+        bool hasLoadedScene() const;
+        Scene* getLoadedScene() const;
+        bool existsInLoadedScene() const;
+
         // False for an empty handle, a destroyed GameObject (Unity's null) or one of a deleted
-        // scene: what GameObject::instantiate returns when the copy's init destroyed it at once.
-        // Lua's `exists`, which a handle answers after its GameObject is gone
+        // scene: what GameObject::instantiate returns when the copy's init destroyed it at once
         bool exists() const;
         explicit operator bool() const;
 

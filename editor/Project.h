@@ -1085,6 +1085,8 @@ namespace jasperengine::editor{
         // Time: the fixed step and the frame delta cap, set before init in games and at Play start
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;
+        // Smooth Start Frames: the frames after a scene load capped at the fixed step (0 off)
+        int smoothStartFrames = 0;
         // Pixel Art: the palette used where none is named (S43 R4b), project-relative, empty for none
         std::filesystem::path defaultPalette;
         PlayerCrashSettings playerCrash;
@@ -2123,6 +2125,9 @@ namespace jasperengine::editor{
         double getFixedTimestep() const { return fixedTimestep; }
         void setMaximumDeltaTime(double seconds) { maximumDeltaTime = seconds; }
         double getMaximumDeltaTime() const { return maximumDeltaTime; }
+        static constexpr int maxSmoothStartFrames = 1000;
+        void setSmoothStartFrames(int frames) { smoothStartFrames = frames; }
+        int getSmoothStartFrames() const { return smoothStartFrames; }
 
         // Project Settings > Input > Gamepad Cursor (GamepadCursor's defaults at Play and in the game)
         void setGamepadCursorSettings(const GamepadCursorSettings& settings);
@@ -2854,6 +2859,9 @@ namespace jasperengine::editor{
         bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
         // the GUIDs of a material's references by path alone, as a load resolves them
         void resolveMaterialRefGuids(Material& material) const;
+        // a linked submesh's copy holds the .material file's values, its references compared once both
+        // have their GUIDs (a file names textures by path alone)
+        bool sameLinkedMaterial(const Material& copy, const Material& fileMaterial) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode

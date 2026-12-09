@@ -236,7 +236,7 @@ def linked_game(ed: Editor):
 
 async def make_linked_scene(ed: Editor, name: str):
     await ed.call("editor_status")
-    made = await ed.call("create_scene", name=name, type="UI", path=f"{name}.scene")
+    made = await ed.call("create_scene", name=name, type="UI", path=f"{name}.scene", in_build=True)
     sid = made["scene"]["id"]
     await ed.call("create_ui", scene=sid, root={
         "type": "image", "name": "Backdrop", "color": [1, 1, 1, 1], "texture": "assets/linked_art/red.png",

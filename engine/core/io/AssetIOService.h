@@ -99,6 +99,8 @@ namespace jasperengine {
             std::string path;
             IOPriority priority = IOPriority::Normal;
             bool claimed = false;   // being read
+            // its load's CancelToken (identity): which load the read is for
+            const jobs::detail::CancelState* cancel = nullptr;
         };
 
         struct IOStats {

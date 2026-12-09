@@ -71,7 +71,8 @@ namespace jasperengine {
         // Destroy: onDisable (pre-order), then onDestroy, before their instances are released
         static void destroyEntities(Scene* scene, const std::vector<Entity>& entities);
         // Scene unload: the same over whole scenes (all onDisable, then all onDestroy); the
-        // scenes have not started any more. Entries already destroyed are skipped.
+        // scenes have not started any more. Entries already destroyed are skipped. Then every
+        // handle into the scenes is stale to the scripts (Scene::markUnloaded)
         static void unloadScenes(const std::vector<Scene*>& scenes);
         // Play stop / application quit: onApplicationQuit to every live instance of every
         // started scene, then unloadScenes of them all
