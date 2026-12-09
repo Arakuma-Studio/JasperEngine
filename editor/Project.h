@@ -1501,6 +1501,9 @@ namespace jasperengine::editor{
         void waitForAssetScan();
         // Found while resolving references (in the middle of an import), applied on refresh
         std::vector<AssetDatabase::Change> pendingAssetChanges;
+        // what the last open found new since the session before; the first `openAssetChangesDone` applied
+        std::vector<AssetDatabase::Change> openAssetChanges;
+        size_t openAssetChangesDone = 0;
         // A tracked prefab file a read found gone before the database's walk did: the database
         // forgets it now (the file put back is then new to it, an Added that relinks the Missing
         // instances the read made), its removal waits for the next refresh
@@ -3309,6 +3312,13 @@ namespace jasperengine::editor{
         // What a file operation (AssetOps) or the refresh found changed reaches the editor:
         // prefabs in memory, the dependency index, the loaded documents' hints
         void onAssetFilesChanged(const std::vector<AssetDatabase::Change>& changes);
+        // The files that arrived while the editor was closed (AssetDatabase::takeOpenChanges) get
+        // what a file arriving with the project open gets (onAssetFilesChanged), a few per call
+        // until `budgetMs` passes, after the load (not under its modal) and before anything else
+        // runs on the main thread. False while some are left; waits while a scene plays.
+        bool applyOpenAssetChanges(double budgetMs);
+        size_t getOpenAssetChangesLeft() const { return openAssetChanges.size() - openAssetChangesDone; }
+        size_t getOpenAssetChangesTotal() const { return openAssetChanges.size(); }
         // A scene file or a directory holding some moved: the scene list and the open tabs
         // follow (project.yaml is written); false when no scene was there
         bool moveSceneFileHints(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);

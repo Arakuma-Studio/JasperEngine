@@ -4156,6 +4156,10 @@ namespace jasperengine{
 		static bool isParticleTreeLoaded(const particles::EmitterRuntime& emitter, const particles::ParticleRenderData& rd);
 		// load, reload and the scene inputs of every particle system (update)
 		void updateParticleRenders(uint16_t pipelines);
+		// the pipelines of the last update, which its particles loaded with: the key reads these,
+		// as getScenePipelines() outside the frame misses the frame's offscreen target (a player's
+		// composite) and would call every render stale
+		uint16_t particlePipelines = 0;
 		// what the draw tests besides the component's checkbox: the GameObject active, the
 		// layer, the editor's own views (a disabled MeshComponent it takes its mesh from does not hide it)
 		bool isParticleRenderActive(Entity entity, uint32_t cullingMask) const;
