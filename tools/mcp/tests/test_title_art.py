@@ -360,7 +360,7 @@ async def export(ed: Editor, name: str):
 async def export_scene(ed: Editor) -> None:
     """An export needs a saved scene in the build (once per editor)."""
     if not S.get("export_scene"):
-        await ed.call("create_scene", name="Menu", type="2D", path="scenes/Menu")
+        await ed.call("create_scene", name="Menu", type="2D", path="scenes/Menu", in_build=True)
         await ed.call("save_project")
         S["export_scene"] = True
 

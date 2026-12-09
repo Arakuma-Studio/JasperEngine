@@ -65,7 +65,7 @@ LINE = re.compile(r"goprop (?P<mark>[\d.]+) alpha=(?P<alpha>[-\d.]+) offset=(?P<
 async def test_exported_player_plays_the_property_tracks(ed: Editor):
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Desktop player (compiles the engine)")
-    made = await ed.call("create_scene", name="GameOver", type="UI")
+    made = await ed.call("create_scene", name="GameOver", type="UI", in_build=True)
     sid = made["scene"]["id"]
     children = [{"type": "image", "name": n, "color": [1, 1, 1, 1],
                  "layout": {"anchor": "top_left", "position": [20, 40 * i], "size": [100, 30]}} for i, n in enumerate(STATS)]

@@ -85,7 +85,7 @@ async def test_setup_and_move_the_image(ed: Editor):
     ed.check(first["resolved"]["desktop"]["mipmaps"], f"with mips until a tileset names it: {first['resolved']['desktop']}")
     made = await ed.call("edit_tileset", path=TILESET, output=True, sources=[{"texture": TEXTURE, "tile_size": [16, 16], "skip_empty": False}])
     ed.check_in("now imports as a pixel-art Sprite", made.get("next", ""))
-    made = await ed.call("create_scene", name="Map", type="2d", path="scenes/Map")
+    made = await ed.call("create_scene", name="Map", type="2d", path="scenes/Map", in_build=True)
     sid = made["scene"]["id"]
     await ed.call("select_scene", scene=sid)
     # the exported game draws its world through a camera of its own (no-camera spec, #798): without

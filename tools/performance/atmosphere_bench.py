@@ -67,7 +67,7 @@ REFERENCE_FRAME_MS = 1000.0 / 60.0
 async def make_fixture(ed: Editor) -> None:
     """The bench scene: a terrain-like ground, rows of buildings, a sun with shadows, a height fog,
     three Local Volumetric Fog volumes and clouds (switched by the measurement)."""
-    made = await ed.call("create_scene", name="AtmosphereBench", type="3D", path="bench")
+    made = await ed.call("create_scene", name="AtmosphereBench", type="3D", path="bench", in_build=True)
     scene = made["scene"]["id"]
     await ed.call("select_scene", scene=scene)
     ground = await ed.call("create_entity", scene=scene, type="plane", name="Ground")

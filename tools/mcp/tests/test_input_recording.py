@@ -62,7 +62,7 @@ async def setup(ed: Editor) -> dict:
         return S
     S.clear()
     S["ed"] = ed
-    made = await ed.call("create_scene", name="InputRec", type="3D", path="scenes/InputRec")
+    made = await ed.call("create_scene", name="InputRec", type="3D", path="scenes/InputRec", in_build=True)
     S["scene"] = made["scene"]["id"]
     ent = await ed.call("create_entity", scene=S["scene"], type="cube", name="Counter")
     await ed.call("create_script", kind="lua", name="KeyCounter", content=COUNTER, scene=S["scene"], entity=ent["entity_id"])
