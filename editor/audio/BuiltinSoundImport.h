@@ -17,7 +17,8 @@ namespace jasperengine::editor {
 
     // The one import planner of the built-in clips: the 40 essentials compiled into the editor
     // (`essentials:<id>`) and the starter library installed next to it (`library:<id>`). It plans
-    // what an import writes: <directory>/<id>.ogg with its bytes (SHA-256 checked) and its .meta
+    // what an import writes: <directory>/<id>.ogg (<directory>/<name>.ogg when the directory is named after
+    // the id's group already) with its bytes (SHA-256 checked) and its .meta
     // (the manifest's sections and a minted GUID). Each caller then writes the plan as one undo
     // step. Any thread: the collections are read-only once opened.
     class BuiltinSoundImport {

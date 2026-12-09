@@ -73,6 +73,15 @@ bool TextEncoding::checkWindowsCodePage() {
 #endif
 }
 
+void TextEncoding::showErrorWithoutStderr(const std::string& message) {
+#ifdef _WIN32
+    if (hasErrorStream()) return;
+    MessageBoxW(nullptr, widenUtf8(message).c_str(), L"JasperEngine Editor", MB_OK | MB_ICONERROR);
+#else
+    (void)message;
+#endif
+}
+
 void TextEncoding::useUtf8Console() {
 #ifdef _WIN32
     if (shellCodePage != 0 || !(isConsole(STD_OUTPUT_HANDLE) || isConsole(STD_ERROR_HANDLE))) return;

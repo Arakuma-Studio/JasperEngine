@@ -50,9 +50,9 @@ async def test_settings_set(ed: Editor):
 
 
 async def test_build_scenes(ed: Editor):
-    first = (await ed.call("create_scene", name="BuildFirst", type="3D", path="scenes/BuildFirst"))["scene"]["id"]
-    second = (await ed.call("create_scene", name="BuildSecond", type="UI", path="scenes/BuildSecond"))["scene"]["id"]
-    third = (await ed.call("create_scene", name="BuildThird", type="3D", path="scenes/BuildThird"))["scene"]["id"]
+    first = (await ed.call("create_scene", name="BuildFirst", type="3D", path="scenes/BuildFirst", in_build=True))["scene"]["id"]
+    second = (await ed.call("create_scene", name="BuildSecond", type="UI", path="scenes/BuildSecond", in_build=True))["scene"]["id"]
+    third = (await ed.call("create_scene", name="BuildThird", type="3D", path="scenes/BuildThird", in_build=True))["scene"]["id"]
     for sid in (first, second, third):
         await ed.call("save_scene", scene=sid)
     await ed.call("edit_build_scenes", action="set_start", scene=first)

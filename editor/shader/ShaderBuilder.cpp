@@ -211,12 +211,19 @@ ShaderBuildResult editor::ShaderBuilder::buildShader(ShaderKey shaderKey, Projec
                 return ShaderBuildResult(data, ResourceLoadState::Finished);
             } catch (const std::exception& e) {
                 pendingBuilds.erase(shaderKey);
-                return ShaderBuildResult({}, ResourceLoadState::Failed);
+                // stopped by the editor's close: nothing failed, nothing will draw with it
+                return ShaderBuildResult({}, shutdownRequested ? ResourceLoadState::Loading : ResourceLoadState::Failed);
             }
         } else {
             // Still building
             return ShaderBuildResult({}, ResourceLoadState::Loading);
         }
+    }
+
+    // The editor is closing (a scene still being set up asks for its shaders): a build started now
+    // would only stop at once, and ShaderPool would report that as a failed shader
+    if (shutdownRequested) {
+        return ShaderBuildResult({}, ResourceLoadState::Loading);
     }
 
     if (!Engine::isAsyncLoading()) {
@@ -233,7 +240,7 @@ ShaderBuildResult editor::ShaderBuilder::buildShader(ShaderKey shaderKey, Projec
 
             return ShaderBuildResult(data, ResourceLoadState::Finished);
         } catch (const std::exception& e) {
-            return ShaderBuildResult({}, ResourceLoadState::Failed);
+            return ShaderBuildResult({}, shutdownRequested ? ResourceLoadState::Loading : ResourceLoadState::Failed);
         }
     }
 

@@ -21,6 +21,11 @@ namespace jasperengine::editor {
         // is not in the UTF-8 code page: Windows before 10 1903 ignores the manifest. Elsewhere true.
         static bool checkWindowsCodePage();
 
+        // Windows, a process with no stderr (a GUI program started from Explorer): the message in a
+        // message box, so a start that fails does not end silently. Elsewhere, or with a stderr to
+        // read, nothing: the caller has written it there.
+        static void showErrorWithoutStderr(const std::string& message);
+
         // Windows: the console this process writes to shows UTF-8 until the process exits (the
         // shell's code page comes back then). Elsewhere nothing.
         static void useUtf8Console();

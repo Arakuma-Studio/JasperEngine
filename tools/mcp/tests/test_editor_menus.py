@@ -78,7 +78,7 @@ async def setup(ed: Editor) -> dict:
         return S
     S.clear()
     S["ed"] = ed
-    made = await ed.call("create_scene", name="Menus", type="3D", path="scenes/Menus")
+    made = await ed.call("create_scene", name="Menus", type="3D", path="scenes/Menus", in_build=True)
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
     # a runtime script tells where the Lua dir is

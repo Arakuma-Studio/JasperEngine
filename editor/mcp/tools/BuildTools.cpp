@@ -1059,7 +1059,12 @@ void buildProjectTool(const CallPtr& call) {
     bool hasSavedScene = false;
     for (const SceneProject& scene : project->getScenes()) hasSavedScene = hasSavedScene || (!scene.filepath.empty() && scene.inBuild);
     if (!hasSavedScene) {
-        call->fail("No saved scene is in the build: save a scene first (save_project saves untitled scenes).");
+        std::string open;
+        for (const uint32_t id : project->getOpenScenesNotInBuild()) {
+            open += std::string(open.empty() ? "" : ", ") + "\"" + project->getScene(id)->name + "\"";
+        }
+        call->fail("No saved scene is in the build: edit_build_scenes add puts one in" +
+                   (open.empty() ? std::string() : " (open, not in it: " + open + ")") + "; save_project saves untitled scenes.");
         return;
     }
 
