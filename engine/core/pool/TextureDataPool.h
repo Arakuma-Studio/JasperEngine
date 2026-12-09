@@ -11,6 +11,7 @@
 #include "texture/TexturePrepare.h"
 #include "jobs/JobSystem.h"
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <array>
@@ -107,6 +108,8 @@ namespace jasperengine{
         struct PendingTexture {
             jobs::Task<LoadResult> task;
             jobs::CancelToken cancel;
+            // its age in a stalled wait's message
+            std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
         };
         // Its job waited for (asked to stop first with `cancel`); what it ended with, nobody will
         // take: its pixels are nobody's yet (the pool's copy owns them once a load took them), so
@@ -233,8 +236,10 @@ namespace jasperengine{
         // reads, a transcode waiting for the main thread). Readiness and screenshots wait for
         // none to be left; a finished load the next draw adopts is not counted.
         static size_t getLoadingCount();
-        // their ids (the texture paths), at most `max`
-        static std::vector<std::string> getLoadingIds(size_t max);
+        // "N texture load(s): <id> (<state>, <age> s), ..." naming at most `max`, what a wait that gives
+        // up says so one occurrence tells a stuck load from a slow one; `log` also writes a line per
+        // load to the log. Empty with none.
+        static std::string describeLoading(size_t max, bool log);
     };
 }
 
