@@ -1091,6 +1091,79 @@ TEST_F(CoroutineTest, NothingRunsWhileTheGameEventsArePaused) {
     EXPECT_EQ(log(), "timer real");
 }
 
+// Owner decision 2026-12-08: the editor's Pause (Project::pause: the game events paused, and now the
+// game time held) runs no script: onUpdate, onPostUpdate, onFixedUpdate, coroutines, waits and timers
+// stay where they were over paused frames, a Step (Project::beginStepFrame / endStepFrame) runs each
+// once, and Resume goes on. The same with main's pause, the game events alone, but for Time.frameCount,
+// which went on counting the paused frames there
+TEST_F(CoroutineTest, TheEditorsPauseRunsNoScriptAStepRunsOneFrame) {
+    addScript("Counter", R"(
+        local M = {}
+        function M:init()
+            Counts = {0, 0, 0, 0}   -- onUpdate, onPostUpdate, onFixedUpdate, a coroutine's frames
+            RegisterEngineEvent(self, "onUpdate")
+            RegisterEngineEvent(self, "onPostUpdate")
+            RegisterEngineEvent(self, "onFixedUpdate")
+            self:startCoroutine(function()
+                while true do Coroutine.nextFrame(); Counts[4] = Counts[4] + 1 end
+            end)
+        end
+        function M:onUpdate() Counts[1] = Counts[1] + 1 end
+        function M:onPostUpdate() Counts[2] = Counts[2] + 1 end
+        function M:onFixedUpdate() Counts[3] = Counts[3] + 1 end
+        return M
+    )");
+    start();
+    const auto counts = [this](){
+        std::vector<int> out;
+        for (int i = 1; i <= 4; i++) out.push_back(std::stoi(eval("return Counts[" + std::to_string(i) + "]")));
+        return out;
+    };
+    const auto plus = [](std::vector<int> values, int n){
+        for (int& value : values) value += n;
+        return values;
+    };
+    for (const bool held : {false, true}){
+        SCOPED_TRACE(held ? "the game time held" : "the game events alone (main's pause)");
+        frames(2);
+        // 0.04 s: the third frame of game time from here
+        ASSERT_EQ(run("Coroutine.start(function() Coroutine.wait(0.04) Log('waited') end) "
+                      "Timer.after(0.04, function() Log('timer') end)"), "");
+        const std::vector<int> before = counts();
+        const int frameCount = std::stoi(eval("return Time.frameCount"));
+        const auto pause = [held](){
+            Engine::pauseGameEvents(true);
+            if (held) Engine::setGameTimeHeld(true);
+        };
+
+        pause();
+        frames(20);
+        EXPECT_EQ(counts(), before) << "no script runs on a paused frame";
+        EXPECT_EQ(log(), "") << "and no game time passes for their waits and timers";
+        if (held) EXPECT_EQ(std::stoi(eval("return Time.frameCount")), frameCount);
+
+        // the Step: one frame with the game events on
+        Engine::pauseGameEvents(false);
+        frames(1);
+        pause();
+        EXPECT_EQ(counts(), plus(before, 1)) << "a Step runs each once, a fixed step too";
+        if (held) EXPECT_EQ(std::stoi(eval("return Time.frameCount")), frameCount + 1);
+        frames(20);
+        EXPECT_EQ(counts(), plus(before, 1));
+        EXPECT_EQ(log(), "");
+
+        Engine::pauseGameEvents(false);
+        frames(1);
+        EXPECT_EQ(counts(), plus(before, 2)) << "Resume goes on";
+        EXPECT_EQ(log(), "");
+        frames(1);
+        EXPECT_EQ(counts(), plus(before, 3));
+        EXPECT_EQ(countOf(log(), "waited"), 1u) << "the wait ends on its third frame of game time";
+        EXPECT_EQ(countOf(log(), "timer"), 1u);
+        clearLog();
+    }
+}
+
 // ================================================================== 13. C++
 
 namespace {

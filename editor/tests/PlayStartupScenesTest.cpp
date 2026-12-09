@@ -32,6 +32,11 @@
 #include "subsystem/SplineSystem.h"
 #include "subsystem/UISystem.h"
 #include "util/TextEffects.h"
+#ifdef JASPERENGINE_PHYSICS_2D
+#include "component/Rigidbody2DComponent.h"
+#include "object/physics/Rigidbody2D.h"
+#include "subsystem/PhysicsSystem.h"
+#endif
 #if JASPERENGINE_VOXEL
 #include "component/VoxelVolumeComponent.h"
 #include "subsystem/VoxelSystem.h"
@@ -40,6 +45,7 @@
 #include "support/PosixCompat.h"
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -639,11 +645,32 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
     Scene& scene = *played.scene;
     const Entity doomed = scene.createEntity();
     scene.addComponent<Transform>(doomed, Transform());
+#ifdef JASPERENGINE_PHYSICS_2D
+    // a falling body: each physics step adds gravity x the fixed step to its speed
+    scene.getSystem<PhysicsSystem>()->setGravity2D(0.0f, -10.0f);
+    const Entity ball = scene.createEntity();
+    scene.addComponent<Transform>(ball, Transform());
+    Rigidbody2DComponent body;
+    body.type = BodyType::DYNAMIC;
+    body.colliders.resize(1);
+    body.colliders[0].type = Collider2DType::CIRCLE;
+    body.colliders[0].radius = 10.0f;
+    scene.addComponent<Rigidbody2DComponent>(ball, body);
+    const auto fall = [&scene, ball](){ return Rigidbody2D(&scene, ball).getLinearVelocity().y; };
+#endif
     played.playState = ScenePlayState::PLAYING;
     PlaySessionTestAccess::beginSession(project, 532);
     {
         PlayPauseFrames frames(scene);
         frames.run(3);
+#ifdef JASPERENGINE_PHYSICS_2D
+        // what one frame (one fixed step) does to its speed
+        const float before = fall();
+        frames.run(1);
+        const float speed = fall();
+        const float oneStep = speed - before;
+        ASSERT_LT(oneStep, 0.0f) << "the body falls";
+#endif
         // ten frames of game time
         ObjectManager::destroy(&scene, doomed, 10.0f / 60.0f);
         const double time = Engine::getGameTime();
@@ -654,6 +681,9 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
         project.pause(532);
         ASSERT_EQ(played.playState, ScenePlayState::PAUSED);
         frames.run(20);
+#ifdef JASPERENGINE_PHYSICS_2D
+        EXPECT_EQ(fall(), speed) << "no physics step while paused";
+#endif
         EXPECT_EQ(Engine::getGameTime(), time) << "Time.time holds while paused";
         EXPECT_EQ(Engine::getGameFrames(), count) << "Time.frameCount holds while paused";
         EXPECT_EQ(Engine::getFixedTime(), fixed) << "Time.fixedTime holds while paused";
@@ -664,6 +694,9 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
         EXPECT_NEAR(Engine::getGameTime(), time + frame, 1e-9) << "Step runs one frame";
         EXPECT_EQ(Engine::getGameFrames(), count + 1);
         EXPECT_NEAR(Engine::getFixedTime(), fixed + Engine::getUpdateTime(), 1e-9) << "and its fixed step";
+#ifdef JASPERENGINE_PHYSICS_2D
+        EXPECT_NEAR(fall(), speed + oneStep, std::fabs(oneStep) * 1e-3f) << "one physics step";
+#endif
         frames.run(20);
         EXPECT_NEAR(Engine::getGameTime(), time + frame, 1e-9) << "then holds again";
 
