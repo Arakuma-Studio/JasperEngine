@@ -573,8 +573,9 @@ namespace jasperengine{
         // which, once): not drawn and counted as settled (RenderSystem::isAllLoaded), not as
         // loading; loaded again when the pools have room (SystemRender::hasResourcePoolRoom)
         bool loadFailed = false;
-        // a submesh's attribute names a buffer the mesh does not have: not drawn and settled as
-        // above, and not tried again until the mesh is reloaded
+        // a submesh's attribute names a buffer the mesh does not have, or a buffer's released bytes
+        // cannot be read again (ModelCpuData::ensure): not drawn and settled as above, and not
+        // tried again until the mesh is reloaded
         bool loadMissingBuffer = false;
 
         // the .mesh asset holding the geometry (S98 F1, model/MeshAsset.h), relative to the assets
