@@ -168,6 +168,11 @@ namespace jasperengine::editor {
         // The temporary siblings of atomic writes the last open() walked past (the project's
         // orphan sweep uses this walk instead of one of its own)
         std::vector<std::filesystem::path> takeTemporaryFiles();
+        // The files the last open() found that are new since the session the cache was written in
+        // (not in it, and not a cached asset moved): the Added changes a refresh reports for a file
+        // arriving while the project is open. None without a current cache (a first open, a fresh
+        // clone, an older editor's project: nothing tells what is new) or in a read-only session.
+        std::vector<Change> takeOpenChanges();
         bool isOpen() const;
         // the project's volume ignores the case of names (Windows, macOS by default): detected per project at open()
         bool isCaseInsensitive() const { return caseInsensitive; }
@@ -319,6 +324,7 @@ namespace jasperengine::editor {
         std::unordered_map<Guid, std::string> byFormer;      // former guid -> key
         std::unordered_map<Guid, std::pair<std::string, std::string>> bySubAsset; // sub-asset guid -> key, sub key
         std::map<std::string, OrphanMeta> orphans;           // key(meta path) -> orphan
+        std::vector<Change> openChanges;                     // takeOpenChanges()
         std::map<std::string, Entry> orphanLast;             // key(asset path) -> what the cache knew of an orphan's asset
         std::vector<RedirectConflict> conflicts;
         std::shared_ptr<const LinkTable> links;              // read lock-free (std::atomic_load): the background walk uses it too
@@ -360,7 +366,8 @@ namespace jasperengine::editor {
 
         std::filesystem::path cacheDir() const;
         std::filesystem::path cacheFile() const;
-        void loadCache(std::map<std::string, Entry>& cached) const;
+        // true when the cache is the current one from a previous session (not the pre-S04 one)
+        bool loadCache(std::map<std::string, Entry>& cached) const;
         void saveCache() const;
         // what saveCache() writes, copied under the lock; written without it (the background thread)
         struct CacheSnapshot {
