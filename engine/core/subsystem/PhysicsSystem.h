@@ -856,8 +856,11 @@ namespace jasperengine{
 		// what a CharacterController's move ran into, after the move (and Lua onControllerColliderHit)
 		FunctionSubscribe<void(Entity, ControllerColliderHit)> onControllerColliderHit;
 
-		// A CharacterController's move (world units, no gravity) at once: its CollisionFlags
-		int moveCharacter(Entity entity, const Vector3& motion);
+		// A CharacterController's move (world units, no gravity) at once: its CollisionFlags;
+		// remaining: the part of motion it did not make
+		int moveCharacter(Entity entity, const Vector3& motion, Vector3* remaining = nullptr);
+		// The same along a scripted path: no step-up, floor stick, steep-slope stop or minMoveDistance
+		int moveCharacterKinematic(Entity entity, const Vector3& motion, Vector3* remaining = nullptr);
 		// Moves at speed (y ignored) with its own gravity: whether it is grounded
 		bool simpleMoveCharacter(Entity entity, const Vector3& speed);
 		// A new capsule, refused (false, the old one kept) when it does not fit there

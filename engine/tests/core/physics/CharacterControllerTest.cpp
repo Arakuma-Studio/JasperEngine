@@ -581,4 +581,125 @@ TEST_F(CharacterControllerTest, RootMotionVelocityConsumedInFixedSteps){
     EXPECT_EQ(log.count(D_LOG_WARN, "not finite"), 1u);
 }
 
+// #560: moveKinematic, a scripted path (a mantle, a ladder): where move steps up, sticks to the
+// floor, stops at steep slopes or skips short moves, it keeps to the path; it still collides,
+// pushes and reports hits, and both return the part of the motion that was blocked
+TEST_F(CharacterControllerTest, MoveKinematicKeepsToAScriptedPath){
+    floor();
+    // a 0.2 m high landing up to x = 1 they start on, and a wall at x = 4
+    body(Vector3(-2.0f, 0.1f, 0.0f), Vector3(6.0f, 0.2f, 12.0f), BodyType::STATIC);
+    body(Vector3(4.5f, 1.5f, 0.0f), Vector3(1.0f, 3.0f, 12.0f), BodyType::STATIC);
+    const Entity walker = controller(Vector3(0.0f, 0.2f, -3.0f));
+    const Entity scripted = controller(Vector3(0.0f, 0.2f, 3.0f));
+    CharacterController byMove(scene.get(), walker);
+    CharacterController byPath(scene.get(), scripted);
+    steps(5);
+    std::vector<ControllerColliderHit> hits;
+    physics->onControllerColliderHit.add("test", std::function<void(Entity, ControllerColliderHit)>([&](Entity entity, ControllerColliderHit hit){
+        if (entity == scripted) hits.push_back(hit);
+    }));
+    // off the landing: move sticks down to the floor (stepOffset 0.3), the path keeps its height
+    const Vector3 stepMotion = Vector3(2.0f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT;
+    steps(45, [&](){
+        byMove.move(stepMotion);
+        byPath.moveKinematic(stepMotion);
+    });
+    ASSERT_GT(position(walker).x, 2.0f);
+    ASSERT_GT(position(scripted).x, 2.0f);
+    EXPECT_NEAR(foot(walker), 0.0f, 0.02f) << "move sticks to the floor";
+    EXPECT_NEAR(foot(scripted), 0.2f, 0.02f) << "moveKinematic keeps to the path";
+    EXPECT_FALSE(byPath.isGrounded());
+    hits.clear();
+
+    // into the wall: both stopped, the whole step returned as blocked, the hit reported
+    int flags = 0;
+    Vector3 walkerBlocked;
+    Vector3 blocked;
+    steps(60, [&](){
+        byMove.move(stepMotion, &walkerBlocked);
+        flags = byPath.moveKinematic(stepMotion, &blocked);
+    });
+    EXPECT_NEAR(position(walker).x, 4.0f - 0.4f, 0.05f);
+    EXPECT_NEAR(position(scripted).x, 4.0f - 0.4f, 0.05f);
+    EXPECT_NEAR(walkerBlocked.x, stepMotion.x, 1e-3f);
+    EXPECT_NEAR(blocked.x, stepMotion.x, 1e-3f);
+    EXPECT_TRUE(flags & CharacterCollision_Sides) << flags;
+    ASSERT_FALSE(hits.empty());
+    EXPECT_NEAR(hits.back().normal.x, -1.0f, 0.05f);
+    physics->onControllerColliderHit.remove("test");
+
+    // short steps: move skips what is under minMoveDistance (0.001), a path goes on
+    const float startMove = position(walker).z;
+    const float startPath = position(scripted).z;
+    steps(40, [&](){
+        byMove.move(Vector3(0.0f, 0.0f, 0.0005f));
+        byPath.moveKinematic(Vector3(0.0f, 0.0f, 0.0005f));
+    });
+    EXPECT_NEAR(position(walker).z - startMove, 0.0f, 1e-4f);
+    EXPECT_NEAR(position(scripted).z - startPath, 0.02f, 1e-3f);
+}
+
+TEST_F(CharacterControllerTest, MoveKinematicStopsUnderACeilingAndPushesLikeMove){
+    floor();
+    // a mantle up 1.5 m under a ceiling whose underside is 2.5 m up: the feet stop at 0.7 m
+    body(Vector3(0.0f, 2.75f, 0.0f), Vector3(4.0f, 0.5f, 4.0f), BodyType::STATIC);
+    const Entity climber = controller(Vector3(0.0f, 0.0f, 0.0f));
+    CharacterController cc(scene.get(), climber);
+    steps(5);
+    Vector3 blocked;
+    float blockedUp = 0.0f;
+    bool above = false;
+    steps(30, [&](){
+        above = (cc.moveKinematic(Vector3(0.0f, 1.5f / 30.0f, 0.0f), &blocked) & CharacterCollision_Above) || above;
+        blockedUp += blocked.y;
+    });
+    EXPECT_TRUE(above);
+    EXPECT_NEAR(foot(climber), 0.7f, 0.05f);
+    EXPECT_NEAR(blockedUp, 0.8f, 0.06f) << "what the ceiling kept it from";
+
+    // a 10 kg box in its way is pushed as by move
+    for (bool kinematic : {false, true}){
+        SCOPED_TRACE(kinematic ? "moveKinematic" : "move");
+        const float lane = kinematic ? 10.0f : 6.0f;
+        const Entity box = body(Vector3(1.5f, 0.25f, lane), Vector3(0.5f, 0.5f, 0.5f), BodyType::DYNAMIC, Quaternion::IDENTITY, 80.0f);
+        const Entity pusher = controller(Vector3(0.0f, 0.0f, lane));
+        CharacterController mover(scene.get(), pusher);
+        steps(10);
+        const float start = position(box).x;
+        steps(60, [&](){
+            const Vector3 motion = Vector3(2.0f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT;
+            if (kinematic) mover.moveKinematic(motion); else mover.move(motion);
+        });
+        EXPECT_GT(position(box).x - start, 0.5f);
+    }
+}
+
+TEST_F(CharacterControllerTest, AMoveAfterMoveKinematicStartsFromItsEnd){
+    // falling with simpleMove, then held up by a path (a ladder): the next simpleMove falls from
+    // rest, not at the speed of the fall before, and lands grounded on the floor, not through it
+    floor();
+    const Entity player = controller(Vector3(0.0f, 3.0f, 0.0f));
+    CharacterController cc(scene.get(), player);
+    steps(20, [&](){ cc.simpleMove(Vector3(0.0f, 0.0f, 0.0f)); });
+    ASSERT_LT(component(player).velocity.y, -2.0f) << "falling";
+    steps(10, [&](){ cc.moveKinematic(Vector3(0.0f, (2.0f - foot(player)) / 3.0f, 0.0f)); });
+    const float held = foot(player);
+    ASSERT_NEAR(held, 2.0f, 0.05f);
+    EXPECT_FALSE(cc.isGrounded());
+    step([&](){ cc.simpleMove(Vector3(0.0f, 0.0f, 0.0f)); });
+    EXPECT_LT(held - foot(player), 0.01f) << "fell at the old speed";
+    steps(90, [&](){ cc.simpleMove(Vector3(0.0f, 0.0f, 0.0f)); });
+    EXPECT_TRUE(cc.isGrounded());
+    EXPECT_NEAR(foot(player), 0.0f, 0.05f);
+
+    // a path onto a ledge ends standing on it: the next move walks on along its top
+    body(Vector3(3.0f, 0.5f, 0.0f), Vector3(4.0f, 1.0f, 4.0f), BodyType::STATIC);
+    steps(10, [&](){ cc.moveKinematic(Vector3(0.0f, (1.05f - foot(player)) / 3.0f, 0.0f)); });
+    steps(20, [&](){ cc.moveKinematic(Vector3(1.6f / 20.0f, 0.0f, 0.0f)); });
+    ASSERT_GT(position(player).x, 1.3f);
+    steps(30, [&](){ cc.simpleMove(Vector3(1.0f, 0.0f, 0.0f)); });
+    EXPECT_TRUE(cc.isGrounded());
+    EXPECT_NEAR(foot(player), 1.0f, 0.05f) << "on the ledge, not through it";
+}
+
 }  // namespace CharacterControllerTest_cpp
