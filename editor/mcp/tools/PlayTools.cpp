@@ -21,6 +21,9 @@
 #include "McpTools.h"
 
 #include "debug/DebugOverlay.h"
+#include "platform/DeviceConsole.h"
+#include "platform/DeviceRunner.h"
+#include "thread/ThreadUtil.h"
 #include "HtmlUiShared.h"
 #include "PlayViewCommon.h"
 
@@ -46,6 +49,7 @@
 #include "input/InputScript.h"
 #include "recorder/RecordInput.h"
 #include "Platform.h"
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include "audio/AudioAnalysis.h"
@@ -2200,6 +2204,28 @@ void getPlayStateTool(const CallPtr& call) {
 
 // ================================================================== tool: eval_lua
 
+// a console result's text for the reply: its lines (and value), or the error with the fix
+std::string consoleResultText(const Json& command) {
+    std::string text;
+    if (command.value("ok", false)) {
+        if (command.contains("lines") && command["lines"].is_array())
+            for (const Json& printed : command["lines"]) text += (text.empty() ? "" : "\n") + printed.get<std::string>();
+        if (text.empty()) text = "OK (no output).";
+        if (command.contains("value") && !command["value"].is_null()) text += "\nvalue: " + command["value"].dump();
+    } else {
+        const std::string status = command.value("status", "");
+        text = command.value("error", "");
+        if (command.contains("usage")) text += " Usage: " + command.value("usage", "");
+        if (status == "unknown") text += " eval_lua {command: \"help\"} lists the commands.";
+        if (status == "disabled")
+            text += " Turn them on: set_project_settings {values: {\"debug.console_commands\": \"development\"}}.";
+        if (command.contains("log") && command["log"].is_array())
+            for (const Json& entry : command["log"]) text += "\n" + entry.value("level", "") + ": " + entry.value("message", "");
+    }
+    if (text.size() > 20000) text = text.substr(0, 20000) + " ... (see structuredContent)";
+    return text;
+}
+
 // eval_lua {command}: a console line run as the developer typed it (console::Source::Agent)
 void evalConsoleCommand(const CallPtr& call, const std::string& line) {
     McpContext& ctx = call->ctx();
@@ -2220,32 +2246,82 @@ void evalConsoleCommand(const CallPtr& call, const std::string& line) {
     query.limit = 50;
     w3::ConsoleResult lines = w3::queryConsole(query);
 
-    Json log = Json::array();
-    for (const console::LogLine& entry : result.log) log.push_back({{"level", logLevelName(entry.level)}, {"message", entry.message}});
-    Json command = {{"name", result.command}, {"status", console::statusName(result.status)}, {"ok", result.ok()},
-                    {"lines", result.lines}, {"log", log}, {"value", result.value}, {"cheat", result.cheat}};
-    if (!result.error.empty()) command["error"] = result.error;
-    if (!result.usage.empty()) command["usage"] = result.usage;
+    const Json command = console::resultJson(result);
     Json data = {{"mode", "play"}, {"command", command}, {"console", lines.entries}, {"next_cursor", lines.nextCursor}};
-
-    std::string text;
-    if (result.ok()) {
-        for (const std::string& printed : result.lines) text += (text.empty() ? "" : "\n") + printed;
-        if (text.empty()) text = "OK (no output).";
-        if (!result.value.is_null()) text += "\nvalue: " + result.value.dump();
-    } else {
-        text = result.error;
-        if (!result.usage.empty()) text += " Usage: " + result.usage;
-        if (result.status == console::Status::Unknown) text += " eval_lua {command: \"help\"} lists the commands.";
-        if (result.status == console::Status::Disabled)
-            text += " Turn them on: set_project_settings {values: {\"debug.console_commands\": \"development\"}}.";
-        for (const console::LogLine& entry : result.log) text += "\n" + std::string(logLevelName(entry.level)) + ": " + entry.message;
-    }
-    if (text.size() > 20000) text = text.substr(0, 20000) + " ... (see structuredContent)";
+    // a clamped variable: where its range is (console-variables-and-remote-console R28)
+    const std::string hint = console::clampHint(command);
+    if (!hint.empty()) data["next"] = hint;
+    std::string text = consoleResultText(command);
     observeSession(ctx);
     if (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) text += "\nPlay ended: " + sessionSummaryText(state().last);
     if (result.ok()) call->ok(text, data);
     else call->fail(text, data);
+}
+
+// eval_lua {command, device}: the line through the remote console of a game a device run keeps
+// going (console-variables-and-remote-console R29); the device answers off the main thread
+void evalDeviceCommand(const CallPtr& call, const std::string& line, const std::string& deviceId) {
+    if (line.find_first_not_of(" \t") == std::string::npos) {
+        call->fail("command is empty. Example: {\"command\": \"help\", \"device\": \"" + deviceId + "\"} lists the game's console commands.");
+        return;
+    }
+    std::vector<platform::DeviceRuns::Run> running;
+    for (const platform::DeviceRuns::Run& run : platform::DeviceRuns::get().runs())
+        if (run.state.running) running.push_back(run);
+    std::string ids;
+    for (const platform::DeviceRuns::Run& run : running) ids += (ids.empty() ? "" : ", ") + run.device.id;
+    if (running.empty()) {
+        call->fail("No game runs on a device: start one with run_build {device: \"host\", keep_running: true} (or another device), "
+                   "then pass its device id.");
+        return;
+    }
+    const platform::DeviceRuns::Run* target = nullptr;
+    if (deviceId == "auto") {
+        if (running.size() > 1) {
+            call->fail("device auto: several games run (" + ids + "): pass one of their ids.");
+            return;
+        }
+        target = &running.front();
+    } else {
+        for (const platform::DeviceRuns::Run& run : running)
+            if (run.device.id == deviceId) target = &run;
+        if (!target) {
+            call->fail("No game runs on device '" + deviceId + "': running now: " + ids + " (run_build {device: \"" + deviceId +
+                       "\", keep_running: true} starts one there).");
+            return;
+        }
+    }
+    struct Outcome {
+        std::atomic<bool> done{false};
+        bool ok = false;
+        Json answer;
+        std::string error;
+    };
+    auto outcome = std::make_shared<Outcome>();
+    const platform::RunDevice device = target->device;
+    jasperengine::thread::spawnNamed("je-device-console", [outcome, device, line]() {
+        outcome->ok = platform::DeviceRuns::get().console(device.id, Json{{"command", line}}, outcome->answer, outcome->error);
+        outcome->done = true;
+    }).detach();
+    call->waitUntil([outcome]() { return outcome->done.load(); }, platform::DeviceRuns::CONSOLE_TIMEOUT_MS + 5000,
+                    [call, outcome, device](bool timedOut) {
+        if (timedOut || !outcome->ok) {
+            call->fail(timedOut ? device.name + " did not answer (read_console categories [\"device\"] for its log)." : outcome->error + ".");
+            return;
+        }
+        Json command;
+        std::string error;
+        if (!platform::deviceconsole::resultOf(outcome->answer, command, error)) {
+            call->fail(device.name + ": " + error + ".");
+            return;
+        }
+        Json data = {{"mode", "device"}, {"device", {{"id", device.id}, {"name", device.name}}}, {"command", command}};
+        const std::string hint = console::clampHint(command);
+        if (!hint.empty()) data["next"] = hint;
+        const std::string text = "[" + device.name + "] " + consoleResultText(command);
+        if (command.value("ok", false)) call->ok(text, data);
+        else call->fail(text, data);
+    });
 }
 
 void evalLuaTool(const CallPtr& call) {
@@ -2261,6 +2337,15 @@ void evalLuaTool(const CallPtr& call) {
     const bool hasCommand = args.contains("command") && !args["command"].is_null();
     if (hasCode == hasCommand) {
         call->fail("Pass code (Lua) or command (a console line), not both.");
+        return;
+    }
+    const bool hasDevice = args.contains("device") && args["device"].is_string();
+    if (hasDevice && hasCode) {
+        call->fail("device runs console commands: pass command, not code.");
+        return;
+    }
+    if (hasCommand && hasDevice) {
+        evalDeviceCommand(call, args["command"].is_string() ? args["command"].get<std::string>() : std::string(), args["device"].get<std::string>());
         return;
     }
     if (hasCommand) {
@@ -3978,13 +4063,13 @@ void registerPlayTools(McpRegistry& registry) {
         tool.name = "eval_lua";
         tool.title = "Evaluate Lua";
         tool.description =
-            "Run Lua in the running game: values as JSON (handles {type, entity, name, path}), print() "
-            "output, console lines. Helpers: scene, script(ref [,class]) -> its self, object(ref [,type]) -> "
-            "handle (GameObject, Sprite...), entity(ref) -> id, getScene(name). Globals persist; changes revert "
-            "at stop. Stopped: refused unless allow_edit_mode (NOT undoable).";
+            "Run Lua in the game: values as JSON, print(), console lines. Helpers: scene, script(ref "
+            "[,class]) -> self, object(ref [,type]) -> handle, entity(ref) -> id, getScene(name). Globals persist; "
+            "changes revert at stop. Stopped: needs allow_edit_mode (NOT undoable).";
         tool.inputSchema = object({
-            {"code", string("Expression, or chunk with return.")},
+            {"code", string("Expression or chunk with return.")},
             {"command", string("A console command instead of code (help lists them).")},
+            {"device", string("run_build device id (or auto) to run command on.")},
             {"scene", runtimeScene},
             {"allow_edit_mode", withDefault(boolean(""), false)},
             {"timeout_seconds", withDefault(number("", 0.1, 60), 5)},
