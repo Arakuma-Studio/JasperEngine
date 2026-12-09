@@ -22,6 +22,7 @@ freely, subject to the following restrictions:
    distribution.
 */
 
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,6 +67,30 @@ namespace SoLoud
 		mOffset = 0;
 		mStreamPosition = 0.0f;
 		return 0;
+	}
+
+	bool WavInstance::skipHeld(unsigned int aFrames)
+	{
+		const unsigned int count = mParent->mSampleCount;
+		unsigned long long offset = (unsigned long long)mOffset + aFrames;
+		if (offset < count)
+		{
+			mOffset = (unsigned int)offset;
+			return false;
+		}
+		if (!(mFlags & AudioSourceInstance::LOOPING))
+		{
+			mOffset = count;
+			return true;
+		}
+		// past the end it goes on from the loop point (the frame the mix's seek lands on)
+		double point = floor(mLoopPoint * mBaseSamplerate);
+		const unsigned int loop = point > 0 ? (point < count ? (unsigned int)point : count) : 0;
+		const unsigned int span = count - loop;
+		mOffset = span ? loop + (unsigned int)((offset - count) % span) : loop;
+		mLoopCount++;
+		mStreamPosition = mOffset / mBaseSamplerate;
+		return false;
 	}
 
 	bool WavInstance::hasEnded()
