@@ -23,6 +23,7 @@
 #include "soloud_wav.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <atomic>
 #include <cmath>
 #include <fstream>
@@ -277,6 +278,7 @@ void AudioCapturesWindow::selectMoment(int direction) {
     const int count = (int)check.value("listen", Json::array()).size();
     if (count == 0) return;
     moment = moment < 0 ? 0 : std::clamp(moment + direction, 0, count - 1);
+    scrollToMoment = true;
 }
 
 void AudioCapturesWindow::drawSessions() {
@@ -364,6 +366,11 @@ void AudioCapturesWindow::drawListen() {
             moment = (int)i;
             playMoment();
         }
+        // a moment the arrows picked is scrolled into the findings' view
+        if (scrollToMoment && (int)i == moment) {
+            ImGui::SetScrollHereY();
+            scrollToMoment = false;
+        }
         UIProbe::item(("audioCaptures.moment." + std::to_string(i)).c_str());
     }
     if (previewHandle != 0) {
@@ -380,7 +387,10 @@ void AudioCapturesWindow::show() {
         if (previewHandle != 0) stopMoment();
         return;
     }
-    ImGui::SetNextWindowSize(ImVec2(Theme::dpi(960.0f), Theme::dpi(720.0f)), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(Theme::dpi(960.0f), Theme::dpi(820.0f)), ImGuiCond_FirstUseEver);
+    // a floating window never gets shorter than the lanes and a few findings: the timeline stays in
+    // view without scrolling (a docked one takes its node's size)
+    ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(480.0f), minimumHeight()), ImVec2(FLT_MAX, FLT_MAX));
     // the window's keys are commands: ImGui's own arrows and Enter would move its selection too
     if (!ImGui::Begin(WINDOW_NAME, &windowOpen, ImGuiWindowFlags_NoNavInputs)) {
         focused = false;
@@ -403,11 +413,35 @@ void AudioCapturesWindow::show() {
         textfit::wrappedDisabled("A capture is running: the sessions open when Play stops.");
     }
     ImGui::BeginDisabled(capturing);
+    // the sessions in a short list of their own, the lanes pinned under them, the check's findings
+    // (verdict, checks, moments) in a region of their own below that scrolls (Unity's Profiler: the
+    // view on top, the details under it): a check that ends adds rows there, never above the lanes
+    // (padded: a row at the region's edge is drawn whole, its selection band included)
+    ImGui::BeginChild("##sessions", ImVec2(0.0f, sessionsHeight()), ImGuiChildFlags_AlwaysUseWindowPadding);
     drawSessions();
-    drawListen();
-    drawChecks();
+    ImGui::EndChild();
     ImGui::Separator();
     if (!capturing) drawTimeline();
+    ImGui::Separator();
+    ImGui::BeginChild("##findings", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    drawListen();
+    drawChecks();
+    ImGui::EndChild();
     ImGui::EndDisabled();
     ImGui::End();
+}
+
+float AudioCapturesWindow::sessionsHeight() const {
+    const int rows = std::clamp(static_cast<int>(sessions.size()), 2, SESSION_ROWS);
+    return ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(rows) + ImGui::GetStyle().WindowPadding.y * 2.0f;
+}
+
+float AudioCapturesWindow::minimumHeight() const {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    // (before the first image, the lanes a session with no group and no check draws)
+    const float lanes = timelineHeight > 0 ? static_cast<float>(timelineHeight) : 448.0f;
+    const float findings = line * static_cast<float>(FINDING_ROWS);
+    return ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f + line + sessionsHeight() + lanes + findings +
+           (style.ItemSpacing.y + style.FramePadding.y) * 4.0f;
 }
