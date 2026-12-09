@@ -31,6 +31,12 @@ TEST(StringTableInterchange, ImportingANewLanguageHashesTheEntrysText) {
     ASSERT_TRUE(st::createTable(dir.path(), dir.path() / "assets" / "l10n" / "ui.stringtable", "", "en", set, error)) << error;
     ASSERT_TRUE(st::applyOps(set, st::Json::parse(R"([{"op": "set", "key": "menu.play", "text": "Play"},
         {"op": "set", "key": "menu.quit", "text": "Quit the game"}])"), error)) << error;
+    // entries past glibc's tcache size (1032 bytes): a tcache free skips the perturb fill below
+    st::Json filler = st::Json::array();
+    for (int i = 0; i < 16; ++i) {
+        filler.push_back(st::Json{{"op", "set"}, {"key", "menu.item" + std::to_string(i)}, {"text", "Item"}});
+    }
+    ASSERT_TRUE(st::applyOps(set, filler, error)) << error;
 
     StringsFile file;
     StringRow row;
