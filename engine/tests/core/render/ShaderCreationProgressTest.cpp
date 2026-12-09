@@ -83,7 +83,9 @@ TEST(ShaderCreationProgress, TheTotalGrowsAndPipelinesAreNamed){
 
 TEST(ShaderCreationProgress, EachRunCountsFromItsOwnStart){
     ShaderCreationProgress progress;
-    ASSERT_EQ(creationRunLines(progress, 0.0, 20, 0.5, 0.1).back(), "[gpu] shaders ready: 20 in 10 s");
+    const std::vector<std::string> first = creationRunLines(progress, 0.0, 20, 0.5, 0.1);
+    ASSERT_FALSE(first.empty());
+    ASSERT_EQ(first.back(), "[gpu] shaders ready: 20 in 10 s");
     // a second, quick run (a scene load) after it: counted from 20, and silent
     EXPECT_TRUE(creationRunLines(progress, 50.0, 3, 0.1, 0.05, 20).empty());
     EXPECT_EQ(progress.getCreated(), 3u);
