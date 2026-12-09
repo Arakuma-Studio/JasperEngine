@@ -14,6 +14,10 @@
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "io/watch/FileWatcher.h"
 #include "mcp/McpAutoSync.h"
+#include "procmat/ProceduralBake.h"
+#include "spritenormals/SpriteNormalsCheck.h"
+#include "spritenormals/SpriteNormalsRecipe.h"
+#include "texsynth/SynthesisRecipe.h"
 #include "../command/UndoFakeCommand.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
@@ -305,6 +309,103 @@ TEST_F(ExcludedFoldersProject, EveryWalkerLeavesOutTheSameFolders) {
         EXPECT_EQ(watch::isExcludedPath(dir.path(), folder / "deep" / "pad.png"), c.left) << file << ": the file watcher";
         EXPECT_EQ(mcp::McpAutoSync::isSkippedDirName(folder.filename().string()), c.left) << c.folder << ": the MCP auto-sync";
     }
+}
+
+// The recorder's Recordings at the project's top holds no assets (S27 R31, owner decision
+// 2026-12-08): a take's sidecar and an image sequence's frames get no identity and no .meta, and are
+// not listed or searched; a .meta an older editor wrote there stays as it is, unread. A Recordings
+// folder deeper down is the user's asset folder
+TEST_F(ExcludedFoldersProject, RecordingsHoldNoAssets) {
+    writeText(dir.path() / "Recordings" / "Main_001.mp4.recording.json", "{\"frames\": 30}\n");
+    writeBytes(dir.path() / "Recordings" / "Main_002" / "frame_0000.png", kPng, sizeof(kPng));
+    writeBytes(dir.path() / "Recordings" / "Input" / "run" / "frame_0001.png", kPng, sizeof(kPng));
+    writeBytes(dir.path() / "Recordings" / "old.png", kPng, sizeof(kPng));
+    const std::string oldMeta = "metaVersion: 1\nguid: 0123456789abcdef0123456789abcdef\n";
+    writeText(dir.path() / "Recordings" / "old.png.meta", oldMeta);
+    writeBytes(dir.path() / "assets" / "Recordings" / "clip.png", kPng, sizeof(kPng));
+    load();
+
+    for (const char* file : {"Recordings/Main_001.mp4.recording.json", "Recordings/Main_002/frame_0000.png",
+                             "Recordings/Input/run/frame_0001.png", "Recordings/old.png"}) {
+        EXPECT_TRUE(guidOf(file).empty()) << file;
+        EXPECT_EQ(AssetTypes::find(file, "assets"), nullptr) << file;
+    }
+    EXPECT_FALSE(guidOf("assets/Recordings/clip.png").empty()) << "a Recordings folder below the top is an asset folder";
+    project->refreshAssetDatabase(true);
+    EXPECT_EQ(countMetas(dir.path() / "Recordings"), 1u) << "no .meta written there; the old one stays";
+    {
+        std::ifstream in(dir.path() / "Recordings" / "old.png.meta");
+        EXPECT_EQ(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), oldMeta);
+    }
+    EXPECT_FALSE(project->getAssetDatabase().contains("0123456789abcdef0123456789abcdef")) << "the old .meta is not read";
+    bool listed = false;
+    project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
+        if (info.path.rfind("Recordings/", 0) == 0) listed = true;
+    });
+    EXPECT_FALSE(listed);
+
+    // every walker gives the same answer, at the top only
+    EXPECT_TRUE(AssetTypes::isSkippedDirectoryAt(dir.path() / "Recordings"));
+    EXPECT_FALSE(AssetTypes::isSkippedDirectoryAt(dir.path() / "assets" / "Recordings"));
+    EXPECT_TRUE(project->isNonAssetDir(dir.path() / "Recordings"));
+    EXPECT_TRUE(ProjectChecks::isInSkippedDir("Recordings/Main_002/frame_0000.png"));
+    EXPECT_FALSE(ProjectChecks::isInSkippedDir("assets/Recordings/clip.png"));
+    // (ProjectChecks::findProjectFiles enters the top's Recordings and EditorSettings on purpose: its
+    // rule leaves out only the hidden, build and Excluded folders, so the checks see the libraries)
+    EXPECT_TRUE(hasPath(ProjectChecks::findProjectFiles(dir.path(), {".png"}), "assets/Recordings/clip.png"));
+    AssetSearchIndex& search = project->getAssetSearchIndex();
+    for (int i = 0; i < 200 && !search.findByPath("assets/Recordings"); i++) {
+        search.refresh();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_NE(search.findByPath("assets/Recordings"), nullptr) << "the search walked the folders";
+    EXPECT_EQ(search.findByPath("Recordings"), nullptr);
+    EXPECT_EQ(search.findByPath("Recordings/Main_002"), nullptr);
+}
+
+// The per-file checks of assets (a PNG's embedded recipe: Texture Synthesis, Sprite Normals,
+// procedural bakes) open none of a recording's frames (owner decision 2026-12-08): findProjectFiles
+// lists them, and a take can hold thousands. Each frame carries a garbled recipe of every generator,
+// so a frame looked at is counted or reported; the same PNG among the assets is (the control)
+TEST(ExcludedFolders, RecordedFramesAreNotChecked) {
+    ExcludedFoldersReset reset;
+    jasperengine::test::TestTempDir dir{"recorded-frames-checks"};
+    std::vector<uint8_t> png(kPng, kPng + sizeof(kPng));
+    for (const char* keyword : {texsynth::kRecipeKeyword, spritenormals::kRecipeKeyword, procmat::BAKE_RECIPE_KEYWORD}) {
+        std::vector<uint8_t> out;
+        std::string error;
+        ASSERT_TRUE(texsynth::insertRecipeChunk(png, "not json", out, error, keyword)) << error;
+        png = std::move(out);
+    }
+    writeBytes(dir.path() / "assets" / "garbled.png", png.data(), png.size());
+    writeBytes(dir.path() / "assets" / "Recordings" / "clip.png", png.data(), png.size());
+    const auto underRecordings = [](const std::vector<ProjectChecks::Finding>& findings) {
+        size_t count = 0;
+        for (const ProjectChecks::Finding& finding : findings) count += finding.path.rfind("Recordings/", 0) == 0 ? 1 : 0;
+        return count;
+    };
+    const ProjectChecks::SynthesisCheck synthesisBefore = ProjectChecks::checkSynthesisRecipes(dir.path(), {});
+    const spritenormals::NormalsCheck normalsBefore = spritenormals::checkSpriteNormals(dir.path(), {});
+    const procmat::MaterialsCheck bakesBefore = procmat::checkMaterials(dir.path(), {});
+    ASSERT_EQ(synthesisBefore.pngs, 2u) << "the control: both asset PNGs are looked at";
+    ASSERT_FALSE(bakesBefore.findings.empty()) << "the control: a garbled bake recipe is reported";
+
+    constexpr int FRAMES = 40;
+    for (int i = 0; i < FRAMES; i++) {
+        writeBytes(dir.path() / "Recordings" / "Main_001" / ("frame_" + std::to_string(i) + ".png"), png.data(), png.size());
+    }
+    ASSERT_EQ(ProjectChecks::findProjectFiles(dir.path(), {".png"}).size(), 2u + FRAMES) << "the walk itself lists them";
+    const ProjectChecks::SynthesisCheck synthesis = ProjectChecks::checkSynthesisRecipes(dir.path(), {});
+    EXPECT_EQ(synthesis.pngs, synthesisBefore.pngs) << "Texture Synthesis looked at a recorded frame";
+    EXPECT_EQ(synthesis.findings.size(), synthesisBefore.findings.size());
+    EXPECT_EQ(underRecordings(synthesis.findings), 0u);
+    const spritenormals::NormalsCheck normals = spritenormals::checkSpriteNormals(dir.path(), {});
+    EXPECT_EQ(normals.recipes, normalsBefore.recipes) << "Sprite Normals looked at a recorded frame";
+    EXPECT_EQ(normals.findings.size(), normalsBefore.findings.size());
+    EXPECT_EQ(underRecordings(normals.findings), 0u);
+    const procmat::MaterialsCheck bakes = procmat::checkMaterials(dir.path(), {});
+    EXPECT_EQ(bakes.findings.size(), bakesBefore.findings.size()) << "the bake check looked at a recorded frame";
+    EXPECT_EQ(underRecordings(bakes.findings), 0u);
 }
 
 // The setting through its row (the Project Settings window and set_project_settings): applied at
