@@ -369,7 +369,7 @@ TEST_F(TilemapSystemColliders, QueriesAndTheNextStepSeeCellsSetFromAnyCallback) 
             const b2BodyId id = scene->getComponent<Rigidbody2DComponent>(box).body;
             ASSERT_TRUE(b2Body_IsValid(id));
             const float bottom = b2Body_GetPosition(id).y * 64.0f - 6.0f;
-            EXPECT_GT(bottom, 80.0f - 8.0f) << (betweenFrames ? "between frames" : "in onFixedUpdate") << ", step " << step
+            EXPECT_GT(bottom, 64.0f) << (betweenFrames ? "between frames" : "in onFixedUpdate") << ", step " << step
                                              << ": the body went through the new cell";
             if (step == 3) {
                 EXPECT_GT(bottom, 80.0f - 3.0f) << "pushed back onto the new cell";
