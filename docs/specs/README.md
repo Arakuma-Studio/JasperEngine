@@ -77,6 +77,7 @@ we can. Specs describe WHAT and the acceptance bar, not a step-by-step implement
 | S13 | Post FX: VHS, film simulation, halation, .cube LUT import, dynamic resolution | 2 |
 | S14 | Texture compression pipeline: KTX2/Basis, per-platform ASTC/ETC2/BC formats, cooked cache, import settings | 2 |
 | S15 | Profiling & render diagnostics: GPU pass timings, VRAM panel, frame pass viewer, CPU profiler, MCP render stats | 2 |
+| [profiler-attribution](profiler-attribution.md) | Profiler attribution: GC Alloc per CPU scope (`get_cpu_profile` sort and `worst_alloc`, `frameStats().gcAllocBytes`), Render Cost per GameObject (`top_objects`, Render Cost Draw Mode, select from Frame Debugger and Rendering Objects), Late Loads (`get_frame_times asset_loads`), Load Profiler (`capture_profile load`, `Profiler.lastLoadTiming()`), the Asset Loading module | follow-ups (spec-first) |
 | S16 | UI rendering cost & text sharpness (draw batching, exact-scale/SDF glyphs) | 2 |
 | S17 | HTML UI widgets: virtualized list/grid/tree/table, tooltips, typed drag-and-drop, Markdown, live tree patch hot reload | 2 |
 | S18 | Splines and everything on them: core, editor tool, extrude/roads, placement, walls/fences, terrain flatten/paint, water fill | 3 |
