@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 // A Tilemap Layer in Lua and C++ scripts (docs/specs/S50-grid-tilemap.md R29, R80, §6.4). Edits
-// write the cells; the TilemapSystem rebuilds the touched chunks once per frame, whatever the
-// number of edits. Edits in Play are not saved. Main thread only (ECS).
+// write the cells; the TilemapSystem redraws the touched chunks once per frame, whatever the
+// number of edits, and a Tilemap Collider 2D rebuilds them before the next 2D query or physics
+// step. Edits in Play are not saved. Main thread only (ECS).
 
 #ifndef OBJECT_TILEMAP_LAYER_H
 #define OBJECT_TILEMAP_LAYER_H

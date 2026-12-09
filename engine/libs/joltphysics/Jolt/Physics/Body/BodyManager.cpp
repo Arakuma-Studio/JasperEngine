@@ -558,7 +558,11 @@ void BodyManager::ActivateBodies(const BodyID *inBodyIDs, int inNumber)
 			Body &body = *mBodies[body_id.GetIndex()];
 
 			JPH_ASSERT(body.GetID() == body_id);
-			JPH_ASSERT(body.IsInBroadPhase(), "Use BodyInterface::AddBody to add the body first!");
+
+			// JasperEngine patch (PATCHES.md, 2): a body out of the broad phase (removed from the world) stays asleep;
+			// once in the active list the next step would update its broad phase entry, which it has not
+			if (!body.IsInBroadPhase())
+				continue;
 
 			if (!body.IsStatic())
 			{
