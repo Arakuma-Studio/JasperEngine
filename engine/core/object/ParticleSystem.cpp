@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "Scene.h"
 #include "component/ActionComponent.h"
+#include "component/SplineComponent.h"
 #include "component/Transform.h"
 #include "particles/LegacyParticleConverter.h"
 #include "particles/ParticleEffectCodec.h"
@@ -393,8 +394,65 @@ void ParticleSystem::setPath(const spline::SplineData& path, unsigned int sample
 
 void ParticleSystem::clearPath(){
     ParticleSystemComponent& component = system();
-    if (component.state)
+    component.path = VisualEffectPathBinding();
+    if (component.state){
         component.state->runtime.clearPath();
+        component.state->pathSent = false;
+    }
+}
+
+void ParticleSystem::setPathEndpoints(const Vector3& from, Entity fromObject, const Vector3& to, Entity toObject){
+    VisualEffectPathBinding binding;
+    binding.mode = VisualEffectPathMode::Endpoints;
+    binding.from = from;
+    binding.to = to;
+    binding.fromObject = fromObject;
+    binding.toObject = toObject;
+    system().path = binding;
+}
+
+bool ParticleSystem::setPathSpline(Entity spline){
+    if (!scene->isComponentRegistered<SplineComponent>() || !scene->isEntityCreated(spline) || !scene->findComponent<SplineComponent>(spline)){
+        Log::warn("ParticleSystem '%s': setPath needs a GameObject of its scene with a Spline", scene->getEntityName(entity).c_str());
+        return false;
+    }
+    VisualEffectPathBinding binding;
+    binding.mode = VisualEffectPathMode::Spline;
+    binding.spline = spline;
+    system().path = binding;
+    return true;
+}
+
+VisualEffectPathBinding ParticleSystem::getPathBinding() const{
+    return system().path;
+}
+
+void ParticleSystem::setPathBinding(const VisualEffectPathBinding& binding){
+    system().path = binding;
+}
+
+void ParticleSystem::setSkinnedMeshRenderer(Entity target){
+    system().skinnedMeshRenderer = target;
+}
+
+Entity ParticleSystem::getSkinnedMeshRenderer() const{
+    return system().skinnedMeshRenderer;
+}
+
+unsigned int ParticleSystem::getInstanceCount() const{
+    const ParticleSystemComponent& component = system();
+    if (component.effect.empty())
+        return 0;
+    // the asset this play resolved to (a fallback's while one stands in)
+    const std::string asset = component.state && !component.state->effectPath.empty() ? component.state->effectPath : component.effect.path;
+    return getInstanceCount(scene, asset);
+}
+
+unsigned int ParticleSystem::getInstanceCount(Scene* scene, const std::string& asset){
+    if (!scene || asset.empty())
+        return 0;
+    std::shared_ptr<ParticleSubsystem> subsystem = scene->findSystem<ParticleSubsystem>();
+    return subsystem ? subsystem->getInstanceCount(asset) : 0u;
 }
 
 // ---------------------------------------------------------------- deprecated

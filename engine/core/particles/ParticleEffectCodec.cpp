@@ -655,7 +655,7 @@ namespace {
                 c.range(lo, hi);
                 if (lo < f.minValue || hi > f.maxValue)
                     error(out, path, "its values are " + rangeText());
-                if (c.driverMin == c.driverMax && (c.driver == CurveDriver::Speed || c.driver == CurveDriver::Age))
+                if (c.driverMin == c.driverMax && (c.driver == CurveDriver::Speed || c.driver == CurveDriver::Age || c.driver == CurveDriver::DistanceToPathEnd))
                     error(out, join(path, "driverMax"), "the driver range is empty (driverMin equals driverMax)");
                 break;
             }
@@ -968,6 +968,19 @@ bool ParticleEffectCodec::validate(const ParticleEffectDocument& d, std::vector<
             validateMesh(d.shape.mesh, "shape.mesh", out);
         if (d.shape.shape == ShapeType::Cone && d.shape.angle >= 90.0f)
             error(out, "shape.angle", "a cone's angle is below 90 degrees");
+    }
+    // the instance limit (docs/specs/particle-limits-paths-skinned-shape.md R5): what the library's
+    // fallbackDiagnostics cannot add without the other files
+    if (d.whenLimited == WhenLimited::UseFallback && d.fallbackEffect.empty()){
+        Diagnostic missing{Diagnostic::Severity::Error, "fallbackEffect", "When Limited is Use Fallback but no Fallback Effect is set"};
+        missing.code = "fallback_missing";
+        missing.fix = "set fallbackEffect to a cheaper .particles, or When Limited to skip or stealOldest";
+        out.push_back(std::move(missing));
+    }else if (d.whenLimited != WhenLimited::UseFallback && !d.fallbackEffect.empty()){
+        Diagnostic unused{Diagnostic::Severity::Warning, "fallbackEffect", "the Fallback Effect plays only when When Limited is Use Fallback"};
+        unused.code = "fallback_unused";
+        unused.fix = "set whenLimited to useFallback, or clear fallbackEffect";
+        out.push_back(std::move(unused));
     }
     if (d.textureSheetAnimation.present && d.textureSheetAnimation.enabled){
         const TextureSheetAnimationModule& t = d.textureSheetAnimation;

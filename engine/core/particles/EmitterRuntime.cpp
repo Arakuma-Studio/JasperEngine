@@ -317,6 +317,7 @@ uint32_t EmitterRuntime::childSeed(uint32_t parent, uint32_t index){
 void EmitterRuntime::reset(uint32_t newSeed){
     seed = newSeed;
     resetGeneration++;
+    skinLastValid = false;
     channels.count = 0;
     if (trailStore.ringCount() > 0) trailStore.clear();
     spawnCounter = 0;
@@ -364,6 +365,7 @@ void EmitterRuntime::setPath(const ParticlePath& newPath){
     if (!boundPath)
         boundPath = std::make_unique<ParticlePath>();
     *boundPath = newPath;
+    pathBindCount++;
     if (analyticProgram && analyticProgram->valid)
         AnalyticParticles::setPath(*analyticProgram, *boundPath);
     for (const auto& c : children){
@@ -380,6 +382,7 @@ void EmitterRuntime::clearPath(){
     // over allocates once
     if (boundPath)
         *boundPath = defaultParticlePath();
+    pathBindCount++;
     if (analyticProgram && analyticProgram->valid)
         AnalyticParticles::setPath(*analyticProgram, defaultParticlePath());
     for (const auto& c : children){
@@ -861,6 +864,8 @@ void EmitterRuntime::beginTick(const EmitterInput& input, uint32_t index){
                                       : (double)(index + 1) / std::max(ticksThisFrame, 1u);
     }
     setFrameTransforms(input, fraction);
+    if (prog->skinnedShape)
+        prepareSkin(input);
     activeChunkSize = std::max(4u, input.chunkSize & ~3u);
     const uint32_t chunks = chunkCount();
     if (chunkOut.size() < chunks)
@@ -931,6 +936,9 @@ void EmitterRuntime::fillContext(KernelContext& ctx, const EmitterInput* input) 
     ctx.noiseScroll = noiseScroll;
     ctx.path = boundPath.get();
     ctx.cycleTime = (float)cycleTime;
+    if (prog->usesPathEndDistance)
+        pathEndSimulation(ctx.pathEnd);
+    ctx.skin = skinBound ? &skinFrame : nullptr;
     ctx.sizeScale = input ? input->sizeScale : 1.0f;
     ctx.fields = fieldsSim.data();
     ctx.fieldCount = (uint32_t)fieldsSim.size();
@@ -975,6 +983,9 @@ void EmitterRuntime::clearEvents(){
 
 void EmitterRuntime::finishTick(const EmitterInput& input){
     const uint32_t chunks = chunkCount();
+    // after the particles' own motion, before the bounds: they move on with their bones
+    if (prog->followBone)
+        boneFollowStage();
     worldCollisionStage(input);
     // collision events in chunk order: Lua and the Collision sub-emitters
     for (uint32_t c = 0; c < chunks; c++){
@@ -1705,6 +1716,101 @@ void EmitterRuntime::driverOf(uint32_t i, ScalarDriver& d) const{
     d.spawn = channels.getU(ChSpawnIndex)[i];
     const float vx = channels.get(ChVelX)[i], vy = channels.get(ChVelY)[i], vz = channels.get(ChVelZ)[i];
     d.speed = std::sqrt(vx * vx + vy * vy + vz * vz);
+    if (prog && prog->usesPathEndDistance){
+        float end[3];
+        pathEndSimulation(end);
+        const float dx = channels.get(ChPosX)[i] - end[0], dy = channels.get(ChPosY)[i] - end[1], dz = channels.get(ChPosZ)[i] - end[2];
+        d.pathEndDistance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+}
+
+void EmitterRuntime::pathEndSimulation(float out[3]) const{
+    // the path's end in the shape's space, placed in the emitter, then in simulation space
+    const ParticlePath& p = path();
+    Vector3 position, tangent, normal;
+    pathFrame(p.samples, p.info, 1.0f, position, tangent, normal);
+    const float* t = prog ? prog->pathEndTransform : nullptr;
+    float e[3] = {position.x, position.y, position.z};
+    if (t){
+        for (int c = 0; c < 3; c++) e[c] = t[c] * position.x + t[3 + c] * position.y + t[6 + c] * position.z + t[9 + c];
+    }
+    if (prog && prog->space == SimulationSpace::World){
+        point4(tickTransform, e, out);
+    }else{
+        out[0] = e[0]; out[1] = e[1]; out[2] = e[2];
+    }
+}
+
+void EmitterRuntime::prepareSkin(const EmitterInput& input){
+    skinBound = false;
+    const SkinnedEmitInput* skin = input.skin;
+    if (!skin || !skin->source || skin->source->empty()){
+        skinLastValid = false;
+        return;
+    }
+    // world to simulation space at this tick
+    float toSim[12];
+    to3x4(worldSim, toSim);
+    if (skinJoints.size() != skin->jointCount){
+        skinJoints.resize(skin->jointCount);
+        skinLastValid = false;
+    }
+    for (uint32_t j = 0; j < skin->jointCount; j++) multiplyAffine34(toSim, skin->joints[j], skinJoints[j].data());
+    skinFrame.source = skin->source;
+    skinFrame.joints = reinterpret_cast<const float (*)[12]>(skinJoints.data());
+    skinFrame.jointCount = skin->jointCount;
+    multiplyAffine34(toSim, skin->meshWorld, skinFrame.meshToSim);
+    skinFrame.skinnedVertices = &skinnedVertices;
+    skinBound = true;
+}
+
+void EmitterRuntime::boneFollowStage(){
+    if (!skinBound){
+        skinLastValid = false;
+        return;
+    }
+    const uint32_t joints = (uint32_t)skinJoints.size();
+    if (skinLastValid && skinJointsLast.size() == joints && channels.count > 0){
+        // each joint's motion since the last tick: now * inverse(then)
+        boneMotion.resize(joints);
+        for (uint32_t j = 0; j < joints; j++){
+            float inverse[12];
+            inverseAffine34(skinJointsLast[j].data(), inverse);
+            multiplyAffine34(skinJoints[j].data(), inverse, boneMotion[j].data());
+        }
+        const uint32_t* bone = channels.getU(ChBone);
+        float* px = channels.get(ChPosX); float* py = channels.get(ChPosY); float* pz = channels.get(ChPosZ);
+        const bool constantStrength = prog->followBoneCurve.kind == CurveParam::Const;
+        const float constant = prog->followBoneStrength * prog->followBoneCurve.c0;
+        for (uint32_t i = 0; i < channels.count; i++){
+            if (bone[i] >= joints)
+                continue;
+            float s = constant;
+            if (!constantStrength){
+                ScalarDriver d;
+                driverOf(i, d);
+                s = prog->followBoneStrength * curveScalar(*prog, prog->followBoneCurve, d);
+            }
+            if (s == 0.0f)
+                continue;
+            const float* m = boneMotion[bone[i]].data();
+            const float p[3] = {px[i], py[i], pz[i]};
+            float moved[3];
+            for (int c = 0; c < 3; c++) moved[c] = m[c] * p[0] + m[3 + c] * p[1] + m[6 + c] * p[2] + m[9 + c];
+            px[i] = p[0] + (moved[0] - p[0]) * s;
+            py[i] = p[1] + (moved[1] - p[1]) * s;
+            pz[i] = p[2] + (moved[2] - p[2]) * s;
+            // its chunk's bounds take it where it is now
+            ChunkOutput& o = chunkOut[i / activeChunkSize];
+            const float q[3] = {px[i], py[i], pz[i]};
+            for (int k = 0; k < 3; k++){
+                o.boundsMin[k] = std::min(o.boundsMin[k], q[k]);
+                o.boundsMax[k] = std::max(o.boundsMax[k], q[k]);
+            }
+        }
+    }
+    skinJointsLast = skinJoints;
+    skinLastValid = true;
 }
 
 float EmitterRuntime::sizeOf(uint32_t i, const ScalarDriver& d) const{
@@ -2115,6 +2221,7 @@ void EmitterRuntime::saveCheckpoint(Checkpoint& out) const{
 
 void EmitterRuntime::restoreCheckpoint(const Checkpoint& in){
     resetGeneration++;
+    skinLastValid = false;
     if (!prog)
         return;
     growTo(in.channels.count);

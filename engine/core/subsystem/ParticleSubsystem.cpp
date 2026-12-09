@@ -10,6 +10,7 @@
 #include "Scene.h"
 #include "component/CameraComponent.h"
 #include "component/MeshComponent.h"
+#include "component/SplineComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "jobs/JobSystem.h"
@@ -24,6 +25,7 @@
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "object/sound/Audio.h"
+#include "render/CpuSkin.h"
 #include "render/SystemRender.h"
 #include "object/TerrainEdit.h"
 #include "subsystem/AudioSystem.h"
@@ -68,6 +70,65 @@ namespace {
     }
 
     Vector3 point(const float p[3]){ return Vector3(p[0], p[1], p[2]); }
+
+    // a 3x4 (the kernels' column-major affine) as a Matrix4, and back
+    Matrix4 matrixOf34(const float m[12]){
+        Matrix4 out;
+        for (int c = 0; c < 4; c++)
+            for (int r = 0; r < 3; r++) out[c][r] = m[c * 3 + r];
+        return out;
+    }
+
+    void to34(const Matrix4& m, float out[12]){
+        for (int c = 0; c < 4; c++)
+            for (int r = 0; r < 3; r++) out[c * 3 + r] = m[c][r];
+    }
+
+    // the Skinned Mesh Renderer shape's target (R13): a Mesh with a skinned submesh and a palette
+    // (by its bone attributes, as cpuskin reads them: hasSkinning is set only when the mesh is
+    // drawn, and a preview's scene that never draws is skinned all the same)
+    bool isSkinned(const MeshComponent* mesh){
+        if (!mesh || mesh->bonesMatrix.stored() == 0)
+            return false;
+        MeshComponent& m = const_cast<MeshComponent&>(*mesh);
+        bool bones = m.buffer.getAttribute(AttributeType::BONEIDS) != nullptr;
+        for (unsigned int b = 0; b < m.numExternalBuffers && !bones; b++)
+            bones = m.eBuffers[b].getAttribute(AttributeType::BONEIDS) != nullptr;
+        for (unsigned int i = 0; i < mesh->numSubmeshes; i++){
+            if (mesh->submeshes[i].hasSkinning || mesh->submeshes[i].attributes.count(AttributeType::BONEIDS) > 0 || bones)
+                return true;
+        }
+        return false;
+    }
+
+    // the unit segment turned and scaled onto a -> b (R8): its normal +Y turned the same way
+    particles::ParticlePath endpointsPath(const Vector3& a, const Vector3& b){
+        Vector3 positions[particles::kPathDefaultSamples];
+        Vector3 normals[particles::kPathDefaultSamples];
+        const Vector3 span = b - a;
+        const float length = span.length();
+        Vector3 normal(0.0f, 1.0f, 0.0f);
+        if (length > 1.0e-6f){
+            // the shortest turn of +X onto the span, applied to +Y (Rodrigues)
+            const Vector3 to = span * (1.0f / length);
+            const Vector3 from(1.0f, 0.0f, 0.0f);
+            const Vector3 axis = from.crossProduct(to);
+            const float sine = axis.length(), cosine = from.dotProduct(to);
+            if (sine > 1.0e-6f){
+                const Vector3 k = axis * (1.0f / sine);
+                const Vector3 y(0.0f, 1.0f, 0.0f);
+                normal = y * cosine + k.crossProduct(y) * sine + k * (k.dotProduct(y) * (1.0f - cosine));
+            }else if (cosine < 0.0f){
+                // +X onto -X: half a turn about +Y keeps +Y
+                normal = Vector3(0.0f, 1.0f, 0.0f);
+            }
+        }
+        for (uint32_t i = 0; i < particles::kPathDefaultSamples; i++){
+            positions[i] = a + span * ((float)i / (float)(particles::kPathDefaultSamples - 1));
+            normals[i] = normal;
+        }
+        return particles::ParticlePath::fromPoints(positions, normals, particles::kPathDefaultSamples, false);
+    }
 
 }
 
@@ -191,7 +252,14 @@ bool ParticleSubsystem::ensureEffect(Entity entity, ParticleSystemComponent& par
         particles.state = std::make_shared<particles::ParticleSystemState>();
     particles::ParticleSystemState& state = *particles.state;
 
-    const std::string path = particles.effect.empty() ? std::string() : particles.effect.path;
+    // a Fallback Effect stands in for this play only while the component still names the asset
+    // it stands in for (docs/specs/particle-limits-paths-skinned-shape.md D2)
+    const std::string own = particles.effect.empty() ? std::string() : particles.effect.path;
+    if (!state.playingFallback.empty() && state.fallbackFor != own){
+        state.playingFallback.clear();
+        state.fallbackFor.clear();
+    }
+    const std::string path = state.playingFallback.empty() ? own : state.playingFallback;
     const particles::ParticleEffectDocument* document = nullptr;
     uint64_t version = 0;
     if (!path.empty()){
@@ -253,7 +321,8 @@ bool ParticleSubsystem::ensureEffect(Entity entity, ParticleSystemComponent& par
     // the document with the component's exposed values written into it
     particles::ParticleEffectDocument values = *document;
     for (const ParticleExposedValue& v : particles.exposedValues){
-        if (!particles::ParticleModules::setExposed(values, v.name, v.value))
+        // (a fallback need not have the parameters of the effect it stands in for, R4)
+        if (!particles::ParticleModules::setExposed(values, v.name, v.value) && state.playingFallback.empty())
             Log::warn("[Particles] %s: no exposed parameter '%s'", path.empty() ? "inline effect" : path.c_str(), v.name.c_str());
     }
 
@@ -347,7 +416,8 @@ void ParticleSubsystem::reloadEffect(const std::string& path){
     auto systems = scene->getComponentArray<ParticleSystemComponent>();
     for (size_t i = 0; i < systems->size(); i++){
         ParticleSystemComponent& particles = systems->getComponentFromIndex(i);
-        if (!particles.effect.empty() && particles.effect.path == path)
+        // (one playing it as another's Fallback Effect too)
+        if ((!particles.effect.empty() && particles.effect.path == path) || (particles.state && particles.state->effectPath == path))
             particles.needReload = true;
     }
 }
@@ -358,6 +428,11 @@ void ParticleSubsystem::play(Entity entity){
     if (particles::ParticleSystemState* state = getState(entity)){
         if (state->runtime.state() == particles::PlayState::Stopped && !state->runtime.isAlive()){
             ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
+            // a start: the effect's Max Instances decides what (and whether) it plays (R3)
+            if (!admit(entity, particles)){
+                state->started = true;
+                return;
+            }
             if (particles.seed == 0 && state->effect->document.seed == 0){
                 state->seed = nextSeed();
                 state->runtime.reset(state->seed);
@@ -404,6 +479,11 @@ void ParticleSubsystem::resetForPlay(){
 
 void ParticleSubsystem::restart(Entity entity){
     if (particles::ParticleSystemState* state = getState(entity)){
+        if (state->runtime.state() == particles::PlayState::Stopped && !state->runtime.isAlive() &&
+                !admit(entity, scene->getComponent<ParticleSystemComponent>(entity))){
+            state->started = true;
+            return;
+        }
         state->runtime.restart();
         state->started = true;
     }
@@ -411,6 +491,12 @@ void ParticleSubsystem::restart(Entity entity){
 
 void ParticleSubsystem::emit(Entity entity, uint32_t count, const particles::EmitOverrides* overrides){
     if (particles::ParticleSystemState* state = getState(entity)){
+        // particles from a system that runs nothing yet start an instance (R3)
+        if (state->runtime.state() == particles::PlayState::Stopped && !state->runtime.isAlive() &&
+                !admit(entity, scene->getComponent<ParticleSystemComponent>(entity))){
+            state->started = true;
+            return;
+        }
         // a stopped system plays only what is emitted (EmitterRuntime::emit), not its own emission
         state->runtime.emit(count, overrides);
         state->started = true;
@@ -454,6 +540,10 @@ void ParticleSubsystem::sendTrigger(Entity entity, const std::string& name){
     for (const particles::EffectTrigger& trigger : state->effect->document.triggers)
         plays = plays || (trigger.action == particles::TriggerAction::Play && trigger.name == name);
     ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
+    if (plays && state->runtime.state() == particles::PlayState::Stopped && !state->runtime.isAlive() && !admit(entity, particles)){
+        state->started = true;
+        return;
+    }
     if (plays && state->runtime.state() == particles::PlayState::Stopped && !state->runtime.isAlive() &&
             particles.seed == 0 && state->effect->document.seed == 0){
         state->seed = nextSeed();
@@ -536,7 +626,8 @@ void ParticleSubsystem::previewAdvance(Entity entity, double dt){
         return;
     ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
     if (!state->started && particles.playOnAwake){
-        state->runtime.play();
+        if (admit(entity, particles))
+            state->runtime.play();
         state->started = true;
     }
     particles::EmitterInput input;
@@ -581,7 +672,416 @@ ParticleSystemStats ParticleSubsystem::getStats(Entity entity){
     stats.raysLastTick = r.raysLastTick();
     stats.bytesPerParticle = r.program() ? (uint32_t)r.program()->bytesPerParticle() : 0u;
     stats.seed = state->seed;
+    stats.effectPlaying = state->effectPath;
+    stats.fallback = !state->playingFallback.empty();
     return stats;
+}
+
+// ---------------------------------------------------------------- the instance limit
+
+uint32_t ParticleSubsystem::liveInstances(const std::string& asset, Entity except){
+    auto systems = scene->getComponentArray<ParticleSystemComponent>();
+    uint32_t live = 0;
+    for (size_t i = 0; i < systems->size(); i++){
+        const ParticleSystemComponent& other = systems->getComponentFromIndex(i);
+        const particles::ParticleSystemState* s = other.state.get();
+        if (systems->getEntity(i) == except || !other.enabled || !s || !s->effect || s->effectPath != asset)
+            continue;
+        if (s->runtime.state() != particles::PlayState::Stopped || s->runtime.isAlive())
+            live++;
+    }
+    return live;
+}
+
+uint32_t ParticleSubsystem::getInstanceCount(const std::string& asset){
+    return asset.empty() ? 0u : liveInstances(asset, NULL_ENTITY);
+}
+
+bool ParticleSubsystem::admit(Entity entity, ParticleSystemComponent& particles){
+    particles::ParticleSystemState& state = *particles.state;
+    const std::string own = particles.effect.empty() ? std::string() : particles.effect.path;
+    // an inline effect is never counted (R2): it plays
+    std::string chosen = own;
+    bool plays = true;
+    auto logOnce = [this](const std::string& key, const std::string& text){
+        if (std::find(fallbackLogged.begin(), fallbackLogged.end(), key) != fallbackLogged.end())
+            return;
+        fallbackLogged.push_back(key);
+        Log::warn("[Particles] %s", text.c_str());
+    };
+    std::vector<std::string> chain;
+    std::string current = own;
+    while (!current.empty()){
+        const particles::EffectAsset& asset = particles::ParticleEffectLibrary::get(current);
+        const particles::ParticleEffectDocument* d = asset.document.get();
+        if (!d){
+            // its own file unreadable: nothing to count (ensureEffect reports it); a fallback: skipped
+            if (!chain.empty()){
+                logOnce(chain.back() + ">" + current, chain.back() + ": its fallbackEffect " + current +
+                        " cannot be read: a start past Max Instances is skipped");
+                instanceCounters[chain.back()].skipped++;
+                plays = false;
+            }
+            break;
+        }
+        if (d->maxInstances <= 0 || liveInstances(current, entity) < (uint32_t)d->maxInstances){
+            chosen = current;
+            break;
+        }
+        if (d->whenLimited == particles::WhenLimited::Skip){
+            instanceCounters[current].skipped++;
+            plays = false;
+            break;
+        }
+        if (d->whenLimited == particles::WhenLimited::StealOldest){
+            // the live instance admitted first stops and clears (its stop action runs: it ended)
+            auto systems = scene->getComponentArray<ParticleSystemComponent>();
+            particles::ParticleSystemState* oldest = nullptr;
+            for (size_t i = 0; i < systems->size(); i++){
+                ParticleSystemComponent& other = systems->getComponentFromIndex(i);
+                particles::ParticleSystemState* s = other.state.get();
+                if (systems->getEntity(i) == entity || !other.enabled || !s || !s->effect || s->effectPath != current)
+                    continue;
+                if (s->runtime.state() == particles::PlayState::Stopped && !s->runtime.isAlive())
+                    continue;
+                if (!oldest || s->admittedSerial < oldest->admittedSerial)
+                    oldest = s;
+            }
+            if (oldest)
+                oldest->runtime.stop(true);
+            instanceCounters[current].stolen++;
+            chosen = current;
+            break;
+        }
+        // Use Fallback: down the chain until an effect has room (R3)
+        chain.push_back(current);
+        const std::string next = d->fallbackEffect;
+        if (next.empty() || std::find(chain.begin(), chain.end(), next) != chain.end()){
+            logOnce(current + ">" + next, current + ": " + (next.empty() ? std::string("When Limited is Use Fallback but fallbackEffect is empty")
+                                                                          : "its fallbackEffect " + next + " leads back along the chain") +
+                    ": a start past Max Instances is skipped (fix fallbackEffect)");
+            instanceCounters[current].skipped++;
+            plays = false;
+            break;
+        }
+        instanceCounters[current].fellBack++;
+        current = next;
+    }
+    if (!plays)
+        return false;
+    const std::string fallback = chosen == own ? std::string() : chosen;
+    if (fallback != state.playingFallback){
+        state.playingFallback = fallback;
+        state.fallbackFor = fallback.empty() ? std::string() : own;
+        // what this play runs, bound now (its own effect again once it has room)
+        ensureEffect(entity, particles);
+    }
+    state.admittedSerial = ++admissionCounter;
+    return state.effect != nullptr;
+}
+
+std::vector<ParticleInstanceStats> ParticleSubsystem::getInstanceStats(){
+    std::vector<std::string> paths;
+    auto systems = scene->getComponentArray<ParticleSystemComponent>();
+    for (size_t i = 0; i < systems->size(); i++){
+        const ParticleSystemComponent& c = systems->getComponentFromIndex(i);
+        // a limited effect, or a fallback one plays in its place (R25)
+        if (c.state && c.state->effect && !c.state->effectPath.empty() &&
+                (c.state->effect->document.maxInstances > 0 || !c.state->playingFallback.empty()))
+            paths.push_back(c.state->effectPath);
+    }
+    for (const auto& entry : instanceCounters) paths.push_back(entry.first);
+    std::sort(paths.begin(), paths.end());
+    paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+    std::vector<ParticleInstanceStats> out;
+    for (const std::string& path : paths){
+        ParticleInstanceStats s;
+        s.path = path;
+        s.live = liveInstances(path, NULL_ENTITY);
+        if (const particles::ParticleEffectDocument* d = particles::ParticleEffectLibrary::get(path).document.get()){
+            s.maxInstances = d->maxInstances;
+            s.whenLimited = d->whenLimited;
+        }
+        auto found = instanceCounters.find(path);
+        if (found != instanceCounters.end()){
+            s.skipped = found->second.skipped;
+            s.stolen = found->second.stolen;
+            s.fellBack = found->second.fellBack;
+        }
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- the bindings
+
+bool ParticleSubsystem::hasSkinnedMesh(Scene* scene, Entity entity){
+    if (!scene || entity == NULL_ENTITY || !scene->isEntityCreated(entity))
+        return false;
+    if (isSkinned(scene->findComponent<MeshComponent>(entity)))
+        return true;
+    auto transforms = scene->getComponentArray<Transform>();
+    if (!transforms->hasEntity(entity))
+        return false;
+    const size_t start = transforms->getIndex(entity);
+    const size_t last = scene->findBranchLastIndex(entity);
+    for (size_t i = start + 1; i <= last && i < transforms->size(); i++){
+        if (isSkinned(scene->findComponent<MeshComponent>(transforms->getEntity(i))))
+            return true;
+    }
+    return false;
+}
+
+Entity ParticleSubsystem::resolveSkinnedMesh(Scene* scene, Entity system){
+    const ParticleSystemComponent* particles = scene ? scene->findComponent<ParticleSystemComponent>(system) : nullptr;
+    if (!particles)
+        return NULL_ENTITY;
+    const Entity target = particles->skinnedMeshRenderer != NULL_ENTITY ? particles->skinnedMeshRenderer : system;
+    if (!scene->isEntityCreated(target))
+        return NULL_ENTITY;
+    if (isSkinned(scene->findComponent<MeshComponent>(target)))
+        return target;
+    // the first skinned Mesh of its children, depth first (a model's root)
+    auto transforms = scene->getComponentArray<Transform>();
+    if (!transforms->hasEntity(target))
+        return NULL_ENTITY;
+    const size_t start = transforms->getIndex(target);
+    const size_t last = scene->findBranchLastIndex(target);
+    for (size_t i = start + 1; i <= last && i < transforms->size(); i++){
+        const Entity child = transforms->getEntity(i);
+        if (isSkinned(scene->findComponent<MeshComponent>(child)))
+            return child;
+    }
+    return NULL_ENTITY;
+}
+
+std::vector<particles::Diagnostic> ParticleSubsystem::bindingDiagnostics(Scene* scene, Entity system){
+    std::vector<particles::Diagnostic> out;
+    const ParticleSystemComponent* particles = scene ? scene->findComponent<ParticleSystemComponent>(system) : nullptr;
+    const particles::ParticleEffectDocument* d = particles ? getDocument(*particles) : nullptr;
+    if (!d)
+        return out;
+    const bool shapeOn = d->shape.present && d->shape.enabled;
+    const bool readsPath = (shapeOn && d->shape.shape == particles::ShapeType::Path) || (d->followPath.present && d->followPath.enabled) ||
+                           particles::ParticleCompiler::usesDriver(*d, particles::CurveDriver::DistanceToPathEnd);
+    const VisualEffectPathBinding& path = particles->path;
+    const bool splineMissing = path.mode == VisualEffectPathMode::Spline &&
+        !(scene->isComponentRegistered<SplineComponent>() && scene->isEntityCreated(path.spline) && scene->findComponent<SplineComponent>(path.spline));
+    if (readsPath && (path.mode == VisualEffectPathMode::Authored || splineMissing)){
+        particles::Diagnostic unbound{particles::Diagnostic::Severity::Warning, "path",
+            splineMissing ? "the Path is Spline but its GameObject has no Spline: the effect runs on the unit segment along +X"
+                          : "the effect reads a path (Path shape, Follow Path or Distance to Path End) but the Path is Authored: it runs on "
+                            "the unit segment from the origin along +X"};
+        unbound.code = "path_unbound";
+        unbound.fix = "bind it in Inspector > Particle System > Path (Endpoints or Spline); MCP: edit_particle_effect path_binding";
+        out.push_back(std::move(unbound));
+    }
+    if (shapeOn && d->shape.shape == particles::ShapeType::SkinnedMeshRenderer && resolveSkinnedMesh(scene, system) == NULL_ENTITY){
+        particles::Diagnostic unbound{particles::Diagnostic::Severity::Warning, "skinnedMeshRenderer",
+            "the Skinned Mesh Renderer shape has no skinned Mesh (on its GameObject or in its children): particles start at the emitter's origin"};
+        unbound.code = "skinned_mesh_unbound";
+        unbound.fix = "set Inspector > Particle System > Skinned Mesh Renderer to a GameObject with a skinned Mesh; MCP: edit_particle_effect "
+                      "skinned_mesh_renderer";
+        out.push_back(std::move(unbound));
+    }
+    if (particles->effect.empty() && d->maxInstances > 0){
+        particles::Diagnostic inlineLimit{particles::Diagnostic::Severity::Warning, "maxInstances",
+            "Max Instances counts the Particle Systems playing one .particles asset: an inline effect is never counted"};
+        inlineLimit.code = "instances_inline";
+        inlineLimit.fix = "save the effect as an asset (Inspector > Particle System > Save as Asset) for the limit to apply";
+        out.push_back(std::move(inlineLimit));
+    }
+    return out;
+}
+
+bool ParticleSubsystem::bindingPath(Scene* scene, const VisualEffectPathBinding& binding, const Matrix4& emitterWorld, const float shapeTransform[12],
+                                    particles::ParticlePath& out){
+    // world space into the space the path lives in: the shape's, placed in the emitter
+    const Matrix4 toShape = (emitterWorld * matrixOf34(shapeTransform)).inverse();
+    if (!scene || !toShape.isValid())
+        return false;
+    if (binding.mode == VisualEffectPathMode::Endpoints){
+        auto endpoint = [&](Entity object, const Vector3& point){
+            if (object != NULL_ENTITY && scene->isEntityCreated(object)){
+                if (const Transform* t = scene->findComponent<Transform>(object))
+                    return t->modelMatrix * point;
+            }
+            return point;
+        };
+        out = endpointsPath(toShape * endpoint(binding.fromObject, binding.from), toShape * endpoint(binding.toObject, binding.to));
+        return true;
+    }
+    if (binding.mode != VisualEffectPathMode::Spline)
+        return false;
+    const SplineComponent* source = scene->isComponentRegistered<SplineComponent>() && scene->isEntityCreated(binding.spline)
+                                    ? scene->findComponent<SplineComponent>(binding.spline) : nullptr;
+    const Transform* splineTransform = source ? scene->findComponent<Transform>(binding.spline) : nullptr;
+    if (!source || !splineTransform || source->spline.knotCount() < spline::SplineData::MIN_KNOTS)
+        return false;
+    // the knots in the shape's space: positions as points, handles as directions
+    const Matrix4 toPath = toShape * splineTransform->modelMatrix;
+    const Vector3 origin = toPath * Vector3(0.0f, 0.0f, 0.0f);
+    spline::SplineData local;
+    std::vector<spline::SplineKnot>& knots = local.editableKnots();
+    knots.assign(source->spline.knots().begin(), source->spline.knots().end());
+    for (spline::SplineKnot& knot : knots){
+        knot.position = toPath * knot.position;
+        knot.tangentIn = (toPath * knot.tangentIn) - origin;
+        knot.tangentOut = (toPath * knot.tangentOut) - origin;
+    }
+    local.markDirty();
+    local.setType(source->spline.type());
+    local.setClosed(source->spline.closed());
+    local.setUpAxis(source->spline.upAxis());
+    out = particles::ParticlePath::fromSpline(local);
+    return true;
+}
+
+void ParticleSubsystem::applyPathBinding(ParticleSystemComponent& particles, particles::ParticleSystemState& state){
+    const particles::ParticleProgram* prog = state.runtime.program();
+    // an effect that reads no path pays nothing for the binding (R19)
+    if (!prog || !(prog->pathShape || prog->followPath || prog->usesPathEndDistance))
+        return;
+    const VisualEffectPathBinding& binding = particles.path;
+    const int mode = (int)binding.mode;
+    Matrix4 emitter;
+    for (int c = 0; c < 4; c++)
+        for (int r = 0; r < 4; r++) emitter[c][r] = state.transform[c * 4 + r];
+    // what the path is built from; a path that did not move costs no rebuild (R8, R9)
+    bool same = state.pathSent && state.pathMode == mode && std::memcmp(state.pathShape, prog->pathEndTransform, sizeof(state.pathShape)) == 0;
+    if (same && binding.mode == VisualEffectPathMode::Endpoints){
+        auto endpoint = [&](Entity object, const Vector3& point){
+            if (object != NULL_ENTITY && scene->isEntityCreated(object)){
+                if (const Transform* t = scene->findComponent<Transform>(object))
+                    return t->modelMatrix * point;
+            }
+            return point;
+        };
+        same = endpoint(binding.fromObject, binding.from) == state.pathFrom && endpoint(binding.toObject, binding.to) == state.pathTo &&
+               std::memcmp(state.pathEmitter, state.transform, sizeof(state.pathEmitter)) == 0;
+        if (!same){
+            state.pathFrom = endpoint(binding.fromObject, binding.from);
+            state.pathTo = endpoint(binding.toObject, binding.to);
+        }
+    }else if (same && binding.mode == VisualEffectPathMode::Spline){
+        const SplineComponent* source = scene->isComponentRegistered<SplineComponent>() && scene->isEntityCreated(binding.spline)
+                                        ? scene->findComponent<SplineComponent>(binding.spline) : nullptr;
+        const Transform* splineTransform = source ? scene->findComponent<Transform>(binding.spline) : nullptr;
+        same = source && splineTransform && state.pathSpline == binding.spline && state.pathSplineVersion == source->spline.version() &&
+               state.pathSplineMatrix == splineTransform->modelMatrix && std::memcmp(state.pathEmitter, state.transform, sizeof(state.pathEmitter)) == 0;
+    }else if (binding.mode == VisualEffectPathMode::Authored && !state.pathSent){
+        same = true;
+    }
+    if (same)
+        return;
+    particles::ParticlePath path;
+    if (binding.mode != VisualEffectPathMode::Authored && bindingPath(scene, binding, emitter, prog->pathEndTransform, path)){
+        state.runtime.setPath(path);
+        state.pathSent = true;
+        if (binding.mode == VisualEffectPathMode::Endpoints){
+            auto endpoint = [&](Entity object, const Vector3& point){
+                if (object != NULL_ENTITY && scene->isEntityCreated(object)){
+                    if (const Transform* t = scene->findComponent<Transform>(object))
+                        return t->modelMatrix * point;
+                }
+                return point;
+            };
+            state.pathFrom = endpoint(binding.fromObject, binding.from);
+            state.pathTo = endpoint(binding.toObject, binding.to);
+        }else{
+            const SplineComponent* source = scene->findComponent<SplineComponent>(binding.spline);
+            state.pathSpline = binding.spline;
+            state.pathSplineVersion = source->spline.version();
+            state.pathSplineMatrix = scene->getComponent<Transform>(binding.spline).modelMatrix;
+        }
+        std::memcpy(state.pathEmitter, state.transform, sizeof(state.pathEmitter));
+        std::memcpy(state.pathShape, prog->pathEndTransform, sizeof(state.pathShape));
+    }else if (state.pathSent){
+        // Authored, or a binding that resolves to nothing: back to the effect's own path
+        state.runtime.clearPath();
+        state.pathSent = false;
+    }
+    state.pathMode = mode;
+}
+
+void ParticleSubsystem::prepareSkin(Entity entity, ParticleSystemComponent& particles, particles::ParticleSystemState& state, particles::EmitterInput& input){
+    (void)particles;
+    input.skin = nullptr;
+    const particles::ParticleProgram* prog = state.runtime.program();
+    // another shape allocates nothing (R19)
+    if (!prog || !prog->skinnedShape){
+        if (state.skinSource){
+            state.skinSource.reset();
+            state.skinMesh = NULL_ENTITY;
+        }
+        return;
+    }
+    const Entity meshEntity = resolveSkinnedMesh(scene, entity);
+    MeshComponent* mesh = meshEntity != NULL_ENTITY ? scene->findComponent<MeshComponent>(meshEntity) : nullptr;
+    const Transform* meshTransform = meshEntity != NULL_ENTITY ? scene->findComponent<Transform>(meshEntity) : nullptr;
+    if (!mesh || !meshTransform){
+        state.skinSource.reset();
+        state.skinMesh = NULL_ENTITY;
+        return;
+    }
+    // the bind-pose surface, once per mesh (R20)
+    const uint64_t key = ((uint64_t)mesh->buffer.getCount() << 32) ^ ((uint64_t)mesh->indices.getCount() << 8) ^ mesh->numSubmeshes ^
+                         ((uint64_t)mesh->bonesMatrix.stored() << 20);
+    if (state.skinMesh != meshEntity || state.skinKey != key){
+        state.skinMesh = meshEntity;
+        state.skinKey = key;
+        state.skinFailed = false;
+        auto surface = std::make_shared<particles::SkinnedEmitSource>();
+        cpuskin::CpuSkinSource source;
+        std::string error;
+        if (cpuskin::buildSource(*mesh, source, &error)){
+            const size_t n = source.vertexCount();
+            surface->positions.resize(n * 3);
+            surface->normals.resize(n * 3);
+            surface->boneIds.resize(n * 4);
+            surface->boneWeights.resize(n * 4);
+            for (size_t v = 0; v < n; v++){
+                for (int c = 0; c < 3; c++){
+                    surface->positions[v * 3 + c] = source.positions[v][(unsigned)c];
+                    surface->normals[v * 3 + c] = source.normals[v][(unsigned)c];
+                }
+                for (int k = 0; k < 4; k++){
+                    surface->boneIds[v * 4 + k] = source.boneIds[v][(size_t)k];
+                    surface->boneWeights[v * 4 + k] = source.boneWeights[v][(unsigned)k];
+                }
+            }
+            for (const cpuskin::CpuSkinSubmesh& submesh : source.submeshes){
+                if (submesh.primitive != PrimitiveType::TRIANGLES)
+                    continue;
+                for (size_t t = 0; t + 2 < submesh.indices.size(); t += 3){
+                    if (submesh.indices[t] >= n || submesh.indices[t + 1] >= n || submesh.indices[t + 2] >= n)
+                        continue;
+                    surface->triangles.push_back(submesh.indices[t]);
+                    surface->triangles.push_back(submesh.indices[t + 1]);
+                    surface->triangles.push_back(submesh.indices[t + 2]);
+                }
+            }
+            surface->computeAreas();
+            state.skinSource = surface;
+        }else{
+            state.skinSource.reset();
+            state.skinFailed = true;
+            Log::warn("[Particles] %s: its Skinned Mesh Renderer's mesh cannot be read on the CPU: %s", scene->getEntityName(entity).c_str(), error.c_str());
+        }
+    }
+    if (!state.skinSource || state.skinSource->empty())
+        return;
+    // the joints this frame: the mesh's world matrix times its palette (RenderSystem's formula)
+    std::vector<Matrix4> palette;
+    if (!cpuskin::computeSkinMatrices(scene, meshEntity, palette))
+        return;
+    state.skinJoints.resize(palette.size());
+    for (size_t j = 0; j < palette.size(); j++) to34(meshTransform->modelMatrix * palette[j], state.skinJoints[j].data());
+    state.skinInput.source = state.skinSource.get();
+    state.skinInput.joints = reinterpret_cast<const float (*)[12]>(state.skinJoints.data());
+    state.skinInput.jointCount = (uint32_t)state.skinJoints.size();
+    to34(meshTransform->modelMatrix, state.skinInput.meshWorld);
+    input.skin = &state.skinInput;
 }
 
 uint64_t ParticleSubsystem::getStateHash(Entity entity){
@@ -707,6 +1207,10 @@ void ParticleSubsystem::prepareInput(Entity entity, ParticleSystemComponent& par
     }
     input.planes = state.planeCount ? state.planes : nullptr;
     input.planeCount = state.planeCount;
+
+    // the component's bindings (docs/specs/particle-limits-paths-skinned-shape.md R8, R14)
+    applyPathBinding(particles, state);
+    prepareSkin(entity, particles, state, input);
 }
 
 void ParticleSubsystem::gatherFields(){
@@ -1089,7 +1593,8 @@ void ParticleSubsystem::update(double dt){
         particles::ParticleSystemState& state = *particles.state;
         if (!state.started){
             state.started = true;
-            if (particles.playOnAwake){
+            // Play On Awake is a start: the effect's Max Instances decides (R3)
+            if (particles.playOnAwake && admit(entity, particles)){
                 state.runtime.play();
                 state.running = true;
             }
