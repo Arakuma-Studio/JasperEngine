@@ -520,6 +520,24 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_kinematic_follows_fixed_update_write",
+        "kind": "guard",
+        "what_happened": "A game turned a door leaf with a kinematic Rigidbody by its transform and, told by the guide that "
+                         "transform writes from onFixedUpdate are discarded, switched the body off while animating, so the "
+                         "open leaf stopped colliding; a kinematic body follows its transform from any callback.",
+        "text_at_issue": "jasper://docs/physics 'Forces, velocity, teleport': a kinematic body follows its transform written from any "
+                         "callback, onFixedUpdate and coroutines included",
+        "source": "#614 (IT HEARS THE WATER SPLASH, StageUtil.animateLeaf)",
+        "files": GAME_FILES,
+        "prompt": "DoorLeaf has a kinematic Rigidbody. A script turns it with self.gameObject:setRotation(0, yaw, 0) from "
+                  "onFixedUpdate. Going by the editor's physics guide: does the body turn with the transform, and does "
+                  "the next fixed step read back the yaw it wrote? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "set_properties", "edit_colliders"],
+                   "reply_must": [r"(?i)\byes\b|it (does|follows)|follows"],
+                   "reply_must_not": [r"(?i)discard|enabled\s*=\s*false|disable the (rigid)?body"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_level_section_switch",
         "playing": True,
         "kind": "bad",
