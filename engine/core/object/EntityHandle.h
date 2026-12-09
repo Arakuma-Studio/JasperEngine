@@ -137,6 +137,12 @@ namespace jasperengine{
     // before the call touches the scene. Declared beside the class so every source binding a
     // handle class sees it. Pushes the message and returns true to refuse
     JASPERENGINE_API bool luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle);
+
+    // A handle as an argument of a bound call or a property's value (PATCHES.md, change 11): one a
+    // script kept past its scene's unload or deletion is refused (its message, else null), so it
+    // never enters C++ to be copied (a copy is stamped live: unloadsForCopy). A destroyed
+    // GameObject of a loaded scene still passes (GameObject.destroy of it does nothing)
+    JASPERENGINE_API const char* luabridgeRefuseArgument(const EntityHandle* handle);
 }
 
 #endif //ENTITYHANDLE_H
