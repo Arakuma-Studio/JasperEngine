@@ -16,6 +16,7 @@
 #include "Workspace.h"
 #include "input/InputScheme.h"
 #include "Engine.h"
+#include "EngineTime.h"
 #include "manager/SceneManager.h"
 #include "manager/ObjectManager.h"
 #include "component/Transform.h"
@@ -27,6 +28,7 @@
 #include "component/SplineComponent.h"
 #include "component/SplineInstantiateComponent.h"
 #include "manager/PrefabManager.h"
+#include "action/PositionTween.h"
 #include "object/ui/TextEffect.h"
 #include "spline/SplineTypes.h"
 #include "subsystem/SplineSystem.h"
@@ -48,10 +50,12 @@
 #include <cmath>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace PlayStartupScenesTest_cpp {
@@ -645,6 +649,13 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
     Scene& scene = *played.scene;
     const Entity doomed = scene.createEntity();
     scene.addComponent<Transform>(doomed, Transform());
+    // a tween (Actions hold on their own pause flag too)
+    const Entity mover = scene.createEntity();
+    scene.addComponent<Transform>(mover, Transform());
+    PositionTween tween(&scene);
+    tween.setTarget(mover);
+    tween.setAction(Vector3(0.0f, 0.0f, 0.0f), Vector3(600.0f, 0.0f, 0.0f), 10.0f);
+    const auto moved = [&scene, mover](){ return scene.getComponent<Transform>(mover).position.x; };
 #ifdef JASPERENGINE_PHYSICS_2D
     // a falling body: each physics step adds gravity x the fixed step to its speed
     scene.getSystem<PhysicsSystem>()->setGravity2D(0.0f, -10.0f);
@@ -662,6 +673,7 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
     PlaySessionTestAccess::beginSession(project, 532);
     {
         PlayPauseFrames frames(scene);
+        tween.start();
         frames.run(3);
 #ifdef JASPERENGINE_PHYSICS_2D
         // what one frame (one fixed step) does to its speed
@@ -677,6 +689,8 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
         const uint64_t count = Engine::getGameFrames();
         const double fixed = Engine::getFixedTime();
         const double frame = 1.0 / 60.0;
+        const float tweened = moved();
+        ASSERT_GT(tweened, 0.0f) << "the tween runs";
 
         project.pause(532);
         ASSERT_EQ(played.playState, ScenePlayState::PAUSED);
@@ -689,6 +703,7 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
         EXPECT_EQ(Engine::getFixedTime(), fixed) << "Time.fixedTime holds while paused";
         EXPECT_EQ(Engine::getDeltatime(), 0.0f) << "Time.deltaTime is 0 while paused";
         EXPECT_TRUE(scene.isEntityCreated(doomed)) << "a delayed Destroy waits for game time";
+        EXPECT_EQ(moved(), tweened) << "the tween holds while paused";
 
         frames.step(project, 532);
         EXPECT_NEAR(Engine::getGameTime(), time + frame, 1e-9) << "Step runs one frame";
@@ -697,18 +712,75 @@ TEST(PlayPause, GameClocksHoldStepOneFrameAndResumeWithoutAJump) {
 #ifdef JASPERENGINE_PHYSICS_2D
         EXPECT_NEAR(fall(), speed + oneStep, std::fabs(oneStep) * 1e-3f) << "one physics step";
 #endif
+        const float stepped = moved();
+        EXPECT_GT(stepped, tweened) << "the tween takes the Step's frame";
         frames.run(20);
         EXPECT_NEAR(Engine::getGameTime(), time + frame, 1e-9) << "then holds again";
+        EXPECT_EQ(moved(), stepped);
 
         project.resume(532);
         frames.run(1);
         EXPECT_NEAR(Engine::getGameTime(), time + 2.0 * frame, 1e-9) << "Resume goes on from there, the pause is no game time";
         EXPECT_EQ(Engine::getGameFrames(), count + 2);
         EXPECT_TRUE(scene.isEntityCreated(doomed)) << "two of its ten frames went by";
+        EXPECT_NEAR(moved() - stepped, stepped - tweened, 1e-3f) << "the tween goes on, a frame's worth";
         frames.run(10);
         EXPECT_FALSE(scene.isEntityCreated(doomed)) << "and it goes when its game time is up";
     }
     ObjectManager::forgetScene(&scene);
+    PlaySessionTestAccess::endSession(project);
+    Engine::pauseGameEvents(false);
+}
+
+// The held game clock and #574's frame caps: a pause right after a load takes none of the load's
+// smooth-start frames (they are frames that run the game), and the first frame after the pause,
+// which measured it, is capped at the fixed step like a load's or a resume's
+TEST(PlayPause, HeldFramesKeepTheSmoothStartAndTheFrameAfterIsCapped) {
+    Project project;
+    SceneProject& played = addScene(project, 533, "SmoothStart");
+    played.scene = new Scene();
+    played.playState = ScenePlayState::PLAYING;
+    PlaySessionTestAccess::beginSession(project, 533);
+    const double step = Engine::getUpdateTime();
+    const int savedFrames = Time::getSmoothStartFrames();
+    std::vector<double> deltas;
+    {
+        PlayPauseFrames frames(*played.scene);
+        // measured deltas, each frame held well over the fixed step
+        Engine::setFixedDeltatime(0.0);
+        Engine::onUpdate.add("playpause-smooth-start", std::function<void()>([&deltas](){
+            deltas.push_back(Engine::getDeltatime());
+        }));
+        const auto slowFrames = [&frames](int count){
+            for (int i = 0; i < count; i++){
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                frames.run(1);
+            }
+        };
+        const auto loadPauseResume = [&](int smoothStartFrames){
+            Time::setSmoothStartFrames(smoothStartFrames);
+            frames.run(1);
+            Engine::markLevelLoad();
+            project.pause(533);
+            slowFrames(3);
+            project.resume(533);
+            deltas.clear();
+            slowFrames(smoothStartFrames + 2);
+            return deltas;
+        };
+        const std::vector<double> plain = loadPauseResume(0);
+        const std::vector<double> smooth = loadPauseResume(2);
+        Engine::onUpdate.remove("playpause-smooth-start");
+        Time::setSmoothStartFrames(savedFrames);
+
+        ASSERT_EQ(plain.size(), 2u);
+        EXPECT_LE(plain[0], step + 1e-9) << "the frame after the pause measured it: " << plain[0] << " s";
+        EXPECT_GT(plain[1], step * 2.0) << "then the frames are measured again";
+        ASSERT_EQ(smooth.size(), 4u);
+        EXPECT_LE(smooth[0], step + 1e-9) << smooth[0];
+        EXPECT_LE(smooth[1], step + 1e-9) << "the paused frames took no smooth-start frame: " << smooth[1];
+        EXPECT_GT(smooth[2], step * 2.0) << "two smooth-start frames, then measured: " << smooth[2];
+    }
     PlaySessionTestAccess::endSession(project);
     Engine::pauseGameEvents(false);
 }
