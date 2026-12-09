@@ -245,7 +245,7 @@ Public concepts only; no other engine's code is read or copied.
   - `get_particle_effect` and `edit_particle_effect` return the R5, R10 and R17 diagnostics.
 - **R25. `get_particle_stats`** adds `effect_playing` per system (the fallback while one plays) and
   `instances_by_effect` for the scene: `[{path, live, max_instances, when_limited, skipped, stolen,
-  fell_back}]` for every limited effect.
+  fell_back}]` for every limited effect and every fallback playing in its place.
 - **R26. `preview_particle_effect`.**
   - `path_endpoints` `[[x, y, z], [x, y, z]]`, in the effect's space, binds every system of the
     run that reads the path. Without it, an `entity` preview binds each system to its own Path
