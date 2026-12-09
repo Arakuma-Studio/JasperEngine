@@ -10,6 +10,11 @@ C++ source project (no compiler run) or plays, and checks what landed:
 - Play start imports only the FBX files the build would ship (Ship All: every one);
 - a custom shader source ships once, at its project-relative path.
 
+Check Build Content in Play (scene-check-presets-build-content R12-R17, R22, AC15): Play warns when the
+game loads a file a build leaves out; the stop result and get_build_report {play_loads} list it with its
+reason and the Lua traceback, and next names player.always_include; once added, Play reports nothing;
+under Ship All Assets without exclusions the check does not run.
+
 A Development Build names the setting at a stripped asset's load (REQ-10, AC9's player part): a
 Referenced Only project whose script loads a texture by a path it builds at runtime leaves the
 texture out, and the player log says "was stripped from the build (Asset Stripping: Referenced
@@ -231,6 +236,75 @@ function Computed:init()
 end
 return Computed
 """
+
+
+COMPUTED = """local Computed = {}
+function Computed:init()
+  -- a path built at run time: the closure cannot see it
+  local name = "un" .. "used"
+  self.texture = Texture("textures/" .. name .. ".png")
+  self.texture:load()
+end
+return Computed
+"""
+
+
+async def play_and_stop(ed: Editor) -> dict:
+    await ed.call("play", action="start", scene=S["scene"], timeout_seconds=120)
+    await ed.call("wait", frames=10)
+    return await ed.call("play", action="stop")
+
+
+async def test_play_warns_when_the_game_loads_a_stripped_file(ed: Editor):
+    """AC15: a script loading a texture by a computed path in Play"""
+    await ed.call("create_entity", scene=S["scene"], type="empty", name="Computer", select=False)
+    await ed.call("create_script", scene=S["scene"], kind="lua", name="Computed", content=COMPUTED, entity="Computer")
+    try:
+        stopped = await play_and_stop(ed)
+        rows = stopped.get("content_loads")
+        ed.check(rows is not None, f"the check ran (Referenced Only): {sorted(stopped)}")
+        found = [row for row in rows if row["path"] == "assets/textures/unused.png"]
+        ed.check_eq(len(found), 1, f"the computed texture is listed once: {rows}")
+        row = found[0]
+        ed.check_eq([row["reason"], row["scene"]], ["unreferenced", "Main"])
+        ed.check_in("Computed", row["traceback"], "with the Lua traceback of the load")
+        ed.check_in("player.always_include", stopped.get("next", ""), "next names the setting")
+        ed.check(all(r["path"] != "assets/textures/used.png" for r in rows), "a file the build ships is not listed")
+        if os.environ.get("JE_EVIDENCE_DIR"):
+            # the Console's warning with Add to Always Include (a change's evidence, not a check)
+            out = Path(os.environ["JE_EVIDENCE_DIR"]) / "build-content"
+            out.mkdir(parents=True, exist_ok=True)
+            entries = await ed.call("read_console", contains="Check Build Content")
+            ids = [e["id"] for e in entries.get("entries", []) if "Check Build Content" in e.get("message", "")]
+            if ids:
+                await ed.call("focus_window", window="console", console={"select": ids[0]})
+                await ed.call("wait", frames=6)
+                await ed.screenshot("editor", out / "console-warning.png", focus=False, max_width=0)
+
+        await ed.call("tool_groups", enable=["shipping"])
+        listed = await ed.call("get_build_report", play_loads=True)
+        ed.check_eq([r["path"] for r in listed["play_loads"]], [r["path"] for r in rows], "get_build_report lists the same")
+        ed.check_in("player.always_include", listed.get("next", ""))
+
+        include = (await ed.call("get_project_settings", keys=["player.always_include"]))["settings"]["player.always_include"]
+        await ed.call("set_project_settings", values={"player.always_include": include + ["assets/textures/unused.png"]})
+        try:
+            again = await play_and_stop(ed)
+            ed.check(all(r["path"] != "assets/textures/unused.png" for r in again.get("content_loads", [])),
+                     f"once in Always Include it is not reported: {again.get('content_loads')}")
+        finally:
+            await ed.call("set_project_settings", values={"player.always_include": include})
+
+        excluded = (await ed.call("get_project_settings", keys=["player.exclude_from_build"]))["settings"]["player.exclude_from_build"]
+        await ed.call("set_project_settings", values={"player.asset_stripping": "ship_all", "player.exclude_from_build": []})
+        try:
+            off = await play_and_stop(ed)
+            ed.check("content_loads" not in off, f"Ship All without exclusions checks nothing: {off.get('content_loads')}")
+        finally:
+            await ed.call("set_project_settings", values={"player.asset_stripping": "referenced_only", "player.exclude_from_build": excluded})
+    finally:
+        await ed.call("delete_entities", scene=S["scene"], entities=["Computer"])
+        await ed.call("save_scene", scene=S["scene"])
 
 
 def hidden_png() -> bytes:

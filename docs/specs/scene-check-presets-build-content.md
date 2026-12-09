@@ -126,7 +126,8 @@ Public concepts only; no other engine's code is copied.
     `MissingAssetTracker` groups whose referrer owner is the scene's file (an unsaved scene: its
     in-memory edges, through the same tracker update).
   - `stacked_duplicates` (WARN): two or more GameObjects with the same parent, the same component
-    types, equal component values (every component's encode but the Transform's, compared as text) and
+    types (at least one besides the Transform: an empty marker or group holds nothing to duplicate),
+    equal component values (every component's encode but the Transform's, compared as text) and
     a transform within `epsilon` (position per axis in world units, rotation as the angle between the
     quaternions in degrees times 0.01, scale per axis). One finding per later copy, hierarchy order:
     the first stays.
@@ -173,7 +174,8 @@ Public concepts only; no other engine's code is copied.
   reference has its value removed; applying keeps the target's own value for every dropped field.
 - **R8 Saving.** Saving a preset from a GameObject's component writes a new file (or overwrites the
   named one) as one undo step of the project history (`WriteFilesCmd`); a preset of a component a
-  Paste Component Values could not take (`PrefabComponent`) is refused with the reason.
+  Paste Component Values could not take (`PrefabComponent`) and a Model (its values load a file into
+  the GameObject's hierarchy) are refused with the reason.
 - **R9 Applying.** Applying a preset to GameObjects overwrites their component of its type with its
   values except its excluded properties and the caller's extra exclusions (those keep each target's
   value), as one undo step on the scene history named "Apply Preset <name> (<objects>)"
@@ -198,9 +200,11 @@ Public concepts only; no other engine's code is copied.
   Otherwise nothing is set up and no hook does more than one relaxed atomic load per file open.
 - **R13 The plan.** The check asks `AssetStrippingPlan` (the exporter's) for each loaded asset's
   `leftOutReason`, then the active Build Profile's `BuildContentFilter` (`"profile: <name> (<why>)"`).
-  The plan is cached by a key of the dependency index version, the in-memory edges of unsaved
-  documents (a hash), the stripping settings, the scenes in build and the active profile's revision; a
-  Play start with an unchanged key reuses it.
+  The plan is cached by a key of the dependency index version, the asset database version, the
+  in-memory edges of unsaved documents (a hash), the size and time of the sources the plan reads
+  from disk (Lua, C++, JSON, project.yaml), the stripping settings, the scenes in build and the
+  active profile's revision; a Play start with an unchanged key reuses it. An unsaved scene in the
+  build is planned from memory and never cached.
 - **R14 What is checked.** Every file the game reads while it plays: a synchronous open (`File::open`)
   or an asynchronous read request (`AssetIOService::submitRead`) made on a thread inside the game's
   frame or Play's startup (`StrippedAssets::GameScope`), and the cached loads of the texture, sound
@@ -277,8 +281,10 @@ Public concepts only; no other engine's code is copied.
 
 ### Performance
 
-- **R28** Scene Check of a 5,000-GameObject scene with every default rule: at most 100 ms on the build
-  server (desktop), measured by a unit test reporting through `perfSlack()`. `stacked_duplicates`
+- **R28** Scene Check of a 5,000-GameObject scene (50 of them stacked copies) with every default rule:
+  at most 100 ms on the build server (desktop), measured by a unit test reporting through
+  `perfSlack()`. Each copy found costs a comparison of all its components' values (a quarter of the
+  scene stacked took about 0.6 s in the slot runs). `stacked_duplicates`
   buckets by parent, component set and quantised position, so it is linear in GameObjects.
 - **R29** A Play start whose plan key is unchanged spends at most 2 ms on the check's setup (key and
   hook), measured by a unit test; the closure itself (first start) is the exporter's cost.
@@ -312,8 +318,10 @@ Public concepts only; no other engine's code is copied.
   bool applyFixes(Project* project, uint32_t sceneId, const Result& result, const FixPlan& plan,
                   std::string& stepName, std::string& error);
   ```
-- **D2 Duplicate definition.** Same parent, same component set, equal encodes of every component but
-  the Transform (and `PrefabComponent`'s instance id), and Transform within `epsilon`. Names are not
+- **D2 Duplicate definition.** Same parent, same component set with at least one component besides
+  the Transform, equal values of every component but the Transform (field by field through the
+  reflection table, leaving out runtime and computed fields; the encode for a component with a codec
+  of its own), and Transform within `epsilon`. Names are not
   compared ("Crate" and "Crate (1)" are duplicates). The later one in hierarchy order is the copy.
 - **D3 Visible Only** uses the Scene view camera of that scene (`SceneRender::getCamera()`), bounds from
   `SceneRender::getEntitiesAABB`, a conservative clip-space test of the eight corners.
@@ -333,8 +341,9 @@ Public concepts only; no other engine's code is copied.
   The editor implements `Checker` (`editor/export/PlayContentCheck.*`) holding the cached plan, the
   profile filter, the session list and the Lua traceback capture (main thread only, `luaL_traceback`
   on the engine's state when a Lua frame is active).
-- **D8 Scope guard placement.** `GameScope` wraps the editor's Play frame (`Engine::systemDraw` in
-  `App`'s play path) and `Project::runPlayStartup`. An agent's `eval_lua` while a session plays runs
+- **D8 Scope guard placement.** `GameScope` wraps the editor's Play frames (`Engine::systemDraw` in
+  `App`'s play paths), `Project::runPlayStartup` and the main-thread task of Play's startup that runs
+  the scripts' init. An agent's `eval_lua` while a session plays runs
   game code too and sets the scope around its chunk.
 - **D9 MCP schemas** (lean; the handlers validate):
   ```
@@ -349,23 +358,23 @@ Public concepts only; no other engine's code is copied.
 
 | AC | Requirement | Check |
 |---|---|---|
-| AC1 | R1, R5 | `editor/tests/tilemap/LevelCheckTest.cpp`: `LevelCheck.StackedDuplicatesFlagTheLaterCopy`, `LevelCheck.ZeroScaleNeedsSomethingToDraw`, `LevelCheck.EmptyObjectsOnlyWhenNamed`, `LevelCheck.MissingAssetPerGameObject` |
-| AC2 | R2, R3 | `LevelCheckTest.cpp`: `LevelCheck.FixAllIsOneUndoStep` (fix, undo restores every change, redo), `LevelCheck.FixByRuleAndById`, `LevelCheck.UnknownFixIdNamesTheIds` |
-| AC3 | R4 | `LevelCheckTest.cpp`: `LevelCheck.SelectionOnlyNarrowsFindings`, `LevelCheck.VisibleOnlySkipsInactiveAndOffscreen` |
+| AC1 | R1, R5 | `editor/tests/tilemap/LevelCheckTest.cpp`: `SceneCheck.StackedDuplicatesFlagTheLaterCopy`, `SceneCheck.ZeroScaleNeedsSomethingToDraw`, `SceneCheck.EmptyObjectsOnlyWhenNamed`, `SceneCheck.MissingAssetPerGameObject` |
+| AC2 | R2, R3 | `LevelCheckTest.cpp`: `SceneCheck.FixAllIsOneUndoStep` (fix, undo restores every change, redo), `SceneCheck.FixByRuleAndById`, `SceneCheck.UnknownFixIdNamesTheIds` |
+| AC3 | R4 | `LevelCheckTest.cpp`: `SceneCheck.SelectionOnlyNarrowsFindings`, `SceneCheck.VisibleOnlySkipsInactiveAndOffscreen` |
 | AC4 | R18 | `tools/mcp/tests/test_check_level.py` (extended): listed without `tool_groups`; a duplicate, a zero scale and a dead reference found; `fix: ["all"]` previews with nothing changed; `output: true` fixes them in one undo step (`undo` restores); `only: "selection"`; unknown id error; `test_tool_budget.py` passes with the `core_trades` entry |
-| AC5 | R23, R24 | `editor/tests/window/SceneCheckWindowTest.cpp`: `SceneCheckWindow.FixAllOfKindFixesOnlyThatRule`, `SceneCheckWindow.OpenForEntityScopesTheCheck`; a screenshot of the window from an editor on a scratch project (evidence) |
-| AC6 | R6, R7, R8 | `editor/tests/preset/PresetTest.cpp`: `Preset.RoundTripKeepsUnknownKeys`, `Preset.SaveDropsSceneReferencesKeepsAssetGuids`, `Preset.SaveIsOneUndoStep`, `Preset.UnknownComponentIsAnError` |
-| AC7 | R9 | `PresetTest.cpp`: `Preset.ApplyKeepsExcludedProperties`, `Preset.ApplyIsOneUndoStep`, `Preset.ApplyToWrongTypeNamesThePresetType` |
-| AC8 | R10, R11 | `PresetTest.cpp`: `Preset.DefaultAppliesOnAddWithFilter` (undo removes, redo re-adds with values), `Preset.MissingDefaultWarnsAndAddsPlain` |
+| AC5 | R23, R24 | `editor/tests/tilemap/LevelCheckTest.cpp`: `SceneCheck.WindowFixAllOfKindFixesOnlyThatRule`, `SceneCheck.WindowOpenForEntityScopesTheCheck`; `tools/mcp/tests/test_level_editor.py::test_inspector_check_level` (Check Level opens the window scoped, a double-click selects and frames); a screenshot of the window from an editor on a scratch project (evidence) |
+| AC6 | R6, R7, R8 | `editor/tests/preset/PresetTest.cpp`: `PresetTest.RoundTripKeepsUnknownKeys`, `PresetTest.SaveDropsSceneReferencesKeepsAssetGuids`, `PresetTest.SaveIsOneUndoStep`, `PresetTest.UnknownComponentIsAnError` |
+| AC7 | R9 | `PresetTest.cpp`: `PresetTest.ApplyKeepsExcludedProperties`, `PresetTest.ApplyIsOneUndoStep`, `PresetTest.ApplyToWrongTypeNamesThePresetType` |
+| AC8 | R10, R11 | `PresetTest.cpp`: `PresetTest.DefaultAppliesOnAddWithFilter` (undo removes, redo re-adds with values), `PresetTest.MissingDefaultWarnsAndAddsPlain` |
 | AC9 | R19, R20, R21 | `tools/mcp/tests/test_presets.py` (new, CI): save a Light preset with `exclude`, apply with `paste_component {preset}` to two lights (one undo), mismatch error text names "Light preset", `set_project_settings editor.preset_manager` then `add_component` gets the preset values |
-| AC10 | R24, R25 | `editor/tests/window/PresetUiTest.cpp`: `PresetUi.IncludeToggleRewritesFileWithUndo`, `PresetUi.PresetManagerRowEditIsUndoable`; screenshots of the Presets popup, the preset Inspector and the Preset Manager page |
-| AC11 | R33, R34 | `editor/tests/export/AssetStrippingTest.cpp`: `AssetStripping.PresetsNeverShip`; `editor/tests/asset/` index test `AssetIndex.PresetReferencesAreEdges` |
+| AC10 | R24, R25 | `PresetTest.cpp`: `PresetTest.IncludeToggleRewritesFileWithUndo`, `PresetTest.PresetManagerRowEditIsUndoable`; screenshots of the Presets popup, the preset Inspector and the Preset Manager page |
+| AC11 | R33, R34 | `PresetTest.cpp`: `PresetTest.PresetsNeverShipAndTheirReferencesAreIndexed` |
 | AC12 | R12, R14, R27, R30 | `engine/tests/core/io/StrippedAssetsTest.cpp`: `StrippedAssets.PlayCheckReportsOncePerPathInScope`, `StrippedAssets.PlayCheckIgnoresReadsOutsideTheScope`, `StrippedAssets.NoCheckNoReport` |
 | AC13 | R13, R29 | `editor/tests/export/PlayContentCheckTest.cpp`: `PlayContentCheck.PlanIsReusedWhileTheKeyHolds`, `PlayContentCheck.KeyChangesWithSettingsAndIndex`, `PlayContentCheck.OffWhenNothingIsStripped`, `PlayContentCheck.ProfileExclusionsAreChecked`, `PlayContentCheck.CachedStartIsCheap` (perfSlack, 2 ms) |
 | AC14 | R15, R16, R17, R26 | `PlayContentCheckTest.cpp`: `PlayContentCheck.WarningNamesReasonAndTraceback`, `PlayContentCheck.AddToAlwaysIncludeIsOneUndoStep`, `PlayContentCheck.ListCapsAt500` |
 | AC15 | R22 | `tools/mcp/tests/test_asset_stripping.py` (extended): Referenced Only, a script loading `"textures/computed_" .. n .. ".png"` in Play; the stop result's `content_loads` names it with reason `unreferenced` and a traceback naming the script; `get_build_report {play_loads: true}` returns it with `next` naming `player.always_include`; after adding it, a second Play reports none; under Ship All without exclusions the stop result has no `content_loads` |
-| AC16 | R28 | `LevelCheckTest.cpp`: `LevelCheck.FiveThousandObjectsUnderBudget` (perfSlack, 100 ms) |
-| AC17 | R32 | `PresetTest.cpp`: `Preset.ProjectWithoutPresetManagerLoads`; the existing project load tests stay green |
+| AC16 | R28 | `LevelCheckTest.cpp`: `SceneCheck.FiveThousandObjectsUnderBudget` (perfSlack, 100 ms) |
+| AC17 | R32 | `PresetTest.cpp`: `PresetTest.ProjectWithoutPresetManagerLoads`; the existing project load tests stay green |
 | AC18 | MCP text | `tools/mcp/eval/cases.py`: cases for `check_level` fix, `paste_component` preset, `get_build_report` play_loads (run per `tools/mcp/eval/README.md` or reported not run) |
 
 ## 8. Dependencies & conflicts
@@ -400,4 +409,10 @@ Public concepts only; no other engine's code is copied.
 
 ## Deviations
 
-None yet.
+- **Test files.** The Scene Check window's tests sit in `LevelCheckTest.cpp` (its fixture builds the scenes they need)
+  and the preset UI's in `PresetTest.cpp`, rather than new files under `editor/tests/window/` (AGENTS.md: extend an
+  existing test file first). The window and Inspector code they drive is the same.
+- **R8 (Model).** A Model component is refused too: its values load a file into the GameObject's hierarchy, which a
+  preset's Paste Component Values does not express (its import settings are the Model's presets).
+- **R13 (key).** The plan reads Lua, C++ and JSON sources and project.yaml from disk, which the index version does not
+  follow; their size and time are part of the key, as is the asset database version.

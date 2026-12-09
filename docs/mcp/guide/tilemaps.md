@@ -1,9 +1,9 @@
 # Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `edit_tile_rules`, `check_level`, `import_tilemap`)
 
 A **Grid** GameObject holds a Layout, a Cell Size and a Cell Gap; each **Tilemap Layer** below it holds the cells of
-one **Tileset** (`.tileset`). `edit_tilemap` and `get_tilemap` are always listed; `edit_tileset`, `edit_tile_rules`,
-`check_level` and `import_tilemap` are in the `tilemaps` group (`tool_groups {"enable": ["tilemaps"]}`; callable by name
-either way).
+one **Tileset** (`.tileset`). `edit_tilemap`, `get_tilemap` and `check_level` are always listed; `edit_tileset`,
+`edit_tile_rules` and `import_tilemap` are in the `tilemaps` group (`tool_groups {"enable": ["tilemaps"]}`; callable by
+name either way).
 
 ## Coordinates
 
@@ -252,7 +252,9 @@ with `in_use` and its `counts` until `force: true`.
 
 A level is done when `check_level` passes, not when it looks right in a screenshot. Run it after placing objects or
 writing values (an `edit_tilemap` result that did either names the call in `next`), and before you report the level
-finished. `entity` is a Level World, a Level or a Grid; without it the whole scene is checked. Read-only.
+finished. `entity` is a Level World, a Level or a Grid; without it the whole scene is checked. `only` narrows the
+findings to the GameObjects the Scene view shows (`visible`: active and inside its camera's view) or to the selection
+and its children (`selection`). The same tool is the Scene Check of any scene (Window > General > Scene Check).
 
 | Rule | Finds | Status |
 |---|---|---|
@@ -263,9 +265,13 @@ finished. `entity` is a Level World, a Level or a Grid; without it the whole sce
 | `collision` | a Values layer with `solid` or `one_way` values and no Tilemap Collider 2D with source Values | FAIL |
 | `seams` | side neighbours of a Level World whose touching edge cells disagree on `solid` (both sides' cells listed) | WARN |
 | `limits` | more instances of a prefab in one Level than its placement block's `maxPerLevel` | FAIL |
+| `missing_asset` | a GameObject holding a reference to an asset the project does not have (one finding per field) | FAIL |
+| `stacked_duplicates` | a later copy of a GameObject: same parent, same components and values, transform within `epsilon` (default 0.001: position and scale per axis, rotation in degrees x 0.01) | WARN |
+| `zero_scale` | a zero axis of the local scale on something that draws, collides or has children | FAIL |
+| `empty_objects` | a childless GameObject with only a Transform that no script or component references | WARN |
 | `reachable` | each target `start` cannot reach, with the nearest cell it does reach | WARN |
 
-`rules` picks a subset; by default every rule runs but `reachable`, which runs only when named. Its `movement` is
+`rules` picks a subset; by default every rule runs but `empty_objects` and `reachable`, which run only when named. Its `movement` is
 `{mode: platformer|top_down, jump_height, jump_distance}` (default platformer, 3 rows, 4 columns), `start` defaults to
 the object named Player (or of a `player` prefab), `targets` to every other object on its Grid. A platformer stands on
 a cell above `solid` or `one_way`, walks to an adjacent one, and jumps up to `jump_height` rows and across up to
@@ -273,9 +279,15 @@ a cell above `solid` or `one_way`, walks to an adjacent one, and jumps up to `ju
 the four neighbours. It knows no ladders or moving platforms, so it only warns.
 
 The result: `verdict` (the worst status), `rules` (each rule's status), `findings` (each `{id, rule, status, kind,
-entity or layer and cells, message, fix}`; the same problem keeps its `id` from run to run) and `next`, the worst
-finding's fix. Fix FAIL findings first, then call it again until the verdict is PASS. From a shell,
+entity or layer and cells, message, fix, fixable, cant_fix}`; the same problem keeps its `id` from run to run) and
+`next`. Fix FAIL findings first, then call it again until the verdict is PASS. From a shell,
 `jasperengine-editor call check_level` exits 1 on a FAIL verdict.
+
+**Fixes.** Some findings fix themselves: a dead reference is cleared, a number is clamped into its range, a later
+stacked copy or an empty object is deleted, a zero scale axis is set to 1. `fix` takes finding ids, rule ids or
+`"all"` and previews a `fix_plan` (and `not_fixable` with what a person must do); the same call with `output: true`
+applies the plan as one undo step (`applied.undo_step`) and checks again. An id the current check does not have fails
+and lists this check's ids: check again, then fix from its result. Fixes are refused while a scene plays.
 
 ## Importing maps: import_tilemap
 

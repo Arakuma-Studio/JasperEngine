@@ -246,6 +246,7 @@ enum class ProjectCategory {
     Localization,
     Dialogue,
     Time,
+    PresetManager,   // scene-check-presets-build-content R25 (ProjectSettingsPresets.cpp)
     Count
 };
 
@@ -1417,6 +1418,7 @@ void ProjectSettingsWindow::drawSettings() {
         case ProjectCategory::Localization: drawLocalizationSettings(); break;
         case ProjectCategory::Time: drawTimeSettings(); break;
         case ProjectCategory::Dialogue: drawDialogueSettings(); break;
+        case ProjectCategory::PresetManager: drawPresetManagerSettings(); break;
         default: break;
     }
     settingsui::endPage();

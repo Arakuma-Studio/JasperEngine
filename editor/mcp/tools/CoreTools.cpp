@@ -8,6 +8,7 @@
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "window/StatusBar.h"
 #include "window/PixelArtCleanupWindow.h"
+#include "window/SceneCheckWindow.h"
 
 #include "mcp/McpAutoSync.h"
 #include "reload/HotReloadService.h"
@@ -747,6 +748,22 @@ void reportEditorStatus(const CallPtr& call) {
     }
     if (MissingAssetsWindow* missing = app.getMissingAssetsWindow()) {
         ui["missing_assets"] = {{"open", missing->isOpen()}};
+    }
+    // the Scene Check window (scene-check-presets-build-content R23, R24): its scope and findings
+    if (SceneCheckWindow* sceneCheck = app.getSceneCheckWindow()) {
+        Json checked = {{"open", sceneCheck->isOpen()}, {"only", levelcheck::onlyName(sceneCheck->getOnly())}};
+        SceneProject* checkedScene = project->getScene(sceneCheck->getSceneId() != 0 ? sceneCheck->getSceneId() : project->getSelectedSceneId());
+        if (checkedScene && sceneCheck->getScope() != NULL_ENTITY) checked["scope"] = McpRefs::entityPath(checkedScene, sceneCheck->getScope());
+        if (const levelcheck::Result* result = sceneCheck->result()) {
+            Json ids = Json::array();
+            for (const levelcheck::Finding& finding : result->findings) ids.push_back(finding.id);
+            checked["verdict"] = levelcheck::statusName(result->verdict);
+            checked["findings"] = ids;
+        }
+        Json fixed = Json::array();
+        for (const levelcheck::Finding& finding : sceneCheck->getFixed()) fixed.push_back(finding.id);
+        checked["fixed"] = fixed;
+        ui["scene_check"] = checked;
     }
     if (PixelArtCleanupWindow* cleanup = app.getPixelArtCleanupWindow()) {
         const PixelArtCleanupWindow::UiState state = cleanup->uiState();

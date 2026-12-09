@@ -4,6 +4,10 @@
 #include "tilemap/LevelCheck.h"
 
 #include "Project.h"
+#include "Catalog.h"
+#include "asset/MissingAssetTracker.h"
+#include "util/EntityClipboard.h"
+#include "yaml-cpp/yaml.h"
 #include "component/GridComponent.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
@@ -13,9 +17,18 @@
 #include "component/TilemapCollider2DComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
+#include "command/CommandHandle.h"
+#include "command/type/DeleteEntityCmd.h"
+#include "command/type/MultiPropertyCmd.h"
+#include "command/type/PropertyCmd.h"
 #include "level/LevelQueries.h"
+#include "math/AABB.h"
 #include "math/Matrix4.h"
+#include "math/Vector4.h"
+#include "object/Camera.h"
+#include "render/SceneRender.h"
 #include "mcp/McpRefs.h"
+#include "reflect/Reflect.h"
 #include "subsystem/TilemapValues.h"
 #include "subsystem/TransformPropagation.h"
 #include "tilemap/ObjectPlacement.h"
@@ -274,7 +287,8 @@ namespace levelcheckdetail {
             if (!c.covers(entity)) continue;
             const ScriptComponent* scripts = c.scene->findComponent<ScriptComponent>(entity);
             if (!scripts) continue;
-            for (const ScriptEntry& entry : scripts->scripts) {
+            for (size_t scriptIndex = 0; scriptIndex < scripts->scripts.size(); scriptIndex++) {
+                const ScriptEntry& entry = scripts->scripts[scriptIndex];
                 for (const ScriptProperty& property : entry.properties) {
                     for (const ScriptPropertyIssue& issue : ScriptFieldInfo::issues(c.project, entry, property)) {
                         const bool unset = issue.kind == ScriptPropertyIssueKind::RequiredUnset;
@@ -287,6 +301,10 @@ namespace levelcheckdetail {
                         finding.property = propertyLabel(entry, issue.property, issue.element);
                         finding.id = finding.rule + "/" + finding.kind + "/" + c.path(entity) + "." + finding.property;
                         finding.message = c.name(entity) + ": " + issue.message;
+                        finding.scriptIndex = (int)scriptIndex;
+                        finding.scriptProperty = property.name;
+                        finding.element = issue.element;
+                        if (issue.kind == ScriptPropertyIssueKind::OutOfRange) finding.fixAction = "Clamp " + finding.property + " into its range";
                         if (unset) {
                             const bool reference = property.type == ScriptPropertyType::EntityReference ||
                                                    (property.type == ScriptPropertyType::List && property.elementType == ScriptPropertyType::EntityReference);
@@ -320,7 +338,11 @@ namespace levelcheckdetail {
                         finding.entity = entity;
                         finding.property = propertyLabel(entry, property.name, element);
                         finding.id = finding.rule + "/" + finding.kind + "/" + c.path(entity) + "." + finding.property;
+                        finding.scriptIndex = (int)scriptIndex;
+                        finding.scriptProperty = property.name;
+                        finding.element = element;
                         if (here) {
+                            finding.fixAction = "Clear " + finding.property;
                             finding.message = c.name(entity) + ": " + finding.property + " references GameObject " + std::to_string(ref.entity) +
                                               ", which no longer exists";
                             finding.fix = "point it at an existing GameObject, or clear it: " +
@@ -719,6 +741,270 @@ namespace levelcheckdetail {
         }
     }
 
+    // ---- R4: the visible part and the selection
+
+    // active in the hierarchy and inside the Scene view camera's frustum (bounds, else the
+    // position); without a Scene view camera every active GameObject
+    std::unordered_set<Entity> visibleEntities(SceneProject* sceneProject, const std::vector<Entity>& order) {
+        std::unordered_set<Entity> out;
+        Scene* scene = sceneProject->scene;
+        SceneRender* render = sceneProject->sceneRender;
+        Camera* camera = render ? render->getCamera() : nullptr;
+        const Matrix4 viewProjection = camera ? camera->getViewProjectionMatrix() : Matrix4();
+        for (Entity entity : order) {
+            if (!scene->isEntityActiveInHierarchy(entity)) continue;
+            if (!camera) {
+                out.insert(entity);
+                continue;
+            }
+            std::vector<Vector3> points;
+            const AABB box = render->getEntitiesAABB({entity});
+            if (!box.isNull() && !box.isInfinite()) {
+                const Vector3* corners = box.getCorners();
+                points.assign(corners, corners + 8);
+            } else {
+                points.push_back(scene->getComponent<Transform>(entity).worldPosition);
+            }
+            // outside when every point is beyond the same clip plane (conservative)
+            unsigned beyondAll = 0x3f;
+            for (const Vector3& point : points) {
+                const Vector4 clip = viewProjection * Vector4(point.x, point.y, point.z, 1.0f);
+                const unsigned beyond = (clip.x > clip.w ? 1u : 0u) | (clip.x < -clip.w ? 2u : 0u) | (clip.y > clip.w ? 4u : 0u) |
+                                        (clip.y < -clip.w ? 8u : 0u) | (clip.z > clip.w ? 16u : 0u) | (clip.z < -clip.w ? 32u : 0u);
+                beyondAll &= beyond;
+            }
+            const bool outside = beyondAll != 0;
+            if (!outside) out.insert(entity);
+        }
+        return out;
+    }
+
+    // the selected GameObjects of the scene and everything under them
+    std::unordered_set<Entity> selectedEntities(Project* project, SceneProject* sceneProject, const std::vector<Entity>& order) {
+        const std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
+        const std::unordered_set<Entity> roots(selected.begin(), selected.end());
+        std::unordered_set<Entity> out;
+        for (Entity entity : order) {
+            for (Entity at = entity; at != NULL_ENTITY; at = parentOf(sceneProject->scene, at)) {
+                if (roots.count(at)) {
+                    out.insert(entity);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    // ---- the Scene Check's rules (docs/specs/scene-check-presets-build-content.md R1)
+
+    // a referrer GUID for the edge walk of a scene that may never have been saved (the edges'
+    // validity needs one; the rule reads only their targets and GameObjects)
+    const Guid kSceneCheckReferrer(0x5ce4ec4ec4ec4ec4ULL, 0x5ce4ec4ec4ec4ec4ULL);
+
+    void checkMissingAssets(Ctx& c) {
+        std::vector<DepEdge> edges;
+        c.project->collectRegistryEdges(c.scene, kSceneCheckReferrer, DepEdgeKind::SceneComponent, edges);
+        const AssetDatabase& database = c.project->getAssetDatabase();
+        std::unordered_map<Entity, std::vector<Finding>> byEntity;
+        for (const DepEdge& edge : edges) {
+            const Entity entity = (Entity)edge.entity;
+            if (edge.entity == 0 || !c.scene->isEntityCreated(entity) || !c.covers(entity)) continue;
+            if (!MissingAssetTracker::isMissing(database, edge)) continue;
+            const MissingAssetTracker::Referrer referrer = MissingAssetTracker::referrerOf(edge);
+            Finding finding;
+            finding.rule = "missing_asset";
+            finding.kind = "missing_reference";
+            finding.status = Status::Fail;
+            finding.entity = entity;
+            finding.property = (referrer.component.empty() ? std::string() : referrer.component + ".") + referrer.field;
+            finding.id = finding.rule + "/" + finding.kind + "/" + c.path(entity) + "." + finding.property;
+            const std::string target = !edge.targetPath.empty() ? edge.targetPath : "GUID " + edge.target.str();
+            finding.message = c.name(entity) + ": " + finding.property + " references " + target + ", which the project does not have";
+            finding.fix = "restore the file, or point " + finding.property + " at another asset (list_missing_assets lists every user of " + target + ")";
+            byEntity[entity].push_back(std::move(finding));
+        }
+        for (Entity entity : c.order) {
+            auto it = byEntity.find(entity);
+            if (it == byEntity.end()) continue;
+            for (Finding& finding : it->second) c.add(std::move(finding));
+        }
+    }
+
+    // one component of two GameObjects holds the same values: field by field through its reflection
+    // table (what a scene saves: no runtime state, no computed world values), else by its encode
+    bool sameComponentValues(Scene* scene, Entity a, Entity b, ComponentType type) {
+        const reflect::ComponentDesc* desc = reflect::find(type);
+        constexpr uint32_t skipped = reflect::Proxy | reflect::NoSave | reflect::Derived | reflect::NotWritten | reflect::Transient;
+        bool comparable = desc && desc->find && !desc->codec && !desc->extraProperties;
+        for (size_t i = 0; comparable && i < desc->body.fields.size(); i++) {
+            const reflect::FieldDesc& field = desc->body.fields[i];
+            if (!(field.flags & skipped) && (!field.ops || !field.ops->equals)) comparable = false;
+        }
+        if (comparable) {
+            void* x = desc->find(scene, a);
+            void* y = desc->find(scene, b);
+            if (!x || !y) return false;
+            for (const reflect::FieldDesc& field : desc->body.fields) {
+                if (field.flags & skipped) continue;
+                if (!field.ops->equals(field.ref(x), field.ref(y), 0.0f)) return false;
+            }
+            return true;
+        }
+        return YAML::Dump(EntityClipboard::encodeComponent(scene, a, type)) == YAML::Dump(EntityClipboard::encodeComponent(scene, b, type));
+    }
+
+    // every component but the Transform holds the same values
+    bool sameComponents(Scene* scene, Entity a, Entity b, const std::vector<ComponentType>& types) {
+        for (ComponentType type : types) {
+            if (type != ComponentType::Transform && !sameComponentValues(scene, a, b, type)) return false;
+        }
+        return true;
+    }
+
+    float rotationDegrees(const Quaternion& a, const Quaternion& b) {
+        const float dot = std::fabs(a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z);
+        return 2.0f * std::acos(std::min(1.0f, dot)) * 57.29578f;
+    }
+
+    bool sameTransform(const Transform& a, const Transform& b, float epsilon) {
+        for (unsigned i = 0; i < 3; i++) {
+            if (std::fabs(a.position[i] - b.position[i]) > epsilon) return false;
+            if (std::fabs(a.scale[i] - b.scale[i]) > epsilon) return false;
+        }
+        return rotationDegrees(a.rotation, b.rotation) * 0.01f <= epsilon;
+    }
+
+    void checkStackedDuplicates(Ctx& c) {
+        // siblings with the same component set, then a sweep along x within epsilon: linear in
+        // GameObjects but for crowds stacked on one x
+        struct Candidate {
+            Entity entity;
+            size_t order;
+        };
+        // grouped by parent and component set (the signature: no per-component lookup); a GameObject
+        // with only a Transform holds nothing to duplicate (markers and groups sit at the origin)
+        std::map<std::pair<Entity, std::string>, std::vector<Candidate>> groups;
+        const ComponentId transformId = Catalog::getComponentId(c.scene, ComponentType::Transform);
+        for (size_t i = 0; i < c.order.size(); i++) {
+            const Entity entity = c.order[i];
+            Signature signature = c.scene->getSignature(entity);
+            if (signature.count() <= (signature.test(transformId) ? 1u : 0u)) continue;
+            groups[{parentOf(c.scene, entity), signature.to_string()}].push_back({entity, i});
+        }
+        std::unordered_map<Entity, std::vector<ComponentType>> components;
+        auto componentsOf = [&](Entity entity) -> const std::vector<ComponentType>& {
+            auto it = components.find(entity);
+            if (it == components.end()) it = components.emplace(entity, Catalog::findComponents(c.scene, entity)).first;
+            return it->second;
+        };
+        const float epsilon = std::max(0.0f, c.options->epsilon);
+        std::map<size_t, std::pair<Entity, Entity>> copies;   // hierarchy order -> (copy, original)
+        for (auto& [key, members] : groups) {
+            if (members.size() < 2) continue;
+            std::sort(members.begin(), members.end(), [&](const Candidate& a, const Candidate& b) {
+                const float ax = c.scene->getComponent<Transform>(a.entity).position.x;
+                const float bx = c.scene->getComponent<Transform>(b.entity).position.x;
+                return ax != bx ? ax < bx : a.order < b.order;
+            });
+            std::unordered_set<Entity> flagged;
+            for (size_t i = 0; i < members.size(); i++) {
+                const Transform& a = c.scene->getComponent<Transform>(members[i].entity);
+                for (size_t j = i + 1; j < members.size(); j++) {
+                    const Transform& b = c.scene->getComponent<Transform>(members[j].entity);
+                    if (b.position.x - a.position.x > epsilon) break;
+                    if (!sameTransform(a, b, epsilon)) continue;
+                    // the later one in hierarchy order is the copy
+                    const Candidate& first = members[i].order < members[j].order ? members[i] : members[j];
+                    const Candidate& later = members[i].order < members[j].order ? members[j] : members[i];
+                    if (flagged.count(later.entity) || !sameComponents(c.scene, first.entity, later.entity, componentsOf(first.entity))) continue;
+                    flagged.insert(later.entity);
+                    copies[later.order] = {later.entity, first.entity};
+                }
+            }
+        }
+        for (const auto& [order, pair] : copies) {
+            const auto [copy, original] = pair;
+            if (!c.covers(copy)) continue;
+            Finding finding;
+            finding.rule = "stacked_duplicates";
+            finding.kind = "duplicate";
+            finding.status = Status::Warn;
+            finding.entity = copy;
+            finding.id = finding.rule + "/" + finding.kind + "/" + c.path(copy);
+            finding.message = c.name(copy) + " is a copy of " + c.quoted(original) + " on the same spot (same components and values)";
+            finding.fix = "delete it if the copy is a mistake (delete_entity {\"entity\": " + c.quoted(copy) + "})";
+            finding.fixAction = "Delete " + c.quoted(copy);
+            c.add(std::move(finding));
+        }
+    }
+
+    // what a zero scale breaks: something drawn or colliding, or children
+    bool drawsOrCollides(Scene* scene, Entity entity) {
+        static const ComponentType kinds[] = {
+            ComponentType::MeshComponent, ComponentType::ModelComponent, ComponentType::SpriteComponent, ComponentType::UIComponent,
+            ComponentType::ImageComponent, ComponentType::TextComponent, ComponentType::InstancedMeshComponent,
+            ComponentType::ParticleSystemComponent, ComponentType::TilemapComponent, ComponentType::LineRendererComponent,
+            ComponentType::TrailRendererComponent, ComponentType::Rigidbody2DComponent, ComponentType::RigidbodyComponent,
+            ComponentType::PolygonComponent, ComponentType::MeshPolygonComponent, ComponentType::TerrainComponent,
+            ComponentType::PointsComponent};
+        const Signature signature = scene->getSignature(entity);
+        for (ComponentType type : kinds) {
+            if (signature.test(Catalog::getComponentId(scene, type))) return true;
+        }
+        return false;
+    }
+
+    void checkZeroScale(Ctx& c, const std::unordered_set<Entity>& parents) {
+        for (Entity entity : c.order) {
+            if (!c.covers(entity)) continue;
+            const Transform& transform = c.scene->getComponent<Transform>(entity);
+            std::string axes;
+            for (unsigned i = 0; i < 3; i++) {
+                if (std::fabs(transform.scale[i]) < 1e-6f) axes += "xyz"[i];
+            }
+            if (axes.empty() || (!parents.count(entity) && !drawsOrCollides(c.scene, entity))) continue;
+            Finding finding;
+            finding.rule = "zero_scale";
+            finding.kind = "axis";
+            finding.status = Status::Fail;
+            finding.entity = entity;
+            finding.id = finding.rule + "/" + finding.kind + "/" + c.path(entity);
+            finding.message = c.name(entity) + " has a scale of 0 on " + axes + ": it and its children cannot be seen or hit";
+            finding.fix = "set_transform {\"entity\": " + c.quoted(entity) + ", \"scale\": [...]} with no zero axis";
+            finding.fixAction = "Set scale " + axes + " of " + c.quoted(entity) + " to 1";
+            c.add(std::move(finding));
+        }
+    }
+
+    void checkEmptyObjects(Ctx& c, const std::unordered_set<Entity>& parents) {
+        // what any component of the scene references (a spawn point, a follow target) is not empty
+        std::unordered_set<Entity> referenced;
+        for (Entity entity : c.order) {
+            for (ComponentType type : Catalog::findComponents(c.scene, entity)) {
+                if (!Catalog::mayHoldReferences(c.scene, entity, type, true, false)) continue;
+                for (const auto& [name, property] : Catalog::findEntityProperties(c.scene, entity, type)) {
+                    if (!property.ref) continue;
+                    if (property.type == PropertyType::Entity) referenced.insert(*static_cast<const Entity*>(property.ref));
+                    else if (property.type == PropertyType::EntityReference) referenced.insert(static_cast<const EntityReference*>(property.ref)->entity);
+                }
+            }
+        }
+        for (Entity entity : c.order) {
+            if (!c.covers(entity) || parents.count(entity) || referenced.count(entity)) continue;
+            if (Catalog::findComponents(c.scene, entity).size() != 1) continue;
+            Finding finding;
+            finding.rule = "empty_objects";
+            finding.kind = "empty";
+            finding.status = Status::Warn;
+            finding.entity = entity;
+            finding.id = finding.rule + "/" + finding.kind + "/" + c.path(entity);
+            finding.message = c.name(entity) + " has only a Transform, no children, and nothing references it";
+            finding.fix = "delete it, or keep it as a marker";
+            finding.fixAction = "Delete " + c.quoted(entity);
+            c.add(std::move(finding));
+        }
+    }
+
     // ---- reachable
 
     bool namedPlayer(Ctx& c, Entity entity) {
@@ -871,13 +1157,34 @@ const char* statusName(Status status) {
 }
 
 const std::vector<std::string>& ruleIds() {
-    static const std::vector<std::string> ids = {"references", "fields", "bounds", "coverage", "collision", "seams", "limits", "reachable"};
+    static const std::vector<std::string> ids = {"references", "fields", "bounds", "coverage", "collision", "seams", "limits",
+                                                 "missing_asset", "stacked_duplicates", "zero_scale", "empty_objects", "reachable"};
     return ids;
 }
 
 bool isRule(const std::string& id) {
     const std::vector<std::string>& ids = ruleIds();
     return std::find(ids.begin(), ids.end(), id) != ids.end();
+}
+
+bool isOptInRule(const std::string& id) {
+    return id == "reachable" || id == "empty_objects";
+}
+
+const char* onlyName(Only only) {
+    switch (only) {
+        case Only::Visible: return "visible";
+        case Only::Selection: return "selection";
+        default: return "scene";
+    }
+}
+
+bool onlyFromName(const std::string& name, Only& out) {
+    if (name == "scene") out = Only::Scene;
+    else if (name == "visible") out = Only::Visible;
+    else if (name == "selection") out = Only::Selection;
+    else return false;
+    return true;
 }
 
 bool movementModeFromName(const std::string& name, MovementMode& out) {
@@ -1109,7 +1416,7 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
     }
     if (rules.empty()) {
         for (const std::string& id : ruleIds()) {
-            if (id != "reachable") rules.push_back(id);
+            if (!isOptInRule(id)) rules.push_back(id);
         }
     }
     const auto wants = [&](const char* id) { return std::find(rules.begin(), rules.end(), id) != rules.end(); };
@@ -1149,10 +1456,21 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
         const Entity entity = transforms->getEntity(i);
         if (entity != NULL_ENTITY && owned.count(entity)) c.order.push_back(entity);
     }
+    // R4: the visible part or the selection narrows the scope further
+    std::unordered_set<Entity> only;
+    if (options.only == Only::Visible) only = levelcheckdetail::visibleEntities(sceneProject, c.order);
+    else if (options.only == Only::Selection) only = levelcheckdetail::selectedEntities(project, sceneProject, c.order);
     for (Entity entity : c.order) {
-        if (c.scope == NULL_ENTITY || levelcheckdetail::isUnder(scene, entity, c.scope)) c.inScope.insert(entity);
+        if (c.scope != NULL_ENTITY && !levelcheckdetail::isUnder(scene, entity, c.scope)) continue;
+        if (options.only != Only::Scene && !only.count(entity)) continue;
+        c.inScope.insert(entity);
     }
     c.paths = mcp::McpRefs::entityPaths(sceneProject);
+    std::unordered_set<Entity> parents;
+    for (Entity entity : c.order) {
+        const Entity parent = levelcheckdetail::parentOf(scene, entity);
+        if (parent != NULL_ENTITY) parents.insert(parent);
+    }
 
     const std::vector<levelcheckdetail::ValuesLayer> values = levelcheckdetail::valuesLayers(c, [](Entity) { return true; });
     const std::vector<levelcheckdetail::PlacedObject> objects = levelcheckdetail::placedObjects(c);
@@ -1166,6 +1484,10 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
         else if (rule == "collision") levelcheckdetail::checkCollision(c, values);
         else if (rule == "seams") levelcheckdetail::checkSeams(c, values);
         else if (rule == "limits") levelcheckdetail::checkLimits(c);
+        else if (rule == "missing_asset") levelcheckdetail::checkMissingAssets(c);
+        else if (rule == "stacked_duplicates") levelcheckdetail::checkStackedDuplicates(c);
+        else if (rule == "zero_scale") levelcheckdetail::checkZeroScale(c, parents);
+        else if (rule == "empty_objects") levelcheckdetail::checkEmptyObjects(c, parents);
         else if (rule == "reachable" && !levelcheckdetail::checkReachable(c, objects, values, result)) return result;
         RuleSummary summary;
         summary.rule = rule;
@@ -1174,8 +1496,163 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
         result.verdict = levelcheckdetail::worse(result.verdict, summary.status);
         result.rules.push_back(summary);
     }
+    // ids stay unique when two GameObjects share a path: the second is "<id>#2"
+    std::unordered_map<std::string, int> seen;
+    for (Finding& finding : c.findings) {
+        const int n = ++seen[finding.id];
+        if (n > 1) finding.id += "#" + std::to_string(n);
+    }
     result.findings = std::move(c.findings);
     return result;
+}
+
+// ---- fixes (R2, R3)
+
+namespace levelcheckdetail {
+
+    // the fixes as one named undo step ("Scene Check: Fix 3 problems")
+    class SceneCheckFixCmd : public MultiPropertyCmd {
+    public:
+        explicit SceneCheckFixCmd(std::string name) : stepName(std::move(name)) {}
+        std::string describe() const override { return stepName; }
+        const char* typeName() const override { return "SceneCheckFixCmd"; }
+
+    private:
+        std::string stepName;
+    };
+
+    bool deletedWith(Scene* scene, Entity entity, const std::unordered_set<Entity>& deleted) {
+        for (Entity at = entity; at != NULL_ENTITY; at = parentOf(scene, at)) {
+            if (deleted.count(at)) return true;
+        }
+        return false;
+    }
+
+    // a script property's fix on a copy of the scripts: the dead reference cleared, the number clamped
+    void fixScriptProperty(Project* project, Scene* scene, uint32_t sceneId, std::vector<ScriptEntry>& scripts, const Finding& finding) {
+        if (finding.scriptIndex < 0 || (size_t)finding.scriptIndex >= scripts.size()) return;
+        ScriptEntry& entry = scripts[(size_t)finding.scriptIndex];
+        for (ScriptProperty& property : entry.properties) {
+            if (property.name != finding.scriptProperty) continue;
+            if (finding.rule == "fields") {
+                property.value = scriptPropertyClamped(ScriptFieldInfo::attributes(project, entry, property.name), property.value);
+                return;
+            }
+            auto dead = [&](const EntityReference& ref) {
+                const bool here = ref.sceneId == 0 || ref.sceneId == sceneId;
+                return ref.entity != NULL_ENTITY && here && !scene->isEntityCreated(ref.entity);
+            };
+            if (EntityReference* ref = std::get_if<EntityReference>(&property.value)) {
+                if (dead(*ref)) *ref = EntityReference{NULL_ENTITY, 0};
+            } else if (ScriptPropertyList* list = std::get_if<ScriptPropertyList>(&property.value)) {
+                if (finding.element >= 0 && (size_t)finding.element < list->items.size()) {
+                    if (EntityReference* item = std::get_if<EntityReference>(&list->items[(size_t)finding.element])) {
+                        if (dead(*item)) *item = EntityReference{NULL_ENTITY, 0};
+                    }
+                }
+            }
+            return;
+        }
+    }
+
+}
+
+FixPlan planFixes(const Result& result, const std::vector<std::string>& selectors) {
+    FixPlan plan;
+    std::unordered_set<std::string> matched;
+    for (const Finding& finding : result.findings) {
+        bool wanted = false;
+        for (const std::string& selector : selectors) {
+            if (selector == "all" || selector == finding.id || selector == finding.rule) {
+                wanted = true;
+                matched.insert(selector);
+            }
+        }
+        if (!wanted) continue;
+        if (finding.fixable()) plan.fixes.push_back({finding.id, finding.fixAction});
+        else plan.notFixable.emplace_back(finding.id, finding.fix);
+    }
+    for (const std::string& selector : selectors) {
+        if (matched.count(selector)) continue;
+        // a rule with no finding or "all" on a clean scene asks for nothing: not unknown
+        if (selector == "all" || isRule(selector)) continue;
+        plan.unknown.push_back(selector);
+    }
+    return plan;
+}
+
+std::string fixStepName(const Result& result, const FixPlan& plan) {
+    if (plan.fixes.size() == 1) {
+        for (const Finding& finding : result.findings) {
+            if (finding.id == plan.fixes[0].id) return "Scene Check: " + plan.fixes[0].action;
+        }
+    }
+    return "Scene Check: Fix " + std::to_string(plan.fixes.size()) + " problems";
+}
+
+bool applyFixes(Project* project, uint32_t sceneId, const Result& result, const FixPlan& plan, std::string& error) {
+    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+    if (!sceneProject || !sceneProject->scene) {
+        error = "the scene is not loaded";
+        return false;
+    }
+    Scene* scene = sceneProject->scene;
+    std::unordered_map<std::string, const Finding*> byId;
+    for (const Finding& finding : result.findings) byId[finding.id] = &finding;
+
+    std::vector<Entity> deletes;
+    std::unordered_set<Entity> deleting;
+    std::vector<std::pair<Entity, Vector3>> scales;
+    std::map<Entity, std::vector<const Finding*>> scriptFixes;
+    for (const FixAction& fix : plan.fixes) {
+        auto it = byId.find(fix.id);
+        if (it == byId.end()) continue;
+        const Finding& finding = *it->second;
+        if (finding.entity == NULL_ENTITY || !scene->isEntityCreated(finding.entity)) continue;
+        if (finding.rule == "stacked_duplicates" || finding.rule == "empty_objects") {
+            if (deleting.insert(finding.entity).second) deletes.push_back(finding.entity);
+        } else if (finding.rule == "zero_scale") {
+            Vector3 scale = scene->getComponent<Transform>(finding.entity).scale;
+            for (unsigned i = 0; i < 3; i++) {
+                if (std::fabs(scale[i]) < 1e-6f) scale[i] = 1.0f;
+            }
+            scales.emplace_back(finding.entity, scale);
+        } else if (finding.rule == "references" || finding.rule == "fields") {
+            scriptFixes[finding.entity].push_back(&finding);
+        }
+    }
+    // a GameObject deleted goes with its children: nothing else of theirs is fixed
+    std::vector<Entity> roots;
+    for (Entity entity : deletes) {
+        const Entity parent = levelcheckdetail::parentOf(scene, entity);
+        if (parent == NULL_ENTITY || !levelcheckdetail::deletedWith(scene, parent, deleting)) roots.push_back(entity);
+    }
+
+    auto command = std::make_unique<levelcheckdetail::SceneCheckFixCmd>(fixStepName(result, plan));
+    for (const auto& [entity, scale] : scales) {
+        if (levelcheckdetail::deletedWith(scene, entity, deleting)) continue;
+        command->addPropertyCmd<Vector3>(project, sceneId, entity, ComponentType::Transform, "scale", scale);
+    }
+    for (const auto& [entity, findings] : scriptFixes) {
+        if (levelcheckdetail::deletedWith(scene, entity, deleting)) continue;
+        const ScriptComponent* component = scene->findComponent<ScriptComponent>(entity);
+        if (!component) continue;
+        std::vector<ScriptEntry> scripts = component->scripts;
+        for (const Finding* finding : findings) levelcheckdetail::fixScriptProperty(project, scene, sceneId, scripts, *finding);
+        command->addCommand(std::make_unique<PropertyCmd<std::vector<ScriptEntry>>>(project, sceneId, entity, ComponentType::ScriptComponent,
+                                                                                    "scripts", scripts));
+    }
+    if (!roots.empty()) command->addCommand(std::make_unique<DeleteEntityCmd>(project, sceneId, roots));
+    if (command->empty()) {
+        error = "none of the planned fixes applies to the scene as it is now";
+        return false;
+    }
+    if (!CommandHandle::get(sceneId)->addCommandNoMerge(command.release())) {
+        error = "the fixes could not be applied (nothing changed)";
+        return false;
+    }
+    sceneProject->isModified = true;
+    return true;
 }
 
 }

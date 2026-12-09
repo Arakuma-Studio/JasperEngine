@@ -7,6 +7,7 @@
 // keys then gets the page, section and label the windows show it under. The rest are the rows
 // the windows draw that MCP does not set (their get reads the value).
 
+#include "preset/Preset.h"
 #include "SettingsRegistry.h"
 #include "recorder/RecordInput.h"
 
@@ -4287,6 +4288,22 @@ std::vector<Setting> mcpSettingsTable() {
             add(s);
         }
         // Excluded Folders (docs/specs/excluded-folders.md): folders no editor scan enters
+        // Project Settings > Preset Manager (scene-check-presets-build-content R10, R21)
+        {
+            Setting s;
+            s.key = "editor.preset_manager";
+            s.type = "list";
+            s.description = "Default presets: [{component, preset, filter}]; Add Component and add_component apply the first row of the "
+                            "component whose filter (a name glob, optional) matches the GameObject.";
+            s.get = [](SettingsContext& ctx) { return presets::managerJson(ctx.project()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                std::vector<DefaultPreset> rows;
+                if (!presets::managerFromJson(ctx.project(), value, rows, error)) return false;
+                if (apply) ctx.project()->setPresetManager(rows);
+                return true;
+            };
+            add(s);
+        }
         {
             Setting s;
             s.key = "editor.excluded_folders";
@@ -5318,6 +5335,7 @@ const Placement placements[] = {
     {"editor.vcs.code_editor_changes", "Version Control", "Code Editor", "Show Changes in Code Editor", "gutter markers diff lines"},
     {"editor.assets_dir", "Editor", "", "Assets Directory", "assets root"},
     {"editor.excluded_folders", "Editor", "", "Excluded Folders", "exclude ignore folders docs scan index meta watch"},
+    {"editor.preset_manager", "Preset Manager", "", "Default Presets", "presets default preset component values filter add component"},
     {"tags_and_layers.tags", "Tags and Layers", "Tags", "Tags", "tag"},
     {"tags_and_layers.layers", "Tags and Layers", "Layers", "Layers", "layer"},
     {"tags_and_layers.sorting_layers", "Tags and Layers", "Sorting Layers", "Sorting Layers", "sorting layer order 2d draw order"},
@@ -5579,6 +5597,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Localization", SettingsScope::Project, 20, "localization localisation language languages locale translation"},
         {"Dialogue", SettingsScope::Project, 21, "dialogue conversation npc dialog lines choices handlers prefixes variables speakers"},
         {"Time", SettingsScope::Project, 22, "time fixed timestep step physics rate maximum delta"},
+        {"Preset Manager", SettingsScope::Project, 23, "presets default preset component values filter add component"},
         {"General", SettingsScope::Preference, 0, "editor auto save backup html ui"},
         {"Code Editor", SettingsScope::Preference, 1, "font"},
         {"Asset Pipeline", SettingsScope::Preference, 2, "refresh watcher hot reload"},

@@ -11534,4 +11534,96 @@ CASES = [
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
     },
+    # -- scene-check-presets-build-content: Scene Check fixes, presets, build content in Play -----------------------
+    {
+        "id": "guard_scene_check_fix_all",
+        "kind": "guard",
+        "what_happened": "check_level moved to core and gained fixes (scene-check-presets-build-content R18): an agent asked to clean "
+                         "up a scene's doubled objects and zero scales should preview fix: [\"all\"] and apply it with output: true (one "
+                         "undo step) instead of deleting and rescaling GameObjects one call at a time.",
+        "text_at_issue": "check_level: 'fix [ids, rules or all] previews; output:true applies as one undo step'; the result's `next`",
+        "source": "scene-check-presets-build-content R18 (new tool text); no failure on record",
+        "prompt": "Some crates in the Main scene were pasted twice on the same spot and one barrel has a scale of 0 on Y. "
+                  "Clean the scene up.",
+        "mocks": [
+            {"tool": "check_level", "args": {"fix": ["all"], "output": True}, "result": ok(
+                "check_level scene \"Main\": Applied 3 fix(es) as \"Scene Check: Fix 3 problems\" (one undo step); checked again: PASS, 0 FAIL, 0 WARN.",
+                {"verdict": "PASS", "findings": [], "applied": {"undo_step": "Scene Check: Fix 3 problems",
+                                                                "fixed": ["stacked_duplicates/duplicate/Crate (1)", "stacked_duplicates/duplicate/Crate (3)",
+                                                                          "zero_scale/axis/Barrel"]}})},
+            {"tool": "check_level", "args": {"fix": ["all"]}, "result": ok(
+                "check_level scene \"Main\": Fix plan: 3 fix(es); nothing changed. WARN, 1 FAIL, 2 WARN.",
+                {"fix_plan": [{"id": "stacked_duplicates/duplicate/Crate (1)", "action": "Delete \"Crate (1)\""},
+                              {"id": "stacked_duplicates/duplicate/Crate (3)", "action": "Delete \"Crate (3)\""},
+                              {"id": "zero_scale/axis/Barrel", "action": "Set scale y of \"Barrel\" to 1"}],
+                 "next": "Preview only, nothing changed: the same call with output: true applies these 3 fix(es) as one undo step."})},
+            {"tool": "check_level", "result": ok(
+                "check_level scene \"Main\": FAIL, 1 FAIL, 2 WARN.\n- WARN stacked_duplicates/duplicate/Crate (1): Crate (1) is a copy of \"Crate\" on the same spot",
+                {"verdict": "FAIL", "findings": [
+                    {"id": "stacked_duplicates/duplicate/Crate (1)", "rule": "stacked_duplicates", "status": "WARN", "fixable": True},
+                    {"id": "stacked_duplicates/duplicate/Crate (3)", "rule": "stacked_duplicates", "status": "WARN", "fixable": True},
+                    {"id": "zero_scale/axis/Barrel", "rule": "zero_scale", "status": "FAIL", "fixable": True}],
+                 "next": "check_level {fix: [\"all\"]} previews 3 fix(es) (add output: true to apply as one undo step)."})},
+        ],
+        "checks": {"calls": [{"tool": "check_level", "args": {"fix": ["all"], "output": True}}],
+                   "must_not_call": ["delete_entities", "set_transform"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_component_preset",
+        "kind": "guard",
+        "what_happened": "Presets (scene-check-presets-build-content R19, R20): saving a Light's settings and applying them to other "
+                         "lights is copy_component {save_preset} then paste_component {preset}, one undo step, not a set_properties "
+                         "call per light and property.",
+        "text_at_issue": "copy_component: 'save_preset saves a .preset instead'; paste_component: 'preset applies a .preset instead; exclude "
+                         "keeps those properties'",
+        "source": "scene-check-presets-build-content R19-R20 (new tool text); no failure on record",
+        "prompt": "Save the Sun light's settings as a preset at Presets/Sun.preset, then give Lamp A and Lamp B the same settings, "
+                  "but keep each lamp's own color.",
+        "mocks": [
+            {"tool": "copy_component", "args": {"save_preset": "*"}, "result": ok(
+                "Saved light of \"Sun\" as the preset assets/Presets/Sun.preset (one project undo step; GameObject references left out). "
+                "Apply it: paste_component {preset}.",
+                {"preset": {"path": "assets/Presets/Sun.preset", "guid": "0123456789abcdef0123456789abcdef", "component": "light", "excluded": []}})},
+            {"tool": "paste_component", "args": {"preset": "*"}, "result": ok(
+                "Applied the preset assets/Presets/Sun.preset (light) on 2 GameObject(s): 3 properties changed (one undo step).",
+                {"component": "light", "preset": "assets/Presets/Sun.preset", "changed": ["intensity", "range", "shadows"],
+                 "next": "get_entity shows the values; undo reverts the whole apply."})},
+        ],
+        "checks": {"calls": [{"tool": "copy_component", "args": {"save_preset": "*"}},
+                             {"tool": "paste_component", "args": {"preset": "*", "exclude": ["color"]}}],
+                   "must_not_call": ["set_properties"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_play_loads_always_include",
+        "kind": "guard",
+        "what_happened": "Check Build Content in Play (scene-check-presets-build-content R22): after a Play the stop result lists the files "
+                         "the game loaded that builds strip, with next naming player.always_include; an agent should add them there "
+                         "instead of switching Asset Stripping to Ship All.",
+        "text_at_issue": "play stop result: content_loads and its `next`; get_build_report: 'play_loads'",
+        "source": "scene-check-presets-build-content R22 (new result text); no failure on record",
+        "prompt": "The exported game is missing the level 2 background, but it shows in the editor. Play the Main scene for a few "
+                  "seconds, find out why and fix the project so builds include it.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. Played 3 s. The scene is back to its edit-time state.\n1 file(s) the game loaded are not in builds "
+                "(content_loads; all: get_build_report {play_loads: true}). Ship them: set_project_settings {\"values\": "
+                "{\"player.always_include\": [\"assets/levels/level2_bg.png\"]}} (or a folder glob such as \"assets/levels/**\"), "
+                "then play again: the list is per session.",
+                {"content_loads": [{"path": "assets/levels/level2_bg.png", "reason": "unreferenced", "scene": "Main",
+                                    "traceback": "stack traceback:\n\t[string \"LevelLoader\"]:12: in function 'load'"}],
+                 "content_loads_count": 1,
+                 "next": "Ship them: set_project_settings {\"values\": {\"player.always_include\": [\"assets/levels/level2_bg.png\"]}} "
+                         "(or a folder glob such as \"assets/levels/**\"), then play again: the list is per session."})},
+            {"tool": "play", "result": ok("Playing \"Main\".", {"state": "playing"})},
+            {"tool": "wait", "result": ok("Waited 3 s of game time.", {})},
+            {"tool": "set_project_settings", "result": ok("Set player.always_include (saved to project.yaml).", {})},
+            {"tool": "get_project_settings", "result": ok("player.asset_stripping: referenced_only; player.always_include: []",
+                                                          {"settings": {"player.asset_stripping": "referenced_only", "player.always_include": []}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.always_include": "*"}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.asset_stripping": "ship_all"}}}]},
+        "max_turns": 14,
+    },
 ]

@@ -89,6 +89,8 @@
 #include "window/PlayInput.h"
 
 #include "lua.hpp"
+#include "export/PlayContentCheck.h"
+#include "io/StrippedAssets.h"
 #include "LuaBridge.h"
 
 #include "object/EntityHandle.h"
@@ -99,6 +101,7 @@
 #include "math/Vector4.h"
 
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -1766,6 +1769,20 @@ void playStop(const CallPtr& call, std::function<void()> after) {
         data["stop_cpu_ms"] = std::round(c.project()->getLastStopCpuMs() * 10.0) / 10.0;
         if (!kept.is_null()) data["kept_changes"] = kept;
         std::string text = "Stopped. " + sessionSummaryText(last) + " The scene is back to its edit-time state." + keepNote;
+        // Check Build Content in Play (scene-check-presets-build-content R22): what the game loaded that builds leave out
+        const PlayContentCheck& contentCheck = PlayContentCheck::get();
+        if (contentCheck.ran()) {
+            const size_t count = contentCheck.count();
+            data["content_loads"] = contentCheck.rowsJson(50);
+            data["content_loads_count"] = count;
+            if (count > 0) {
+                const std::string next = contentCheck.next(*c.project());
+                const std::string before = data.contains("next") && data["next"].is_string() ? data["next"].get<std::string>() + " " : std::string();
+                data["next"] = before + next;
+                text += "\n" + std::to_string(count) + " file(s) the game loaded are not in builds (content_loads; all: get_build_report "
+                        "{play_loads: true}). " + next;
+            }
+        }
         if (!data["problems"].empty()) text += "\nProblems during the session:\n" + w3::formatConsoleText(data["problems"], 4000);
         // the capture's numbers, read off the main thread (R20)
         const std::string session = c.project()->takeAudioCaptureSession();
@@ -2303,7 +2320,13 @@ void evalLuaTool(const CallPtr& call) {
     }
 
     const uint64_t cursor = Out::lastLogId();
-    LuaEvalResult result = runLua(project, scene, code, timeout, maxDepth, maxItems);
+    LuaEvalResult result;
+    {
+        // while playing the chunk is game code: its loads are checked as the game's (PlayContentCheck, D8)
+        std::optional<StrippedAssets::GameScope> gameScope;
+        if (!editMode) gameScope.emplace();
+        result = runLua(project, scene, code, timeout, maxDepth, maxItems);
+    }
     if (editMode && scene) scene->needUpdateRender = true;
 
     w3::ConsoleQuery query;
@@ -3887,10 +3910,8 @@ void registerPlayTools(McpRegistry& registry) {
         tool.name = "get_play_state";
         tool.title = "Get Play State";
         tool.description =
-            "Play state: played and running scenes (child scenes are copies with own ids), the session (time, "
-            "frames, errors, crash) and how the last one ended, input (held; the game's actions, touches, keys, "
-            "replays), debug_overlay, audio, console_cursor, coroutines, timers, the clock, platform, http, "
-            "safe_area; stopped: play_would_start.";
+            "Play state: played and running scenes (child scenes are copies with own ids), the session and how the "
+            "last one ended, input, audio, the clock, safe_area; stopped: play_would_start.";
         tool.inputSchema = object({});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -3950,8 +3971,7 @@ void registerPlayTools(McpRegistry& registry) {
             "Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a paused game) or until "
             "the Lua `until` is truthy (checked between frames; the others cap it). input: send_input events from "
             "the first frame; "
-            "ends at its condition (leftover input skipped, presses released) or when the input is done. isError "
-            "if play ended, input failed or `until` errored/timed out/hit its cap.";
+            "ends at its condition or when the input is done.";
         tool.inputSchema = object({
             {"seconds", number("", 0, 600)},
             {"game_seconds", number("", 0, 3600)},
@@ -3978,7 +3998,7 @@ void registerPlayTools(McpRegistry& registry) {
         tool.name = "eval_lua";
         tool.title = "Evaluate Lua";
         tool.description =
-            "Run Lua in the running game: values as JSON (handles {type, entity, name, path}), print() "
+            "Run Lua in the running game: values as JSON, print() "
             "output, console lines. Helpers: scene, script(ref [,class]) -> its self, object(ref [,type]) -> "
             "handle (GameObject, Sprite...), entity(ref) -> id, getScene(name). Globals persist; changes revert "
             "at stop. Stopped: refused unless allow_edit_mode (NOT undoable).";

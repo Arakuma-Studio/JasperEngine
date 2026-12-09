@@ -1041,6 +1041,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/export/PlayContentCheck.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp
     ${EDITOR_DIR}/asset/ExcludedFolders.cpp
     ${EDITOR_DIR}/export/EngineLibrary.cpp
@@ -1874,6 +1875,8 @@ include(${EDITOR_DIR}/tilemap/ObjectEditorSources.cmake)
 include(${EDITOR_DIR}/tilemap/ValueEditorSources.cmake)
 # level checks (S106): the check library, check_level and the Inspectors' Check Level button
 include(${EDITOR_DIR}/tilemap/LevelCheckSources.cmake)
+# component Presets and the Preset Manager (scene-check-presets-build-content R6-R11)
+include(${EDITOR_DIR}/preset/PresetSources.cmake)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)

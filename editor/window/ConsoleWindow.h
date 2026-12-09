@@ -140,6 +140,10 @@ namespace jasperengine::editor {
         // A line a feature owns, by the text it starts with (the Pixel Art Check's summaries,
         // S42 R25): clicking one runs its action with the message. A null action removes it.
         static void setMessageAction(const std::string& prefix, std::function<void(const std::string& message)> action);
+        // A command on a feature's lines (Check Build Content's Add to Always Include): an item of
+        // the row menu and a button of the details pane; `enabled` (may be null) greys it out
+        static void addMessageCommand(const std::string& prefix, const std::string& label, std::function<bool(const std::string& message)> enabled,
+                                      std::function<void(const std::string& message)> run);
         // Takes what was logged since the last frame from the log (Out), then draws
         void show();
         void setOpen(bool open);

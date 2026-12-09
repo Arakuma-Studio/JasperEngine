@@ -301,10 +301,38 @@ bool editor::ComponentValuesCmd::execute(){
         std::vector<std::string> skip;
         YAML::Node source = clip ? clip->value :
             (type == ComponentType::ScriptComponent ? scriptDefaults(scene, target.entity) : defaults);
-        EntityClipboard::applyComponentValue(scene, target.entity, type, prepareValue(scene, target.entity, type, source, skip));
+        YAML::Node value = prepareValue(scene, target.entity, type, source, skip);
+        for (const std::string& key : keptKeys) {
+            keepKey(value, target.before, key.c_str());
+            skip.push_back(key);
+        }
+        // a preset's references: the target's own stay (the preset holds none)
+        std::vector<std::pair<std::string, PropertyData>> ownReferences;
+        std::vector<std::pair<Entity, EntityReference>> ownValues;
+        if (keepReferences) {
+            for (auto& [name, property] : Catalog::findEntityProperties(scene, target.entity, type)) {
+                if (!property.ref) continue;
+                if (property.type == PropertyType::Entity) ownValues.push_back({*static_cast<Entity*>(property.ref), EntityReference{}});
+                else if (property.type == PropertyType::EntityReference) ownValues.push_back({NULL_ENTITY, *static_cast<EntityReference*>(property.ref)});
+                else continue;
+                ownReferences.emplace_back(name, property);
+            }
+        }
+        EntityClipboard::applyComponentValue(scene, target.entity, type, value);
         Catalog::markChanged(scene, target.entity, type);
 
-        if (clip) {
+        if (keepReferences) {
+            std::map<std::string, PropertyData> now = Catalog::findEntityProperties(scene, target.entity, type);
+            uint64_t updateFlags = 0;
+            for (size_t i = 0; i < ownReferences.size(); i++) {
+                auto it = now.find(ownReferences[i].first);
+                if (it == now.end() || !it->second.ref || it->second.type != ownReferences[i].second.type) continue;
+                if (it->second.type == PropertyType::Entity) *static_cast<Entity*>(it->second.ref) = ownValues[i].first;
+                else *static_cast<EntityReference*>(it->second.ref) = ownValues[i].second;
+                updateFlags |= it->second.updateFlags;
+            }
+            if (updateFlags != 0) Catalog::updateEntity(scene, target.entity, updateFlags);
+        } else if (clip) {
             // The copied GameObject becomes this one; other references follow the paste rules
             std::unordered_map<Entity, Entity> self{{clip->entity, target.entity}};
             ClipboardRemap remap;
@@ -346,6 +374,9 @@ bool editor::ComponentValuesCmd::execute(){
 
 std::string editor::ComponentValuesCmd::describe() const{
     const std::string subject = " (" + CommandNames::entities(project, sceneId, editedEntities()) + ")";
+    if (!stepName.empty()) {
+        return stepName + subject;
+    }
     if (!clip) {
         return "Reset " + editedLabel() + subject;
     }

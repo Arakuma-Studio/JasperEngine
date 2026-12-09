@@ -793,6 +793,7 @@ std::string BuildReport::leftOutReasonText(const std::string& reason){
         {"language_dropped", "a language the build leaves out"},
         {"procedural_material_baked", "ships as what it baked (PNGs and a .material)"},
         {"profile_excluded", "the Build Profile excludes it"},
+        {"editor_only", "an editor-only asset (a Preset): its values are in the scenes"},
         {"string_table_cooked", "ships cooked in assets/l10n"},
         {"light_bake_unreferenced", "no shipped scene's Baked Lighting references it"},
         {"tile_rules_cooked", "no Values layer reading it has Runtime Rules on: the scenes ship its tiles and value table cooked"},
