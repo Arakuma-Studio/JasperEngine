@@ -7472,9 +7472,17 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             bufferRender->destroyBuffer();
         }
 
-        // released bytes (S53 R11): the GPU buffer a mesh still holds, else the file is read again
-        if (buf.second->isDataReleased() && !bufferRender->isCreated() && !MeshBufferPool::createRender(*buf.second)) {
-            ModelCpuData::ensure(mesh, "a GPU upload");
+        // released bytes (S53 R11): the GPU buffer a mesh still holds, else the file is read again;
+        // a file that changed or is gone (ensure logged it): not drawn, not tried every frame, again
+        // on the mesh's next reload
+        if (buf.second->isDataReleased() && !bufferRender->isCreated() && !MeshBufferPool::createRender(*buf.second) &&
+                !ModelCpuData::ensure(mesh, "a GPU upload")) {
+            for (BufferRender* created : buffersCreatedThisLoad) {
+                created->destroyBuffer();
+            }
+            mesh.loadCalled = true;
+            mesh.loadMissingBuffer = true;
+            return false;
         }
 
         if (!bufferRender->isCreated()) {
@@ -15095,8 +15103,9 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
             mesh.eBuffers[i].clearAll();
         }
         // a reload keeps the GPU buffer of bytes that are gone from the CPU (S53 R11): making it
-        // again would read the file back
-        if (preserveAssets && mesh.eBuffers[i].isDataReleased())
+        // again would read the file back. Not at a view loss: that buffer goes with the context,
+        // and its handle could name another buffer of the next one (#900)
+        if (preserveAssets && mesh.eBuffers[i].isDataReleased() && Engine::isViewLoaded())
             continue;
         mesh.eBuffers[i].getRender()->destroyBuffer();
     }
