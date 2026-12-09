@@ -28,12 +28,14 @@ std::vector<StringsNote> importStrings(StringTableSet& set, const StringsFile& f
             continue;
         }
         const std::string key = dot == std::string::npos ? row.key : row.key.substr(dot + 1);
+        // the entry's text, copied: an add_language below replaces the set, and the entry with it
         const TableEntry* entry = set.table.find(key);
         if (!entry) {
             notes.push_back({"unknown_key", row.key, "", "no such entry: set it in the source language first", row.line});
             continue;
         }
-        const bool sourceChanged = !row.source.empty() && row.source != entry->text;
+        const std::string sourceText = entry->text;
+        const bool sourceChanged = !row.source.empty() && row.source != sourceText;
         if (sourceChanged) {
             notes.push_back({"source_changed", row.key, "", "the source text differs: imported as needs_review", row.line});
         }
@@ -58,7 +60,7 @@ std::vector<StringsNote> importStrings(StringTableSet& set, const StringsFile& f
             if (translation.text == text && translation.status == status) continue;
             translation.text = text;
             translation.status = status;
-            translation.sourceHash = sourceHash(entry->text);
+            translation.sourceHash = sourceHash(sourceText);
             changed++;
         }
     }
