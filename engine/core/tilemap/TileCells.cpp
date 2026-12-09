@@ -168,6 +168,10 @@ bool TileCells::isValidChunkSize(int size){
     return size == 8 || size == 16 || size == 32 || size == 64;
 }
 
+uint64_t TileCells::latestRevision(){
+    return cellsRevisionClock.load(std::memory_order_relaxed);
+}
+
 void TileCells::setChunkSize(int size){
     if (!isValidChunkSize(size) || size == chunkSize)
         return;

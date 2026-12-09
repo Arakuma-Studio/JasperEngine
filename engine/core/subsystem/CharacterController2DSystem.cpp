@@ -552,6 +552,7 @@ int CharacterController2DSystem::move(Entity entity, const Vector2& motion){
     }
     if (!usable(entity, *controller))
         return CharacterCollision_None;
+    physics->prepareQueries2D();
     if (!finite(motion)){
         Log::warn("CharacterController2D.move of entity %u: the motion is not finite, ignored", entity);
         return controller->collisionFlags;
