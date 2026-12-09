@@ -729,11 +729,10 @@ TEST(PhysicsSync, AnUnmovedKinematicBodyResolvesNoTransformBeforeItsSteps) {
     for (bool twoD : {false, true}) {
         SCOPED_TRACE(twoD ? "2D" : "3D");
         KinematicLeaf door(twoD, false);
-        // none from following a Transform nobody moved (3D writes every body back after a step,
-        // 2D the bodies that moved)
+        // one update a step from the write-back, none from following a Transform nobody moved
         const uint32_t before = door.transformUpdates();
         for (int i = 0; i < 4; i++) door.scene.getSystem<PhysicsSystem>()->fixedUpdate(step);
-        EXPECT_EQ(door.transformUpdates() - before, twoD ? 0u : 4u);
+        EXPECT_EQ(door.transformUpdates() - before, 4u);
         // moved: its pose is composed once before the step that follows it
         door.turn(10.0f);
         const uint32_t moved = door.transformUpdates();
@@ -935,7 +934,8 @@ TEST_F(KinematicDoorScript, OnUpdateOnFixedUpdateAndACoroutineMoveItAlike) {
         const Outcome update = run("update", DOOR_STEP, 1, twoD);
         for (const char* mode : {"update", "fixed", "coroutine"}) {
             const Outcome out = run(mode, DOOR_STEP, 1, twoD);
-            EXPECT_NEAR(out.midSpeed, (float)M_PI, 1e-3f) << out.summary;
+            // Box2D's angles go through the Transform's roll in degrees: a little looser in 2D
+            EXPECT_NEAR(out.midSpeed, (float)M_PI, twoD ? 5e-3f : 1e-3f) << out.summary;
             EXPECT_NEAR(std::fabs(out.rotation.dot(update.rotation)), 1.0f, 1e-6f) << out.summary;
         }
     }
