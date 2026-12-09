@@ -480,6 +480,11 @@ void ScriptRuntime::unloadScenes(const std::vector<Scene*>& scenes) {
     for (auto& [scene, entities] : unloading) {
         destroyAll(scene, entities);
     }
+    // Unity: to the scripts an object of an unloaded scene is gone once every onDestroy ran, even
+    // where its Scene stays alive (the editor keeps a replaced Play scene until Stop) or plays again
+    for (auto& [scene, entities] : unloading) {
+        scene->markUnloaded();
+    }
 }
 
 void ScriptRuntime::quitAll() {

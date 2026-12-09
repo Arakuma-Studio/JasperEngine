@@ -578,7 +578,7 @@ void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, dou
     }
     if (individual && (listChanged || !changed.empty()))
         syncIndividualRows(layer);
-    // the edited chunks the colliders find themselves, at the next fixed step (TilemapColliders.h)
+    // the edited chunks the colliders find themselves, at the next fixed step or 2D query (TilemapColliders.h)
     if (allDirty){
         if (TilemapCollider2DComponent* collider = scene->findComponent<TilemapCollider2DComponent>(entity))
             tilemapcolliders::markAll(*collider);

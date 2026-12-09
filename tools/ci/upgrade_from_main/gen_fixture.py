@@ -164,7 +164,7 @@ async def make_assets(d: Driver) -> None:
 
 async def make_level(d: Driver) -> None:
     s = "scenes/Level1.scene"
-    await d("create_scene", path=s, name="Level1", type="3D")
+    await d("create_scene", path=s, name="Level1", type="3D", in_build=True)
     # the new scene's sun: shadows on
     await d("set_properties", scene=s, entity="Directional Light", values={"light": {"shadows": True}})
     await d("create_entity", scene=s, type="point_light", name="Lamp", position=[-3, 4, 2],
@@ -250,7 +250,7 @@ async def make_level(d: Driver) -> None:
 
 async def make_hud(d: Driver) -> None:
     s = "scenes/HUD.scene"
-    await d("create_scene", path=s, name="HUD", type="UI")
+    await d("create_scene", path=s, name="HUD", type="UI", in_build=True)
     await d("create_ui", scene=s, root={
         "type": "container", "name": "HUDRoot", "layout": {"anchor": "top_left", "size": [320, 90], "position": [16, 16]},
         "children": [
@@ -269,7 +269,7 @@ async def make_hud(d: Driver) -> None:
 
 async def make_arena(d: Driver) -> None:
     s = "scenes/Arena2D.scene"
-    await d("create_scene", path=s, name="Arena2D", type="2D")
+    await d("create_scene", path=s, name="Arena2D", type="2D", in_build=True)
     await d("create_entity", scene=s, type="sprite", name="Ground", position=[30, 20, 0],
             values={"sprite": {"width": 900, "height": 40},
                     "mesh": {"submeshes[0].material.baseColorTexture": "assets/sprites/ground2d.png"}})
@@ -303,7 +303,7 @@ async def make_arena(d: Driver) -> None:
 
 async def make_title(d: Driver) -> None:
     s = "scenes/Title.scene"
-    await d("create_scene", path=s, name="Title", type="2D")
+    await d("create_scene", path=s, name="Title", type="2D", in_build=True)
     await d("create_ui_document", scene=s, html="assets/ui/title.html", name="TitleMenu", script=False)
     await d("attach_script", scene=s, entity="TitleMenu", path="Title.lua")
     await d("save_scene", scene=s)
@@ -328,7 +328,7 @@ async def make_cpp(ed: harness.Editor) -> None:
     d = Driver(ed)
     await d("set_project_settings", values={"player.product_name": "Upgrade Cpp"})
     s = "scenes/Main.scene"
-    await d("create_scene", path=s, name="Main", type="3D")
+    await d("create_scene", path=s, name="Main", type="3D", in_build=True)
     await d("close_scene", scene="New Scene", unsaved="discard")
     await d("create_entity", scene=s, type="cube", name="Target", position=[0, 0.5, 0])
     await d("create_entity", scene=s, type="empty", name="Spinner")

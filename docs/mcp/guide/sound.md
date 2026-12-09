@@ -126,8 +126,9 @@ essentials and the 927-clip starter library, without a network. A built-in clip 
 - `essentials:<id>`, `essentials:<group>/*`, `essentials:*`, `library:<id>`, `library:<type>/*`: these work in
   `analyze_audio paths`, `search_sounds similar_to` and `import_files sources`.
 - `import_files {sources: ["library:footstep/kenney_wood_1"], to_dir: "assets/sounds"}` copies the bytes (their
-  SHA-256 checked) to `<to_dir>/<id>.ogg` and writes the `.meta`, at most 48 clips, one undo step. An identical file
-  is skipped; a different one is refused unless `overwrite`.
+  SHA-256 checked) to `<to_dir>/<id>.ogg` (`assets/sounds/footstep/kenney_wood_1.ogg`; a `to_dir` named after the
+  type already, `assets/sounds/footstep`, gets it directly) and writes the `.meta`, at most 48 clips, one undo step.
+  An identical file is skipped; a different one is refused unless `overwrite`.
 - `filters`: `min_ms`, `max_ms`, `brightness`, `attack`, `tonal`, `loop`, `kind`. `heard_tags` are a model's guess.
 
 `library.available: false` in a result means the install has no library: reinstall the editor or set
