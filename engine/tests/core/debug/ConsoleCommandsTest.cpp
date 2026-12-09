@@ -4,7 +4,9 @@
 // The console's command registry (docs/specs/dev-console-for-agents.md, AC1-AC11): typed
 // arguments and the messages that name the fix, untyped words, aliases, the result's lines, log and
 // value, shadowed built-ins, help, completion, the cheat flag, the gate, nesting, and no storage
-// until the first use. Nothing here needs the HTML UI module.
+// until the first use. Console variables (docs/specs/console-variables-and-remote-console.md,
+// AC1-AC6): read, set, clamp, find, differences, reset, toggle, callbacks, cheat reversion. Nothing
+// here needs the HTML UI module.
 
 #include "debug/ConsoleCommands.h"
 #include "debug/DebugOverlay.h"
@@ -576,6 +578,302 @@ TEST_F(ConsoleCommands, NothingAllocatedUntilFirstUse){
     }
     console::list();
     EXPECT_TRUE(console::isAllocated()) << "the first use builds it (the built-ins)";
+}
+
+// ---------------------------------------------------------------- console variables
+
+namespace {
+
+    class ConsoleVariables : public ConsoleCommands {};
+
+    VariableSpec floatVariable(const char* name, const char* defaultValue, double min, double max){
+        VariableSpec spec;
+        spec.name = name;
+        spec.type = ArgType::Float;
+        spec.defaultValue = defaultValue;
+        spec.min = min;
+        spec.max = max;
+        return spec;
+    }
+
+}
+
+// console-variables AC1 (R2, R3): the bare name reads; a set parses, clamps and says so
+TEST_F(ConsoleVariables, BareNameReadsSetClampsAndSaysSo){
+    VariableSpec jump = floatVariable("player.jump", "4", 1, 20);
+    jump.description = "jump height in m";
+    ASSERT_TRUE(console::addVariable(jump));
+
+    Result read = console::execute("player.jump", Source::Agent);
+    ASSERT_TRUE(read.ok()) << read.error;
+    EXPECT_EQ(read.lines, (std::vector<std::string>{"player.jump = 4 (default 4, float 1..20) - jump height in m"}));
+    EXPECT_EQ(read.value["value"], 4.0);
+    EXPECT_EQ(read.value["default"], 4.0);
+    EXPECT_EQ(read.value["min"], 1.0);
+    EXPECT_EQ(read.value["max"], 20.0);
+    EXPECT_EQ(read.value["type"], "float");
+
+    Result set = console::execute("player.jump 6.5", Source::Agent);
+    ASSERT_TRUE(set.ok());
+    EXPECT_EQ(set.lines, (std::vector<std::string>{"player.jump = 6.5"}));
+    EXPECT_EQ(set.value["previous"], 4.0);
+    EXPECT_EQ(set.value["clamped"], false);
+    EXPECT_EQ(console::variable("player.jump")->f, 6.5);
+
+    set = console::execute("player.jump 25", Source::Agent);
+    ASSERT_TRUE(set.ok());
+    EXPECT_EQ(set.lines, (std::vector<std::string>{"player.jump = 20 (clamped: 25 is above max 20)"}));
+    EXPECT_EQ(set.value["clamped"], true);
+    EXPECT_EQ(set.value["value"], 20.0);
+    EXPECT_EQ(console::clampHint(console::resultJson(set)), "player.jump was clamped to 20 (range 1..20): help player.jump shows its range");
+    set = console::execute("player.jump -3", Source::Agent);
+    EXPECT_EQ(set.lines, (std::vector<std::string>{"player.jump = 1 (clamped: -3 is below min 1)"}));
+    EXPECT_EQ(console::clampHint(console::resultJson(console::execute("player.jump 2"))), "") << "not clamped: no hint";
+
+    const Result bad = console::execute("player.jump lots", Source::Agent);
+    EXPECT_EQ(bad.status, Status::Usage);
+    EXPECT_EQ(usageError(bad), "player.jump: value must be a number (got \"lots\"). Usage: player.jump [value]");
+    EXPECT_EQ(console::execute("player.jump 1 2").status, Status::Usage) << "one value";
+    EXPECT_EQ(console::variable("player.jump")->f, 2.0) << "a refused value changes nothing";
+
+    VariableSpec count;
+    count.name = "spawn.count";
+    count.type = ArgType::Int;
+    count.defaultValue = "3";
+    count.min = 0;
+    count.max = 10;
+    ASSERT_TRUE(console::addVariable(count));
+    EXPECT_EQ(console::execute("spawn.count 0x20").lines, (std::vector<std::string>{"spawn.count = 10 (clamped: 0x20 is above max 10)"}));
+    EXPECT_EQ(console::variable("spawn.count")->i, 10);
+
+    VariableSpec quality;
+    quality.name = "gfx.quality";
+    quality.type = ArgType::Enum;
+    quality.choices = {"low", "medium", "high"};
+    ASSERT_TRUE(console::addVariable(quality));
+    EXPECT_EQ(console::variable("gfx.quality")->text, "low") << "the first choice by default";
+    EXPECT_EQ(console::execute("gfx.quality hi").lines, (std::vector<std::string>{"gfx.quality = high"})) << "a unique prefix";
+    EXPECT_EQ(console::execute("gfx.quality ultra").status, Status::Usage);
+
+    VariableSpec spawn;
+    spawn.name = "spawn.at";
+    spawn.type = ArgType::Vector3;
+    ASSERT_TRUE(console::addVariable(spawn));
+    EXPECT_EQ(console::execute("spawn.at 1,0,-2.5").lines, (std::vector<std::string>{"spawn.at = 1,0,-2.5"}));
+    EXPECT_EQ(console::variable("spawn.at")->v.z, -2.5f);
+
+    VariableSpec title;
+    title.name = "hud.title";
+    title.type = ArgType::String;
+    title.defaultValue = "Hello";
+    ASSERT_TRUE(console::addVariable(title));
+    EXPECT_EQ(console::execute("hud.title Good morning all").lines, (std::vector<std::string>{"hud.title = Good morning all"})) << "the rest of the line";
+    EXPECT_EQ(console::execute("hud.title \"quoted \\\" word\"").lines, (std::vector<std::string>{"hud.title = quoted \" word"}));
+    EXPECT_EQ(console::setVariable("hud.title", "a \"b\" c").lines, (std::vector<std::string>{"hud.title = a \"b\" c"}));
+    EXPECT_TRUE(console::setVariable("player.jump", "3").ok()) << "the game's own call";
+    EXPECT_EQ(console::variable("player.jump")->f, 3.0);
+    EXPECT_EQ(console::variable("no.such"), nullptr);
+}
+
+// console-variables AC2 (R1): the registry's name rules; a replaced variable keeps its value
+TEST_F(ConsoleVariables, RegistrationRulesAndReplaceKeepsValue){
+    LogCapture log;
+    Recorder give;
+    addGive(give);
+    std::string error;
+    EXPECT_FALSE(console::addVariable(floatVariable("g", "0", 0, 1), &error)) << "an alias of give";
+    EXPECT_EQ(error, "'g' is taken by 'give' (an alias)");
+    EXPECT_FALSE(console::addVariable(floatVariable("Bad Name", "0", 0, 1), &error));
+    EXPECT_FALSE(console::addVariable(floatVariable("speed", "30", 0, 10), &error)) << "a default out of range";
+    EXPECT_EQ(error, "'speed': the default value must be a number from 0 to 10 (got \"30\").");
+    EXPECT_FALSE(console::addVariable(floatVariable("speed", "1", 5, 2), &error));
+    VariableSpec mode;
+    mode.name = "mode";
+    mode.type = ArgType::Enum;
+    EXPECT_FALSE(console::addVariable(mode, &error)) << "an enum needs choices";
+    mode.choices = {"a", "b"};
+    mode.defaultValue = "c";
+    EXPECT_FALSE(console::addVariable(mode, &error)) << "a default that is not a choice";
+    VariableSpec target;
+    target.name = "target";
+    target.type = ArgType::GameObject;
+    EXPECT_FALSE(console::addVariable(target, &error));
+    EXPECT_GE(log.count(D_LOG_ERROR, "DebugOverlay.addVariable:"), 5u);
+
+    VariableSpec speed = floatVariable("speed", "1", 0, 10);
+    speed.ownerTag = "_42_";
+    ASSERT_TRUE(console::addVariable(speed));
+    const uint64_t added = console::generation();
+    ASSERT_TRUE(console::execute("speed 7").ok());
+    ASSERT_TRUE(console::addVariable(speed)) << "a reloaded script adds it again";
+    EXPECT_EQ(console::variable("speed")->f, 7.0) << "the tuned value stays";
+    EXPECT_GT(console::generation(), added);
+    speed.max = 5;
+    ASSERT_TRUE(console::addVariable(speed));
+    EXPECT_EQ(console::variable("speed")->f, 1.0) << "a value the new range refuses goes back to the default";
+    EXPECT_EQ(console::variables().size(), 1u);
+    console::removeByTag("_42_");
+    EXPECT_EQ(console::variable("speed"), nullptr) << "it goes with its owner";
+    EXPECT_TRUE(console::variables().empty());
+}
+
+// console-variables AC3 (R5-R8)
+TEST_F(ConsoleVariables, FindDifferencesResetToggle){
+    VariableSpec jump = floatVariable("player.jump", "4", 1, 20);
+    jump.description = "jump height";
+    ASSERT_TRUE(console::addVariable(jump));
+    ASSERT_TRUE(console::addVariable(floatVariable("player.speed", "5", 0, 50)));
+    VariableSpec god;
+    god.name = "cheat.god";
+    god.type = ArgType::Bool;
+    god.description = "nothing hurts the player";
+    ASSERT_TRUE(console::addVariable(god));
+    VariableSpec quality;
+    quality.name = "gfx.quality";
+    quality.type = ArgType::Enum;
+    quality.choices = {"low", "medium", "high"};
+    ASSERT_TRUE(console::addVariable(quality));
+
+    Result r = console::execute("find HEIGHT");
+    EXPECT_EQ(r.lines, (std::vector<std::string>{"player.jump = 4 - jump height (variable)"}));
+    r = console::execute("find hurts");
+    EXPECT_EQ(r.lines, (std::vector<std::string>{"cheat.god = false - nothing hurts the player (variable)"})) << "descriptions too";
+    r = console::execute("find scene");
+    EXPECT_EQ(r.value.size(), 1u) << "commands too: " << r.value.dump();
+    r = console::execute("find nothing-like-it");
+    EXPECT_TRUE(r.ok());
+    EXPECT_EQ(r.lines, (std::vector<std::string>{"no command or variable matches 'nothing-like-it'"}));
+
+    r = console::execute("differences");
+    EXPECT_EQ(r.lines, (std::vector<std::string>{"every variable has its default"}));
+    console::execute("player.jump 9");
+    console::execute("player.speed 7");
+    console::execute("gfx.quality high");
+    r = console::execute("differences");
+    EXPECT_EQ(r.lines, (std::vector<std::string>{"gfx.quality = high (default low)", "player.jump = 9 (default 4)", "player.speed = 7 (default 5)"}));
+    EXPECT_EQ(r.value[1], (nlohmann::json{{"name", "player.jump"}, {"value", 9.0}, {"default", 4.0}, {"cheat", false}}));
+
+    r = console::execute("reset player.jump");
+    EXPECT_EQ(r.lines, (std::vector<std::string>{"player.jump = 4"}));
+    console::execute("player.jump 9");
+    r = console::execute("reset player.*");
+    EXPECT_EQ(r.lines, (std::vector<std::string>{"reset 2 of 2 variables"}));
+    EXPECT_EQ(r.value, (nlohmann::json{"player.jump", "player.speed"}));
+    EXPECT_EQ(console::variable("player.speed")->f, 5.0);
+    r = console::execute("reset player.jmup");
+    EXPECT_EQ(r.status, Status::Failed);
+    EXPECT_EQ(r.error, "no variable 'player.jmup' (did you mean 'player.jump'?)");
+    EXPECT_EQ(console::execute("reset nope*").status, Status::Failed);
+    console::execute("reset *");
+    EXPECT_EQ(console::execute("differences").lines, (std::vector<std::string>{"every variable has its default"}));
+
+    EXPECT_EQ(console::execute("toggle cheat.god").lines, (std::vector<std::string>{"cheat.god = true"}));
+    EXPECT_TRUE(console::variable("cheat.god")->b);
+    console::execute("toggle cheat.god");
+    EXPECT_FALSE(console::variable("cheat.god")->b);
+    EXPECT_EQ(console::execute("toggle gfx.quality").lines, (std::vector<std::string>{"gfx.quality = medium"}));
+    console::execute("toggle gfx.quality");
+    EXPECT_EQ(console::execute("toggle gfx.quality").lines, (std::vector<std::string>{"gfx.quality = low"})) << "it wraps";
+    EXPECT_EQ(console::execute("toggle player.speed 1 2 4").lines, (std::vector<std::string>{"player.speed = 1"})) << "not in the list: the first";
+    EXPECT_EQ(console::execute("toggle player.speed 1 2 4").lines, (std::vector<std::string>{"player.speed = 2"}));
+    console::execute("toggle player.speed 1 2 4");
+    EXPECT_EQ(console::execute("toggle player.speed 1 2 4").lines, (std::vector<std::string>{"player.speed = 1"}));
+    EXPECT_EQ(console::execute("toggle player.speed").status, Status::Usage) << "a float needs values";
+    EXPECT_EQ(console::execute("toggle player.speed 1 x").status, Status::Usage);
+    EXPECT_EQ(console::execute("toggle nope").status, Status::Failed);
+}
+
+// console-variables AC4 (R3, R7): the callback gets the value and the one before, once, after the store
+TEST_F(ConsoleVariables, ChangeCallbackOnceAfterStore){
+    std::vector<std::pair<double, double>> calls;
+    double storedWhenCalled = 0.0;
+    VariableSpec jump = floatVariable("player.jump", "4", 1, 20);
+    jump.onChanged = [&calls, &storedWhenCalled](const ArgValue& value, const ArgValue& previous){
+        calls.push_back({value.f, previous.f});
+        storedWhenCalled = console::variable("player.jump")->f;
+    };
+    ASSERT_TRUE(console::addVariable(jump));
+    console::execute("player.jump 8");
+    EXPECT_EQ(calls, (std::vector<std::pair<double, double>>{{8.0, 4.0}}));
+    EXPECT_EQ(storedWhenCalled, 8.0);
+    console::execute("player.jump 8");
+    console::execute("player.jump");
+    EXPECT_EQ(calls.size(), 1u) << "no change, no call";
+    console::execute("player.jump 99");
+    console::execute("reset player.jump");
+    EXPECT_EQ(calls, (std::vector<std::pair<double, double>>{{8.0, 4.0}, {20.0, 8.0}, {4.0, 20.0}}));
+}
+
+// console-variables AC5 (R3, R8, R10): cheats count when they change something; they revert when
+// the gate turns off and when the session ends; the others keep their values
+TEST_F(ConsoleVariables, CheatVariablesRevertAndCount){
+    int reverted = 0;
+    VariableSpec god;
+    god.name = "cheat.god";
+    god.type = ArgType::Bool;
+    god.cheat = true;
+    god.onChanged = [&reverted](const ArgValue& value, const ArgValue&){ reverted += value.b ? 0 : 1; };
+    ASSERT_TRUE(console::addVariable(god));
+    ASSERT_TRUE(console::addVariable(floatVariable("player.speed", "5", 0, 50)));
+
+    Result r = console::execute("cheat.god", Source::Overlay);
+    EXPECT_TRUE(r.ok());
+    EXPECT_FALSE(r.cheat);
+    EXPECT_FALSE(console::cheatsUsed()) << "a read is not a cheat";
+    console::execute("cheat.god false", Source::Overlay);
+    EXPECT_FALSE(console::cheatsUsed()) << "a set to the same value changes nothing";
+    r = console::execute("cheat.god on", Source::Overlay);
+    EXPECT_TRUE(r.cheat);
+    EXPECT_TRUE(console::cheatsUsed());
+    console::resetCheatsUsed();
+    console::execute("toggle cheat.god");
+    EXPECT_TRUE(console::cheatsUsed()) << "toggling a cheat variable is a cheat";
+    console::execute("reset cheat.god");
+    console::resetCheatsUsed();
+    console::execute("cheat.god on");
+    console::execute("player.speed 9");
+
+    console::setCommandsEnabled(false);
+    EXPECT_FALSE(console::variable("cheat.god")->b) << "the gate off reverts the cheats";
+    EXPECT_EQ(console::variable("player.speed")->f, 9.0) << "a plain variable stays";
+    EXPECT_EQ(reverted, 2);
+    console::setCommandsEnabled(true);
+    console::execute("cheat.god on");
+    console::endSession();
+    EXPECT_FALSE(console::variable("cheat.god")->b) << "Play stop reverts them";
+    EXPECT_EQ(reverted, 3);
+    EXPECT_EQ(console::variable("player.speed")->f, 9.0);
+}
+
+// console-variables AC6 (R9): help lists and describes variables; completion of names and values
+TEST_F(ConsoleVariables, HelpAndCompletion){
+    VariableSpec god;
+    god.name = "cheat.god";
+    god.type = ArgType::Bool;
+    god.cheat = true;
+    ASSERT_TRUE(console::addVariable(god));
+    VariableSpec quality;
+    quality.name = "gfx.quality";
+    quality.type = ArgType::Enum;
+    quality.choices = {"low", "medium", "high"};
+    ASSERT_TRUE(console::addVariable(quality));
+
+    Result all = console::execute("help");
+    EXPECT_NE(std::find(all.lines.begin(), all.lines.end(), "cheat.god = false (variable, cheat)"), all.lines.end());
+    for (const char* builtIn : {"find", "differences", "reset", "toggle"}){
+        EXPECT_NE(console::find(builtIn), nullptr) << builtIn;
+    }
+    const Result one = console::execute("help gfx.quality");
+    EXPECT_EQ(one.lines, (std::vector<std::string>{"gfx.quality = low (variable)", "Usage: gfx.quality [value]",
+                                                  "  gfx.quality = low (default low, enum (low, medium, high))"}));
+    EXPECT_EQ(one.value["variable"]["choices"], (nlohmann::json{"low", "medium", "high"}));
+    EXPECT_EQ(one.value["variable"]["value"], "low");
+
+    EXPECT_EQ(console::complete("gfx.q", 5).replacement, "gfx.quality ");
+    EXPECT_EQ(console::complete("gfx.quality m", 13).candidates, (std::vector<std::string>{"medium"}));
+    EXPECT_EQ(console::complete("cheat.god o", 11).candidates, (std::vector<std::string>{"off", "on"}));
+    EXPECT_EQ(console::complete("reset g", 7).candidates, (std::vector<std::string>{"gfx.quality"}));
+    EXPECT_EQ(console::complete("toggle ", 7).candidates, (std::vector<std::string>{"cheat.god", "gfx.quality"}));
 }
 
 }  // namespace ConsoleCommandsTest_cpp
