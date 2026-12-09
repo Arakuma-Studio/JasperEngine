@@ -132,3 +132,7 @@ lists), the reflection fixtures (catalog snapshot, AllComponents scenes).
 - The Reverb effect is Freeverb on one bus: its cost is the group's, already paid when it exists.
 
 ## Deviations
+
+- **Scene view gizmos for Audio Reverb Zones are in, from `ambience-zones.md`** (R20, D9), reversing §2's out-of-scope
+  line: the Ambience Zone gizmo code draws a selected Reverb Zone's `minDistance` and `maxDistance` spheres with handles
+  that set them, one undo step a drag, at the cost of a table row.
