@@ -345,7 +345,10 @@ TEST_F(TilemapSystemColliders, QueriesAndTheNextStepSeeCellsSetFromAnyCallback) 
     }
 
     // a body made falling 8 px a step, its bottom 4 px above where a cell's top will be: the step that
-    // sets the cell (in its onFixedUpdate, or between frames before it) stops it on the cell
+    // sets the cell (in its onFixedUpdate, or between frames before it) has the cell's shapes, so the body
+    // stops in it instead of passing through. Box2D begins the contact with a shape made just before a
+    // step one step late (as with any new collider): the body sinks up to its step's motion, then is
+    // pushed back out
     for (bool betweenFrames : {false, true}) {
         const int column = betweenFrames ? 12 : 9;
         const float x = column * 16.0f + 8.0f;
@@ -366,8 +369,11 @@ TEST_F(TilemapSystemColliders, QueriesAndTheNextStepSeeCellsSetFromAnyCallback) 
             const b2BodyId id = scene->getComponent<Rigidbody2DComponent>(box).body;
             ASSERT_TRUE(b2Body_IsValid(id));
             const float bottom = b2Body_GetPosition(id).y * 64.0f - 6.0f;
-            EXPECT_GT(bottom, 80.0f - 0.5f) << (betweenFrames ? "between frames" : "in onFixedUpdate") << ", step " << step
-                                             << ": the body went into the new cell";
+            EXPECT_GT(bottom, 80.0f - 8.0f) << (betweenFrames ? "between frames" : "in onFixedUpdate") << ", step " << step
+                                             << ": the body went through the new cell";
+            if (step == 3) {
+                EXPECT_GT(bottom, 80.0f - 3.0f) << "pushed back onto the new cell";
+            }
         }
     }
 }
