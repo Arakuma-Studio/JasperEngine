@@ -259,8 +259,9 @@ lowpass:setParameter("cutoff", 525, 0.9)
   under perspective cameras only (2D and UI scenes move in pixels); a teleport or a camera cut has
   none. A clocked source (`enableClocked`) starts at the game time it was played.
 - **Occlusion** (a monster behind a wall): `occlusion: true` on the source casts a ray from the listener to it ten
-  times a second through the 3D and 2D physics worlds (triggers and the Ignore Raycast layer do not block). Blocked, it
-  fades in 0.15 s to `occlusionVolume` (0.5) and its first Low Pass effect's cutoff falls to `occlusionCutoff` (800 Hz):
+  times a second while it sounds, through the 3D and 2D physics worlds (triggers and the Ignore Raycast layer do not
+  block); a silent or disabled source casts none, and its next sound starts from a ray of that frame. Blocked, it
+  starts at, or fades in 0.15 s to, `occlusionVolume` (0.5) and its first Low Pass effect's cutoff falls to `occlusionCutoff` (800 Hz):
   give it a Low Pass effect at 22000 Hz for the muffling. `get_play_state` `audio.occluded` lists the occluded sources.
 - **Audio Reverb Zone** (a cave, a hall): `add_component audioreverbzone` on a GameObject, `minDistance` /
   `maxDistance` round it, `outputGroup` (a mixer group by name, "" = Master) with a Reverb effect (`add_effect` type

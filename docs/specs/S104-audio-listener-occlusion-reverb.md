@@ -132,3 +132,8 @@ lists), the reflection fixtures (catalog snapshot, AllComponents scenes).
 - The Reverb effect is Freeverb on one bus: its cost is the group's, already paid when it exists.
 
 ## Deviations
+
+- R4 holds while the source sounds (a voice, or a play or one-shot starting that frame). A silent or
+  disabled source casts no ray and its amount opens; the first frame of its next sound casts one and
+  starts at its answer instead of fading in from open (owner request 2026-12-09: a source that does
+  not play costs nothing per frame).
