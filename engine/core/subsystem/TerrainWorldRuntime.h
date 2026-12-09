@@ -308,6 +308,8 @@ namespace jasperengine {
         // unpins them
         std::map<uint32_t, std::shared_ptr<terraincore::WorldTile>> overviewPatches;
         jobs::Task<std::shared_ptr<terraincore::WorldOverview>> overviewTask;
+        // reaches the overview job once it runs, which Task::cancel does not: its reads stop retrying
+        jobs::CancelToken overviewCancel;
         bool overviewLoading = false;
 
         std::vector<float> layerColours;

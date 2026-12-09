@@ -2910,6 +2910,10 @@ Json McpValues::readProperty(ReadContext& ctx, const std::string& name, const Pr
         if (prop && prop->type == ScriptPropertyType::List) {
             return scriptListToJson(ctx.project, ctx.scene, *prop, *static_cast<ScriptPropertyList*>(ref));
         }
+        // left at None: null, as an unset GameObject reads (the scene file's form is an empty map)
+        if (prop && prop->type == ScriptPropertyType::Prefab && static_cast<PrefabAsset*>(ref)->isEmpty()) {
+            return nullptr;
+        }
     }
     if (property.type == PropertyType::Custom) {
         // an Animation Player entry's wrap has a default ("default"), like an enum
