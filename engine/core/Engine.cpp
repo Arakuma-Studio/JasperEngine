@@ -1888,7 +1888,8 @@ void Engine::clearPools(){
     ModelPool::clear();
     MeshLodPool::clear();
     MeshBufferPool::clear();
-    ModelCpuData::clear();
+    // (not ModelCpuData: which parses' file bytes were released is CPU state a view loss keeps,
+    // their meshes read the files again from it; systemShutdown clears it)
     AnimationClipPool::clear();
     AnimatorAssetPool::clear();
     ShakePresetPool::clear();
@@ -2608,11 +2609,7 @@ std::string Engine::describeNotLoaded(){
     if (const size_t pending = ShaderPool::getPendingShaderCount()) add(std::to_string(pending) + " shader build(s) pending");
     if (const size_t uploads = SystemRender::getDeferredUploadCount())
         add(std::to_string(uploads) + " queued upload(s) waiting for the upload budget (Project Settings > Graphics > Upload Budget)");
-    if (const size_t textures = TextureDataPool::getLoadingCount()){
-        std::string list;
-        for (const std::string& id : TextureDataPool::getLoadingIds(8)) list += (list.empty() ? "" : ", ") + id;
-        add(std::to_string(textures) + " texture load(s) pending: " + list);
-    }
+    if (const std::string textures = TextureDataPool::describeLoading(8, false); !textures.empty()) add(textures);
     for (Scene* scene : scenes){
         const std::vector<std::string> waiting = scene->getSystem<RenderSystem>()->describeNotLoaded();
         if (!waiting.empty()){
@@ -3402,6 +3399,8 @@ void Engine::systemShutdown(){
     SceneManager::destroyPersistentScene();
     // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
     player::endGame();
+    // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
+    ModelCpuData::clear();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 
