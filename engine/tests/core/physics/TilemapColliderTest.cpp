@@ -735,7 +735,7 @@ namespace {
     // Water's capsule (0.6 x 1.7211, Duo's DuoConfig) jumping (vy 14, gravity 9.81 x 3, x 4.5 falling,
     // the run speed held) from standing on the ground left of the rock block rows 16..18 x 2..6, at 60 Hz
     // with Duo's one sub-step, Continuous (a bullet): does the centre ever end a step inside the rock?
-    DuoJumpResult duoJumps(TileColliderGeometry geometry, bool chainSweep, bool printOutline) {
+    DuoJumpResult duoJumps(TileColliderGeometry geometry, bool chainSweep, bool printOutline, bool reversed = false) {
         const TilesetData tileset = duoTileset();
         TileCells cells(32);
         for (int y = DUO_TOP_ROW - DUO_ROWS + 1; y <= DUO_TOP_ROW; y++) {
@@ -792,6 +792,7 @@ namespace {
                             for (const TileColliderChain& chain : *list) {
                                 std::vector<b2Vec2> points;
                                 for (const TilePoint& p : chain.points) points.push_back({(float)(p.x / DUO_TILE_PX), (float)(p.y / DUO_TILE_PX)});
+                                if (reversed) std::reverse(points.begin(), points.end());
                                 b2ChainDef def = b2DefaultChainDef();
                                 def.points = points.data();
                                 def.count = (int)points.size();
@@ -890,6 +891,10 @@ TEST(TilemapColliderLanding, CapsuleJumpingAtASharpOutlineVertexStaysOutOfTheRoc
         if (!result.first.empty()) std::printf("[duo jump] %s, first: %s", variant.name, result.first.c_str());
         EXPECT_EQ(result.entered, 0) << variant.name;
     }
+    // the harness's control: the same outline wound the other way collides only from inside the rock
+    const DuoJumpResult control = duoJumps(TileColliderGeometry::Outlines, false, false, true);
+    std::printf("[duo jump] control, outline reversed: %d of %d jumps put the centre in the rock\n", control.entered, control.trajectories);
+    EXPECT_GT(control.entered, 0) << "the harness sees a capsule entering the rock";
 }
 
 namespace {
@@ -899,7 +904,7 @@ namespace {
     // steps, its inner side colliding, ghosts (0.4, 0) and the point at 176 deg; the ground a one-sided chain
     // too. A box chassis 2 x 0.8 m slides on the ground towards it at 26 m/s from the left (50 Hz, 4 sub-steps):
     // it comes at the arc's outer (back) side. Returns the lowest speed and highest centre on the way.
-    void loopExitQuarterPass(float halfLength, float halfHeight, float centreY, float& lowestSpeed, float& highestY, std::string& trace) {
+    void loopExitQuarterPass(float halfLength, float halfHeight, float centreY, float& lowestSpeed, float& highestY, std::string& trace, bool reversed = false) {
         b2WorldDef worldDef = b2DefaultWorldDef();
         worldDef.gravity = {0.0f, -9.81f};
         const b2WorldId world = b2CreateWorld(&worldDef);
@@ -927,6 +932,7 @@ namespace {
             }
             const float ghost = 176.0f * 3.14159265f / 180.0f;
             points.push_back({cx + r * std::cos(ghost), cy + r * std::sin(ghost)});
+            if (reversed) std::reverse(points.begin(), points.end());
             b2ChainDef def = b2DefaultChainDef();
             def.points = points.data();
             def.count = (int)points.size();
@@ -992,6 +998,17 @@ TEST(OneSidedChain2D, ABodyComingFromTheBackSidePassesTheLoopQuarter) {
         }
     }
     std::printf("[loop quarter] %d of %d chassis caught by the back side\n%s", caught, runs, first.c_str());
+    // the harness's control: the arc wound the other way (its outer side colliding) holds the chassis
+    int controlCaught = 0;
+    for (float lift : {0.0f, 0.3f, 0.6f}) {
+        float lowestSpeed = 0.0f;
+        float highestY = 0.0f;
+        std::string trace;
+        loopExitQuarterPass(1.0f, 0.35f, 0.35f + lift, lowestSpeed, highestY, trace, true);
+        std::printf("[loop quarter] control, arc reversed, centre %.2f m: lowest speed %.3f m/s, highest centre %.3f m\n", 0.35f + lift, lowestSpeed, highestY);
+        if (lowestSpeed < 25.0f || highestY > 0.35f + lift + 0.05f) controlCaught++;
+    }
+    EXPECT_EQ(controlCaught, 3) << "the harness sees a chassis held by the arc's colliding side";
     EXPECT_EQ(caught, 0) << "a chassis was caught by the back side of the loop's quarter";
 }
 
