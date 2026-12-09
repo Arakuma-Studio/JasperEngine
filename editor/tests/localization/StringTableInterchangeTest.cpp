@@ -12,6 +12,10 @@
 
 #include <string>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 namespace StringTableInterchangeTest_cpp {
 
 using namespace jasperengine::editor;
@@ -37,7 +41,15 @@ TEST(StringTableInterchange, ImportingANewLanguageHashesTheEntrysText) {
     file.rows.push_back(row);
 
     int changed = 0;
+#ifdef __GLIBC__
+    // freed memory overwritten, as the nightly's glibc.malloc.perturb does: a read of the replaced
+    // entry sees the fill, not the text it held
+    mallopt(M_PERTURB, 0xA5);
+#endif
     const std::vector<StringsNote> notes = st::importStrings(set, file, true, changed);
+#ifdef __GLIBC__
+    mallopt(M_PERTURB, 0);
+#endif
     EXPECT_TRUE(notes.empty()) << notes.front().message;
     EXPECT_EQ(changed, 2);
     for (const char* code : {"fr", "de"}) {
