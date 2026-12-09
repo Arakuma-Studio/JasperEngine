@@ -1888,7 +1888,8 @@ void Engine::clearPools(){
     ModelPool::clear();
     MeshLodPool::clear();
     MeshBufferPool::clear();
-    ModelCpuData::clear();
+    // (not ModelCpuData: which parses' file bytes were released is CPU state a view loss keeps,
+    // their meshes read the files again from it; systemShutdown clears it)
     AnimationClipPool::clear();
     AnimatorAssetPool::clear();
     ShakePresetPool::clear();
@@ -3398,6 +3399,8 @@ void Engine::systemShutdown(){
     SceneManager::destroyPersistentScene();
     // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
     player::endGame();
+    // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
+    ModelCpuData::clear();
     // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
     // starts from nothing)
     TextureDataPool::clearGenerators();

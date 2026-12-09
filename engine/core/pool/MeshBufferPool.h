@@ -85,7 +85,8 @@ namespace jasperengine{
         static bool createRender(Buffer& buffer);
 
         // whether `render` holds the shared buffer of `buffer`'s current bytes (false when it
-        // holds none, or one of other bytes: they were written or re-pointed since)
+        // holds none, one of other bytes: they were written or re-pointed since, or one of a lost
+        // render context)
         static bool holdsSource(const BufferRender& render, const Buffer& buffer);
 
         // `render` draws from the shared buffer of `size` bytes of generated data (made from `data`
