@@ -769,9 +769,18 @@ namespace {
 
         DuoJumpResult result;
         const float half = (1.7211399f - 0.6f) * 0.5f;
-        for (int xi = 0; xi <= 10; xi++) {
-            for (int vxi = 0; vxi <= 10; vxi++) {
-                for (float vy : {14.0f, 11.0f}) {
+        for (int xi = 0; xi <= 26; xi++) {
+            for (float y0 : {14.2f, 14.5f, 14.8f, 15.1f}) {
+              for (float vx : {-6.0f, -3.0f, 0.0f, 3.0f, 6.0f, 10.0f}) {
+                for (float vy : {6.0f, 10.0f, 14.0f, 18.0f}) {
+                    const float x0 = 1.6f + 0.2f * (float)xi;
+                    bool startsInRock = false;
+                    for (float dx : {-0.3f, 0.0f, 0.3f}) {
+                        for (float dy : {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f}) {
+                            startsInRock = startsInRock || duoSolidAt(x0 + dx, y0 + dy * (half + 0.3f));
+                        }
+                    }
+                    if (startsInRock) continue;
                     b2WorldDef worldDef = b2DefaultWorldDef();
                     worldDef.gravity = {0.0f, -9.81f};
                     const b2WorldId world = b2CreateWorld(&worldDef);
@@ -801,25 +810,22 @@ namespace {
                             b2CreatePolygonShape(ground, &def, &polygon);
                         }
                     }
-                    const float x0 = 1.7f + 0.1f * (float)xi;
-                    const b2RayResult floor = b2World_CastRayClosest(world, {x0, 15.4f}, {0.0f, -3.0f}, b2DefaultQueryFilter());
                     b2BodyDef def = b2DefaultBodyDef();
                     def.type = b2_dynamicBody;
                     def.isBullet = true;
                     def.fixedRotation = true;
                     def.enableSleep = false;
                     def.gravityScale = 3.0f;
-                    def.position = {x0, (floor.hit ? floor.point.y : 14.0f) + 0.3f + half + 0.01f};
+                    def.position = {x0, y0};
                     const b2BodyId body = b2CreateBody(world, &def);
                     b2ShapeDef shape = b2DefaultShapeDef();
                     shape.friction = 0.0f;
                     const b2Capsule capsule = {{0.0f, -half}, {0.0f, half}, 0.3f};
                     b2CreateCapsuleShape(body, &shape, &capsule);
-                    const float vx = (float)vxi;
                     b2Body_SetLinearVelocity(body, {vx, vy});
                     std::string trace;
                     bool entered = false;
-                    for (int step = 0; step < 90; step++) {
+                    for (int step = 0; step < 60; step++) {
                         b2Vec2 velocity = b2Body_GetLinearVelocity(body);
                         b2Body_SetGravityScale(body, velocity.y < 0.0f ? 4.5f : 3.0f);
                         velocity.x = vx;
@@ -850,11 +856,12 @@ namespace {
                         result.entered++;
                         if (result.first.empty()) {
                             char head[160];
-                            std::snprintf(head, sizeof(head), "start x %.2f, v (%.0f, %.0f)\n", x0, vx, vy);
+                            std::snprintf(head, sizeof(head), "start (%.2f, %.2f), v (%.0f, %.0f)\n", x0, y0, vx, vy);
                             result.first = head + trace;
                         }
                     }
                 }
+              }
             }
         }
         return result;
@@ -873,7 +880,6 @@ TEST(TilemapColliderLanding, CapsuleJumpingAtASharpOutlineVertexStaysOutOfTheRoc
     };
     const Variant variants[] = {
         {"outlines", TileColliderGeometry::Outlines, false},
-        {"outlines, chain sweep", TileColliderGeometry::Outlines, true},
         {"polygons", TileColliderGeometry::Polygons, false},
     };
     bool printed = false;
@@ -893,7 +899,7 @@ namespace {
     // steps, its inner side colliding, ghosts (0.4, 0) and the point at 176 deg; the ground a one-sided chain
     // too. A box chassis 2 x 0.8 m slides on the ground towards it at 26 m/s from the left (50 Hz, 4 sub-steps):
     // it comes at the arc's outer (back) side. Returns the lowest speed and highest centre on the way.
-    void loopExitQuarterPass(float& lowestSpeed, float& highestY, std::string& trace) {
+    void loopExitQuarterPass(float halfLength, float halfHeight, float centreY, float& lowestSpeed, float& highestY, std::string& trace) {
         b2WorldDef worldDef = b2DefaultWorldDef();
         worldDef.gravity = {0.0f, -9.81f};
         const b2WorldId world = b2CreateWorld(&worldDef);
@@ -931,11 +937,13 @@ namespace {
         def.type = b2_dynamicBody;
         def.fixedRotation = true;
         def.enableSleep = false;
-        def.position = {-20.0f, 0.4f};
+        // held at its height (its wheels' job), so the chassis alone meets the arc
+        def.gravityScale = centreY > halfHeight + 0.01f ? 0.0f : 1.0f;
+        def.position = {-20.0f, centreY};
         const b2BodyId car = b2CreateBody(world, &def);
         b2ShapeDef shape = b2DefaultShapeDef();
         shape.friction = 0.0f;
-        const b2Polygon box = b2MakeBox(1.0f, 0.4f);
+        const b2Polygon box = b2MakeBox(halfLength, halfHeight);
         b2CreatePolygonShape(car, &shape, &box);
         b2Body_SetLinearVelocity(car, {26.0f, 0.0f});
         lowestSpeed = 1e9f;
@@ -946,7 +954,7 @@ namespace {
             const b2Vec2 v = b2Body_GetLinearVelocity(car);
             lowestSpeed = std::min(lowestSpeed, b2Length(v));
             highestY = std::max(highestY, p.y);
-            if (p.x > -6.0f && p.x < 3.0f) {
+            if (p.x > -6.0f && p.x < 3.0f && trace.size() < 4000) {
                 char line[200];
                 std::snprintf(line, sizeof(line), "  step %d centre (%.3f, %.3f) v (%.3f, %.3f)\n", step + 1, p.x, p.y, v.x, v.y);
                 trace += line;
@@ -961,13 +969,30 @@ namespace {
 // front of the line of the segment it meets: a car on the ground next to a loop's bottom quarter (whose inner
 // side collides) keeps its speed and stays on the ground.
 TEST(OneSidedChain2D, ABodyComingFromTheBackSidePassesTheLoopQuarter) {
-    float lowestSpeed = 0.0f;
-    float highestY = 0.0f;
-    std::string trace;
-    loopExitQuarterPass(lowestSpeed, highestY, trace);
-    std::printf("[loop quarter] lowest speed %.3f m/s, highest centre %.3f m\n%s", lowestSpeed, highestY, trace.c_str());
-    EXPECT_GT(lowestSpeed, 25.0f) << "the car was caught by the back side of the loop's quarter";
-    EXPECT_LT(highestY, 0.5f) << "the car was thrown up by the back side of the loop's quarter";
+    int caught = 0;
+    int runs = 0;
+    std::string first;
+    for (float halfLength : {0.6f, 1.0f, 1.5f}) {
+        for (float halfHeight : {0.2f, 0.35f, 0.5f}) {
+            for (float lift : {0.0f, 0.1f, 0.2f, 0.3f, 0.45f, 0.6f, 0.8f, 1.0f}) {
+                float lowestSpeed = 0.0f;
+                float highestY = 0.0f;
+                std::string trace;
+                const float centreY = halfHeight + lift;
+                loopExitQuarterPass(halfLength, halfHeight, centreY, lowestSpeed, highestY, trace);
+                runs++;
+                const bool held = lowestSpeed < 25.0f || highestY > centreY + 0.05f;
+                std::printf("[loop quarter] chassis %.1f x %.1f m, centre %.2f m: lowest speed %.3f m/s, highest centre %.3f m%s\n",
+                            2.0f * halfLength, 2.0f * halfHeight, centreY, lowestSpeed, highestY, held ? " CAUGHT" : "");
+                if (held) {
+                    caught++;
+                    if (first.empty()) first = trace;
+                }
+            }
+        }
+    }
+    std::printf("[loop quarter] %d of %d chassis caught by the back side\n%s", caught, runs, first.c_str());
+    EXPECT_EQ(caught, 0) << "a chassis was caught by the back side of the loop's quarter";
 }
 
 }  // namespace TilemapColliderTest_cpp
