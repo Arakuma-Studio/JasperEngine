@@ -236,6 +236,8 @@ void applySettings(const PlayerConfig& game) {
     Engine::setProjectUpdateTime(game.fixedTimestep);
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
+    // before the first scene's scripts
+    LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);
     if (!game.inputActions.empty()) InputActions::loadDefault(game.inputActions);
     // the String Tables' manifest when the game ships any (game-ui-localization.md D5)

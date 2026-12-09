@@ -369,6 +369,9 @@ void ScriptReloadService::applyLua(Checked& checked){
         for (const std::string& name : moduleNames(luaRel)) {
             if (!lua_reload::isModuleLoaded(L, name)) continue;
             const bool retire = retired.insert(lua_reload::chunkName(luaRel)).second;
+            // Shared Script Modules: every name holds the one module, which the script's reload or
+            // the first name's already patched (running the file again would run its top level twice)
+            if (!retire && LuaBinding::sharedScriptModules()) continue;
             lua_reload::Report report = lua_reload::reloadModule(L, name, luaRel, checked.code, retire);
             if (report.keptOld) {
                 keptOld = true;

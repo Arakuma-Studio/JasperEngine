@@ -7370,6 +7370,7 @@ void editor::Project::resetConfigs() {
     scriptDirs.clear();
     cxxStandard = defaultCxxStandard;
     changedPropertyDefaults = defaultChangedPropertyDefaults;
+    sharedScriptModules = false;
     physics2DEnabled = defaultPhysics2DEnabled;
     physics3DEnabled = defaultPhysics3DEnabled;
     runtimeShadersEnabled = defaultRuntimeShadersEnabled;
@@ -12028,6 +12029,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // C++ projects run Lua scripts too, through the plugin's initScripts
                 LuaBinding::clearLoadedProjectModules();
+                // Project Settings > Scripting > Shared Script Modules, for this whole Play
+                LuaBinding::setSharedScriptModules(sharedScriptModules);
                 // and the globals the last Play left
                 LuaBinding::beginPlaySession();
                 if (gametests::PlayData::get().beforeScripts) gametests::PlayData::get().beforeScripts();

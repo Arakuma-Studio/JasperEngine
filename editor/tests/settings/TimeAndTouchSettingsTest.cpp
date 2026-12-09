@@ -4,7 +4,8 @@
 // S95 REQ-12, REQ-13: Project Settings > Time (time.fixed_timestep, time.maximum_delta_time) and
 // Input > Simulate Touch From Mouse (input.simulate_touch_from_mouse) as rows, in project.yaml
 // (omitted at their defaults, so old projects load as before) and in every build's game.json, which
-// player::runGame applies before the first scene.
+// player::runGame applies before the first scene. Scripting > Shared Script Modules (#565) goes the
+// same way.
 
 #include "cook/GameConfig.h"
 #include "Project.h"
@@ -112,6 +113,36 @@ TEST(TimeAndTouchSettings, ReachTheGames){
     EXPECT_EQ(read.fixedTimestep, 1.0 / 120.0) << "every digit of the double";
     EXPECT_EQ(read.maximumDeltaTime, 0.1);
     EXPECT_TRUE(read.simulateTouchFromMouse);
+}
+
+TEST(TimeAndTouchSettings, SharedScriptModulesRowFileAndGames){
+    Project project;
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    std::string error;
+    const SettingRow* row = SettingsRegistry::get().find("scripting.shared_script_modules");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->get(ctx), mcp::Json(false)) << "off unless a project turns it on";
+    EXPECT_FALSE(row->set(ctx, mcp::Json("yes"), true, error));
+    EXPECT_FALSE(Stream::encodeProject(&project)["sharedScriptModules"]) << "off writes nothing";
+    ASSERT_TRUE(row->set(ctx, mcp::Json(true), true, error)) << error;
+    EXPECT_TRUE(project.isSharedScriptModules());
+
+    Project loaded;
+    Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(Stream::encodeProject(&project))), Workspace());
+    EXPECT_TRUE(loaded.isSharedScriptModules());
+    Project old;
+    Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
+    EXPECT_FALSE(old.isSharedScriptModules());
+
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    EXPECT_FALSE(editor::cook::makeGameConfig(old, target).toJson().contains("scripting")) << "a game with it off keeps its file";
+    player::PlayerConfig read;
+    ASSERT_TRUE(player::PlayerConfig::fromJson(editor::cook::makeGameConfig(project, target).toJson(), read, error)) << error;
+    EXPECT_TRUE(read.sharedScriptModules) << "every build's game.json carries it to runGame";
+    ASSERT_TRUE(player::PlayerConfig::fromJson(player::PlayerConfig().toJson(), read, error)) << error;
+    EXPECT_FALSE(read.sharedScriptModules);
 }
 
 }  // namespace TimeAndTouchSettingsTest_cpp

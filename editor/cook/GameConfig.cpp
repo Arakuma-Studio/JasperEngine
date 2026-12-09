@@ -90,6 +90,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.simulateTouchFromMouse = settings.isSimulateTouchFromMouse();
     game.fixedTimestep = settings.getFixedTimestep();
     game.maximumDeltaTime = settings.getMaximumDeltaTime();
+    game.sharedScriptModules = settings.isSharedScriptModules();
     game.inputActions = settings.getInputActionsEnginePath();
     game.navigation = settings.getNavigationSettings().settings;
     game.voxelMaxDimension = settings.getVoxelSettings().maxDimension;

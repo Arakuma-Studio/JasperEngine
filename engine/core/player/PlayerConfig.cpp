@@ -144,6 +144,8 @@ json PlayerConfig::toJson() const {
     // (only when set: a game at the defaults keeps its file)
     if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime)
         out["time"] = {{"fixedTimestep", fixedTimestep}, {"maximumDeltaTime", maximumDeltaTime}};
+    if (sharedScriptModules)
+        out["scripting"] = {{"sharedModules", true}};
     if (!localization.empty()) out["localization"] = localization;
     if (!shaderForkAssetsDir.empty()) out["shaderForkAssetsDir"] = shaderForkAssetsDir;
     if (gamepadCursor != GamepadCursorSettings()){
@@ -354,6 +356,10 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             for (size_t i = 0; i < 3 && i < foliage->size(); i++){
                 if ((*foliage)[i].is_number()) config.foliageDistanceScale[i] = (*foliage)[i].get<float>();
             }
+        }
+        if (const auto scripting = in.find("scripting"); scripting != in.end() && scripting->is_object()) {
+            const auto shared = scripting->find("sharedModules");
+            config.sharedScriptModules = shared != scripting->end() && shared->is_boolean() && shared->get<bool>();
         }
         if (const auto input = in.find("input"); input != in.end()) {
             config.inputDeadzone = input->value("deadzone", config.inputDeadzone);
