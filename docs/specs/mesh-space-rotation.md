@@ -432,7 +432,13 @@ player:setLayerMeshSpaceRotation("Upper Body", true)
   window's Reimport, `reimport_models`) gets `name_rules: 2` written into its sidecar when rules 2 map its bones
   otherwise than the rules it has; elsewhere nothing is written. A model that was in the project when it opened
   keeps rules 1 until then, and its humanoid notes say "Reimport the model to apply the current naming". A model
-  put back after a delete counts as an import. The Mesh Space Rotation warnings (R29, R37), the Fit To Skeleton
+  put back after a delete counts as an import.
+  - **Owner decision 2026-12-08:** a model copied into the project while no editor had it open is a new import
+    too. The asset database's cache of the last session tells it: a file it does not list (and not a listed asset
+    moved) is reported Added at the next open, and the editor applies what a file arriving with the project open
+    gets, after the load and before its first tool call. Without that cache (a first open, a fresh clone, a project
+    an older editor wrote, a read-only session) nothing tells what is new, and the rule above holds: those models
+    keep rules 1 and the note until a reimport. The Mesh Space Rotation warnings (R29, R37), the Fit To Skeleton
   of capsule shadows and other readings of a rig without a sidecar use the current rules.
 - **R14: an unknown layer is warned, not an error.** The Animator's setter and getter warn once per layer and
   ignore an unknown one (the getter returns false), as the Animation Player's and the Animator's other name
