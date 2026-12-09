@@ -55,8 +55,12 @@ namespace jasperengine::editor {
         // A folder below the project holding its own project.yaml: another project (a sample, a
         // test project), whose files are not this project's assets. Never ask it of the project root
         static bool isNestedProject(const std::filesystem::path& directory);
-        // isSkippedDirectory or isNestedProject: what a walk below the project root does not enter
+        // isSkippedDirectory, isNestedProject, an Excluded Folder or a non-asset folder at the
+        // project's top: what a walk below the project root does not enter
         static bool isSkippedDirectoryAt(const std::filesystem::path& directory);
+        // A folder name that holds no assets at the project's top, and only there (S27 R31): the
+        // recorder's Recordings and the editor's EditorSettings. The one list every walker reads
+        static bool isNonAssetTopLevelName(const std::string& name);
         // A directory that is one asset (T4's Name.terrainworld): the scan takes it whole and does not
         // enter it, so its files have no .meta
         static bool isFolderAsset(const std::string& name);
@@ -64,7 +68,7 @@ namespace jasperengine::editor {
         static std::filesystem::path identityFileOf(const std::filesystem::path& assetPath);
         // Files with a tracked extension that are not assets: project.yaml and the files the
         // editor generates in the project root (CMakeLists.txt, ProjectBuild.cmake, ...), and every
-        // file below the project's top EditorSettings folder (the editor's libraries)
+        // file below a non-asset folder at the project's top (isNonAssetTopLevelName)
         static bool isExcludedFile(const std::filesystem::path& projectRelative);
 
         // The extensions of a type, for docs and filters
