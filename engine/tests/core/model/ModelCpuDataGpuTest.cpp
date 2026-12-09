@@ -293,6 +293,8 @@ namespace {
         TempDir dir;
         std::vector<std::string> paths;
         std::vector<std::unique_ptr<tinygltf::Model>> sources;
+        // what the export's index says: a script reads the meshes (Read/Write on), the copies stay
+        bool keepCpuData = false;
 
         bool write(){
             for (int f = 0; f < (int)visitFileTable().size(); f++){
@@ -305,11 +307,12 @@ namespace {
                 }
             }
             std::vector<std::string> cooked = paths;
-            CookedModels::setProvider([cooked](const std::string& assetPath, CookedModelEntry& out){
+            const bool keep = keepCpuData;
+            CookedModels::setProvider([cooked, keep](const std::string& assetPath, CookedModelEntry& out){
                 for (int f = 0; f < (int)visitFileTable().size(); f++){
                     if (assetPath == std::string("models/visit_") + visitFileTable()[f].name + ".glb"){
                         out.file = cooked[(size_t)f];
-                        out.keepCpuData = false;
+                        out.keepCpuData = keep;
                         return true;
                     }
                 }
@@ -966,6 +969,53 @@ TEST_F(ModelCpuDataGpu, DISABLED_ViewLossRestoreCost){
     }
     visitFileTable() = kCircuitFiles;
 }
+
+// #900, #347: a scene off the engine when the view goes (a script or a transition keeps it), and
+// added back after: with the CPU copies kept and released, it holds no GPU object of the lost
+// context and draws its own bytes
+class ModelCpuDataDetachedGpu : public ModelCpuDataGpu, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(ModelCpuDataDetachedGpu, ASceneOffTheEngineAcrossAViewLossDrawsItsOwnBytes){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    const bool keep = GetParam();
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    files.keepCpuData = keep;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto kept = std::make_unique<VisitScene>();
+    ASSERT_TRUE(kept->load(1));
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    if (keep){
+        EXPECT_EQ(ModelCpuData::getReleasedBytes(), 0u);
+    }else{
+        ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+    }
+    // off the engine, alive; another scene shown
+    Engine::removeScene(&kept->scene);
+    VisitScene other;
+    Engine::setScene(&other.scene);
+    GpuEnvironment::drawFrames(2);
+
+    ModelCpuDataViewLoss::loseTheView();
+    GpuEnvironment::drawFrames(2);
+    Engine::removeScene(&other.scene);
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle()) << log.describeErrors();
+    ModelCpuDataViewLoss::expectNoLostContextBuffers(kept->scene, "added back after the view loss");
+    expectOwnSources(*kept, files, keep ? "copies kept, added back" : "copies released, added back");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << (keep ? "copies kept" : "copies released");
+    leaveVisit(kept);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+INSTANTIATE_TEST_SUITE_P(CpuCopies, ModelCpuDataDetachedGpu, ::testing::Values(true, false),
+                         [](const ::testing::TestParamInfo<bool>& info){ return info.param ? std::string("Kept") : std::string("Released"); });
 
 // #347 lead (2): a scene of released models kept off the screen across a view loss (Android drops
 // the EGL context) draws its own bytes, not a handle of the lost context that names another
