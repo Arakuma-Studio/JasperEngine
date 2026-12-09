@@ -1180,6 +1180,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/NativeNeeds.cpp
     ${EDITOR_DIR}/util/BackgroundRelease.cpp
     ${EDITOR_DIR}/util/ImePreedit.cpp
+    ${EDITOR_DIR}/util/DoubleClicks.cpp
     ${EDITOR_DIR}/util/PointerGestures.cpp
     ${EDITOR_DIR}/window/HierarchyKeys.cpp
     ${EDITOR_DIR}/reload/HotReloadService.cpp
@@ -2380,6 +2381,23 @@ else()
 
     if(JASPERENGINE_MINGW_RUNTIME)
         install(FILES ${JASPERENGINE_MINGW_RUNTIME}
+                CONFIGURATIONS ${JASPERENGINE_INSTALL_CONFIGURATIONS}
+                DESTINATION bin
+        )
+    endif()
+
+    # The Visual C++ runtime beside the editor (app-local): many PCs have none, and an older one
+    # installed by another program crashes this STL's std::mutex (MSVC 14.40+) before a log exists.
+    # The loader takes the copy beside the exe over System32's. The UCRT is part of Windows 10.
+    if(MSVC)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP ON)
+        set(CMAKE_INSTALL_UCRT_LIBRARIES OFF)
+        include(InstallRequiredSystemLibraries)
+        if(NOT CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+            message(FATAL_ERROR "No Visual C++ redistributable DLLs next to ${CMAKE_CXX_COMPILER}: "
+                                "install Visual Studio's C++ workload (VC\\Redist\\MSVC) to package the editor.")
+        endif()
+        install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
                 CONFIGURATIONS ${JASPERENGINE_INSTALL_CONFIGURATIONS}
                 DESTINATION bin
         )

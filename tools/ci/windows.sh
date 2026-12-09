@@ -63,6 +63,9 @@ step_editor() {
     rm -rf "$INSTALL"
     cmake --install "$EDITOR_TREE" --strip
     "$PY" tools/ci/check-notices.py --installed "$(ci_native "$INSTALL/bin")"
+    # every DLL the binaries import ships beside them or is Windows' own: a runner has the Visual C++
+    # runtime installed, so running the editor here cannot tell
+    "$PY" -I tools/ci/check-windows-imports.py "$(ci_native "$INSTALL/bin")"
     [[ -f "$INSTALL/bin/jasperengine-editor-cmd.exe" ]] || { echo "no jasperengine-editor-cmd.exe in $INSTALL/bin" >&2; exit 1; }
     ccache --show-stats 2>/dev/null | grep -E 'Hits|Misses' || true
 }

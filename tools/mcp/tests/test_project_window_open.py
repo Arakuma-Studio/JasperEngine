@@ -442,6 +442,49 @@ async def test_a_write_keeps_guid_references_unknown_keys_and_line_endings(ed: E
     await ui.frames(6)
 
 
+# ---- a real double click across slow frames (util/DoubleClicks.h) ----
+
+async def folder_clicks(slow_ms: int, apart_ms: int, label: str) -> bool:
+    """An editor whose every frame takes `slow_ms` longer (JASPER_TEST_FRAME_DELAY_MS), a folder of its
+    Project window, and ONE pair of real clicks `apart_ms` apart on it (no resend): whether the folder
+    opened, which only a double click does. ImGui's frame clock puts its three frames (press, release,
+    press) between the two presses."""
+    env = {"JASPER_TEST_FRAME_DELAY_MS": str(slow_ms)} if slow_ms else {}
+    async with Editor(create=True, xvfb="harness", ui_probe=True, env=env, label=label) as ed:
+        await ed.call("write_file", path="Folder/note.txt", content="a folder to open\n")
+        await ed.call("sync_files")
+        ui = Ui(ed)
+        await ui.focus_window("project")
+        rect = None
+        for _ in range(60):
+            rect = ed.ui_items().get("project.file.Folder")
+            if rect:
+                break
+            await ui.frames(2)
+        ed.check(rect, f"the Project window lists Folder: {sorted(ed.ui_items())[:30]}")
+        await ui.move(centre(ui, rect))
+        await ui_input.input_ready(ed)
+        ui.xdo("click", "--repeat", "2", "--delay", str(apart_ms), "1")
+        opened = ui_input.project_folder_open(ed, "Folder")
+        # (frames: each takes slow_ms; a double click opens the folder in the frame that takes it)
+        for _ in range(12):
+            if await opened():
+                return True
+            await ui.frames(2)
+        return False
+
+
+async def test_a_quick_double_click_opens_across_slow_frames(ed: Editor):
+    """Two clicks 100 ms apart, while every editor frame takes 250 ms: a double click (the user's
+    clicks were quick), though ImGui's frame clock puts 0.5 s between the presses"""
+    ed.check(await folder_clicks(250, 100, "double-click-slow"), "one quick double click opened the folder across slow frames")
+
+
+async def test_two_clicks_far_apart_are_not_a_double_click(ed: Editor):
+    """Two clicks 600 ms apart on fast frames: two single clicks, the folder stays shut"""
+    ed.check(not await folder_clicks(0, 600, "double-click-apart"), "two clicks 600 ms apart did not open the folder")
+
+
 # ---- the Hierarchy's timed refresh (S98 REQ-31) ----
 
 

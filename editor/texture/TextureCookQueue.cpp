@@ -840,6 +840,7 @@ void TextureCookQueue::startJobs(){
             if (!TextureCooker::plan(*cookCache, request, job->result.plan, job->result.error))
                 return;
             if (cookCache->has(job->result.plan.key) && cookCache->load(job->result.plan.key, job->result.record)){
+                job->result.record.sourceBytes = job->result.plan.analysis.bytes;
                 job->result.ok = true;
                 job->result.cacheHit = true;
                 return;
@@ -1242,6 +1243,7 @@ void TextureBatchCook::run(TextureCookCache& cache, const TextureProjectSettings
                     item.result.error = error;
                     item.result.plan = plan;
                 }else if (cache.has(plan.key) && cache.load(plan.key, item.result.record)){
+                    item.result.record.sourceBytes = plan.analysis.bytes;
                     item.result.ok = true;
                     item.result.cacheHit = true;
                     item.result.plan = plan;

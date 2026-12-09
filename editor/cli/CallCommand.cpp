@@ -130,12 +130,16 @@ struct Options {
     bool tokenSet = false;
     std::string project;          // absolute
     double timeout = DEFAULT_TIMEOUT_SECONDS;
+    // an explicit --timeout bounds a job the call waits for too; the default bounds only replies
+    bool timeoutSet = false;
     bool json = false;
     bool structured = false;
     bool quiet = false;
     bool dryRun = false;
     std::string imageDir = ".";
-    bool waitJob = false;
+    bool noWait = false;
+    // render_ui_frames watch: its job runs until Ctrl-C, which stops it
+    bool watching = false;
     bool help = false;
     // batch
     bool continueOnError = false;
@@ -200,12 +204,14 @@ void parseOptions(const std::vector<std::string>& args, size_t& i, Options& o, c
             const double seconds = std::strtod(text.c_str(), &end);
             if (!end || *end || !(seconds > 0)) throw UsageError("--timeout takes seconds (> 0)");
             o.timeout = seconds;
+            o.timeoutSet = true;
         } else if (name == "--json") o.json = flag();
         else if (name == "--structured") o.structured = flag();
         else if (name == "--quiet") o.quiet = flag();
         else if (name == "--dry-run") o.dryRun = flag();
         else if (name == "--image-dir") o.imageDir = CommandLine::absoluteArgPath(take()).string();
-        else if (name == "--wait-job") o.waitJob = flag();
+        else if (name == "--wait-job") (void)flag();   // waiting is the default; scripts still pass it
+        else if (name == "--no-wait") o.noWait = flag();
         else if (name == "--help") o.help = flag();
         else if (name == "--continue") o.continueOnError = flag();
         else if (name == "--atomic") o.atomic = flag();
@@ -214,7 +220,7 @@ void parseOptions(const std::vector<std::string>& args, size_t& i, Options& o, c
 }
 
 const std::vector<std::string> CALL_OPTIONS = {"--url", "--port", "--token", "--project", "--timeout", "--json", "--structured",
-                                                "--quiet", "--dry-run", "--image-dir", "--wait-job", "--help"};
+                                                "--quiet", "--dry-run", "--image-dir", "--wait-job", "--no-wait", "--help"};
 
 // ---------------------------------------------------------------- tool catalogue
 
@@ -469,7 +475,10 @@ void connect(Session& session, const Options& o, const char* executableName) {
             if (mcp::sameProjectPath(info.project, o.project)) match = &info;
         }
         if (match) attach(session, match->port, "/mcp", chooseToken(o, match), match);
-        else spawn(session, o.project, executableName);
+        else if (o.noWait) {
+            throw UsageError("--no-wait needs an editor that stays open: no editor has " + o.project + " open, and a one-shot "
+                             "editor closes after the call, stopping its jobs. Start one with --mcp-port, or drop --no-wait");
+        } else spawn(session, o.project, executableName);
     } else if (instances.size() == 1) {
         attach(session, instances[0].port, "/mcp", chooseToken(o, &instances[0]), &instances[0]);
     } else if (instances.empty()) {
@@ -534,6 +543,8 @@ struct CallOutcome {
     Json structured;
     Json images = Json::array();
     std::string error;
+    // the job the call waited for: {id, status}; status "running" when it gave up on it
+    Json job = nullptr;
 };
 
 std::string imageExtension(const std::string& mime) {
@@ -616,6 +627,7 @@ Json envelope(const CallOutcome& out, const Json& editor) {
         {"ok", ok}, {"exit_code", out.exit}, {"code", code ? Json(code) : Json(nullptr)},
         {"tool", out.tool}, {"text", out.text}, {"structured", out.structured}, {"images", out.images},
         {"error", out.error.empty() && ok ? Json(nullptr) : Json(out.error.empty() ? out.text : out.error)},
+        {"job", out.job},
         {"editor", editor.is_null() ? Json(nullptr) : editor}
     };
 }
@@ -669,30 +681,139 @@ Json toolCall(Session& session, const Options& o, const std::string& tool, const
     }
 }
 
-bool isRunningJob(const Json& structured) {
-    return structured.is_object() && structured.contains("job_id") && structured["job_id"].is_string() &&
-           structured.value("status", "") == "running";
+using SteadyClock = std::chrono::steady_clock;
+
+// A call returns once the jobs it started have ended (owner decision 2026-12-08): a one-shot editor
+// stops them when it closes, and an attached caller would read "done" from a 0 exit. The default
+// --timeout bounds replies only; an explicit one bounds the whole call, its jobs included.
+SteadyClock::time_point jobDeadline(const Options& o, SteadyClock::time_point callStart) {
+    if (!o.timeoutSet) return SteadyClock::time_point::max();
+    return callStart + std::chrono::milliseconds(static_cast<long long>(o.timeout * 1000.0));
 }
 
-// --wait-job: polls get_job every 500 ms until the job ends; Ctrl-C cancels it (exit 3)
-CallOutcome waitForJob(Session& session, const Options& o, CallOutcome started) {
-    const std::string jobId = started.structured["job_id"].get<std::string>();
-    if (!o.quiet) std::fprintf(stderr, "[call] waiting for job %s\n", jobId.c_str());
-    while (true) {
-        for (int i = 0; i < 5 && !interruptFlag; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (interruptFlag) {
-            interruptFlag = false;
+// The job a successful reply started or joined: its job_id, unless the reply says it already ended
+// (get_job and cancel_job name jobs they did not start)
+std::string startedJob(const std::string& tool, const Json& structured) {
+    if (tool == "get_job" || tool == "cancel_job" || !structured.is_object() || !structured.contains("job_id") ||
+        !structured["job_id"].is_string()) {
+        return {};
+    }
+    const std::string status = structured.value("status", "running");
+    return status == "running" ? structured["job_id"].get<std::string>() : std::string();
+}
+
+// the ids of the jobs running in the editor (get_job without job_id)
+std::vector<std::string> runningJobs(Session& session, const Options& o) {
+    std::vector<std::string> ids;
+    const CallOutcome listed = outcomeOf(o, "get_job", toolCall(session, o, "get_job", Json::object()));
+    if (listed.exit != Ok || !listed.structured.is_object()) return ids;
+    for (const Json& job : listed.structured.value("jobs", Json::array())) {
+        if (job.is_object() && job.value("status", "") == "running" && job.contains("job_id") && job["job_id"].is_string()) {
+            ids.push_back(job["job_id"].get<std::string>());
+        }
+    }
+    return ids;
+}
+
+std::string jobLabel(const Json& state, const std::string& jobId) {
+    const std::string title = state.is_object() ? state.value("title", std::string()) : std::string();
+    return "job " + jobId + (title.empty() ? std::string() : " (" + title + ")");
+}
+
+std::string progressText(const Json& state) {
+    std::string text;
+    if (state.contains("progress") && state["progress"].is_number()) {
+        text = std::to_string(static_cast<int>(100.0 * state["progress"].get<double>())) + "%";
+    }
+    const std::string message = state.value("message", std::string());
+    if (!message.empty()) text += (text.empty() ? "" : " ") + message;
+    return text;
+}
+
+// Polls get_job until the job ends (every 500 ms; its progress to stderr as it changes, at most
+// every 2 s). Past `deadline`, or on Ctrl-C: exit 3 with job {id, status:"running"}; a one-shot
+// editor is asked to cancel it first (closing would stop it anyway), an attached one keeps it.
+CallOutcome waitForJob(Session& session, const Options& o, const std::string& tool, const std::string& jobId,
+                       SteadyClock::time_point deadline) {
+    // Ctrl-C and a timeout stop the job when nobody else can reach it (a one-shot editor), or when it
+    // is a watch; an attached editor keeps it for whoever polls it
+    const bool stops = session.spawned != nullptr || o.watching;
+    const Json pid = session.editor.is_object() && session.editor.contains("pid") ? session.editor["pid"] : Json();
+    const std::string editorName = "the editor" + (pid.is_number_integer() ? " (pid " + pid.dump() + ")" : std::string());
+    Json last = Json::object();
+    std::string lastProgress;
+    SteadyClock::time_point lastPrinted{};
+    bool announced = false;
+    auto gaveUp = [&](bool interrupted) {
+        CallOutcome out;
+        out.exit = Connection;
+        out.tool = tool;
+        out.structured = last;
+        out.job = Json{{"id", jobId}, {"status", "running"}};
+        const std::string label = jobLabel(last, jobId);
+        const std::string why = interrupted ? "interrupted" : "--timeout " + Json(o.timeout).dump() + " s ran out";
+        if (stops) {
+            Options brief = o;
+            brief.timeout = 10.0;
             try {
-                toolCall(session, o, "cancel_job", Json{{"job_id", jobId}});
+                toolCall(session, brief, "cancel_job", Json{{"job_id", jobId}});
             } catch (const ClientError&) {
             }
-            throw Failure{Connection, "interrupted: asked the editor to cancel job " + jobId};
+            out.error = why + ": asked the editor to cancel " + label + ", still running" +
+                        (interrupted ? std::string() : ". Pass a larger --timeout, or none to wait until it ends");
+        } else {
+            out.error = why + ": " + label + " is still running in " + editorName + ". Poll get_job with job_id \"" + jobId +
+                        "\" until it ends, or stop it with cancel_job";
         }
-        CallOutcome polled = outcomeOf(o, "get_job", toolCall(session, o, "get_job", Json{{"job_id", jobId}}));
+        out.text = out.error;
+        return out;
+    };
+    for (bool first = true;; first = false) {
+        if (!first) {
+            for (int i = 0; i < 5 && !interruptFlag; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (interruptFlag) {
+            interruptFlag = false;
+            return gaveUp(true);
+        }
+        const SteadyClock::time_point now = SteadyClock::now();
+        if (now >= deadline) return gaveUp(false);
+        Options poll = o;
+        if (deadline != SteadyClock::time_point::max()) {
+            poll.timeout = std::max(0.1, std::min(o.timeout, std::chrono::duration<double>(deadline - now).count()));
+        }
+        CallOutcome polled;
+        try {
+            polled = outcomeOf(o, "get_job", toolCall(session, poll, "get_job", Json{{"job_id", jobId}}));
+        } catch (const ClientError& e) {
+            if (interruptFlag) continue;
+            if (std::string(e.what()).find(" timed out after ") != std::string::npos && SteadyClock::now() >= deadline) {
+                return gaveUp(false);
+            }
+            throw;
+        }
         if (polled.exit != Ok) return polled;
         const std::string status = polled.structured.value("status", "");
-        if (status == "running") continue;
-        polled.tool = started.tool;
+        if (status == "running") {
+            last = polled.structured;
+            if (!o.quiet) {
+                if (!announced) {
+                    announced = true;
+                    std::fprintf(stderr, "[call] waiting for job %s (%s); %s\n", jobId.c_str(), last.value("title", std::string()).c_str(),
+                                 stops ? "Ctrl-C cancels it"
+                                         : ("Ctrl-C stops waiting; the job keeps running in " + editorName).c_str());
+                }
+                const std::string progress = progressText(last);
+                if (!progress.empty() && progress != lastProgress && now - lastPrinted >= std::chrono::seconds(2)) {
+                    std::fprintf(stderr, "[job %s] %s\n", jobId.c_str(), progress.c_str());
+                    lastProgress = progress;
+                    lastPrinted = now;
+                }
+            }
+            continue;
+        }
+        polled.tool = tool;
+        polled.job = Json{{"id", jobId}, {"status", status}};
         if (status != "succeeded") {
             polled.exit = ToolError;
             polled.error = "job " + jobId + " " + status + (polled.text.empty() ? "" : ": " + polled.text);
@@ -701,6 +822,69 @@ CallOutcome waitForJob(Session& session, const Options& o, CallOutcome started) 
         }
         return polled;
     }
+}
+
+// The rule for one call: unless --no-wait, wait for the jobs its reply names, and, in a one-shot
+// editor given `before`, for every job that started during it and is not in `before` (an import, a
+// cook it set off: nothing else uses that editor). The reply's outcome stands unless a job did not
+// succeed.
+CallOutcome finishJobs(Session& session, const Options& o, CallOutcome out, const std::vector<std::string>& jobIds,
+                       const std::vector<std::string>* before, SteadyClock::time_point deadline) {
+    if (o.noWait || out.exit != Ok) return out;
+    std::vector<std::string> waited = before ? *before : std::vector<std::string>();
+    auto follow = [&](const std::string& jobId, bool fromReply) {
+        if (jobId.empty() || std::find(waited.begin(), waited.end(), jobId) != waited.end()) return true;
+        waited.push_back(jobId);
+        CallOutcome ended = waitForJob(session, o, out.tool, jobId, deadline);
+        const bool succeeded = ended.exit == Ok || ended.toolExit;
+        if (fromReply || !succeeded) {
+            if (!fromReply) ended.structured = Json{{"reply", out.structured}, {"job", ended.structured}};
+            out = std::move(ended);
+        }
+        return succeeded;
+    };
+    for (const std::string& jobId : jobIds) {
+        if (!follow(jobId, true)) return out;
+    }
+    if (!session.spawned || !before) return out;
+    while (true) {
+        bool any = false;
+        for (const std::string& jobId : runningJobs(session, o)) {
+            if (std::find(waited.begin(), waited.end(), jobId) != waited.end()) continue;
+            any = true;
+            if (!follow(jobId, false)) return out;
+        }
+        if (!any) return out;
+    }
+}
+
+// Without an explicit --timeout, a tool that waits for its job up to its own timeout_seconds (given,
+// else its schema's default) gets that long and a margin to reply: the default must not end the
+// call while the tool is about to hand over a running job.
+double replyTimeout(const Session& session, const Options& o, const std::string& tool, const Json& arguments) {
+    if (o.timeoutSet) return o.timeout;
+    Json own = arguments.is_object() && arguments.contains("timeout_seconds") ? arguments["timeout_seconds"] : Json();
+    if (!own.is_number()) {
+        if (const Json* def = session.catalog.find(tool)) {
+            const Json schema = closedSchema(*def);
+            if (schema.contains("properties") && schema["properties"].contains("timeout_seconds")) {
+                own = schema["properties"]["timeout_seconds"].value("default", Json());
+            }
+        }
+    }
+    constexpr double REPLY_MARGIN_SECONDS = 30.0;
+    return own.is_number() ? std::max(o.timeout, own.get<double>() + REPLY_MARGIN_SECONDS) : o.timeout;
+}
+
+// one tool call under the rule
+CallOutcome callAndFinish(Session& session, const Options& o, const std::string& tool, const Json& arguments) {
+    const SteadyClock::time_point start = SteadyClock::now();
+    std::vector<std::string> before;
+    if (session.spawned && !o.noWait) before = runningJobs(session, o);
+    Options request = o;
+    request.timeout = replyTimeout(session, o, tool, arguments);
+    CallOutcome out = outcomeOf(o, tool, toolCall(session, request, tool, arguments));
+    return finishJobs(session, o, out, {startedJob(tool, out.structured)}, &before, jobDeadline(o, start));
 }
 
 // ---------------------------------------------------------------- help
@@ -813,15 +997,18 @@ void printUsage(const std::string& exe, const Catalog& catalog) {
         << "  --token T        bearer token (else JASPER_MCP_TOKEN, else the editor's mcp_http_token file)\n"
         << "  --project DIR    the editor that has DIR open, else a one-shot headless editor on it\n"
         << "                   (it closes after the command and does not save on its own)\n"
-        << "  --timeout S      seconds per call (default " << DEFAULT_TIMEOUT_SECONDS << "); then exit 3\n"
+        << "  --timeout S      give up after S seconds (exit 3); default " << DEFAULT_TIMEOUT_SECONDS << " s for the tool's reply,\n"
+        << "                   no limit while a job this call started is running\n"
         << "  --json           one JSON envelope line per call on stdout\n"
         << "  --structured     print structuredContent instead of the text\n"
         << "  --quiet          no progress or status lines on stderr\n"
         << "  --dry-run        print {tool, arguments} after validation; contacts no editor\n"
         << "  --image-dir D    where images are written (default .): <tool>-<n>.png\n"
-        << "  --wait-job       wait for a job the call started (get_job) and print its end\n\n"
+        << "  --no-wait        return a job the call started while it still runs (an editor that stays open\n"
+        << "                   only); else the call waits for it and prints its end (--wait-job: the default)\n\n"
         << "Without --url/--port/--project, JASPER_MCP_URL or the only running editor is used.\n"
-        << "Exit codes: 0 ok, 1 the tool reported an error, 2 usage, 3 connection or timeout, 4 internal; a successful\n"
+        << "Exit codes: 0 ok, 1 the tool or its job reported an error, 2 usage, 3 connection, timeout or Ctrl-C (the\n"
+        << "--json envelope's job {id, status:\"running\"} when a job was still running), 4 internal; a successful\n"
         << "result's cli_exit is the exit code instead (apply_palette --measure-only: 3 fixable, 4 needs_person).\n\n";
     std::map<std::string, std::vector<std::string>> groups;
     std::vector<std::string> order;
@@ -939,10 +1126,18 @@ int runCall(const std::vector<std::string>& args, const char* executableName) {
             for (const std::string& e : errors) message += "\n  " + e;
             throw UsageError(message);
         }
-        CallOutcome out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
-        const bool watchingUi = tool == "render_ui_frames" && arguments.value("watch", false);
-        if (watchingUi && out.exit == Ok && isRunningJob(out.structured)) print(o, out, session.editor);
-        if ((o.waitJob || watchingUi) && out.exit == Ok && isRunningJob(out.structured)) out = waitForJob(session, o, out);
+        o.watching = tool == "render_ui_frames" && arguments.value("watch", false);
+        CallOutcome out;
+        if (o.watching) {
+            out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
+            const std::string jobId = out.exit == Ok ? startedJob(tool, out.structured) : std::string();
+            if (!jobId.empty()) {
+                print(o, out, session.editor);
+                out = waitForJob(session, o, tool, jobId, SteadyClock::time_point::max());
+            }
+        } else {
+            out = callAndFinish(session, o, tool, arguments);
+        }
         print(o, out, session.editor);
         return out.exit;
     } catch (const UsageError& e) {
@@ -1056,6 +1251,9 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
 
         int worst = Ok;
         if (o.atomic) {
+            const SteadyClock::time_point start = SteadyClock::now();
+            std::vector<std::string> before;
+            if (session.spawned && !o.noWait) before = runningJobs(session, o);
             Json calls = Json::array();
             for (const BatchLine& line : lines) calls.push_back(Json{{"tool", line.tool}, {"arguments", line.arguments}});
             CallOutcome whole = outcomeOf(o, "batch", toolCall(session, o, "batch", Json{{"calls", calls}, {"undo_group", true},
@@ -1075,6 +1273,9 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
                 out.exit = item.value("ok", false) ? Ok : ToolError;
                 if (out.exit != Ok) out.error = out.text;
                 if (k + 1 == results.size()) out.images = whole.images;   // the batch result carries them all
+                // each line's job, then (after the last) whatever else the batch started
+                out = finishJobs(session, o, out, {startedJob(out.tool, out.structured)}, k + 1 == results.size() ? &before : nullptr,
+                                 jobDeadline(o, start));
                 print(o, out, session.editor);
                 worst = std::max(worst, out.exit);
             }
@@ -1091,7 +1292,7 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
                 worst = std::max(worst, skipped.exit);
                 continue;
             }
-            CallOutcome out = outcomeOf(o, line.tool, toolCall(session, o, line.tool, line.arguments));
+            CallOutcome out = callAndFinish(session, o, line.tool, line.arguments);
             print(o, out, session.editor);
             worst = std::max(worst, out.exit);
             if (out.exit != Ok && !out.toolExit && !o.continueOnError) break;
@@ -1223,13 +1424,15 @@ int CallCommand::runCalls(const std::string& project, const std::vector<std::pai
         connect(session, o, executableName);
         int worst = Ok;
         for (const auto& [tool, arguments] : calls) {
-            CallOutcome out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
+            CallOutcome out = callAndFinish(session, o, tool, arguments);
             CallResult r;
             r.tool = tool;
             r.exit = out.exit;
             r.ok = out.exit == Ok;
             r.text = out.exit == Ok ? out.text : (out.error.empty() ? out.text : out.error);
-            r.structured = out.structured;
+            // a job waited for: its result is what the tool's own reply would have held
+            r.structured = out.job.is_object() && out.structured.is_object() && out.structured.contains("result") ? out.structured["result"]
+                                                                                                                 : out.structured;
             results.push_back(std::move(r));
             worst = std::max(worst, out.exit);
             if (out.exit != Ok && !continueOnError) break;
