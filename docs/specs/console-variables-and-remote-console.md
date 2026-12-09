@@ -111,8 +111,9 @@ section 3.
   (`string`, `int`, `float`, `bool`, `enum`, `vector3`), `defaultValue` (typed text; empty means `""`,
   `0`, `false`, the first choice or `0,0,0`), `min`/`max` (int, float), `choices` (enum, required),
   `description`, `cheat`, `ownerTag`, `onChanged(value, previous)`. A variable is an entry of the
-  command registry: its name cannot be another command's or alias (refused naming the holder, as
-  commands are), re-adding a game variable of the same name replaces it and keeps the current value
+  command registry: its name cannot be another command's name or alias, and a command cannot take a
+  variable's name (both refused naming the holder: *'speed' is taken by the command 'speed' (remove it
+  first)*), re-adding a game variable of the same name replaces it and keeps the current value
   when it still parses (a script reload keeps a tuned value), and it is removed by `remove`,
   `removeByTag`, `removeOwned` like a command. A default outside the range or not a choice is refused.
 - **R2 Read.** The bare name prints one line, `player.jump = 4.5 (default 4, float 1..20) - jump height`,
@@ -159,13 +160,17 @@ section 3.
   names without a dot under **General**), groups and rows sorted by name. A row: a dot when off its
   default, the name, a control (Bool: an On/Off toggle; Enum: a button that steps to the next choice;
   Int/Float with a finite range: a slider and the value; other numbers, String and Vector3: a text
-  field applied on Enter), and **Reset**. A **Reset All** button and a filter field head the tab. Every
-  edit runs the same console line (`name value`, `reset name`) with `Source::Overlay`, so the gate,
-  clamping, cheats and callbacks are the console's. With Console Commands off the tab shows *Console
-  commands are off (Project Settings > Debug > Console Commands)* instead of rows.
-- **R13 Refresh cost.** The tab rebuilds its rows only when the set of variables changes and updates a
-  row's value only when that variable changed (registry and value generation counters checked once a
-  frame while the tab shows); nothing runs while another tab or nothing shows.
+  field applied on Enter; a vector3's spaces are dropped), and **Reset**. A **Reset All** button and a
+  filter field head the tab. Every edit runs the variable's own line (`name value`: Reset sets the
+  default, a toggle the next value) with `Source::Overlay`, so the gate, clamping, cheats and callbacks
+  are the console's. Never `reset` or `toggle`: a game command of that name would run instead (a game
+  command may shadow a built-in; nothing shadows a variable's own name). A refused edit shows its reason
+  in the tab. With Console Commands off the tab shows *Console commands are off (Project Settings >
+  Debug > Console Commands)* instead of rows.
+- **R13 Refresh cost.** The tab rebuilds its rows only when the set of variables changes; when a value
+  changes it compares each row's shown text and touches only the rows that differ (registry and value
+  generation counters checked once a frame while the tab shows); nothing runs while another tab or
+  nothing shows.
 
 ### Functional: Lua
 
@@ -190,7 +195,13 @@ section 3.
   `{"id": n, "complete": "<line>", "cursor": c}` answer `{"id": n, "completion": {replacement,
   candidates, start}}`. Lines run on the main thread with `console::execute(line, Source::Agent)`,
   once a frame (at most 8 requests a frame), so the Console Commands gate applies (`disabled`). A
-  request line over 64 KB or malformed JSON gets `{"id": n, "error": "..."}`.
+  request line over 64 KB or malformed JSON gets `{"id": n, "error": "..."}`. A client must send its
+  token line within 2 s or it is closed (the listener serves one client at a time; a client trickling
+  bytes cannot hold it). **Answers are authoritative:** a request the main thread has not taken within
+  5 s (a breakpoint, a load, an app in the background) is withdrawn and answered *... it did not run*,
+  and a request whose client closed before the main thread took it is withdrawn; neither ever runs. A
+  request taken is answered however long it runs; a client gone meanwhile leaves no answer behind. A
+  player that cannot listen logs `Remote console: cannot listen: <why>`.
 - **R16 Release players.** The listener, its thread and the web entry point are compiled only when
   `JASPERENGINE_REMOTE_CONSOLE` is on (default: where the profiler is on by default: the editor, the unit
   tests, Debug and Development Builds). A release player given a token opens nothing and logs
@@ -200,12 +211,22 @@ section 3.
   "command"} | {"id", "complete", "cursor"}}` the editor queues, and posts the answer to
   `POST /__jasper/console`, then polls at once for the next.
 - **R18 Fresh token per run.** Every device run gets a new 128-bit random token (hex). It never appears
-  in a process's command line on this computer: the host player gets it in the environment variable
-  `JASPERENGINE_REMOTE_CONSOLE`, the iOS Simulator app through `SIMCTL_CHILD_JASPERENGINE_REMOTE_CONSOLE`,
-  Android through the system property `debug.jasperengine.console` (cleared once ready, with
-  `debug.jasperengine.args`; the Android player turns it into `--remote-console`), the web page
-  through `editor-token=` in its URL. Players read `--remote-console` first, then the environment
-  variable.
+  in a process's command line, a system property or anything another process or app can read:
+  - Host player: the environment variable `JASPERENGINE_REMOTE_CONSOLE` (another user cannot read a
+    process's environment); the player reads it, then removes it, so processes it starts do not inherit it.
+  - iOS Simulator app: its environment through `SIMCTL_CHILD_JASPERENGINE_REMOTE_CONSOLE`.
+  - Android: a file, `files/.je-remote-console` of the app's own data folder. The editor writes the token
+    to a file in a host folder only its user can enter, pushes it to the device's `/data/local/tmp/jasper/`
+    (which apps cannot read), and copies it with `run-as <package> sh -c 'umask 077 && cat ...'` (a
+    Development Build's package is debuggable), then deletes the pushed copy: the token is in no argument
+    on either side. The player takes it only when the file is its own user's and has no group or other
+    permission bits, and deletes it once read (`console::remote::takeTokenFile`); a run-as refusal fails
+    the run's console requests with the reason.
+  - Web page: never in its URL (a browser's command line). The URL carries a one-shot launch code
+    (`editor-launch=`) the page trades for the token with `POST /__jasper/claim`; a second claim of the
+    code means another process traded it first, and the token is revoked (every post refused) with an
+    error line in the run's log.
+  Players read `--remote-console` first, then the environment variable.
 - **R19 Web server token.** With a token set, `WebServe` refuses every POST (`log`, `screenshot`,
   `console`) without the header `X-Jasper-Token: <token>` (403): another process can no longer take the
   page's queued commands or post results. The reporter sends it.
@@ -216,12 +237,21 @@ section 3.
   - Web: queue the request, wait for its `/__jasper/console` answer by id.
   - Before the port line arrives the call waits for it (within the timeout); a release player's line
     fails at once with *... is a release player: it has no remote console (build_project development:
-    true)*; no line in 10 s fails with *... opened no remote console: is it a development build started
-    by run_build or Build And Run?*.
+    true)*, a `Remote console: cannot listen:` line fails at once with its reason; no line in 10 s fails
+    with *... opened no remote console: is it a development build started by run_build or Build And Run?*.
+  - The player answers *did not run* within 5 s when it did not take a line (R15), so silence past the
+    editor's 10 s means it took the line: that error says it may have run. The web page answers at once
+    (a page still loading answers that the line did not run); a request the page never took is
+    withdrawn when the editor gives up and never runs.
 - **R21 Every Run Device kind.** Host (Linux, Windows, macOS), Android device, Android emulator, iOS
-  Simulator and browser are covered. Physical iOS devices are not a Run Device kind.
+  Simulator and browser are covered, on every build route of a development player: prebuilt runtimes,
+  CMake compiles (`JASPERENGINE_PROFILER_DEFAULT`), Android Studio projects (R22) and the Xcode workspace
+  (whose export defines `JASPERENGINE_REMOTE_CONSOLE=1` for a Development or Debug build;
+  `RemoteConsole.cpp` is in the template and compiles to nothing without it). Physical iOS devices are
+  not a Run Device kind.
 - **R22 Android permission.** A Development Build's Android package declares `INTERNET` (a normal
-  permission: no prompt) so the player can open its loopback listener; release packages keep exactly
+  permission: no prompt) so the player can open its loopback listener, on both routes: the prebuilt
+  packager and the Android Studio project the compiled route writes; release packages keep exactly
   the project's permissions.
 
 ### Functional: the Console window
@@ -246,9 +276,10 @@ section 3.
   lazy rule); no per-frame work without a variable tab open. A player without a token opens no socket
   and starts no thread; the frame checks one atomic. Release players compile none of it.
 - **R26 Budgets.** A variable set through the console ≤ 20 µs without callbacks on the desktop reference
-  (`ConsoleCommandsBench.VariableSet`). Remote round trip of `help`: ≤ 50 ms on this computer and the
-  iOS Simulator, ≤ 250 ms on a USB Android device, ≤ 1 s on the web (the page polls every 500 ms, and
-  at once after an answer). The main thread runs at most 8 remote requests a frame.
+  (`ConsoleCommandsBench.VariableSet`). Remote round trip of `help` over the loopback listener ≤ 50 ms
+  on this computer (`RemoteConsole.LoopbackRoundTripBudget`, enforced with `JASPER_TEST_PERF_SLACK`).
+  Targets without a CI device: ≤ 250 ms on a USB Android device, ≤ 1 s on the web (the page polls every
+  500 ms, and at once after an answer). The main thread runs at most 8 remote requests a frame.
 
 ### Editor UX (human)
 
@@ -394,6 +425,10 @@ does not exist, plus the reason given.
   (R15 shapes, `disabled` through the gate), `RemoteConsole.LoopbackListenerNeedsTheToken` (a real
   loopback client: wrong token closed, right one answered after `serviceRequests`, the port line
   logged, the token never logged).
+- **AC10b** `RemoteConsole.HeldMainThreadOrGoneClientDropsTheLine`, `RemoteConsole.StalledClientCannotHoldTheListener`,
+  `RemoteConsole.TokenFileOnlyWhenPrivate`, `RemoteConsole.LoopbackRoundTripBudget` (R15, R18, R26);
+  `editor/tests/export/AndroidIconsTest.cpp` `AndroidProject.DevelopmentManifestDeclaresInternet` and
+  `editor/tests/export/AppleTemplatesTest.cpp` `AppleTemplates.DevelopmentXcodeBuildsHaveTheRemoteConsole` (R21, R22).
 - **AC11** `engine/tests/core/player/LaunchOptionsTest.cpp` `RemoteConsoleTokenFromOptionOrEnvironment`
   (R18, R33).
 - **AC12** `editor/tests/platform/DeviceConsoleTest.cpp`: `DeviceConsole.PortLineAndReleaseLine`,
@@ -429,9 +464,8 @@ does not exist, plus the reason given.
 
 ## 9. Risks & defaults
 
-- **Token on Android.** `debug.*` properties are readable by apps on the device until cleared at ready.
-  Default: accepted; the listener is on the device's loopback, and only for development builds the
-  developer installed.
+- **Compiled Android development builds that are not debuggable.** The token's route needs `run-as`.
+  Default: the run's console requests fail at once naming it; the game runs without a remote console.
 - **Web latency.** Background tabs throttle timers. Default: accepted; the 10 s timeout names it.
 - **A variable named like a future built-in.** Default: built-ins stay shadowable (the commands' rule);
   `find`, `differences`, `reset`, `toggle` warn once when a game takes them.
@@ -448,5 +482,13 @@ does not exist, plus the reason given.
 - **The Android token is a property of its own** (`debug.jasperengine.console`), not a word of
   `debug.jasperengine.args`: the run's options stay what the developer gave, and a player that
   predates the remote console never sees an option it does not know.
+- **The review's fixes** (after the first implementation): the Android token moved from the
+  `debug.jasperengine.console` property (every app reads `debug.*`) to a private file written by `run-as`
+  (R18); the web token left the page's URL for a one-shot launch code (R18); answers became
+  authoritative with a 5 s queue wait under the editor's 10 s (R15, R20); the token line has a 2 s
+  deadline (R15); the Variables tab sets values through the variable's own line, not `reset`/`toggle`
+  (R12); a variable and a command no longer take each other's name (R1); compiled Android projects and
+  Xcode workspace builds got the remote console (R21, R22). The token comes from the OS's cryptographic
+  source (`getrandom`, `arc4random_buf`, `BCryptGenRandom`), not `std::random_device`.
 - **`setVariable` from code is silent** (R4): a script that writes a variable every frame must not
   fill the log; the console line, the overlay and agents keep the echo and the printed line.

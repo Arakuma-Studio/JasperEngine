@@ -196,10 +196,12 @@ editor: the Console window's device strip has a **Command** field next to Stop a
 completes from the device, Up/Down recall), and agents call `eval_lua {command, device}`. The output
 comes back in the device's log (category `device`). The player listens on 127.0.0.1 only, at a port it
 says in its log (`Remote console: listening on 127.0.0.1:<port>`), and answers only the editor's run:
-each run gets a fresh token that never appears on a command line (the environment on this computer and
-the iOS Simulator, a cleared system property on Android, the page's URL on the web). Android goes
-through `adb forward`; the web page relays the lines through the editor's web server. Console Commands
-gates the lines as it gates agents. A release player has no remote console (`--remote-console` is
+each run gets a fresh token that no other process can read (the environment on this computer and the
+iOS Simulator, a file in the app's private folder on Android, traded for a one-shot launch code by the
+web page). Android goes through `adb forward`; the web page relays the lines through the editor's web
+server. Console Commands gates the lines as it gates agents. An answer is final: a line the game did
+not take within 5 s (held at a breakpoint, loading, in the background) says it did not run, and it
+never runs later. A release player has no remote console (`--remote-console` is
 ignored there and it logs that it has none); build a Development Build.
 
 ## 5. The stats panel
