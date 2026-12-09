@@ -66,7 +66,7 @@ async def test_prefab_and_entity_script_properties(ed: Editor):
     ed.check(reference.get("id") == target and not reference.get("missing"), "entity property resolves its target")
     await ed.call("set_properties", entity=entity, values={"script": {"scripts[0].brick": None}})
     cleared = (await ed.call("list_scripts", entity=entity))["scripts"][0]
-    ed.check(not prop(cleared, "brick")["value"].get("guid"), "None clears a prefab property")
+    ed.check_eq(prop(cleared, "brick")["value"], None, "None clears a prefab property; it reads as null, as an unset GameObject")
     await ed.call("set_properties", entity=entity,
                   values={"script": {"scripts[0].brick": "prefabs/ScriptBrick.prefab"}})
     restored = (await ed.call("list_scripts", entity=entity))["scripts"][0]

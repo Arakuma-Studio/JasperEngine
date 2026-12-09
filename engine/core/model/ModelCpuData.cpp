@@ -28,6 +28,8 @@ namespace {
         std::string filename;
         std::string poolKey;
         bool released = false;
+        // its file could not give the bytes back (changed or gone): said once, never read again
+        bool failed = false;
         uint64_t bytes = 0;
     };
 
@@ -50,6 +52,7 @@ namespace {
     std::string lastRead;
     std::atomic<size_t> pendingCount{0};
     std::atomic<size_t> releasedCount{0};
+    std::atomic<size_t> rereadCount{0};
     std::atomic<uint64_t> releasedBytes{0};
 
     // an entry whose parse is gone leaves the counts (restored ones are in neither)
@@ -193,11 +196,17 @@ bool ModelCpuData::ensure(const std::shared_ptr<tinygltf::Model>& parse, const c
         auto it = entries().find(parse.get());
         if (it == entries().end() || !it->second.released)
             return true;
+        if (it->second.failed)
+            return false;
         filename = it->second.filename;
         bytes = it->second.bytes;
     }
-    if (!restore(*parse, filename))
+    rereadCount++;
+    if (!restore(*parse, filename)){
+        std::lock_guard<std::mutex> lock(stateMutex());
+        entries()[parse.get()].failed = true;
         return false;
+    }
     std::lock_guard<std::mutex> lock(stateMutex());
     Entry& entry = entries()[parse.get()];
     entry.released = false;     // bytes != 0 from here on: never released again
@@ -222,13 +231,32 @@ bool ModelCpuData::ensure(const MeshComponent& mesh, const char* reader){
         if (!buffer.isDataReleased())
             continue;
         std::shared_ptr<tinygltf::Model> parse = std::static_pointer_cast<tinygltf::Model>(std::const_pointer_cast<void>(buffer.getShareOwner().lock()));
-        if (!parse || !ensure(parse, reader)){
+        if (!parse){
             Log::error("Mesh buffer '%s' lost its model's data", buffer.getName().c_str());
             return false;
         }
+        // (a file that could not be read again said so once)
+        if (!ensure(parse, reader))
+            return false;
         std::vector<unsigned char>& data = parse->buffers[(size_t)buffer.getModelBuffer()].data;
         if (buffer.getModelOffset() + buffer.getSize() > data.size()){
-            Log::error("Mesh buffer '%s' does not fit the file read again", buffer.getName().c_str());
+            // the file changed since: once for the file, its meshes are not drawn
+            bool first = false;
+            std::string filename;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex());
+                auto it = entries().find(parse.get());
+                if (it != entries().end()){
+                    first = !it->second.failed;
+                    it->second.failed = true;
+                    filename = it->second.filename;
+                }else{
+                    first = true;
+                }
+            }
+            if (first)
+                Log::error("%s read again does not hold its meshes' data any more (it changed since the scene loaded): its meshes are not drawn until it loads again",
+                           filename.empty() ? buffer.getName().c_str() : filename.c_str());
             return false;
         }
         buffer.restoreData(data.data() + buffer.getModelOffset());
@@ -248,6 +276,10 @@ uint64_t ModelCpuData::getReleasedBytes(){
     return releasedBytes.load();
 }
 
+size_t ModelCpuData::getRereadCount(){
+    return rereadCount.load();
+}
+
 size_t ModelCpuData::getPendingCount(){
     return pendingCount.load();
 }
@@ -258,6 +290,7 @@ void ModelCpuData::clear(){
     pendingCount = 0;
     releasedCount = 0;
     releasedBytes = 0;
+    rereadCount = 0;
     heldBack.clear();
     lastRead.clear();
 }

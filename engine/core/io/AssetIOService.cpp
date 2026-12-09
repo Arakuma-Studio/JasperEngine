@@ -189,7 +189,7 @@ void jasperengine::detail::ioTakeBytes(IoRequest* request, std::vector<uint8_t>&
     }
     if (request->rejected)
         throw AssetIOError("Asset read rejected: AssetIOService not running: " + request->request.path);
-    // no reader threads: the read is part of the continuation
+    // no reader threads: the read is part of the continuation, whose CancelToken readFile polls
     std::string error;
     if (!AssetIOService::readFile(request->request.path, request->request.offset, request->request.size, bytes, error))
         throw AssetIOError(error);
@@ -439,7 +439,12 @@ void AssetIOService::execute(IoRequest* io, bool holdsSlot){
     std::vector<uint8_t> data;
     std::string error;
     const auto start = std::chrono::steady_clock::now();
-    if (!readFile(io->request.path, io->request.offset, io->request.size, data, error)){
+    if (!readFile(io->request.path, io->request.offset, io->request.size, data, error, io)){
+        // cancelled during the retry window: a cancellation, not a read failure worth a log line
+        if (io->isDead()){
+            fail(io, AssetIOService::cancelledError(), true);
+            return;
+        }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         Log::error("AssetIOService: read failed for %s after %.1f ms: %s", io->request.path.c_str(), ms, error.c_str());
         fail(io, error, false);
@@ -583,6 +588,11 @@ namespace{
 
 bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t size,
                               std::vector<uint8_t>& out, std::string& error){
+    return readFile(path, offset, size, out, error, nullptr);
+}
+
+bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t size,
+                              std::vector<uint8_t>& out, std::string& error, const IoRequest* io){
     out.clear();
     error.clear();
     if (size > 0){
@@ -639,6 +649,13 @@ bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t
         }
         if (hook)
             hook(path);
+        // the window waits for a file being replaced; a cancelled load waits for nothing. A queued
+        // request asks its own state: a waiter helping it may be a job with another CancelToken
+        if (io ? io->isDead() : jobs::cancelRequested()){
+            out.clear();
+            error = cancelledError();
+            return false;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(kRetrySleepMs));
     }
 }
