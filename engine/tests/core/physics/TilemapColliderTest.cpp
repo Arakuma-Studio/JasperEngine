@@ -904,7 +904,8 @@ namespace {
     // steps, its inner side colliding, ghosts (0.4, 0) and the point at 176 deg; the ground a one-sided chain
     // too. A box chassis 2 x 0.8 m slides on the ground towards it at 26 m/s from the left (50 Hz, 4 sub-steps):
     // it comes at the arc's outer (back) side. Returns the lowest speed and highest centre on the way.
-    void loopExitQuarterPass(float halfLength, float halfHeight, float centreY, float& lowestSpeed, float& highestY, std::string& trace, bool reversed = false) {
+    void loopExitQuarterPass(float halfLength, float halfHeight, float centreY, float& lowestSpeed, float& highestY, std::string& trace, bool reversed = false,
+                             float wheelRadius = 0.0f) {
         b2WorldDef worldDef = b2DefaultWorldDef();
         worldDef.gravity = {0.0f, -9.81f};
         const b2WorldId world = b2CreateWorld(&worldDef);
@@ -949,8 +950,14 @@ namespace {
         const b2BodyId car = b2CreateBody(world, &def);
         b2ShapeDef shape = b2DefaultShapeDef();
         shape.friction = 0.0f;
-        const b2Polygon box = b2MakeBox(halfLength, halfHeight);
-        b2CreatePolygonShape(car, &shape, &box);
+        if (wheelRadius > 0.0f) {
+            // a wheel on the ground: Box2D decides a circle's side from its centre alone
+            const b2Circle wheel = {{0.0f, 0.0f}, wheelRadius};
+            b2CreateCircleShape(car, &shape, &wheel);
+        } else {
+            const b2Polygon box = b2MakeBox(halfLength, halfHeight);
+            b2CreatePolygonShape(car, &shape, &box);
+        }
         b2Body_SetLinearVelocity(car, {26.0f, 0.0f});
         lowestSpeed = 1e9f;
         highestY = -1e9f;
@@ -998,6 +1005,21 @@ TEST(OneSidedChain2D, ABodyComingFromTheBackSidePassesTheLoopQuarter) {
         }
     }
     std::printf("[loop quarter] %d of %d chassis caught by the back side\n%s", caught, runs, first.c_str());
+    // the H car's wheels (0.29 to 0.68 m, HCar.lua) rolling on the ground into the quarter
+    for (float radius : {0.3f, 0.45f, 0.68f}) {
+        float lowestSpeed = 0.0f;
+        float highestY = 0.0f;
+        std::string trace;
+        loopExitQuarterPass(0.0f, 0.0f, radius, lowestSpeed, highestY, trace, false, radius);
+        runs++;
+        const bool held = lowestSpeed < 25.0f || highestY > radius + 0.05f;
+        std::printf("[loop quarter] wheel radius %.2f m: lowest speed %.3f m/s, highest centre %.3f m%s\n", radius, lowestSpeed, highestY, held ? " CAUGHT" : "");
+        if (held) {
+            caught++;
+            if (first.empty()) first = trace;
+        }
+    }
+    std::printf("[loop quarter] with the wheels: %d of %d caught\n", caught, runs);
     // the harness's control: the arc wound the other way (its outer side colliding) holds the chassis
     int controlCaught = 0;
     for (float lift : {0.0f, 0.3f, 0.6f}) {
