@@ -930,9 +930,11 @@ TEST_F(ModelCpuDataGpu, AFileGoneAfterAViewLossIsSaidOnceAndLoadsAgainLater){
     // the file back and its Models loaded again (a scene entered again)
     std::ofstream(turn, std::ios::binary) << bytes;
     ModelPool::invalidate(MeshSystem::getModelFilenameKey(visitAsset(1)));
-    for (size_t m = 0; m < shown->models.size(); m++)
-        if (shown->models[m].file == 1)
+    for (size_t m = 0; m < shown->models.size(); m++){
+        if (shown->models[m].file == 1){
             ASSERT_TRUE(shown->remake(m));
+        }
+    }
     ASSERT_TRUE(shown->settle());
     EXPECT_EQ(differingPixels(reference, frame()), 0u) << "loaded again";
     EXPECT_EQ(log.errors().size(), said);
