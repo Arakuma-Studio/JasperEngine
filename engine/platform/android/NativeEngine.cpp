@@ -447,6 +447,11 @@ NativeEngine::NativeEngine(struct android_app *app) {
         std::istringstream words(property);
         for (std::string word; words >> word;) launchArgs.push_back(word);
     }
+    // the remote console's token, set by the editor's Build And Run (cleared once the game is
+    // ready): a property of its own, so the run's options stay what the developer gave
+    char consoleToken[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.jasperengine.console", consoleToken) > 0)
+        launchArgs.insert(std::find(launchArgs.begin(), launchArgs.end(), std::string("--")), {"--remote-console", consoleToken});
     // the platform's System is made first: a player reads its content (game.json, the content
     // manifest) inside the APK's assets/game, which only the asset manager behind it can open
     JasperEngineAndroid* system = new JasperEngineAndroid();

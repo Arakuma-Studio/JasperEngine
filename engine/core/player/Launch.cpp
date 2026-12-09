@@ -5,10 +5,12 @@
 
 #include "PlatformConfig.h"
 #include "player/RunControl.h"
+#include "debug/RemoteConsole.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 using namespace jasperengine;
 
@@ -36,7 +38,13 @@ int jasperengine::player::launch(const std::vector<std::string>& args, ParseMode
         std::fprintf(stderr, "%s\n", error->message.c_str());
         return EXIT_BAD_ARGUMENTS;
     }
-    const LaunchOptions& options = std::get<LaunchOptions>(parsed);
+    LaunchOptions& options = std::get<LaunchOptions>(parsed);
+    // the remote console's token: the option, else the environment (how the editor hands it to a
+    // player on this computer, where another process could read a command line)
+    if (options.remoteConsoleToken.empty()) {
+        if (const char* token = std::getenv(console::remote::TOKEN_VARIABLE))
+            options.remoteConsoleToken = token;
+    }
     RunControl::configure(options);
     // before the render device is set up: quirks resolve once, there
     GpuQuirks::setCommandLineOverrides(options.gpuQuirks);

@@ -63,6 +63,8 @@ APPLE = {"APPLE": "1", "UNIX": "1", "EMSCRIPTEN": None, "WIN32": None, "ANDROID"
          "EMSCRIPTEN_THREAD_SUPPORT": None, "JASPERENGINE_EDITOR_VERSION": None,
          # the project test runner ships in Development players only (project-test-runner.md R32)
          "JASPERENGINE_TEST_RUNNER": "OFF",
+         # the remote console likewise (console-variables-and-remote-console.md D6)
+         "JASPERENGINE_REMOTE_CONSOLE": "OFF",
          # a player tree's definitions of its one unit (S102 R6): the template is no player build
          "JASPERENGINE_PLAYER_DEFINITIONS": None, "JASPERENGINE_PLAYER": "OFF",
          "JASPERENGINE_PREBUILT_ENGINE": None}
