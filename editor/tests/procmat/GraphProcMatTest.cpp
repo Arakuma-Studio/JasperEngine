@@ -444,6 +444,9 @@ TEST_F(GraphProcMatTest, WhatTheBakeRefusesIsAnErrorWhenAFileIsRead) {
     ASSERT_FALSE(reader.empty()) << "the library has a node that reads an input as a texture";
     const graph::Graph textureless = graphProcMatFile({{{"id", "n1"}, {"type", reader}}, {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}},
                                                       graph::Json::array({graphProcMatEdge("e1", "n1", readerOut, "out", "base_color")}));
+    // the planner names the node by its type only, and a second (unwired) node has it: `node` is best effort, absent here
+    const graph::Graph twoReaders = graphProcMatFile({{{"id", "n1"}, {"type", reader}}, {{"id", "n2"}, {"type", reader}}, {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}},
+                                                     graph::Json::array({graphProcMatEdge("e1", "n1", readerOut, "out", "base_color")}));
     struct Case {
         const char* what;
         const graph::Graph* file;
@@ -451,7 +454,8 @@ TEST_F(GraphProcMatTest, WhatTheBakeRefusesIsAnErrorWhenAFileIsRead) {
         const char* node;
     };
     for (const Case& c : {Case{"no Material Output", &noOutput, "no-output", ""}, Case{"nothing on the Material Output", &unconnected, "no-output", "out"},
-                          Case{"an input read as a texture left unconnected", &textureless, "does-not-bake", "n1"}}) {
+                          Case{"an input read as a texture left unconnected", &textureless, "does-not-bake", "n1"},
+                          Case{"the same, with a second node of that type", &twoReaders, "does-not-bake", ""}}) {
         EXPECT_FALSE(graphProcMatError(graph::validate(*c.file), c.code)) << c.what << ": an edit's validation does not plan";
         const std::vector<graph::Issue> issues = graph::validateFile(*c.file);
         const graph::Issue* error = graphProcMatError(issues, c.code);

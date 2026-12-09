@@ -1397,8 +1397,9 @@ void editor::Exporter::runExport() {
             return;
         }
         // Owner decision 2026-12-08 (#607): an invalid Procedural Material graph stops every build (CLI,
-        // build_project, the Build window), all of them listed, before any long step (an Android Compile
-        // build's return here checked them already)
+        // build_project, the Build window), all of them listed, before any long step. An Android Compile
+        // build passes here twice: first with androidCompile false (this check), then runPlayerBuild ->
+        // runAndroidCompile sets it and calls runExport again for the generation steps, so the second pass skips it
         if (!androidCompile) {
             const std::string invalidGraphs = procmat::invalidGraphsBuildError(project->getProjectPath().lexically_normal());
             if (!invalidGraphs.empty()) {
