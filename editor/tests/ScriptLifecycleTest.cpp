@@ -595,7 +595,7 @@ TEST_F(ScriptLifecycleTest, SceneObjectsKeptAcrossASceneLoadGoStale) {
     const std::string playerId = std::to_string(player);
 
     ASSERT_TRUE(SceneManager::loadScene("First"));
-    ASSERT_EQ(lua("local K = require('SceneKeeper'); keptScene, waiting = K.scene, K.waiting; sceneKeys = {[keptScene] = 1}; "
+    EXPECT_EQ(lua("local K = require('SceneKeeper'); keptScene, waiting = K.scene, K.waiting; sceneKeys = {[keptScene] = 1}; "
                   "return tostring(keptScene.exists) .. tostring(keptScene:findEntity('Player') == " + playerId + ")"),
               "truetrue");
     // a hot reload keeps the instance, and its scene
@@ -616,9 +616,9 @@ TEST_F(ScriptLifecycleTest, SceneObjectsKeptAcrossASceneLoadGoStale) {
     EXPECT_EQ(takeLog(), "destroytruetrue") << "the Scene still answers in the unload's own onDestroy";
     ASSERT_TRUE(first->isEntityCreated(player)) << "the replaced Scene is still alive, with its data";
     EXPECT_EQ(lua(
-        "assert(keptScene.exists == false, 'exists')\n"
         "local ok, message = pcall(keptScene.findEntity, keptScene, 'Player')\n"
         "assert(not ok and tostring(message):find('Scene no longer exists: it was unloaded', 1, true), 'a call: ' .. tostring(message))\n"
+        "assert(keptScene.exists == false, 'exists')\n"
         "ok, message = pcall(GameObject, keptScene, " + playerId + ")\n"
         "assert(not ok and tostring(message):find('a Scene that was unloaded', 1, true), 'an argument: ' .. tostring(message))\n"
         "assert(keptScene == keptScene and sceneKeys[keptScene] == 1 and tostring(keptScene) ~= nil, 'kept, compared, a key, printed')\n"

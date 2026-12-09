@@ -268,10 +268,11 @@ TEST(EntityHandle, ASceneKeptByAScriptIsStaleOnceUnloaded){
     scene.setEntityName(entity, "Player");
     luabridge::setGlobal(L, &scene, "keptScene");
     setEntityGlobal(entity);
-    ASSERT_EQ(runHandleLua(R"(
-        assert(keptScene.exists == true, "exists before the unload")
+    // (exists last: without change 12 there is no Scene.exists, and the stale calls below are the red)
+    EXPECT_EQ(runHandleLua(R"(
         assert(keptScene:getEntityName(handleEntity) == "Player" and GameObject(keptScene, handleEntity).exists)
         sceneKeys = {[keptScene] = true}
+        assert(keptScene.exists == true, "exists before the unload")
     )"), "");
 
     ScriptRuntime::unloadScenes({&scene});
