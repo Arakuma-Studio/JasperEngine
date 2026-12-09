@@ -44,6 +44,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iterator>
+#include <cstdio>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -774,6 +777,145 @@ TEST_F(ModelCpuDataGpu, ManyInstancesOfAReleasedModelDrawTheirOwnBytes){
     EXPECT_EQ(MeshBufferPool::getBufferCount(), buffersBefore) << "a GPU buffer of a visit outlived it";
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
     visitFileTable() = kCircuitFiles;
+}
+
+namespace ModelCpuDataViewLoss {
+
+    // Android drops the EGL context in the background (HOME, then back): the platform's calls
+    void loseTheView(){
+        Engine::systemViewDestroyed();
+        Engine::systemViewLoaded();
+        Engine::systemViewChanged();
+    }
+
+}
+
+// #900: a visit whose models' CPU copies were released, the view lost and back with no load in
+// between: every mesh reads its file again (once per file, whatever the Models sharing it), and
+// draws its own bytes through one GPU buffer per range again; a second loss in a row too
+TEST_F(ModelCpuDataGpu, ReleasedModelsDrawAgainAfterAViewLoss){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+    const size_t gpuBuffers = MeshBufferPool::getBufferCount();
+    const size_t reads = ModelCpuData::getRereadCount();
+
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    expectOwnSources(*shown, files, "after the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "after the view loss";
+    EXPECT_EQ(ModelCpuData::getRereadCount() - reads, (size_t)kCircuitFiles.size()) << "each file read again once";
+    EXPECT_EQ(MeshBufferPool::getBufferCount(), gpuBuffers) << "one GPU buffer per range, shared by every Model of the file";
+
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    expectOwnSources(*shown, files, "after a second view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "after a second view loss";
+    EXPECT_EQ(MeshBufferPool::getBufferCount(), gpuBuffers);
+
+    leaveVisit(shown);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// #900: Models made after the view came back, over parses still released, and a visit loading as
+// the view goes
+TEST_F(ModelCpuDataGpu, ModelsMadeAroundAViewLossDrawTheirOwnBytes){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+
+    // made before any frame of the new view, over copies already shown
+    ModelCpuDataViewLoss::loseTheView();
+    for (int f = 0; f < (int)visitFileTable().size(); f++)
+        ASSERT_TRUE(shown->add(f, 0));
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    expectOwnSources(*shown, files, "Models made after the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "Models made after the view loss";
+
+    // the next visit loads, and the view goes before it uploaded
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    auto next = std::make_unique<VisitScene>();
+    ASSERT_TRUE(next->load(1));
+    Engine::setScene(&next->scene);
+    leaveVisit(shown);
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(next->settle()) << log.describeErrors();
+    expectOwnSources(*next, files, "a visit loaded across the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "a visit loaded across the view loss";
+
+    leaveVisit(next);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// #900: a released model's file gone when the view comes back: said once, its meshes not drawn and
+// not tried every frame, the other files' drawn; loaded again once the file is back
+TEST_F(ModelCpuDataGpu, AFileGoneAfterAViewLossIsSaidOnceAndLoadsAgainLater){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+
+    const std::string turn = files.paths[1];
+    std::string bytes;
+    {
+        std::ifstream in(turn, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    ASSERT_FALSE(bytes.empty());
+    std::remove(turn.c_str());
+
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(shown->settle()) << "a mesh whose file is gone keeps the scene loading";
+    const size_t said = log.errors().size();
+    EXPECT_GT(said, 0u);
+    for (const TestSystem::LogEntry& entry : log.errors())
+        EXPECT_NE(entry.message.find("visit_turn"), std::string::npos) << entry.message;
+    GpuEnvironment::drawFrames(20);
+    EXPECT_EQ(log.errors().size(), said) << "said again every frame:\n" << log.describeErrors();
+    EXPECT_GT(differingPixels(reference, frame()), 0u) << "the turn pieces are not drawn";
+
+    // the file back and its Models loaded again (a scene entered again)
+    std::ofstream(turn, std::ios::binary) << bytes;
+    ModelPool::invalidate(MeshSystem::getModelFilenameKey(visitAsset(1)));
+    for (size_t m = 0; m < shown->models.size(); m++)
+        if (shown->models[m].file == 1)
+            ASSERT_TRUE(shown->remake(m));
+    ASSERT_TRUE(shown->settle());
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "loaded again";
+    EXPECT_EQ(log.errors().size(), said);
+    leaveVisit(shown);
 }
 
 // #347 lead (2): a scene of released models kept off the screen across a view loss (Android drops
