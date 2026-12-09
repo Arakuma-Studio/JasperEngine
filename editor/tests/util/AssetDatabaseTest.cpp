@@ -403,6 +403,63 @@ TEST_F(AssetDatabaseTest, ReopeningKeepsTheGuids){
     EXPECT_EQ(database.getGuid("b.prefab"), assetDatabaseGuidB);
 }
 
+// A file copied in while the editor was closed is new since the session the cache was written in:
+// open() reports it Added, as a refresh reports a file arriving with the project open (the editor
+// then imports it the same way: a model takes the current humanoid naming rules)
+TEST_F(AssetDatabaseTest, AFileAddedWhileClosedIsAddedAtTheNextOpen){
+    project.write("a.prefab", prefab(assetDatabaseGuidA));
+    project.write("textures/old.png", "not decoded");
+    open();
+    EXPECT_TRUE(database.takeOpenChanges().empty()) << "a first open: nothing tells what is new";
+    database.close();
+    project.write("textures/new.png", "not decoded");
+    project.write("b.prefab", prefab(assetDatabaseGuidB));
+    open();
+    std::vector<AssetDatabaseChange> changes = database.takeOpenChanges();
+    std::sort(changes.begin(), changes.end(), [](const AssetDatabaseChange& x, const AssetDatabaseChange& y){ return x.path < y.path; });
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes[0].type, AssetDatabaseChange::Type::Added);
+    EXPECT_EQ(changes[0].path, std::filesystem::path("b.prefab"));
+    EXPECT_EQ(changes[0].guid, assetDatabaseGuidB);
+    EXPECT_EQ(changes[1].type, AssetDatabaseChange::Type::Added);
+    EXPECT_EQ(changes[1].path, std::filesystem::path("textures/new.png"));
+    EXPECT_EQ(changes[1].guid, database.getGuid("textures/new.png"));
+    EXPECT_TRUE(database.takeOpenChanges().empty()) << "taken once";
+    database.close();
+    open();
+    EXPECT_TRUE(database.takeOpenChanges().empty()) << "known to the cache since";
+}
+
+// Without the last session's cache (a fresh clone, a project an older editor wrote) a file is
+// not known to be new: the open reports nothing, an old project's models keep what they were.
+// Nor does a read-only session (the CLI's check), which writes no cache either
+TEST_F(AssetDatabaseTest, WithoutTheLastSessionsCacheNothingIsAddedAtOpen){
+    project.write("a.prefab", prefab(assetDatabaseGuidA));
+    open();
+    database.close();
+    project.write("textures/new.png", "not decoded");
+    database.setReadOnly(true);
+    open();
+    EXPECT_TRUE(database.takeOpenChanges().empty()) << "read-only";
+    database.close();
+    database.setReadOnly(false);
+    std::filesystem::remove_all(project.file(".jasperengine"));
+    open();
+    EXPECT_TRUE(database.takeOpenChanges().empty()) << "no cache";
+}
+
+// A cached asset at another path moved while the editor was closed: not new
+TEST_F(AssetDatabaseTest, AFileMovedWhileClosedIsNotAddedAtOpen){
+    project.write("a.prefab", prefab(assetDatabaseGuidA));
+    open();
+    database.close();
+    std::filesystem::create_directories(project.file("moved"));
+    std::filesystem::rename(project.file("a.prefab"), project.file("moved/a.prefab"));
+    open();
+    EXPECT_TRUE(database.takeOpenChanges().empty());
+    EXPECT_EQ(database.getPath(assetDatabaseGuidA), std::filesystem::path("moved/a.prefab"));
+}
+
 TEST_F(AssetDatabaseTest, RefreshWithoutChangesReportsNothing){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
