@@ -291,7 +291,7 @@ SAVER = """saverRuns = (saverRuns or 0) + 1
 local SaveManager = {{ data = {{}} }}
 function SaveManager.get() return SaveManager end
 function SaveManager.version() return {v} end
-function SaveManager:init() SaveManager.data.coins = 5 end
+function SaveManager:init() SaveManager.data.coins = 5; saverSelf = self end
 return SaveManager
 """
 
@@ -311,7 +311,7 @@ async def test_shared_script_modules_make_require_the_attached_module(ed: Editor
     await ed.call("save_scene", scene=scene, path="scenes/Shared.scene")
     other = (await ed.call("create_scene", name="SharedOther", type="3D", path="scenes/SharedOther"))["scene"]["id"]
     await ed.call("save_scene", scene=other, path="scenes/SharedOther.scene")
-    probe = (f"local m = require('{module}'); local s = script('Saver', 'SaveManager', 'Shared'); "
+    probe = (f"local m = require('{module}'); local s = assert(saverSelf, 'no SaveManager instance'); "
              "return tostring(m.data.coins), rawequal(m.get, s.get), saverRuns, m.version()")
 
     await ed.call("play", action="start", scene=scene)
@@ -336,7 +336,7 @@ async def test_shared_script_modules_make_require_the_attached_module(ed: Editor
         await ed.call("wait", **{"until": "SceneManager.currentSceneName == 'SharedOther'", "timeout_seconds": 30})
         await ed.call("write_file", path=made["path"], content=SAVER.format(v=3))
         await ed.call("reload_scripts", paths=[made["path"]], language="lua")
-        await ed.call("eval_lua", code="SceneManager.loadScene('Shared')")
+        await ed.call("eval_lua", code="saverSelf = nil; SceneManager.loadScene('Shared')")
         await ed.call("wait", **{"until": "SceneManager.currentSceneName == 'Shared'", "timeout_seconds": 30})
         await ed.call("wait", frames=2)
         ed.check_eq((await ed.call("eval_lua", code=probe))["values"], ["5", True, 3, 3],
