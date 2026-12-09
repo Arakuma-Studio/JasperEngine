@@ -321,7 +321,9 @@ crosses itself is an error and its convex hull is used instead. `edit_colliders`
 wheels roll over (a hill-climb terrain) use a `chain` (one-sided, no seams; counter-clockwise
 collides outside). A `chain` of 4 or more points is a Box2D chain (an open chain does not collide
 on its first and last edges); of 2 or 3 points (not a loop of 4+) it is two-sided segments, Unity's
-EdgeCollider2D.
+EdgeCollider2D. A chain collides only on the right of the direction its points run in (walking from
+one point to the next, the solid side is on the left); the engine keeps your order, reversing it only
+under a mirrored scale. A body that collides on the wrong side of a chain means its points run the other way.
 
 **One-way surfaces.** A one-sided chain decides the side per segment from the other shape's centre
 (Box2D), so a body whose centre is in front of a segment's line is held by it even when it comes

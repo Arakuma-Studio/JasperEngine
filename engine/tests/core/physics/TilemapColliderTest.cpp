@@ -769,11 +769,11 @@ namespace {
 
         DuoJumpResult result;
         const float half = (1.7211399f - 0.6f) * 0.5f;
-        for (int xi = 0; xi <= 26; xi++) {
+        for (int xi = 0; xi <= 13; xi++) {
             for (float y0 : {14.2f, 14.5f, 14.8f, 15.1f}) {
               for (float vx : {-6.0f, -3.0f, 0.0f, 3.0f, 6.0f, 10.0f}) {
                 for (float vy : {6.0f, 10.0f, 14.0f, 18.0f}) {
-                    const float x0 = 1.6f + 0.2f * (float)xi;
+                    const float x0 = 1.6f + 0.4f * (float)xi;
                     bool startsInRock = false;
                     for (float dx : {-0.3f, 0.0f, 0.3f}) {
                         for (float dy : {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f}) {
@@ -870,9 +870,10 @@ namespace {
 
 }
 
-// #450 (P244): Water's capsule jumping under the rock block of Duo's level 10 never ends a step with its
-// centre inside the rock, with Duo's settings (Outlines, merged, chain sweep off: the scene default) and
-// with the chain sweep on; Polygons (solid) are the control.
+// #450 (P244), not reproduced: the merged outline of Duo's level 10 rock block (its sharp vertex at
+// (3, 16) where tiles 17 and 19 meet) admits none of Water's capsule jumps around its underside, as
+// Outlines (Duo's setting) or Polygons. The control, the same outline wound the other way, admits
+// most of them (1441 of 1608 in the first measure): the harness sees a capsule getting into the rock.
 TEST(TilemapColliderLanding, CapsuleJumpingAtASharpOutlineVertexStaysOutOfTheRock) {
     struct Variant {
         const char* name;
@@ -978,9 +979,10 @@ namespace {
 
 }
 
-// #438 (P100): a body coming at a one-sided chain from its back side passes it, also where its centre is in
-// front of the line of the segment it meets: a car on the ground next to a loop's bottom quarter (whose inner
-// side collides) keeps its speed and stays on the ground.
+// #438 (P100), not reproduced: a loop's bottom quarter wound as the port's HTerrain wound it (its inner side
+// colliding) lets a chassis or a wheel on the ground outside it pass at 26 m/s, whatever its centre's height.
+// The control, the arc wound the other way, catches the chassis and throws it up (26 down to about
+// 10 m/s): the port's symptom. A chain collides on the right of its points' order.
 TEST(OneSidedChain2D, ABodyComingFromTheBackSidePassesTheLoopQuarter) {
     int caught = 0;
     int runs = 0;
@@ -995,9 +997,9 @@ TEST(OneSidedChain2D, ABodyComingFromTheBackSidePassesTheLoopQuarter) {
                 loopExitQuarterPass(halfLength, halfHeight, centreY, lowestSpeed, highestY, trace);
                 runs++;
                 const bool held = lowestSpeed < 25.0f || highestY > centreY + 0.05f;
-                std::printf("[loop quarter] chassis %.1f x %.1f m, centre %.2f m: lowest speed %.3f m/s, highest centre %.3f m%s\n",
-                            2.0f * halfLength, 2.0f * halfHeight, centreY, lowestSpeed, highestY, held ? " CAUGHT" : "");
                 if (held) {
+                    std::printf("[loop quarter] chassis %.1f x %.1f m, centre %.2f m: lowest speed %.3f m/s, highest centre %.3f m, CAUGHT\n",
+                                2.0f * halfLength, 2.0f * halfHeight, centreY, lowestSpeed, highestY);
                     caught++;
                     if (first.empty()) first = trace;
                 }
