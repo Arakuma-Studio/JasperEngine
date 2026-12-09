@@ -226,11 +226,12 @@ async def test_fields_added_after_the_save_on_every_load(ed: Editor):
                          values={"label": "Lantern"})
     item_path = re.search(r'DataAsset\.load\("([^"]+)"\)', made["next"]).group(1)
 
-    late = (await ed.call("create_scene", name="Late"))["scene"]["id"]
+    # game scenes a running game loads by name: in the build (#881: create_scene leaves scenes out by default)
+    late = (await ed.call("create_scene", name="Late", in_build=True))["scene"]["id"]
     holder = (await ed.call("create_entity", scene=late, name="Holder", type="empty"))["entity_id"]
     script = await ed.call("create_script", kind="lua", name="Late", content=LATE_BEFORE, entity=holder)
     await ed.call("save_scene", scene=late, path="Late.scene")
-    start = (await ed.call("create_scene", name="LateStart"))["scene"]["id"]
+    start = (await ed.call("create_scene", name="LateStart", in_build=True))["scene"]["id"]
     await ed.call("save_scene", scene=start, path="LateStart.scene")
     await ed.call("close_scene", scene="Late")
 
