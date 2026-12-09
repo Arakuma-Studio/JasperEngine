@@ -71,6 +71,10 @@ namespace jasperengine::editor {
         static bool isSkippedDir(const std::filesystem::path& dir);
         // True when a project-relative path goes through a skipped directory
         static bool isInSkippedDir(const std::filesystem::path& relative);
+        // An absolute file of the project that isInSkippedDir: the per-file checks of assets (a
+        // PNG's embedded recipe) pass it over, the Recordings' frames among them (S27 R31), though
+        // findProjectFiles lists them
+        static bool isInNonAssetFolder(const std::filesystem::path& projectRoot, const std::filesystem::path& file);
         static bool readFile(const std::filesystem::path& path, std::string& content);
         // Every file of the project with one of the extensions (lowercase, with the dot),
         // skipping the skipped directories; sorted, absolute

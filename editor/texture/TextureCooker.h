@@ -103,8 +103,10 @@ namespace jasperengine::editor {
         // The source as the cook reads it: float for .hdr / .exr, a 4:3 or 3:4 cross split
         // into six faces when cube. Returns the face count. With removeSunDisc a float source's
         // sun disc is clamped first (S99 R29); when it is not, sunDiscNote says why.
+        // `pixelsSha256` gets the SHA-256 of the image as decoded, before all of that: what a cook
+        // is named by (its size, layout and texels; none of the file's metadata).
         static int decodeSource(const std::filesystem::path& path, bool cube, std::array<TextureData, 6>& faces, std::string& error,
-                                bool removeSunDisc = false, std::string* sunDiscNote = nullptr);
+                                bool removeSunDisc = false, std::string* sunDiscNote = nullptr, std::string* pixelsSha256 = nullptr);
         static void analyze(const std::array<TextureData, 6>& faces, int count, TextureSourceAnalysis& out);
         // the bytes a family's devices hold for a cooked file (Basis: the first transcode target
         // of a desktop browser)
@@ -117,6 +119,9 @@ namespace jasperengine::editor {
         static uint64_t workingBytes(const TextureSourceAnalysis& analysis, const ResolvedTextureSettings& resolved);
         // JE.flags of a cook
         static std::string flagsText(uint32_t flags);
+        // sources decoded and textures encoded since the process started (tests count them)
+        static uint64_t sourceDecodes();
+        static uint64_t encodes();
     };
 
 }
