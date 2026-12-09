@@ -1,7 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S95 REQ-12, REQ-13: Project Settings > Time (time.fixed_timestep, time.maximum_delta_time) and
+// S95 REQ-12, REQ-13: Project Settings > Time (time.fixed_timestep, time.maximum_delta_time, and
+// #574's time.smooth_start_frames) and
 // Input > Simulate Touch From Mouse (input.simulate_touch_from_mouse) as rows, in project.yaml
 // (omitted at their defaults, so old projects load as before) and in every build's game.json, which
 // player::runGame applies before the first scene.
@@ -50,6 +51,16 @@ TEST(TimeAndTouchSettings, RowsValidateAndSet){
     EXPECT_FALSE(fixed->set(ctx, mcp::Json("fast"), true, error));
     EXPECT_FALSE(maximum->set(ctx, mcp::Json(-1), true, error));
     EXPECT_EQ(project.getFixedTimestep(), 0.02) << "a refused value changes nothing";
+
+    const SettingRow* smooth = SettingsRegistry::get().find("time.smooth_start_frames");
+    ASSERT_NE(smooth, nullptr);
+    EXPECT_EQ(smooth->get(ctx), mcp::Json(0)) << "off by default";
+    ASSERT_TRUE(smooth->set(ctx, mcp::Json(5), true, error)) << error;
+    EXPECT_EQ(project.getSmoothStartFrames(), 5);
+    EXPECT_FALSE(smooth->set(ctx, mcp::Json(-1), true, error));
+    EXPECT_FALSE(smooth->set(ctx, mcp::Json(2.5), true, error)) << "whole frames";
+    EXPECT_FALSE(smooth->set(ctx, mcp::Json(Project::maxSmoothStartFrames + 1), true, error));
+    EXPECT_EQ(project.getSmoothStartFrames(), 5);
 }
 
 TEST(TimeAndTouchSettings, RoundTripAndOldProjectsKeepTheDefaults){
@@ -61,6 +72,7 @@ TEST(TimeAndTouchSettings, RoundTripAndOldProjectsKeepTheDefaults){
     project.setFixedTimestep(1.0 / 120.0);
     project.setMaximumDeltaTime(0.1);
     project.setSimulateTouchFromMouse(true);
+    project.setSmoothStartFrames(4);
     const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
 
     Project loaded;
@@ -68,17 +80,22 @@ TEST(TimeAndTouchSettings, RoundTripAndOldProjectsKeepTheDefaults){
     EXPECT_EQ(loaded.getFixedTimestep(), 1.0 / 120.0) << yaml;
     EXPECT_EQ(loaded.getMaximumDeltaTime(), 0.1);
     EXPECT_TRUE(loaded.isSimulateTouchFromMouse());
+    EXPECT_EQ(loaded.getSmoothStartFrames(), 4);
 
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
     EXPECT_EQ(old.getFixedTimestep(), Project::defaultFixedTimestep);
     EXPECT_EQ(old.getMaximumDeltaTime(), Project::defaultMaximumDeltaTime);
     EXPECT_FALSE(old.isSimulateTouchFromMouse());
+    EXPECT_EQ(old.getSmoothStartFrames(), 0) << "an old project has no smooth start";
 
     // a hand-edited step the engine refuses: the default
     Project bad;
     Stream::decodeProject(&bad, YAML::Load("name: Bad\ntime:\n  fixedTimestep: 0\n"), Workspace());
     EXPECT_EQ(bad.getFixedTimestep(), Project::defaultFixedTimestep);
+    Project badFrames;
+    Stream::decodeProject(&badFrames, YAML::Load("name: Bad\ntime:\n  smoothStartFrames: -3\n"), Workspace());
+    EXPECT_EQ(badFrames.getSmoothStartFrames(), 0);
 }
 
 TEST(TimeAndTouchSettings, ReachTheGames){
@@ -88,13 +105,19 @@ TEST(TimeAndTouchSettings, ReachTheGames){
     game.fixedTimestep = 1.0 / 50.0;
     game.maximumDeltaTime = 0.1;
     game.simulateTouchFromMouse = true;
+    game.smoothStartFrames = 6;
     player::PlayerConfig read;
     std::string error;
     ASSERT_TRUE(player::PlayerConfig::fromJson(game.toJson(), read, error)) << error;
     EXPECT_EQ(read.fixedTimestep, 1.0 / 50.0);
     EXPECT_EQ(read.maximumDeltaTime, 0.1);
     EXPECT_TRUE(read.simulateTouchFromMouse);
+    EXPECT_EQ(read.smoothStartFrames, 6);
+    player::PlayerConfig onlySmooth;
+    onlySmooth.smoothStartFrames = 2;
+    EXPECT_TRUE(onlySmooth.toJson().contains("time")) << "the smooth start alone is written";
     ASSERT_TRUE(player::PlayerConfig::fromJson(player::PlayerConfig().toJson(), read, error)) << error;
+    EXPECT_EQ(read.smoothStartFrames, 0);
     EXPECT_EQ(read.fixedTimestep, 1.0 / 60.0);
     EXPECT_FALSE(read.simulateTouchFromMouse);
 
@@ -107,11 +130,13 @@ TEST(TimeAndTouchSettings, ReachTheGames){
     project.setFixedTimestep(1.0 / 120.0);
     project.setMaximumDeltaTime(0.1);
     project.setSimulateTouchFromMouse(true);
+    project.setSmoothStartFrames(3);
     const player::PlayerConfig built = editor::cook::makeGameConfig(project, target);
     ASSERT_TRUE(player::PlayerConfig::fromJson(built.toJson(), read, error)) << error;
     EXPECT_EQ(read.fixedTimestep, 1.0 / 120.0) << "every digit of the double";
     EXPECT_EQ(read.maximumDeltaTime, 0.1);
     EXPECT_TRUE(read.simulateTouchFromMouse);
+    EXPECT_EQ(read.smoothStartFrames, 3);
 }
 
 }  // namespace TimeAndTouchSettingsTest_cpp

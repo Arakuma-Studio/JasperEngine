@@ -26,6 +26,11 @@
 #include "subsystem/CharacterController2DSystem.h"
 #include "object/physics/Joint2D.h"
 #include "physics/PolygonDecomposition2D.h"
+#include "component/Rigidbody2DComponent.h"
+#include "component/TilemapCollider2DComponent.h"
+#include "jobs/JobSystem.h"
+#include "subsystem/TilemapSystem.h"
+#include "tilemap/TileCells.h"
 #include "pool/PhysicsMaterialPool.h"
 #include "script/ScriptMessages.h"
 #include "lua.hpp"
@@ -3123,6 +3128,29 @@ void PhysicsSystem::removeRigidbody(Entity entity){
 #ifdef JASPERENGINE_PHYSICS_2D
 b2WorldId PhysicsSystem::getWorld2D() const{
      return world2D;
+}
+
+void PhysicsSystem::prepareQueries2D(){
+    const uint64_t revision = TileCells::latestRevision();
+    // a step holds the world; a job (particle world collision) only reads it
+    if (revision == queriedCellsRevision || steppingWorld2D || !jobs::isMainThread() || jobs::isExecutingJob() || !b2World_IsValid(world2D)){
+        return;
+    }
+    queriedCellsRevision = revision;
+    const std::shared_ptr<TilemapSystem> tilemaps = scene->findSystem<TilemapSystem>();
+    auto colliders = scene->getComponentArray<TilemapCollider2DComponent>();
+    if (!tilemaps || colliders->size() == 0){
+        return;
+    }
+    tilemaps->updateColliders();
+    // the bodies take what changed now; the step's own sync then finds nothing left to do
+    for (size_t i = 0; i < colliders->size(); i++){
+        const Entity entity = colliders->getEntity(i);
+        Rigidbody2DComponent* body = scene->findComponent<Rigidbody2DComponent>(entity);
+        if (body && body->needUpdateColliders && !body->needReloadBody && b2Body_IsValid(body->body)){
+            loadRigidbody2D(entity);
+        }
+    }
 }
 #endif
 

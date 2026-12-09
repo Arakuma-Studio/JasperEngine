@@ -6174,6 +6174,10 @@ bool editor::App::recordsRecentProjects() const {
     return !options.stdio && !options.headless && !benchmarkEnabled;
 }
 
+bool editor::App::drawsScenes() const {
+    return true;
+}
+
 void editor::App::updateResourcesPath(){
     std::filesystem::path currentProjectPath = project.getProjectPath().lexically_normal();
     bool projectPathChanged = lastResourcesProjectPath != currentProjectPath;
