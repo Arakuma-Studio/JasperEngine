@@ -220,6 +220,8 @@ Engine::FrameStats Engine::currentFrameStats;
 // and physics never receive a giant step that teleports objects or triggers the
 // spiral of death.
 double Engine::maxDeltatime = 0.25;
+int Engine::smoothStartFrames = 0;
+int Engine::smoothStartFramesLeft = 0;
 int Engine::maxFixedStepsPerFrame = 0;
 uint64_t Engine::droppedFixedSteps = 0;
 bool Engine::reportedDroppedFixedSteps = false;
@@ -1372,6 +1374,16 @@ void Engine::setMaxDeltatime(float seconds){
     maxDeltatime = seconds;
 }
 
+int Engine::getSmoothStartFrames(){
+    return smoothStartFrames;
+}
+
+void Engine::setSmoothStartFrames(int frames){
+    smoothStartFrames = std::clamp(frames, 0, 1000);
+    // a lower value set inside the window shortens what is left of it
+    smoothStartFramesLeft = std::min(smoothStartFramesLeft, smoothStartFrames);
+}
+
 void Engine::setMaxFixedStepsPerFrame(int steps){
     maxFixedStepsPerFrame = std::max(0, steps);
 }
@@ -1426,6 +1438,12 @@ double Engine::getTimeSinceLevelLoad(){
 
 void Engine::markLevelLoad(){
     levelLoadGameTime = gameTime;
+    // the load runs inside a frame and holds the main thread (the factory, the scripts' init): the
+    // next frame measured it, and a load is not game time (#574), as a hold or a resume is not
+    clampNextDelta = true;
+    // Time.smoothStartFrames: the slow frames that follow a load (shaders being made, first
+    // draws) are real time, so they are capped, not skipped
+    smoothStartFramesLeft = smoothStartFrames;
 }
 
 bool Engine::isInFixedStep(){
@@ -2750,6 +2768,12 @@ void Engine::runFrame(bool draw){
     // the first frame after a hold measured the hold
     if (clampNextDelta && !simulationHeld){
         clampNextDelta = false;
+        if (updateTime > 0.0 && frameTime > updateTime) frameTime = updateTime;
+    }
+    // the smooth start after a load: a slow frame runs as slow motion, not as a jump (a fast one
+    // is under the cap); the frames that run the game count
+    if (smoothStartFramesLeft > 0 && !paused && !simulationHeld && onUpdate.isEnabled()){
+        smoothStartFramesLeft--;
         if (updateTime > 0.0 && frameTime > updateTime) frameTime = updateTime;
     }
     // a fixed frame delta replaces the measured one; the time scale applies to both

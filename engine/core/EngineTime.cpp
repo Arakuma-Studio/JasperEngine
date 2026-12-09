@@ -68,6 +68,14 @@ void Time::setMaximumDeltaTime(float seconds){
     Engine::setMaxDeltatime(seconds);
 }
 
+int Time::getSmoothStartFrames(){
+    return Engine::getSmoothStartFrames();
+}
+
+void Time::setSmoothStartFrames(int frames){
+    Engine::setSmoothStartFrames(frames);
+}
+
 int Time::getMaximumFixedStepsPerFrame(){
     return Engine::getMaxFixedStepsPerFrame();
 }
