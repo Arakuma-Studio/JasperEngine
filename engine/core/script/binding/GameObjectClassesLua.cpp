@@ -193,14 +193,14 @@ namespace{
 
 }
 
-// A handle kept by Lua past its scene's deletion holds a dangling scene pointer, and one past its
-// GameObject's destruction makes each call log an engine error (or throw after logging): both are
+// A handle kept by Lua past its scene's unload or deletion (then a dangling scene pointer), or past its
+// GameObject's destruction makes each call log an engine error (or throw after logging): all are
 // refused here, before the call, with an error a pcall catches and nothing logged
 bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle){
-    if (handle->exists() || runningEntityHandleProbe(L))
+    if (handle->existsInLoadedScene() || runningEntityHandleProbe(L))
         return false;
     const lua_Integer entity = static_cast<lua_Integer>(handle->getEntity());
-    if (!handle->hasLiveScene())
+    if (!handle->hasLoadedScene())
         lua_pushfstring(L, "GameObject %I no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first", entity);
     else if (handle->getEntity() == NULL_ENTITY)
         lua_pushliteral(L, "empty GameObject handle (entity 0); test go.exists first");
@@ -1817,9 +1817,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
     luabridge::getGlobalNamespace(L)
         .beginClass<EntityHandle>("EntityHandle")
         .addConstructor <void (Scene*), void (*) (Scene*, Entity)> ()
-        .addProperty("scene", &EntityHandle::getScene)
+        .addProperty("scene", &EntityHandle::getLoadedScene)
         .addProperty("entity", &EntityHandle::getEntity)
-        .addProperty("exists", &EntityHandle::exists)
+        .addProperty("exists", &EntityHandle::existsInLoadedScene)
         .addProperty("name", &EntityHandle::getName, &EntityHandle::setName)
         .addProperty("entityOwned", &EntityHandle::isEntityOwned, &EntityHandle::setEntityOwned)
         .addFunction("setActive", &EntityHandle::setActive)
