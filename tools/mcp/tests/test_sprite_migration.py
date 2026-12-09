@@ -246,7 +246,8 @@ async def test_three_hundred_inline_frames_play(ed: Editor):
     check(got.get("numFramesRect") == 300, f"300 frames saved and loaded: {got.get('numFramesRect')}")
     shot = await ed.call_raw("screenshot", {"view": "game", "scene": "Many", "max_width": 0})
     check(not shot.is_error and shot.images and not pngdiff.flat(pngdiff.decode(shot.images[0][0])), "it draws")
-    await ed.call("play", action="start", fixed_fps=60, auto_pause=True)
+    # named: play without a scene runs the project's start scene when it is open (the scenes here are out of the build)
+    await ed.call("play", action="start", scene="Many", fixed_fps=60, auto_pause=True)
     try:
         seen = set()
         for _ in range(4):

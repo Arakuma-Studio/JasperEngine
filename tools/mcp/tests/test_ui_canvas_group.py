@@ -257,7 +257,7 @@ async def test_export_script_added_flatten_group(ed: Editor):
     it: the overlap reads like one layer (~128 over black), not stacked (~191)."""
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Desktop player (compiles the engine)")
-    made = await ed.call("create_scene", name="Exported", type="UI")
+    made = await ed.call("create_scene", name="Exported", type="UI", in_build=True)
     sid = made["scene"]["id"]
     await ed.call("set_scene_settings", scene=sid, settings={"background_color": [0, 0, 0, 1]})
     holder = (await ed.call("create_entity", scene=sid, type="empty", name="Holder"))["entity_id"]

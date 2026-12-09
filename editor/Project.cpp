@@ -1286,6 +1286,18 @@ void editor::Project::reapplyLinkedMaterialFiles() {
     }
 }
 
+bool editor::Project::sameLinkedMaterial(const Material& copy, const Material& fileMaterial) const {
+    // as a load compares them (applyLinkedMaterialFiles of a registry): a reference by path alone (what a
+    // .material file holds) and one with the GUID its load resolved name the same asset, and the
+    // copy's name keeps the GUID of the link
+    Material resolvedCopy = copy;
+    Material resolvedFile = fileMaterial;
+    resolvedFile.name = AssetRef(resolvedFile.name.path, copy.name.guid);
+    resolveMaterialRefGuids(resolvedCopy);
+    resolveMaterialRefGuids(resolvedFile);
+    return resolvedCopy == resolvedFile;
+}
+
 void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, const Material& fileMaterial) {
     const std::string filePath = fs::path(relativePath).lexically_normal().generic_string();
     Material updatedMaterial = fileMaterial;
@@ -1305,7 +1317,7 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             it = materialFileLinks.erase(it);
             continue;
         }
-        if (it->second.filePath == filePath && mesh->submeshes[keySubmeshIndex].material != updatedMaterial) {
+        if (it->second.filePath == filePath && !sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, updatedMaterial)) {
             // a new shader, features or render state reload the mesh, parameters its uniforms
             const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, updatedMaterial);
             mesh->submeshes[keySubmeshIndex].material = updatedMaterial;
@@ -5989,8 +6001,12 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
     }
 
     // a never-saved scene (or one out of the build) leaves the editor as it closes, and the played
-    // one is in use
-    const bool leaves = it->filepath.empty() || !it->inBuild;
+    // one is in use. A child scene of a scene still in the editor stays with it, closed, so that one
+    // plays with it: as a scene of the build does
+    const bool usedAsChild = std::any_of(scenes.begin(), scenes.end(), [this, sceneId](const SceneProject& other) {
+        return other.id != sceneId && hasChildScene(other.id, sceneId);
+    });
+    const bool leaves = it->filepath.empty() || (!it->inBuild && !usedAsChild);
     if ((leaves || it->id == getPlaySessionSceneId()) &&
         refuseSceneRemovalWhilePlaying("close scene '" + it->name + "'")) {
         return;
@@ -7209,6 +7225,7 @@ void editor::Project::resetEngineConfigs(bool executeViewChanged) {
     // Project Settings > Time and Input applied at Play start (and what a game's script changed)
     Engine::setProjectUpdateTime(defaultFixedTimestep);
     Engine::setMaxDeltatime(static_cast<float>(defaultMaximumDeltaTime));
+    Engine::setSmoothStartFrames(0);
     Engine::setCallTouchInMouseEvent(false);
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
     VisualEffect::setReduceFlashing(defaultVfxReduceFlashing);
@@ -7328,6 +7345,7 @@ void editor::Project::resetConfigs() {
     simulateTouchFromMouse = false;
     fixedTimestep = defaultFixedTimestep;
     maximumDeltaTime = defaultMaximumDeltaTime;
+    smoothStartFrames = 0;
     setGamepadCursorSettings(GamepadCursorSettings());
     playerCrash = PlayerCrashSettings();
     buildMethod = "auto";
@@ -12069,6 +12087,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 // sets them before its init (the Game view's Simulate Touch is PlayInput's own)
                 Engine::setProjectUpdateTime(fixedTimestep);
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
+                Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);

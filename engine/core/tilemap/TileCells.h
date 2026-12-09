@@ -108,6 +108,9 @@ namespace jasperengine{
 
         // the clock's value at the store's last change (equal revisions: the same cells)
         uint64_t getRevision() const { return revision; }
+        // the clock's value now: the revision of the last write to any store (unchanged: no store
+        // anywhere was written since it was read)
+        static uint64_t latestRevision();
 
         bool operator==(const TileCells& other) const;
         bool operator!=(const TileCells& other) const { return !(*this == other); }

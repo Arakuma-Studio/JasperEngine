@@ -64,9 +64,9 @@ def copy_project(src: Path, dst: Path) -> None:
 async def scene(ed: Editor, name: str, first: bool = False) -> int:
     """a 2D scene saved as scenes/<name>.scene; the first replaces the new project's untitled scene"""
     if first:
-        made = await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}", close_previous=True, unsaved="discard")
+        made = await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}", close_previous=True, unsaved="discard", in_build=True)
     else:
-        made = await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}")
+        made = await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}", in_build=True)
     return made["scene"]["id"]
 
 

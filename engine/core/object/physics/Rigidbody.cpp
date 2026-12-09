@@ -76,6 +76,10 @@ void Rigidbody::checkBody(const RigidbodyComponent& body) const{
     }
 }
 
+bool Rigidbody::outOfSimulation(const RigidbodyComponent& body) const{
+    return !body.enabled || !scene->isEntityActiveInHierarchy(entity);
+}
+
 const JPH::BodyLockInterface& Rigidbody::getBodyLockInterface() const{
     return scene->getSystem<PhysicsSystem>()->getBodyLockInterface3D();
 }
@@ -415,6 +419,9 @@ bool Rigidbody::canBeKinematicOrDynamic() const{
 void Rigidbody::activate(){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     checkBody(body);
 
     // a body out of the world (disabled, inactive GameObject) stays asleep: Jolt would step it
@@ -927,6 +934,9 @@ void Rigidbody::movePosition(Vector3 position){
         throw std::runtime_error("Rigidbody:movePosition: the position must be finite");
     }
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
+    if (outOfSimulation(body)){
+        return;
+    }
     // the script takes the position over from the Transform a kinematic body was following
     scene->getSystem<PhysicsSystem>()->stopFollowing3D(body, true, false);
     body.hasMovePosition = true;
@@ -940,6 +950,9 @@ void Rigidbody::moveRotation(Quaternion rotation){
         throw std::runtime_error("Rigidbody:moveRotation: the rotation must be finite");
     }
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
+    if (outOfSimulation(body)){
+        return;
+    }
     scene->getSystem<PhysicsSystem>()->stopFollowing3D(body, false, true);
     body.hasMoveRotation = true;
     body.moveRotation = rotation;
@@ -993,6 +1006,9 @@ Vector3 Rigidbody::getLinearVelocity() const{
 void Rigidbody::setLinearVelocity(Vector3 linearVelocity){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     if (body.simulationFrozen){
         body.frozenLinearVelocity = linearVelocity;
         return;
@@ -1004,6 +1020,9 @@ void Rigidbody::setLinearVelocity(Vector3 linearVelocity){
 
 void Rigidbody::setLinearVelocityClamped(Vector3 linearVelocity){
     RigidbodyComponent& frozenBody = getComponent<RigidbodyComponent>();
+    if (outOfSimulation(frozenBody)){
+        return;
+    }
     if (frozenBody.simulationFrozen){
         frozenBody.frozenLinearVelocity = linearVelocity;
         return;
@@ -1027,6 +1046,9 @@ Vector3 Rigidbody::getAngularVelocity() const{
 void Rigidbody::setAngularVelocity(Vector3 angularVelocity){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     if (body.simulationFrozen){
         body.frozenAngularVelocity = angularVelocity;
         return;
@@ -1038,6 +1060,9 @@ void Rigidbody::setAngularVelocity(Vector3 angularVelocity){
 
 void Rigidbody::setAngularVelocityClamped(Vector3 angularVelocity){
     RigidbodyComponent& frozenBody = getComponent<RigidbodyComponent>();
+    if (outOfSimulation(frozenBody)){
+        return;
+    }
     if (frozenBody.simulationFrozen){
         frozenBody.frozenAngularVelocity = angularVelocity;
         return;
@@ -1090,6 +1115,9 @@ Matrix4 Rigidbody::getInverseInertia() const{
 void Rigidbody::applyForce(const Vector3& force){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     checkBody(body);
     getBodyInterface().AddForce(body.body, JPH::Vec3(force.x, force.y, force.z));
 }
@@ -1097,6 +1125,9 @@ void Rigidbody::applyForce(const Vector3& force){
 void Rigidbody::applyForce(const Vector3& force, const Vector3& point){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     checkBody(body);
     getBodyInterface().AddForce(body.body, JPH::Vec3(force.x, force.y, force.z), JPH::Vec3(point.x, point.y, point.z));
 }
@@ -1104,6 +1135,9 @@ void Rigidbody::applyForce(const Vector3& force, const Vector3& point){
 void Rigidbody::applyTorque(const Vector3& torque){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     checkBody(body);
     getBodyInterface().AddTorque(body.body, JPH::Vec3(torque.x, torque.y, torque.z));
 }
@@ -1111,6 +1145,9 @@ void Rigidbody::applyTorque(const Vector3& torque){
 void Rigidbody::applyImpulse(const Vector3& impulse){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     checkBody(body);
     getBodyInterface().AddImpulse(body.body, JPH::Vec3(impulse.x, impulse.y, impulse.z));
 }
@@ -1118,6 +1155,9 @@ void Rigidbody::applyImpulse(const Vector3& impulse){
 void Rigidbody::applyImpulse(const Vector3& impulse, const Vector3& point){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     checkBody(body);
     getBodyInterface().AddImpulse(body.body, JPH::Vec3(impulse.x, impulse.y, impulse.z), JPH::Vec3(point.x, point.y, point.z));
 }
@@ -1125,11 +1165,17 @@ void Rigidbody::applyImpulse(const Vector3& impulse, const Vector3& point){
 void Rigidbody::applyAngularImpulse(const Vector3& angularImpulse){
     RigidbodyComponent& body = getComponent<RigidbodyComponent>();
 
+    if (outOfSimulation(body)){
+        return;
+    }
     checkBody(body);
     getBodyInterface().AddAngularImpulse(body.body, JPH::Vec3(angularImpulse.x, angularImpulse.y, angularImpulse.z));
 }
 
 bool Rigidbody::applyBuoyancyImpulse(const Vector3& surfacePosition, const Vector3& surfaceNormal, const float buoyancy, const float linearDrag, const float angularDrag, const Vector3& fluidVelocity, const Vector3& gravity, const float deltaTime){
+    if (outOfSimulation(getComponent<RigidbodyComponent>())){
+        return false;
+    }
 
     JPH::Vec3 surPos = JPH::Vec3(surfacePosition.x, surfacePosition.y, surfacePosition.z);
     JPH::Vec3 surNor = JPH::Vec3(surfaceNormal.x, surfaceNormal.y, surfaceNormal.z);
