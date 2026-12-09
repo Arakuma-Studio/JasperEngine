@@ -497,7 +497,11 @@ Project Settings > Player > Target Platforms records where the game ships; Build
 - **Windows**: the editor and `jasperengine-editor` (CLI exports included) need Windows 10
   version 1903 or later, which runs them in the UTF-8 code page so file names in any language
   work; on older Windows (Server 2019 too) they stop with a message. Windows games run on older
-  Windows as well. See [editor/text-and-languages.md](editor/text-and-languages.md).
+  Windows as well. See [editor/text-and-languages.md](editor/text-and-languages.md). The editor's
+  zip carries the Visual C++ runtime beside the executables (no redistributable to install;
+  `tools/ci/check-windows-imports.py` fails a package that imports a DLL it does not ship), and the
+  editor needs an OpenGL 4.1 driver: when it cannot get one it says so in a message box and
+  `editor.log`.
 
 ## Native plugins in prebuilt builds
 
