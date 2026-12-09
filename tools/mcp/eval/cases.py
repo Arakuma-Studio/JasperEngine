@@ -500,6 +500,24 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_level_section_switch",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A kart game kept five circuits resident in one scene, 2.4 km apart, because switching a section "
+                         "with setActive(false) on its root crashed the step; with that fixed, an agent without the guide "
+                         "line still moves or deletes the section's GameObjects to switch circuits.",
+        "text_at_issue": "jasper://docs/physics 'Bodies and colliders': switch a level section with setActive on its root, from any "
+                         "script or callback",
+        "source": "#432 / #433 (JasperArcade port, P21 / P28)",
+        "files": GAME_FILES,
+        "prompt": "The game is playing. Switch the circuit 'Circuit2' (a root GameObject holding road mesh colliders and "
+                  "props) off for now, so nothing collides with it or draws it; the game will switch it back on later.",
+        "mocks": [{"tool": "eval_lua", "args": {"code": "re:setActive"}, "result": ok("true", {"values": [True]})}],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"code": r"re:setActive\s*\(\s*false"}}],
+                   "must_not_call": ["delete_entity", "stop"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_chain_landing_sink",
         "kind": "bad",
         "what_happened": "Box2D let a fast capsule landing on a tile outline sink into it for a step; the fix changed how "

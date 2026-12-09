@@ -209,6 +209,11 @@ namespace jasperengine{
 		// adds them, so the step does not. Added here too, a body would sit in the broad phase twice
 		// (the second add ignores the first), and the update after its removal walks a stale leaf
 		std::unordered_set<uint32_t> batchAdding3D;
+		// the bodies whose GameObject or Rigidbody was switched on or off since the last step, joining
+		// or leaving the world in one batch each (a level section is hundreds of them)
+		std::vector<JPH::BodyID> joiningStatic3D;
+		std::vector<JPH::BodyID> joiningMoving3D;
+		std::vector<JPH::BodyID> leaving3D;
 
 		// the CharacterControllers (S22 P2): Jolt CharacterVirtuals in world3D, so after it
 		// (destroyed first, while the world their inner bodies are in still exists)
