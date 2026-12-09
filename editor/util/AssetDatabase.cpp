@@ -602,6 +602,7 @@ namespace {
         for (const fs::path& part : relative) {
             if (editor::AssetTypes::isSkippedDirectory(part.string())) return true;
         }
+        if (!relative.empty() && editor::AssetTypes::isNonAssetTopLevelName(relative.begin()->string())) return true;
         return editor::ExcludedFolders::isExcludedRelative(relative.generic_string());
     }
 
