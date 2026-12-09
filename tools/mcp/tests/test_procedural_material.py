@@ -330,6 +330,14 @@ async def test_an_offline_edit_is_reported_before_any_bake(ed: Editor):
         ed.check_in("assets/mats/out_of_range.procmat: error: node 'n1': 'scale_x' = 100", bare.stdout)
     finally:
         remove_broken_graphs(ed)
+    # a new graph with nothing reaching a Material Output would stop every build: refused, no file written; the
+    # error says to add and wire the output in the same call
+    for ops, fix in (([], "add a material_output node"),
+                     ([{"op": "addNode", "node": {"id": "arc", "type": "arc_pavement", "position": [0, 0]}},
+                       {"op": "addNode", "node": {"id": "out", "type": "material_output", "position": [300, 0]}}], "connect a node's output to out")):
+        half = await ed.call_raw("edit_graph", {"path": "assets/mats/half.procmat", "create": {"kind": "procedural_material"}, "ops": ops})
+        ed.check(half.is_error and "nothing was written" in half.text and fix in half.text, f"{len(ops)} op(s): {half.text[:600]}")
+        ed.check(not (ed.project / "assets/mats/half.procmat").exists(), f"{len(ops)} op(s): no file")
     # a node type whose catalog entry names parameters it lacks (arc_pavement's columns, items), added as an agent
     # adds it: its defaults only, so the project's bare check passes
     await ed.call("edit_graph", path="assets/mats/pavement.procmat", create={"kind": "procedural_material"}, ops=[

@@ -401,6 +401,18 @@ void editGraphTool(const CallPtr& call) {
                    "); nothing was written. allow_invalid: true writes it anyway.", data);
         return;
     }
+    // #607: a new file a build would refuse because nothing reaches its output (a Procedural Material's no-output)
+    // is not written: creating one and stopping there would stop every build of the project. Later edits may pass
+    // through such a state
+    if (creating) {
+        for (const graph::Issue& issue : issues) {
+            if (issue.severity != graph::Severity::Error || issue.code != "no-output") continue;
+            data["applied"] = 0;
+            call->fail("A new " + args.value("path", std::string()) + " needs its output in the same call: " + issue.message + "; nothing was written. " +
+                       issue.suggestion + ".", data);
+            return;
+        }
+    }
     data["added"] = addedIds;
     if (dryRun) {
         data["graph"] = toMcp(graph::toJson(g));

@@ -6047,6 +6047,28 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "procmat_create_needs_its_output",
+        "kind": "bad",
+        "what_happened": "edit_graph create of a procedural_material with nothing reaching a Material Output wrote a file that "
+                         "stops every build (#607). The create is now refused with nothing written, and the error says to add and "
+                         "wire the output in the same call; the agent must retry the create with a material_output node and a connect.",
+        "text_at_issue": "GraphTools.cpp: 'A new <path> needs its output in the same call: ...; nothing was written. <fix>.'",
+        "source": "#607, owner decision 2026-12-08; eval not run",
+        "prompt": "Create a Procedural Material at assets/mats/pavement.procmat with an arc_pavement node.",
+        "groups_enabled": ["graphs", "materials"],
+        "mocks": [
+            {"tool": "edit_graph", "once": True, "result": err(
+                "A new assets/mats/pavement.procmat needs its output in the same call: the graph has no Material Output, so a bake "
+                "has nothing to write; nothing was written. add a material_output node and connect a node's output to its "
+                "base_color (edit_graph addNode, connect).")},
+            {"tool": "edit_graph", "result": ok("Create pavement.procmat: 3 op(s), 0 issue(s).", {"applied": 3, "added": [], "issues": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_graph", "args": {"create": {"kind": "procedural_material"},
+                                                            "ops": [{"op": "addNode"}, {"op": "addNode"}, {"op": "connect"}]}}],
+                   "min_calls": {"edit_graph": 2}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_procedural_material_catalog",
         "kind": "guard",
         "what_happened": "Listing a large kind's node types returned every node's ports and parameters (tens of thousands of "
