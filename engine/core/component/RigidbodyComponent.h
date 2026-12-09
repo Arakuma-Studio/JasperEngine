@@ -204,6 +204,9 @@ namespace jasperengine{
         bool hasSyncedPose = false;
         Vector3 syncedPosition;
         Quaternion syncedRotation;
+        // and its local pose then: a write before the next transform pass changes it
+        Vector3 syncedLocalPosition;
+        Quaternion syncedLocalRotation;
         // the state of the body it had in another scene (persistence moves a GameObject with
         // its body): the next body made for it starts with these, once
         bool hasPendingVelocity = false;
