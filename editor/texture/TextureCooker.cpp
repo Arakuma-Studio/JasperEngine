@@ -10,11 +10,15 @@
 
 #include "htmlui/compat/Hash.h"
 #include "lighting/HdriSun.h"
+#include "util/Sha256.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <locale>
+#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -67,6 +71,9 @@ namespace {
             out.clear();
         return out;
     }
+
+    std::atomic<uint64_t> textureSourceDecodes{0};
+    std::atomic<uint64_t> textureEncodes{0};
 
     // what the sources table remembers a step's analysis under (the key can be long)
     std::string stepVariant(const TextureCookStep& step){
@@ -146,8 +153,17 @@ std::string TextureCooker::flagsText(uint32_t flags){
     return text;
 }
 
+uint64_t TextureCooker::sourceDecodes(){
+    return textureSourceDecodes.load();
+}
+
+uint64_t TextureCooker::encodes(){
+    return textureEncodes.load();
+}
+
 int TextureCooker::decodeSource(const fs::path& path, bool cube, std::array<TextureData, 6>& faces, std::string& error,
-                                bool removeSunDisc, std::string* sunDiscNote){
+                                bool removeSunDisc, std::string* sunDiscNote, std::string* pixelsSha256){
+    textureSourceDecodes++;
     TextureData image;
     if (!image.loadTextureFromFile(path.generic_string().c_str()) || !image.getData()){
         error = "cannot decode " + path.filename().generic_string();
@@ -155,6 +171,18 @@ int TextureCooker::decodeSource(const fs::path& path, bool cube, std::array<Text
     }
     // stb hands the pixels over: this object frees them
     image.setDataOwned(true);
+    if (pixelsSha256){
+        // the decoder's output is all a cook reads of the file: text chunks (a bake's recipe),
+        // colour profiles, the PNG's own compression leave the name as it is (owner decision 2026-12-08)
+        Sha256 hash;
+        std::ostringstream shape;
+        shape.imbue(std::locale::classic());
+        shape << "pixels 1 " << image.getWidth() << "x" << image.getHeight() << " format " << (int)image.getColorFormat()
+              << " channels " << image.getChannels() << " bytes " << image.getSize() << "\n";
+        hash.update(shape.str());
+        hash.update(image.getData(), image.getSize());
+        *pixelsSha256 = hash.finishHex();
+    }
     if (removeSunDisc){
         // before a cube's float texels narrow to RGBA8 below: the sun is found at its own brightness
         std::string why;
@@ -254,7 +282,8 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
     const bool step = !request.step.key.empty() && !cube;
     if (!cache.sourceHash(request.source, out.sourceSha256, out.analysis, [&](TextureSourceAnalysis& analysis){
             std::array<TextureData, 6> faces;
-            const int count = decodeSource(request.source, cube, faces, error);
+            std::string pixels;
+            const int count = decodeSource(request.source, cube, faces, error, false, nullptr, &pixels);
             if (count == 0)
                 return false;
             TextureSourceAnalysis stepResult;
@@ -263,6 +292,7 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
                 runCookStep(request.step, faces[0], out.sourceSha256, &stepResult, ignored);
             }
             analyze(faces, count, analysis);
+            analysis.pixelsSha256 = pixels;
             analysis.stepState = stepResult.stepState;
             analysis.stepVerdict = stepResult.stepVerdict;
             analysis.stepGuard = stepResult.stepGuard;
@@ -281,7 +311,9 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
         if (count == 0)
             return false;
         // (cube was just requested: no step reaches here, a step's plan is never a cube's)
+        const std::string pixels = out.analysis.pixelsSha256;
         analyze(faces, count, out.analysis);
+        out.analysis.pixelsSha256 = pixels;
         for (TextureData& face : faces)
             face.releaseImageData();
     }
@@ -310,7 +342,10 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
         const std::string why = out.analysis.stepState == "guarded" ? "needs a person (" + out.analysis.stepGuard + ")" : out.analysis.stepGuard;
         out.choice.warnings.push_back("Pixel Art Cleanup did not run: " + why + ". The source is cooked as it is.");
     }
-    out.key = TextureCookCache::key(out.sourceSha256, out.resolved, request.family, out.choice, step ? request.step.key : std::string());
+    const std::string stepKey = step ? request.step.key : std::string();
+    out.key = TextureCookCache::key(out.analysis.pixelsSha256, out.resolved, request.family, out.choice, stepKey,
+                                    step ? out.sourceSha256 : std::string());
+    cache.adoptLegacy(TextureCookCache::legacyKey(out.sourceSha256, out.resolved, request.family, out.choice, stepKey), out.key);
     return true;
 }
 
@@ -328,6 +363,8 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
         return result;
     const TextureCookPlan& plan = result.plan;
     if (cache.has(plan.key) && cache.load(plan.key, result.record)){
+        // (sources that decode the same share the record: the size is this file's)
+        result.record.sourceBytes = plan.analysis.bytes;
         result.ok = true;
         result.cacheHit = true;
         return result;
@@ -381,6 +418,7 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
     encode.keyValues["JE.flags"] = flagsText(flags);
     const ITextureEncoder& encoder = textureEncoderFor(plan.choice);
     std::vector<uint8_t> ktx2;
+    textureEncodes++;
     if (!encoder.encode(encode, ktx2, result.error)){
         result.cancelled = cancelled && cancelled();
         return result;

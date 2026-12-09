@@ -1,4 +1,4 @@
-// Renders the share image and the raster app icons from the real logo, screenshot and fonts, and
+// Renders the share images (English and Spanish, one template) and the raster app icons from the real logo, screenshot and fonts, and
 // traces the logo's black line art and its silhouette into src/assets/logo-shape.json, the outlines
 // the hero's 3D logo extrudes. Not part of the build: run it after changing one of them, then commit its outputs.
 //
@@ -19,7 +19,23 @@ const wordmark = await dataUrl('src/assets/wordmark.svg', 'image/svg+xml');
 const shot = await dataUrl('src/assets/screens/hero.webp', 'image/webp');
 const font = await dataUrl('node_modules/@fontsource-variable/mona-sans/files/mona-sans-latin-wdth-normal.woff2', 'font/woff2');
 
-const og = /* html */ `<!doctype html><html><head><style>
+// The share image's words, one set per language; the design is the same template for both.
+const OG = [
+    {
+        out: 'public/og-image.jpg',
+        title: 'Open-source game engine for 2D and 3D',
+        lead: 'Unity-style editor, Lua and C++,<br>desktop, mobile and web.',
+        license: 'MIT license',
+    },
+    {
+        out: 'public/og-image-es.jpg',
+        title: 'Motor de código abierto para juegos 2D y 3D',
+        lead: 'Editor al estilo Unity, Lua y C++,<br>escritorio, móvil y web.',
+        license: 'Licencia MIT',
+    },
+];
+
+const og = (copy) => /* html */ `<!doctype html><html><head><style>
 @font-face { font-family: Mona; src: url(${font}) format('woff2'); font-weight: 200 900; font-stretch: 75% 125%; }
 * { box-sizing: border-box; margin: 0; }
 body { width: 1200px; height: 630px; overflow: hidden; background: #05070a; font-family: Mona; color: #f2f4f6; position: relative; }
@@ -42,9 +58,9 @@ p { margin-top: 24px; font-size: 26px; line-height: 1.35; color: #b8bfc8; }
 </style></head><body>
 <div class="f j"></div><div class="f t"></div><div class="f a"></div>
 <div class="frame"><div class="bar"><i></i><i></i><i></i></div><img src="${shot}"></div>
-<div class="copy"><img class="wm" src="${wordmark}"><h1>Open-source game engine for 2D and 3D</h1>
-<p>Unity-style editor, Lua and C++,<br>desktop, mobile and web.</p></div>
-<div class="chip"><span>MIT license</span><span>Windows · macOS · Linux · Android · iOS · Web</span></div>
+<div class="copy"><img class="wm" src="${wordmark}"><h1>${copy.title}</h1>
+<p>${copy.lead}</p></div>
+<div class="chip"><span>${copy.license}</span><span>Windows · macOS · Linux · Android · iOS · Web</span></div>
 </body></html>`;
 
 const icon = (size, pad) => /* html */ `<!doctype html><html><head><style>
@@ -57,11 +73,13 @@ async function render(html, width, height, out) {
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     await page.setContent(html, { waitUntil: 'load' });
     await page.evaluate('document.fonts.ready');
-    await writeFile(new URL(out, root), await page.screenshot({ type: 'png' }));
+    // The share images are JPEG: as PNG the screenshot and the glows weigh over 300 KB, more than link previews like.
+    const shot = out.endsWith('.jpg') ? { type: 'jpeg', quality: 95 } : { type: 'png' };
+    await writeFile(new URL(out, root), await page.screenshot(shot));
     await page.close();
     console.log(`wrote ${out}`);
 }
-await render(og, 1200, 630, 'public/og-image.png');
+for (const copy of OG) await render(og(copy), 1200, 630, copy.out);
 await render(icon(180, 18), 180, 180, 'public/apple-touch-icon.png');
 await render(icon(192, 16), 192, 192, 'public/icon-192.png');
 await render(icon(512, 40), 512, 512, 'public/icon-512.png');

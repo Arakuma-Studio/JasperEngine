@@ -152,6 +152,40 @@ describe('every page', () => {
         },
     );
 
+    /** A JPEG's size, from its first start-of-frame marker. */
+    const jpegSize = (b: Buffer) => {
+        for (let i = 2; i < b.length - 8; ) {
+            const marker = b[i + 1]!;
+            if (marker >= 0xc0 && marker <= 0xc3) return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) };
+            i += 2 + b.readUInt16BE(i + 2);
+        }
+        return null;
+    };
+    const meta = (html: string, attr: 'property' | 'name', key: string) =>
+        [...html.matchAll(new RegExp(`<meta ${attr}="${key}" content="([^"]*)"`, 'g'))].map((m) => m[1]);
+
+    it.each(PAGES.map((p) => p.file))('%s shares its own language: preview image, title and description', (file) => {
+        const html = page(file);
+        const image = `${ORIGIN}/${file.startsWith('es/') ? 'og-image-es.jpg' : 'og-image.jpg'}`;
+        expect(meta(html, 'property', 'og:image')).toEqual([image]);
+        expect(meta(html, 'name', 'twitter:image')).toEqual([image]);
+        for (const ld of html.matchAll(/"image": "([^"]+)"/g)) expect(ld[1]).toBe(image);
+        // A link preview shows the same words as the page's own title and description.
+        const title = /<title>([^<]*)<\/title>/.exec(html)![1];
+        expect(meta(html, 'property', 'og:title')).toEqual([title]);
+        expect(meta(html, 'name', 'twitter:title')).toEqual([title]);
+        const description = meta(html, 'name', 'description');
+        expect(meta(html, 'property', 'og:description')).toEqual(description);
+        expect(meta(html, 'name', 'twitter:description')).toEqual(description);
+
+        const bytes = readFileSync(resolve(import.meta.dirname, '../../public', image.slice(ORIGIN.length + 1)));
+        expect(bytes.length).toBeLessThan(300 * 1024);
+        expect(jpegSize(bytes)).toEqual({
+            width: Number(meta(html, 'property', 'og:image:width')[0]),
+            height: Number(meta(html, 'property', 'og:image:height')[0]),
+        });
+    });
+
     it('lists both languages in the sitemap, each with its alternates', () => {
         const xml = readFileSync(resolve(import.meta.dirname, '../../public/sitemap.xml'), 'utf8');
         const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
