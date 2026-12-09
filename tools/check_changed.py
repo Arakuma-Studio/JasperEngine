@@ -20,9 +20,9 @@ unit and MCP tests that can see it; the full gate is CI's (the merge queue and t
    build/.rb-changes.json, which this reads when its own git cannot name the base.
 2. The builds: the Linux editor (SKIP_ENGINE=1 tools/build.sh linux) for engine/, editor/ and what
    the editor embeds (EDITOR_INPUTS), the unit test binaries for their C++ and shaders, the HTML UI
-   tests for its code, web for engine/ code and its CMake, Android for its own platform code;
-   everything for the root CMake, docker/, tools/build.sh, the toolchain and the lockfiles
-   (ALL_TRIGGERS); nothing for a change that builds nothing (docs). This tool's and the harness's
+   tests for any C++ (they link the whole engine) and their data, web for engine/ code and its
+   CMake, Android for its own platform code; everything for the root CMake, docker/, tools/build.sh,
+   the toolchain and the lockfiles (ALL_TRIGGERS); nothing for a change that builds nothing (docs). This tool's and the harness's
    own Python run their self-tests (SELF_TESTS). Navigation's runtime, Recast/Detour and the
    engine's CMake also build the engine with navigation OFF and run its stub tests
    (NAVIGATION_OFF_PATHS: tools/check-navigation-off.sh).
@@ -215,7 +215,8 @@ DEPS_DUMPS = ("core-tests", "editor-tests", "htmlui-tests")
 # outside engine/ and editor/, compiled into the editor or embedded in it (CMakeLists.txt): the
 # vendored libraries, the MCP guide and the HTML UI example library, the Lua API tools
 EDITOR_INPUTS = ("libs/*", "docs/mcp/guide/*", "docs/unity-glossary.md", "tools/lua_api/*")
-HTMLUI_PATHS = ("engine/tests/htmlui/*", "engine/core/htmlui/*", "engine/libs/rmlui/*", "engine/libs/lexbor/*")
+# each test tree's own test sources (a new one no dependency database has yet runs in its tree)
+TEST_DIRS = {"core": "engine/tests/", "editor": "editor/tests/", "htmlui": "engine/tests/htmlui/"}
 WEB_DIRS = ("engine/platform/web/*", "engine/platform/emscripten/*", "tools/web/*")
 ANDROID_DIRS = ("engine/platform/android/*", "engine/project/android/*", "tools/android-*", "tools/ci/android_*")
 # what a JASPERENGINE_NAVIGATION=OFF build compiles differently: tools/check-navigation-off.sh
@@ -463,9 +464,11 @@ def plan_builds(files: list[str], plan: Plan) -> None:
     if test_data:
         plan.unit_all = True
         plan.widen(plan.unit_notes, f"{test_data[0]} changed (a unit test's data): every unit test")
-    if [f for f in files if match(f, HTMLUI_PATHS) and f.endswith(CXX)] or \
-            [f for f in files if f.startswith("engine/tests/htmlui/")]:
-        plan.add_build("htmlui-tests", f"{[f for f in files if match(f, HTMLUI_PATHS)][0]} changed")
+    # the HTML UI test binary compiles the whole engine (its Lua, Scene, render code) and the test
+    # support headers, not only the HTML UI: its dependency database picks the suites, as the unit trees'
+    htmlui = cxx + [f for f in files if f.startswith("engine/tests/htmlui/") and f not in cxx]
+    if htmlui:
+        plan.add_build("htmlui-tests", f"{htmlui[0]} changed")
     android = [f for f in files if match(f, ANDROID_DIRS)]
     web = [f for f in files if match(f, WEB_DIRS)] + \
         [f for f in engine if f not in android and (f.endswith(CXX) or "CMakeLists" in f or f.endswith(".cmake"))
@@ -620,23 +623,64 @@ def dumped_deps(directory: Path, name: str, plan: Plan) -> str | None:
     return text
 
 
+def select_tree(changes: Changes, plan: Plan, name: str, text: str, tree: Path) -> None:
+    """The suites of one test tree (core, editor, htmlui) that see the change, from its `ninja -t deps`."""
+    cxx = _code(changes.files)
+    deps = parse_ninja_deps(text, tree)
+    known = {p for paths in deps.values() for p in paths}
+    why = {}
+    units, suites = select_units(cxx, deps, why=why)
+    # a new test source no database has yet: its suites run anyway
+    for f in changes.files:
+        if is_test_source(f) and f not in known and (ROOT / f).is_file() and f.startswith(TEST_DIRS[name]) and \
+                (name == "htmlui" or not f.startswith(TEST_DIRS["htmlui"])):
+            units.append(f)
+            why[f] = f
+            suites = sorted(set(suites) | set(gtest_suites((ROOT / f).read_text(errors="replace"))))
+    # a linked source no test unit includes (a .cpp behind another one's header): its nearest consumers
+    reached = set(why.values())
+    for f in cxx:
+        if not f.endswith(CXX) or is_test_source(f) or f in changes.deleted or f.startswith(VENDORED) \
+                or reached.intersection(siblings(f)):
+            continue
+        near, via, steps = nearest_consumers(f, deps)
+        for unit in near:
+            if unit in why:
+                continue
+            why[unit] = via[unit]
+            source = (ROOT / unit).read_text(errors="replace") if (ROOT / unit).is_file() else ""
+            found = gtest_suites(source)
+            suites = sorted(set(suites) | set(found))
+            plan.add_suites(name, found, "dependency", f"{unit} includes {via[unit]}, the nearest consumer of {f} "
+                            f"({steps} include step{'s' if steps > 1 else ''})")
+        if near:
+            units += [u for u in near if u not in units]
+            plan.unit_notes.append(f"{name}: no test unit includes {f}: {len(near)} that include its nearest consumers "
+                                   f"({steps} include step{'s' if steps > 1 else ''})")
+    crash = next((u for u in units if u.startswith(CRASH_TEST_SOURCES)), None) if name == "core" else None
+    if crash and not plan.unit_ctest:
+        plan.unit_ctest = f"jasperengine-crash-test's {crash} " + ("changed" if why.get(crash) == crash else f"includes {why.get(crash)}")
+    getattr(plan, f"unit_{name}").extend(suites)
+    record_units(plan, name, why)
+    if units:
+        plan.unit_notes.append(f"{name}: {len(units)} test unit(s) see the change: {', '.join(units[:6])}"
+                               f"{' ...' if len(units) > 6 else ''}")
+
+
 def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor: str | None,
                deps_htmlui: str | None = None) -> None:
+    cxx = _code(changes.files)
     if "htmlui-tests" in plan.builds:
-        if deps_htmlui is None or [f for f in changes.files if match(f, HTMLUI_PATHS) and
-                                   (f.endswith(("CMakeLists.txt", ".cmake")) or
-                                    (f.startswith("engine/tests/htmlui/") and not f.endswith(CXX)))]:
+        # (its tree builds the engine's CMake; a test's data no dependency database sees)
+        unseen = [f for f in cxx if f.startswith("engine/") and f.endswith(("CMakeLists.txt", ".cmake"))] + \
+            [f for f in changes.files if f.startswith("engine/tests/htmlui/") and not f.endswith(CXX)]
+        if deps_htmlui is None or unseen:
             plan.htmlui_all = True
-            plan.widen(plan.unit_notes, "HTML UI tests: all (no dependency database of their tree yet, their CMake or a test's data changed)")
+            plan.widen(plan.unit_notes, f"HTML UI tests: all ({unseen[0] + ' changed' if unseen else 'no dependency database of their tree yet'})")
         else:
-            why: dict[str, str] = {}
-            units, suites = select_units(_code(changes.files), parse_ninja_deps(deps_htmlui, HTMLUI_TREE), why=why)
-            plan.unit_htmlui.extend(suites)
-            record_units(plan, "htmlui", why)
-            plan.unit_notes.append(f"htmlui: {len(units)} test unit(s) see the change")
+            select_tree(changes, plan, "htmlui", deps_htmlui, HTMLUI_TREE)
     if plan.unit_all or "unit-tests" not in plan.builds:
         return
-    cxx = _code(changes.files)
     unseen = [f for f in cxx if f.endswith(("CMakeLists.txt", ".cmake"))]
     if unseen:
         plan.unit_all = True
@@ -647,45 +691,7 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
         plan.widen(plan.unit_notes, "no dependency database of the test trees yet (their first build): every unit test")
         return
     for name, text, tree in (("core", deps_core, CORE_TREE), ("editor", deps_editor, EDITOR_TEST_TREE)):
-        deps = parse_ninja_deps(text, tree)
-        known = {p for paths in deps.values() for p in paths}
-        why = {}
-        units, suites = select_units(cxx, deps, why=why)
-        # a new test source no database has yet: its suites run anyway
-        for f in changes.files:
-            if is_test_source(f) and f not in known and (ROOT / f).is_file() and not f.startswith("engine/tests/htmlui/") and \
-                    f.startswith("engine/tests/" if name == "core" else "editor/tests/"):
-                units.append(f)
-                why[f] = f
-                suites = sorted(set(suites) | set(gtest_suites((ROOT / f).read_text(errors="replace"))))
-        # a linked source no test unit includes (a .cpp behind another one's header): its nearest consumers
-        reached = set(why.values())
-        for f in cxx:
-            if not f.endswith(CXX) or is_test_source(f) or f in changes.deleted or f.startswith(VENDORED) \
-                    or reached.intersection(siblings(f)):
-                continue
-            near, via, steps = nearest_consumers(f, deps)
-            for unit in near:
-                if unit in why:
-                    continue
-                why[unit] = via[unit]
-                text = (ROOT / unit).read_text(errors="replace") if (ROOT / unit).is_file() else ""
-                found = gtest_suites(text)
-                suites = sorted(set(suites) | set(found))
-                plan.add_suites(name, found, "dependency", f"{unit} includes {via[unit]}, the nearest consumer of {f} "
-                                f"({steps} include step{'s' if steps > 1 else ''})")
-            if near:
-                units += [u for u in near if u not in units]
-                plan.unit_notes.append(f"{name}: no test unit includes {f}: {len(near)} that include its nearest consumers "
-                                       f"({steps} include step{'s' if steps > 1 else ''})")
-        crash = next((u for u in units if u.startswith(CRASH_TEST_SOURCES)), None) if name == "core" else None
-        if crash and not plan.unit_ctest:
-            plan.unit_ctest = f"jasperengine-crash-test's {crash} " + ("changed" if why.get(crash) == crash else f"includes {why.get(crash)}")
-        getattr(plan, f"unit_{name}").extend(suites)
-        record_units(plan, name, why)
-        if units:
-            plan.unit_notes.append(f"{name}: {len(units)} test unit(s) see the change: {', '.join(units[:6])}"
-                                   f"{' ...' if len(units) > 6 else ''}")
+        select_tree(changes, plan, name, text, tree)
     # the crash ctests run in the core job: with the crash diagnostics' own gtest suites, so it runs
     if plan.unit_ctest:
         diag = sorted({s for p in sorted((ROOT / CRASH_GTESTS).glob("*Test.cpp")) for s in gtest_suites(p.read_text(errors="replace"))})

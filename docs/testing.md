@@ -516,7 +516,7 @@ also holds `journal.txt` with it (`native-crash-journal` checks the same on the 
 ## Gates: per commit, then CI
 
 - **Per commit of a stream: `tools/check-changed`**. It builds and runs what the change can affect: the Linux editor and the
-  unit test binaries for C++ under `engine/` or `editor/` (web for the engine, Android for its own
+  unit and HTML UI test binaries for C++ under `engine/` or `editor/` (web for the engine, Android for its own
   code), the gtest suites whose test units include a changed file (Ninja's dependency database:
   a changed `Foo.cpp` counts through `Foo.h` and everything that includes it), and the MCP test
   files the coverage map ties to the change (below). Everything for the root CMake, `docker/`,
@@ -567,8 +567,12 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   diff that does not match the files is refused).
 - Unit tests: the gtest suites (`TEST`, `TEST_F`, `TEST_P`, typed) of the test units that see the
   change, in `jasperengine-core-tests` and `jasperengine-editor-tests` (`--gtest_filter`, through
-  `tools/build.sh unit-tests` and its no-silent-green gate); a changed test file always runs; a
-  CMake change, or test trees not built yet, run them all. The crash ctests run with the core tests
+  `tools/build.sh unit-tests` and its no-silent-green gate), and in `jasperengine-htmlui-tests` by
+  its own tree's database, for any C++ change, not only the HTML UI's: it links the whole engine, and
+  its tests run Lua, scenes and the renderer (PR #891 changed `Scene.h` and the Lua runtime, which
+  no HTML UI path rule named, and broke `IntegrationTest`); a changed test file always runs; a
+  CMake change (the engine's, for the HTML UI tests), a test's data, or test trees not built yet,
+  run them all. The crash ctests run with the core tests
   (`UNIT_CTEST=crash`) when every unit test runs or a crash path selects them ("Native crash diagnostics"). A changed source the tree links but no test
   unit includes (a `.cpp` whose functions only other sources call) runs the units that include its
   nearest consumers: the sources that include it, through their own headers, a step at a time until a
