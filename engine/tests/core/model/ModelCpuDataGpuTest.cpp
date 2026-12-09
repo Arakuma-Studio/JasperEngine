@@ -19,8 +19,12 @@
 #include "object/Model.h"
 #include "particles/ParticleMeshes.h"
 #include "picking/PickGeometry.h"
+#include "pool/MeshBufferPool.h"
 #include "pool/MeshLodPool.h"
 #include "pool/ModelPool.h"
+#include "render/BufferRender.h"
+#include "render/SystemRender.h"
+#include "sokol/SokolObject.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/MeshTriangles.h"
@@ -29,14 +33,22 @@
 #include "ImageCompare.h"
 #include "LogCapture.h"
 #include "Readback.h"
+#include "TempDir.h"
 #include "TestSystem.h"
 #include "subsystem/GltfTriangleSoup.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace jasperengine {
     struct SystemTestAccess {
@@ -172,6 +184,362 @@ namespace {
             return count;
         }
     };
+
+    // #347 (R171): a circuit's most shared road models drew stretched triangles on some visits of
+    // its scene. The files of a visit: many Models of one file and fewer of its siblings, of
+    // different sizes and index widths (8-bit indices become a synthetic buffer of the parse)
+    struct VisitFile {
+        const char* name;
+        int plates;
+        int indexBits;
+        int copies;
+    };
+    const std::vector<VisitFile> kCircuitFiles = {{"road", 1, 16, 12}, {"turn", 3, 8, 4}, {"collision", 1, 32, 4}, {"bank", 6, 16, 2}};
+    // the port's most shared road piece (186 entities) and its sibling collision file: one draw
+    // automatic GPU instancing (S55) makes of all of them
+    const std::vector<VisitFile> kInstancedFiles = {{"straight", 1, 16, 200}, {"straight_col", 1, 16, 1}};
+
+    // the files of the test that runs (set before VisitFiles::write)
+    std::vector<VisitFile>& visitFileTable(){
+        static std::vector<VisitFile> table = kCircuitFiles;
+        return table;
+    }
+
+    std::string visitAsset(int file){
+        return std::string("asset://models/visit_") + visitFileTable()[file].name + ".glb";
+    }
+
+    template <typename T>
+    void appendValue(std::string& out, T value){
+        char bytes[sizeof(T)];
+        std::memcpy(bytes, &value, sizeof(T));
+        out.append(bytes, sizeof(T));
+    }
+
+    // `plates` meshes of a node each; plate p a strip of 2 + p quads (each its own vertex count)
+    std::string visitGlb(const VisitFile& file, float shade){
+        std::string bin, views, accessors, meshes, nodes, roots, materials;
+        int viewCount = 0;
+        const auto add = [&](const std::string& bytes, int target, const char* type, int componentType, size_t count, const std::string& bounds){
+            while (bin.size() % 4 != 0)
+                bin.push_back('\0');
+            const size_t offset = bin.size();
+            bin += bytes;
+            const int view = viewCount++;
+            views += std::string(view ? "," : "") + "{\"buffer\":0,\"byteOffset\":" + std::to_string(offset) + ",\"byteLength\":" +
+                     std::to_string(bytes.size()) + ",\"target\":" + std::to_string(target) + "}";
+            accessors += std::string(view ? "," : "") + "{\"bufferView\":" + std::to_string(view) + ",\"componentType\":" +
+                         std::to_string(componentType) + ",\"count\":" + std::to_string(count) + ",\"type\":\"" + type + "\"" + bounds + "}";
+            return view;
+        };
+        for (int p = 0; p < file.plates; p++){
+            const int quads = 2 + p;
+            const int vertices = 2 * (quads + 1);
+            std::string positions, normals, indices;
+            for (int k = 0; k <= quads; k++){
+                const float x = (float)p + 0.9f * (float)k / (float)quads;
+                for (float z : {-0.4f, 0.4f}){
+                    appendValue(positions, x); appendValue(positions, 0.0f); appendValue(positions, z);
+                    appendValue(normals, 0.0f); appendValue(normals, 1.0f); appendValue(normals, 0.0f);
+                }
+            }
+            for (int q = 0; q < quads; q++){
+                const uint32_t a = (uint32_t)(2 * q), b = a + 1, c = a + 2, d = a + 3;
+                for (uint32_t index : {a, c, b, b, c, d}){
+                    if (file.indexBits == 8) appendValue(indices, (uint8_t)index);
+                    else if (file.indexBits == 16) appendValue(indices, (uint16_t)index);
+                    else appendValue(indices, index);
+                }
+            }
+            const int indexType = file.indexBits == 8 ? 5121 : file.indexBits == 16 ? 5123 : 5125;
+            const std::string bounds = ",\"min\":[" + std::to_string(p) + ",0,-0.4],\"max\":[" + std::to_string((float)p + 0.9f) + ",0,0.4]";
+            const int position = add(positions, 34962, "VEC3", 5126, vertices, bounds);
+            const int normal = add(normals, 34962, "VEC3", 5126, vertices, "");
+            const int index = add(indices, 34963, "SCALAR", indexType, (size_t)quads * 6, "");
+            meshes += std::string(p ? "," : "") + "{\"primitives\":[{\"attributes\":{\"POSITION\":" + std::to_string(position) + ",\"NORMAL\":" +
+                      std::to_string(normal) + "},\"indices\":" + std::to_string(index) + ",\"material\":" + std::to_string(p) + "}]}";
+            nodes += std::string(p ? "," : "") + "{\"mesh\":" + std::to_string(p) + ",\"name\":\"Plate " + std::to_string(p) + "\"}";
+            roots += std::string(p ? "," : "") + std::to_string(p);
+            materials += std::string(p ? "," : "") + "{\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[" + std::to_string(shade) + "," +
+                         std::to_string(0.2f + 0.7f * (float)p / (float)file.plates) + ",0.3,1],\"metallicFactor\":0,\"roughnessFactor\":1}}";
+        }
+        while (bin.size() % 4 != 0)
+            bin.push_back('\0');
+        std::string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + roots + "]}],\"nodes\":[" + nodes +
+                           "],\"meshes\":[" + meshes + "],\"materials\":[" + materials + "],\"buffers\":[{\"byteLength\":" +
+                           std::to_string(bin.size()) + "}],\"bufferViews\":[" + views + "],\"accessors\":[" + accessors + "]}";
+        while (json.size() % 4 != 0)
+            json.push_back(' ');
+        std::string glb;
+        appendValue(glb, (uint32_t)0x46546C67);
+        appendValue(glb, (uint32_t)2);
+        appendValue(glb, (uint32_t)(12 + 8 + json.size() + 8 + bin.size()));
+        appendValue(glb, (uint32_t)json.size());
+        appendValue(glb, (uint32_t)0x4E4F534A);
+        glb += json;
+        appendValue(glb, (uint32_t)bin.size());
+        appendValue(glb, (uint32_t)0x004E4942);
+        glb += bin;
+        return glb;
+    }
+
+    // The files of the visits on disk as an exported game's cooked models (nothing at runtime reads
+    // them: keepCpuData false), and each one parsed apart: what every mesh of it must show
+    struct VisitFiles {
+        TempDir dir;
+        std::vector<std::string> paths;
+        std::vector<std::unique_ptr<tinygltf::Model>> sources;
+
+        bool write(){
+            for (int f = 0; f < (int)visitFileTable().size(); f++){
+                paths.push_back(dir.write(std::string("visit_") + visitFileTable()[f].name + ".glb", visitGlb(visitFileTable()[f], 0.2f + 0.2f * (float)f)).generic_string());
+                sources.push_back(std::make_unique<tinygltf::Model>());
+                std::string error;
+                if (!MeshSystem::parseGLTFFile(paths.back(), *sources.back(), &error)){
+                    ADD_FAILURE() << paths.back() << ": " << error;
+                    return false;
+                }
+            }
+            std::vector<std::string> cooked = paths;
+            CookedModels::setProvider([cooked](const std::string& assetPath, CookedModelEntry& out){
+                for (int f = 0; f < (int)visitFileTable().size(); f++){
+                    if (assetPath == std::string("models/visit_") + visitFileTable()[f].name + ".glb"){
+                        out.file = cooked[(size_t)f];
+                        out.keepCpuData = false;
+                        return true;
+                    }
+                }
+                return false;
+            });
+            return true;
+        }
+
+        ~VisitFiles(){
+            for (int f = 0; f < (int)visitFileTable().size(); f++)
+                ModelPool::invalidate(MeshSystem::getModelFilenameKey(visitAsset(f)));
+        }
+    };
+
+    // one visit of the circuit: its scene, every Model of every file at a place of its own (the
+    // same places on each visit, so every visit draws the first one's frame)
+    struct VisitScene {
+        Scene scene;
+        Camera camera{&scene};
+        Light light{&scene};
+        struct Placed {
+            std::unique_ptr<Model> model;
+            int file;
+            int copy;
+        };
+        std::vector<Placed> models;
+
+        VisitScene(){
+            scene.setBackgroundColor(0.05f, 0.05f, 0.25f, 1.0f);
+            camera.setType(CameraType::CAMERA_PERSPECTIVE);
+            camera.setPosition(0.0f, 12.0f, 7.0f);
+            camera.setTarget(0.0f, 0.0f, 0.0f);
+            camera.activate();
+            light.setType(LightType::DIRECTIONAL);
+            light.setDirection(-0.2f, -1.0f, -0.3f);
+            light.setIntensity(1.5f);
+            light.setShadows(false);
+        }
+
+        std::unique_ptr<Model> place(int file, int copy){
+            auto model = std::make_unique<Model>(&scene);
+            if (!model->loadModel(visitAsset(file)))
+                return nullptr;
+            // (rows of 12, a little apart, when a file has more copies)
+            model->setPosition(-6.0f + (float)(copy % 12), 0.0f, -3.0f + 2.0f * (float)file + 0.1f * (float)(copy / 12));
+            model->setScale(0.9f / (float)visitFileTable()[file].plates);
+            return model;
+        }
+
+        bool add(int file, int copy){
+            std::unique_ptr<Model> model = place(file, copy);
+            if (!model)
+                return false;
+            models.push_back({std::move(model), file, copy});
+            return true;
+        }
+
+        // the Model destroyed and loaded again in its place
+        bool remake(size_t m){
+            models[m].model.reset();
+            models[m].model = place(models[m].file, models[m].copy);
+            return models[m].model != nullptr;
+        }
+
+        // every Model, in an order of the visit's own
+        bool load(int visit){
+            std::vector<std::pair<int, int>> order;
+            for (int f = 0; f < (int)visitFileTable().size(); f++)
+                for (int c = 0; c < visitFileTable()[f].copies; c++)
+                    order.emplace_back(f, c);
+            std::rotate(order.begin(), order.begin() + (size_t)((visit * 5) % (int)order.size()), order.end());
+            if (visit % 2 == 1)
+                std::reverse(order.begin(), order.end());
+            for (const auto& [file, copy] : order)
+                if (!add(file, copy))
+                    return false;
+            return true;
+        }
+
+        bool settle(){
+            Scene* current = &scene;
+            return GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); });
+        }
+    };
+
+    // Every live mesh of `visit` against its own file: the bytes each buffer shows are its file's
+    // bytes at its range (or were released), its GPU buffer is the one of that range in this
+    // context, no two ranges draw one GPU buffer, and every index stays inside its own vertices
+    void expectOwnSources(VisitScene& visit, const VisitFiles& files, const std::string& when){
+        std::map<const void*, int> fileOf;
+        for (const VisitScene::Placed& placed : visit.models)
+            fileOf[placed.model->getComponent<ModelComponent>().gltfModel.get()] = placed.file;
+        std::map<uint32_t, std::string> drawnFrom;
+        size_t checked = 0;
+        auto meshes = visit.scene.getComponentArray<MeshComponent>();
+        for (int i = 0; i < (int)meshes->size(); i++){
+            MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            if (mesh.numExternalBuffers == 0)
+                continue;
+            const std::string what = when + ", " + visit.scene.getEntityName(meshes->getEntity(i));
+            std::map<std::string, const unsigned char*> sourceBytes;
+            for (unsigned int b = 0; b < mesh.numExternalBuffers; b++){
+                ExternalBuffer& buffer = mesh.eBuffers[b];
+                const std::shared_ptr<const void> owner = buffer.getShareOwner().lock();
+                ASSERT_TRUE(owner) << what << ": buffer '" << buffer.getName() << "' lost its model's parse";
+                const auto found = fileOf.find(owner.get());
+                ASSERT_NE(found, fileOf.end()) << what << ": buffer '" << buffer.getName() << "' shows the bytes of a parse no Model of the visit holds";
+                const tinygltf::Model& parse = *static_cast<const tinygltf::Model*>(owner.get());
+                const tinygltf::Model& source = *files.sources[(size_t)found->second];
+                const int modelBuffer = buffer.getModelBuffer();
+                ASSERT_TRUE(modelBuffer >= 0 && modelBuffer < (int)parse.buffers.size()) << what << ": buffer '" << buffer.getName() << "' has no range of its parse";
+                const size_t offset = buffer.getModelOffset();
+                // a file buffer against the file parsed apart; a converted copy against its parse
+                const bool fileBuffer = modelBuffer < (int)source.buffers.size();
+                const std::vector<unsigned char>& expected = fileBuffer ? source.buffers[(size_t)modelBuffer].data : parse.buffers[(size_t)modelBuffer].data;
+                ASSERT_LE(offset + buffer.getSize(), expected.size()) << what << ": buffer '" << buffer.getName() << "' runs past its file's bytes";
+                if (buffer.getData()){
+                    EXPECT_EQ(buffer.getData(), parse.buffers[(size_t)modelBuffer].data.data() + offset)
+                        << what << ": buffer '" << buffer.getName() << "' shows bytes that are not its parse's";
+                    EXPECT_EQ(std::memcmp(buffer.getData(), expected.data() + offset, buffer.getSize()), 0)
+                        << what << ": buffer '" << buffer.getName() << "' shows other bytes than its file's";
+                }else{
+                    EXPECT_TRUE(buffer.isDataReleased()) << what << ": buffer '" << buffer.getName() << "' shows no bytes";
+                }
+                sourceBytes[buffer.getName()] = expected.data() + offset;
+
+                BufferRender& render = *buffer.getRender();
+                EXPECT_TRUE(render.isCreated()) << what << ": buffer '" << buffer.getName() << "' has no GPU buffer";
+                ASSERT_TRUE(render.shared) << what << ": buffer '" << buffer.getName() << "' does not share its file's GPU buffer";
+                const GpuBufferShareKey& key = render.shared->key;
+                EXPECT_TRUE(key.owner == owner.get() && key.id == buffer.getShareId() && key.size == buffer.getSize() && key.type == buffer.getType())
+                    << what << ": buffer '" << buffer.getName() << "' draws the GPU buffer of another range";
+                EXPECT_EQ(render.shared->context, SystemRender::getContextId()) << what << ": buffer '" << buffer.getName() << "' draws a GPU buffer of a lost context";
+                EXPECT_EQ(render.backend.get().id, render.shared->buffer.get().id) << what << ": buffer '" << buffer.getName() << "' binds a handle its shared buffer is not";
+                const std::string range = std::to_string(found->second) + "/" + std::to_string(modelBuffer) + "/" + std::to_string(offset) + "/" +
+                                          std::to_string(buffer.getSize());
+                const auto drawn = drawnFrom.emplace(render.backend.get().id, range);
+                EXPECT_EQ(drawn.first->second, range) << what << ": GPU buffer " << render.backend.get().id << " is drawn for two ranges";
+                checked++;
+            }
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                const auto index = mesh.submeshes[s].attributes.find(AttributeType::INDEX);
+                const auto position = mesh.submeshes[s].attributes.find(AttributeType::POSITION);
+                ASSERT_TRUE(index != mesh.submeshes[s].attributes.end() && position != mesh.submeshes[s].attributes.end()) << what << ": submesh " << s;
+                ASSERT_TRUE(sourceBytes.count(index->second.getBufferName())) << what << ": submesh " << s << " indexes a buffer the mesh does not have";
+                const unsigned char* bytes = sourceBytes[index->second.getBufferName()] + index->second.getOffset();
+                const bool wide = index->second.getDataType() == AttributeDataType::UNSIGNED_INT;
+                for (unsigned int k = 0; k < index->second.getCount(); k++){
+                    uint32_t value = 0;
+                    if (wide){
+                        std::memcpy(&value, bytes + (size_t)k * 4, 4);
+                    }else{
+                        uint16_t narrow = 0;
+                        std::memcpy(&narrow, bytes + (size_t)k * 2, 2);
+                        value = narrow;
+                    }
+                    if (value >= position->second.getCount()){
+                        ADD_FAILURE() << what << ": submesh " << s << " index " << k << " is " << value << ", past its " << position->second.getCount() << " vertices";
+                        break;
+                    }
+                }
+            }
+        }
+        EXPECT_GT(checked, 0u) << when;
+    }
+
+    // a visit left: off the engine, its entities gone, the frames that let their GPU buffers go
+    void leaveVisit(std::unique_ptr<VisitScene>& visit){
+        if (!visit)
+            return;
+        Engine::removeScene(&visit->scene);
+        visit.reset();
+        GpuEnvironment::drawFrames(2);
+    }
+
+    // `visits` visits of the file table's scene (fresh ones, a restart beside the last one, Models
+    // loaded after the release, meshes and Models made again over released bytes), each checked
+    // against its files and the first visit's frame; `checkFrame` after each frame drawn
+    void runVisits(const VisitFiles& files, int visits, const std::function<std::vector<uint8_t>()>& frame,
+                   const std::function<void(const std::string&)>& checkFrame){
+        std::vector<uint8_t> reference;
+        std::unique_ptr<VisitScene> previous;
+        for (int v = 0; v < visits; v++){
+            const std::string when = "visit " + std::to_string(v);
+            const bool restart = v % 4 == 1;
+            if (!restart)
+                leaveVisit(previous);
+            auto visit = std::make_unique<VisitScene>();
+            ASSERT_TRUE(visit->load(v)) << when;
+            Engine::setScene(&visit->scene);
+            if (previous){
+                // the last visit still shown while this one loads and uploads
+                Engine::addSceneLayer(&previous->scene);
+                ASSERT_TRUE(visit->settle()) << when;
+                expectOwnSources(*previous, files, when + ", the last visit beside it");
+                leaveVisit(previous);
+            }
+            ASSERT_TRUE(visit->settle()) << when;
+            expectOwnSources(*visit, files, when + ", uploaded");
+            if (v == 0){
+                reference = frame();
+                checkFrame(when + ", uploaded");
+            }else{
+                EXPECT_EQ(differingPixels(reference, frame()), 0u) << when << ", uploaded";
+                checkFrame(when + ", uploaded");
+            }
+
+            ModelCpuData::update(Engine::getSceneLayers(), true);
+            EXPECT_EQ(ModelCpuData::getPendingCount(), 0u) << when << ": " << ModelCpuData::describeHeld();
+            if (v == 0){
+                EXPECT_GT(ModelCpuData::getReleasedBytes(), 0u) << "the visit released nothing";
+            }
+
+            if (v % 4 == 2){
+                // Models of the files loaded after the release, over copies already shown
+                for (int f = 0; f < (int)visitFileTable().size(); f++)
+                    ASSERT_TRUE(visit->add(f, 0)) << when;
+                ASSERT_TRUE(visit->settle()) << when;
+            }else if (v % 4 == 3){
+                // every mesh made again over the released bytes, and every third Model re-made
+                auto meshes = visit->scene.getComponentArray<MeshComponent>();
+                for (int i = 0; i < (int)meshes->size(); i++)
+                    meshes->getComponentFromIndex(i).needReload = true;
+                for (size_t m = 0; m < visit->models.size(); m += 3)
+                    ASSERT_TRUE(visit->remake(m)) << when;
+                ASSERT_TRUE(visit->settle()) << when;
+            }
+            expectOwnSources(*visit, files, when + ", released");
+            EXPECT_EQ(differingPixels(reference, frame()), 0u) << when << ", released";
+            checkFrame(when + ", released");
+            previous = std::move(visit);
+        }
+        leaveVisit(previous);
+    }
 
 }
 
@@ -348,6 +716,107 @@ TEST_F(ModelCpuDataGpu, TheEditorNeverReleases){
     ModelCpuData::markReleasable(parse, kAsset, "editor-key");
     SystemTestAccess::swap(previous);
     EXPECT_EQ(ModelCpuData::getPendingCount(), 0u);
+}
+
+// #347 (R171): visit after visit of a scene of shared models whose bytes a game releases, each
+// mesh shows its own file's bytes through its own GPU buffer, and draws the first visit's frame:
+// visits that start after the last one left, one loaded while the last is still shown (a restart),
+// Models loaded and re-made after the release, and meshes made again over released bytes
+TEST_F(ModelCpuDataGpu, EveryVisitOfSharedModelsDrawsItsOwnBytes){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+    const size_t buffersBefore = MeshBufferPool::getBufferCount();
+
+    runVisits(files, 8, [this](){ return frame(); }, [](const std::string&){});
+    EXPECT_EQ(MeshBufferPool::getBufferCount(), buffersBefore) << "a GPU buffer of a visit outlived it";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// #347: the port's road piece shared by 186 entities is one automatic-instancing draw (S55): the
+// same visits with 200 Models of one released file, drawn as instances of its own buffers, give
+// what the same Models give drawn one by one
+TEST_F(ModelCpuDataGpu, ManyInstancesOfAReleasedModelDrawTheirOwnBytes){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kInstancedFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+    const size_t buffersBefore = MeshBufferPool::getBufferCount();
+
+    // the frame drawn one by one, on bytes nothing released
+    std::vector<uint8_t> unbatched;
+    {
+        Engine::setGpuInstancingEnabled(false);
+        auto visit = std::make_unique<VisitScene>();
+        ASSERT_TRUE(visit->load(0));
+        Engine::setScene(&visit->scene);
+        ASSERT_TRUE(visit->settle());
+        unbatched = frame();
+        leaveVisit(visit);
+        Engine::setGpuInstancingEnabled(true);
+        ModelCpuData::clear();
+    }
+
+    runVisits(files, 4, [this](){ return frame(); }, [&](const std::string& when){
+        const SokolDrawBatch::FrameStats& stats = SokolDrawBatch::getLastFrameStats();
+        EXPECT_GE(stats.batchedInstances, 200u) << when << ": the copies were not instanced";
+        // (instanced and single draws may round an edge pixel apart)
+        Framebuffer& target = GpuEnvironment::target();
+        std::vector<uint8_t> rgba;
+        readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba);
+        EXPECT_LT(differingPixels(unbatched, rgba), rgba.size() / 4 / 200) << when << ": the instances do not draw what the single draws draw";
+    });
+    EXPECT_EQ(MeshBufferPool::getBufferCount(), buffersBefore) << "a GPU buffer of a visit outlived it";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+    visitFileTable() = kCircuitFiles;
+}
+
+// #347 lead (2): a scene of released models kept off the screen across a view loss (Android drops
+// the EGL context) draws its own bytes, not a handle of the lost context that names another
+// buffer in the new one
+TEST_F(ModelCpuDataGpu, AVisitKeptOffTheScreenDrawsItsOwnBytesAfterAViewLoss){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+
+    auto kept = std::make_unique<VisitScene>();
+    ASSERT_TRUE(kept->load(1));
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle());
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+
+    Engine::systemViewDestroyed();
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+    ASSERT_TRUE(shown->settle());
+    expectOwnSources(*shown, files, "the shown visit after the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "the shown visit after the view loss";
+
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle());
+    expectOwnSources(*kept, files, "the kept visit after the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "the kept visit after the view loss";
+
+    leaveVisit(kept);
+    leaveVisit(shown);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 
 // AC7: a golden of the cook at Medium, which its source's image matches within the golden's limits
