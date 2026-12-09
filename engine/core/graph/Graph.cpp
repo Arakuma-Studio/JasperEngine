@@ -605,7 +605,9 @@ std::vector<Issue> validate(const Graph& graph){
                 if ((param.min && value < *param.min) || (param.max && value > *param.max)) {
                     std::string range = "[" + (param.min ? Json(*param.min).dump() : std::string("-inf")) + ", " +
                                         (param.max ? Json(*param.max).dump() : std::string("inf")) + "]";
-                    add(paramSeverity, "param-range", "'" + param.name + "' = " + it->dump() + " is outside " + range, node.id);
+                    // a file written outside the editor (or by an older importer's default) says how to repair it
+                    add(paramSeverity, "param-range", "'" + param.name + "' = " + it->dump() + " is outside " + range, node.id, {}, {},
+                        "set '" + param.name + "' to a value in " + range);
                 }
             } else if (param.kind == "enum" && it->is_string() && !param.enumValues.empty() &&
                        std::find(param.enumValues.begin(), param.enumValues.end(), it->get<std::string>()) == param.enumValues.end()) {

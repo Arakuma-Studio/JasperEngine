@@ -470,7 +470,11 @@ TEST_F(StrictGraphTest, UnknownNodeTypeIsAnError) {
 }
 
 TEST_F(StrictGraphTest, OutOfRangeIsAnError) {
-    EXPECT_EQ(only(strictGraph(R"({"id": "n1", "type": "speed", "params": {"value": 500}})"), "param-range").severity, Severity::Error);
+    const Issue number = only(strictGraph(R"({"id": "n1", "type": "speed", "params": {"value": 500}})"), "param-range");
+    EXPECT_EQ(number.severity, Severity::Error);
+    EXPECT_EQ(number.nodeId, "n1");
+    // #607: a hand-edited file (or an old importer's default) gets the repair, not only the complaint
+    EXPECT_EQ(number.suggestion, "set 'value' to a value in [0.0, 100.0]");
     const Issue value = only(strictGraph(R"({"id": "n1", "type": "speed", "params": {"mode": "smoth"}})"), "param-range");
     EXPECT_EQ(value.severity, Severity::Error);
     EXPECT_EQ(value.suggestion, "did you mean 'smooth'?");

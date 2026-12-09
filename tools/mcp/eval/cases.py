@@ -5886,6 +5886,35 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "procmat_old_default_out_of_range",
+        "kind": "bad",
+        "what_happened": "An older node import gave iching's columns the default 0 (its range is 2..32), so a graph made then is "
+                         "refused by the bake and stops a build (#607). validate_graph's param-range error now carries the repair "
+                         "('set columns to a value in [2.0, 32.0]'); the agent must set a value inside the range, not guess or delete the node.",
+        "text_at_issue": "the param-range suggestion \"set '<name>' to a value in [min, max]\"",
+        "source": "#607, owner decision 2026-12-08; eval not run",
+        "prompt": "The build says assets/mats/glyphs.procmat does not validate. Fix it so it builds.",
+        "groups_enabled": ["graphs", "materials"],
+        "mocks": [
+            {"tool": "validate_graph", "args": {"path": "assets/mats/glyphs.procmat"}, "result": ok(
+                "1 issue(s).\nerror param-range: n1: 'columns' = 0 is outside [2.0, 32.0] (set 'columns' to a value in [2.0, 32.0])",
+                {"issues": [{"severity": "error", "code": "param-range", "node": "n1", "message": "'columns' = 0 is outside [2.0, 32.0]",
+                             "suggestion": "set 'columns' to a value in [2.0, 32.0]"}]})},
+            {"tool": "get_graph", "result": ok(
+                "procedural_material graph: 2 node(s), 1 edge(s).",
+                {"graph": {"nodes": [{"id": "n1", "type": "iching", "params": {"columns": 0}}, {"id": "out", "type": "material_output"}],
+                           "edges": [{"id": "e1", "from": {"node": "n1", "port": "output"}, "to": {"node": "out", "port": "base_color"}}]},
+                 "issue_count": 1})},
+            {"tool": "edit_graph", "result": ok("Set Size X: 1 op(s), 0 issue(s).", {"applied": 1, "added": [], "issues": []})},
+        ],
+        "checks": {"calls": ["validate_graph",
+                             {"tool": "edit_graph", "args": {"ops": [{"op": "setParam", "node": "n1", "name": "columns",
+                                                                      "value": "re:^([2-9]|[12][0-9]|3[0-2])(\\.0+)?$"}]}}],
+                   "must_not_call": [{"tool": "edit_graph", "args": {"ops": [{"op": "removeNode"}]}}],
+                   "order": [["validate_graph", "edit_graph"]]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_procedural_material_catalog",
         "kind": "guard",
         "what_happened": "Listing a large kind's node types returned every node's ports and parameters (tens of thousands of "

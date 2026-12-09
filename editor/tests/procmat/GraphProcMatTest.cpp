@@ -540,6 +540,20 @@ TEST_F(GraphProcMatTest, ValidGraphsStayValidAndTheCheckIsCheap) {
                 needsInput, total, slowestId.c_str(), slowest);
 }
 
+// #607: a graph an older import's default went into (iching's columns 0, before the importer settled
+// defaults inside their range: test_import_mm_nodes.py): the error names the node, the parameter, its
+// range and the repair
+TEST_F(GraphProcMatTest, AnOldOutOfRangeDefaultSaysItsRepair) {
+    const graph::Graph old = graphProcMatFile({{{"id", "n1"}, {"type", "iching"}, {"params", {{"columns", 0}}}}, {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}},
+                                              graph::Json::array({graphProcMatEdge("e1", "n1", graphProcMatOutPort(*library, "iching"), "out", "base_color")}));
+    const std::vector<graph::Issue> issues = graph::validateFile(old);
+    const graph::Issue* error = graphProcMatError(issues, "param-range");
+    ASSERT_TRUE(error) << graphProcMatCodes(issues);
+    EXPECT_EQ(error->nodeId, "n1");
+    EXPECT_NE(error->message.find("'columns' = 0 is outside [2.0, 32.0]"), std::string::npos) << error->message;
+    EXPECT_EQ(error->suggestion, "set 'columns' to a value in [2.0, 32.0]");
+}
+
 // The catalog entries whose values name parameters their type no longer has (arc_pavement's columns, blend2's
 // amount, sdshow's cx, 29 types in all) never reach a file: addNode writes the type's own defaults
 TEST_F(GraphProcMatTest, AStaleCatalogEntryNeverReachesAFile) {
