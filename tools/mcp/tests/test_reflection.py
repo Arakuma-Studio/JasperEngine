@@ -222,7 +222,8 @@ def golden_rotations_by_name(golden: str) -> str:
     rotations by name and its version line (all the 12 -> 13 migration changes in these files)"""
     golden = stored_rotations.named(golden)
     golden = re.sub(r"\AformatVersion: 12\n", "formatVersion: 13\n", golden)
-    return re.sub(r"(?m)^version: 11$", "version: 12", golden, count=1)
+    # a prefab's version, and the one a scene's prefab instance records
+    return re.sub(r"(?m)^(\s*)version: 11$", r"\1version: 12", golden)
 
 
 MAX_VALUES_BLOCK = re.compile(r"(?m)^maxValues:\n(?:  .*\n)*")
