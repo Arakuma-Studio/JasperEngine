@@ -638,6 +638,57 @@ TEST(AssetDatabase, AMetaBeingWrittenIsReadWhenItIsWhole) {
     EXPECT_EQ(assetIdentityRead(meta), whole);
 }
 
+// A scene file caught mid-write (a non-atomic writer, as git checkout or a script's write_bytes,
+// truncated it and writes it next) is not given its GUID back now: that write would be published
+// over the rest of the writer's, leaving a file of one GUID line (test_save_completeness on CI)
+TEST(AssetDatabase, AnInFileAssetBeingWrittenIsReadWhenItIsWhole) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "level.scene", "id: 1\nname: Level\nentities: []\n");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const Guid guid = database.getAssetGuid("level.scene");
+    ASSERT_FALSE(guid.isNull());
+    const fs::path scene = dir.path / "level.scene";
+    const std::string whole = assetIdentityRead(scene);
+    ASSERT_NE(whole.find("guid: " + guid.str()), std::string::npos);
+    // truncated, just now
+    assetIdentityWrite(scene, "");
+    touchLater(scene);
+    database.refresh();
+    EXPECT_EQ(assetIdentityRead(scene), "") << "not written while being written";
+    EXPECT_EQ(database.getAssetGuid("level.scene"), guid) << "still the same asset";
+    // the writer finishes
+    assetIdentityWrite(scene, whole);
+    touchLater(scene);
+    database.refresh();
+    EXPECT_EQ(database.getAssetGuid("level.scene"), guid);
+    EXPECT_EQ(assetIdentityRead(scene), whole);
+}
+
+// The same writer's whole write: truncated, then the rest arrives. The file ends byte-identical to
+// what the writer wrote (the GUID line it carries, nothing published over it in between)
+TEST(AssetDatabase, AnInFileAssetTruncatedThenRewrittenKeepsTheWritersBytes) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "level.scene", "id: 1\nname: Level\nentities: []\n");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const Guid guid = database.getAssetGuid("level.scene");
+    ASSERT_FALSE(guid.isNull());
+    const fs::path scene = dir.path / "level.scene";
+    const std::string written = "guid: " + guid.str() + "\nid: 1\nname: Level\nentities:\n  - id: 7\n    name: Kid\n";
+    assetIdentityWrite(scene, "");
+    touchLater(scene);
+    database.refresh();
+    assetIdentityWrite(scene, written);
+    touchLater(scene);
+    database.refresh();
+    database.refresh();
+    EXPECT_EQ(assetIdentityRead(scene), written) << "byte for byte what the writer wrote";
+    EXPECT_EQ(database.getAssetGuid("level.scene"), guid);
+}
+
 // AC6: a copy made outside the editor gets a new GUID, its sub-assets derived from it
 TEST(AssetDatabase, DuplicateMetaResolution) {
     AssetTestDir dir;

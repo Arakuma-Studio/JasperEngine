@@ -140,8 +140,11 @@ namespace jasperengine::editor {
         // `yieldToFile` (an identity the database chose): nothing is written over a valid GUID the file
         // holds by now, nor into a file that is empty or does not parse (another program is writing
         // it, or it is not that asset yet); false and *yielded set, as writeIdentity's metas
+        // `seenSize`: the size the file had when it was found without its identity; another size now
+        // means its writer is still going, and the write yields too
         static bool writeInFileIdentity(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
-                                        bool yieldToFile = false, bool* yielded = nullptr);
+                                        bool yieldToFile = false, bool* yielded = nullptr, uint64_t seenSize = NOT_SEEN);
+        static constexpr uint64_t NOT_SEEN = UINT64_MAX;
 
         // ---- lifecycle
 
@@ -292,7 +295,7 @@ namespace jasperengine::editor {
     private:
         // One read, edit and write; *superseded: the file changed between the read and the write
         static bool writeInFileIdentityOnce(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
-                                            bool* superseded, bool yieldToFile, bool* yielded);
+                                            bool* superseded, bool yieldToFile, bool* yielded, uint64_t seenSize);
         struct Entry {
             std::string path;                 // project-relative, as on disk
             AssetType type = AssetType::Unknown;
@@ -441,7 +444,7 @@ namespace jasperengine::editor {
         // there now with another GUID (written by another program meanwhile), or one still being
         // written, is not written over: false, *yielded set, and adoptFileIdentity reads it. The
         // same for an in-file identity (writeInFileIdentity's `yieldToFile`)
-        bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr) const;
+        bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr, uint64_t seenSize = NOT_SEEN) const;
         // After a yielded write: the identity the meta on disk gives, under the duplicate rule (a
         // GUID another asset has makes this one a copy: a new GUID, the meta's other sections kept)
         bool adoptFileIdentity(Entry& entry);
@@ -473,7 +476,8 @@ namespace jasperengine::editor {
         void collectOrphans(const std::vector<std::string>& metas, const std::map<std::string, Entry>& cached,
                             const std::unordered_set<std::string>* presentKeys = nullptr);
         // A new identity for a file that has none (R3), written to disk
-        Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid);
+        // `seenSize`: the file's size when the walk found it without identity (writeInFileIdentity)
+        Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid, uint64_t seenSize = NOT_SEEN);
 
         void queueHash(const std::string& relative);
         void stopHashing();

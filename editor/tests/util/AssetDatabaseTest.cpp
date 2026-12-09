@@ -837,6 +837,39 @@ TEST_F(AssetDatabaseTest, AFileLeftEmptyLongerThanAMomentIsStillNotWrittenTo){
     }
 }
 
+// A YAML asset's first lines parse without its GUID (a scene starts with formatVersion): a writer
+// still adding to such a prefix after the walk found it is seen by its size, and nothing is put in
+TEST_F(AssetDatabaseTest, APrefixThatGrowsBeforeTheIdentityWriteIsNotWrittenTo){
+    for (const InFileKind& kind : inFileKinds) {
+        if (std::string(kind.name).find(".procmat") != std::string::npos) continue;   // a cut JSON object does not parse
+        SCOPED_TRACE(kind.name);
+        TempDir dir;
+        AssetDatabase db;
+        db.open(dir.path());
+        const std::string prefix = "formatVersion: 12\n";
+        const std::string longer = prefix + "name: Lev\n";
+        dir.write(kind.name, prefix);
+        touchOld(dir.file(kind.name));
+        bool grown = false;
+        const std::string ownTemp = "." + std::filesystem::path(kind.name).filename().string() + ".";
+        io::setAtomicFileFaultInjector([&](std::string_view step, const std::filesystem::path& temp) -> std::error_code {
+            if (step == "write" && !grown && temp.filename().string().rfind(ownTemp, 0) == 0) {
+                grown = true;
+                dir.write(kind.name, longer);
+            }
+            return {};
+        });
+        db.refresh();
+        io::setAtomicFileFaultInjector(nullptr);
+        ASSERT_TRUE(grown);
+        EXPECT_EQ(dir.read(kind.name), longer) << "nothing put into a file its writer is still adding to";
+        dir.write(kind.name, "guid: " + assetDatabaseGuidA + "\n" + longer);
+        db.refresh();
+        EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA) << "settled once whole";
+        EXPECT_EQ(dir.read(kind.name), "guid: " + assetDatabaseGuidA + "\n" + longer);
+    }
+}
+
 TEST_F(AssetDatabaseTest, AFileWithoutAGuidOrWithAnInvalidOneStillGetsANewOneWritten){
     for (const InFileKind& kind : inFileKinds) {
         SCOPED_TRACE(kind.name);
