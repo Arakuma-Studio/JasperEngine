@@ -55,6 +55,10 @@ bool EditorHost::drawsScenes() const {
     return false;
 }
 
+bool EditorHost::appliesOpenAssetChanges() const {
+    return false;
+}
+
 void EditorHost::updateResourcesPath() {
 }
 

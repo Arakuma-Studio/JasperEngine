@@ -121,4 +121,31 @@ TEST(ParticleRenderGpu, AdditiveRgbAndGreyTexturesDraw){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// A player that draws offscreen (a screenshot run, the debug overlay, a scene stack on Vulkan)
+// sets the composite target before its update and clears it after the draw: the scene's loads
+// ask after the frame, with no target set. The particles made in the frame count as loaded there.
+TEST(ParticleRenderGpu, LoadedOutsideTheFrameThatDrewOffscreen){
+    JASPER_REQUIRE_GPU();
+    Scene scene;
+    Camera camera(&scene);
+    camera.activate();
+    Engine::setScene(&scene);
+    std::unique_ptr<ParticleSystem> particles = std::make_unique<ParticleSystem>(&scene);
+    Framebuffer* target = Engine::getFramebuffer();
+    struct Leave{
+        Scene* scene;
+        std::unique_ptr<ParticleSystem>& particles;
+        Framebuffer* target;
+        ~Leave(){ Engine::setFramebuffer(target); particles.reset(); Engine::removeScene(scene); }
+    } leave{&scene, particles, target};
+    ASSERT_TRUE(particles->setInlineEffect(oneAdditive("")));
+
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+    Engine::setFramebuffer(nullptr);
+    EXPECT_TRUE(scene.getSystem<RenderSystem>()->isAllLoaded()) << "the particles loaded in the frame read as stale after it";
+    Engine::setFramebuffer(target);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace ParticleRenderGpuTest_cpp

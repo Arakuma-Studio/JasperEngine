@@ -2855,6 +2855,8 @@ void editor::Project::openAssetDatabase() {
     }
     assetDatabase.setReadOnly(readOnlyAssets);
     assetDatabase.open(projectPath, relativeAssets);
+    openAssetChanges = assetDatabase.takeOpenChanges();
+    openAssetChangesDone = 0;
     // the dependency index builds in the background; documents with unsaved edits answer from memory
     assetIndex.setOverlayProvider([this](std::unordered_map<Guid, std::vector<DepEdge>>& edges) {
         collectMemoryEdges(edges);
@@ -6762,7 +6764,7 @@ bool editor::Project::saveSceneNow(uint32_t sceneId, const fs::path& pathIfUntit
 }
 
 bool editor::Project::isNonAssetTopLevelDir(const std::string& name) {
-    return watch::isExcludedName(name) || name == "Recordings" || name == "EditorSettings" || ExcludedFolders::isExcludedRelative(name);
+    return watch::isExcludedName(name) || AssetTypes::isNonAssetTopLevelName(name) || ExcludedFolders::isExcludedRelative(name);
 }
 
 bool editor::Project::isNonAssetDir(const fs::path& dir) const {
@@ -6774,7 +6776,7 @@ bool editor::Project::isNonAssetDir(const fs::path& dir) const {
     // another project inside this one (a sample, a test project) holds none of this project's assets
     if (AssetTypes::isNestedProject(dir) && !fs::equivalent(dir, projectPath, ec)) return true;
     const bool testRootName = name == "Tests" || name == "GameTests";
-    if (name != "Recordings" && name != "EditorSettings" && !testRootName) return false;
+    if (!AssetTypes::isNonAssetTopLevelName(name) && !testRootName) return false;
     if (!fs::equivalent(dir.parent_path(), projectPath, ec)) return false;
     // a Tests folder is an asset folder until it holds tests.yaml (old projects keep their assets)
     return !testRootName || gametests::isTestRoot(projectPath, dir);
@@ -8777,6 +8779,12 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
 
         // untitled scenes a crashed session was editing, offered once (R17)
         offerUntitledBackups();
+
+        // the assets added while no editor had the project open: the command line's session imports
+        // them now (the editor's frames do, under no modal, App::processMainThreadTasks)
+        if (!editor::getEditorHost().appliesOpenAssetChanges()) {
+            applyOpenAssetChanges(std::numeric_limits<double>::infinity());
+        }
 
         Out::info("Project loaded successfully: \"%s\"", projectPath.string().c_str());
         return true;

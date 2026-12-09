@@ -5,8 +5,9 @@
 //   .jasperengine/cache/textures/v1/<k[0:2]>/<k>.ktx2       the cooked file
 //   .jasperengine/cache/textures/v1/<k[0:2]>/<k>.json       its record (format, sizes, PSNR, ms)
 //   .jasperengine/cache/textures/v1/<k[0:2]>/<k>.cpu.ktx2   a cube's RGBA8 copy for IBL
-//   .jasperengine/cache/textures/v1/sources.json            path, size, mtime -> SHA-256 + analysis
-// k = SHA-256 of the source's SHA-256, the resolved per-family settings, the family, the format,
+//   .jasperengine/cache/textures/v1/sources.json            path, size, mtime -> SHA-256s + analysis
+// k = SHA-256 of the decoded pixels' SHA-256 (not the file's: a re-saved PNG whose metadata
+// alone changed keeps its name), the resolved per-family settings, the family, the format,
 // kTextureCookVersion, the encoder's version and (encoders not proven ISA-invariant) the host
 // ISA. Renaming a file never recooks it and duplicates share one artifact; a user-global
 // directory can be shared by every project. Writes are atomic (S03); an LRU sweep keeps the
@@ -46,6 +47,8 @@ namespace jasperengine::editor {
         bool sixteenBit = false;
         bool singleChannel = false;
         uint64_t bytes = 0;                 // the source file
+        // SHA-256 of the source as decoded, before any cube split or step (TextureCooker::decodeSource)
+        std::string pixelsSha256;
         // a request with a TextureCookStep (S46 R33): the analysis is of the step's output when
         // applied, else of the source; "" no step, "applied", "guarded", or "failed" with why
         std::string stepState;
@@ -98,10 +101,19 @@ namespace jasperengine::editor {
                         const std::function<bool(TextureSourceAnalysis&)>& analyze, const std::string& variant = std::string());
         void saveSources();
 
-        // `stepKey` (TextureCookStep::key, "" none) joins the hash only when there is one, so a
-        // texture without a step keeps the key it always had
-        static std::string key(const std::string& sourceSha256, const ResolvedTextureSettings& settings, TextureFamily family,
-                               const TextureFormatChoice& choice, const std::string& stepKey = std::string());
+        // `stepKey` (TextureCookStep::key, "" none) joins the hash only when there is one, with
+        // the file's `sourceSha256`: a step's outcome reads the file's hash (S46 R33)
+        static std::string key(const std::string& pixelsSha256, const ResolvedTextureSettings& settings, TextureFamily family,
+                               const TextureFormatChoice& choice, const std::string& stepKey = std::string(),
+                               const std::string& sourceSha256 = std::string());
+        // The key before cooks were named by their pixels (owner decision 2026-12-08): the file's
+        // SHA-256 where the pixels' is now. Goes with adoptLegacy at the next kTextureCookVersion bump.
+        static std::string legacyKey(const std::string& sourceSha256, const ResolvedTextureSettings& settings, TextureFamily family,
+                                     const TextureFormatChoice& choice, const std::string& stepKey = std::string());
+        // An artifact cached under `legacy` is stored again under `key`: same encoder and cook
+        // version, so the same bytes, and the first cook after the rename encodes nothing. True
+        // when `key` has an artifact now. Goes at the next kTextureCookVersion bump.
+        bool adoptLegacy(const std::string& legacy, const std::string& key);
 
         std::filesystem::path artifactPath(const std::string& key, const char* suffix = ".ktx2") const;
         bool has(const std::string& key) const;
