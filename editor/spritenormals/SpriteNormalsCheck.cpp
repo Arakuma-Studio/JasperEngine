@@ -610,6 +610,7 @@ namespace jasperengine::editor::spritenormals {
         if (files.empty()) {
             std::set<std::string> present;
             for (const fs::path& png : ProjectChecks::findProjectFiles(c.root, {".png"})) {
+                if (ProjectChecks::isInNonAssetFolder(c.root, png)) continue;
                 present.insert(c.rel(png));
                 c.checkGenerated(png, c.png(png), false);
             }

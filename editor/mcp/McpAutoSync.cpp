@@ -171,6 +171,12 @@ std::string childOf(const std::string& dir, const std::string& name) {
     return dir.empty() ? name : dir + "/" + name;
 }
 
+// Recordings and EditorSettings at the project's top hold no assets (S27 R31): the asset database
+// does not enter them, so neither does the scan
+bool isNonAssetTopFolder(const std::string& rel) {
+    return rel.find('/') == std::string::npos && AssetTypes::isNonAssetTopLevelName(rel);
+}
+
 std::string prefixOf(const std::string& dir) {
     return dir.empty() ? std::string() : dir + "/";
 }
@@ -264,6 +270,7 @@ bool McpAutoSync::isSkippedDirName(const std::string& name) {
 bool McpAutoSync::insideSkippedDir(const std::string& rel) const {
     // Project Settings > Editor > Excluded Folders
     if (ExcludedFolders::isExcludedRelative(rel)) return true;
+    if (const size_t top = rel.find('/'); top != std::string::npos && isNonAssetTopFolder(rel.substr(0, top))) return true;
     size_t start = 0;
     while (true) {
         const size_t slash = rel.find('/', start);
@@ -371,7 +378,8 @@ void McpAutoSync::walkDir(const std::string& rel, std::vector<Change>* changes, 
         std::error_code typeEc;
         const std::string child = childOf(rel, name);
         if (it->is_directory(typeEc)) {
-            if (!isSkippedDirName(name) && !ExcludedFolders::isExcludedRelative(child) && !AssetTypes::isNestedProject(it->path()) &&
+            if (!isSkippedDirName(name) && !ExcludedFolders::isExcludedRelative(child) && !isNonAssetTopFolder(child) &&
+                !AssetTypes::isNestedProject(it->path()) &&
                 entersFolder(*it, child)) walkDir(child, changes, depth + 1);
             continue;
         }
@@ -516,7 +524,8 @@ void McpAutoSync::checkDir(const std::string& rel, std::vector<Change>& changes)
         std::error_code typeEc;
         const std::string child = childOf(rel, name);
         if (it->is_directory(typeEc)) {
-            if (isSkippedDirName(name) || ExcludedFolders::isExcludedRelative(child) || AssetTypes::isNestedProject(it->path()) ||
+            if (isSkippedDirName(name) || ExcludedFolders::isExcludedRelative(child) || isNonAssetTopFolder(child) ||
+                AssetTypes::isNestedProject(it->path()) ||
                 !entersFolder(*it, child)) continue;
             presentDirs.insert(child);
             if (!dirs.count(child)) walkDir(child, &changes, 1);
@@ -663,7 +672,7 @@ void McpAutoSync::restamp(const std::string& rel) {
         return;
     }
     if (st.isDir) {
-        if (isSkippedDirName(FileUtils::pathToUtf8(FileUtils::pathFromUtf8(rel).filename()))) return;
+        if (isSkippedDirName(FileUtils::pathToUtf8(FileUtils::pathFromUtf8(rel).filename())) || isNonAssetTopFolder(rel)) return;
         walkDir(rel, nullptr, 1);
         return;
     }

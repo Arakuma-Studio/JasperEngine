@@ -2384,6 +2384,23 @@ else()
         )
     endif()
 
+    # The Visual C++ runtime beside the editor (app-local): many PCs have none, and an older one
+    # installed by another program crashes this STL's std::mutex (MSVC 14.40+) before a log exists.
+    # The loader takes the copy beside the exe over System32's. The UCRT is part of Windows 10.
+    if(MSVC)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP ON)
+        set(CMAKE_INSTALL_UCRT_LIBRARIES OFF)
+        include(InstallRequiredSystemLibraries)
+        if(NOT CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+            message(FATAL_ERROR "No Visual C++ redistributable DLLs next to ${CMAKE_CXX_COMPILER}: "
+                                "install Visual Studio's C++ workload (VC\\Redist\\MSVC) to package the editor.")
+        endif()
+        install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+                CONFIGURATIONS ${JASPERENGINE_INSTALL_CONFIGURATIONS}
+                DESTINATION bin
+        )
+    endif()
+
     # install(DIRECTORY) only adds and overwrites: first the files engine/ no longer has leave
     # the installed copy (an export or a script build would compile a deleted header)
     # install(CODE) takes no CONFIGURATIONS (CMake 4.5 rejects it, older ones ignored it): the code
