@@ -7472,9 +7472,17 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             bufferRender->destroyBuffer();
         }
 
-        // released bytes (S53 R11): the GPU buffer a mesh still holds, else the file is read again
-        if (buf.second->isDataReleased() && !bufferRender->isCreated() && !MeshBufferPool::createRender(*buf.second)) {
-            ModelCpuData::ensure(mesh, "a GPU upload");
+        // released bytes (S53 R11): the GPU buffer a mesh still holds, else the file is read again;
+        // a file that changed or is gone (ensure logged it): not drawn, not tried every frame, again
+        // on the mesh's next reload
+        if (buf.second->isDataReleased() && !bufferRender->isCreated() && !MeshBufferPool::createRender(*buf.second) &&
+                !ModelCpuData::ensure(mesh, "a GPU upload")) {
+            for (BufferRender* created : buffersCreatedThisLoad) {
+                created->destroyBuffer();
+            }
+            mesh.loadCalled = true;
+            mesh.loadMissingBuffer = true;
+            return false;
         }
 
         if (!bufferRender->isCreated()) {
