@@ -9,25 +9,44 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/MeshComponent.h"
 #include "component/PointsComponent.h"
+#include "manager/SceneManager.h"
 #include "object/Camera.h"
 #include "object/Points.h"
 #include "object/Primitive.h"
+#include "pixelart/ScreenTransition.h"
+#include "pool/MeshBufferPool.h"
 #include "render/BufferRender.h"
 #include "render/FramebufferRender.h"
 #include "render/SystemRender.h"
 #include "render/TextureRender.h"
+#include "script/LuaBinding.h"
+#include "texture/Texture.h"
+#include "texture/TextureData.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Framebuffer.h"
 
 #include "GpuEnvironment.h"
+#include "LogCapture.h"
+#include "Readback.h"
 
 #include <gtest/gtest.h>
 
+#include "lua.hpp"
+#include "LuaBridge.h"
+
+#include <algorithm>
 #include <cstdint>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
+#include <cstdlib>
 #include <functional>
 #include <memory>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace GpuContextGpuTest_cpp {
@@ -76,6 +95,104 @@ namespace {
         return kept;
     }
 
+
+    // A scene of its own colour: a box, its own points (a dynamic buffer) and a camera
+    struct ColouredScene {
+        Scene scene;
+        Camera camera{&scene};
+        Primitive box{&scene};
+        Points points{&scene};
+
+        explicit ColouredScene(float r, float g, float b){
+            scene.setBackgroundColor(0.05f, 0.05f, 0.08f, 1.0f);
+            camera.setType(CameraType::CAMERA_PERSPECTIVE);
+            camera.setPosition(0.0f, 0.0f, 6.0f);
+            camera.setTarget(0.0f, 0.0f, 0.0f);
+            camera.activate();
+            box.createBox(1.5f, 1.5f, 1.5f);
+            box.setColor(r, g, b);
+            box.setReceiveLights(false);
+            points.addPoint(Vector3(1.8f, 0.0f, 0.0f), Vector4(g, b, r, 1.0f), 40.0f);
+        }
+
+        bool settle(){
+            Scene* current = &scene;
+            const bool loaded = GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); });
+            GpuEnvironment::drawFrames(2);
+            return loaded;
+        }
+    };
+
+    std::vector<uint8_t> drawnFrame(){
+        GpuEnvironment::drawFrames(2);
+        Framebuffer& target = GpuEnvironment::target();
+        std::vector<uint8_t> rgba;
+        readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba);
+        return rgba;
+    }
+
+    size_t differingPixels(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b){
+        if (a.size() != b.size())
+            return std::max(a.size(), b.size()) / 4;
+        size_t differ = 0;
+        for (size_t i = 0; i + 3 < a.size(); i += 4){
+            for (int c = 0; c < 3; c++){
+                if (std::abs((int)a[i + c] - (int)b[i + c]) > 2){
+                    differ++;
+                    break;
+                }
+            }
+        }
+        return differ;
+    }
+
+    // What a scene holds of a render context: each mesh and points either made again at its next
+    // load (released) or holding objects of the current context
+    void expectNothingOfALostContext(Scene& scene, const std::string& when){
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (int i = 0; i < (int)meshes->size(); i++){
+            MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            EXPECT_TRUE(!mesh.loaded || mesh.needReload) << when << ": a mesh still loaded with the lost context's objects";
+            for (unsigned int b = 0; b < mesh.numExternalBuffers; b++){
+                const BufferRender& render = *mesh.eBuffers[b].getRender();
+                EXPECT_FALSE(render.shared && render.shared->context != SystemRender::getContextId())
+                    << when << ": a mesh buffer on a shared GPU buffer of the lost context";
+            }
+        }
+        auto points = scene.getComponentArray<PointsComponent>();
+        for (int i = 0; i < (int)points->size(); i++){
+            PointsComponent& component = points->getComponentFromIndex(i);
+            EXPECT_TRUE(!component.loaded || component.needReload) << when << ": points still loaded with the lost context's objects";
+        }
+    }
+
+    // a 2x2 image on a scene's box (a texture of its own, as a game's scene has)
+    uint8_t gpuContextTexels[16] = {250, 40, 40, 255, 40, 250, 40, 255, 40, 40, 250, 255, 250, 250, 40, 255};
+    void paintBox(ColouredScene& made, const std::string& id){
+        made.box.setTexture(id, TextureData(2, 2, sizeof(gpuContextTexels), ColorFormat::RGBA, 4, gpuContextTexels));
+    }
+
+    // every buffer of a scene's meshes and points is a live object of the current context
+    void expectOwnObjectsAlive(Scene& scene, const std::string& when){
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (int i = 0; i < (int)meshes->size(); i++){
+            MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int b = 0; b < mesh.numExternalBuffers; b++)
+                EXPECT_TRUE(mesh.eBuffers[b].getRender()->isCreated()) << when << ": a mesh buffer was destroyed";
+        }
+        auto points = scene.getComponentArray<PointsComponent>();
+        for (int i = 0; i < (int)points->size(); i++)
+            EXPECT_TRUE(points->getComponentFromIndex(i).buffer.getRender()->isCreated()) << when << ": a points buffer was destroyed";
+    }
+
+    std::string runContextLua(lua_State* L, const std::string& code){
+        if (luaL_loadstring(L, code.c_str()) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK){
+            std::string error = lua_tostring(L, -1) ? lua_tostring(L, -1) : "(error)";
+            lua_pop(L, 1);
+            return error;
+        }
+        return std::string();
+    }
 
     bool makeBuffer(BufferRender& buffer){
         std::vector<uint8_t> bytes(256, 7);
@@ -201,6 +318,279 @@ TEST(GpuContextGpu, ASceneKeptOffTheEngineAcrossAViewLossDestroysNothingOfTheNew
         buffer->destroyBuffer();
 }
 
+// The invariant: right after a view loss and before any frame, no live scene, on the engine or off
+// it (kept by a script or a transition), holds the lost context's objects; each shown afterwards
+// draws what it drew before. The scenes share their shaders and materials (no variant is made
+// again that could hide a kept handle)
+TEST(GpuContextGpu, AfterAViewLossNoLiveSceneHoldsTheLostContextsObjects){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    auto shown = std::make_unique<ColouredScene>(0.9f, 0.3f, 0.2f);
+    auto kept = std::make_unique<ColouredScene>(0.2f, 0.8f, 0.3f);
+    auto unloaded = std::make_unique<ColouredScene>(0.2f, 0.3f, 0.9f);
+
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle());
+    const std::vector<uint8_t> keptFrame = drawnFrame();
+    Engine::removeScene(&kept->scene);
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> shownFrame = drawnFrame();
+
+    Engine::systemViewDestroyed();
+    expectNothingOfALostContext(kept->scene, "a scene off the engine, as the view goes");
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+    expectNothingOfALostContext(kept->scene, "a scene off the engine, as the view comes back");
+
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    EXPECT_EQ(differingPixels(shownFrame, drawnFrame()), 0u) << "the scene on the engine after the view loss";
+    Engine::removeScene(&shown->scene);
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle()) << log.describeErrors();
+    EXPECT_EQ(differingPixels(keptFrame, drawnFrame()), 0u) << "the scene kept off the engine, shown after the view loss";
+    Engine::removeScene(&kept->scene);
+    Engine::setScene(&unloaded->scene);
+    EXPECT_TRUE(unloaded->settle()) << "a scene made before the view loss and loaded after it";
+    Engine::removeScene(&unloaded->scene);
+
+    kept.reset();
+    shown.reset();
+    unloaded.reset();
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// A view loss during a screen transition's load (Transition.loadScene, the arcade port's every
+// scene change): covered, the new stack loaded and the old scene kept alive off the engine (an
+// exported game keeps a stack's scenes while another stack involves them). The new scene, the
+// rest of the transition and the old scene shown again draw what they drew before
+TEST(GpuContextGpu, AViewLossDuringATransitionsLoadLeavesEverySceneItsOwnObjects){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    auto first = std::make_unique<ColouredScene>(0.9f, 0.6f, 0.1f);
+    auto second = std::make_unique<ColouredScene>(0.1f, 0.6f, 0.9f);
+    Scene* firstScene = &first->scene;
+    Scene* secondScene = &second->scene;
+    SceneManager::registerScene(57901, "ContextFirst", [firstScene](){
+        SceneManager::setScenePtr(57901, firstScene);
+        Engine::setScene(firstScene);
+    });
+    SceneManager::registerScene(57902, "ContextSecond", [secondScene](){
+        SceneManager::setScenePtr(57902, secondScene);
+        Engine::setScene(secondScene);
+    });
+    pixelart::ScreenTransition::reset();
+    pixelart::ScreenTransition::setEngineDrawEnabled(true);
+
+    ASSERT_TRUE(SceneManager::loadScene(57901));
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(first->settle());
+    const std::vector<uint8_t> firstFrame = drawnFrame();
+    ASSERT_TRUE(SceneManager::loadScene(57902));
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(second->settle());
+    const std::vector<uint8_t> secondFrame = drawnFrame();
+    ASSERT_TRUE(SceneManager::loadScene(57901));
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(first->settle());
+
+    pixelart::ScreenTransition::loadScene("ContextSecond", pixelart::TransitionKind::FADE, 0.2f);
+    ASSERT_TRUE(GpuEnvironment::runFrames([secondScene](){
+        return pixelart::ScreenTransition::isCovered() && Engine::isSceneRunning(secondScene);
+    }, 600)) << "the transition never covered and loaded the second scene";
+    ASSERT_FALSE(Engine::isSceneRunning(firstScene));
+
+    loseTheView();
+    expectNothingOfALostContext(*firstScene, "the scene the transition's load took off the engine");
+    ASSERT_TRUE(GpuEnvironment::runFrames([](){ return !pixelart::ScreenTransition::isActive(); }, 600)) << "the transition never ended";
+    ASSERT_TRUE(second->settle()) << log.describeErrors();
+    EXPECT_EQ(differingPixels(secondFrame, drawnFrame()), 0u) << "the scene loaded under the transition";
+
+    ASSERT_TRUE(SceneManager::loadScene(57901));
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(first->settle()) << log.describeErrors();
+    EXPECT_EQ(differingPixels(firstFrame, drawnFrame()), 0u) << "the scene the transition replaced, shown again";
+
+    pixelart::ScreenTransition::reset();
+    Engine::removeAllScenes();
+    SceneManager::clearAll();
+    first.reset();
+    second.reset();
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// A scene a game's loading thread is building when the view goes (not on the engine, never loaded):
+// the view loss leaves it to its builder, and once shown it draws what the same scene built without
+// a loss draws, nothing of it left in the lost context
+TEST(GpuContextGpu, ASceneBuiltOnALoadingThreadAcrossAViewLossDrawsAsOneBuiltAfterIt){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    static uint8_t texels[16] = {250, 40, 40, 255, 40, 250, 40, 255, 40, 40, 250, 255, 250, 250, 40, 255};
+    auto build = [](ColouredScene& made){
+        made.box.setTexture("GpuContextGpu|built", TextureData(2, 2, sizeof(texels), ColorFormat::RGBA, 4, texels));
+    };
+
+    std::vector<uint8_t> reference;
+    {
+        ColouredScene plain(0.8f, 0.8f, 0.8f);
+        build(plain);
+        Engine::setScene(&plain.scene);
+        ASSERT_TRUE(plain.settle());
+        reference = drawnFrame();
+        Engine::removeScene(&plain.scene);
+    }
+
+    std::unique_ptr<ColouredScene> built;
+    std::atomic<int> stage{0};
+    std::thread loading([&](){
+        Engine::AsyncThreadScope scope;
+        built = std::make_unique<ColouredScene>(0.8f, 0.8f, 0.8f);
+        stage.store(1);
+        // the view goes now, half way through the build
+        while (stage.load() != 2)
+            std::this_thread::yield();
+        build(*built);
+        stage.store(3);
+    });
+    while (stage.load() != 1)
+        std::this_thread::yield();
+    loseTheView();
+    stage.store(2);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+    while (stage.load() != 3 && std::chrono::steady_clock::now() < deadline)
+        GpuEnvironment::drawFrames(1);
+    loading.join();
+    ASSERT_EQ(stage.load(), 3);
+
+    Engine::setScene(&built->scene);
+    ASSERT_TRUE(built->settle()) << log.describeErrors();
+    EXPECT_EQ(differingPixels(reference, drawnFrame()), 0u) << "a scene built on a loading thread across the view loss";
+    Engine::removeScene(&built->scene);
+    built.reset();
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// The arcade port's order (#347): the view goes while a scene is shown; after the resume a
+// Transition.loadScene covers, and its load deletes the scene shown before the loss right after
+// the next one is set, while that one loads (SceneFlow.load). Both scenes are made the same way in
+// a fresh context, so the next one's objects get the ids the old one had: the old one's teardown
+// must leave them alone, and the next scene draws what a scene like it draws on its own
+TEST(GpuContextGpu, ASceneOfTheLostContextDeletedUnderATransitionsLoadLeavesTheNextSceneWhole){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    std::unique_ptr<ColouredScene> menu;
+    std::unique_ptr<ColouredScene> game;
+    SceneManager::registerScene(57911, "ContextMenu", [&menu](){
+        menu = std::make_unique<ColouredScene>(0.9f, 0.6f, 0.1f);
+        paintBox(*menu, "GpuContextGpu|menu");
+        SceneManager::setScenePtr(57911, &menu->scene);
+        Engine::setScene(&menu->scene);
+    });
+    SceneManager::registerScene(57912, "ContextGame", [&menu, &game](){
+        game = std::make_unique<ColouredScene>(0.1f, 0.6f, 0.9f);
+        paintBox(*game, "GpuContextGpu|game");
+        SceneManager::setScenePtr(57912, &game->scene);
+        Engine::setScene(&game->scene);
+        // the scene before goes as the next one starts loading
+        SceneManager::removeScenePtr(57911);
+        menu.reset();
+    });
+    pixelart::ScreenTransition::reset();
+    pixelart::ScreenTransition::setEngineDrawEnabled(true);
+
+    // the menu is made by a transition's load in a fresh context, as the game will be after the loss
+    loseTheView();
+    pixelart::ScreenTransition::loadScene("ContextMenu", pixelart::TransitionKind::FADE, 0.1f);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&menu](){ return menu && !pixelart::ScreenTransition::isActive(); }, 600))
+        << "the transition to the menu never ended";
+    ASSERT_TRUE(menu->settle()) << log.describeErrors();
+
+    loseTheView();
+    pixelart::ScreenTransition::loadScene("ContextGame", pixelart::TransitionKind::FADE, 0.1f);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&game](){ return game && !pixelart::ScreenTransition::isActive(); }, 600))
+        << "the transition to the game never ended";
+    ASSERT_FALSE(menu);
+    ASSERT_TRUE(game->settle()) << log.describeErrors();
+    expectOwnObjectsAlive(game->scene, "the scene loaded as the one before the loss was deleted");
+    const std::vector<uint8_t> gameFrame = drawnFrame();
+
+    pixelart::ScreenTransition::reset();
+    Engine::removeAllScenes();
+    SceneManager::clearAll();
+    game.reset();
+    ColouredScene alone(0.1f, 0.6f, 0.9f);
+    paintBox(alone, "GpuContextGpu|alone");
+    Engine::setScene(&alone.scene);
+    ASSERT_TRUE(alone.settle());
+    EXPECT_EQ(differingPixels(drawnFrame(), gameFrame), 0u) << "the scene loaded as the one before the loss was deleted";
+    Engine::removeScene(&alone.scene);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// What a script holds across a view loss, let go of later by itself or by the garbage collector at
+// any time: a render target it made (FramebufferRender, destroyed by id) and a Texture (a pool
+// entry by name: what it draws is asked of the pool each time, and its collection destroys
+// nothing). Neither may destroy, or draw, what the new context gave their ids or their name
+TEST(GpuContextGpu, WhatLuaHoldsAcrossAViewLossLeavesTheNewContextsObjectsAlone){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    // a fresh context first: what the script makes takes the first slots, which the next context
+    // hands out again first (else its ids sit under thousands of live ones)
+    loseTheView();
+    static uint8_t luaTexels[16] = {200, 30, 30, 255, 30, 200, 30, 255, 30, 30, 200, 255, 200, 200, 30, 255};
+    const std::string id = "GpuContextGpu|lua";
+    luabridge::setGlobal(L, Texture(id, TextureData(2, 2, sizeof(luaTexels), ColorFormat::RGBA, 4, luaTexels)), "contextHeldTexture");
+    ASSERT_EQ(runContextLua(L, R"(
+        assert(contextHeldTexture:getRender(TextureRender()) ~= nil, "the held texture made its image")
+        contextHeldTarget = FramebufferRender()
+        assert(contextHeldTarget:createFramebuffer(TextureType.TEXTURE_2D, 8, 8, TextureFilter.NEAREST, TextureFilter.NEAREST,
+                                                   TextureWrap.CLAMP_TO_EDGE, TextureWrap.CLAMP_TO_EDGE, false), "the target was made")
+    )"), "");
+    FramebufferRender* held = luabridge::getGlobal(L, "contextHeldTarget").unsafe_cast<FramebufferRender*>();
+    ASSERT_NE(held, nullptr);
+    const uint32_t targetId = held->getColorTexture().backend.get().id;
+    ASSERT_NE(targetId, 0u);
+
+    loseTheView();
+    // the new context: the same texture asked for by name, and an image on the target's old id
+    Texture fresh(id, TextureData(2, 2, sizeof(luaTexels), ColorFormat::RGBA, 4, luaTexels));
+    TextureRender* freshRender = fresh.getRender();
+    ASSERT_NE(freshRender, nullptr);
+    SystemRender::commitQueue();
+    SystemRender::executeQueue();
+    ASSERT_TRUE(freshRender->isCreated());
+    auto made = makeUntilId<TextureRender>(targetId, makeTexture, [](TextureRender& t){ return t.backend.get().id; },
+                                           [](TextureRender& t){ t.destroyTexture(); });
+    ASSERT_FALSE(made.empty()) << "no image of the new context got the target's old id " << targetId;
+    TextureRender& onTargetId = *made.back();
+
+    EXPECT_FALSE(held->isCreated()) << "the script's target of the lost context counts as created";
+    // used before it is let go: the held Texture draws the new context's image of its name
+    EXPECT_EQ(runContextLua(L, R"(
+        assert(contextHeldTexture:getRender(TextureRender()) ~= nil, "the held texture still answers")
+        assert(not contextHeldTarget:isCreated(), "the target of the lost context is not created")
+    )"), "");
+    EXPECT_EQ(luabridge::getGlobal(L, "contextHeldTexture").unsafe_cast<Texture*>()->getRender(), freshRender)
+        << "the held texture draws its name's image of the new context";
+    // let go: the target by the script, then both by the collector
+    EXPECT_EQ(runContextLua(L, R"(
+        contextHeldTarget:destroyFramebuffer()
+        contextHeldTarget = nil
+        contextHeldTexture = nil
+        collectgarbage()
+        collectgarbage()
+    )"), "");
+    EXPECT_TRUE(onTargetId.isCreated()) << "the script's target of the lost context destroyed the new image with its id";
+    EXPECT_TRUE(freshRender->isCreated()) << "the collected texture destroyed the new context's image of its name";
+
+    for (auto& texture : made)
+        texture->destroyTexture();
+    fresh.destroy();
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
 // What a handle fetch costs (opt-in: --gtest_also_run_disabled_tests): the handles a draw's
 // bindings take (SokolObject), fetched 20 million times, and the frames of 1,500 boxes drawn one
 // draw each (GPU Instancing off)
@@ -236,10 +626,14 @@ TEST(GpuContextGpu, DISABLED_BenchHandleFetch){
     Scene* current = &scene;
     ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }, 600));
     GpuEnvironment::drawFrames(10);
+    // wall time and this process's CPU time (less of the other work on a shared machine)
     const auto frames = std::chrono::steady_clock::now();
-    GpuEnvironment::drawFrames(200);
-    const double frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frames).count() / 200.0;
-    std::printf("[bench] handle fetch %.2f ns, frame of 1500 draws %.3f ms (checksum %llu)\n", fetchNs, frameMs, (unsigned long long)(sum & 1));
+    const std::clock_t cpu = std::clock();
+    GpuEnvironment::drawFrames(600);
+    const double frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frames).count() / 600.0;
+    const double frameCpuMs = 1000.0 * (double)(std::clock() - cpu) / (double)CLOCKS_PER_SEC / 600.0;
+    std::printf("[bench] handle fetch %.2f ns, frame of 1500 draws %.3f ms, cpu %.3f ms (checksum %llu)\n", fetchNs, frameMs, frameCpuMs,
+                (unsigned long long)(sum & 1));
     Engine::removeScene(&scene);
     boxes.clear();
     Engine::setGpuInstancingEnabled(true);

@@ -1092,6 +1092,9 @@ namespace jasperengine {
         // inside releaseScenesGpu: the view stays for the other scenes, so what all the scenes
         // share (RenderSystem's default textures) stays too
         static bool isReleasingScenesGpu();
+        // A scene loaded in a lost context that its loss did not release (Scene::load): released as
+        // releaseScenesGpu does, by the caller that holds the draw lock when it must
+        static void releaseSceneGpuOfLostContext(Scene* scene);
         static void systemShutdown();
 
         // The app goes to the background (pause) and comes back (resume). Idempotent: a
