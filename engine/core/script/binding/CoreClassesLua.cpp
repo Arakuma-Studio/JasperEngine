@@ -4,6 +4,8 @@
 #include "component/TerrainComponent.h"
 #include "terrain/TerrainQuality.h"
 #include "object/GameObject.h"
+// complete where Scene:setCamera takes it (LuaBridge change 12)
+#include "object/Camera.h"
 #include "LuaBinding.h"
 #include <optional>
 #include "log/Logger.h"

@@ -3256,7 +3256,7 @@ private:
 
     // JasperEngine (change 12): in an argument decode, recorded as a bad argument (raised once the
     // arguments decoded so far are gone); outside one (an engine read of a field), no object
-    LUABRIDGE_COLD_NOINLINE static Userdata* staleArgument(lua_State* L, int index, const PointerToken* token, PointerState state)
+    LUABRIDGE_COLD_NOINLINE static std::nullptr_t staleArgument(lua_State* L, int index, const PointerToken* token, PointerState state)
     {
         ArgumentDecodeScope& scope = argument_decode_state().scope;
         if (scope.L != L || lua_gettop(L) < scope.slot || lua_touserdata(L, scope.slot) != scope.token)
