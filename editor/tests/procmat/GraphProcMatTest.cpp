@@ -492,8 +492,18 @@ TEST_F(GraphProcMatTest, ValidGraphsStayValidAndTheCheckIsCheap) {
     int checked = 0, needsInput = 0;
     double slowest = 0.0, total = 0.0;
     std::string slowestId;
+    int ownParams = 0;
     for (const auto& [id, descriptor] : library->descriptors()) {
         if (NodeLibrary::leftOutReason(id)) continue;
+        // its own parameters first, alone: a node the material check below skips still holds what addNode wrote
+        graph::Graph alone = graphProcMatFile(graph::Json::array(), graph::Json::array());
+        graph::apply(alone, {"addNode", {{"node", {{"type", id}, {"position", {0, 0}}}}}});
+        for (const graph::Issue& issue : graph::validate(alone)) {
+            if (issue.code == "param-range" || issue.code == "unknown-param") {
+                ADD_FAILURE() << id << " as addNode makes it holds " << issue.code << ": " << issue.message;
+            }
+        }
+        ownParams++;
         std::string out;
         bool required = false;
         for (const graph::Port& port : nodePorts(descriptor, 1)) {
@@ -524,6 +534,7 @@ TEST_F(GraphProcMatTest, ValidGraphsStayValidAndTheCheckIsCheap) {
         }
         checked++;
     }
+    EXPECT_EQ(ownParams, checked + needsInput) << "every node type's own parameters are checked";
     EXPECT_GT(checked, 100) << "most node types are a material by themselves";
     std::printf("[ procmat ] validateFile over %d node types as addNode makes them (%d need an input): %.1f ms in all, slowest %s %.3f ms\n", checked,
                 needsInput, total, slowestId.c_str(), slowest);

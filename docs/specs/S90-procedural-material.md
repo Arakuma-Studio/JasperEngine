@@ -907,3 +907,12 @@ are in `engine/tests/core/procmat/`.
 - **Build (Owner decision 2026-12-08, "a build FAILS when a procedural material graph is invalid").** Every build
   entry stops before any long step with every invalid graph's bake refusal and the fix. The last bake stays on
   disk as it is. A valid graph with no bake builds as before: nothing of it ships.
+- **Defaults inside their range (R17).** Six shader-model defaults at the recorded Material Maker commit lie
+  outside their own min/max (iching's and runes' columns and rows 0 in 2..32, warp's eps 0, gaussian_blur_y_hq's
+  quality 0.5); the importer now takes the value the node file starts the node with (4, 4, 0.1, 100) and, where
+  Material Maker has none inside the range (denoiser's sigma 3 and kSigma 4, sdarrow's ax and ay and sdkite's apex
+  -0.3: there the range is only the slider's), keeps the default and widens the range to hold it, printing each
+  widened bound; a default is never clamped, so a new node looks as in Material Maker. `test_import_mm_nodes.py`
+  pins both and that every committed default lies inside its range; `GraphProcMatTest.ValidGraphsStayValidAndTheCheckIsCheap`
+  checks every node type's own parameters as addNode writes them, those that are no material alone included. A graph saved with an old default keeps it: its `param-range` error names
+  the node, the parameter and the range, and its suggestion the repair (no migration).
