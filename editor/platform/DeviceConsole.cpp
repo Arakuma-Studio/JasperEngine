@@ -7,20 +7,68 @@
 #include "mcp/McpSocket.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <random>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#elif defined(__APPLE__)
+#include <stdlib.h>
+#else
+#include <sys/random.h>
+#include <sys/types.h>
+#endif
 
 namespace jasperengine::editor::platform::deviceconsole {
 
 namespace net = jasperengine::editor::mcp::net;
 
+namespace {
+
+    // 16 bytes from the operating system's cryptographic source (std::random_device is not
+    // guaranteed to be one); false when it gave none
+    bool systemRandom(unsigned char* bytes, size_t count) {
+#if defined(_WIN32)
+        return BCryptGenRandom(nullptr, bytes, static_cast<ULONG>(count), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+#elif defined(__APPLE__)
+        arc4random_buf(bytes, count);
+        return true;
+#else
+        size_t got = 0;
+        while (got < count) {
+            const ssize_t n = getrandom(bytes + got, count - got, 0);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            got += static_cast<size_t>(n);
+        }
+        return true;
+#endif
+    }
+
+}
+
 std::string makeToken() {
-    std::random_device random;
+    unsigned char bytes[16] = {};
+    if (!systemRandom(bytes, sizeof(bytes))) {
+        // (never on the editor's platforms) the standard source, rather than no token
+        std::random_device random;
+        for (unsigned char& byte : bytes) byte = static_cast<unsigned char>(random());
+    }
     std::string token;
-    for (int i = 0; i < 4; i++) {
-        char text[16];
-        std::snprintf(text, sizeof(text), "%08x", static_cast<unsigned>(random()));
+    for (unsigned char byte : bytes) {
+        char text[4];
+        std::snprintf(text, sizeof(text), "%02x", byte);
         token += text;
     }
     return token;
@@ -83,7 +131,10 @@ bool request(int port, const std::string& token, nlohmann::json body, nlohmann::
     if (ok) {
         if (!body.contains("id")) body["id"] = 1;
         ok = net::sendAll(socket, body.dump() + "\n") && consoleReadLine(socket, buffer, line, until);
-        if (!ok) error = "no answer within " + std::to_string(timeoutMs / 1000) + " s (is the game held or loading?)";
+        // the player says within 5 s when it did not take a line (and then it never runs); silence
+        // past that means the game took it and is still running it
+        if (!ok) error = "the game took the line but gave no answer in " + std::to_string(timeoutMs / 1000) +
+                         " s: it may still be running it (read_console categories [\"device\"] for its log)";
     }
     net::close(socket);
     if (!ok) return false;

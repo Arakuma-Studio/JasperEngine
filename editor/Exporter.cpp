@@ -6378,6 +6378,13 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // (Lua, HTML UI Lua, C++ scripts)
     const bool internetTicked = android.permissions.count("internet") > 0;
     bool internet = internetTicked || android.internetAccess == AndroidInternetAccess::Require;
+    // a Development Build's player opens the remote console's loopback listener, which Android allows
+    // only with INTERNET (a normal permission: nothing is asked); as the prebuilt packager does
+    // (docs/specs/console-variables-and-remote-console.md R22)
+    if (!internet && (config.developmentBuild || config.buildType == "Debug")) {
+        internet = true;
+        Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
+    }
     if (!internet) {
         // what the build packs and compiles: the Lua and asset trees (HTML UI documents) and the
         // C++ scripts, as they are in the export folder (a file an earlier export left there
@@ -6912,6 +6919,13 @@ bool editor::Exporter::writeAppleProjectSettings() {
     if (!settings->isRuntimeShadersEnabled()) {
         removeProjectLinesContaining("JASPERENGINE_RUNTIME_SHADERS,");
         if (!unlinkBackend("shadercompiler")) return false;
+    }
+
+    // The remote console (console-variables-and-remote-console D6): a Development or Debug build has
+    // it, as the CMake builds do (JASPERENGINE_PROFILER_DEFAULT); RemoteConsole.cpp is in the template
+    // and compiles to nothing without the macro
+    if (config.developmentBuild || config.buildType == "Debug") {
+        replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_REMOTE_CONSOLE=1\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
     }
 
     // The noise module's files compile to nothing without it (T2 R42); its bindings test the macro's value

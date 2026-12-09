@@ -2061,8 +2061,9 @@ function(configure_jasperengine_editor_target target_name)
 
     if(WIN32)
         # dbghelp resolves the crash-report backtrace; ws2_32 is the MCP HTTP server's Winsock;
-        # dwrite lists the system fonts (editor/titleart/fonts/SystemFontList.cpp).
-        target_link_libraries(${target_name} PRIVATE dbghelp ws2_32 dwrite)
+        # dwrite lists the system fonts (editor/titleart/fonts/SystemFontList.cpp); bcrypt makes the
+        # remote console's run tokens (editor/platform/DeviceConsole.cpp).
+        target_link_libraries(${target_name} PRIVATE dbghelp ws2_32 dwrite bcrypt)
     else()
         # -rdynamic names the editor's own frames in the crash backtrace, at about 10 MB of
         # symbol table. A Release build stays lean and is resolved with addr2line instead.

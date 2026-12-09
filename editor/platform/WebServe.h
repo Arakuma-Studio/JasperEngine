@@ -11,7 +11,10 @@
 // POST /__jasper/screenshot, from the server's own origin only; the answer to a log post carries
 // the commands queued for the page (screenshot, quit, and the remote console's requests, whose
 // answers the page posts to POST /__jasper/console: docs/specs/console-variables-and-remote-console.md
-// R17, R19). With a run's token set, every post must carry it (X-Jasper-Token).
+// R17, R19). With a run's token set, every post must carry it (X-Jasper-Token). The page never
+// gets the token in its URL (a browser's command line is readable by every process): the URL holds
+// a one-shot launch code the page trades for the token (POST /__jasper/claim); a second claim of the
+// code means another process traded it first, and the run's token is revoked.
 
 #include "json.hpp"
 
@@ -58,8 +61,9 @@ namespace jasperengine::editor::platform {
         void setHandlers(LogHandler log, ScreenshotHandler screenshot);
         // returned to the page with its next log post
         void queueCommand(const std::string& command);
-        // the run's token: a post without it (X-Jasper-Token) gets 403 ("" = none asked, as before)
-        void setToken(const std::string& token);
+        // the run's token: a post without it (X-Jasper-Token) gets 403 ("" = none asked, as before);
+        // the one-shot launch code the page's URL carries to claim it
+        std::string beginRun(const std::string& token);
         // a remote-console request ({"command"} or {"complete", "cursor"}) to the page: queued as
         // {"kind": "console", "id", "request"}, answered by its POST /__jasper/console; blocks up to
         // timeoutMs. False with the reason
@@ -80,6 +84,8 @@ namespace jasperengine::editor::platform {
         ScreenshotHandler screenshotHandler;
         std::vector<nlohmann::json> commands;
         std::string token;
+        std::string launchCode;
+        bool claimed = false;
         // the console requests waiting for the page's answer, by id
         std::map<uint64_t, nlohmann::json> consoleAnswers;
         std::condition_variable consoleAnswered;

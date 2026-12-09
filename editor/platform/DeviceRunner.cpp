@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -49,8 +50,6 @@ namespace {
     JE_LOG_CATEGORY(logCategoryDevice, DEVICE_LOG_CATEGORY, LogLevel::Trace)
 
     constexpr size_t DEVICE_TAIL_LINES = 2000;
-    // the Android player reads the remote console's token here at start (engine/platform/android/NativeEngine.cpp)
-    constexpr const char* ANDROID_CONSOLE_PROPERTY = "debug.jasperengine.console";
     constexpr int DEVICE_TOOL_TIMEOUT_MS = 30000;
     constexpr int DEVICE_INSTALL_TIMEOUT_MS = 600000;
 
@@ -130,7 +129,13 @@ namespace {
             std::string token;
             {
                 std::unique_lock<std::mutex> lock(stateMutex);
-                consoleWake.wait_until(lock, until, [this]() { return consolePort.has_value() || consoleRelease || !runState.running; });
+                consoleWake.wait_until(lock, until, [this]() {
+                    return consolePort.has_value() || consoleRelease || !consoleProblem.empty() || !runState.running;
+                });
+                if (!consoleProblem.empty()) {
+                    error = consoleProblem;
+                    return false;
+                }
                 if (consoleRelease) {
                     error = device.name + " runs a release player: it has no remote console (build_project development: true builds one that has)";
                     return false;
@@ -170,6 +175,9 @@ namespace {
         std::string consoleToken;
         std::optional<int> consolePort;
         bool consoleRelease = false;
+        // why the run has no remote console, said by the player (it cannot listen) or found by the
+        // runner (the token could not be handed over): a request fails with it at once
+        std::string consoleProblem;
         std::condition_variable consoleWake;
 
         // a launch: the new run's token; the port comes with its log
@@ -178,6 +186,7 @@ namespace {
             consoleToken = token;
             consolePort.reset();
             consoleRelease = false;
+            consoleProblem.clear();
         }
 
         // the port the device's player listens on, as this computer reaches it; 0 with the error
@@ -209,12 +218,15 @@ namespace {
                     runState.ready = true;
                     onReady();
                 }
-                if (!consolePort && !consoleRelease) {
+                if (!consolePort && !consoleRelease && consoleProblem.empty()) {
                     if (const std::optional<int> port = deviceconsole::listeningPort(text)) {
                         consolePort = port;
                         consoleWake.notify_all();
                     } else if (deviceconsole::releaseLine(text)) {
                         consoleRelease = true;
+                        consoleWake.notify_all();
+                    } else if (const size_t at = text.find(console::remote::CANNOT_LISTEN_PREFIX); at != std::string::npos) {
+                        consoleProblem = device.name + "'s player has no remote console: " + text.substr(at + std::strlen(console::remote::CANNOT_LISTEN_PREFIX));
                         consoleWake.notify_all();
                     }
                 }
@@ -348,14 +360,20 @@ namespace {
             std::string output;
             adb({"shell", "am force-stop " + devicecmd::shellQuote(appId)}, output);
             // the options through the system property NativeEngine reads, cleared once the game is
-            // ready (or after 30 s) so a later start from the launcher runs without them; the
-            // remote console's token likewise, in a property of its own an older player ignores
+            // ready (or after 30 s) so a later start from the launcher runs without them
             std::string words;
             for (const std::string& arg : request.playerArgs) words += (words.empty() ? "" : " ") + arg;
             adb({"shell", "setprop debug.jasperengine.args " + devicecmd::shellQuote(words)}, output);
-            if (!request.consoleToken.empty())
-                adb({"shell", "setprop " + std::string(ANDROID_CONSOLE_PROPERTY) + " " + devicecmd::shellQuote(request.consoleToken)}, output);
-            argsSet = !words.empty() || !request.consoleToken.empty();
+            argsSet = !words.empty();
+            // the remote console's token: never a system property (every app reads debug.*) nor a
+            // command line; a file only the app's user can read (R18)
+            if (!request.consoleToken.empty()) {
+                std::string why;
+                if (!handTokenToApp(request.consoleToken, why)) {
+                    std::lock_guard<std::mutex> lock(stateMutex);
+                    consoleProblem = device.name + " cannot get the remote console's token: " + why;
+                }
+            }
             const int code = adb({"shell", "am start -W -n " + devicecmd::shellQuote(appId + "/com.jaspergameengine.jasperengine.MainActivity")}, output);
             if (code != 0 || output.find("Error") != std::string::npos) {
                 error = "am start failed on " + device.name + ": " + deviceLastLine(output);
@@ -456,7 +474,44 @@ namespace {
             if (!argsSet.exchange(false)) return;
             std::string output;
             adb({"shell", "setprop debug.jasperengine.args ''"}, output);
-            adb({"shell", "setprop " + std::string(ANDROID_CONSOLE_PROPERTY) + " ''"}, output);
+        }
+
+        // The token into <app>/files/.je-remote-console, readable by the app's user alone (umask 077,
+        // written by run-as, which a Development Build's debuggable package allows). It travels as a
+        // file: a host folder only this user can enter, then the device's shell-only /data/local/tmp
+        // (no app can read it), so no process argument holds it on either side. The player deletes it
+        // once read (console::remote::takeTokenFile).
+        bool handTokenToApp(const std::string& token, std::string& why) {
+            const std::string name = "console-" + deviceconsole::makeToken().substr(0, 16);
+            std::error_code ec;
+            const fs::path folder = fs::temp_directory_path(ec) / ("jasper-" + name);
+            fs::create_directories(folder, ec);
+            fs::permissions(folder, fs::perms::owner_all, fs::perm_options::replace, ec);
+            if (ec) {
+                why = "no private temporary folder (" + ec.message() + ")";
+                return false;
+            }
+            const fs::path local = folder / "token";
+            const bool written = io::writeFileAtomic(local, token + "\n").ok();
+            const std::string remote = devicecmd::remoteRoot(appId) + "/" + name;
+            std::string output;
+            bool ok = written && adb({"shell", "mkdir -p " + devicecmd::shellQuote(devicecmd::remoteRoot(appId))}, output) == 0 &&
+                      adb({"push", local.string(), remote}, output) == 0 &&
+                      adb({"shell", "chmod 644 " + devicecmd::shellQuote(remote)}, output) == 0;
+            fs::remove_all(folder, ec);
+            if (!ok) {
+                why = written ? "adb push failed: " + deviceLastLine(output) : "cannot write it to a temporary file";
+                adb({"shell", "rm -f " + devicecmd::shellQuote(remote)}, output);
+                return false;
+            }
+            const std::string script = "umask 077 && cat " + devicecmd::shellQuote(remote) + " > files/" + console::remote::ANDROID_TOKEN_FILE;
+            const int copied = adbRun(devicecmd::runAs(adbPath, device.id, appId, script), output);
+            adb({"shell", "rm -f " + devicecmd::shellQuote(remote)}, output);
+            if (copied != 0) {
+                why = "run-as refused (" + deviceLastLine(output) + "): only a Development Build's debuggable package takes it";
+                return false;
+            }
+            return true;
         }
 
         // adb forward tcp:0 tcp:<devicePort>: the host port adb picked (one per run, removed when
@@ -537,6 +592,11 @@ namespace {
                     // what logcat still had
                     std::this_thread::sleep_for(std::chrono::milliseconds(300));
                     clearArgs();
+                    {
+                        // the run ended by itself: its forward goes with it (R20)
+                        std::lock_guard<std::mutex> forwardLock(forwardMutex);
+                        removeForward();
+                    }
                     finish(std::nullopt, false);
                     lock.lock();
                     running = false;
@@ -829,10 +889,12 @@ namespace {
                 return false;
             }
             std::string url = "http://127.0.0.1:" + std::to_string(port) + "/index.html?editor-port=" + std::to_string(port);
-            // the page's posts carry it; the server refuses any without it (R19)
+            // the page's posts carry the token; the server refuses any without it (R19). The URL (a
+            // browser's command line, the run's result) carries only the one-shot code the page trades
+            // for it
             consoleRun(request.consoleToken);
-            WebServe::get().setToken(request.consoleToken);
-            if (!request.consoleToken.empty()) url += "&editor-token=" + request.consoleToken;
+            const std::string launchCode = WebServe::get().beginRun(request.consoleToken);
+            if (!launchCode.empty()) url += "&editor-launch=" + launchCode;
             const std::string query = devicecmd::queryFromArgs(request.playerArgs);
             if (!query.empty()) url += "&" + query;
             {

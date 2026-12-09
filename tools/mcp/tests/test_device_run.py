@@ -63,6 +63,12 @@ if args[:1] == ["install"]:
     print("Success")
     sys.exit(0)
 if args[:1] == ["push"]:
+    if os.path.isfile(args[1]):
+        # one file (the remote console's token): kept under its device name
+        os.makedirs(os.path.join(state, "pushed_files"), exist_ok=True)
+        shutil.copy(args[1], os.path.join(state, "pushed_files", os.path.basename(args[2])))
+        print("pushed")
+        sys.exit(0)
     target = os.path.join(state, "pushed", os.path.basename(args[1].rstrip("/")))
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(args[1], target)
@@ -93,6 +99,13 @@ if args[:1] == ["logcat"]:
         time.sleep(1)
 if args[:1] == ["shell"]:
     command = " ".join(args[1:])
+    if command.startswith("run-as ") and ".je-remote-console" in command:
+        # the app copies the pushed token into its own files folder: what the player then reads
+        import re
+        pushed = re.search(r"console-[0-9a-f]+", command).group(0)
+        shutil.copy(os.path.join(state, "pushed_files", pushed), os.path.join(state, "device_token"))
+        open(os.path.join(state, "device_token_script"), "w").write(command)
+        sys.exit(0)
     if command.startswith("getprop"):
         print("Pixel 7")
         print("x86_64,arm64-v8a")
@@ -402,6 +415,18 @@ async def setup_web(ed: Editor) -> None:
             ed.check_eq(r["status"], "succeeded", f"{r}")
 
 
+def claim(base: str, url: str) -> tuple[int, str]:
+    """The page's trade of its URL's one-shot launch code for the run's token: (HTTP status, token)"""
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("editor-launch", [""])[0]
+    request = urllib.request.Request(base + "/__jasper/claim", json.dumps({"code": code}).encode(),
+                                     {"Content-Type": "application/json", "Origin": base})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            return answer.status, json.loads(answer.read())["token"]
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
 def page_post(base: str, path: str, body: bytes, token: str | None):
     """A post as the page makes it (its own origin), with the run's token unless None"""
     headers = {"Content-Type": "application/json", "Origin": base}
@@ -418,8 +443,12 @@ async def test_web_build_and_run_serves_with_isolation(ed: Editor):
     ed.check_eq(r["status"], "succeeded", f"{r}")
     url = r["result"]["device"]["url"]
     ed.check(url.startswith("http://127.0.0.1:86") and "editor-port=" in url, url)
-    token = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("editor-token", [""])[0]
-    ed.check(len(token) == 32, f"the run's token is in the page's URL (console-variables-and-remote-console R18): {url}")
+    base = url.split("/index.html")[0]
+    # the URL (a browser's command line, the run's result) holds a one-shot launch code, never the
+    # token (console-variables-and-remote-console R18, review finding 7)
+    ed.check("editor-token" not in url and "editor-launch=" in url, url)
+    status, token = claim(base, url)
+    ed.check(status == 200 and len(token) == 32 and token not in url, f"the page trades the code for the token: {status} {url}")
     ed.check_in("/__jasper/log", (out / "index.html").read_text(), "a development page carries the reporter")
     base = url.split("/index.html")[0]
     with urllib.request.urlopen(url) as answer:
@@ -477,14 +506,9 @@ class FakeDeviceConsole:
         self.thread.start()
 
     def expected_token(self) -> str:
-        """The last token set (the property is cleared to '' once the game is ready)"""
-        for call in reversed(calls()):
-            text = " ".join(call)
-            if "setprop debug.jasperengine.console" in text:
-                value = text.split("setprop debug.jasperengine.console", 1)[1].strip().strip("'")
-                if value:
-                    return value
-        return ""
+        """The token the editor left in the app's own files folder (the fake adb's run-as copy)"""
+        path = ADB_DIR / "device_token"
+        return path.read_text().strip() if path.exists() else ""
 
     def serve(self):
         while True:
@@ -522,7 +546,7 @@ class FakeDeviceConsole:
 
 
 async def test_remote_console_android(ed: Editor):
-    """console-variables AC14: the token goes to the device in its own property, the device's port is
+    """console-variables AC14: the token goes to the app's private files by run-as, the device's port is
     read from its log and forwarded with adb, and eval_lua {command, device} returns the device's result
     with the clamp's next"""
     await setup_android(ed)
@@ -532,7 +556,14 @@ async def test_remote_console_android(ed: Editor):
         clear_calls()
         await build_and_run(ed)
         token = fake.expected_token()
-        ed.check(len(token) == 32, f"a 128-bit token set on the device: {shell_calls(calls())}")
+        ed.check(len(token) == 32, f"a 128-bit token in the app's files: {shell_calls(calls())}")
+        # never a system property (every app reads debug.*) nor any process's argument (review finding 1)
+        ed.check(not any(token in " ".join(c) for c in calls()), "the token is in no adb argument")
+        ed.check(not any("jasperengine.console" in " ".join(c) for c in calls()), "no console property")
+        script = (ADB_DIR / "device_token_script").read_text()
+        ed.check("umask 077" in script and "files/.je-remote-console" in script, f"written by run-as, private: {script}")
+        ed.check(any(s.startswith("rm -f ") and "/data/local/tmp/jasper/" in s and "console-" in s for s in shell_calls(calls())),
+                 "the pushed copy is deleted")
         r = await ed.call_raw("eval_lua", {"command": "player.jump 25", "device": DEVICE})
         ed.check(not r.is_error, r.text)
         ed.check_eq((r.value["mode"], r.value["device"]["id"], r.value["command"]["value"]["value"]), ("device", DEVICE, 20), f"{r.value}")
@@ -562,7 +593,8 @@ async def test_remote_console_web(ed: Editor):
     ed.check_eq(r["status"], "succeeded", f"{r}")
     url = r["result"]["device"]["url"]
     base = url.split("/index.html")[0]
-    token = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["editor-token"][0]
+    status, token = claim(base, url)
+    ed.check_eq(status, 200, "the page claims its token")
     asked = asyncio.ensure_future(ed.call_raw("eval_lua", {"command": "differences", "device": "web"}))
     request = None
     for _ in range(100):
@@ -587,6 +619,28 @@ async def test_remote_console_web(ed: Editor):
     ed.check(not r.is_error, r.text)
     ed.check_eq((r.value["mode"], r.value["device"]["id"], r.value["command"]["lines"]), ("device", "web", ["player.jump = 9 (default 4)"]),
                 f"{r.value}")
+    # a second claim of the code (another process read the browser's command line and traded it
+    # first) revokes the token: the page channel closes and the run's log says why
+    with page_post(base, "/__jasper/log", b'{"lines": []}', token):
+        pass
+    r = await ed.call("build_project", mode="web", development=True, run_device="web", output_dir=str(ed.scratch.root / "game-web-console"),
+                      timeout_seconds=600)
+    url = r["result"]["device"]["url"]
+    status, stolen = claim(base, url)
+    ed.check_eq(status, 200, "the first claimer gets it")
+    status, _ = claim(base, url)
+    ed.check_eq(status, 403, "the page's own claim comes second")
+    try:
+        page_post(base, "/__jasper/log", b'{"lines": []}', stolen)
+        ed.fail("a revoked token is still taken")
+    except urllib.error.HTTPError as e:
+        ed.check_eq(e.code, 403)
+    for _ in range(50):
+        entries = (await ed.call("read_console", categories=["device"], limit=100))["entries"]
+        if any("another process claimed this page's token" in e["message"] for e in entries):
+            break
+        await asyncio.sleep(0.1)
+    ed.check(any("another process claimed this page's token" in e["message"] for e in entries), "the run's log says why")
 
 
 async def test_build_settings_run_device_row(ed: Editor):

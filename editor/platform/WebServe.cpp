@@ -4,6 +4,7 @@
 #include "WebServe.h"
 
 #include "mcp/McpSocket.h"
+#include "platform/DeviceConsole.h"
 #include "thread/ThreadUtil.h"
 #include "util/FileUtils.h"
 
@@ -193,9 +194,12 @@ void WebServe::queueCommand(const std::string& command) {
     commands.push_back(command);
 }
 
-void WebServe::setToken(const std::string& value) {
+std::string WebServe::beginRun(const std::string& value) {
     std::lock_guard<std::mutex> lock(mutex);
     token = value;
+    launchCode = value.empty() ? std::string() : deviceconsole::makeToken();
+    claimed = false;
+    return launchCode;
 }
 
 bool WebServe::console(nlohmann::json request, nlohmann::json& answer, int timeoutMs, std::string& error) {
@@ -207,13 +211,19 @@ bool WebServe::console(nlohmann::json request, nlohmann::json& answer, int timeo
     const uint64_t id = nextConsoleId++;
     request["id"] = id;
     commands.push_back({{"kind", "console"}, {"id", id}, {"request", request}});
-    const bool got = consoleAnswered.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this, id]() { return consoleAnswers.count(id) > 0; });
-    if (!got) {
-        // a request the page never took goes with the wait
-        commands.erase(std::remove_if(commands.begin(), commands.end(), [id](const nlohmann::json& command) {
-            return command.is_object() && command.value("id", uint64_t(0)) == id;
-        }), commands.end());
-        error = "the page sent no answer in " + std::to_string(timeoutMs / 1000) + " s (is it open, a development build, and not in a background tab?)";
+    const bool got = consoleAnswered.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this, id]() {
+        return consoleAnswers.count(id) > 0 || !listening.load();
+    });
+    if (!got || !consoleAnswers.count(id)) {
+        // a request the page never took goes with the wait (and never runs); one it took (with a log
+        // post's answer) is the page's: it answers at once, so silence means it may have run
+        const auto mine = [id](const nlohmann::json& command) { return command.is_object() && command.value("id", uint64_t(0)) == id; };
+        const bool taken = std::none_of(commands.begin(), commands.end(), mine);
+        commands.erase(std::remove_if(commands.begin(), commands.end(), mine), commands.end());
+        error = !listening.load() ? "the web server stopped" :
+                taken ? "the page took the line but sent no answer in " + std::to_string(timeoutMs / 1000) + " s: it may have run (read its log)" :
+                "the page did not ask for it in " + std::to_string(timeoutMs / 1000) +
+                " s (is it open, a development build, and not in a background tab?); it did not run";
         return false;
     }
     answer = std::move(consoleAnswers[id]);
@@ -272,6 +282,8 @@ bool WebServe::serve(const fs::path& folder, std::string& error) {
         commands.clear();
         consoleAnswers.clear();
         token.clear();
+        launchCode.clear();
+        claimed = false;
     }
     if (listening.load()) return true;
     if (!net::initialize()) {
@@ -388,6 +400,39 @@ void WebServe::serveConnection(intptr_t clientFd) {
             answer(403, "text/plain", "only the page this editor serves may post here\n");
             return;
         }
+        // the page trades its URL's one-shot launch code for the token, once: a second claim means
+        // another process (which can read a browser's command line) traded it first, so the token
+        // is revoked and the run's page channel closes (it says so in the run's log)
+        if (path == "/__jasper/claim") {
+            const nlohmann::json body = nlohmann::json::parse(request.body, nullptr, false);
+            const std::string code = body.is_object() ? body.value("code", "") : std::string();
+            std::string granted;
+            bool revoked = false;
+            LogHandler handler;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!launchCode.empty() && code == launchCode) {
+                    if (!claimed) {
+                        claimed = true;
+                        granted = token;
+                    } else {
+                        token = deviceconsole::makeToken();   // nobody holds it: every post is refused
+                        launchCode.clear();
+                        revoked = true;
+                        handler = logHandler;
+                    }
+                }
+            }
+            if (revoked && handler)
+                handler({{"error", "another process claimed this page's token before the page did: the run's remote console and log "
+                                   "channel are off (Build And Run again)"}}, "");
+            if (granted.empty()) {
+                answer(403, "text/plain", "no such launch code, or it was claimed already\n");
+                return;
+            }
+            answer(200, "application/json", nlohmann::json({{"token", granted}}).dump());
+            return;
+        }
         // the run's page holds its token; another process sending the right Origin does not
         std::string expected;
         {
@@ -496,11 +541,18 @@ const std::string& webDevelopmentReporter() {
   var params = new URLSearchParams(location.search);
   var port = params.get("editor-port");
   if (!port || location.port !== port || !window.fetch) return;
-  // the run's token: the editor's server refuses posts without it
-  var token = params.get("editor-token") || "";
+  // the run's token: the editor's server refuses posts without it. The URL carries only a one-shot
+  // launch code, traded for it once (a browser's command line is readable by every process)
+  var code = params.get("editor-launch"), token = code ? null : "";
   var queue = [], crash = null, sending = false, last = 0, stopped = false;
   function post(path, type, body) {
-    return fetch(path, { method: "POST", headers: { "Content-Type": type, "X-Jasper-Token": token }, body: body });
+    return fetch(path, { method: "POST", headers: { "Content-Type": type, "X-Jasper-Token": token || "" }, body: body });
+  }
+  if (code) {
+    fetch("/__jasper/claim", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code }) })
+      .then(function (answer) { return answer.ok ? answer.json() : null; })
+      .then(function (answer) { if (answer && answer.token) token = answer.token; else stopped = true; })
+      .catch(function () { stopped = true; });
   }
   ["log", "info", "warn", "error", "debug"].forEach(function (level) {
     if (!console[level]) return;
@@ -520,12 +572,17 @@ const std::string& webDevelopmentReporter() {
   };
   function run(command) {
     if (command && command.kind === "console") {
-      // the remote console: the player's own entry runs the request between frames
+      // the remote console: the player's own entry runs the request between frames, now; a page
+      // whose player is still loading says so and runs nothing (the editor's answer is final)
       var answer;
-      try {
-        answer = Module.ccall("jasperengine_remote_console", "string", ["string"], [JSON.stringify(command.request)]);
-      } catch (e) {
-        answer = JSON.stringify({ id: command.id, error: "this page's player has no remote console (a release build?): " + e });
+      if (typeof Module === "undefined" || !Module.calledRun) {
+        answer = JSON.stringify({ id: command.id, error: "the page's player is still loading; the line did not run (try again)" });
+      } else {
+        try {
+          answer = Module.ccall("jasperengine_remote_console", "string", ["string"], [JSON.stringify(command.request)]);
+        } catch (e) {
+          answer = JSON.stringify({ id: command.id, error: "this page's player has no remote console (a release build?); the line did not run: " + e });
+        }
       }
       post("/__jasper/console", "application/json", answer).catch(function () {}).then(flush);
     } else if (command === "screenshot") {
@@ -544,7 +601,7 @@ const std::string& webDevelopmentReporter() {
     }
   }
   function flush() {
-    if (sending) return;
+    if (sending || token === null) return;
     var body = { lines: queue.splice(0, 200) };
     if (crash) { body.crash = crash; crash = null; }
     sending = true;
