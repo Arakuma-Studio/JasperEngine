@@ -45,6 +45,7 @@ Options go **before** the tool name; everything after it belongs to the tool (ex
 | `--dry-run` | convert and validate, print `{"tool", "arguments"}`, contact no editor |
 | `--image-dir D` | where images go (default `.`) |
 | `--wait-job` | when the call started a job (`job_id`, status `running`), poll `get_job` every 500 ms until it ends |
+| `--client NAME` | who the calls are; else `JASPER_MCP_CLIENT`. `play` start saves only the scenes its own client changed (others play unsaved); every `call` without a name is one client, so two agents that share an editor each name themselves |
 
 ## Which editor answers
 

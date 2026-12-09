@@ -138,6 +138,12 @@ data) and **Save Anyway**. Save All saves the clean documents and asks about eac
 Prefab Mode's Auto Save pauses for such a prefab. Play and Export save modified scenes first,
 so they stop and say why.
 
+An MCP client's Play start saves only the modified scenes that client alone changed (its undo
+steps since the last save); a scene another client or the editor's user changed, or one changed
+outside the undo history, plays from memory and stays modified, never written (`play` start's
+`not_saved`). The toolbar's Play saves every modified scene. Auto Save does not run in Play, so a
+crash during Play loses that scene's changes since its last Auto Save backup.
+
 Play and exported builds are made from the scene in memory, so kept unknown components are not
 in them: *Level1.scene: 2 components this editor does not know are kept in the file but not in
 the build.*

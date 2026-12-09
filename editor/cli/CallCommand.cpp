@@ -137,6 +137,9 @@ struct Options {
     std::string imageDir = ".";
     bool waitJob = false;
     bool help = false;
+    // --client, else JASPER_MCP_CLIENT: who the calls are (Play start saves the scenes this client
+    // alone changed); unnamed `call`s are one client
+    std::string client;
     // batch
     bool continueOnError = false;
     bool atomic = false;
@@ -210,11 +213,15 @@ void parseOptions(const std::vector<std::string>& args, size_t& i, Options& o, c
         else if (name == "--continue") o.continueOnError = flag();
         else if (name == "--atomic") o.atomic = flag();
         else if (name == "--group") o.group = take();
+        else if (name == "--client") {
+            o.client = take();
+            if (o.client.empty()) throw UsageError("--client takes a name");
+        }
     }
 }
 
 const std::vector<std::string> CALL_OPTIONS = {"--url", "--port", "--token", "--project", "--timeout", "--json", "--structured",
-                                                "--quiet", "--dry-run", "--image-dir", "--wait-job", "--help"};
+                                                "--quiet", "--dry-run", "--image-dir", "--wait-job", "--client", "--help"};
 
 // ---------------------------------------------------------------- tool catalogue
 
@@ -661,7 +668,11 @@ std::string attachedEditorState(const Session& session, bool timedOut) {
 
 Json toolCall(Session& session, const Options& o, const std::string& tool, const Json& args) {
     try {
-        return session.client->request("tools/call", Json{{"name", tool}, {"arguments", args}}, o.timeout, progressSink(o));
+        Json params = Json{{"name", tool}, {"arguments", args}};
+        std::string client = o.client;
+        if (const char* env = std::getenv("JASPER_MCP_CLIENT"); client.empty() && env) client = env;
+        if (!client.empty()) params["_meta"] = Json{{"jasper/client", client}};
+        return session.client->request("tools/call", params, o.timeout, progressSink(o));
     } catch (const ClientError& e) {
         if (e.exitCode != Connection || session.spawned || std::string(e.what()).find("interrupted") != std::string::npos) throw;
         const std::string what = e.what();
@@ -819,7 +830,9 @@ void printUsage(const std::string& exe, const Catalog& catalog) {
         << "  --quiet          no progress or status lines on stderr\n"
         << "  --dry-run        print {tool, arguments} after validation; contacts no editor\n"
         << "  --image-dir D    where images are written (default .): <tool>-<n>.png\n"
-        << "  --wait-job       wait for a job the call started (get_job) and print its end\n\n"
+        << "  --wait-job       wait for a job the call started (get_job) and print its end\n"
+        << "  --client NAME    who these calls are (else JASPER_MCP_CLIENT): play start saves only the scenes\n"
+        << "                   its own client changed; every unnamed call is one client. Name each agent.\n\n"
         << "Without --url/--port/--project, JASPER_MCP_URL or the only running editor is used.\n"
         << "Exit codes: 0 ok, 1 the tool reported an error, 2 usage, 3 connection or timeout, 4 internal; a successful\n"
         << "result's cli_exit is the exit code instead (apply_palette --measure-only: 3 fixable, 4 needs_person).\n\n";
