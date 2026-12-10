@@ -810,18 +810,20 @@ namespace {
             }
             collectScripts(contents);
 
-            std::set<uint32_t> sceneIds(contents.involvedScenes.begin(), contents.involvedScenes.end());
-            std::set<ShaderKey> shaderKeys;
-            project.collectBuildShaderKeys(shaderKeys, nullptr, &sceneIds);
-            const ShaderOverrides& overrides = project.getShaderOverrides();
-            if (walk.base) {
-                // what every build ships, the additions and the warm-up list (R4)
-                shaderKeys = project.finishBuildShaderKeys(shaderKeys, overrides.additions, overrides.exclusions);
-            } else {
-                ShaderVariantCollector::addDirectionalOnlyTwins(shaderKeys);
-                for (ShaderKey key : overrides.exclusions) shaderKeys.erase(ShaderPool::normalizeKey(key));
+            if (input.shaderKeys) {
+                std::set<uint32_t> sceneIds(contents.involvedScenes.begin(), contents.involvedScenes.end());
+                std::set<ShaderKey> shaderKeys;
+                project.collectBuildShaderKeys(shaderKeys, nullptr, &sceneIds);
+                const ShaderOverrides& overrides = project.getShaderOverrides();
+                if (walk.base) {
+                    // what every build ships, the additions and the warm-up list (R4)
+                    shaderKeys = project.finishBuildShaderKeys(shaderKeys, overrides.additions, overrides.exclusions);
+                } else {
+                    ShaderVariantCollector::addDirectionalOnlyTwins(shaderKeys);
+                    for (ShaderKey key : overrides.exclusions) shaderKeys.erase(ShaderPool::normalizeKey(key));
+                }
+                contents.shaderKeys = std::move(shaderKeys);
             }
-            contents.shaderKeys = std::move(shaderKeys);
 
             std::sort(contents.stringTables.begin(), contents.stringTables.end(), [](const BundleStringTable& a, const BundleStringTable& b) { return a.ns < b.ns; });
             auto byPlace = [](const BundleDiagnostic& a, const BundleDiagnostic& b) {

@@ -23,8 +23,8 @@
 //   shader keys are the scenes' as collectBuildShaderKeys knows them: refresh the closed scenes'
 //   keys first (refreshClosedSceneShaderKeys) when they must be current.
 // - Cost: one read of each text file reached, shared by every bundle, and hash lookups; no file
-//   system walk (files are the asset database's). Fast enough to run whenever the Bundles panel
-//   shows, without a cache (BundleClosureTest.SyntheticProjectWithinBudget).
+//   system walk (files are the asset database's). Without the shader keys it is fast enough to
+//   run whenever the Bundles panel shows, without a cache (BundleClosureSyntheticTest).
 
 #include "Project.h"
 #include "asset/AssetRef.h"
@@ -77,6 +77,10 @@ namespace jasperengine::editor {
         // a scene's String Tables (Scene Settings, R48); empty: no scene lists any
         std::function<std::vector<AssetRef>(uint32_t sceneId)> sceneStringTables;
         LuaPathProvider luaPaths;               // empty: defaultLuaPaths
+        // false: shaderKeys stay empty. The scenes' keys (collectBuildShaderKeys) cost about a second
+        // with a scene open, more than the rest of the closure; the Bundles panel shows none, an
+        // export needs them
+        bool shaderKeys = true;
     };
 
     // Why a file is in a bundle: Reachability's vocabulary (a DepEdgeKind name, "root") and the

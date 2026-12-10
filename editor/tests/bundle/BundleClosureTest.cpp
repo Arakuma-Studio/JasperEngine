@@ -7,7 +7,6 @@
 
 #include "Project.h"
 #include "bundle/BundleClosure.h"
-#include "localization/StringTableCook.h"
 #include "render/Render.h"
 #include "support/EditorTestSupport.h"
 
@@ -18,7 +17,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -533,6 +531,8 @@ namespace {
 TEST_F(BundleClosureSyntheticTest, SyntheticProjectWithinBudget) {
     BundleClosureInput in = input();
     for (int s = 0; s < SCENES; s += 2) in.bundles.push_back({"synth-" + std::to_string(s), {1000u + s, 1000u + s + 1}, {}});
+    // what the Bundles panel asks for: no shader keys
+    in.shaderKeys = false;
     double ms = 1e9;
     BundleClosure closure;
     for (int run = 0; run < 3; run++) {
@@ -540,29 +540,18 @@ TEST_F(BundleClosureSyntheticTest, SyntheticProjectWithinBudget) {
         closure = computeBundleClosure(*project, in);
         ms = std::min(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
-    // base alone, which then holds every scene: the same work in one bundle
-    BundleClosureInput baseOnly;
-    double baseMs = 1e9;
-    for (int run = 0; run < 3; run++) {
-        const auto start = std::chrono::steady_clock::now();
-        computeBundleClosure(*project, baseOnly);
-        baseMs = std::min(baseMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-    }
-    std::printf("[ PERF ] bundle closure of base alone: %.2f ms\n", baseMs);
-    // the shared steps a call takes once, timed alone
-    auto timed = [](const char* what, const std::function<void()>& step) {
-        const auto start = std::chrono::steady_clock::now();
-        step();
-        std::printf("[ PERF ]   %s: %.2f ms\n", what, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-    };
-    timed("missing assets (forced)", [&] { project->getMissingAssets().update(project->getAssetDatabase(), project->getAssetIndex(), true); });
-    timed("index edges", [&] { size_t n = 0; project->getAssetIndex().forEachEdge([&](const DepEdge&) { n++; }); });
-    timed("string tables", [&] { editor::l10n::loadProjectTables(project->getProjectPath()); });
-    timed("shader keys", [&] { std::set<ShaderKey> keys; project->collectBuildShaderKeys(keys); project->finishBuildShaderKeys(keys, {}, {}); });
     size_t files = 0;
     for (const BundleContents& contents : closure.bundles) files += contents.files.size();
-    std::printf("[ PERF ] bundle closure of 7 bundles, %d scripts, %d textures (%zu bundle files): %.2f ms (budget 150 ms)\n",
+    std::printf("[ PERF ] bundle closure of 7 bundles, %d scripts, %d textures (%zu bundle files), no shader keys: %.2f ms (budget 150 ms)\n",
                 SCRIPTS, TEXTURES, files, ms);
+    // the shader keys an export adds: the existing scene key collection, reported, not budgeted here
+    in.shaderKeys = true;
+    const auto start = std::chrono::steady_clock::now();
+    const BundleClosure withKeys = computeBundleClosure(*project, in);
+    std::printf("[ PERF ] the same with shader keys: %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    EXPECT_TRUE(closure.find("base")->shaderKeys.empty());
+    EXPECT_FALSE(withKeys.find("base")->shaderKeys.empty());
+    EXPECT_EQ(paths(*withKeys.find("synth-0")), paths(*closure.find("synth-0")));
     const BundleContents& first = *closure.find("synth-0");
     // two scenes' chains of 20 scripts, 3 textures each, and the 20 icons their pattern matches
     EXPECT_EQ(first.luaFiles.size(), 40u);
