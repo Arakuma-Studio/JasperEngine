@@ -15,7 +15,7 @@ Notation used in the tables:
 | `Class.fn(args)` | `addStaticFunction` | `Class.fn(args)` (dot!) |
 | `Class.NAME` | static property / namespace constant | `Class.NAME` (no parentheses) |
 
-Lua 5.4, LuaBridge3. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...).
+Lua 5.4, LuaBridge3. Integers are 64-bit and floats are doubles on every platform. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...).
 
 ---
 

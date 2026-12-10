@@ -112,18 +112,13 @@ TEST(LuaBytecode, HeaderLayoutIsPinned) {
     EXPECT_EQ(host, (lua_bytecode::NumberLayout{4, 8, 8, true}));
 }
 
-TEST(LuaBytecode, TargetsWithTheHostsLayoutTakeItsBytecode) {
+TEST(LuaBytecode, EveryTargetTakesTheHostsBytecode) {
+    // the 32-bit Android ABIs too: their lua_Integer is 8 bytes (engine/libs/lua/PATCHES.md 3)
     for (const BuildPlatform platform : {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::IOS,
-                                         BuildPlatform::Web}) {
+                                         BuildPlatform::Web, BuildPlatform::Android}) {
         EXPECT_TRUE(lua_bytecode::compatibleWithTarget(lua_bytecode::targetNumberLayout(platform))) << buildPlatformName(platform);
     }
-    for (const char* abi : {"arm64-v8a", "x86_64"})
-        EXPECT_TRUE(lua_bytecode::compatibleWithTarget(lua_bytecode::targetNumberLayout(BuildPlatform::Android, abi))) << abi;
-    // LUA_USE_C89 on Android makes lua_Integer a long: 4 bytes on the 32-bit ABIs
-    for (const char* abi : {"armeabi-v7a", "x86", "mips"}) {
-        EXPECT_FALSE(lua_bytecode::compatibleWithTarget(lua_bytecode::targetNumberLayout(BuildPlatform::Android, abi))) << abi;
-    }
-    EXPECT_EQ(lua_bytecode::targetNumberLayout(BuildPlatform::Android, "armeabi-v7a").integerSize, 4);
+    EXPECT_EQ(lua_bytecode::targetNumberLayout(BuildPlatform::Android).integerSize, 8);
 }
 
 }  // namespace LuaBytecodeTest_cpp

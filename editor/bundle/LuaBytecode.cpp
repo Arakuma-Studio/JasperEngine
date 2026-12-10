@@ -67,17 +67,9 @@ lua_bytecode::NumberLayout lua_bytecode::hostNumberLayout() {
     return host;
 }
 
-lua_bytecode::NumberLayout lua_bytecode::targetNumberLayout(BuildPlatform platform, std::string_view androidAbi) {
-    // the evidence for each row is in LuaBytecode.h
-    NumberLayout layout{4, 8, 8, true};
-    if (platform == BuildPlatform::Android) {
-        if (androidAbi == "armeabi-v7a" || androidAbi == "x86") {
-            layout.integerSize = 4;
-        } else if (androidAbi != "arm64-v8a" && androidAbi != "x86_64") {
-            layout.integerSize = 0;
-        }
-    }
-    return layout;
+lua_bytecode::NumberLayout lua_bytecode::targetNumberLayout(BuildPlatform) {
+    // the evidence is in LuaBytecode.h: every target and every Android ABI has this layout
+    return NumberLayout{4, 8, 8, true};
 }
 
 bool lua_bytecode::compatibleWithTarget(const NumberLayout& target) {

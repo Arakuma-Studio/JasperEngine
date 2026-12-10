@@ -41,3 +41,19 @@ loads it (no local or upvalue names, as after `strip`).
 - Tests: `LuaDumpKeepLines.*` (`engine/tests/core/script/LuaDumpKeepLinesTest.cpp`), and the
   bytecode cases of `LuaBytecodeLoad.*`, `LuaReloadTest.Bytecode*` and `LuaBytecode.*`
   (`editor/tests/bundle/LuaBytecodeTest.cpp`).
+
+## 3. 64-bit integers with `LUA_USE_C89` (content bundles R55)
+
+Android compiles Lua with `-DLUA_USE_C89` (`engine/CMakeLists.txt`), which turned on
+`LUA_C89_NUMBERS` and so made `lua_Integer` a `long`: 4 bytes on armeabi-v7a and x86, 8 on every
+other target. Scripts then overflowed at 2^31 on those phones only, and they refused the bytecode
+the editor compiles once for every target ("integer size mismatch"). Every target now has a
+`long long` `lua_Integer` and a `double` `lua_Number`; the rest of what `LUA_USE_C89` selects
+(`sprintf`, Lua's own hexadecimal float conversion, the C89 `os.date` options) is unchanged. Windows
+already ran with `LUA_USE_C89` and these types (`LUA_USE_WINDOWS` kept `LUA_C89_NUMBERS` off).
+
+- `luaconf.h`: `LUA_C89_NUMBERS` is defined as 0, with no condition.
+- Guarded by the `static_assert` on the sizes in `engine/core/script/LuaBinding.cpp`, which fails
+  the build of any target where they differ.
+- Tests: the armeabi-v7a build (`ANDROID_ABIS=armeabi-v7a tools/build.sh android`) compiling
+  that `static_assert`; `LuaBytecode.*` (`editor/tests/bundle/LuaBytecodeTest.cpp`).

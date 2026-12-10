@@ -144,6 +144,9 @@
 
 using namespace jasperengine;
 
+// One bytecode compile serves every target and a script computes the same on each, only while
+// every target's Lua has these number sizes (luaconf.h, engine/libs/lua/PATCHES.md 3)
+static_assert(sizeof(lua_Integer) == 8 && sizeof(lua_Number) == 8, "Lua integers and floats must be 64-bit on every target");
 
 
 lua_State *LuaBinding::luastate = NULL;
