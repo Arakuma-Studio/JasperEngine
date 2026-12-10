@@ -10249,7 +10249,9 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
                         continue;
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(1);
-                    ImGui::TextDisabled("Skipped last frame: nothing visible shows this texture");
+                    // (greyed; its ### id stays the same for find_ui_item and the UI probe)
+                    ImGui::Selectable("Skipped last frame: nothing visible shows this texture###camera_skipped_no_consumer", false,
+                                      ImGuiSelectableFlags_Disabled);
                 }
             }
         }

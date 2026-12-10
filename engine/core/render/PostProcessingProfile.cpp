@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "PostProcessingProfile.h"
+#include "PostProcessingResolve.h"
 
 #include "Log.h"
 #include "asset/AssetMap.h"
@@ -408,6 +409,17 @@ PostProcessingProfileData PostProcessingProfileData::allBlendable(const PostProc
     const size_t n = PostFields::count();
     for (size_t i = 0; i < n; i++){
         if (PostFields::isBlendable(i))
+            data.setFrom(settings, i);
+    }
+    return data;
+}
+
+PostProcessingProfileData PostProcessingProfileData::fromScene(const PostProcessingSettings& settings, const std::string& name){
+    PostProcessingProfileData data;
+    data.name = name;
+    const size_t n = PostFields::count();
+    for (size_t i = 0; i < n; i++){
+        if (PostFields::isBlendable(i) && !postFieldEffectOff(settings, i))
             data.setFrom(settings, i);
     }
     return data;

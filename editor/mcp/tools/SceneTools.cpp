@@ -2251,7 +2251,7 @@ bool postProfileFile(Project& project, const std::string& given, std::string& pr
 bool postProfileFrom(Project& project, const Json& from, const std::string& path, PostProcessingProfileData& data, std::string& error) {
     const std::string stem = fs::path(FileUtils::pathFromUtf8(path)).stem().generic_string();
     if (!from.is_object() || (int)from.contains("preset") + (int)from.contains("scene") + (int)from.contains("profile") != 1) {
-        error = "from takes one of preset (a preset or Look id), scene (the scene's settings, every blendable field ticked) or profile "
+        error = "from takes one of preset (a preset or Look id), scene (the scene's look: the fields of the effects it runs, ticked) or profile "
                 "(a .postprofile path).";
         return false;
     }
@@ -2281,7 +2281,7 @@ bool postProfileFrom(Project& project, const Json& from, const std::string& path
         if (scene) error = McpRefs::notOpenError(&project, *scene);
         return false;
     }
-    data = PostProcessingProfileData::allBlendable(scene->scene->getPostProcessing(), stem);
+    data = PostProcessingProfileData::fromScene(scene->scene->getPostProcessing(), stem);
     return true;
 }
 

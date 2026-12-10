@@ -134,7 +134,8 @@ A profile (`.postprofile`, Assets > Create > Post-processing Profile) is JSON:
 `{"version": 1, "name", "description", "fields": {<camelCase field>: <value>}}`; a field present is
 ticked. Its Inspector groups the fields by effect with a tick per row. Edit it with
 `edit_post_processing_profile {path, from?: {preset | scene | profile}, set?, clear?}` (one undo step;
-`set` takes the names and values `get_scene_settings` shows). Link it with
+`set` takes the names and values `get_scene_settings` shows; `from: {scene}` ticks the fields of the
+effects the scene runs, so the copy turns no new pass on). Link it with
 `apply_post_processing_preset {entity, preset}`: a preset or Look id is copied on first use to
 `PostProcessingProfiles/<id>.postprofile` with its non-default blendable fields ticked; a
 `.postprofile` path links that file; `{entity, unlink: true}` unlinks. Editing a profile changes

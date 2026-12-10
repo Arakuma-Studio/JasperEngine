@@ -81,8 +81,12 @@ namespace jasperengine{
         std::vector<size_t> baseOnlyFields() const;
         // the blendable fields of `settings` that differ from the defaults, ticked (a preset's copy, R12)
         static PostProcessingProfileData fromSettings(const PostProcessingSettings& settings, const std::string& name);
-        // every blendable field of `settings`, ticked (the Inspector's New, edit_post_processing_profile from scene)
+        // every blendable field of `settings`, ticked
         static PostProcessingProfileData allBlendable(const PostProcessingSettings& settings, const std::string& name);
+        // the scene's look (edit_post_processing_profile from scene): the blendable fields of the
+        // effects `settings` runs, ticked; an effect it leaves off is not, so the copy turns on no
+        // pass the scene does not run (a ticked strength brings its effect into the pass set, R3)
+        static PostProcessingProfileData fromScene(const PostProcessingSettings& settings, const std::string& name);
 
         bool operator==(const PostProcessingProfileData& other) const;
         bool operator!=(const PostProcessingProfileData& other) const { return !(*this == other); }

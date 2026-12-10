@@ -13,9 +13,10 @@ import shutil
 import harness
 import pngdiff
 from harness import Editor
+import ui_input
 
 CI = True
-EDITOR = {"create": True, "name": "RenderStats"}
+EDITOR = {"xvfb": "harness", "create": True, "name": "RenderStats", "ui_probe": True}
 TIMEOUT = 900
 
 S: dict = {}
@@ -359,3 +360,14 @@ async def test_render_texture_cameras(ed: Editor):
     layout = await ed.call("get_inspector_layout", scene=scene, entities=[cam_id])
     paths = {row["path"] for row in layout["rows"] if row.get("visible", True) and row.get("component", "").lower() == "camera"}
     ed.check("updateMode" in paths and "updateInterval" not in paths, f"Every Frame: no Interval row: {sorted(paths)}")
+
+    # R24: a When Visible camera nothing shows says so under its rows (the editor draws it at edit time too)
+    await ed.call("set_properties", scene=scene, entity=cam_id, values={"camera": {"updateMode": "when_visible"}})
+    await ed.call("set_entity_state", scene=scene, entity=monitor["entity_id"], active=False)
+    ui = ui_input.for_editor(ed)
+    await ui_input.frames(ed, 6)
+    item = await ui.reveal("###camera_skipped_no_consumer", "Inspector")
+    ed.check("nothing visible shows this texture" in item["label"], f"the skipped line: {item}")
+    await ed.call("set_entity_state", scene=scene, entity=monitor["entity_id"], active=True)
+    await ui_input.frames(ed, 6)
+    ed.check(not await ui.find("###camera_skipped_no_consumer", "Inspector", frames=4), "no line once the monitor is shown")

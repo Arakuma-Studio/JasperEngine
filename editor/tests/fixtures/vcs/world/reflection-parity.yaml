@@ -339,6 +339,11 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 34, 0, 0, 1]
+  PostProcessingVolumeComponent:
+    position: [120, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 120, 0, 0, 1]
   PrefabComponent:
     position: [19, 0, 0]
     rotation: [1, 0, 0, 0]

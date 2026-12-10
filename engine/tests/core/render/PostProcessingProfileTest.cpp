@@ -6,6 +6,7 @@
 // the field, a base-only field kept and reported, the library's cache and reload.
 
 #include "render/PostProcessingProfile.h"
+#include "render/PostProcessingResolve.h"
 
 #include "LogCapture.h"
 #include "TempDir.h"
@@ -196,6 +197,16 @@ TEST(PostProcessingProfile, BaseOnlyFieldIsKeptAndReported){
     const PostProcessingProfileData all = PostProcessingProfileData::allBlendable(values, "All");
     EXPECT_TRUE(all.baseOnlyFields().empty());
     EXPECT_EQ(all.set.count(), 78u) << "every Float and Vector3 but renderScale and dynamicResolutionMinScale";
+    // the scene's look ticks the effects it runs only: a copy turns on no pass the scene does not run
+    PostProcessingSettings scene;
+    scene.vignetteEnabled = true;
+    scene.vignetteIntensity = 0.3f;
+    scene.crtEnabled = false;
+    scene.crtScanlines = 0.5f;
+    const PostProcessingProfileData look = PostProcessingProfileData::fromScene(scene, "Look");
+    EXPECT_TRUE(look.isSet(fieldIndex("vignetteIntensity"))) << "an effect the scene runs";
+    EXPECT_FALSE(look.isSet(fieldIndex("crtScanlines"))) << "an effect the scene leaves off";
+    EXPECT_TRUE(postVolumeEffects(scene, look.set).empty()) << "no effect joins the pass set";
 }
 
 TEST(PostProcessingProfile, LibraryServesEditsOnTheNextLookUp){
