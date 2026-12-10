@@ -295,4 +295,17 @@ No third-party code is copied.
 
 ## 10. Deviations
 
-None yet.
+- **D-1 `findOldestParent`.** R4 and R16 ignore the target's root branch; `EntityRegistry::findOldestParent`
+  returned the first Transform's entity for any root that was not first, so the branch was the wrong one. Fixed
+  in its own commit with `EntityRegistryTest.ARootIsItsOwnOldestParent`; the HTML occlusion test walks the hits
+  (`Physics::raycastAll`) and skips the target's root's GameObjects.
+- **D-2 Where the markers run.** R10 first said `UISystem::update`; a HUD scene can update before the gameplay
+  scene, so `Engine::runFrame` calls `updateWorldMarkers` once per scene after every scene and the late pass.
+- **D-3 Arrow in a 2D scene.** The arrow turns by the same angle under a UI camera and a 2D (y-up) one, since the
+  layout is mirrored with its rotations; the default Arrow of GameObject > UI > World Marker sits above the
+  marker in layout terms, so in a 2D scene it starts below it and still points at the target when clamped.
+- **D-4 Tool text budget.** `create_ui` gained `world_marker` within the core budget by trimming its
+  `canvas_group` keys (the guide `ui.md` lists them) and `inspect_ui` by one word; `create_ui`'s result
+  `next` names `get_runtime_entity` for markers.
+- **D-5 Cost measure.** AC4 measured 32 moving anchors over 120 frames: position only 11.38 ms, with the state
+  writes 11.21 ms (no measurable cost), a warm drawn frame in 1 pass.
