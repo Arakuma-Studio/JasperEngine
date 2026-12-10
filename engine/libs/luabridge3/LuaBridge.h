@@ -3383,6 +3383,21 @@ public:
         return static_cast<T*>(clazz->getPointer());
     }
 
+    // JasperEngine (change 12): an in-place decode's stale or deleted argument (nothing a longjmp
+    // would leave behind there): "<class> expected, got <the kind's text>", as staleArgument records
+    LUABRIDGE_COLD_NOINLINE static void refuseStaleArgument(lua_State* L, int index)
+    {
+        const auto* ud = static_cast<const Userdata*>(lua_touserdata(L, index));
+        const PointerToken* token = ud->pointerToken();
+        const PointerState state = pointer_token_state(token, ud->getPointer());
+        lua_getmetatable(L, index);
+        lua_rawgetp(L, -1, getTypeKey());
+        const char* expected = lua_isstring(L, -1) ? lua_tostring(L, -1) : "object";
+        lua_pushfstring(L, "%s expected, got %s", expected,
+                        state == PointerState::Deleted ? token->kind->deletedArgument : token->kind->staleArgument);
+        luaL_argerror(L, index, lua_tostring(L, -1));
+    }
+
     // JasperEngine (change 12): the object at `index` as its token says (Live for an object without
     // one), without touching the object: what a probe such as Scene.exists answers
     static PointerState pointerState(lua_State* L, int index)
@@ -6390,6 +6405,16 @@ inline void check_decoded_argument([[maybe_unused]] lua_State* L, [[maybe_unused
         const auto* object = Userdata::decodedObject<argument_class_t<T>>(L, index);
         if (const char* refused = object != nullptr ? luabridgeRefuseArgument(object) : nullptr)
             luaL_argerror(L, index, refused);
+    }
+    // JasperEngine (change 12): a pointer whose token refuses it decoded as null outside a scope
+    // (Userdata::get); here, as a bad class
+    if constexpr (std::is_pointer_v<std::remove_reference_t<T>> && std::is_class_v<argument_class_t<T>>)
+    {
+        if constexpr (has_pointer_token_v<argument_class_t<T>>)
+        {
+            if (Userdata::pointerState(L, index) != PointerState::Live)
+                Userdata::refuseStaleArgument(L, index);
+        }
     }
 }
 
