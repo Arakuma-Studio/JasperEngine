@@ -638,6 +638,57 @@ TEST(AssetDatabase, AMetaBeingWrittenIsReadWhenItIsWhole) {
     EXPECT_EQ(assetIdentityRead(meta), whole);
 }
 
+// A scene file caught mid-write (a non-atomic writer, as git checkout or a script's write_bytes,
+// truncated it and writes it next) is not given its GUID back now: that write would be published
+// over the rest of the writer's, leaving a file of one GUID line (test_save_completeness on CI)
+TEST(AssetDatabase, AnInFileAssetBeingWrittenIsReadWhenItIsWhole) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "level.scene", "id: 1\nname: Level\nentities: []\n");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const Guid guid = database.getAssetGuid("level.scene");
+    ASSERT_FALSE(guid.isNull());
+    const fs::path scene = dir.path / "level.scene";
+    const std::string whole = assetIdentityRead(scene);
+    ASSERT_NE(whole.find("guid: " + guid.str()), std::string::npos);
+    // truncated, just now
+    assetIdentityWrite(scene, "");
+    touchLater(scene);
+    database.refresh();
+    EXPECT_EQ(assetIdentityRead(scene), "") << "not written while being written";
+    EXPECT_EQ(database.getAssetGuid("level.scene"), guid) << "still the same asset";
+    // the writer finishes
+    assetIdentityWrite(scene, whole);
+    touchLater(scene);
+    database.refresh();
+    EXPECT_EQ(database.getAssetGuid("level.scene"), guid);
+    EXPECT_EQ(assetIdentityRead(scene), whole);
+}
+
+// The same writer's whole write: truncated, then the rest arrives. The file ends byte-identical to
+// what the writer wrote (the GUID line it carries, nothing published over it in between)
+TEST(AssetDatabase, AnInFileAssetTruncatedThenRewrittenKeepsTheWritersBytes) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "level.scene", "id: 1\nname: Level\nentities: []\n");
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const Guid guid = database.getAssetGuid("level.scene");
+    ASSERT_FALSE(guid.isNull());
+    const fs::path scene = dir.path / "level.scene";
+    const std::string written = "guid: " + guid.str() + "\nid: 1\nname: Level\nentities:\n  - id: 7\n    name: Kid\n";
+    assetIdentityWrite(scene, "");
+    touchLater(scene);
+    database.refresh();
+    assetIdentityWrite(scene, written);
+    touchLater(scene);
+    database.refresh();
+    database.refresh();
+    EXPECT_EQ(assetIdentityRead(scene), written) << "byte for byte what the writer wrote";
+    EXPECT_EQ(database.getAssetGuid("level.scene"), guid);
+}
+
 // AC6: a copy made outside the editor gets a new GUID, its sub-assets derived from it
 TEST(AssetDatabase, DuplicateMetaResolution) {
     AssetTestDir dir;
@@ -922,7 +973,8 @@ TEST(AssetIndex, HtmlUiInlineStylePaths) {
 // only when it names a folder below the root
 namespace luapaths {
     const char* const kTextures[] = {"Layer Lab/GUI/IconMisc/Icon_Sword03.png", "Layer Lab/GUI/IconMisc/Icon_Shield.png", "TeamSeasRTX/Sprites/UI/fish.png",
-                                     "TeamSeasRTX/Sprites/UI/fish.jpg", "ui/joined.png", "ui/moved.png", "ui/top.png", "ui/css/bg_1.png"};
+                                     "TeamSeasRTX/Sprites/UI/fish.jpg", "ui/joined.png", "ui/moved.png", "ui/top.png", "ui/css/bg_1.png",
+                                     "ui/in_call.png", "ui/icons/gem.png"};
     const char* const kCards =
         "local LL = \"/Layer Lab/GUI/\"\n"                                             // 1
         "local card = { icon = LL .. \"IconMisc/Icon_Sword03.png\" }\n"                 // 2
@@ -932,7 +984,9 @@ namespace luapaths {
         "MOVED = \"/elsewhere/\"\n"                                                     // 6
         "local moved = MOVED .. \"moved.png\"\n"                                        // 7
         "local any = \"/ui/\" .. name\n"                                               // 8
-        "el.style = \"background-image: url('/ui/css/bg_\" .. n .. \".png')\"\n";      // 9
+        "el.style = \"background-image: url('/ui/css/bg_\" .. n .. \".png')\"\n"       // 9
+        "img:setAttribute(\"src\", \"/ui/\" .. \"in_call.png\")\n"                       // 10
+        "Texture(\"/ui/icons/\" .. kind .. \".png\")\n";                                // 11
 
     void write(const fs::path& project) {
         assetIdentityWrite(project / "project.yaml", "name: luapaths\nassetsDir: assets\n");
@@ -959,6 +1013,8 @@ TEST(AssetIndex, LuaPathsJoinedFromLiterals) {
     };
     EXPECT_EQ(referrers("assets/Layer Lab/GUI/IconMisc/Icon_Sword03.png"), (std::set<std::string>{"scripts/Cards.lua|text:2"}));
     EXPECT_EQ(referrers("assets/ui/joined.png"), (std::set<std::string>{"scripts/Cards.lua|text:4"}));
+    // a join inside a call's arguments
+    EXPECT_EQ(referrers("assets/ui/in_call.png"), (std::set<std::string>{"scripts/Cards.lua|text:10"}));
     // a local assigned twice is no constant, and a runtime-built path is no reference
     EXPECT_TRUE(referrers("assets/ui/moved.png").empty());
     EXPECT_TRUE(referrers("assets/TeamSeasRTX/Sprites/UI/fish.png").empty());
@@ -987,6 +1043,8 @@ TEST(AssetIndex, LuaRuntimeBuiltPathsArePatterns) {
     EXPECT_EQ(runtime("assets/TeamSeasRTX/Sprites/UI/fish.png"), (std::set<std::string>{"scripts/Cards.lua|3|assets/TeamSeasRTX/Sprites/UI/*.png"}));
     EXPECT_TRUE(runtime("assets/TeamSeasRTX/Sprites/UI/fish.jpg").empty());
     EXPECT_EQ(runtime("assets/ui/css/bg_1.png"), (std::set<std::string>{"scripts/Cards.lua|9|assets/ui/css/bg_*.png"}));
+    // a runtime path built inside a call's arguments
+    EXPECT_EQ(runtime("assets/ui/icons/gem.png"), (std::set<std::string>{"scripts/Cards.lua|11|assets/ui/icons/*.png"}));
     // "/ui/" alone names half a project; a joined path is no pattern
     EXPECT_TRUE(runtime("assets/ui/top.png").empty());
     EXPECT_TRUE(runtime("assets/ui/moved.png").empty());
