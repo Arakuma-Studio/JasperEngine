@@ -1587,6 +1587,18 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("player.strip_engine_code", "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
                         "shader compiler, 3D or 2D physics): a smaller player that behaves the same. Off: every module the settings allow.",
                         [](Project& p) { return p.isStripEngineCode(); }, [](Project& p, bool v) { p.setStripEngineCode(v); }));
+        // content-bundles R50, R55, R64: a Build Profile overrides them as it does any player.* key
+        add(boolSetting("player.protect_content", "Protect Content: release builds and bundles ship their content encrypted, Lua as "
+                        "bytecode. It makes taking the content need reverse engineering, not an unzip; it does not make it impossible. "
+                        "Development Builds are never protected.",
+                        [](Project& p) { return p.isProtectContent(); }, [](Project& p, bool v) { p.setProtectContent(v); }));
+        add(boolSetting("player.strip_lua_line_numbers", "Strip Lua Line Numbers: protected builds' Lua bytecode keeps no line numbers, so "
+                        "errors and crash reports no longer name path:line.",
+                        [](Project& p) { return p.isStripLuaLineNumbers(); }, [](Project& p, bool v) { p.setStripLuaLineNumbers(v); }));
+        nameChoice("player.bundles.apply_updates", "Bundles > Apply Updates: what a bundle mounted while the game runs does to content "
+                   "the game already has: next_start (newer copies wait for the next start) or when_mounted (hot reloaded at once).",
+                   {"next_start", "when_mounted"}, [](Project& p) { return p.getBundleApplyUpdates(); },
+                   [](Project& p, const std::string& v) { p.setBundleApplyUpdates(v); });
         {
             Setting s;
             s.key = "player.size_budgets";
@@ -1981,6 +1993,14 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().extraPermissions; },
                             [](const std::string& v) { return (v.find('.') == std::string::npos || v.find_first_of("\"<>& ") != std::string::npos)
                                 ? std::string("is not a full permission name (android.permission.X)") : std::string(); }));
+        add(stringListField("android.allowed_signing_certificates", "Allowed Signing Certificates: the SHA-256 digests (64 hex "
+                            "characters) of the certificates a protected Android build may be installed with; with Play App Signing add "
+                            "Google's app signing certificate (Play Console > Test and release > App integrity).",
+                            [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().allowedSigningCertificates; },
+                            [](const std::string& v) {
+                                const bool hex = v.size() == 64 && std::all_of(v.begin(), v.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+                                return hex ? std::string() : std::string("is not a SHA-256 digest: 64 hex characters, without the colons keytool prints");
+                            }));
         add(xmlField("android.manifest_xml", "Native plugins: raw XML inside <manifest>, before <application> (<queries>, tools:node=\"remove\" entries).",
                      [](Project& p) -> std::string& { return p.getAndroidProjectSettings().manifestXml; }));
         add(xmlField("android.manifest_application_xml", "Native plugins: raw XML inside <application> (<meta-data>, <activity>, <provider>).",
@@ -5067,6 +5087,9 @@ const Placement placements[] = {
     {"player.engine_library", "Player", "Publishing Settings", "Engine Library", "prebuilt engine library compile locally c++ scripts download"},
     {"player.pack_content", "Player", "Publishing Settings", "Content Pack", "jpak pack"},
     {"player.strip_engine_code", "Player", "Publishing Settings", "Strip Engine Code", "size modules variant smaller"},
+    {"player.protect_content", "Player", "Build", "Protect Content", "protect encrypt encryption obfuscate bytecode key content bundles"},
+    {"player.strip_lua_line_numbers", "Player", "Build", "Strip Lua Line Numbers", "lua bytecode line numbers protect content"},
+    {"player.bundles.apply_updates", "Player", "Bundles", "Apply Updates", "bundles dlc mount update hot reload restart next start"},
     {"player.size_budgets", "Player", "Publishing Settings", "Size Budgets", "size budget download limit megabytes build report"},
     {"player.size_budget_action", "Player", "Publishing Settings", "When Over Budget", "size budget download warn fail build"},
     {"player.asset_stripping", "Player", "Build", "Asset Stripping", "strip unused unreferenced assets size referenced only ship all"},
@@ -5078,6 +5101,8 @@ const Placement placements[] = {
     {"android.package_format", "Player", "Android", "Package Format", "android apk aab bundle abi universal split"},
     {"android.keystore_path", "Player", "Android", "Keystore", "android signing key"},
     {"android.keystore_alias", "Player", "Android", "Key Alias", "android signing key"},
+    {"android.allowed_signing_certificates", "Player", "Android", "Allowed Signing Certificates",
+     "android signing certificate sha-256 digest play app signing repackaged apk protect content"},
     {"android.debug_package_suffix", "Player", "Android", "Debug Package Suffix", "android debug development applicationIdSuffix side by side install"},
     {"ios.team_id", "Player", "iOS", "Team ID", "ios signing apple developer"},
     {"ios.export_method", "Player", "iOS", "Export Method", "ios ipa app store ad hoc"},

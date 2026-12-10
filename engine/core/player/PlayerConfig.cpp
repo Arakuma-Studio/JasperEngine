@@ -265,6 +265,7 @@ json PlayerConfig::toJson() const {
     if (!buildProfile.empty()) out["defines"] = defines;
     if (consoleCommands != "development") out["consoleCommands"] = consoleCommands;
     if (saveGame != savegame::SaveSettings()) out["saveGame"] = {{"backups", saveGame.backups}, {"maxSlotMiB", saveGame.maxSlotMiB}};
+    if (applyUpdates == ApplyUpdates::WhenMounted) out["bundles"] = {{"applyUpdates", "when_mounted"}};
     return out;
 }
 
@@ -608,6 +609,12 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         if (const auto saveGame = in.find("saveGame"); saveGame != in.end() && saveGame->is_object()) {
             config.saveGame.backups = saveGame->value("backups", config.saveGame.backups);
             config.saveGame.maxSlotMiB = saveGame->value("maxSlotMiB", config.saveGame.maxSlotMiB);
+        }
+        // absent, or a value this player does not know: At Next Start, which changes nothing already loaded
+        if (const auto bundles = in.find("bundles"); bundles != in.end() && bundles->is_object()) {
+            const auto apply = bundles->find("applyUpdates");
+            if (apply != bundles->end() && apply->is_string() && apply->get<std::string>() == "when_mounted")
+                config.applyUpdates = ApplyUpdates::WhenMounted;
         }
         if (config.title.empty()) config.title = config.name;
         if (config.storageId.empty()) config.storageId = config.appId.empty() ? config.name : config.appId;

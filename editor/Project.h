@@ -319,6 +319,9 @@ namespace jasperengine::editor{
         YAML::Node legacyMaxValues;
         std::set<ShaderKey> shaderKeys;
         std::vector<ChildSceneRef> childScenes;
+        // Scene Settings > String Tables (content-bundles R48): the .stringtable assets the scene's
+        // texts come from, project-relative; a bundle carries its scenes' tables and no others
+        std::vector<AssetRef> stringTables;
         std::vector<SceneScriptSource> cppScripts;
         // While the scene is closed: the write time and size of the file cppScripts were read
         // from (Project::collectClosedSceneCppScripts), so an unchanged file is not read again.
@@ -935,6 +938,9 @@ namespace jasperengine::editor{
         std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
         std::string manifestXml;               // raw XML inside <manifest>, before <application>
         std::string manifestApplicationXml;    // raw XML inside <application>
+        // Allowed Signing Certificates (content-bundles R61): the SHA-256 digests (64 hex characters)
+        // of the certificates a protected build may be installed with
+        std::vector<std::string> allowedSigningCertificates;
 
         bool operator==(const AndroidProjectSettings&) const = default;
     };
@@ -1181,6 +1187,11 @@ namespace jasperengine::editor{
         // Project Settings > Player > Strip Engine Code (docs/specs/S34-player-size.md R7): builds leave
         // out the engine modules the project cannot reach (export: stripEngineCode, default on)
         bool stripEngineCode = true;
+        // content-bundles R50, R55, R19 (export: protectContent, stripLuaLineNumbers, bundles.applyUpdates;
+        // each written only away from its default)
+        bool protectContent = false;
+        bool stripLuaLineNumbers = false;
+        std::string bundleApplyUpdates = "next_start";
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         AssetStrippingSettings assetStripping;
@@ -2463,6 +2474,16 @@ namespace jasperengine::editor{
         void setPackContent(bool enabled) { packContent = enabled; }
         bool isStripEngineCode() const { return stripEngineCode; }
         void setStripEngineCode(bool enabled) { stripEngineCode = enabled; }
+        // Player > Build > Protect Content and Strip Lua Line Numbers (content-bundles R50, R55), off
+        // by default; a Build Profile may override them (player.* overrides)
+        bool isProtectContent() const { return protectContent; }
+        void setProtectContent(bool enabled) { protectContent = enabled; }
+        bool isStripLuaLineNumbers() const { return stripLuaLineNumbers; }
+        void setStripLuaLineNumbers(bool enabled) { stripLuaLineNumbers = enabled; }
+        // Player > Bundles > Apply Updates (content-bundles R19): "next_start" (the default) or
+        // "when_mounted", what a mounted bundle does to the content a running game already has
+        const std::string& getBundleApplyUpdates() const { return bundleApplyUpdates; }
+        void setBundleApplyUpdates(const std::string& mode) { bundleApplyUpdates = mode; }
         // Publishing Settings > Size Budgets (build-size-tools R12): the rows, and When Over Budget (false: warn)
         const std::vector<SizeBudgetRow>& getSizeBudgets() const { return sizeBudgets; }
         void setSizeBudgets(const std::vector<SizeBudgetRow>& rows) { sizeBudgets = rows; }

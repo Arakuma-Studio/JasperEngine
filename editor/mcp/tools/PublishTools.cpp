@@ -341,6 +341,7 @@ void registerPublishTools(McpRegistry& registry) {
         registry.addTool(std::move(tool));
     }
     registerBuildProfileTools(registry);
+    registerBundleTools(registry);
 }
 
 }
