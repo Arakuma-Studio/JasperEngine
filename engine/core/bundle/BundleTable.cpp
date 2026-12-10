@@ -61,6 +61,91 @@ namespace {
         return it == manifest.files.end() ? nullptr : &it->second;
     }
 
+    struct TableNeed {
+        std::vector<std::string_view> names;                     // sorted, once each
+        const std::vector<ScriptProperty>* properties = nullptr;
+    };
+
+    // what a bundle uses from each module: the union over its Lua files, and the properties its
+    // scenes set on each script (keys point into the manifest)
+    std::map<std::string_view, TableNeed> tableNeedsOf(const BundleManifest& m) {
+        std::map<std::string_view, TableNeed> needs;
+        for (const auto& [file, info] : m.lua) {
+            for (const auto& [module, names] : info.uses) {
+                TableNeed& need = needs[module];
+                for (const std::string& name : names) need.names.push_back(name);
+            }
+        }
+        for (const auto& [script, properties] : m.scriptProperties) needs[script].properties = &properties;
+        for (auto& [key, need] : needs) {
+            std::sort(need.names.begin(), need.names.end());
+            need.names.erase(std::unique(need.names.begin(), need.names.end()), need.names.end());
+        }
+        return needs;
+    }
+
+    struct TableBreak {
+        std::vector<std::string> missing;
+        int ownCompat = 0;
+        int newestCompat = 0;
+        bool compatDiffers = false;
+        bool singleCopy = false;
+        bool hasOwn = false;
+        bool broken() const { return !missing.empty() || compatDiffers; }
+    };
+
+    // R21: how bundle `m`, needing `need` of `key`, stands against the newest copy, `newest` in
+    // `holder`. Copies of the same bytes never break; a file the export did not analyse is open (R20)
+    TableBreak tableBreakOf(const BundleManifest& m, std::string_view key, const TableNeed& need, const BundleManifest& holder,
+                            const BundleFile* newest) {
+        TableBreak out;
+        const BundleFile* own = tableFileOf(m, key);
+        out.hasOwn = own != nullptr;
+        if (tableSameBytes(own, newest)) return out;
+        const LuaFile* newestInfo = tableLuaOf(holder, key);
+        const LuaFile* ownInfo = tableLuaOf(m, key);
+        if (newestInfo && !newestInfo->exportsOpen) {
+            for (const std::string_view name : need.names)
+                if (!tableHas(newestInfo->exports, name)) out.missing.emplace_back(name);
+        }
+        if (need.properties) {
+            for (const ScriptProperty& property : *need.properties) {
+                const bool declared = newestInfo && std::find(newestInfo->properties.begin(), newestInfo->properties.end(), property) !=
+                                                        newestInfo->properties.end();
+                if (!declared) out.missing.push_back(property.name + " (" + property.kind + ")");
+            }
+        }
+        out.ownCompat = ownInfo ? ownInfo->compat : 0;
+        out.newestCompat = newestInfo ? newestInfo->compat : 0;
+        out.compatDiffers = own && out.ownCompat != out.newestCompat;
+        out.singleCopy = (ownInfo && ownInfo->singleCopy) || (newestInfo && newestInfo->singleCopy);
+        return out;
+    }
+
+    // " lacks a, b and has compat 2 where <own> has 1"
+    std::string tableBreakText(const TableBreak& b, const std::string& own) {
+        std::string out;
+        if (!b.missing.empty()) out += " lacks " + tableJoin(b.missing);
+        if (b.compatDiffers) {
+            out += std::string(b.missing.empty() ? "" : " and") + " has compat " + std::to_string(b.newestCompat) + " where " + own +
+                   " has " + std::to_string(b.ownCompat);
+        }
+        return out;
+    }
+
+    // the refusal of the bundle that supplies the copy `base` cannot use (the base rule of
+    // BundleTable.h)
+    CandidateStatus tableBaseRefusal(const BundleManifest& supplier, const BundleManifest& base, std::string_view key, TableBreak b) {
+        CandidateStatus status;
+        status.status = BundleStatus::NeedsUpdate;
+        status.module = std::string(key);
+        status.reason = tableWho(supplier) + " supplies " + std::string(key) + ", a single-copy module that " + tableWho(base) +
+                        " cannot use: its copy" + tableBreakText(b, "base's own") + ": export base again, or '" + supplier.name +
+                        "' against the current base";
+        status.missing = std::move(b.missing);
+        return status;
+    }
+
 }
 
 const char* statusName(BundleStatus status) {
@@ -149,73 +234,36 @@ bool BundleTable::usable(int bundle, const PlayerCapabilities& capabilities) {
 
 // R21, R22: the bundle's view of every module it requires and every script its scenes set
 // properties on, against what `served` holds now. False when a single-copy break refuses it (its
-// status says why); `keep` instead keeps an active bundle's earlier view (When Mounted)
+// status says why), or, with `supplier`, when the bundle is the base and the copy it cannot use
+// comes from another bundle: then `supplier` and `supplierStatus` name that bundle's refusal.
+// `keep` instead keeps an active bundle's earlier view (When Mounted)
 bool BundleTable::checkLua(int bundle, const std::vector<char>* keep, const BundleTable* previous, std::vector<ViewEntry>& view,
-                           std::vector<int>* kept) {
+                           std::vector<int>* kept, int* supplier, CandidateStatus* supplierStatus) {
     const BundleManifest& m = manifest(bundle);
     CandidateStatus& status = statusList[size_t(bundle)];
     if (m.lua.empty() && m.scriptProperties.empty()) return true;
 
-    struct Need {
-        std::vector<std::string_view> names;
-        const std::vector<ScriptProperty>* properties = nullptr;
-    };
-    // what B uses from each module: the union over its Lua files (keys point into the manifest)
-    std::map<std::string_view, Need> needs;
-    for (const auto& [file, info] : m.lua) {
-        for (const auto& [module, names] : info.uses) {
-            Need& need = needs[module];
-            for (const std::string& name : names) need.names.push_back(name);
-        }
-    }
-    for (const auto& [script, properties] : m.scriptProperties) needs[script].properties = &properties;
-
-    for (auto& [key, need] : needs) {
+    for (const auto& [key, need] : tableNeedsOf(m)) {
         const auto it = served.find(key);
         if (it == served.end() || it->second.bundle == bundle) continue;   // its own copy is the newest
         const int holder = it->second.bundle;
-        const BundleFile* newest = it->second.file;
-        const BundleFile* own = tableFileOf(m, key);
-        if (tableSameBytes(own, newest)) continue;
-
         const BundleManifest& holderManifest = manifest(holder);
-        const LuaFile* newestInfo = tableLuaOf(holderManifest, key);
-        const LuaFile* ownInfo = tableLuaOf(m, key);
-        std::sort(need.names.begin(), need.names.end());
-        need.names.erase(std::unique(need.names.begin(), need.names.end()), need.names.end());
+        TableBreak b = tableBreakOf(m, key, need, holderManifest, it->second.file);
+        if (!b.broken()) continue;
 
-        // a file the export did not analyse is open: it breaks nothing by its exports (R20)
-        std::vector<std::string> missing;
-        if (newestInfo && !newestInfo->exportsOpen) {
-            for (const std::string_view name : need.names)
-                if (!tableHas(newestInfo->exports, name)) missing.emplace_back(name);
-        }
-        if (need.properties) {
-            for (const ScriptProperty& property : *need.properties) {
-                const bool declared = newestInfo && std::find(newestInfo->properties.begin(), newestInfo->properties.end(), property) !=
-                                                        newestInfo->properties.end();
-                if (!declared) missing.push_back(property.name + " (" + property.kind + ")");
-            }
-        }
-        const int ownCompat = ownInfo ? ownInfo->compat : 0;
-        const int newestCompat = newestInfo ? newestInfo->compat : 0;
-        const bool compatDiffers = own && ownCompat != newestCompat;
-        if (missing.empty() && !compatDiffers) continue;
-
-        std::string detail = "the newest copy, in " + tableWho(holderManifest) + ",";
-        if (!missing.empty()) detail += " lacks " + tableJoin(missing);
-        if (compatDiffers) {
-            detail += std::string(missing.empty() ? "" : " and") + " has compat " + std::to_string(newestCompat) + " where its own has " +
-                      std::to_string(ownCompat);
-        }
-        const bool singleCopy = (ownInfo && ownInfo->singleCopy) || (newestInfo && newestInfo->singleCopy);
-        if (!singleCopy && own) {
+        const std::string detail = "the newest copy, in " + tableWho(holderManifest) + "," + tableBreakText(b, "its own");
+        if (!b.singleCopy && b.hasOwn) {
             view.push_back({key, bundle});
             status.privateModules.push_back({std::string(key), tableWho(m) + " uses its own copy of " + std::string(key) + ": " + detail});
             continue;
         }
-        const std::string refusal = singleCopy ? tableWho(m) + " uses " + std::string(key) + ", a single-copy module, and " + detail
-                                               : tableWho(m) + " holds no copy of " + std::string(key) + " of its own, and " + detail;
+        if (b.singleCopy && supplier && m.name == "base" && holderManifest.name != "base") {
+            *supplier = holder;
+            *supplierStatus = tableBaseRefusal(holderManifest, m, key, std::move(b));
+            return false;
+        }
+        const std::string refusal = b.singleCopy ? tableWho(m) + " uses " + std::string(key) + ", a single-copy module, and " + detail
+                                                 : tableWho(m) + " holds no copy of " + std::string(key) + " of its own, and " + detail;
         if (keep && (*keep)[size_t(bundle)]) {
             // R19: an active bundle a mount would refuse stays as it was for this session
             const ServedFile before = previous ? previous->resolveLua(bundle, key) : ServedFile{};
@@ -226,7 +274,7 @@ bool BundleTable::checkLua(int bundle, const std::vector<char>* keep, const Bund
         }
         status.status = BundleStatus::NeedsUpdate;
         status.module = std::string(key);
-        status.missing = std::move(missing);
+        status.missing = std::move(b.missing);
         status.reason = refusal;
         status.privateModules.clear();
         return false;
@@ -264,45 +312,62 @@ void BundleTable::sortServed() {
 void BundleTable::compute(const PlayerCapabilities& capabilities, const std::vector<char>* keep, const BundleTable* previous,
                           std::vector<int>* kept) {
     const size_t count = candidateList.size();
-    statusList.assign(count, CandidateStatus{});
-    views.assign(count, {});
-    served.clear();
-    sceneList.clear();
-    prefabList.clear();
-    tableList.clear();
-    settingsOwner = -1;
-    baseOwner = -1;
+    // the bundles refused because the base cannot use a single-copy module they supply: each
+    // found refusal starts the pass again without that bundle, so the next newest copy is tried
+    std::vector<char> refusedForBase(count, 0);
+    std::vector<CandidateStatus> baseRefusals(count);
+    for (;;) {
+        statusList.assign(count, CandidateStatus{});
+        views.assign(count, {});
+        served.clear();
+        sceneList.clear();
+        prefabList.clear();
+        tableList.clear();
+        settingsOwner = -1;
+        baseOwner = -1;
+        if (kept) kept->clear();
 
-    std::vector<int> order;
-    order.reserve(count);
-    size_t files = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (!usable(int(i), capabilities)) continue;
-        order.push_back(int(i));
-        files += candidateList[i].manifest->files.size();
-    }
-    std::sort(order.begin(), order.end(), [this](int a, int b) { return tableBefore(candidateList[size_t(a)], candidateList[size_t(b)]); });
-    served.reserve(files);
+        std::vector<int> order;
+        order.reserve(count);
+        size_t files = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (!usable(int(i), capabilities)) continue;
+            order.push_back(int(i));
+            files += candidateList[i].manifest->files.size();
+        }
+        std::sort(order.begin(), order.end(), [this](int a, int b) { return tableBefore(candidateList[size_t(a)], candidateList[size_t(b)]); });
+        served.reserve(files);
 
-    for (const int bundle : order) {
-        const BundleManifest& m = manifest(bundle);
-        if (const int active = activeOf(m.name); active >= 0) {
-            CandidateStatus& status = statusList[size_t(bundle)];
-            status.status = BundleStatus::Superseded;
-            const BundleCandidate& winner = candidateList[size_t(active)];
-            status.reason = "build " + std::to_string(winner.manifest->buildStamp) + " of '" + m.name + "' (" +
-                            (winner.source == BundleSource::Embedded ? std::string("embedded") : winner.path) + ") is active";
-            continue;
+        int supplier = -1;
+        CandidateStatus supplierStatus;
+        for (const int bundle : order) {
+            const BundleManifest& m = manifest(bundle);
+            if (const int active = activeOf(m.name); active >= 0) {
+                CandidateStatus& status = statusList[size_t(bundle)];
+                status.status = BundleStatus::Superseded;
+                const BundleCandidate& winner = candidateList[size_t(active)];
+                status.reason = "build " + std::to_string(winner.manifest->buildStamp) + " of '" + m.name + "' (" +
+                                (winner.source == BundleSource::Embedded ? std::string("embedded") : winner.path) + ") is active";
+                continue;
+            }
+            if (refusedForBase[size_t(bundle)]) {
+                statusList[size_t(bundle)] = baseRefusals[size_t(bundle)];
+                continue;
+            }
+            std::vector<ViewEntry> view;
+            if (!checkLua(bundle, keep, previous, view, kept, &supplier, &supplierStatus)) {
+                if (supplier >= 0) break;
+                statusList[size_t(bundle)].reason += ": export '" + m.name + "' again against the newest copy";
+                continue;
+            }
+            views[size_t(bundle)] = std::move(view);
+            accept(bundle);
+            // R18: the newest active bundle's settings (a locked one is not active, R54)
+            if (settingsOwner < 0 && !m.settings.is_null()) settingsOwner = bundle;
         }
-        std::vector<ViewEntry> view;
-        if (!checkLua(bundle, keep, previous, view, kept)) {
-            statusList[size_t(bundle)].reason += ": export '" + m.name + "' again against the newest copy";
-            continue;
-        }
-        views[size_t(bundle)] = std::move(view);
-        accept(bundle);
-        // R18: the newest active bundle's settings (a locked one is not active, R54)
-        if (settingsOwner < 0 && !m.settings.is_null()) settingsOwner = bundle;
+        if (supplier < 0) break;
+        refusedForBase[size_t(supplier)] = 1;
+        baseRefusals[size_t(supplier)] = std::move(supplierStatus);
     }
     sortServed();
 }
@@ -389,8 +454,24 @@ NextStartMount BundleTable::mountAtNextStart(BundleCandidate candidate, const Pl
         out.reason = status.reason;
         return out;
     }
+    // the base rule: a copy the running base could not use, newer than the one it runs, would
+    // refuse this bundle at the next start; it is refused now
+    if (baseOwner >= 0 && m.name != "base") {
+        const BundleManifest& base = manifest(baseOwner);
+        for (const auto& [key, need] : tableNeedsOf(base)) {
+            const BundleFile* copy = tableFileOf(m, key);
+            const auto it = served.find(key);
+            if (!copy || (it != served.end() && !tableBefore(candidateList[size_t(index)], candidateList[size_t(it->second.bundle)]))) continue;
+            TableBreak b = tableBreakOf(base, key, need, m, copy);
+            if (!b.broken() || !b.singleCopy) continue;
+            status = tableBaseRefusal(m, base, key, std::move(b));
+            out.status = status.status;
+            out.reason = status.reason;
+            return out;
+        }
+    }
     std::vector<ViewEntry> view;
-    if (!checkLua(index, nullptr, nullptr, view, nullptr)) {
+    if (!checkLua(index, nullptr, nullptr, view, nullptr, nullptr, nullptr)) {
         // R19, R22: the running copy of a single-copy module stays; this bundle waits for a start
         status.status = BundleStatus::PendingRestart;
         status.reason += ": restart the game to use it";

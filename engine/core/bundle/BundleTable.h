@@ -28,6 +28,14 @@
 // settles every break at once: when M is single-copy in either copy and B is broken, B is not
 // active (needs_update) and the next build of B's name in the order gets its turn; a bundle left
 // out that way no longer counts as the newest of anything for the ones after it.
+//
+// The base rule (a refinement of R22, the spec's Deviations): the active base is never refused
+// because of a copy another bundle supplies. When base would be refused against the newest copy
+// of a single-copy module and that copy comes from a bundle not named base, that bundle is
+// refused instead (needs_update), and the pass starts again without it, so the next newest copy
+// is tried. Older bundles broken against a newer build of base itself are refused as R22 says.
+// At Next Start refuses the incoming bundle the same way when the running base could not use
+// its newer copy.
 
 #include "Export.h"
 #include "BundleManifest.h"
@@ -231,7 +239,7 @@ namespace jasperengine::bundle {
 
         bool usable(int bundle, const PlayerCapabilities& capabilities);
         bool checkLua(int bundle, const std::vector<char>* keep, const BundleTable* previous,
-                      std::vector<ViewEntry>& view, std::vector<int>* kept);
+                      std::vector<ViewEntry>& view, std::vector<int>* kept, int* supplier, CandidateStatus* supplierStatus);
         void accept(int bundle);
         void compute(const PlayerCapabilities& capabilities, const std::vector<char>* keep, const BundleTable* previous,
                      std::vector<int>* kept);

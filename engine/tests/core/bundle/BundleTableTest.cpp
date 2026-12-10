@@ -865,6 +865,137 @@ using namespace jasperengine::bundle;
         EXPECT_EQ(label(rebuild.table, rebuild.table.settingsBundle()), "vip@300");
     }
 
+    // the base rule: base holds and reads a single-copy Economy
+    BundleManifest baseWithEconomy() {
+        BundleManifest base = manifestOf("base", 100);
+        base.startScene = 1;
+        addScene(base, 1, "Menu", "menu");
+        addLua(base, kEconomy, "economy-base", exporting({"earn", "spend"}, 0, true));
+        uses(base, kEconomy, {"earn", "spend"});
+        return base;
+    }
+
+    BundleManifest minigame(const std::string& name, uint64_t stamp, uint32_t scene, std::vector<std::string> economyExports, int compat = 0) {
+        BundleManifest m = manifestOf(name, stamp);
+        addScene(m, scene, name, name + "-scene");
+        addFile(m, "assets/" + name + ".png", name + "-png");
+        addLua(m, kEconomy, "economy-" + name, exporting(std::move(economyExports), compat, true));
+        uses(m, kEconomy, {"earn"});
+        return m;
+    }
+
+    TEST(BundleTable, BaseIsNeverRefusedForAnotherBundlesSingleCopyModule) {
+        // arcade's newer Economy lacks what base reads: arcade is refused, not base
+        const BundleTable t = expectOrderIndependent({embeddedOf(baseWithEconomy()), fileOf(minigame("arcade", 300, 3, {"earn"})),
+                                                      fileOf(minigame("puzzle", 200, 2, {"earn", "spend"}))});
+        const CandidateStatus& arcade = statusOf(t, "arcade", 300);
+        EXPECT_EQ(arcade.status, BundleStatus::NeedsUpdate);
+        EXPECT_EQ(arcade.module, kEconomy);
+        EXPECT_EQ(arcade.missing, std::vector<std::string>{"spend"});
+        expectContainsAll(arcade.reason, {"'arcade'", "'base'", kEconomy, "spend", "export base again"});
+        EXPECT_EQ(statusOf(t, "base", 100, BundleSource::Embedded).status, BundleStatus::Active);
+        EXPECT_EQ(statusOf(t, "puzzle", 200).status, BundleStatus::Active);
+        // the next newest copy serves, and the refused bundle takes no part
+        EXPECT_EQ(servedBy(t, kEconomy), "puzzle@200");
+        EXPECT_EQ(t.startScene(), 1u);
+        EXPECT_EQ(label(t, t.findScene(1)->bundle), "base@100e");
+        EXPECT_EQ(label(t, t.findScene(2)->bundle), "puzzle@200");
+        EXPECT_EQ(t.findScene(3), nullptr);
+        EXPECT_EQ(servedBy(t, "assets/arcade.png"), "-");
+        EXPECT_EQ(label(t, t.settingsBundle()), "puzzle@200");
+    }
+
+    TEST(BundleTable, TheBaseRuleTriesEveryNewerCopyInTurn) {
+        // both minigames' copies break base, one by a name and one by compat: both are refused
+        const BundleTable t = expectOrderIndependent({embeddedOf(baseWithEconomy()), fileOf(minigame("arcade", 300, 3, {"earn"})),
+                                                      fileOf(minigame("puzzle", 200, 2, {"earn", "spend"}, 1))});
+        EXPECT_EQ(statusOf(t, "arcade", 300).status, BundleStatus::NeedsUpdate);
+        const CandidateStatus& puzzle = statusOf(t, "puzzle", 200);
+        EXPECT_EQ(puzzle.status, BundleStatus::NeedsUpdate);
+        EXPECT_TRUE(puzzle.missing.empty());
+        expectContainsAll(puzzle.reason, {"'puzzle'", "'base'", "compat 1 where base's own has 0"});
+        EXPECT_EQ(statusOf(t, "base", 100, BundleSource::Embedded).status, BundleStatus::Active);
+        EXPECT_EQ(servedBy(t, kEconomy), "base@100e");
+        EXPECT_EQ(t.startScene(), 1u);
+    }
+
+    TEST(BundleTable, ACompatibleNewerSingleCopyModuleRefusesNothing) {
+        const BundleTable t = expectOrderIndependent({embeddedOf(baseWithEconomy()), fileOf(minigame("arcade", 300, 3, {"earn", "spend", "bonus"})),
+                                                      fileOf(minigame("puzzle", 200, 2, {"earn", "spend"}))});
+        for (const char* name : {"arcade", "puzzle"}) EXPECT_GE(t.activeOf(name), 0) << name;
+        EXPECT_EQ(statusOf(t, "base", 100, BundleSource::Embedded).status, BundleStatus::Active);
+        EXPECT_EQ(servedBy(t, kEconomy), "arcade@300");
+        EXPECT_EQ(label(t, t.resolveLua(indexOf(t, "base", 100, BundleSource::Embedded), kEconomy).bundle), "arcade@300");
+    }
+
+    TEST(BundleTable, TwoMinigamesOverASingleCopyModuleRefuseTheOlder) {
+        BundleManifest base = manifestOf("base", 100);
+        base.startScene = 1;
+        addScene(base, 1, "Menu", "menu");
+        BundleManifest puzzle = minigame("puzzle", 200, 2, {"earn", "spend"});
+        uses(puzzle, kEconomy, {"spend"});
+        const BundleTable t = expectOrderIndependent({embeddedOf(base), fileOf(minigame("arcade", 300, 3, {"earn"})), fileOf(puzzle)});
+        EXPECT_EQ(statusOf(t, "arcade", 300).status, BundleStatus::Active);
+        EXPECT_EQ(statusOf(t, "puzzle", 200).status, BundleStatus::NeedsUpdate);
+        EXPECT_EQ(statusOf(t, "puzzle", 200).missing, std::vector<std::string>{"spend"});
+        EXPECT_EQ(statusOf(t, "base", 100, BundleSource::Embedded).status, BundleStatus::Active);
+    }
+
+    TEST(BundleTable, ANewerBuildOfBaseRefusesTheBundlesItBreaks) {
+        BundleManifest newBase = baseWithEconomy();
+        newBase.buildStamp = 400;
+        newBase.lua[kEconomy] = exporting({"earn"}, 0, true);
+        newBase.files[kEconomy].sha256 = "economy-base-400";
+        newBase.lua["lua/base/Main.lua"].uses[kEconomy] = {"earn"};
+        BundleManifest puzzle = minigame("puzzle", 200, 2, {"earn", "spend"});
+        uses(puzzle, kEconomy, {"spend"});
+        const BundleTable t = expectOrderIndependent({embeddedOf(baseWithEconomy()), fileOf(newBase), fileOf(puzzle)});
+        EXPECT_EQ(label(t, t.activeOf("base")), "base@400");
+        EXPECT_EQ(statusOf(t, "puzzle", 200).status, BundleStatus::NeedsUpdate);
+        EXPECT_TRUE(contains(statusOf(t, "puzzle", 200).reason, "'base'")) << statusOf(t, "puzzle", 200).reason;
+    }
+
+    TEST(BundleTable, WhenMountedTheBaseRuleRefusesTheMountedBundle) {
+        const BundleTable running = BundleTable::build({embeddedOf(baseWithEconomy()), fileOf(minigame("puzzle", 200, 2, {"earn", "spend"}))},
+                                                       capabilities());
+        const BundleTable::Rebuild rebuild = BundleTable::mountWhenMounted(running, fileOf(minigame("arcade", 300, 3, {"earn"})), capabilities());
+        const BundleTable& t = rebuild.table;
+        EXPECT_EQ(statusOf(t, "arcade", 300).status, BundleStatus::NeedsUpdate);
+        EXPECT_TRUE(contains(statusOf(t, "arcade", 300).reason, "export base again")) << statusOf(t, "arcade", 300).reason;
+        EXPECT_EQ(statusOf(t, "base", 100, BundleSource::Embedded).status, BundleStatus::Active);
+        EXPECT_EQ(statusOf(t, "puzzle", 200).status, BundleStatus::Active);
+        EXPECT_TRUE(rebuild.diff.becameActive.empty());
+        EXPECT_TRUE(rebuild.diff.stoppedBeingActive.empty());
+        EXPECT_TRUE(rebuild.diff.keptRefused.empty());
+        EXPECT_TRUE(rebuild.diff.changedLua.empty());
+        EXPECT_TRUE(rebuild.diff.addedScenes.empty());
+        EXPECT_EQ(t.startScene(), 1u);
+    }
+
+    TEST(BundleTable, AtNextStartTheBaseRuleRefusesTheIncomingBundle) {
+        BundleTable t = BundleTable::build({embeddedOf(baseWithEconomy())}, capabilities());
+        const size_t servedBefore = t.servedCount();
+        // arcade itself reads only earn, which base's copy has; base could not use arcade's newer copy
+        const NextStartMount arcade = t.mountAtNextStart(fileOf(minigame("arcade", 300, 3, {"earn"})), capabilities());
+        EXPECT_EQ(arcade.status, BundleStatus::NeedsUpdate);
+        EXPECT_STREQ(arcade.code(), "needs_update");
+        expectContainsAll(arcade.reason, {"'arcade'", "'base'", "spend", "export base again"});
+        EXPECT_EQ(t.servedCount(), servedBefore);
+        EXPECT_EQ(t.findScene(3), nullptr);
+
+        const NextStartMount puzzle = t.mountAtNextStart(fileOf(minigame("puzzle", 200, 2, {"earn", "spend"})), capabilities());
+        EXPECT_EQ(puzzle.status, BundleStatus::Active);
+        EXPECT_EQ(puzzle.addedScenes, std::vector<uint32_t>{2});
+        EXPECT_EQ(servedBy(t, kEconomy), "base@100e");
+
+        // the next start agrees
+        const BundleTable next = BundleTable::build(t.candidates(), capabilities());
+        EXPECT_EQ(statusOf(next, "arcade", 300).status, BundleStatus::NeedsUpdate);
+        EXPECT_EQ(statusOf(next, "puzzle", 200).status, BundleStatus::Active);
+        EXPECT_EQ(statusOf(next, "base", 100, BundleSource::Embedded).status, BundleStatus::Active);
+        EXPECT_EQ(servedBy(next, kEconomy), "puzzle@200");
+    }
+
     TEST(BundleTable, StatusNames) {
         EXPECT_STREQ(statusName(BundleStatus::Active), "active");
         EXPECT_STREQ(statusName(BundleStatus::Superseded), "superseded");
