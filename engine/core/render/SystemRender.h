@@ -10,6 +10,7 @@
 #include "texture/TextureFormat.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -50,6 +51,8 @@ namespace jasperengine{
         static void setup();
         // a new id each setup: a GPU handle made before means nothing after it
         static uint64_t getContextId();
+        // the counter getContextId reads (isCurrentRenderContext reads it inline)
+        static const std::atomic<uint64_t>& getContextCounter();
 
         // GPU objects of a kind alive now, and the most there can be
         static int getResourcesInUse(GpuResourceKind kind);

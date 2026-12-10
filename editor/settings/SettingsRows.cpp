@@ -4220,6 +4220,22 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        {
+            Setting s;
+            s.key = "scripting.shared_script_modules";
+            s.type = "bool";
+            s.description = Project::sharedScriptModulesText;
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->isSharedScriptModules()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_boolean()) {
+                    error = "must be true or false";
+                    return false;
+                }
+                if (apply) ctx.project()->setSharedScriptModules(value.get<bool>());
+                return true;
+            };
+            add(s);
+        }
         for (const bool lua : {true, false}) {
             Setting s;
             s.key = lua ? "scripting.lua_dir" : "editor.assets_dir";
@@ -5322,6 +5338,7 @@ const Placement placements[] = {
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},
     {"scripting.changed_property_defaults", "Scripting", "", "Changed Property Defaults", "lua script property default keep follow serialized value"},
+    {"scripting.shared_script_modules", "Scripting", "", "Shared Script Modules", "lua require module chunk singleton local static shared state"},
     {"editor.version_control_files", "Editor", "Version Control", "Version Control Files", "git gitignore gitattributes vcs"},
     {"editor.vcs.provider", "Editor", "Version Control", "Provider", "git svn subversion vcs repository"},
     {"editor.vcs.lfs", "Editor", "Version Control", "Git LFS", "lfs large files lockable binaries"},
