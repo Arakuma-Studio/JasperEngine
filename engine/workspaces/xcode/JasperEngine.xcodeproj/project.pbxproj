@@ -10376,7 +10376,6 @@
 		4A534E536320326CB6DA8EB2 /* BundleRuntime.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BundleRuntime.cpp; sourceTree = "<group>"; };
 		4A534E5359880F63A21DADA2 /* BundleSources.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BundleSources.cpp; sourceTree = "<group>"; };
 		4A534E534523B5DEA687AA0C /* Bundles.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Bundles.cpp; sourceTree = "<group>"; };
-		4A534E53BB9319CA99E953B7 /* LuaContentViewsHolder.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LuaContentViewsHolder.cpp; sourceTree = "<group>"; };
 		4A534E53E8E8053CE41C7745 /* BundleClassesLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BundleClassesLua.cpp; sourceTree = "<group>"; };
 		4A534E47BE037BE6C81B407A /* BundleContentCipher.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleContentCipher.h; sourceTree = "<group>"; };
 		4A534E47E0933BCE2D828E56 /* BundleContentLayer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleContentLayer.h; sourceTree = "<group>"; };
@@ -14759,7 +14758,6 @@
 				4A534E47EB6EE9407F1511D5 /* DataAsset.h */,
 				4A534E53C0BEEA1DA8DA691E /* ScriptPropertyAttributes.cpp */,
 				4A534E473B0AAA54135F6321 /* ScriptPropertyAttributes.h */,
-				4A534E53BB9319CA99E953B7 /* LuaContentViewsHolder.cpp */,
 				4A534E4723E03F948CCFE23B /* LuaContentViews.h */,
 			);
 			path = script;
