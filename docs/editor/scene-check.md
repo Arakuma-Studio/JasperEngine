@@ -12,13 +12,15 @@ focus) runs it again.
 - **Scope**: Scene (every GameObject), Visible Only (active GameObjects the Scene view's camera
   sees), Selection Only (the selected GameObjects and their children).
 - **Rules**: dead and unset script references, script fields out of range, a missing asset per
-  GameObject, stacked duplicates (a later copy with the same components, values and transform),
+  GameObject, stacked duplicates (a later copy with the same components, values, children and
+  transform),
   a zero scale on something that draws, collides or has children, and the tilemap and level rules
   (bounds, coverage, collision, seams, limits). **Empty Objects** (a childless GameObject with only
   a Transform that nothing references) runs only when ticked in Rules.
 - Each finding shows **Fix** when the check can fix it (a dead reference cleared, a number clamped,
   a later copy or empty object deleted, a zero scale axis set to 1), else **Can't Fix** with what
-  to do in its tooltip. **Fix All of Kind** fixes every finding of a rule, **Fix All** every
+  to do in its tooltip: a copy something references, or one inside a prefab instance, is never
+  deleted by a fix. **Fix All of Kind** fixes every finding of a rule, **Fix All** every
   fixable finding. Each is one undo step; fixed findings show as **Fixed** until the next Check.
 - **Double-click** a finding to select its GameObject and frame it (or its cells) in the Scene
   view.
@@ -43,8 +45,10 @@ A **Preset** (`.preset`) holds one component's values and the properties it leav
   Default** adds it to the Preset Manager.
 - **Project Settings > Preset Manager** lists default presets: a component type's first row whose
   **Filter** (a name glob, `*` and `?`, empty for all) matches the GameObject applies when Add
-  Component adds that component, in the same undo step.
-- Presets are editor-only: no build ships them. A Model or a Prefab link cannot be a preset.
+  Component, GameObject > Create or an agent adds that component, in the same undo step; what the
+  created GameObject's type sets itself (a Point Light's type) stays.
+- Presets are editor-only: no build ships them, nor what they reference. A Prefab link cannot be a preset; a Model
+  preset sets its file and import flags (exclude **Filename** to keep each GameObject's file).
 
 ## Check Build Content in Play
 

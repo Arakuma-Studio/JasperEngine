@@ -266,7 +266,7 @@ and its children (`selection`). The same tool is the Scene Check of any scene (W
 | `seams` | side neighbours of a Level World whose touching edge cells disagree on `solid` (both sides' cells listed) | WARN |
 | `limits` | more instances of a prefab in one Level than its placement block's `maxPerLevel` | FAIL |
 | `missing_asset` | a GameObject holding a reference to an asset the project does not have (one finding per field) | FAIL |
-| `stacked_duplicates` | a later copy of a GameObject: same parent, same components and values, transform within `epsilon` (default 0.001: position and scale per axis, rotation in degrees x 0.01) | WARN |
+| `stacked_duplicates` | a later copy of a GameObject: same parent, components, values and children, transform within `epsilon` (default 0.001: position and scale per axis, rotation in degrees x 0.01) | WARN |
 | `zero_scale` | a zero axis of the local scale on something that draws, collides or has children | FAIL |
 | `empty_objects` | a childless GameObject with only a Transform that no script or component references | WARN |
 | `reachable` | each target `start` cannot reach, with the nearest cell it does reach | WARN |
@@ -284,7 +284,8 @@ entity or layer and cells, message, fix, fixable, cant_fix}`; the same problem k
 `jasperengine-editor call check_level` exits 1 on a FAIL verdict.
 
 **Fixes.** Some findings fix themselves: a dead reference is cleared, a number is clamped into its range, a later
-stacked copy or an empty object is deleted, a zero scale axis is set to 1. `fix` takes finding ids, rule ids or
+stacked copy or an empty object is deleted, a zero scale axis is set to 1. A copy that something references, or one inside
+a prefab instance, is not fixed: its `cant_fix` says what to do. `fix` takes finding ids, rule ids or
 `"all"` and previews a `fix_plan` (and `not_fixable` with what a person must do); the same call with `output: true`
 applies the plan as one undo step (`applied.undo_step`) and checks again. An id the current check does not have fails
 and lists this check's ids: check again, then fix from its result. Fixes are refused while a scene plays.

@@ -49,9 +49,9 @@ moment such a file loads, names why the build leaves it out and offers Add to Al
   anything (R33); a per-user diagnostic is not a shared, undoable project setting.
 - **Presets for importers** (Unity's texture or model importer presets) and for whole GameObjects:
   presets hold one component. Import settings have their own per-type defaults already.
-- **Editing a preset's values field by field in its Inspector.** The preset Inspector edits which
-  properties are included, and Update From Selection overwrites its values from a selected
-  GameObject's component (R24); a detached component editor for a file is not built.
+- **A full component editor for a preset file.** The preset Inspector edits each property's Include
+  box and its value where the value is a number, a vector, a flag or a text (R24); a nested value
+  (a list, a struct) is taken from a GameObject with Update From.
 - **Check on Save** (the study's Hammer-style toggle): not asked for; the Scene Check runs on demand.
 - **Reversal recorded.** S106 R123 put `check_level` in the `tilemaps` group; it moves to `core`
   (S106 Deviations names this spec). Core is trimmed by the same characters (`core_trades`, R18).
@@ -125,23 +125,27 @@ Public concepts only; no other engine's code is copied.
     `missing_asset/<kind>/<path>.<component>.<field>`), message naming the last path or GUID. Built on
     `MissingAssetTracker` groups whose referrer owner is the scene's file (an unsaved scene: its
     in-memory edges, through the same tracker update).
-  - `stacked_duplicates` (WARN): two or more GameObjects with the same parent, the same component
-    types (at least one besides the Transform: an empty marker or group holds nothing to duplicate),
-    equal component values (every component's encode but the Transform's, compared as text) and
-    a transform within `epsilon` (position per axis in world units, rotation as the angle between the
+  - `stacked_duplicates` (WARN): two or more GameObjects with the same parent whose whole subtrees
+    match (D2): the same components and values, children that match one by one in order (a childless
+    GameObject with only a Transform, a marker, is never a candidate; a Transform-only group with
+    children is), and a transform within `epsilon` (position per axis in world units, rotation as the angle between the
     quaternions in degrees times 0.01, scale per axis). One finding per later copy, hierarchy order:
     the first stays.
   - `zero_scale` (FAIL): a GameObject whose local scale has an axis with |s| < 1e-6 and that has a
     renderer (Mesh, Sprite, model, UI) or a collider, or children; id `zero_scale/axis/<path>`.
   - `empty_objects` (WARN, only when named in `rules`): a GameObject with only a Transform, no
-    children, not a prefab instance root and not referenced by any Script property of the scene.
+    children, and no reference to it in the scene: every reference the reflection tables name
+    (fields, lists and structs, a particle system's collision planes) and every script property,
+    lists included.
 - **R2 Fixes.** Each finding is fixable or not, and says why not:
   - `references/destroyed_reference`: clears the dead reference (the property or list element to
     None).
   - `fields/out_of_range`: clamps the number into min/max.
-  - `stacked_duplicates`: deletes the later copy (with its children).
+  - `stacked_duplicates`: deletes the later copy (with its children), unless anything references the
+    copy or a GameObject under it (`cant_fix` names the referrer: point it at the original first) or
+    the copy is a member of a prefab instance (`cant_fix`: delete it in the prefab, prefab_mode).
   - `zero_scale`: sets each zero axis of the local scale to 1.
-  - `empty_objects`: deletes the GameObject.
+  - `empty_objects`: deletes the GameObject, unless it is a member of a prefab instance (`cant_fix`).
   - Every other finding is not fixable; its `cant_fix` names what a person must do (from its `fix`).
 - **R3 Applying.** A fix request lists finding ids, rule ids or `"all"`. The plan is computed on a
   fresh run of the same options; ids not in it fail the request naming the ids of this run (at most
@@ -159,7 +163,7 @@ Public concepts only; no other engine's code is copied.
 
 ### Functional: Presets
 
-- **R6 The `.preset` asset.** YAML, a `.meta` sidecar GUID (`AssetType::Preset`, assets folder):
+- **R6 The `.preset` asset.** YAML, a `.meta` sidecar GUID (`AssetType::Preset = 46`, assets folder):
   ```yaml
   preset:
     component: light          # the component key (reflect ComponentDesc::key)
@@ -169,13 +173,16 @@ Public concepts only; no other engine's code is copied.
   An unknown key is kept on save; a missing `excluded` is `[]`. A file naming an unknown component
   reads as an error naming it.
 - **R7 References.** Asset references in `values` stay as the encode writes them (GUID with path hint),
-  so a moved asset still resolves. Scene object references are dropped on save: every field of kind
-  Entity (and lists of them) is removed from `values`, and every Script property of type entity
-  reference has its value removed; applying keeps the target's own value for every dropped field.
+  so a moved asset still resolves. Scene object references are dropped on save: every field the
+  reflection tables give the kind Entity or EntityReference, or an array of them, at any depth of
+  structs and arrays of structs (a particle system's collision planes), is removed from `values`, and
+  every Script property of type EntityReference or a List of them has its value removed; applying
+  keeps the target's own value for every dropped field.
 - **R8 Saving.** Saving a preset from a GameObject's component writes a new file (or overwrites the
   named one) as one undo step of the project history (`WriteFilesCmd`); a preset of a component a
-  Paste Component Values could not take (`PrefabComponent`) and a Model (its values load a file into
-  the GameObject's hierarchy) are refused with the reason.
+  Paste Component Values could not take (`PrefabComponent`) is refused with the reason. A Model preset
+  applies through Paste Component Values' Model path (its file and import flags; an excluded
+  `filename` keeps each GameObject's file).
 - **R9 Applying.** Applying a preset to GameObjects overwrites their component of its type with its
   values except its excluded properties and the caller's extra exclusions (those keep each target's
   value), as one undo step on the scene history named "Apply Preset <name> (<objects>)"
@@ -186,12 +193,16 @@ Public concepts only; no other engine's code is copied.
   type, preset (by GUID, path hint) and an optional filter (a glob with `*` and `?` over the
   GameObject's name, case-insensitive; empty matches all). `project.yaml` `presetManager:` holds
   `[{component, preset: {guid, path}, filter}]`; absent means none.
-- **R11 Defaults on add.** When the Inspector's Add Component (and the Component menu) or `add_component`
-  adds a component, the first Preset Manager row of that component type whose filter matches the
-  GameObject's name is applied in the same undo step (`AddComponentCmd` carries the preset's values:
-  undo removes the component, redo adds it with the same values). `values` passed to `add_component`
-  apply after it. A default whose file is missing or of another type is skipped with one Console
-  warning per row. Internal adds (create menus, importers, other tools' commands) apply no preset.
+- **R11 Defaults on add.** When the Inspector's Add Component (and the Component menu), `add_component`,
+  GameObject > Create (the Hierarchy and main menus) or `create_entity` (its type and its
+  `components`) adds a component, the first Preset Manager row of that component type whose filter
+  matches the GameObject's name is applied in the same undo step (`AddComponentCmd` and
+  `CreateEntityCmd` carry the preset's values: undo removes the component, redo adds it with the
+  same values). A creation's own settings win (a Point Light stays a point light: the properties it
+  set away from their defaults are left out of the apply); `values` passed to `add_component` or
+  `create_entity` apply after it. A default whose file is missing or of another type is skipped with
+  one Console warning per row and project. Paste Component As New carries the copied values and
+  applies no default; internal adds (importers, other tools' commands) apply none.
 
 ### Functional: Check Build Content in Play
 
@@ -207,7 +218,8 @@ Public concepts only; no other engine's code is copied.
   build is planned from memory and never cached.
 - **R14 What is checked.** Every file the game reads while it plays: a synchronous open (`File::open`)
   or an asynchronous read request (`AssetIOService::submitRead`) made on a thread inside the game's
-  frame or Play's startup (`StrippedAssets::GameScope`), and the cached loads of the texture, sound
+  frame (drawn or not: a hidden window and `play {render: false}` run frames without drawing), its
+  input callbacks, `eval_lua` while playing, or Play's startup (`StrippedAssets::GameScope`), and the cached loads of the texture, sound
   and model pools (a pool hit is a load the build must serve too). Reads the editor makes for its own
   windows are outside the scope and are not checked.
 - **R15 The warning.** The first load of each left-out path in a Play session logs one Console warning:
@@ -218,8 +230,8 @@ Public concepts only; no other engine's code is copied.
   Include** for an `unreferenced` row: one `AssetStrippingSettingsCmd` step "Always Include in Build"
   on the project history adding the project-relative path. Excluded rows offer **Show Exclude From
   Build** (opens Project Settings > Player > Build) instead.
-- **R17 The session's list.** The session keeps every left-out load: `{path, reason, scene, traceback,
-  frame}`, in first-load order, at most 500 (the count keeps counting). It is reset at Play start and
+- **R17 The session's list.** The session keeps every left-out load: `{path, reason, scene,
+  traceback}`, in first-load order, at most 500 (the count keeps counting). It is reset at Play start and
   kept after Stop until the next Play.
 
 ### Agent UX (MCP)
@@ -265,8 +277,10 @@ Public concepts only; no other engine's code is copied.
   header gets a **Presets** button (slider icon) opening a popup: the project's presets of that
   component type (select applies, R9), **Save Current To...** (a file name field; saves under
   `assets/Presets/`), and **Add to Default** of the selected preset. The `.preset` Inspector shows the
-  component type, each property with an Include checkbox (toggling is one undo step rewriting the
-  file), **Apply to Selection**, **Update From Selection** and **Set as Default**; Project window
+  component type, each property with an Include checkbox and its value (numbers, vectors, flags and
+  texts edit in place; each change is one undo step rewriting the file), **Apply To...** and
+  **Update From...** (pickers over the open scene's GameObjects with that component) and **Set as
+  Default**; Project window
   Create > Preset is not offered (a preset is saved from a component).
 - **R25 Preset Manager page.** A table with Component, Preset (an asset field filtered to presets of
   that component) and Filter, add and remove rows; each change is one undo step of the project
@@ -318,8 +332,9 @@ Public concepts only; no other engine's code is copied.
   bool applyFixes(Project* project, uint32_t sceneId, const Result& result, const FixPlan& plan,
                   std::string& stepName, std::string& error);
   ```
-- **D2 Duplicate definition.** Same parent, same component set with at least one component besides
-  the Transform, equal values of every component but the Transform (field by field through the
+- **D2 Duplicate definition.** Same parent, the same subtree (the same components, children that
+  match one by one in hierarchy order, recursively; a childless Transform-only GameObject is no
+  candidate), equal values of every component but the Transform (field by field through the
   reflection table, leaving out runtime and computed fields; the encode for a component with a codec
   of its own), and Transform within `epsilon`. Names are not
   compared ("Crate" and "Crate (1)" are duplicates). The later one in hierarchy order is the copy.
@@ -358,21 +373,21 @@ Public concepts only; no other engine's code is copied.
 
 | AC | Requirement | Check |
 |---|---|---|
-| AC1 | R1, R5 | `editor/tests/tilemap/LevelCheckTest.cpp`: `SceneCheck.StackedDuplicatesFlagTheLaterCopy`, `SceneCheck.ZeroScaleNeedsSomethingToDraw`, `SceneCheck.EmptyObjectsOnlyWhenNamed`, `SceneCheck.MissingAssetPerGameObject` |
-| AC2 | R2, R3 | `LevelCheckTest.cpp`: `SceneCheck.FixAllIsOneUndoStep` (fix, undo restores every change, redo), `SceneCheck.FixByRuleAndById`, `SceneCheck.UnknownFixIdNamesTheIds` |
-| AC3 | R4 | `LevelCheckTest.cpp`: `SceneCheck.SelectionOnlyNarrowsFindings`, `SceneCheck.VisibleOnlySkipsInactiveAndOffscreen` |
+| AC1 | R1, R5 | `editor/tests/tilemap/LevelCheckTest.cpp`: `SceneCheck.StackedDuplicatesFlagTheLaterCopy`, `SceneCheck.DuplicatesCompareWholeSubtrees`, `SceneCheck.ZeroScaleNeedsSomethingToDraw`, `SceneCheck.EmptyObjectsOnlyWhenNamed`, `SceneCheck.EmptyObjectsSeeReferencesInLists`, `SceneCheck.MissingAssetPerGameObject` |
+| AC2 | R2, R3 | `LevelCheckTest.cpp`: `SceneCheck.FixAllIsOneUndoStep` (fix, undo restores every change, redo), `SceneCheck.UndoRestoresTheExactScene`, `SceneCheck.ReferencedCopyIsNotFixable`, `SceneCheck.PrefabMemberCopyIsNotFixable`, `SceneCheck.FixByRuleAndById`, `SceneCheck.UnknownFixIdNamesTheIds` |
+| AC3 | R4 | `LevelCheckTest.cpp`: `SceneCheck.SelectionOnlyNarrowsFindings`, `SceneCheck.VisibleOnlySkipsInactiveAndOffscreen` (inactive); `test_check_level.py::test_scene_check_fixes_in_one_undo_step` (a GameObject outside the Scene view's camera) |
 | AC4 | R18 | `tools/mcp/tests/test_check_level.py` (extended): listed without `tool_groups`; a duplicate, a zero scale and a dead reference found; `fix: ["all"]` previews with nothing changed; `output: true` fixes them in one undo step (`undo` restores); `only: "selection"`; unknown id error; `test_tool_budget.py` passes with the `core_trades` entry |
 | AC5 | R23, R24 | `editor/tests/tilemap/LevelCheckTest.cpp`: `SceneCheck.WindowFixAllOfKindFixesOnlyThatRule`, `SceneCheck.WindowOpenForEntityScopesTheCheck`; `tools/mcp/tests/test_level_editor.py::test_inspector_check_level` (Check Level opens the window scoped, a double-click selects and frames); a screenshot of the window from an editor on a scratch project (evidence) |
-| AC6 | R6, R7, R8 | `editor/tests/preset/PresetTest.cpp`: `PresetTest.RoundTripKeepsUnknownKeys`, `PresetTest.SaveDropsSceneReferencesKeepsAssetGuids`, `PresetTest.SaveIsOneUndoStep`, `PresetTest.UnknownComponentIsAnError` |
+| AC6 | R6, R7, R8 | `editor/tests/preset/PresetTest.cpp`: `PresetTest.RoundTripKeepsUnknownKeys`, `PresetTest.SaveDropsSceneReferencesKeepsAssetGuids`, `PresetTest.SaveDropsReferenceListsApplyKeepsTheTargets`, `PresetTest.ModelPresetApplies`, `PresetTest.SaveIsOneUndoStep`, `PresetTest.UnknownComponentIsAnError` |
 | AC7 | R9 | `PresetTest.cpp`: `PresetTest.ApplyKeepsExcludedProperties`, `PresetTest.ApplyIsOneUndoStep`, `PresetTest.ApplyToWrongTypeNamesThePresetType` |
-| AC8 | R10, R11 | `PresetTest.cpp`: `PresetTest.DefaultAppliesOnAddWithFilter` (undo removes, redo re-adds with values), `PresetTest.MissingDefaultWarnsAndAddsPlain` |
-| AC9 | R19, R20, R21 | `tools/mcp/tests/test_presets.py` (new, CI): save a Light preset with `exclude`, apply with `paste_component {preset}` to two lights (one undo), mismatch error text names "Light preset", `set_project_settings editor.preset_manager` then `add_component` gets the preset values |
+| AC8 | R10, R11 | `PresetTest.cpp`: `PresetTest.DefaultAppliesOnAddWithFilter` (undo removes, redo re-adds with values), `PresetTest.MissingDefaultWarnsAndAddsPlain`, `PresetTest.DefaultAppliesOnCreate` |
+| AC9 | R19, R20, R21 | `tools/mcp/tests/test_scene.py::test_component_presets` (CI): save a Light preset with `exclude`, apply with `paste_component {preset}` to two lights (one undo), mismatch error text names "Light preset", `set_project_settings editor.preset_manager` then `add_component` gets the preset values |
 | AC10 | R24, R25 | `PresetTest.cpp`: `PresetTest.IncludeToggleRewritesFileWithUndo`, `PresetTest.PresetManagerRowEditIsUndoable`; screenshots of the Presets popup, the preset Inspector and the Preset Manager page |
-| AC11 | R33, R34 | `PresetTest.cpp`: `PresetTest.PresetsNeverShipAndTheirReferencesAreIndexed` |
+| AC11 | R33, R34 | `PresetTest.cpp`: `PresetTest.PresetsNeverShipAndTheirReferencesAreIndexed`; `AssetStrippingTest.cpp`: `AssetStrippingPresetTest.PresetReferencesAreNoRoots` |
 | AC12 | R12, R14, R27, R30 | `engine/tests/core/io/StrippedAssetsTest.cpp`: `StrippedAssets.PlayCheckReportsOncePerPathInScope`, `StrippedAssets.PlayCheckIgnoresReadsOutsideTheScope`, `StrippedAssets.NoCheckNoReport` |
-| AC13 | R13, R29 | `editor/tests/export/PlayContentCheckTest.cpp`: `PlayContentCheck.PlanIsReusedWhileTheKeyHolds`, `PlayContentCheck.KeyChangesWithSettingsAndIndex`, `PlayContentCheck.OffWhenNothingIsStripped`, `PlayContentCheck.ProfileExclusionsAreChecked`, `PlayContentCheck.CachedStartIsCheap` (perfSlack, 2 ms) |
-| AC14 | R15, R16, R17, R26 | `PlayContentCheckTest.cpp`: `PlayContentCheck.WarningNamesReasonAndTraceback`, `PlayContentCheck.AddToAlwaysIncludeIsOneUndoStep`, `PlayContentCheck.ListCapsAt500` |
-| AC15 | R22 | `tools/mcp/tests/test_asset_stripping.py` (extended): Referenced Only, a script loading `"textures/computed_" .. n .. ".png"` in Play; the stop result's `content_loads` names it with reason `unreferenced` and a traceback naming the script; `get_build_report {play_loads: true}` returns it with `next` naming `player.always_include`; after adding it, a second Play reports none; under Ship All without exclusions the stop result has no `content_loads` |
+| AC13 | R13, R29 | `editor/tests/export/PlayContentCheckTest.cpp`: `PlayContentCheckTest.PlanIsReusedWhileTheKeyHolds`, `PlayContentCheckTest.KeyChangesWithSettingsAndIndex`, `PlayContentCheckTest.OffWhenNothingIsStripped`, `PlayContentCheckTest.ProfileExclusionsAreChecked`, `PlayContentCheckTest.CachedStartIsCheap` (perfSlack, 2 ms) |
+| AC14 | R15, R16, R17, R26 | `PlayContentCheckTest.cpp`: `PlayContentCheckTest.WarningNamesReasonAndTraceback`, `PlayContentCheckTest.AddToAlwaysIncludeIsOneUndoStep`, `PlayContentCheckTest.ListCapsAt500` |
+| AC15 | R22 | `tools/mcp/tests/test_asset_stripping.py` (extended): Referenced Only, a script loading `"textures/computed_" .. n .. ".png"` in Play; the stop result's `content_loads` names it with reason `unreferenced` and a traceback naming the script; `get_build_report {play_loads: true}` returns it with `next` naming `player.always_include`; after adding it, a second Play reports none; under Ship All without exclusions the stop result has no `content_loads`; `test_play_checks_frames_run_without_drawing` (a load in `update` with `render: false`) |
 | AC16 | R28 | `LevelCheckTest.cpp`: `SceneCheck.FiveThousandObjectsUnderBudget` (perfSlack, 100 ms) |
 | AC17 | R32 | `PresetTest.cpp`: `PresetTest.ProjectWithoutPresetManagerLoads`; the existing project load tests stay green |
 | AC18 | MCP text | `tools/mcp/eval/cases.py`: cases for `check_level` fix, `paste_component` preset, `get_build_report` play_loads (run per `tools/mcp/eval/README.md` or reported not run) |
@@ -412,7 +427,9 @@ Public concepts only; no other engine's code is copied.
 - **Test files.** The Scene Check window's tests sit in `LevelCheckTest.cpp` (its fixture builds the scenes they need)
   and the preset UI's in `PresetTest.cpp`, rather than new files under `editor/tests/window/` (AGENTS.md: extend an
   existing test file first). The window and Inspector code they drive is the same.
-- **R8 (Model).** A Model component is refused too: its values load a file into the GameObject's hierarchy, which a
-  preset's Paste Component Values does not express (its import settings are the Model's presets).
+- **R24 (preset Inspector).** Apply To... and Update From... pick a GameObject of the open scene rather than act on the
+  selection: selecting a GameObject shows its own Inspector instead of the preset's. Values edit in place for numbers,
+  vectors, flags and texts; nested values come from a GameObject (Update From...).
+- **R11 (Paste Component As New).** It carries the copied values, so it applies no default preset.
 - **R13 (key).** The plan reads Lua, C++ and JSON sources and project.yaml from disk, which the index version does not
   follow; their size and time are part of the key, as is the asset database version.
