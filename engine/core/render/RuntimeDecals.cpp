@@ -1049,6 +1049,8 @@ bool RuntimeDecals::raycast(Scene* scene, const Vector3& origin, const Vector3& 
     const Vector3 unit = direction.normalized();
     float best = std::numeric_limits<float>::max();
     bool hit = false;
+#ifdef JASPERENGINE_PHYSICS_3D
+    // (a game built without 3D physics: Terrain only)
     const RayReturn body = Physics::raycast(scene, origin, unit, maxDistance);
     if (body.hit){
         best = body.distance;
@@ -1056,6 +1058,7 @@ bool RuntimeDecals::raycast(Scene* scene, const Vector3& origin, const Vector3& 
         normal = body.normal;
         hit = true;
     }
+#endif
     auto terrains = scene->getComponentArray<TerrainComponent>();
     for (size_t t = 0; t < terrains->size(); t++){
         const Entity entity = terrains->getEntity(t);

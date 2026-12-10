@@ -557,3 +557,13 @@ print(scene.resolvedPostProcessing.exposure)
   a frame, worst 0.0053 (budget 0.1); `RuntimeDecals.Bench` gather 0.330 ms on the main thread
   (budget 0.5) and clip 1.084 ms on a worker (budget 2) for a 1 m decal over a 10,000-triangle mesh
   and a terrain (238 vertices).
+- **Part A, R5 (the editor)**: while a scene is edited its frames are the Scene view's, drawn through
+  the editor's camera, so the editor tells the renderer the scene's game camera
+  (`RenderSystem::setPostResolveCamera`); in Play and in players the scene's camera is used.
+- **D10 (the core listing)**: the default listing sat at its 99,000-character limit, so
+  `apply_post_processing_preset`'s new `entity` and `unlink` carry no text of their own (the
+  description says it), `create_entity`'s description lost a few words for its new type (its limit
+  lowered to 2,182), and `list_post_processing_presets`' description lost its list of presets and
+  result fields (descriptions hold no result field lists): core is 98,968.
+- **Part D, R45 (no 3D physics)**: a game built without 3D physics has no collider raycast, so a
+  ray finds Terrain only there.

@@ -2148,8 +2148,8 @@ void appendPostWarnings(std::vector<std::string>& out, const std::vector<std::st
 
 std::string joinPostWarnings(const std::vector<std::string>& warnings) {
     std::string text;
-    for (const std::string& warning : warnings) text += (text.empty() ? "" : " ") + warning;
-    return text;
+    for (const std::string& warning : warnings) text += (text.empty() ? "" : ". ") + warning;
+    return text.empty() ? text : text + ".";
 }
 
 // where the display camera is: the Game view's (the game's) camera (R5)
