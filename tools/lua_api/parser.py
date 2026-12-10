@@ -3426,7 +3426,10 @@ OVERRIDES[('Transition', 'reveal')] = {
 OVERRIDES[('Transition', 'loadScene')] = {
     'doc': ['Covers, calls `options.onCovered`, loads the scene stack (SceneManager.loadScene), holds while it',
             'loads and reveals once the new scenes drew a frame; a loading scene shown meanwhile is revealed',
-            'and covered again. The handle is invalid when SceneManager has no such scene.',
+            'and covered again. The handle is invalid when SceneManager has no such scene. That first frame',
+            'waits for the new scenes\' shaders: a slow GPU can hold the cover for minutes. To show progress',
+            'before it, use a loading scene (SceneManager.setLoadingScene, loadingDelay) drawing',
+            'ShaderPool.getCreatedShaderCount() / ShaderPool.getShaderCreationTotal().',
             '`Transition.loadScene("Level2", "iris", 0.8, {shape = "diamond"})`'],
     'overloads': [([('scene', 'string')] + _TRANSITION_ARGS, 'TransitionHandle')]}
 
