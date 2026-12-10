@@ -284,7 +284,7 @@ Public concepts only; no other engine's code is copied.
   Create > Preset is not offered (a preset is saved from a component).
 - **R25 Preset Manager page.** A table with Component, Preset (an asset field filtered to presets of
   that component) and Filter, add and remove rows; each change is one undo step of the project
-  history (`ProjectSettingsValuesCmd` on `editor.preset_manager`).
+  history (`PresetManagerCmd`, which keeps both row lists whole so undo and redo need no preset file).
 - **R26 Console.** R15's warnings and R16's actions; the details pane shows the traceback.
 
 ### Platform & backends
@@ -300,8 +300,16 @@ Public concepts only; no other engine's code is copied.
   `perfSlack()`. Each copy found costs a comparison of all its components' values (a quarter of the
   scene stacked took about 0.6 s in the slot runs). `stacked_duplicates`
   buckets by parent, component set and quantised position, so it is linear in GameObjects.
-- **R29** A Play start whose plan key is unchanged spends at most 2 ms on the check's setup (key and
-  hook), measured by a unit test; the closure itself (first start) is the exporter's cost.
+- **R29** Play's start only installs the check (at most 2 ms). The key, and the plan when the key
+  changed, are prepared on the main thread in slices of `kSliceMs` (2 ms) per editor frame; a slice
+  ends after the unit of work that crossed it. Loads made meanwhile are kept with their Lua stack and
+  checked once the plan is ready; Stop finishes a preparation still running, so the session's list
+  is whole. A start whose key holds keeps every frame within one slice plus one unit; a first start
+  keeps every frame under 16 ms. Measured by the opt-in `PlayContentCheckBench.DISABLED_LargeProjectStarts` (20,000
+  textures, 2,000 Lua scripts, 200 JSON files) on a 16-vCPU build box: start 0.1 ms; first start 446
+  to 459 frames of at most 4.3 to 6.7 ms (about 1 s of slices); cached start 13 frames of at most
+  2.3 ms (26 ms in all). Before the slices, the same project spent 990 ms (first) and 29 ms (cached)
+  inside Play's start.
 - **R30** While the check is on, a file open pays a path normalisation, one hash lookup in the
   session's seen-set and, on a first sight, the plan's lookup; with the check off, one atomic load.
 - **R31** Presets and Scene Check cost nothing until used: no per-frame work; the Inspector's
@@ -382,10 +390,10 @@ Public concepts only; no other engine's code is copied.
 | AC7 | R9 | `PresetTest.cpp`: `PresetTest.ApplyKeepsExcludedProperties`, `PresetTest.ApplyIsOneUndoStep`, `PresetTest.ApplyToWrongTypeNamesThePresetType` |
 | AC8 | R10, R11 | `PresetTest.cpp`: `PresetTest.DefaultAppliesOnAddWithFilter` (undo removes, redo re-adds with values), `PresetTest.MissingDefaultWarnsAndAddsPlain`, `PresetTest.DefaultAppliesOnCreate` |
 | AC9 | R19, R20, R21 | `tools/mcp/tests/test_scene.py::test_component_presets` (CI): save a Light preset with `exclude`, apply with `paste_component {preset}` to two lights (one undo), mismatch error text names "Light preset", `set_project_settings editor.preset_manager` then `add_component` gets the preset values |
-| AC10 | R24, R25 | `PresetTest.cpp`: `PresetTest.IncludeToggleRewritesFileWithUndo`, `PresetTest.PresetManagerRowEditIsUndoable`; screenshots of the Presets popup, the preset Inspector and the Preset Manager page |
+| AC10 | R24, R25 | `PresetTest.cpp`: `PresetTest.IncludeToggleRewritesFileWithUndo`, `PresetTest.PresetManagerRowEditIsUndoable`, `PresetTest.PresetManagerUndoSurvivesADeletedPreset`; screenshots of the Presets popup, the preset Inspector and the Preset Manager page |
 | AC11 | R33, R34 | `PresetTest.cpp`: `PresetTest.PresetsNeverShipAndTheirReferencesAreIndexed`; `AssetStrippingTest.cpp`: `AssetStrippingPresetTest.PresetReferencesAreNoRoots` |
 | AC12 | R12, R14, R27, R30 | `engine/tests/core/io/StrippedAssetsTest.cpp`: `StrippedAssets.PlayCheckReportsOncePerPathInScope`, `StrippedAssets.PlayCheckIgnoresReadsOutsideTheScope`, `StrippedAssets.NoCheckNoReport` |
-| AC13 | R13, R29 | `editor/tests/export/PlayContentCheckTest.cpp`: `PlayContentCheckTest.PlanIsReusedWhileTheKeyHolds`, `PlayContentCheckTest.KeyChangesWithSettingsAndIndex`, `PlayContentCheckTest.OffWhenNothingIsStripped`, `PlayContentCheckTest.ProfileExclusionsAreChecked`, `PlayContentCheckTest.CachedStartIsCheap` (perfSlack, 2 ms) |
+| AC13 | R13, R29 | `editor/tests/export/PlayContentCheckTest.cpp`: `PlayContentCheckTest.PlanIsReusedWhileTheKeyHolds`, `PlayContentCheckTest.KeyChangesWithSettingsAndIndex`, `PlayContentCheckTest.OffWhenNothingIsStripped`, `PlayContentCheckTest.ProfileExclusionsAreChecked`, `PlayContentCheckTest.CachedStartIsCheap` (perfSlack, 2 ms), `PlayContentCheckTest.LoadsWhilePreparingAreCheckedWhenReady`, `PlayContentCheckTest.StopFinishesThePreparation`, `PlayContentCheckBench.DISABLED_LargeProjectStarts` (opt-in, perfSlack) |
 | AC14 | R15, R16, R17, R26 | `PlayContentCheckTest.cpp`: `PlayContentCheckTest.WarningNamesReasonAndTraceback`, `PlayContentCheckTest.AddToAlwaysIncludeIsOneUndoStep`, `PlayContentCheckTest.ListCapsAt500` |
 | AC15 | R22 | `tools/mcp/tests/test_asset_stripping.py` (extended): Referenced Only, a script loading `"textures/computed_" .. n .. ".png"` in Play; the stop result's `content_loads` names it with reason `unreferenced` and a traceback naming the script; `get_build_report {play_loads: true}` returns it with `next` naming `player.always_include`; after adding it, a second Play reports none; under Ship All without exclusions the stop result has no `content_loads`; `test_play_checks_frames_run_without_drawing` (a load in `update` with `render: false`) |
 | AC16 | R28 | `LevelCheckTest.cpp`: `SceneCheck.FiveThousandObjectsUnderBudget` (perfSlack, 100 ms) |

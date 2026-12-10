@@ -8,6 +8,7 @@
 #include "asset/AssetIndex.h"
 #include "command/CommandHistory.h"
 #include "command/type/AssetStrippingSettingsCmd.h"
+#include "EditorHost.h"
 #include "io/StrippedAssets.h"
 #include "script/LuaBinding.h"
 #include "util/FileUtils.h"
@@ -15,8 +16,10 @@
 #include "lua.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <unordered_map>
 
 using namespace jasperengine;
@@ -64,42 +67,102 @@ namespace {
 
 }
 
-// The engine's view of the plan: asset-relative paths in, the reason a build leaves one out
+// The engine's view of the plan: asset-relative paths in, the reason a build leaves one out. Until
+// the plan is ready it keeps each first load (and its Lua stack) and answers "" (R29)
 class PlayContentCheck::Checker : public StrippedAssets::Checker {
 public:
-    Checker(PlayContentCheck* owner, std::shared_ptr<const AssetStrippingPlan> plan, std::shared_ptr<BuildContentFilter> filter,
-            std::string assetsDir, fs::path projectPath)
-        : owner(owner), plan(std::move(plan)), filter(std::move(filter)), assetsDir(std::move(assetsDir)), projectPath(std::move(projectPath)) {}
+    Checker(PlayContentCheck* owner, std::string assetsDir, fs::path projectPath)
+        : owner(owner), assetsDir(std::move(assetsDir)), projectPath(std::move(projectPath)) {}
 
     std::string reason(const std::string& assetPath) const override {
-        const std::string projectRelative = assetsDir.empty() ? assetPath : assetsDir + "/" + assetPath;
-        // only files of the project: a pool id or a generated path is no asset a build copies
-        std::error_code ec;
-        if (!fs::is_regular_file(projectPath / FileUtils::pathFromUtf8(projectRelative), ec)) return std::string();
-        std::string why = plan ? plan->leftOutReason(projectRelative) : std::string();
-        std::string profileWhy;
-        if (why.empty() && filter && !filter->empty() && filter->excludes(projectRelative, &profileWhy))
-            why = "profile: " + filter->profileName() + " (" + profileWhy + ")";
-        return why;
+        std::shared_ptr<const AssetStrippingPlan> current;
+        std::shared_ptr<BuildContentFilter> currentFilter;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!active) {
+                pending.push_back({assetPath, playContentTraceback()});
+                return std::string();
+            }
+            current = plan;
+            currentFilter = filter;
+        }
+        return why(assetPath, current.get(), currentFilter.get());
     }
 
     void leftOut(const std::string& assetPath, const std::string& reason) override {
-        const std::string projectRelative = assetsDir.empty() ? assetPath : assetsDir + "/" + assetPath;
-        owner->record(projectRelative, reason, playContentTraceback());
+        owner->record(projectRelative(assetPath), reason, playContentTraceback());
+    }
+
+    // the plan is ready: the loads kept meanwhile are checked now, in the order they came
+    void activate(std::shared_ptr<const AssetStrippingPlan> readyPlan, std::shared_ptr<BuildContentFilter> readyFilter) {
+        std::vector<Pending> loads;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            plan = std::move(readyPlan);
+            filter = std::move(readyFilter);
+            active = true;
+            loads.swap(pending);
+        }
+        for (const Pending& load : loads) {
+            const std::string reason = why(load.path, plan.get(), filter.get());
+            if (!reason.empty()) owner->record(projectRelative(load.path), reason, load.traceback);
+        }
     }
 
 private:
+    struct Pending {
+        std::string path;
+        std::string traceback;
+    };
+
+    std::string projectRelative(const std::string& assetPath) const {
+        return assetsDir.empty() ? assetPath : assetsDir + "/" + assetPath;
+    }
+
+    std::string why(const std::string& assetPath, const AssetStrippingPlan* current, BuildContentFilter* currentFilter) const {
+        const std::string path = projectRelative(assetPath);
+        // only files of the project: a pool id or a generated path is no asset a build copies
+        std::error_code ec;
+        if (!fs::is_regular_file(projectPath / FileUtils::pathFromUtf8(path), ec)) return std::string();
+        std::string reason = current ? current->leftOutReason(path) : std::string();
+        std::string profileWhy;
+        if (reason.empty() && currentFilter && !currentFilter->empty() && currentFilter->excludes(path, &profileWhy))
+            reason = "profile: " + currentFilter->profileName() + " (" + profileWhy + ")";
+        return reason;
+    }
+
     PlayContentCheck* owner;
-    std::shared_ptr<const AssetStrippingPlan> plan;
-    std::shared_ptr<BuildContentFilter> filter;
     std::string assetsDir;
     fs::path projectPath;
+    mutable std::mutex mutex;
+    bool active = false;
+    mutable std::vector<Pending> pending;
+    std::shared_ptr<const AssetStrippingPlan> plan;
+    std::shared_ptr<BuildContentFilter> filter;
+};
+
+// What a Play start leaves to the frames after it: the sources' stamps, then the plan when the key
+// changed
+struct PlayContentCheck::Prep {
+    Project* project = nullptr;
+    bool uncached = false;
+    bool fastKeyed = false;
+    std::string fastKey;
+    bool sourcesListed = false;
+    size_t nextStamp = 0;
+    uint64_t stamps = PlayContentHash().value;
+    bool keyed = false;
+    std::string key;
+    std::unique_ptr<AssetStrippingPlan::Builder> builder;
 };
 
 PlayContentCheck& PlayContentCheck::get() {
     static PlayContentCheck check;
     return check;
 }
+
+PlayContentCheck::PlayContentCheck() = default;
+PlayContentCheck::~PlayContentCheck() = default;
 
 bool PlayContentCheck::strips(Project& project) {
     const AssetStrippingSettings& settings = project.getAssetStripping();
@@ -108,7 +171,7 @@ bool PlayContentCheck::strips(Project& project) {
     return profile && (!profile->excludePaths.empty() || !profile->excludeLabels.empty());
 }
 
-std::string PlayContentCheck::keyOf(Project& project) {
+std::string PlayContentCheck::fastKeyOf(Project& project) {
     PlayContentHash hash;
     hash.add(project.getAssetIndex().getVersion());
     hash.add(project.getAssetDatabase().getVersion());
@@ -133,22 +196,17 @@ std::string PlayContentCheck::keyOf(Project& project) {
     }
     std::sort(lines.begin(), lines.end());
     for (const std::string& line : lines) hash.add(line);
-    // the sources whose literals count, and project.yaml
-    const fs::path projectPath = project.getProjectPath();
-    playContentFileStamp(hash, projectPath / "project.yaml");
-    project.getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
-        const bool source = info.type == AssetType::Script ||
-                            (info.type == AssetType::Data && FileUtils::pathFromUtf8(info.path).extension() == ".json");
-        if (!source) return;
-        hash.add(info.path);
-        playContentFileStamp(hash, projectPath / FileUtils::pathFromUtf8(info.path));
-    });
+    playContentFileStamp(hash, project.getProjectPath() / "project.yaml");
     char text[17];
     std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(hash.value));
     return text;
 }
 
 bool PlayContentCheck::begin(Project& project, const std::string& sceneName) {
+    frameTask.cancel();
+    frameTask = TimerHandle();
+    prep.reset();
+    checker.reset();
     StrippedAssets::setCheck(nullptr);
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -158,15 +216,11 @@ bool PlayContentCheck::begin(Project& project, const std::string& sceneName) {
         sessionScene = sceneName;
     }
     if (!strips(project)) return false;
-    const std::string key = keyOf(project);
-    if (!plan || key.empty() || key != planKey) {
-        plan = std::make_shared<const AssetStrippingPlan>(AssetStrippingPlan::make(project));
-        planKey = key;
-        planCount++;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        checked = true;
     }
-    std::shared_ptr<BuildContentFilter> filter;
     if (const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath())) {
-        filter = std::make_shared<BuildContentFilter>(profile.get(), labelledAssetPaths(project));
         // a profile's own stripping settings are its builds', not this check's (Risks)
         for (const char* key : {"player.asset_stripping", "player.always_include", "player.exclude_from_build"}) {
             if (profile->overrides.count(key)) {
@@ -175,15 +229,99 @@ bool PlayContentCheck::begin(Project& project, const std::string& sceneName) {
             }
         }
     }
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        checked = true;
+    prep = std::make_unique<Prep>();
+    prep->project = &project;
+    // a scene never saved is planned as Play starts, before the game changes it (and never cached)
+    for (const SceneProject& scene : project.getScenes()) {
+        if (scene.inBuild && scene.filepath.empty() && scene.scene) {
+            prep->uncached = true;
+            prep->builder = std::make_unique<AssetStrippingPlan::Builder>(project);
+            break;
+        }
     }
-    StrippedAssets::setCheck(std::make_shared<Checker>(this, plan, filter, project.getAssetRoots().assetsDir, project.getProjectPath()));
+    checker = std::make_shared<Checker>(this, project.getAssetRoots().assetsDir, project.getProjectPath());
+    StrippedAssets::setCheck(checker);
+    frameTask = editor::scheduler().every(1.0, [this]() {
+        if (step(kSliceMs)) frameTask.cancel();
+    }, TimeDomain::Frames, TimerOpts{0, false, 0, "Check Build Content in Play"});
     return true;
 }
 
+bool PlayContentCheck::step(double budgetMs) {
+    if (!prep) return true;
+    Prep& p = *prep;
+    Project& project = *p.project;
+    const auto start = std::chrono::steady_clock::now();
+    auto left = [&]() { return budgetMs - std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+    if (!p.uncached && !p.fastKeyed) {
+        p.fastKey = fastKeyOf(project);
+        p.fastKeyed = true;
+        if (left() <= 0) return false;
+    }
+    if (!p.keyed && !p.fastKey.empty()) {
+        // the sources whose literals count: listed again only when the asset database changed
+        if (!p.sourcesListed) {
+            const uint64_t version = project.getAssetDatabase().getVersion();
+            if (!sourcesKnown || sourcesVersion != version || sourcesProject != project.getProjectPath()) {
+                sources.clear();
+                const fs::path projectPath = project.getProjectPath();
+                project.getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
+                    const bool source = info.type == AssetType::Script ||
+                                        (info.type == AssetType::Data && FileUtils::pathFromUtf8(info.path).extension() == ".json");
+                    if (source) sources.push_back(projectPath / FileUtils::pathFromUtf8(info.path));
+                });
+                sourcesVersion = version;
+                sourcesProject = project.getProjectPath();
+                sourcesKnown = true;
+            }
+            p.sourcesListed = true;
+            if (left() <= 0) return false;
+        }
+        PlayContentHash hash{p.stamps};
+        while (p.nextStamp < sources.size()) {
+            hash.add(FileUtils::pathToGenericUtf8(sources[p.nextStamp]));
+            playContentFileStamp(hash, sources[p.nextStamp]);
+            p.nextStamp++;
+            if (p.nextStamp % 32 == 0 && left() <= 0) {
+                p.stamps = hash.value;
+                return false;
+            }
+        }
+        char text[17];
+        std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(hash.value));
+        p.key = p.fastKey + text;
+    }
+    if (!p.keyed) {
+        p.keyed = true;
+        if (!plan || p.key.empty() || p.key != planKey) {
+            if (!p.builder) p.builder = std::make_unique<AssetStrippingPlan::Builder>(project);
+            if (left() <= 0) return false;
+        }
+    }
+    if (p.builder) {
+        if (!p.builder->step(std::max(left(), 0.0))) return false;
+        plan = std::make_shared<const AssetStrippingPlan>(p.builder->take());
+        planKey = p.key;
+        planCount++;
+        p.builder.reset();
+    }
+    std::shared_ptr<BuildContentFilter> filter;
+    if (const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath()))
+        filter = std::make_shared<BuildContentFilter>(profile.get(), labelledAssetPaths(project));
+    prep.reset();
+    if (checker) checker->activate(plan, filter);
+    return true;
+}
+
+bool PlayContentCheck::ready() const {
+    return !prep;
+}
+
 void PlayContentCheck::end() {
+    if (prep) step(std::numeric_limits<double>::infinity());
+    frameTask.cancel();
+    frameTask = TimerHandle();
+    checker.reset();
     StrippedAssets::setCheck(nullptr);
 }
 

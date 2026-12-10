@@ -15,9 +15,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <string>
 
 namespace PlayContentCheckTest_cpp {
@@ -50,6 +52,13 @@ namespace {
             project->setAssetStripping(settings);
         }
 
+        // a Play start with its preparation run to the end, as the editor's frames do
+        bool start(PlayContentCheck& check) {
+            if (!check.begin(*project, "Main")) return false;
+            check.step(std::numeric_limits<double>::infinity());
+            return check.ready();
+        }
+
         // a load the game makes during its frame
         static void gameLoads(const std::string& assetPath) {
             const StrippedAssets::GameScope scope;
@@ -72,11 +81,11 @@ TEST_F(PlayContentCheckTest, PlanIsReusedWhileTheKeyHolds) {
     stripping(AssetStrippingMode::ReferencedOnly);
     PlayContentCheck& check = PlayContentCheck::get();
     const uint64_t before = check.plansMade();
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     EXPECT_TRUE(StrippedAssets::checking());
     check.end();
     EXPECT_FALSE(StrippedAssets::checking());
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     EXPECT_EQ(check.plansMade(), before + 1) << "the second start reuses the plan";
 }
 
@@ -84,19 +93,19 @@ TEST_F(PlayContentCheckTest, KeyChangesWithSettingsAndIndex) {
     project->getAssetIndex().waitUntilReady();
     stripping(AssetStrippingMode::ReferencedOnly);
     PlayContentCheck& check = PlayContentCheck::get();
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     const uint64_t first = check.plansMade();
     // a setting
     AssetStrippingSettings settings = project->getAssetStripping();
     settings.alwaysInclude = {"assets/textures/computed_1.png"};
     project->setAssetStripping(settings);
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     EXPECT_EQ(check.plansMade(), first + 1);
     gameLoads("textures/computed_1.png");
     EXPECT_EQ(check.count(), 0u) << "the new plan ships it";
     // a source whose literals count: its stamp is in the key
     dir.write("scripts/Loader.lua", "local n = 'textures/computed_' .. 1\n-- edited, a longer file now\n");
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     EXPECT_EQ(check.plansMade(), first + 2);
 }
 
@@ -105,7 +114,7 @@ TEST_F(PlayContentCheckTest, WarningNamesReasonAndTraceback) {
     stripping(AssetStrippingMode::ReferencedOnly, {"assets/dev/**"});
     if (!Out::memorySinkId()) Out::startLogging();
     PlayContentCheck& check = PlayContentCheck::get();
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     const uint64_t cursor = Out::lastLogId();
     gameLoads("textures/computed_1.png");
     gameLoads("textures/computed_1.png");
@@ -150,7 +159,7 @@ TEST_F(PlayContentCheckTest, ProfileExclusionsAreChecked) {
     buildprofiles::touch();
     EXPECT_TRUE(PlayContentCheck::strips(*project)) << "Ship All, but the active profile excludes";
     PlayContentCheck& check = PlayContentCheck::get();
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     gameLoads("textures/used_by_lua.png");
     gameLoads("dev/debug.png");
     const std::vector<PlayContentLoad> loads = check.loads();
@@ -177,7 +186,7 @@ TEST_F(PlayContentCheckTest, ListCapsAt500) {
     project->getAssetIndex().waitUntilReady();
     stripping(AssetStrippingMode::ShipAll, {"assets/many/**"});
     PlayContentCheck& check = PlayContentCheck::get();
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     for (int i = 0; i < 520; i++) gameLoads("many/file_" + std::to_string(i) + ".png");
     EXPECT_EQ(check.count(), 520u);
     EXPECT_EQ(check.loads().size(), PlayContentCheck::kMaxLoads);
@@ -189,11 +198,12 @@ TEST_F(PlayContentCheckTest, CachedStartIsCheap) {
     project->getAssetIndex().waitUntilReady();
     stripping(AssetStrippingMode::ReferencedOnly);
     PlayContentCheck& check = PlayContentCheck::get();
-    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_TRUE(start(check));
     const uint64_t plans = check.plansMade();
-    const auto start = std::chrono::steady_clock::now();
+    const auto begun = std::chrono::steady_clock::now();
     ASSERT_TRUE(check.begin(*project, "Main"));
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
+    check.step(std::numeric_limits<double>::infinity());
     EXPECT_EQ(check.plansMade(), plans);
     std::printf("[ PERF ] cached Play start check setup: %.2f ms (budget 2 ms)\n", ms);
     if (editor::test::perfSlack() > 0.0) {
@@ -201,4 +211,114 @@ TEST_F(PlayContentCheckTest, CachedStartIsCheap) {
     }
 }
 
+// Review fix (R29): a load made while the plan is still being prepared is checked once it is ready
+TEST_F(PlayContentCheckTest, LoadsWhilePreparingAreCheckedWhenReady) {
+    project->getAssetIndex().waitUntilReady();
+    stripping(AssetStrippingMode::ReferencedOnly);
+    PlayContentCheck& check = PlayContentCheck::get();
+    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_FALSE(check.ready()) << "the start leaves the key and the plan to the frames";
+    EXPECT_TRUE(StrippedAssets::checking());
+    gameLoads("textures/computed_1.png");
+    gameLoads("textures/used_by_lua.png");
+    EXPECT_EQ(check.count(), 0u) << "nothing is judged before the plan";
+    while (!check.step(PlayContentCheck::kSliceMs)) {}
+    ASSERT_EQ(check.count(), 1u);
+    EXPECT_EQ(check.loads()[0].path, "assets/textures/computed_1.png");
+    EXPECT_EQ(check.loads()[0].reason, "unreferenced");
+    gameLoads("textures/computed_1.png");
+    EXPECT_EQ(check.count(), 1u) << "heard once";
+}
+
+// Review fix (R17, R29): Stop during the preparation finishes it, so the session's list is whole
+TEST_F(PlayContentCheckTest, StopFinishesThePreparation) {
+    project->getAssetIndex().waitUntilReady();
+    stripping(AssetStrippingMode::ReferencedOnly);
+    PlayContentCheck& check = PlayContentCheck::get();
+    ASSERT_TRUE(check.begin(*project, "Main"));
+    ASSERT_FALSE(check.ready());
+    gameLoads("textures/computed_1.png");
+    check.end();
+    EXPECT_TRUE(check.ready());
+    EXPECT_FALSE(StrippedAssets::checking());
+    EXPECT_EQ(check.count(), 1u);
+}
+
+// R29 on a large project: 20,000 textures, 2,000 Lua scripts naming 10 of them each, 200 JSON files.
+// Play's start stays within 2 ms; the first start then makes the plan in slices, every frame under
+// 16 ms; a start whose key holds only recomputes the key, every frame within a slice. Opt-in (about 15 s, mostly writing and loading the project):
+// --gtest_also_run_disabled_tests --gtest_filter=PlayContentCheckBench.* with JASPER_TEST_PERF_SLACK=1
+class PlayContentCheckBench : public editor::test::FileOpsProjectTest {
+protected:
+    static constexpr int kTextures = 20000;
+    static constexpr int kScripts = 2000;
+    static constexpr int kJson = 200;
+
+    void prepare() override {
+        for (int i = 0; i < kTextures; i++) dir.write("assets/textures/t" + std::to_string(i) + ".png", "png");
+        for (int i = 0; i < kScripts; i++) {
+            std::string text;
+            for (int k = 0; k < 10; k++) text += "local t" + std::to_string(k) + " = Texture('textures/t" + std::to_string((i * 10 + k) % kTextures) + ".png')\n";
+            dir.write("scripts/s" + std::to_string(i) + ".lua", text);
+        }
+        for (int i = 0; i < kJson; i++) dir.write("assets/data/d" + std::to_string(i) + ".json", "{\"icon\": \"textures/t" + std::to_string(i) + ".png\"}");
+    }
+
+    void TearDown() override {
+        PlayContentCheck::get().end();
+        FileOpsProjectTest::TearDown();
+    }
+};
+
+TEST_F(PlayContentCheckBench, DISABLED_LargeProjectStarts) {
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    PlayContentCheck& check = PlayContentCheck::get();
+    const uint64_t plans = check.plansMade();
+    struct Start {
+        double begin = 0.0;
+        double slowestFrame = 0.0;
+        double total = 0.0;
+        int frames = 0;
+    };
+    // a start, then one step per editor frame until the plan is ready
+    auto play = [&]() {
+        Start out;
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_TRUE(check.begin(*project, "Main"));
+        out.begin = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        double spent = out.begin;
+        while (!check.ready()) {
+            const auto frame = std::chrono::steady_clock::now();
+            check.step(PlayContentCheck::kSliceMs);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frame).count();
+            out.slowestFrame = std::max(out.slowestFrame, ms);
+            spent += ms;
+            out.frames++;
+        }
+        out.total = spent;
+        check.end();
+        return out;
+    };
+    const Start first = play();
+    EXPECT_EQ(check.plansMade(), plans + 1);
+    const Start cached = play();
+    EXPECT_EQ(check.plansMade(), plans + 1) << "the second start reuses the plan";
+    const int assets = kTextures + kScripts + kJson;
+    std::printf("[bench] Play start check, %d assets, first: start %.2f ms, then %d frames of at most %.2f ms (%.0f ms in all)\n", assets,
+                first.begin, first.frames, first.slowestFrame, first.total);
+    std::printf("[bench] Play start check, %d assets, cached: start %.2f ms, then %d frames of at most %.2f ms (%.1f ms in all)\n", assets,
+                cached.begin, cached.frames, cached.slowestFrame, cached.total);
+    if (editor::test::perfSlack() > 0.0) {
+        // a slice ends after the unit of work that crossed it: a cached start's units are a few
+        // file stamps; a first start's include the asset list and a source read and scanned, kept
+        // within one 60 Hz frame
+        EXPECT_LT(first.begin, 2.0 * editor::test::perfSlack());
+        EXPECT_LT(cached.begin, 2.0 * editor::test::perfSlack());
+        EXPECT_LT(first.slowestFrame, 16.0 * editor::test::perfSlack());
+        EXPECT_LT(cached.slowestFrame, (PlayContentCheck::kSliceMs + 2.0) * editor::test::perfSlack());
+    }
+}
 }  // namespace PlayContentCheckTest_cpp
