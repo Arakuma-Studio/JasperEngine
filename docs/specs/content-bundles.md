@@ -1002,4 +1002,11 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
 
 ## Deviations
 
-None yet.
+- **One pack format for every bundle (R8, R46).** A `.jbundle` is always the new pack version
+  (version 2), clear or encrypted, and so is a protected build's content pack; it is not a
+  `.jpak` v1 with a trailer. Version 2's index carries, per entry, the stored and unpacked sizes,
+  the method, the nonce and the SHA-256, so one reader serves compression, verification and
+  encryption, and the signature covers the header, the envelope and the index (which holds the
+  SHA-256 of every file, the manifest included): the guarantee of R27 and R28 with one small
+  hash at each start. `tools/jpak.py` lists a clear version 2 pack. Unprotected builds keep
+  writing `content.jpak` as version 1.
