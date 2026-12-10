@@ -14,8 +14,9 @@
 //     manifest), then startup protection (BundleState: load, checkStart, then beginStart with the
 //     files the table makes active).
 //  4. The BundleTable of the candidates and this player's capabilities (R25).
-//  5. When a bundle file serves anything: the content layer (BundleContentLayer) in ResourcePack,
-//     and the Lua views (LuaContentViews.h).
+//  5. When a bundle file serves anything: the content layer (BundleContentLayer) in ResourcePack;
+//     and always the Lua views (LuaContentViews.h), so every module has its bundle's identity
+//     before a later mount needs a second copy of it.
 //  6. What runGame applies: the settings that win (R18), the scenes and prefabs bundle files add or
 //     replace (R17), the active base's start scene.
 //

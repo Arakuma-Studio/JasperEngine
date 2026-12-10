@@ -328,10 +328,13 @@ void sessionPublish(BundleSession& session, BundleTable next) {
     if (layer->fileServedCount() > 0 || session.layerInstalled) {
         ResourcePack::setContentLayer(layer.get());
         session.layerInstalled = true;
-        if (!session.luaViews) {
-            session.luaViews = std::make_unique<RuntimeLuaViews>(session);
-            setLuaContentViews(session.luaViews.get());
-        }
+    }
+    // R21: the Lua views from the start of a game with bundles, embedded ones only included: a
+    // module loaded before the views were installed would stay one plain instance for every
+    // bundle, and a bundle mounted later could not get its own copy of it
+    if (!session.luaViews) {
+        session.luaViews = std::make_unique<RuntimeLuaViews>(session);
+        setLuaContentViews(session.luaViews.get());
     }
     session.layers.push_back(std::move(layer));
     session.luaGeneration++;

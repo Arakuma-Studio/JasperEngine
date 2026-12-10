@@ -206,6 +206,11 @@ async def test_bundles_in_a_real_player(ed: Editor):
         real.check_in("menu label=menu-embedded", log)
         real.check_in("menu economy=economy-base shared=shared-base", log)
 
+        def seen(needle: str, log: str) -> None:
+            # on a miss, the game's lines (its prints, the bundles' and every error) rather than the log's head
+            lines = [line for line in log.splitlines() if re.search(r"ERROR|error|Bundles|^menu|^mini|^bonus|^bundle|^private|^mounted", line)]
+            real.check(needle in log, f"{needle!r} not in the game's log:\n" + "\n".join(lines)[-6000:])
+
         def place(**files: Path) -> None:
             folder.mkdir(parents=True, exist_ok=True)
             for leftover in list(folder.glob("*.jbundle")) + [folder / "bundle-state.json"]:
@@ -226,49 +231,49 @@ async def test_bundles_in_a_real_player(ed: Editor):
             log = await play("download", url, mini.name, frames=900)
         finally:
             server.shutdown()
-        real.check_in("mounted minigame scenes=Mini", log)
-        real.check_in("menu economy=economy-base", log)
+        seen("mounted minigame scenes=Mini", log)
+        seen("menu economy=economy-base", log)
         # the embedded module lacks what the minigame uses: the minigame runs its own copy (R21)
-        real.check_in("mini economy=economy-2000 old=old-2000", log)
-        real.check_in("text=mini-only", log)
-        real.check_in("mini texture width=8", log)
+        seen("mini economy=economy-2000 old=old-2000", log)
+        seen("text=mini-only", log)
+        seen("mini texture width=8", log)
 
         # AC5: the same file there before the start
         place(minigame=mini)
         log = await play("play")
-        real.check_in("bundle minigame 2000 file active", log)
-        real.check_in("mini economy=economy-2000 old=old-2000 shared=shared-2000 text=mini-only", log)
-        real.check_in("mini texture width=8", log)
+        seen("bundle minigame 2000 file active", log)
+        seen("mini economy=economy-2000 old=old-2000 shared=shared-2000 text=mini-only", log)
+        seen("mini texture width=8", log)
 
         # AC6: the newer copy of the shared file and module, whichever file comes first
         for first, second in ((("a", bonus), ("b", mini)), (("a", mini), ("b", bonus))):
             place(**{first[0]: first[1], second[0]: second[1]})
             log = await play()
-            real.check_in("menu economy=economy-3000 shared=shared-3000", log)
+            seen("menu economy=economy-3000 shared=shared-3000", log)
 
         # AC7: the minigame uses Economy.oldName, which the newest copy (bonus 3000) lacks: its scene runs its own
         # copy, the bonus scene the newest, and Bundles.list() names the private module
         place(minigame=mini, bonus=bonus)
         log = await play("play")
-        real.check_in("private minigame lua/shared/Economy.lua", log)
-        real.check_in("mini economy=economy-2000 old=old-2000 shared=shared-3000", log)
+        seen("private minigame lua/shared/Economy.lua", log)
+        seen("mini economy=economy-2000 old=old-2000 shared=shared-3000", log)
         log = await play("bonus")
-        real.check_in("bonus economy=economy-3000 shared=shared-3000", log)
+        seen("bonus economy=economy-3000 shared=shared-3000", log)
         # AC7: with ---@single_copy the minigame is not mounted and needs an update
         place(minigame=mini, bonus=single_bonus)
         log = await play("play")
-        real.check_in("bundle minigame 2000 file needs_update", log)
+        seen("bundle minigame 2000 file needs_update", log)
         real.check("mini economy=" not in log, f"the refused bundle's scene did not play: {log[-3000:]}")
 
         # AC6: a newer base replaces the embedded menu at the next start, an older one is ignored
         place(base=older_base)
         log = await play()
-        real.check_in("menu label=menu-embedded", log)
-        real.check_in("bundle base 500 file superseded", log)
+        seen("menu label=menu-embedded", log)
+        seen("bundle base 500 file superseded", log)
         place(base=newer_base)
         log = await play()
-        real.check_in("menu label=menu-4000", log)
-        real.check_in("bundle base 4000 file active", log)
+        seen("menu label=menu-4000", log)
+        seen("bundle base 4000 file active", log)
 
         # AC10: a release player refuses an unsigned bundle
         unsigned = real.scratch.root / "unsigned.jbundle"
@@ -277,18 +282,18 @@ async def test_bundles_in_a_real_player(ed: Editor):
         unsigned.write_bytes(bytes(data[:-80]))
         place(minigame=unsigned)
         log = await play("play")
-        real.check_in("bad_signature", log)
-        real.check_in("is not signed", log)
+        seen("bad_signature", log)
+        seen("is not signed", log)
         real.check("mini economy=" not in log, f"the unsigned bundle's scene did not play: {log[-3000:]}")
 
         # AC11: a base whose menu fails at start is disabled after two starts; the third runs the embedded menu
         place(base=broken_base)
         for start in range(2):
             log = await play()
-            real.check_in("menu is broken", log)
-            real.check_in("counts a failed start", log)
-        real.check_in("is disabled from the next start", log)
+            seen("menu is broken", log)
+            seen("counts a failed start", log)
+        seen("is disabled from the next start", log)
         log = await play()
         real.check("menu is broken" not in log, f"the third start runs the embedded menu: {log[-3000:]}")
-        real.check_in("menu label=menu-embedded", log)
-        real.check_in("bundle base 5000 file disabled", log)
+        seen("menu label=menu-embedded", log)
+        seen("bundle base 5000 file disabled", log)
