@@ -11,6 +11,7 @@
 
 #include "Project.h"
 #include "Stream.h"
+#include "StreamMigrations.h"
 #include "Out.h"
 #include "command/CommandHandle.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -34,7 +35,11 @@ namespace {
 
     using Kind = editor::EntityClipboard::Kind;
 
-    constexpr int CLIPBOARD_VERSION = 1;
+    // 2: rotations by name {x, y, z, w}, as scene format 13 writes them; a version 1 text (an
+    // older editor's) holds them as [w, x, y, z] and is read through the same migration (its
+    // On-Screen Sticks' knobs unclipped too)
+    constexpr int CLIPBOARD_VERSION = 2;
+    constexpr int CLIPBOARD_POSITIONAL_ROTATIONS = 1;
 
     // Parsed clipboard text of one kind
     struct Entry {
@@ -142,10 +147,14 @@ namespace {
         entry.text.assign(text, length);
         try {
             YAML::Node doc = YAML::Load(entry.text);
-            if (!doc.IsMap() || !doc["jasperengine_clipboard"] ||
-                doc["jasperengine_clipboard"].as<int>() != CLIPBOARD_VERSION) {
+            if (!doc.IsMap() || !doc["jasperengine_clipboard"]) {
                 return entry;
             }
+            const int version = doc["jasperengine_clipboard"].as<int>();
+            if (version != CLIPBOARD_VERSION && version != CLIPBOARD_POSITIONAL_ROTATIONS) {
+                return entry;
+            }
+            const bool positionalRotations = version == CLIPBOARD_POSITIONAL_ROTATIONS;
             const std::string kind = doc["kind"] ? doc["kind"].as<std::string>() : std::string();
             const std::string project = doc["project"] ? doc["project"].as<std::string>() : std::string();
             const uint32_t sceneId = doc["scene"] ? doc["scene"].as<uint32_t>() : 0;
@@ -158,6 +167,10 @@ namespace {
                 clip->roots = doc["roots"];
                 if (!clip->roots || !clip->roots.IsSequence() || clip->roots.size() == 0) {
                     return entry;
+                }
+                if (positionalRotations) {
+                    editor::StreamMigrations::nameRotations(clip->roots);
+                    editor::StreamMigrations::unclipStickKnobs(clip->roots);
                 }
                 clip->selectedRoots = std::min<size_t>(clip->roots.size(),
                     doc["selected_roots"] ? doc["selected_roots"].as<size_t>() : clip->roots.size());
@@ -189,6 +202,9 @@ namespace {
                 clip->type = type;
                 clip->entity = doc["entity"] ? doc["entity"].as<Entity>() : NULL_ENTITY;
                 clip->value = doc["value"];
+                if (positionalRotations) {
+                    editor::StreamMigrations::nameRotations(componentName, clip->value);
+                }
                 clip->externalNames = decodeExternalNames(doc["external"]);
                 entry.project = project;
                 entry.componentType = type;

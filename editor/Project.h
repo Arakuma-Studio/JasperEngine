@@ -1139,6 +1139,7 @@ namespace jasperengine::editor{
         std::vector<std::filesystem::path> scriptDirs;  // extra C++ include and source roots
         int cxxStandard;  // C++ standard for Play and exported builds
         ChangedPropertyDefaults changedPropertyDefaults = ChangedPropertyDefaults::Follow;
+        bool sharedScriptModules = false;  // Shared Script Modules (#565): off in every project unless set
         bool physics2DEnabled;  // Box2D in exported builds; Play always has it
         bool physics3DEnabled;  // Jolt in exported builds; Play always has it
         bool runtimeShadersEnabled;  // exported builds compile the shader variants they lack
@@ -2267,6 +2268,14 @@ namespace jasperengine::editor{
         void setChangedPropertyDefaults(ChangedPropertyDefaults mode) { changedPropertyDefaults = mode; }
         ChangedPropertyDefaults getChangedPropertyDefaults() const { return changedPropertyDefaults; }
         bool followsPropertyDefaults() const { return changedPropertyDefaults == ChangedPropertyDefaults::Follow; }
+
+        // what the setting does, where a user decides it (Project Settings, get_project_settings)
+        static constexpr const char* sharedScriptModulesText =
+            "On: an attached script and require() of the same file run it once, so its file-level locals and its class "
+            "table's own fields are shared by every instance and every require() caller; each instance's self fields stay "
+            "its own. Off (the default): every attached instance runs the file for itself.";
+        void setSharedScriptModules(bool shared) { sharedScriptModules = shared; }
+        bool isSharedScriptModules() const { return sharedScriptModules; }
 
         void setPhysics2DEnabled(bool enabled);
         bool isPhysics2DEnabled() const;

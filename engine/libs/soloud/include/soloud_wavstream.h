@@ -65,6 +65,9 @@ namespace SoLoud
 		virtual result seek(double aSeconds, float* mScratch, unsigned int mScratchSize);
 		virtual result rewind();
 		virtual bool hasEnded();
+		// JasperEngine local patch: a held voice counts its frames, and seeks once when it is mixed again
+		virtual bool skipHeld(unsigned int aFrames);
+		virtual void applyHeld(float *aScratch, unsigned int aScratchSize);
 		virtual ~WavStreamInstance();
 	};
 

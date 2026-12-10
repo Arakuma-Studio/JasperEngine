@@ -4265,6 +4265,22 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        {
+            Setting s;
+            s.key = "scripting.shared_script_modules";
+            s.type = "bool";
+            s.description = Project::sharedScriptModulesText;
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->isSharedScriptModules()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_boolean()) {
+                    error = "must be true or false";
+                    return false;
+                }
+                if (apply) ctx.project()->setSharedScriptModules(value.get<bool>());
+                return true;
+            };
+            add(s);
+        }
         for (const bool lua : {true, false}) {
             Setting s;
             s.key = lua ? "scripting.lua_dir" : "editor.assets_dir";
@@ -4710,6 +4726,24 @@ std::vector<Setting> mcpSettingsTable() {
                 if (!readBool(value, b, error)) return false;
                 if (apply) {
                     AppSettings::setNetworkOffline(b);
+                    AppSettings::saveSettings();
+                }
+                return true;
+            };
+            add(s);
+        }
+        {
+            Setting s;
+            s.key = "preferences.network.check_for_updates";
+            s.type = "bool";
+            s.preference = true;
+            s.description = "General: a published nightly editor says when a newer nightly is out (editor_status update).";
+            s.get = [](SettingsContext&) { return Json(AppSettings::getCheckForUpdates()); };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                bool b;
+                if (!readBool(value, b, error)) return false;
+                if (apply) {
+                    AppSettings::setCheckForUpdates(b);
                     AppSettings::saveSettings();
                 }
                 return true;
@@ -5361,6 +5395,7 @@ const Placement placements[] = {
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},
     {"scripting.changed_property_defaults", "Scripting", "", "Changed Property Defaults", "lua script property default keep follow serialized value"},
+    {"scripting.shared_script_modules", "Scripting", "", "Shared Script Modules", "lua require module chunk singleton local static shared state"},
     {"editor.version_control_files", "Editor", "Version Control", "Version Control Files", "git gitignore gitattributes vcs"},
     {"editor.vcs.provider", "Editor", "Version Control", "Provider", "git svn subversion vcs repository"},
     {"editor.vcs.lfs", "Editor", "Version Control", "Git LFS", "lfs large files lockable binaries"},
@@ -5404,6 +5439,7 @@ const Placement placements[] = {
     {"preferences.error_pause", "General", "Console", "Error Pause", "console"},
     {"preferences.simulate_touch", "General", "Game View", "Simulate Touch", "game view mouse finger"},
     {"preferences.network.offline", "General", "Network", "Offline", "network internet offline proxy lospec download http"},
+    {"preferences.network.check_for_updates", "General", "Network", "Check for Updates", "update updates new version nightly release download"},
     {"preferences.pixel_art.agent_edit_highlight", "Pixel Art", "", "Highlight Agent Edits", "sprite preview agent mcp outline changed pixels"},
     {"preferences.default_export_dir", "General", "", "Default Build Directory", "output export"},
     {"preferences.sound_browser_autoplay", "General", "Sound Browser", "Auto-play", "sound browser audition select play"},

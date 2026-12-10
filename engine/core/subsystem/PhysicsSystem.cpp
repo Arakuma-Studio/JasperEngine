@@ -5368,9 +5368,14 @@ void PhysicsSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
 
 #ifdef JASPERENGINE_PHYSICS_3D
 // a script may move a controller before the first step: its CharacterVirtual needs the world
-int PhysicsSystem::moveCharacter(Entity entity, const Vector3& motion){
+int PhysicsSystem::moveCharacter(Entity entity, const Vector3& motion, Vector3* remaining){
     ensureWorld3D();
-    return characters3D->move(entity, motion);
+    return characters3D->move(entity, motion, remaining);
+}
+
+int PhysicsSystem::moveCharacterKinematic(Entity entity, const Vector3& motion, Vector3* remaining){
+    ensureWorld3D();
+    return characters3D->moveKinematic(entity, motion, remaining);
 }
 
 bool PhysicsSystem::simpleMoveCharacter(Entity entity, const Vector3& speed){
