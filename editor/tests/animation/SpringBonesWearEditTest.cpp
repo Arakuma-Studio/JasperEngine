@@ -202,10 +202,13 @@ TEST_F(SpringBonesWearProject, WearingChangesNothingSaved) {
         sc->setEntityName(entity, name);
         sc->addComponent<Transform>(entity, {});
         sc->addEntityChild(parent, entity, false);
+        scene->entities.push_back(entity);
         return entity;
     };
     auto skinned = [&](const std::string& name, const std::vector<std::string>& bones, std::vector<Entity>& made) {
         const Entity root = model(name);
+        // GameObjects of the scene, so a save writes them
+        scene->entities.push_back(root);
         Entity parent = root;
         for (const std::string& b : bones) made.push_back(parent = bone(parent, b));
         const Entity meshEntity = bone(root, name + "Mesh");
@@ -228,9 +231,6 @@ TEST_F(SpringBonesWearProject, WearingChangesNothingSaved) {
     const Entity hero = skinned("Hero", {"Hips", "Spine"}, heroBones);
     const Entity coat = skinned("Coat", {"Hips", "Spine", "Tail"}, coatBones);
     sc->getComponent<ModelComponent>(coat).rootBoneSource = hero;
-    // both models are GameObjects of the scene, so a save writes them and their bones
-    scene->entities.push_back(hero);
-    scene->entities.push_back(coat);
     const std::string before = YAML::Dump(Stream::encodeSceneProject(project.get(), scene));
     ASSERT_NE(before.find("Tail"), std::string::npos) << "the save holds the outfit's bones";
     sc->getSystem<MeshSystem>()->updateWear();
