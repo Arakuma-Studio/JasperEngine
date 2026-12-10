@@ -9,10 +9,12 @@
 #include "Log.h"
 #include "SokolAsyncCreate.h"
 #include "SokolCmdQueue.h"
+#include "SokolPassRecorder.h"
 #include "SokolPipelineCache.h"
 #include "SokolShader.h"
 #include "SokolSystem.h"
 #include "Engine.h"
+#include "render/DrawSource.h"
 #include "render/SystemRender.h"
 #include "render/ViewDrawMode.h"
 #include "profiler/Profile.h"
@@ -1649,6 +1651,8 @@ namespace {
         uint32_t variantPipeline = SG_INVALID_ID;  // its pipeline of this draw's type
         int objectSlot = -1;
         float lodFade = 0.0f;
+        // the GameObject it draws for (render/DrawSource.h), back in place when it is submitted
+        DrawSource source;
 
         void reset(SokolObject* drawing, sg_pipeline drawPipeline){
             object = drawing;
@@ -1970,6 +1974,7 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
     draw.variant = object->nextBatchVariant;
     draw.objectSlot = object->nextBatchObjectSlot;
     draw.lodFade = object->nextBatchLodFade;
+    draw.source = drawsource::current;
     object->nextBatchVariant = nullptr;
     draw.variantPipeline = (draw.variant && draw.pipelineIndex >= 0 && draw.pipelineIndex < SokolObject::PIPELINE_TYPES)
         ? draw.variant->pipelines[draw.pipelineIndex].id : (uint32_t)SG_INVALID_ID;
@@ -2034,6 +2039,8 @@ void SokolDrawBatch::flush(){
     state.headOpen = false;
     HeldDraw& head = state.head;
     const uint32_t count = state.heldInstances;
+    // the batch is its first object's (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope source(head.source);
     if (count == 1){
         drawHeld(head);
         return;
@@ -2080,8 +2087,13 @@ void SokolDrawBatch::flush(){
         SokolSystem::countSkippedDraw();
         return;
     }
-    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count))
+    if (drawsource::recording)
+        SokolPassRecorder::annotateNextDraw((uint16_t)std::min<uint32_t>(count, UINT16_MAX), 0);
+    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count)){
+        if (drawsource::recording)
+            SokolPassRecorder::annotateNextDraw(0, 0);
         return;
+    }
     Engine::addDrawStats(count, trianglesOf(head.primitive, head.count) * count, (uint64_t)head.count * count);
     state.frame.instancedDraws++;
     state.frame.batchedInstances += count;

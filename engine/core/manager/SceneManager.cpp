@@ -7,6 +7,7 @@
 #include "Log.h"
 #include "System.h"
 #include "diag/Journal.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/PerfSampler.h"
 #include "memory/HeapTrim.h"
 #include "subsystem/RenderSystem.h"
@@ -224,6 +225,9 @@ void SceneManager::runFactory(uint32_t id) {
     }
 
     std::vector<Scene*> unloading;
+    // the Load Profiler's phases (docs/specs/profiler-attribution.md R14): the old scenes' teardown,
+    // the new stack's build (read, deserialize, scripts' init), then its assets loading over frames
+    loadtiming::phase("Unload");
     for (Scene* scene : previous) {
         if (scene != persistentScene && std::find(loadingScenes.begin(), loadingScenes.end(), scene) == loadingScenes.end()) {
             unloading.push_back(scene);
@@ -240,7 +244,9 @@ void SceneManager::runFactory(uint32_t id) {
     // Unity: the old scenes' onDisable and onDestroy, before the new scenes' init (a singleton
     // clearing itself in onDestroy does not clobber the new one)
     ScriptRuntime::unloadScenes(unloading);
+    loadtiming::phase("Build Scenes");
     loadFactory();
+    loadtiming::phase("Load Assets", false);
     unloadingScenes = std::move(nestedUnloading);
     factoryRunning = nested;
 
@@ -265,6 +271,9 @@ bool SceneManager::loadScene(uint32_t id) {
         return false;
     }
     warnOutsideBuildProfile(id);
+    // timed from the request (the Load Profiler); its reads are not late
+    loadtiming::beginLoad(loadtiming::Kind::Scene, getSceneName(id));
+    loadtiming::setSceneLoadActive(true);
 
     // input callbacks run between frames, but still inside the scenes being replaced; a
     // script's init asking from inside a load factory (the first scene's, before any frame and
@@ -293,6 +302,7 @@ void SceneManager::applyPendingLoad() {
     uint32_t id = *pendingId;
 
     if (loadingState != LoadingState::Covering && canShowLoadingScene(id) && addChildScene(loadingSceneId)) {
+        loadtiming::phase("Cover", false);
         raiseLoadingScene();
         loadingSceneShown = true;
         loadingSceneReady = false;
@@ -473,6 +483,7 @@ bool SceneManager::isCoveredByLoading(Scene* scene) {
 }
 
 void SceneManager::setCurrentScene(uint32_t id) {
+    loadtiming::setSceneLoadActive(true);
     pendingId.reset();
     currentId = id;
     Engine::markLevelLoad();
@@ -784,7 +795,11 @@ void SceneManager::updatePreloads() {
 }
 
 void SceneManager::updateLoading() {
-    updatePreloads();
+    {
+        // a preload the game asked for: its reads are not late
+        const loadtiming::ContextScope requested;
+        updatePreloads();
+    }
 
     if (loadingState == LoadingState::None) return;
 
@@ -817,6 +832,7 @@ void SceneManager::updateLoading() {
         }
 
         loadingState = LoadingState::Loaded;
+        loadtiming::markLoaded();
         {
             const std::string loaded = getSceneName(currentId);
             const diag::journal::Field fields[] = {{"ms", static_cast<int64_t>((now - journalLoadStart) * 1000.0)},
@@ -836,6 +852,7 @@ void SceneManager::updateLoading() {
         loadingSceneShown = false;
     }
     loadingState = LoadingState::None;
+    loadtiming::setSceneLoadActive(false);
 
     // the new scenes hold their own files now
     cancelPreload(currentId);
@@ -854,6 +871,8 @@ bool SceneManager::addChildScene(uint32_t id) {
 #if JASPERENGINE_AUDIO_CAPTURE
     if (AudioMarkers::isEnabled()) AudioMarkers::sceneLoad(entry->name, "add");
 #endif
+    // an additive load the game asked for: its reads are not late
+    const loadtiming::ContextScope requested;
 
     // The factory runs scripts, which can register scenes and reallocate entries
     std::vector<uint32_t> sceneIds = entry->sceneIds;

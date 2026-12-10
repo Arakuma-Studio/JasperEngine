@@ -228,10 +228,16 @@ namespace {
         // a new block's osize is its type tag, not a size
         const size_t oldSize = ptr ? osize : 0;
         if (nsize == 0 || result){
-            if (nsize > oldSize)
+            if (nsize > oldSize){
                 luaHeapBytes().add(nsize - oldSize, ptr ? 0 : 1);
-            else if (oldSize > nsize)
+#if JASPERENGINE_PROFILER
+                // GC Alloc of the profiler scope open now (docs/specs/profiler-attribution.md R1)
+                if (profiler::isEnabled())
+                    profiler::noteAlloc(nsize - oldSize, ptr == nullptr);
+#endif
+            }else if (oldSize > nsize){
                 luaHeapBytes().subtract(oldSize - nsize, nsize == 0 ? 1 : 0);
+            }
         }
         return result;
     }

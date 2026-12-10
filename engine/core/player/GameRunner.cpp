@@ -25,6 +25,7 @@
 #include "pixelart/BitmapTextCache.h"
 #include "pixelart/ScreenTransition.h"
 #include "player/ContentManifest.h"
+#include "profiler/LoadTiming.h"
 #include "player/RunControl.h"
 #include "registry/PhysicsLayers.h"
 #include "registry/SortingLayers.h"
@@ -107,12 +108,19 @@ namespace {
                 made.push_back(id);
             }
         }
+        // a load's Build Scenes in two (docs/specs/profiler-attribution.md R14); an additive stack's
+        // build is not a phase of the load under way
+        const bool timed = SceneManager::isFactoryRunning();
+        if (timed && !made.empty())
+            loadtiming::phase("Read Scenes");
         for (uint32_t id : made) {
             const GameScene* info = state.game.findScene(id);
             std::string error;
             if (!info || !CookedSceneLoader::loadScene(state.slots[id], state.contentUrl + info->file, &error))
                 Log::error("Scene %u: %s", id, info ? error.c_str() : "not in game.json");
         }
+        if (timed && !made.empty())
+            loadtiming::phase("Start Scripts");
         for (uint32_t id : made) initSceneScripts(state.slots[id]);
     }
 

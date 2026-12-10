@@ -45,6 +45,10 @@ namespace jasperengine {
         unsigned int open(unsigned char *aData, unsigned int aDataLength, bool aCopy=false, bool aTakeOwnership=true);
         unsigned int open(const char *aFilename);
         unsigned int open(File *aFile);
+
+    private:
+        // open(const char*) without the asset read record
+        unsigned int openPath(const char *aFilename);
     };
     
 }

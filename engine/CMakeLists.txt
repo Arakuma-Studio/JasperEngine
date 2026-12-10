@@ -1983,6 +1983,7 @@ set(JASPERENGINE_SRCS
     core/render/LineRibbonBuilder.cpp
     core/render/LodFade.cpp
     core/render/ObjectRender.cpp
+    core/render/RenderCost.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp
@@ -2186,6 +2187,7 @@ set(JASPERENGINE_SRCS
     core/profiler/EngineProfiling.cpp
     core/profiler/FrameTimes.cpp
     core/profiler/GpuMemory.cpp
+    core/profiler/LoadTiming.cpp
     core/profiler/PerfSampler.cpp
     core/profiler/Profiler.cpp
     core/profiler/ThreadCpuClock.cpp

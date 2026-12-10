@@ -16,6 +16,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "profiler/FrameTimes.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/PerfSampler.h"
 #include "profiler/Profile.h"
 #include "render/SystemRender.h"
@@ -150,6 +151,16 @@ namespace {
                 break;
             }
         }
+#if JASPERENGINE_PROFILER
+        // GC Alloc of the last recorded frame, while the profiler records
+        if (profiler::isEnabled() && profiler::frameCount() > 0){
+            const profiler::Frame* recorded = profiler::frameAt(profiler::frameCount() - 1);
+            lua_pushinteger(L, (lua_Integer)recorded->gcAllocBytes);
+            lua_setfield(L, -2, "gcAllocBytes");
+            lua_pushinteger(L, (lua_Integer)recorded->gcAllocCount);
+            lua_setfield(L, -2, "gcAllocCalls");
+        }
+#endif
         // with Profiler.gpuTiming: the passes of the newest frame whose GPU times all arrived
         if (luaGpuTiming){
             const PassList list = SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, true);
@@ -169,6 +180,46 @@ namespace {
                 lua_setfield(L, -2, "gpuPasses");
             }
         }
+        return 1;
+    }
+
+    // Profiler.lastLoadTiming(): the last load that reached its first frame (the Load Profiler,
+    // docs/specs/profiler-attribution.md R27); a release build keeps its kind, scene and first frame
+    int luaLastLoadTiming(lua_State* L){
+        loadtiming::LoadRecord record;
+        if (!loadtiming::lastLoad(record)){
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_createtable(L, 0, 8);
+        lua_pushstring(L, loadtiming::kindName(record.kind));
+        lua_setfield(L, -2, "kind");
+        lua_pushstring(L, record.scene.c_str());
+        lua_setfield(L, -2, "scene");
+        lua_pushnumber(L, record.firstFrameMs);
+        lua_setfield(L, -2, "firstFrameMs");
+#if JASPERENGINE_PROFILER
+        lua_pushnumber(L, record.totalMs);
+        lua_setfield(L, -2, "totalMs");
+        lua_pushnumber(L, record.mainStallMs);
+        lua_setfield(L, -2, "mainStallMs");
+        if (record.settledMs >= 0.0){
+            lua_pushnumber(L, record.settledMs);
+            lua_setfield(L, -2, "settledMs");
+        }
+        lua_createtable(L, (int)record.phases.size(), 0);
+        for (size_t i = 0; i < record.phases.size(); i++){
+            lua_createtable(L, 0, 3);
+            lua_pushstring(L, record.phases[i].name.c_str());
+            lua_setfield(L, -2, "name");
+            lua_pushnumber(L, record.phases[i].startMs);
+            lua_setfield(L, -2, "startMs");
+            lua_pushnumber(L, record.phases[i].ms);
+            lua_setfield(L, -2, "ms");
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
+        lua_setfield(L, -2, "phases");
+#endif
         return 1;
     }
 
@@ -385,6 +436,7 @@ void LuaBinding::registerProfilerClasses(lua_State* L){
         {"sample", luaSample},
         {"counter", luaCounter},
         {"frameStats", luaFrameStats},
+        {"lastLoadTiming", luaLastLoadTiming},
         {nullptr, nullptr},
     };
     luaL_newlib(L, functions);

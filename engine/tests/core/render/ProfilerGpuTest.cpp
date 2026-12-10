@@ -11,6 +11,7 @@
 #include "object/Primitive.h"
 #include "profiler/GpuMemory.h"
 #include "profiler/Profile.h"
+#include "render/RenderCost.h"
 #include "render/SystemRender.h"
 #include "subsystem/RenderSystem.h"
 #include "sokol/SokolCmdQueue.h"
@@ -22,6 +23,9 @@
 #include "sokol_gfx.h"
 
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <thread>
 
 namespace ProfilerGpuTest_cpp {
 
@@ -142,6 +146,39 @@ TEST_F(PassRecorderGpu, ListsTheFramePassesInOrder){
             EXPECT_GT(pass.width, 0) << pass.label;
         }
     }
+}
+
+// Render Cost (docs/specs/profiler-attribution.md AC7): while a lease records draws, each draw
+// names the GameObject it is for, and the rolled-up rows add up to the passes; the lease ends
+TEST_F(PassRecorderGpu, DrawsCarryTheirGameObject){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(render());
+    SystemRender::leaseDrawList(0.25);
+    GpuEnvironment::drawFrames(2);
+    const PassList list = SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
+    ASSERT_FALSE(list.draws.empty());
+    const RenderCostFrame cost = RenderCost::build(list);
+    const RenderCostRow* row = nullptr;
+    for (const RenderCostRow& candidate : cost.rows){
+        if (candidate.scene == &scene && candidate.entity == plane.getEntity())
+            row = &candidate;
+    }
+    ASSERT_TRUE(row) << cost.rows.size() << " rows";
+    EXPECT_GE(row->draws, 1u);
+    EXPECT_GE(row->triangles, 2u);
+    uint32_t draws = cost.unattributed.allDraws();
+    uint64_t triangles = cost.unattributed.triangles;
+    for (const RenderCostRow& candidate : cost.rows){
+        draws += candidate.allDraws();
+        triangles += candidate.triangles;
+    }
+    EXPECT_EQ(draws, cost.draws);
+    EXPECT_EQ(triangles, cost.triangles);
+
+    // after the lease: totals only
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).draws.size() > 0);
 }
 
 TEST(VramTrackerGpu, CreateDestroyBalances){

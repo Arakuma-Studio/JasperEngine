@@ -12,10 +12,28 @@
 ---@field fps number
 ---@field gpuMs? number # the game frame's GPU time, while GPU timing runs (it arrives a few frames late)
 ---@field gpuPasses? ProfilerGpuPass[] # with Profiler.gpuTiming: the passes of the newest timed frame
+---@field gcAllocBytes? integer # while the profiler records: the Lua memory the last recorded frame allocated (GC Alloc)
+---@field gcAllocCalls? integer # ... and its new allocations
 
 ---One render pass's GPU time (Profiler.frameStats().gpuPasses)
 ---@class ProfilerGpuPass
 ---@field name string # the pass label, as get_gpu_passes names it
+---@field ms number
+
+---The last load's timing (Profiler.lastLoadTiming): a scene load from its request, or the startup
+---@class ProfilerLoadTiming
+---@field kind string # "scene" or "startup" (a player's launch; Play's start in the editor)
+---@field scene string
+---@field firstFrameMs number # to the end of the first frame drawn after the load (release builds keep this alone)
+---@field totalMs? number # to the scenes loaded
+---@field mainStallMs? number # the main thread's time in the load's own phases and blocked reads
+---@field settledMs? number # to the frame nothing was left uploading or loading (absent: not within 10 s)
+---@field phases? ProfilerLoadPhase[]
+
+---One phase of a load (Profiler.lastLoadTiming().phases)
+---@class ProfilerLoadPhase
+---@field name string # Engine Init, Project Init, Play Start, Cover, Unload, Build Scenes, Read Scenes, Start Scripts, Load Assets, Renderer Setup, First Frame
+---@field startMs number # from the load's request
 ---@field ms number
 
 ---The CPU profiler (Window > Analysis > Profiler). Samples are scopes in the profiler's CPU
@@ -48,3 +66,7 @@ function Profiler.counter(name, value) end
 ---The last frame's draw calls, instances, triangles, CPU ms, fps and (while timed) GPU ms
 ---@return ProfilerFrameStats
 function Profiler.frameStats() end
+
+---The timing of the last load that reached its first frame, or nil before any
+---@return ProfilerLoadTiming?
+function Profiler.lastLoadTiming() end

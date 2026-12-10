@@ -22,7 +22,9 @@ namespace jasperengine{
     // baked receivers by their bake (the other meshes in a flat slate): Baked Shadow Mask their
     // coverage in grey (the selected Mixed light's alone, RenderSystem::setBakedViewLight),
     // Lightmap Texel Density a checker of their texels tinted blue (dense) to red (sparse), Baked
-    // Bounce their summed bounce light alone. Saved by name: append only
+    // Bounce their summed bounce light alone. Render Cost (docs/specs/profiler-attribution.md R21)
+    // tints each mesh by what it cost the view's previous frame (RenderCostMetric). Saved by
+    // name: append only
     enum class ViewDrawMode : uint8_t{
         SHADED,
         WIREFRAME,
@@ -32,7 +34,8 @@ namespace jasperengine{
         VERTEX_COLOR,
         BAKED_SHADOW_MASK,
         LIGHTMAP_TEXEL_DENSITY,
-        BAKED_BOUNCE
+        BAKED_BOUNCE,
+        RENDER_COST
     };
 
     // What the Vertex Color Draw Mode shows: the colour, or one channel as grey (A over a

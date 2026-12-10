@@ -44,6 +44,9 @@ namespace jasperengine{
         static const PassRecord* lastEndedPass();
         // the draw list (R11) of the passes from now (a capture, the Frame Debugger)
         static void setDrawListEnabled(bool enabled);
+        // records draws for `seconds` from now too (SystemRender::leaseDrawList)
+        static void leaseDrawList(double seconds);
+        // draws are being recorded (the switch or a lease, as of the current pass)
         static bool isDrawListEnabled();
         // the next draw is a batch of `items` objects whose first did not join the draw before
         // it for `reason` (DrawRecord::batchItems, batchBreak); only kept with the draw list

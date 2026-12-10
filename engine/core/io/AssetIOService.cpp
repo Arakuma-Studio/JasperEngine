@@ -18,6 +18,7 @@
 #include "io/File.h"
 #include "io/FileData.h"
 #include "jobs/detail/Scheduler.h"
+#include "profiler/LoadTiming.h"
 #include "thread/ThreadUtil.h"
 #include "jobs/detail/TimedWait.h"
 
@@ -58,6 +59,9 @@ namespace jasperengine { namespace detail {
         bool rejected = false;
         // the gate a reader's slot comes from (set when the request is queued)
         jobs::BackgroundGate* gate = nullptr;
+        // the submitting thread's load context (docs/specs/profiler-attribution.md R10): whether
+        // the game asked for it outside a load, and the load it is part of
+        loadtiming::ReadContext loadContext;
 
         // ExternalGate::help: a waiter runs the queued read itself
         static bool helpImpl(jobs::detail::ExternalGate* gate){
@@ -191,8 +195,18 @@ void jasperengine::detail::ioTakeBytes(IoRequest* request, std::vector<uint8_t>&
         throw AssetIOError("Asset read rejected: AssetIOService not running: " + request->request.path);
     // no reader threads: the read is part of the continuation, whose CancelToken readFile polls
     std::string error;
+#if JASPERENGINE_PROFILER
+    const bool timed = loadtiming::isRecording();
+    const uint64_t start = timed ? loadtiming::nowNs() : 0;
+#endif
     if (!AssetIOService::readFile(request->request.path, request->request.offset, request->request.size, bytes, error))
         throw AssetIOError(error);
+#if JASPERENGINE_PROFILER
+    if (timed){
+        const double ms = (double)(loadtiming::nowNs() - start) / 1.0e6;
+        loadtiming::noteRead(request->request.path.c_str(), bytes.size(), start, ms, jobs::isMainThread() ? ms : 0.0, true, request->loadContext);
+    }
+#endif
 }
 
 void jasperengine::detail::ioPublish(AssetIOService* service, IoRequest* io, jobs::detail::TaskState* task){
@@ -209,6 +223,10 @@ void jasperengine::detail::ioPublish(AssetIOService* service, IoRequest* io, job
         service->system = &jobs::system();
     jobs::detail::Scheduler* scheduler = schedulerOf(service->system);
     io->id = service->nextId.fetch_add(1, std::memory_order_relaxed);
+#if JASPERENGINE_PROFILER
+    if (loadtiming::isRecording())
+        io->loadContext = loadtiming::currentContext();
+#endif
     bool gated = false;
     {
         std::lock_guard<std::mutex> lock(service->mutex);
@@ -431,7 +449,6 @@ bool AssetIOService::helpRead(IoRequest* io){
 }
 
 void AssetIOService::execute(IoRequest* io, bool holdsSlot){
-    (void)holdsSlot;
     if (io->isDead()){
         fail(io, AssetIOService::cancelledError(), true);
         return;
@@ -455,6 +472,19 @@ void AssetIOService::execute(IoRequest* io, bool holdsSlot){
         fail(io, AssetIOService::cancelledError(), true);
         return;
     }
+#if JASPERENGINE_PROFILER
+    // the asset read (docs/specs/profiler-attribution.md R9): a waiter that ran it on the main
+    // thread (helpRead, no reader slot) blocked the main thread the whole time
+    if (loadtiming::isRecording()){
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        const uint64_t ns = loadtiming::nowNs();
+        const uint64_t startNs = ns > (uint64_t)(ms * 1.0e6) ? ns - (uint64_t)(ms * 1.0e6) : 0;
+        loadtiming::noteRead(io->request.path.c_str(), data.size(), startNs, ms, (!holdsSlot && jobs::isMainThread()) ? ms : 0.0, true,
+                             io->loadContext);
+    }
+#else
+    (void)holdsSlot;
+#endif
     io->bytes = std::move(data);
     io->hasBytes.store(true, std::memory_order_release);
     io->state.store((int)IoState::Done, std::memory_order_release);
@@ -593,6 +623,8 @@ bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t
 
 bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t size,
                               std::vector<uint8_t>& out, std::string& error, const IoRequest* io){
+    // the read is recorded once, by whoever asked the service (not again by Data::open)
+    const loadtiming::SuppressScope notAgain;
     out.clear();
     error.clear();
     if (size > 0){

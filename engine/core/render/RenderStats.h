@@ -83,9 +83,15 @@ namespace jasperengine{
         uint32_t instances = 0;
         uint32_t baseElement = 0;
         // Dynamic Batching: the objects this draw drew (0: not a batch draw), and why its first
-        // one did not join the draw before it (a BatchBreak, 0: it did or it is not a batch draw)
+        // one did not join the draw before it (a BatchBreak, 0: it did or it is not a batch draw);
+        // automatic GPU instancing: the objects its instances are
         uint16_t batchItems = 0;
         uint8_t batchBreak = 0;
+        // the GameObject it is for (render/DrawSource.h; a batch's first; 0: none) and its scene
+        // (a Scene*, never dereferenced from here), and the triangles it drew
+        uint32_t entity = 0;
+        const void* scene = nullptr;
+        uint32_t triangles = 0;
     };
 
     // the GPU timer of the device (sokol_gpu_timer.h)

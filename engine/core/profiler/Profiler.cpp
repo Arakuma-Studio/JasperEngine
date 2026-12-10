@@ -8,6 +8,7 @@
 #include "FrameTimes.h"
 #include "GpuMemory.h"
 #include "io/AtomicFile.h"
+#include "jobs/JobSystem.h"
 
 #include "json.hpp"
 
@@ -210,6 +211,10 @@ namespace {
     constexpr uint32_t KIND_BEGIN = 0u;
     constexpr uint32_t KIND_END = 1u << 31;
     constexpr uint32_t NAME_MASK = ~KIND_END;
+    // GC Alloc since the thread's previous event: an end event with this bit, the new blocks in
+    // the low bits and the bytes in aux (an end's low bits are otherwise 0)
+    constexpr uint32_t KIND_ALLOC = 1u << 30;
+    constexpr uint32_t ALLOC_COUNT_MASK = KIND_ALLOC - 1;
 
     struct Event {
         uint64_t ns;
@@ -222,6 +227,8 @@ namespace {
         uint32_t nameId;
         uint64_t startNs;
         uint16_t flags;
+        uint64_t allocBytes = 0;
+        uint32_t allocCount = 0;
     };
 
     struct ThreadBuffer {
@@ -237,6 +244,8 @@ namespace {
         // the main thread's
         std::vector<OpenScope> stack;
         std::vector<Interval> intervals;
+        uint64_t frameAllocBytes = 0;                  // GC Alloc drained this frame
+        uint32_t frameAllocCount = 0;
         ~ThreadBuffer(){ delete[] events; }
     };
 
@@ -258,6 +267,8 @@ namespace {
     struct ThreadLocal {
         ThreadBuffer* buffer = nullptr;
         std::string pendingName;                       // setThreadName before the first event
+        uint64_t pendingAllocBytes = 0;                // noteAlloc since the last event
+        uint32_t pendingAllocCount = 0;
         ~ThreadLocal(){
             if (buffer)
                 buffer->exited.store(true, std::memory_order_release);
@@ -301,6 +312,25 @@ namespace {
         t.generation++;
         threadLocal.buffer = buffer;
         return buffer;
+    }
+
+    // the thread's GC Alloc since its last event, as an event before the next one; `reserved`:
+    // the slots it must leave (this event's and the ends of the scopes still open). Left pending
+    // when the ring has no room: it goes with a later event.
+    void writeAlloc(ThreadBuffer* buffer, uint64_t reserved){
+        ThreadLocal& local = threadLocal;
+        if (local.pendingAllocBytes == 0 && local.pendingAllocCount == 0)
+            return;
+        const uint64_t head = buffer->head.load(std::memory_order_relaxed);
+        const uint64_t tail = buffer->tail.load(std::memory_order_acquire);
+        if (head - tail + reserved + 1 > buffer->capacity)
+            return;
+        const uint32_t bytes = (uint32_t)std::min<uint64_t>(local.pendingAllocBytes, UINT32_MAX);
+        const uint32_t count = std::min<uint32_t>(local.pendingAllocCount, ALLOC_COUNT_MASK);
+        buffer->events[head & buffer->mask] = {readTicks(), KIND_END | KIND_ALLOC | count, bytes};
+        buffer->head.store(head + 1, std::memory_order_release);
+        local.pendingAllocBytes -= bytes;
+        local.pendingAllocCount -= count;
     }
 
     // ---- monitors
@@ -435,6 +465,15 @@ namespace {
                 break;   // the next frame's: a ring is in time order
             if ((event.nameKind & KIND_END) == 0){
                 buffer->stack.push_back({event.nameKind & NAME_MASK, eventNs, 0});
+            }else if (event.nameKind & KIND_ALLOC){
+                // the scope open when it allocated, else the frame only
+                const uint32_t count = event.nameKind & ALLOC_COUNT_MASK;
+                buffer->frameAllocBytes += event.aux;
+                buffer->frameAllocCount += count;
+                if (!buffer->stack.empty()){
+                    buffer->stack.back().allocBytes += event.aux;
+                    buffer->stack.back().allocCount += count;
+                }
             }else if (!buffer->stack.empty()){
                 const OpenScope open = buffer->stack.back();
                 buffer->stack.pop_back();
@@ -445,6 +484,8 @@ namespace {
                     interval.nameId = open.nameId;
                     interval.depth = (uint16_t)buffer->stack.size();
                     interval.flags = open.flags;
+                    interval.allocBytes = (uint32_t)std::min<uint64_t>(open.allocBytes, UINT32_MAX);
+                    interval.allocCount = open.allocCount;
                     buffer->intervals.push_back(interval);
                 }
             }
@@ -647,6 +688,8 @@ void setNameCategory(uint32_t nameId, Category category){
 
 bool beginScope(uint32_t nameId){
     ThreadBuffer* buffer = threadLocal.buffer ? threadLocal.buffer : createBuffer();
+    // what the parent allocated so far is the parent's (room for the begin and every end)
+    writeAlloc(buffer, buffer->openDepth + 2);
     const uint64_t head = buffer->head.load(std::memory_order_relaxed);
     const uint64_t tail = buffer->tail.load(std::memory_order_acquire);
     // room for this begin and the end of every scope still open (ends are never dropped)
@@ -664,10 +707,19 @@ void endScope(){
     ThreadBuffer* buffer = threadLocal.buffer;
     if (!buffer || buffer->openDepth == 0)
         return;
+    // (the ends of the open scopes, this one's included, are already reserved)
+    writeAlloc(buffer, buffer->openDepth);
     const uint64_t head = buffer->head.load(std::memory_order_relaxed);
     buffer->events[head & buffer->mask] = {readTicks(), KIND_END, 0};
     buffer->head.store(head + 1, std::memory_order_release);
     buffer->openDepth--;
+}
+
+void noteAlloc(size_t bytes, bool newBlock){
+    ThreadLocal& local = threadLocal;
+    local.pendingAllocBytes += bytes;
+    if (newBlock)
+        local.pendingAllocCount++;
 }
 
 void setThreadName(const char* name){
@@ -683,6 +735,14 @@ void setThreadName(const char* name){
         if (info.id == buffer->id)
             info.name = displayName(name);
     }
+}
+
+std::string currentThreadName(){
+    if (jobs::isMainThread())
+        return "Main Thread";
+    if (!threadLocal.pendingName.empty())
+        return displayName(threadLocal.pendingName);
+    return "Thread " + std::to_string(osThreadId());
 }
 
 void setRingBytes(size_t bytes){
@@ -701,8 +761,16 @@ void setDetailLimits(size_t frames, size_t bytes){
 void frameMark(){
     State& s = state();
     tickClock().refine();
-    const uint64_t now = nowNs();
     const bool recording = isEnabled();
+    // the main thread's GC Alloc since its last event belongs to this frame (before `now`, so the
+    // drain below takes it)
+    if (threadLocal.buffer)
+        writeAlloc(threadLocal.buffer, threadLocal.buffer->openDepth);
+    if (!recording){
+        threadLocal.pendingAllocBytes = 0;
+        threadLocal.pendingAllocCount = 0;
+    }
+    const uint64_t now = nowNs();
     ThreadTable& t = threadTable();
     {
         std::lock_guard<std::mutex> lock(t.mutex);
@@ -769,9 +837,13 @@ void frameMark(){
                 interval.nameId = open.nameId;
                 interval.depth = (uint16_t)depth;
                 interval.flags = (uint16_t)(open.flags | INTERVAL_CONTINUES);
+                interval.allocBytes = (uint32_t)std::min<uint64_t>(open.allocBytes, UINT32_MAX);
+                interval.allocCount = open.allocCount;
                 buffer->intervals.push_back(interval);
                 open.startNs = now;
                 open.flags = INTERVAL_CONTINUED;
+                open.allocBytes = 0;
+                open.allocCount = 0;
             }
             if (!buffer->intervals.empty()){
                 ThreadTimeline timeline;
@@ -784,6 +856,12 @@ void frameMark(){
                 frame.threads.push_back(std::move(timeline));
             }
         }
+        if (buffer->id == t.mainId){
+            frame.gcAllocBytes = buffer->frameAllocBytes;
+            frame.gcAllocCount = buffer->frameAllocCount;
+        }
+        buffer->frameAllocBytes = 0;
+        buffer->frameAllocCount = 0;
         exitedAny = exitedAny || buffer->exited.load(std::memory_order_acquire);
     }
     if (exitedAny){
@@ -1072,7 +1150,7 @@ std::vector<TreeRow> buildTree(const Frame& frame, uint32_t thread, const NameLo
         return rows;
     // the row of each open scope, and the index of each path's row
     std::unordered_map<std::string, size_t> rowOfPath;
-    struct Open { const Interval* interval; size_t row; uint64_t childNs; };
+    struct Open { const Interval* interval; size_t row; uint64_t childNs; uint64_t childAllocBytes; uint32_t childAllocCount; };
     std::vector<Open> stack;
     auto close = [&](){
         const Open open = stack.back();
@@ -1080,8 +1158,17 @@ std::vector<TreeRow> buildTree(const Frame& frame, uint32_t thread, const NameLo
         const uint64_t duration = open.interval->endNs - open.interval->startNs;
         TreeRow& row = rows[open.row];
         row.selfMs += (double)(duration > open.childNs ? duration - open.childNs : 0) / 1.0e6;
-        if (!stack.empty())
+        const uint64_t allocBytes = open.interval->allocBytes + open.childAllocBytes;
+        const uint32_t allocCount = open.interval->allocCount + open.childAllocCount;
+        row.allocBytes += allocBytes;
+        row.allocCount += allocCount;
+        row.selfAllocBytes += open.interval->allocBytes;
+        row.selfAllocCount += open.interval->allocCount;
+        if (!stack.empty()){
             stack.back().childNs += duration;
+            stack.back().childAllocBytes += allocBytes;
+            stack.back().childAllocCount += allocCount;
+        }
     };
     for (const Interval& interval : timeline->intervals){
         while (!stack.empty() && stack.back().interval->depth >= interval.depth)
@@ -1105,7 +1192,7 @@ std::vector<TreeRow> buildTree(const Frame& frame, uint32_t thread, const NameLo
         // a split scope is one call: its continued part adds time, not a call
         if (!(interval.flags & INTERVAL_CONTINUED))
             rows[row].calls++;
-        stack.push_back({&interval, row, 0});
+        stack.push_back({&interval, row, 0, 0, 0});
     }
     while (!stack.empty())
         close();
@@ -1134,7 +1221,7 @@ std::vector<TreeRow> buildTree(const Frame& frame, uint32_t thread, const NameLo
 std::vector<FlatRow> buildFlat(const Frame& frame, const NameLookup& lookup){
     std::unordered_map<uint32_t, FlatRow> rows;
     for (const ThreadTimeline& timeline : frame.threads){
-        struct Open { const Interval* interval; uint64_t childNs; };
+        struct Open { const Interval* interval; uint64_t childNs; uint64_t childAllocBytes; uint32_t childAllocCount; };
         std::vector<Open> stack;
         std::unordered_map<uint32_t, int> active;   // open intervals per name (recursion)
         auto close = [&](){
@@ -1143,9 +1230,19 @@ std::vector<FlatRow> buildFlat(const Frame& frame, const NameLookup& lookup){
             const uint64_t duration = open.interval->endNs - open.interval->startNs;
             FlatRow& row = rows[open.interval->nameId];
             row.selfMs += (double)(duration > open.childNs ? duration - open.childNs : 0) / 1.0e6;
+            const uint64_t allocBytes = open.interval->allocBytes + open.childAllocBytes;
+            const uint32_t allocCount = open.interval->allocCount + open.childAllocCount;
+            row.selfAllocBytes += open.interval->allocBytes;
+            row.selfAllocCount += open.interval->allocCount;
+            if (!stack.empty()){
+                stack.back().childAllocBytes += allocBytes;
+                stack.back().childAllocCount += allocCount;
+            }
             if (--active[open.interval->nameId] == 0){
                 const double ms = (double)duration / 1.0e6;
                 row.totalMs += ms;
+                row.allocBytes += allocBytes;
+                row.allocCount += allocCount;
                 auto thread = std::find_if(row.perThread.begin(), row.perThread.end(),
                                            [&](const std::pair<uint32_t, double>& p){ return p.first == timeline.thread; });
                 if (thread == row.perThread.end())
@@ -1165,7 +1262,7 @@ std::vector<FlatRow> buildFlat(const Frame& frame, const NameLookup& lookup){
             if (!(interval.flags & INTERVAL_CONTINUED))
                 row.calls++;
             active[interval.nameId]++;
-            stack.push_back({&interval, 0});
+            stack.push_back({&interval, 0, 0, 0});
         }
         while (!stack.empty())
             close();
@@ -1334,6 +1431,8 @@ std::string captureJson(CaptureId id){
                        ",\"args\":{\"frame\":" + std::to_string(frame.index) + ",\"depth\":" + std::to_string(interval.depth);
                 if (interval.flags)
                     out += ",\"split\":" + std::to_string(interval.flags);
+                if (interval.allocBytes || interval.allocCount)
+                    out += ",\"alloc\":" + std::to_string(interval.allocBytes) + ",\"allocCalls\":" + std::to_string(interval.allocCount);
                 out += "}}";
             }
         }
@@ -1384,7 +1483,9 @@ std::string captureJson(CaptureId id){
         out += (f ? ",\n" : "\n") + std::string("{\"index\":") + std::to_string(frame.index) + ",\"startUs\":" + us(frame.startNs) +
                ",\"frameMs\":" + number(frame.frameMs()) + ",\"cpuMs\":" + number(frame.cpuMs) +
                ",\"gpuMs\":" + (frame.gpuMs >= 0.0 ? number(frame.gpuMs) : std::string("null")) +
-               ",\"events\":" + std::to_string(frame.events) + ",\"dropped\":" + std::to_string(frame.dropped) + ",\"categories\":{";
+               ",\"events\":" + std::to_string(frame.events) + ",\"dropped\":" + std::to_string(frame.dropped) +
+               ",\"gcAllocBytes\":" + std::to_string(frame.gcAllocBytes) + ",\"gcAllocCalls\":" + std::to_string(frame.gcAllocCount) +
+               ",\"categories\":{";
         for (size_t c = 0; c < CATEGORY_COUNT; c++){
             out += (c ? "," : "") + std::string("\"") + categoryName((Category)c) + "\":" + number(frame.categoryMs[c]);
         }
@@ -1498,6 +1599,8 @@ CaptureId loadCapture(const std::string& path, std::string& error){
             frame.gpuMs = entry.contains("gpuMs") && entry["gpuMs"].is_number() ? entry["gpuMs"].get<double>() : -1.0;
             frame.events = entry.value("events", 0u);
             frame.dropped = entry.value("dropped", 0u);
+            frame.gcAllocBytes = entry.value("gcAllocBytes", (uint64_t)0);
+            frame.gcAllocCount = entry.value("gcAllocCalls", 0u);
             if (entry.contains("categories") && entry["categories"].is_object()){
                 for (size_t c = 0; c < CATEGORY_COUNT; c++){
                     frame.categoryMs[c] = entry["categories"].value(categoryName((Category)c), 0.0);
@@ -1572,6 +1675,8 @@ CaptureId loadCapture(const std::string& path, std::string& error){
             interval.nameId = nameId(name);
             interval.depth = (uint16_t)args.value("depth", 0u);
             interval.flags = (uint16_t)args.value("split", 0u);
+            interval.allocBytes = args.value("alloc", 0u);
+            interval.allocCount = args.value("allocCalls", 0u);
             ThreadTimeline* timeline = nullptr;
             for (ThreadTimeline& candidate : target.threads){
                 if (candidate.thread == tid)
