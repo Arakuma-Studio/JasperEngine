@@ -13,6 +13,8 @@
 #include "render/shadow/ShadowTiers.h"
 #include "render/Render.h"
 #include "math/Vector2.h"
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -71,6 +73,10 @@ namespace jasperengine{
         std::shared_ptr<char> lifetime;
         bool tearingDown = false;
         uint32_t unloadCount = 0;
+        // the render context its systems last loaded in (SystemRender::getContextId; 0 before any
+        // load), and whether a view loss released them since (read by the thread a view loss runs on)
+        std::atomic<uint64_t> gpuContext{0};
+        std::atomic<bool> gpuReleased{false};
 
         void init();
         Entity createDefaultCamera();
@@ -188,6 +194,11 @@ namespace jasperengine{
         // is the real teardown
         void releaseGpu();
         void restoreGpu();
+        // A view loss, after the engine's scenes: every other live scene not released yet (one a
+        // script, a transition or the editor's Play keeps off the engine) releases its GPU objects,
+        // so it loads them again in the next context when it is shown. A scene that never loaded
+        // (one a loading thread is still building) holds none and is left to its builder
+        static void releaseLiveScenesGpu();
         void draw();
         void update(double dt);
         void fixedUpdate(double dt);

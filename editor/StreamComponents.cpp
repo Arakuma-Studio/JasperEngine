@@ -2138,6 +2138,20 @@ YAML::Node editor::Stream::encodeParticleSystemComponent(const ParticleSystemCom
     }
     // written only for a migrated system: a file from before it stays as it was
     if (particles.legacyFrom != NULL_ENTITY) node["legacyFrom"] = particles.legacyFrom;
+    // the bindings (docs/specs/particle-limits-paths-skinned-shape.md R28), written only when set
+    if (particles.path != VisualEffectPathBinding()){
+        const VisualEffectPathBinding& path = particles.path;
+        YAML::Node binding;
+        static const char* const modes[] = {"authored", "endpoints", "spline"};
+        binding["mode"] = modes[std::min<size_t>((size_t)path.mode, 2)];
+        if (!(path.from == Vector3(0.0f, 0.0f, 0.0f))) binding["from"] = encodeVector3(path.from);
+        if (!(path.to == Vector3(0.0f, 0.0f, 0.0f))) binding["to"] = encodeVector3(path.to);
+        if (path.fromObject != NULL_ENTITY) binding["fromObject"] = path.fromObject;
+        if (path.toObject != NULL_ENTITY) binding["toObject"] = path.toObject;
+        if (path.spline != NULL_ENTITY) binding["spline"] = path.spline;
+        node["path"] = binding;
+    }
+    if (particles.skinnedMeshRenderer != NULL_ENTITY) node["skinnedMeshRenderer"] = particles.skinnedMeshRenderer;
     return node;
 }
 
@@ -2180,6 +2194,18 @@ ParticleSystemComponent editor::Stream::decodeParticleSystemComponent(const YAML
         for (const YAML::Node& plane : node["collisionPlanes"]) particles.collisionPlanes.push_back(YamlNumbers::as<Entity>(plane));
     }
     particles.legacyFrom = node["legacyFrom"] ? YamlNumbers::as<Entity>(node["legacyFrom"]) : NULL_ENTITY;
+    // absent: the defaults, over an old component too (they are written only when set)
+    particles.path = VisualEffectPathBinding();
+    if (const YAML::Node binding = node["path"]; binding && binding.IsMap()){
+        const std::string mode = binding["mode"] ? binding["mode"].as<std::string>() : std::string("authored");
+        particles.path.mode = mode == "endpoints" ? VisualEffectPathMode::Endpoints : mode == "spline" ? VisualEffectPathMode::Spline : VisualEffectPathMode::Authored;
+        if (binding["from"]) particles.path.from = decodeVector3(binding["from"]);
+        if (binding["to"]) particles.path.to = decodeVector3(binding["to"]);
+        if (binding["fromObject"]) particles.path.fromObject = YamlNumbers::as<Entity>(binding["fromObject"]);
+        if (binding["toObject"]) particles.path.toObject = YamlNumbers::as<Entity>(binding["toObject"]);
+        if (binding["spline"]) particles.path.spline = YamlNumbers::as<Entity>(binding["spline"]);
+    }
+    particles.skinnedMeshRenderer = node["skinnedMeshRenderer"] ? YamlNumbers::as<Entity>(node["skinnedMeshRenderer"]) : NULL_ENTITY;
     particles.needReload = true;
     return particles;
 }

@@ -130,15 +130,17 @@ class Builds(unittest.TestCase):
 
     def test_rules(self):
         self.assertEqual(self.plan("docs/testing.md", "README.md").builds, [])
-        self.assertEqual(self.plan("editor/App.cpp").builds, ["linux", "unit-tests"])
-        self.assertEqual(self.plan("engine/core/Foo.cpp").builds, ["linux", "unit-tests", "web"])
+        # (C++ anywhere: the HTML UI test tree too, whose dependency database picks its suites)
+        self.assertEqual(self.plan("editor/App.cpp").builds, ["linux", "unit-tests", "htmlui-tests"])
+        self.assertEqual(self.plan("engine/core/Foo.cpp").builds, ["linux", "unit-tests", "htmlui-tests", "web"])
         self.assertIn("android", self.plan("engine/platform/android/Main.cpp").builds)
         self.assertEqual(self.plan("tools/web/serve.py").builds, ["web"])
-        self.assertEqual(self.plan("libs/imgui/imgui.cpp").builds, ["linux", "unit-tests"])
+        self.assertEqual(self.plan("libs/imgui/imgui.cpp").builds, ["linux", "unit-tests", "htmlui-tests"])
         self.assertEqual(self.plan("docs/mcp/guide/shaders.md").builds, ["linux"])
         self.assertEqual(self.plan("engine/shaders/mesh.frag").builds, ["linux", "unit-tests"])
         self.assertIn("htmlui-tests", self.plan("engine/core/htmlui/Doc.cpp").builds)
-        self.assertEqual(self.plan("engine/tests/core/FooTest.cpp").builds, ["linux", "unit-tests"])
+        self.assertEqual(self.plan("engine/tests/core/FooTest.cpp").builds, ["linux", "unit-tests", "htmlui-tests"])
+        self.assertEqual(self.plan("engine/tests/htmlui/golden/a.png").builds, ["linux", "htmlui-tests"])
         # the tool's own Python: its tests, nothing built
         p = self.plan("tools/check_changed.py")
         self.assertEqual((p.builds, p.self_tests, p.mcp_all), ([], ["tools/test_check_changed.py"], False))
@@ -413,6 +415,67 @@ CMakeFiles/jasperengine.dir/core/Lone.cpp.o: #deps 1, deps mtime 1 (VALID)
             cc.plan_builds(files, p)
             cc.plan_units(cc.Changes("b", "x", files), p, *deps)
             self.assertTrue(p.unit_all, files)
+
+    def test_the_html_ui_tests_see_the_engine_they_link(self):
+        # PR #891's files: its Scene.h, EntityHandle and Lua runtime change reached IntegrationTest
+        # (Lua across Play/Stop), which the HTML UI tree's database ties to Scene.h. Before, only a path
+        # under engine/core/htmlui (or its tests, RmlUi, lexbor) planned that tree, so no HTML UI test ran
+        htmlui = """\
+tests/htmlui/CMakeFiles/jasperengine-htmlui-tests.dir/TestIntegrationP1.cpp.o: #deps 3, deps mtime 1 (VALID)
+    /src/engine/tests/htmlui/TestIntegrationP1.cpp
+    /src/engine/core/Scene.h
+    /src/engine/core/object/EntityHandle.h
+
+tests/htmlui/CMakeFiles/jasperengine-htmlui-tests.dir/TestEngine.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/engine/tests/htmlui/TestEngine.cpp
+    /src/engine/core/Engine.h
+
+tests/htmlui/CMakeFiles/jasperengine-htmlui-tests.dir/TestCss.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/engine/tests/htmlui/TestCss.cpp
+    /src/engine/core/htmlui/Css.h
+
+CMakeFiles/jasperengine.dir/core/script/ScriptRuntime.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/engine/core/script/ScriptRuntime.cpp
+    /src/engine/core/script/ScriptRuntime.h
+
+CMakeFiles/jasperengine.dir/core/Engine.cpp.o: #deps 3, deps mtime 1 (VALID)
+    /src/engine/core/Engine.cpp
+    /src/engine/core/Engine.h
+    /src/engine/core/script/ScriptRuntime.h
+"""
+        pr891 = ["editor/tests/ScriptLifecycleTest.cpp", "engine/core/Scene.h", "engine/core/object/EntityHandle.cpp",
+                 "engine/core/object/EntityHandle.h", "engine/core/script/ScriptRuntime.cpp", "engine/core/script/ScriptRuntime.h",
+                 "engine/core/script/binding/GameObjectClassesLua.cpp", "engine/tests/core/object/EntityHandleTest.cpp",
+                 "tools/mcp/tests/test_scene_reentry.py"]
+        tmp = Path(tempfile.mkdtemp(prefix="cc-htmlui-"))
+        try:
+            cc.use_root(tmp)
+            for unit, text in {**SOURCES, "engine/tests/htmlui/TestIntegrationP1.cpp": "TEST_F(IntegrationTest, PlayStopCyclesLeakNothing) {}\n",
+                               "engine/tests/htmlui/TestEngine.cpp": "TEST(HtmlUIEngine, A) {}\n",
+                               "engine/tests/htmlui/TestCss.cpp": "TEST(Css, A) {}\n"}.items():
+                (tmp / unit).parent.mkdir(parents=True, exist_ok=True)
+                (tmp / unit).write_text(text)
+            plans = {}
+            for name, files in (("pr891", pr891), ("runtime", ["engine/core/script/ScriptRuntime.cpp"]),
+                                ("editor", ["editor/App.cpp"])):
+                p = plans[name] = cc.Plan()
+                cc.plan_builds(files, p)
+                cc.plan_units(cc.Changes("b", "x", files), p, DEPS, DEPS, htmlui)
+        finally:
+            cc.use_root(REAL_ROOT)
+            shutil.rmtree(tmp, ignore_errors=True)
+        p = plans["pr891"]
+        self.assertIn("htmlui-tests", p.builds)
+        self.assertFalse(p.htmlui_all)
+        self.assertEqual(p.unit_htmlui, ["HtmlUIEngine", "IntegrationTest"])
+        self.assertEqual(p.unit_reasons["htmlui"]["IntegrationTest"],
+                         ("dependency", "engine/tests/htmlui/TestIntegrationP1.cpp includes engine/core/Scene.h"))
+        # the Lua runtime alone: no HTML UI test includes it, the units that include its nearest consumer run
+        p = plans["runtime"]
+        self.assertEqual(p.unit_htmlui, ["HtmlUIEngine"])
+        self.assertIn("nearest consumer of engine/core/script/ScriptRuntime.cpp", p.unit_reasons["htmlui"]["HtmlUIEngine"][1])
+        # what the HTML UI tree does not include: its tree builds (a no-op), no suite of it runs
+        self.assertEqual((plans["editor"].unit_htmlui, plans["editor"].htmlui_all), ([], False))
 
     def test_the_lua_api_inputs_select_the_units_that_read_its_data(self):
         # PR #907 changed CharacterController's Lua members in GameObjectClassesLua.cpp: ShaderNeutralApi
@@ -1019,10 +1082,10 @@ class Runs(unittest.TestCase):
             self.assertIn(key, plan)
         self.assertEqual(plan["files"], ["engine/core/Foo.cpp"])
         self.assertEqual(plan["head"], sh(self.root, "git", "rev-parse", "HEAD").strip())
-        self.assertEqual(plan["builds"], ["linux", "unit-tests", "web"])
+        self.assertEqual(plan["builds"], ["linux", "unit-tests", "htmlui-tests", "web"])
         self.assertIn("engine/core/Foo.cpp", plan["build_reasons"]["linux"])
-        # no dependency database (no tree, no --deps-from): every unit test, and why
-        self.assertEqual(plan["unit"], {"core": "all", "editor": "all", "htmlui": []})
+        # no dependency database (no tree, no --deps-from): every unit and HTML UI test, and why
+        self.assertEqual(plan["unit"], "all")
         self.assertTrue(any("no dependency database" in f for f in plan["fallbacks"]), plan["fallbacks"])
         # no map: the CI suite, and why
         self.assertEqual(plan["mcp"], "ci")
@@ -1057,6 +1120,7 @@ class Runs(unittest.TestCase):
         dumps.mkdir()
         (dumps / "core-tests.deps").write_text(DEPS)
         (dumps / "editor-tests.deps").write_text("x.o: #deps 1, deps mtime 1 (VALID)\n    /src/editor/tests/OtherTest.cpp\n")
+        (dumps / "htmlui-tests.deps").write_text("y.o: #deps 1, deps mtime 1 (VALID)\n    /src/engine/tests/htmlui/TestCss.cpp\n")
         (self.root / "engine/core/Foo.h").write_text("int foo(); // changed\n")
         out_file = self.tmp / "plan.json"
         code, out = self.run_main("--plan-json", str(out_file), "--deps-from", str(dumps))
@@ -1115,6 +1179,7 @@ exit 0
         dumps.mkdir()
         (dumps / "core-tests.deps").write_text(DEPS)
         (dumps / "editor-tests.deps").write_text("x.o: #deps 1, deps mtime 1 (VALID)\n    /src/editor/tests/OtherTest.cpp\n")
+        (dumps / "htmlui-tests.deps").write_text("y.o: #deps 1, deps mtime 1 (VALID)\n    /src/engine/tests/htmlui/TestCss.cpp\n")
         (self.root / "engine/core/Foo.h").write_text("int foo(); // changed\n")
         return dumps
 
@@ -1323,7 +1388,9 @@ class RedControl(unittest.TestCase):
         self.assertIn("unit-tests RUN= New=no Gone=yes Test=yes", self.calls())
         self.assertIn("\nred          unit tests (all): Foo.ReturnsTwo\n", out)
         self.assertIn("\ngreen        MCP tests (the CI suite): passes without the change, so it does not pin it\n", out)
-        self.assertIn("red control: 1 of 2 selected test step(s) went red without the change", out)
+        # (no HTML UI tree here: every HTML UI test, which does not pin it)
+        self.assertIn("\ngreen        HTML UI tests (all): passes without the change, so it does not pin it\n", out)
+        self.assertIn("red control: 1 of 3 selected test step(s) went red without the change", out)
         self.assertIn("byte-identical to before", out)
         self.assert_restored()
         patch = (self.root / "build/red-control/patch.diff").read_text()
@@ -1368,7 +1435,8 @@ class RedControl(unittest.TestCase):
         self.assertEqual((red["red"], red["restored"], red["patch"]), (1, True, "build/red-control/patch.diff"))
         self.assertEqual(sorted(red["reverted"]), ["engine/core/Foo.cpp", "engine/core/Gone.cpp", "engine/core/New.cpp"])
         self.assertEqual([(r["step"], r["verdict"], r["tests"], r["reason"]) for r in red["steps"]],
-                         [("unit tests (all)", "red", ["Foo.ReturnsTwo"], "exit 1"), ("MCP tests", "not run", [], "--no-mcp")])
+                         [("unit tests (all)", "red", ["Foo.ReturnsTwo"], "exit 1"), ("HTML UI tests (all)", "green", [], ""),
+                          ("MCP tests", "not run", [], "--no-mcp")])
 
     def test_refuses_a_dirty_tree_and_a_leftover(self):
         (self.root / "editor/Wip.cpp").write_text("int wip;\n")

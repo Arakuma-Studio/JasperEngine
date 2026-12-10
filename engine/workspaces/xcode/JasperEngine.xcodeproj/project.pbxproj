@@ -5414,21 +5414,7 @@
 		4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
 		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
-		4A534E531E6D6047ABE5115E /* ModelWear.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53B3F8839CE8B199A1 /* ModelWear.cpp */; };
-		4A534E53E4CBB5F460BB3BC1 /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53963442393E5A5306 /* SpringBones.cpp */; };
-		4A534E53A0F33970F9B6D1BF /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53CE5FE0CFA0E7AFF2 /* SpringBones.cpp */; };
-		4A534E535DEF74912175C032 /* SpringBonesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5361C677ABF829BAF3 /* SpringBonesLua.cpp */; };
-		4A534E5345B10FC8D71E890E /* SpringBonesSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53963824678927F511 /* SpringBonesSystem.cpp */; };
-		4A534E536D95DF8E9EE504A7 /* ModelWear.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53B3F8839CE8B199A1 /* ModelWear.cpp */; };
-		4A534E5362046BB0FF8F914D /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53963442393E5A5306 /* SpringBones.cpp */; };
-		4A534E5334F35E77223731A9 /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53CE5FE0CFA0E7AFF2 /* SpringBones.cpp */; };
-		4A534E532F8FC89319158D91 /* SpringBonesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5361C677ABF829BAF3 /* SpringBonesLua.cpp */; };
-		4A534E53CB71D17F61210F6E /* SpringBonesSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53963824678927F511 /* SpringBonesSystem.cpp */; };
-		4A534E47327789068E832B54 /* ModelWear.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4719A27FCD8DD6525E /* ModelWear.h */; };
-		4A534E478BE1DC49EF9812E1 /* SpringBones.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47758047578275E9D3 /* SpringBones.h */; };
-		4A534E4707F3682B14C2D6D4 /* SpringBonesComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E476C09E1C03667F087 /* SpringBonesComponent.h */; };
-		4A534E4754D8274D8BD4E928 /* SpringBones.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E475A77192BBCF7BD25 /* SpringBones.h */; };
-		4A534E47359FA1087D493168 /* SpringBonesSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */; };
+		4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473A4F730A91B9435C /* RenderContext.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10314,16 +10300,7 @@
 		4A534E5313095A01F703BE22 /* VfxRender.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRender.cpp; sourceTree = "<group>"; };
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
-		4A534E53B3F8839CE8B199A1 /* ModelWear.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ModelWear.cpp; sourceTree = "<group>"; };
-		4A534E53963442393E5A5306 /* SpringBones.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBones.cpp; sourceTree = "<group>"; };
-		4A534E53CE5FE0CFA0E7AFF2 /* SpringBones.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBones.cpp; sourceTree = "<group>"; };
-		4A534E5361C677ABF829BAF3 /* SpringBonesLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBonesLua.cpp; sourceTree = "<group>"; };
-		4A534E53963824678927F511 /* SpringBonesSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBonesSystem.cpp; sourceTree = "<group>"; };
-		4A534E4719A27FCD8DD6525E /* ModelWear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ModelWear.h; sourceTree = "<group>"; };
-		4A534E47758047578275E9D3 /* SpringBones.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBones.h; sourceTree = "<group>"; };
-		4A534E476C09E1C03667F087 /* SpringBonesComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBonesComponent.h; sourceTree = "<group>"; };
-		4A534E475A77192BBCF7BD25 /* SpringBones.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBones.h; sourceTree = "<group>"; };
-		4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBonesSystem.h; sourceTree = "<group>"; };
+		4A534E473A4F730A91B9435C /* RenderContext.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RenderContext.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10921,7 +10898,6 @@
 				4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */,
 				4A534E532E68D926691DD156 /* LevelClassesLua.cpp */,
 				4A534E47E605511DE49D0120 /* VisualEffectLua.cpp */,
-				4A534E5361C677ABF829BAF3 /* SpringBonesLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -11855,10 +11831,6 @@
 				4A534E4770702AB38EE8F1C5 /* ModelClipSettings.h */,
 				4A534E473EE5CF176C08B72B /* RootMotion.cpp */,
 				4A534E47736FFBD4F64D9163 /* RootMotion.h */,
-				4A534E53B3F8839CE8B199A1 /* ModelWear.cpp */,
-				4A534E53963442393E5A5306 /* SpringBones.cpp */,
-				4A534E4719A27FCD8DD6525E /* ModelWear.h */,
-				4A534E47758047578275E9D3 /* SpringBones.h */,
 			);
 			path = animation;
 			sourceTree = "<group>";
@@ -12885,6 +12857,7 @@
 				4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */,
 				4A534E47030CA5E224EF3132 /* FogProfile.h */,
 				4A534E4731DF58B5F2623C02 /* FogResolve.h */,
+				4A534E473A4F730A91B9435C /* RenderContext.h */,
 			);
 			path = render;
 			sourceTree = "<group>";
@@ -13015,7 +12988,6 @@
 				4A534E47B2D3910DC390545F /* MapImportComponent.h */,
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
-				4A534E476C09E1C03667F087 /* SpringBonesComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -13174,8 +13146,6 @@
 				4A534E5365D17AA7565D24C2 /* level */,
 				4A534E475D73FFCFE20DE909 /* VisualEffect.cpp */,
 				4A534E479196DD583070F6A8 /* VisualEffect.h */,
-				4A534E53CE5FE0CFA0E7AFF2 /* SpringBones.cpp */,
-				4A534E475A77192BBCF7BD25 /* SpringBones.h */,
 			);
 			path = object;
 			sourceTree = "<group>";
@@ -13416,8 +13386,6 @@
 				4A534E477B09356A03CD5442 /* TilemapValues.h */,
 				4A534E471AA33BC0716152CC /* VfxSystem.h */,
 				4A534E534874242A13549B17 /* VfxSystem.cpp */,
-				4A534E53963824678927F511 /* SpringBonesSystem.cpp */,
-				4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */,
 			);
 			path = subsystem;
 			sourceTree = "<group>";
@@ -18196,11 +18164,7 @@
 				4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */,
 				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
 				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
-				4A534E47327789068E832B54 /* ModelWear.h in Headers */,
-				4A534E478BE1DC49EF9812E1 /* SpringBones.h in Headers */,
-				4A534E4707F3682B14C2D6D4 /* SpringBonesComponent.h in Headers */,
-				4A534E4754D8274D8BD4E928 /* SpringBones.h in Headers */,
-				4A534E47359FA1087D493168 /* SpringBonesSystem.h in Headers */,
+				4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21059,11 +21023,6 @@
 				4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */,
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
-				4A534E536D95DF8E9EE504A7 /* ModelWear.cpp in Sources */,
-				4A534E5362046BB0FF8F914D /* SpringBones.cpp in Sources */,
-				4A534E5334F35E77223731A9 /* SpringBones.cpp in Sources */,
-				4A534E532F8FC89319158D91 /* SpringBonesLua.cpp in Sources */,
-				4A534E53CB71D17F61210F6E /* SpringBonesSystem.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22213,11 +22172,6 @@
 				4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */,
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
-				4A534E531E6D6047ABE5115E /* ModelWear.cpp in Sources */,
-				4A534E53E4CBB5F460BB3BC1 /* SpringBones.cpp in Sources */,
-				4A534E53A0F33970F9B6D1BF /* SpringBones.cpp in Sources */,
-				4A534E535DEF74912175C032 /* SpringBonesLua.cpp in Sources */,
-				4A534E5345B10FC8D71E890E /* SpringBonesSystem.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

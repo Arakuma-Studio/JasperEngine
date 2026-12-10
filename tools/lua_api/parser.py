@@ -2249,6 +2249,15 @@ OVERRIDES[('ParticleSystemModule', 'getBurst')] = {
 OVERRIDES[('ParticleSystemModule', 'setBurst')] = {
     'doc': ['ps.emission:setBurst(index, burst): sets the burst at `index` (0-based; burstCount appends).'],
     'overloads': [([('index', 'integer'), ('burst', '{time?: number, count?: MinMaxCurve|number, cycles?: integer, interval?: number, probability?: number}')], '')]}
+# particle-limits-paths-skinned-shape.md R27: the Path's ends read by hand (a Vector3 or a GameObject each)
+OVERRIDES[('ParticleSystem', 'setPathEndpoints')] = {
+    'doc': ['Binds the Path to Endpoints, as VisualEffect does: each end a world point or a GameObject it follows.',
+            'False (and a warning) for anything else.'],
+    'overloads': [([('from', 'Vector3|GameObject'), ('to', 'Vector3|GameObject')], 'boolean')]}
+OVERRIDES[('VisualEffect', 'setPathEndpoints')] = {
+    'doc': ['Binds a path of the effect to Endpoints: each end a world point or a GameObject it follows.',
+            'False (and a warning) when the effect has no such path or an end is neither.'],
+    'overloads': [([('path', 'string'), ('from', 'Vector3|GameObject'), ('to', 'Vector3|GameObject')], 'boolean')]}
 OVERRIDES[('ParticleSystem', 'upgrade')] = {
     'doc': ['Converts a version 1 (legacy) system to the module model (version 2) and returns the report:',
             '`{upgraded = true, items = {{field, status = "exact"|"approximated"|"dropped", message, maxError}, ...}}`.',
@@ -3171,6 +3180,19 @@ for _cls, _name, _what, _ret in (
     OVERRIDES[(_cls, _name)] = {
         'doc': [f'{_what} as numbers: no userdata per read' + (' (nothing without a Transform).' if _cls == 'GameObject' else '.')],
         'overloads': [([], _ret)]}
+
+# #560: CharacterController:move / moveKinematic (GameObjectClassesLua.cpp, lua_CFunctions)
+OVERRIDES[('CharacterController', 'move')] = {
+    'doc': ['Sweeps the capsule by `motion` (world units, no gravity): stairs up to stepOffset, stuck to the floor going',
+            'down, stopped by slopes steeper than slopeLimit. Returns CollisionFlags (SIDES 1, ABOVE 2, BELOW 4) and',
+            'the part of `motion` it did not make (what blocked it).'],
+    'overloads': [([('motion', 'Vector3')], 'integer, Vector3')]}
+OVERRIDES[('CharacterController', 'moveKinematic')] = {
+    'doc': ['move along a scripted path (a mantle, a ladder, an elevator, a cutscene) instead of `move`: no step-up,',
+            'floor stick, steep-slope stop, gravity or minMoveDistance; it still collides and slides, pushes bodies and',
+            'reports onControllerColliderHit as move. 3D only (CharacterController2D has none). Returns CollisionFlags and',
+            'the part of `motion` it did not make.'],
+    'overloads': [([('motion', 'Vector3')], 'integer, Vector3')]}
 
 # S96: the shape queries (PhysicsQueriesLua.cpp, lua_CFunctions); options: stubs/Physics.lua
 _Q3 = [('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions')]
