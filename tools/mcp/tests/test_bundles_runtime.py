@@ -33,6 +33,8 @@ from test_build_method import png_bytes  # noqa: E402
 CI = True
 PREBUILT_PLAYERS = ["glcore-release"]
 EDITOR = {"create": True, "name": "Bundles Runtime"}
+# a player build, six bundle exports and sixteen headless runs
+TIMEOUT = 5400
 
 PLAYER_STAMP = 1000
 
