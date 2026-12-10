@@ -14,6 +14,7 @@
 #include "tilemap/TileColliderBuilder.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -633,6 +634,406 @@ TEST(TilemapColliderValues, SensorValuesRaiseEvents) {
         begun += b2World_GetSensorEvents(world.id).beginCount;
     }
     EXPECT_GT(begun, 0);
+}
+
+namespace {
+
+    // #450: the JasperArcade port's Duo level 10 (the draft it played on 2026-11-22, QA2a), cells x -1..14,
+    // y 24 (top row) down to 8, tile ids of its grass tileset (-1 empty); x -1 is the level's border ring
+    constexpr int DUO_ROWS = 17;
+    constexpr int DUO_COLUMNS = 16;
+    constexpr int DUO_TOP_ROW = 24;
+    constexpr int DUO_LEFT_COLUMN = -1;
+    constexpr double DUO_TILE_PX = 32.0;
+    const int DUO_LEVEL10[DUO_ROWS][DUO_COLUMNS] = {
+        {11, 10, 10, 10, 10, 10, 10, 10, 18, 10, 10, 2, 3, -1, -1, -1},
+        {11, 10, 10, 10, 18, 18, 18, 19, -1, 17, 18, 18, 19, -1, -1, -1},
+        {11, 10, 10, 19, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {11, 10, 11, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {11, 10, 19, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {11, 11, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1, 2},
+        {11, 11, -1, -1, 1, 2, 2, 3, -1, -1, -1, -1, 1, 2, 10, 10},
+        {11, 11, -1, 1, 10, 18, 18, 19, -1, -1, -1, -1, 17, 18, 18, 19},
+        {11, 11, -1, 17, 19, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {11, 11, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {11, 11, -1, -1, -1, -1, -1, 1, 2, 3, -1, -1, -1, -1, -1, -1},
+        {11, 10, 2, 3, -1, -1, -1, 17, 18, 10, 2, 2, 2, 2, 2, 2},
+        {11, 10, 10, 11, -1, -1, -1, -1, -1, 8, 8, 8, 8, 8, 10, 10},
+        {11, 18, 10, 10, 3, -1, -1, -1, -1, -1, -1, -1, -1, -1, 9, 10},
+        {11, -1, 17, 10, 11, -1, -1, -1, -1, 1, 2, 2, 2, 2, 10, 19},
+        {11, -1, -1, 9, 11, -1, -1, -1, -1, 17, 18, 18, 18, 10, 11, -1},
+        {11, -1, 1, 10, 11, -1, -1, -1, -1, -1, -1, -1, -1, 17, 19, -1},
+    };
+
+    // the port's duo_grass.tileset collision polygons (texels, y up); the other tiles used are full
+    std::vector<std::vector<std::array<int32_t, 2>>> duoTilePolygon(int tile) {
+        switch (tile) {
+            case 1: return {{{0, 0}, {32, 0}, {32, 32}, {30, 32}, {0, 1}}};
+            case 3: return {{{0, 0}, {32, 0}, {32, 2}, {3, 32}, {0, 32}}};
+            case 8: return {{{0, 11}, {32, 11}, {32, 32}, {0, 32}}};
+            case 17: return {{{32, 0}, {32, 32}, {0, 32}, {0, 28}, {13, 28}, {27, 16}}};
+            case 19: return {{{0, 0}, {4, 16}, {12, 26}, {28, 26}, {32, 32}, {0, 32}}};
+            default: return {{{0, 0}, {32, 0}, {32, 32}, {0, 32}}};
+        }
+    }
+
+    TilesetData duoTileset() {
+        TilesetData data;
+        data.tileWidth = (int)DUO_TILE_PX;
+        data.tileHeight = (int)DUO_TILE_PX;
+        TilesetSource source;
+        source.id = 0;
+        data.sources.push_back(source);
+        for (int id = 0; id < 20; id++) {
+            TileDef& tile = data.addTile(0, id % 8, id / 8);
+            if (id == 1 || id == 3 || id == 8 || id == 17 || id == 19) {
+                tile.collision.mode = TileCollisionMode::Custom;
+                for (const auto& points : duoTilePolygon(id)) {
+                    TilePolygon polygon;
+                    polygon.points = points;
+                    tile.collision.polygons.push_back(polygon);
+                }
+            } else if (id == 2 || id == 9 || id == 10 || id == 11 || id == 18) {
+                tile.collision.mode = TileCollisionMode::Full;
+            }
+        }
+        return data;
+    }
+
+    int duoTileAt(int x, int y) {
+        const int row = DUO_TOP_ROW - y;
+        const int column = x - DUO_LEFT_COLUMN;
+        if (row < 0 || row >= DUO_ROWS || column < 0 || column >= DUO_COLUMNS) return -1;
+        return DUO_LEVEL10[row][column];
+    }
+
+    // is a point (metres = tiles) inside a tile's solid shape
+    bool duoSolidAt(double x, double y) {
+        const int cx = (int)std::floor(x);
+        const int cy = (int)std::floor(y);
+        const int tile = duoTileAt(cx, cy);
+        if (tile < 0) return false;
+        const double px = (x - cx) * DUO_TILE_PX;
+        const double py = (y - cy) * DUO_TILE_PX;
+        for (const auto& polygon : duoTilePolygon(tile)) {
+            bool inside = false;
+            for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+                const double xi = polygon[i][0], yi = polygon[i][1], xj = polygon[j][0], yj = polygon[j][1];
+                if ((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+            }
+            if (inside) return true;
+        }
+        return false;
+    }
+
+    struct DuoJumpResult {
+        int trajectories = 0;
+        int entered = 0;               // trajectories whose capsule centre went into solid rock
+        std::string first;             // the first one's start and trace
+    };
+
+    // Water's capsule (0.6 x 1.7211, Duo's DuoConfig) jumping (vy 14, gravity 9.81 x 3, x 4.5 falling,
+    // the run speed held) from standing on the ground left of the rock block rows 16..18 x 2..6, at 60 Hz
+    // with Duo's one sub-step, Continuous (a bullet): does the centre ever end a step inside the rock?
+    DuoJumpResult duoJumps(TileColliderGeometry geometry, bool chainSweep, bool printOutline, bool reversed = false) {
+        const TilesetData tileset = duoTileset();
+        TileCells cells(32);
+        for (int y = DUO_TOP_ROW - DUO_ROWS + 1; y <= DUO_TOP_ROW; y++) {
+            for (int x = DUO_LEFT_COLUMN; x < DUO_LEFT_COLUMN + DUO_COLUMNS; x++) {
+                const int tile = duoTileAt(x, y);
+                if (tile >= 0) cells.setTile(CellCoord{x, y}, tile);
+            }
+        }
+        TileColliderSettings settings;
+        settings.cells = &cells;
+        settings.tileset = &tileset;
+        settings.grid.cellWidth = DUO_TILE_PX;
+        settings.grid.cellHeight = DUO_TILE_PX;
+        settings.geometry = geometry;
+        const TileColliderBuilder builder(settings);
+        std::vector<TileColliderChunk> chunks = {builder.build(ChunkCoord{-1, 0}), builder.build(ChunkCoord{0, 0})};
+        if (printOutline) {
+            for (const TileColliderChunk& chunk : chunks) {
+                for (const auto* list : {&chunk.loops, &chunk.chains}) {
+                    for (const TileColliderChain& chain : *list) {
+                        bool near = false;
+                        for (const TilePoint& p : chain.points) near = near || (p.x / DUO_TILE_PX > 1.9 && p.x / DUO_TILE_PX < 7.1 && p.y / DUO_TILE_PX > 15.9 && p.y / DUO_TILE_PX < 19.1);
+                        if (!near) continue;
+                        std::printf("[duo outline] %s of %zu points:", chain.loop ? "loop" : "chain", chain.points.size());
+                        for (const TilePoint& p : chain.points) std::printf(" (%.4f, %.4f)", p.x / DUO_TILE_PX, p.y / DUO_TILE_PX);
+                        std::printf("\n");
+                    }
+                }
+            }
+        }
+
+        DuoJumpResult result;
+        const float half = (1.7211399f - 0.6f) * 0.5f;
+        for (int xi = 0; xi <= 13; xi++) {
+            for (float y0 : {14.2f, 14.5f, 14.8f, 15.1f}) {
+              for (float vx : {-6.0f, -3.0f, 0.0f, 3.0f, 6.0f, 10.0f}) {
+                for (float vy : {6.0f, 10.0f, 14.0f, 18.0f}) {
+                    const float x0 = 1.6f + 0.4f * (float)xi;
+                    bool startsInRock = false;
+                    for (float dx : {-0.3f, 0.0f, 0.3f}) {
+                        for (float dy : {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f}) {
+                            startsInRock = startsInRock || duoSolidAt(x0 + dx, y0 + dy * (half + 0.3f));
+                        }
+                    }
+                    if (startsInRock) continue;
+                    b2WorldDef worldDef = b2DefaultWorldDef();
+                    worldDef.gravity = {0.0f, -9.81f};
+                    const b2WorldId world = b2CreateWorld(&worldDef);
+                    b2World_EnableChainSweep(world, chainSweep);
+                    b2BodyDef groundDef = b2DefaultBodyDef();
+                    const b2BodyId ground = b2CreateBody(world, &groundDef);
+                    for (const TileColliderChunk& chunk : chunks) {
+                        for (const auto* list : {&chunk.loops, &chunk.chains}) {
+                            for (const TileColliderChain& chain : *list) {
+                                std::vector<b2Vec2> points;
+                                for (const TilePoint& p : chain.points) points.push_back({(float)(p.x / DUO_TILE_PX), (float)(p.y / DUO_TILE_PX)});
+                                if (reversed) std::reverse(points.begin(), points.end());
+                                b2ChainDef def = b2DefaultChainDef();
+                                def.points = points.data();
+                                def.count = (int)points.size();
+                                def.isLoop = chain.loop;
+                                def.friction = 0.4f;
+                                b2CreateChain(ground, &def);
+                            }
+                        }
+                        for (const TileColliderPolygon& piece : chunk.polygons) {
+                            std::vector<b2Vec2> points;
+                            for (const TilePoint& p : piece.points) points.push_back({(float)(p.x / DUO_TILE_PX), (float)(p.y / DUO_TILE_PX)});
+                            const b2Hull hull = b2ComputeHull(points.data(), (int)points.size());
+                            b2ShapeDef def = b2DefaultShapeDef();
+                            def.friction = 0.4f;
+                            const b2Polygon polygon = b2MakePolygon(&hull, 0.0f);
+                            b2CreatePolygonShape(ground, &def, &polygon);
+                        }
+                    }
+                    b2BodyDef def = b2DefaultBodyDef();
+                    def.type = b2_dynamicBody;
+                    def.isBullet = true;
+                    def.fixedRotation = true;
+                    def.enableSleep = false;
+                    def.gravityScale = 3.0f;
+                    def.position = {x0, y0};
+                    const b2BodyId body = b2CreateBody(world, &def);
+                    b2ShapeDef shape = b2DefaultShapeDef();
+                    shape.friction = 0.0f;
+                    const b2Capsule capsule = {{0.0f, -half}, {0.0f, half}, 0.3f};
+                    b2CreateCapsuleShape(body, &shape, &capsule);
+                    b2Body_SetLinearVelocity(body, {vx, vy});
+                    std::string trace;
+                    bool entered = false;
+                    for (int step = 0; step < 60; step++) {
+                        b2Vec2 velocity = b2Body_GetLinearVelocity(body);
+                        b2Body_SetGravityScale(body, velocity.y < 0.0f ? 4.5f : 3.0f);
+                        velocity.x = vx;
+                        b2Body_SetLinearVelocity(body, velocity);
+                        b2World_Step(world, 1.0f / 60.0f, 1);
+                        const b2Vec2 p = b2Body_GetPosition(body);
+                        const b2Vec2 v = b2Body_GetLinearVelocity(body);
+                        char line[512];
+                        int written = std::snprintf(line, sizeof(line), "  step %d centre (%.4f, %.4f) v (%.3f, %.3f)%s", step + 1, p.x, p.y, v.x, v.y,
+                                                    duoSolidAt(p.x, p.y) ? " IN ROCK" : "");
+                        b2ContactData contacts[8];
+                        const int count = b2Body_GetContactData(body, contacts, 8);
+                        for (int c = 0; c < count && written < (int)sizeof(line) - 80; c++) {
+                            const b2Manifold& m = contacts[c].manifold;
+                            for (int k = 0; k < m.pointCount && written < (int)sizeof(line) - 80; k++) {
+                                written += std::snprintf(line + written, sizeof(line) - (size_t)written, " | n (%.3f, %.3f) at (%.3f, %.3f) sep %.4f imp %.3f",
+                                                         m.normal.x, m.normal.y, m.points[k].point.x, m.points[k].point.y, m.points[k].separation,
+                                                         m.points[k].maxNormalImpulse);
+                            }
+                        }
+                        trace += line;
+                        trace += "\n";
+                        if (duoSolidAt(p.x, p.y)) entered = true;
+                    }
+                    b2DestroyWorld(world);
+                    result.trajectories++;
+                    if (entered) {
+                        result.entered++;
+                        if (result.first.empty()) {
+                            char head[160];
+                            std::snprintf(head, sizeof(head), "start (%.2f, %.2f), v (%.0f, %.0f)\n", x0, y0, vx, vy);
+                            result.first = head + trace;
+                        }
+                    }
+                }
+              }
+            }
+        }
+        return result;
+    }
+
+}
+
+// #450 (P244), not reproduced: the merged outline of Duo's level 10 rock block (its sharp vertex at
+// (3, 16) where tiles 17 and 19 meet) admits none of Water's capsule jumps around its underside, as
+// Outlines (Duo's setting) or Polygons. The control, the same outline wound the other way, admits
+// most of them (1441 of 1608 in the first measure): the harness sees a capsule getting into the rock.
+TEST(TilemapColliderLanding, CapsuleJumpingAtASharpOutlineVertexStaysOutOfTheRock) {
+    struct Variant {
+        const char* name;
+        TileColliderGeometry geometry;
+        bool sweep;
+    };
+    const Variant variants[] = {
+        {"outlines", TileColliderGeometry::Outlines, false},
+        {"polygons", TileColliderGeometry::Polygons, false},
+    };
+    bool printed = false;
+    for (const Variant& variant : variants) {
+        const DuoJumpResult result = duoJumps(variant.geometry, variant.sweep, !printed);
+        printed = true;
+        std::printf("[duo jump] %s: %d of %d jumps put the centre in the rock\n", variant.name, result.entered, result.trajectories);
+        if (!result.first.empty()) std::printf("[duo jump] %s, first: %s", variant.name, result.first.c_str());
+        EXPECT_EQ(result.entered, 0) << variant.name;
+    }
+    // the harness's control: the same outline wound the other way collides only from inside the rock
+    const DuoJumpResult control = duoJumps(TileColliderGeometry::Outlines, false, false, true);
+    std::printf("[duo jump] control, outline reversed: %d of %d jumps put the centre in the rock\n", control.entered, control.trajectories);
+    EXPECT_GT(control.entered, 0) << "the harness sees a capsule entering the rock";
+}
+
+namespace {
+
+    // #438: the JasperArcade port's loop exit quarter (MOUNTAIN RACING, HTerrain before 59498bf9): radius 5
+    // on flat ground y = 0 at x = 0, the arc from the bottom (270 deg) to the left side (180 deg) in 4 degree
+    // steps, its inner side colliding, ghosts (0.4, 0) and the point at 176 deg; the ground a one-sided chain
+    // too. A box chassis 2 x 0.8 m slides on the ground towards it at 26 m/s from the left (50 Hz, 4 sub-steps):
+    // it comes at the arc's outer (back) side. Returns the lowest speed and highest centre on the way.
+    void loopExitQuarterPass(float halfLength, float halfHeight, float centreY, float& lowestSpeed, float& highestY, std::string& trace, bool reversed = false,
+                             float wheelRadius = 0.0f) {
+        b2WorldDef worldDef = b2DefaultWorldDef();
+        worldDef.gravity = {0.0f, -9.81f};
+        const b2WorldId world = b2CreateWorld(&worldDef);
+        b2BodyDef groundDef = b2DefaultBodyDef();
+        const b2BodyId ground = b2CreateBody(world, &groundDef);
+        {
+            // right to left: one-sided chains collide on their right, up here
+            const b2Vec2 points[] = {{60.0f, 0.0f}, {50.0f, 0.0f}, {-50.0f, 0.0f}, {-60.0f, 0.0f}};
+            b2ChainDef def = b2DefaultChainDef();
+            def.points = points;
+            def.count = 4;
+            def.friction = 0.0f;
+            b2CreateChain(ground, &def);
+        }
+        {
+            const float r = 5.0f;
+            const float cx = 0.0f;
+            const float cy = r;
+            std::vector<b2Vec2> points;
+            points.push_back({cx + 0.4f, 0.0f});
+            const int n = 23;    // ceil(90 / 4)
+            for (int i = 0; i <= n; i++) {
+                const float a = (270.0f - 90.0f * (float)i / (float)n) * 3.14159265f / 180.0f;
+                points.push_back({cx + r * std::cos(a), cy + r * std::sin(a)});
+            }
+            const float ghost = 176.0f * 3.14159265f / 180.0f;
+            points.push_back({cx + r * std::cos(ghost), cy + r * std::sin(ghost)});
+            if (reversed) std::reverse(points.begin(), points.end());
+            b2ChainDef def = b2DefaultChainDef();
+            def.points = points.data();
+            def.count = (int)points.size();
+            def.friction = 0.0f;
+            b2CreateChain(ground, &def);
+        }
+        b2BodyDef def = b2DefaultBodyDef();
+        def.type = b2_dynamicBody;
+        def.fixedRotation = true;
+        def.enableSleep = false;
+        // held at its height (its wheels' job), so the chassis alone meets the arc
+        def.gravityScale = centreY > halfHeight + 0.01f ? 0.0f : 1.0f;
+        def.position = {-20.0f, centreY};
+        const b2BodyId car = b2CreateBody(world, &def);
+        b2ShapeDef shape = b2DefaultShapeDef();
+        shape.friction = 0.0f;
+        if (wheelRadius > 0.0f) {
+            // a wheel on the ground: Box2D decides a circle's side from its centre alone
+            const b2Circle wheel = {{0.0f, 0.0f}, wheelRadius};
+            b2CreateCircleShape(car, &shape, &wheel);
+        } else {
+            const b2Polygon box = b2MakeBox(halfLength, halfHeight);
+            b2CreatePolygonShape(car, &shape, &box);
+        }
+        b2Body_SetLinearVelocity(car, {26.0f, 0.0f});
+        lowestSpeed = 1e9f;
+        highestY = -1e9f;
+        for (int step = 0; step < 75; step++) {
+            b2World_Step(world, 0.02f, 4);
+            const b2Vec2 p = b2Body_GetPosition(car);
+            const b2Vec2 v = b2Body_GetLinearVelocity(car);
+            lowestSpeed = std::min(lowestSpeed, b2Length(v));
+            highestY = std::max(highestY, p.y);
+            if (p.x > -6.0f && p.x < 3.0f && trace.size() < 4000) {
+                char line[200];
+                std::snprintf(line, sizeof(line), "  step %d centre (%.3f, %.3f) v (%.3f, %.3f)\n", step + 1, p.x, p.y, v.x, v.y);
+                trace += line;
+            }
+        }
+        b2DestroyWorld(world);
+    }
+
+}
+
+// #438 (P100), not reproduced: a loop's bottom quarter wound as the port's HTerrain wound it (its inner side
+// colliding) lets a chassis or a wheel on the ground outside it pass at 26 m/s, whatever its centre's height.
+// The control, the arc wound the other way, catches the chassis and throws it up (26 down to about
+// 10 m/s): the port's symptom. A chain collides on the right of its points' order.
+TEST(OneSidedChain2D, ABodyComingFromTheBackSidePassesTheLoopQuarter) {
+    int caught = 0;
+    int runs = 0;
+    std::string first;
+    for (float halfLength : {0.6f, 1.0f, 1.5f}) {
+        for (float halfHeight : {0.2f, 0.35f, 0.5f}) {
+            for (float lift : {0.0f, 0.1f, 0.2f, 0.3f, 0.45f, 0.6f, 0.8f, 1.0f}) {
+                float lowestSpeed = 0.0f;
+                float highestY = 0.0f;
+                std::string trace;
+                const float centreY = halfHeight + lift;
+                loopExitQuarterPass(halfLength, halfHeight, centreY, lowestSpeed, highestY, trace);
+                runs++;
+                const bool held = lowestSpeed < 25.0f || highestY > centreY + 0.05f;
+                if (held) {
+                    std::printf("[loop quarter] chassis %.1f x %.1f m, centre %.2f m: lowest speed %.3f m/s, highest centre %.3f m, CAUGHT\n",
+                                2.0f * halfLength, 2.0f * halfHeight, centreY, lowestSpeed, highestY);
+                    caught++;
+                    if (first.empty()) first = trace;
+                }
+            }
+        }
+    }
+    std::printf("[loop quarter] %d of %d chassis caught by the back side\n%s", caught, runs, first.c_str());
+    // the H car's wheels (0.29 to 0.68 m, HCar.lua) rolling on the ground into the quarter
+    for (float radius : {0.3f, 0.45f, 0.68f}) {
+        float lowestSpeed = 0.0f;
+        float highestY = 0.0f;
+        std::string trace;
+        loopExitQuarterPass(0.0f, 0.0f, radius, lowestSpeed, highestY, trace, false, radius);
+        runs++;
+        const bool held = lowestSpeed < 25.0f || highestY > radius + 0.05f;
+        std::printf("[loop quarter] wheel radius %.2f m: lowest speed %.3f m/s, highest centre %.3f m%s\n", radius, lowestSpeed, highestY, held ? " CAUGHT" : "");
+        if (held) {
+            caught++;
+            if (first.empty()) first = trace;
+        }
+    }
+    std::printf("[loop quarter] with the wheels: %d of %d caught\n", caught, runs);
+    // the harness's control: the arc wound the other way (its outer side colliding) holds the chassis
+    int controlCaught = 0;
+    for (float lift : {0.0f, 0.3f, 0.6f}) {
+        float lowestSpeed = 0.0f;
+        float highestY = 0.0f;
+        std::string trace;
+        loopExitQuarterPass(1.0f, 0.35f, 0.35f + lift, lowestSpeed, highestY, trace, true);
+        std::printf("[loop quarter] control, arc reversed, centre %.2f m: lowest speed %.3f m/s, highest centre %.3f m\n", 0.35f + lift, lowestSpeed, highestY);
+        if (lowestSpeed < 25.0f || highestY > 0.35f + lift + 0.05f) controlCaught++;
+    }
+    EXPECT_EQ(controlCaught, 3) << "the harness sees a chassis held by the arc's colliding side";
+    EXPECT_EQ(caught, 0) << "a chassis was caught by the back side of the loop's quarter";
 }
 
 }  // namespace TilemapColliderTest_cpp
