@@ -951,6 +951,14 @@ std::string SceneManager::getSceneNameOf(const Scene* scene) {
     return "";
 }
 
+uint32_t SceneManager::getSceneIdOf(const Scene* scene) {
+    if (!scene) return 0;
+    for (const auto& [id, ptr] : scenePtrs) {
+        if (ptr == scene) return id;
+    }
+    return 0;
+}
+
 std::vector<std::string> SceneManager::getSceneNames() {
     std::vector<std::string> names;
     names.reserve(entries.size());
