@@ -1492,3 +1492,20 @@ LUA_API void lua_rollback (lua_State *L, const lua_Savepoint *sp) {
   luaD_shrinkstack(L);
   lua_unlock(L);
 }
+
+
+/* JasperEngine (PATCHES.md 2): see lua_dumpkeeplines in lua.h */
+LUA_API int lua_dumpkeeplines (lua_State *L, lua_Writer writer, void *data) {
+  int status;
+  TValue *o;
+  lua_lock(L);
+  api_checknelems(L, 1);
+  o = s2v(L->top.p - 1);
+  if (isLfunction(o))
+    status = luaU_dumpkeeplines(L, getproto(o), writer, data);
+  else
+    status = 1;
+  lua_unlock(L);
+  return status;
+}
+
