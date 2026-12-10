@@ -7,8 +7,10 @@
 // and a collider without parts builds one surface as before.
 
 #include "Engine.h"
+#include "LogCapture.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
@@ -130,6 +132,61 @@ namespace {
             return entity;
         }
 
+        // `count` strips 1 m wide in y = 0 on the entity's own Mesh, strip k (its submesh k) at
+        // x in [first + k, first + k + 1], z in [-1, 1]
+        void addStrips(Entity entity, unsigned int count, float first){
+            scene->addComponent<MeshComponent>(entity);
+            MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+            mesh.buffer.addAttribute(AttributeType::POSITION, 3);
+            Attribute* position = mesh.buffer.getAttribute(AttributeType::POSITION);
+            for (unsigned int k = 0; k <= count; k++){
+                mesh.buffer.addVector3(position, Vector3(first + (float)k, 0.0f, -1.0f));
+                mesh.buffer.addVector3(position, Vector3(first + (float)k, 0.0f, 1.0f));
+            }
+            mesh.numExternalBuffers = 1;
+            ExternalBuffer& indices = mesh.eBuffers[0];
+            indices.setName("indices32");
+            indices.setType(BufferType::INDEX_BUFFER);
+            indices.setRenderAttributes(false);
+            indices.setStride(sizeof(uint32_t));
+            std::vector<uint32_t> list;
+            for (uint32_t k = 0; k < count; k++){
+                for (uint32_t i : {2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 2, 2 * k + 1, 2 * k + 3}) list.push_back(i);
+            }
+            indices.importData(list.data(), list.size() * sizeof(uint32_t));
+            indices.copyToOwnData();
+            mesh.numSubmeshes = count;
+            for (unsigned int k = 0; k < count; k++){
+                Attribute copy = *position;
+                copy.setBufferName("vertices");
+                mesh.submeshes[k].attributes[AttributeType::POSITION] = copy;
+                mesh.submeshes[k].attributes[AttributeType::INDEX] =
+                    Attribute(AttributeDataType::UNSIGNED_INT, "indices32", 1, k * 6 * sizeof(uint32_t), 6, false, false);
+            }
+        }
+
+        // a static Mesh Collider over the entity's mesh (or its Model's meshes)
+        void meshCollider(Entity entity, std::vector<std::string> slots){
+            Collider3D collider;
+            collider.type = Collider3DType::MESH;
+            collider.source = Collider3DSource::ENTITY_MESH;
+            collider.sourceEntity = entity;
+            collider.material = ice;
+            collider.physicsMaterials = std::move(slots);
+            RigidbodyComponent rigidbody;
+            rigidbody.type = BodyType::STATIC;
+            rigidbody.colliders = {collider};
+            scene->addComponent<RigidbodyComponent>(entity, rigidbody);
+        }
+
+        // `slots.size()` strips, slot k at x in [k, k + 1]
+        Entity stripFloor(std::vector<std::string> slots){
+            const Entity entity = at(Vector3(0, 0, 0));
+            addStrips(entity, (unsigned int)slots.size(), 0.0f);
+            meshCollider(entity, std::move(slots));
+            return entity;
+        }
+
         // an 8 x 8 m flat terrain (surface y = 1) with two layers: the first painted on its left
         // half, the second on its right
         Entity terrain(){
@@ -210,6 +267,57 @@ TEST_F(PhysicsMaterialPartsTest, MeshColliderSlotsReportTheirMaterial){
     EXPECT_EQ(part, 1);
 }
 
+// Jolt's MeshShape holds 32 materials. 40 slots on two materials: they share entries, each slot
+// still reports its own material
+TEST_F(PhysicsMaterialPartsTest, ManySlotsOnFewMaterialsShareEntries){
+    std::vector<std::string> slots;
+    for (int k = 0; k < 40; k++) slots.push_back(k % 2 ? rubber : ice);
+    test::LogCapture log;
+    stripFloor(slots);
+    step();
+    EXPECT_EQ(log.errors().size(), 0u) << log.describeErrors();
+    for (int k = 0; k < 40; k++){
+        EXPECT_EQ(materialUnder((float)k + 0.5f, 2.0f).getPath(), k % 2 ? rubber : ice) << "slot " << k;
+    }
+}
+
+// More different materials than that: the collider stays, the slots past it take the collider's
+// material, and the error names the fix
+TEST_F(PhysicsMaterialPartsTest, TooManySlotMaterialsKeepTheCollider){
+    std::vector<std::string> slots;
+    for (int k = 0; k < 40; k++) slots.push_back(writeMaterial("slot" + std::to_string(k) + ".physicsmaterial", 0.01f * (float)k, 0.0f));
+    test::LogCapture log;
+    stripFloor(slots);
+    step();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "different Physics Materials"), 1u) << log.describeErrors();
+    for (int k = 0; k < 40; k++){
+        const std::string expected = k < 31 ? slots[(size_t)k] : ice;
+        EXPECT_EQ(materialUnder((float)k + 0.5f, 2.0f).getPath(), expected) << "slot " << k;
+    }
+    for (const std::string& path : slots) PhysicsMaterialPool::invalidate(path);
+}
+
+// A Model's slots run through its mesh nodes in order (node 0's submeshes, then node 1's), as the
+// Inspector lists them
+TEST_F(PhysicsMaterialPartsTest, ModelSlotsRunThroughItsMeshNodes){
+    const Entity model = at(Vector3(0, 0, 0));
+    scene->addComponent<ModelComponent>(model);
+    const Entity first = at(Vector3(0, 0, 0));
+    const Entity second = at(Vector3(0, 0, 0));
+    addStrips(first, 1, 0.0f);
+    addStrips(second, 2, 1.0f);
+    ModelComponent& component = scene->getComponent<ModelComponent>(model);
+    component.meshNodesMapping[0] = first;
+    component.meshNodesMapping[1] = second;
+    meshCollider(model, {"", rubber, ""});
+    step();
+    int part = 7;
+    EXPECT_EQ(materialUnder(0.5f, 2.0f, &part).getPath(), ice) << "node 0's submesh: slot 0, the collider's";
+    EXPECT_EQ(materialUnder(1.5f, 2.0f, &part).getPath(), rubber) << "node 1's submesh 0: slot 1";
+    EXPECT_EQ(part, 1);
+    EXPECT_EQ(materialUnder(2.5f, 2.0f, &part).getPath(), ice) << "node 1's submesh 1: slot 2";
+}
+
 TEST_F(PhysicsMaterialPartsTest, AColliderWithoutPartsBuildsOneSurface){
     const Entity floor = twoSlotFloor({});
     step();
@@ -275,6 +383,30 @@ TEST_F(PhysicsMaterialPartsTest, TerrainLayersAndAPaintInPlace){
     EXPECT_EQ(scene->getComponent<RigidbodyComponent>(entity).colliders[0].shape.GetPtr(), shape) << "not built again";
     EXPECT_EQ(materialUnder(-2.0f, 3.0f, &part).getPath(), rubber);
     EXPECT_EQ(part, 1);
+}
+
+// R21: a layer's material changed (the Inspector or the Terrain window in Play), lost and gained
+// again: the collider is built again with it before the next step
+TEST_F(PhysicsMaterialPartsTest, ALayerMaterialChangeRebuildsTheCollider){
+    const Entity entity = terrain();
+    step();
+    TerrainComponent& component = scene->getComponent<TerrainComponent>(entity);
+    const std::string mud = writeMaterial("mud.physicsmaterial", 0.7f, 0.0f);
+    component.surfaceLayers[1].physicsMaterial = mud;
+    markTerrainLayerMaterials(component);
+    step();
+    EXPECT_EQ(materialUnder(2.0f, 3.0f).getPath(), mud) << "changed";
+    EXPECT_EQ(materialUnder(-2.0f, 3.0f).getPath(), ice);
+    component.surfaceLayers[0].physicsMaterial.clear();
+    component.surfaceLayers[1].physicsMaterial.clear();
+    markTerrainLayerMaterials(component);
+    step();
+    EXPECT_TRUE(scene->getComponent<RigidbodyComponent>(entity).colliders[0].partSurfaces.empty()) << "lost: one surface";
+    component.surfaceLayers[1].physicsMaterial = rubber;
+    markTerrainLayerMaterials(component);
+    step();
+    EXPECT_EQ(materialUnder(2.0f, 3.0f).getPath(), rubber) << "gained again";
+    PhysicsMaterialPool::invalidate(mud);
 }
 
 TEST_F(PhysicsMaterialPartsTest, ATerrainWithoutLayerMaterialsBuildsOneSurface){

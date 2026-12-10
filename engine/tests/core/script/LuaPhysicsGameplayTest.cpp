@@ -130,7 +130,12 @@ TEST(LuaPhysicsGameplay, PredictTrajectoryHitsAndRaycastHitMaterial){
         "assert(hit.physicsMaterial ~= nil and hit.physicsMaterial.path == gameplayStone, 'the material hit')\n"
         "assert(hit.part == -1)\n"
         "local ray = Physics.raycast(gameplayScene, Vector3(0, 0, 0), Vector3(1, 0, 0), 20)\n"
-        "assert(ray and ray.physicsMaterial and math.abs(ray.physicsMaterial.friction - 0.9) < 1e-5)\n"), "");
+        "assert(ray and ray.physicsMaterial and math.abs(ray.physicsMaterial.friction - 0.9) < 1e-5)\n"
+        "local points2, hit2, time2 = Physics2D.predictTrajectory(gameplayScene, Vector2(0, 0), Vector2(640, 320),\n"
+        "  {maxTime = 1, gravity = Vector2(0, -640), timeStep = 1 / 60})\n"
+        "assert(hit2 == nil, 'nothing 2D in the scene')\n"
+        "assert(#points2 == 61 and math.abs(time2 - 1) < 1e-4, 'one point a step ' .. #points2 .. ' ' .. tostring(time2))\n"
+        "assert(math.abs(points2[#points2].x - 640) < 0.5, 'x ' .. points2[#points2].x)\n"), "");
     PhysicsMaterialPool::invalidate(path);
 }
 

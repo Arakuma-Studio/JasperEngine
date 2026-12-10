@@ -40,6 +40,20 @@ namespace {
         return x;
     }
 
+    // the continuous arc by fine steps (independent of the solver's closed forms): x' = v,
+    // v' = g - c v, midpoint rule
+    Vector3 flyContinuous(Vector3 x, Vector3 v, const Vector3& g, float drag, float t){
+        const int steps = std::max(1, (int)std::ceil(t / 1.0e-4f));
+        const float h = t / (float)steps;
+        for (int i = 0; i < steps; i++){
+            const Vector3 accel = g - v * drag;
+            const Vector3 mid = v + accel * (0.5f * h);
+            x = x + mid * h;
+            v = v + (g - mid * drag) * h;
+        }
+        return x;
+    }
+
 }
 
 TEST(LaunchSolver, FlightTimeReachesTheTargetContinuous){
@@ -211,6 +225,84 @@ TEST(LaunchSolver, SweepStopsAtTheFirstHit){
     EXPECT_NEAR(hitTime, 2.0f, 1.0f / 30.0f);
     EXPECT_NEAR(points.back().y, 0.0f, 1.0e-4f);
     EXPECT_NEAR(points.back().x, 10.0f, 0.2f);
+}
+
+
+// R1 edge cases: gravity not along -Y, a target below, straight up, from == to
+TEST(LaunchSolver, SidewaysGravityTargetBelowAndStraightUp){
+    // gravity along +X: a discrete Jolt solve lands where an independent integration puts it
+    const Vector3 sideways(9.81f, 0.0f, 0.0f);
+    LaunchOptions options;
+    options.flightTime = 1.0f;
+    options.timeStep = 1.0f / 60.0f;
+    LaunchSolution solution = LaunchSolver::solve(Vector3(0, 0, 0), Vector3(0, 10, 3), sideways, options);
+    ASSERT_TRUE(solution.reachable);
+    expectNear(integrate(Vector3(0, 0, 0), solution.velocity, sideways, 0.0f, 1.0f / 60.0f, LaunchDamping::JOLT, 60), Vector3(0, 10, 3), 1.0e-3f);
+
+    // a target 5 m below, Fixed Speed both arcs: the speed kept, the target reached
+    for (LaunchMode mode : {LaunchMode::FIXED_SPEED_LOW_ARC, LaunchMode::FIXED_SPEED_HIGH_ARC}){
+        LaunchOptions speed;
+        speed.mode = mode;
+        speed.speed = 10.0f;
+        solution = LaunchSolver::solve(Vector3(0, 5, 0), Vector3(8, 0, 0), GRAVITY, speed);
+        ASSERT_TRUE(solution.reachable) << (int)mode;
+        EXPECT_NEAR(solution.velocity.length(), 10.0f, 0.01f);
+        expectNear(flyContinuous(Vector3(0, 5, 0), solution.velocity, GRAVITY, 0.0f, solution.flightTime), Vector3(8, 0, 0), 2.0e-3f);
+    }
+    EXPECT_LT(solution.minSpeed, std::sqrt(9.81f * (-5.0f + std::sqrt(25.0f + 64.0f))) + 0.01f) << "below: less than level ground needs";
+
+    // straight up 3 m at 10 m/s: the low arc rises, the high one comes back down onto it
+    LaunchOptions up;
+    up.mode = LaunchMode::FIXED_SPEED_LOW_ARC;
+    up.speed = 10.0f;
+    solution = LaunchSolver::solve(Vector3(0, 0, 0), Vector3(0, 3, 0), GRAVITY, up);
+    ASSERT_TRUE(solution.reachable);
+    EXPECT_NEAR(solution.velocity.x, 0.0f, 1.0e-4f);
+    EXPECT_NEAR(solution.velocity.y, 10.0f, 0.01f);
+    const float lowTime = solution.flightTime;
+    up.mode = LaunchMode::FIXED_SPEED_HIGH_ARC;
+    solution = LaunchSolver::solve(Vector3(0, 0, 0), Vector3(0, 3, 0), GRAVITY, up);
+    ASSERT_TRUE(solution.reachable);
+    EXPECT_GT(solution.flightTime, lowTime);
+    expectNear(flyContinuous(Vector3(0, 0, 0), solution.velocity, GRAVITY, 0.0f, solution.flightTime), Vector3(0, 3, 0), 2.0e-3f);
+
+    // from == to: up and back down, a flight of 2 v / g
+    solution = LaunchSolver::solve(Vector3(1, 1, 1), Vector3(1, 1, 1), GRAVITY, up);
+    ASSERT_TRUE(solution.reachable);
+    EXPECT_NEAR(solution.flightTime, 2.0f * 10.0f / 9.81f, 0.01f);
+}
+
+// R2: the least speed with drag (the search), checked against an independent integration: a hair
+// above it reaches, a hair below does not
+TEST(LaunchSolver, MinimumSpeedWithDrag){
+    LaunchOptions options;
+    options.mode = LaunchMode::FIXED_SPEED_LOW_ARC;
+    options.speed = 1.0f;
+    options.drag = 0.3f;
+    const Vector3 to(25.0f, 0.0f, 0.0f);
+    const LaunchSolution none = LaunchSolver::solve(Vector3(0, 0, 0), to, GRAVITY, options);
+    ASSERT_FALSE(none.reachable);
+    EXPECT_GT(none.minSpeed, std::sqrt(9.81f * 25.0f)) << "drag asks for more";
+    options.speed = none.minSpeed * 1.002f;
+    const LaunchSolution above = LaunchSolver::solve(Vector3(0, 0, 0), to, GRAVITY, options);
+    ASSERT_TRUE(above.reachable);
+    expectNear(flyContinuous(Vector3(0, 0, 0), above.velocity, GRAVITY, 0.3f, above.flightTime), to, 5.0e-3f);
+    options.speed = none.minSpeed * 0.998f;
+    EXPECT_FALSE(LaunchSolver::solve(Vector3(0, 0, 0), to, GRAVITY, options).reachable);
+}
+
+// The high arc is capped at maxFlightTime: a speed above what that flight needs throws on the
+// capped flight, at that flight's (lower) speed, and still lands
+TEST(LaunchSolver, HighArcCappedAtMaxFlightTime){
+    LaunchOptions options;
+    options.mode = LaunchMode::FIXED_SPEED_HIGH_ARC;
+    options.speed = 500.0f;
+    options.maxFlightTime = 4.0f;
+    const LaunchSolution solution = LaunchSolver::solve(Vector3(0, 0, 0), Vector3(10, 0, 0), GRAVITY, options);
+    ASSERT_TRUE(solution.reachable);
+    EXPECT_NEAR(solution.flightTime, 4.0f, 1.0e-3f);
+    EXPECT_LT(solution.velocity.length(), 500.0f);
+    expectNear(flyContinuous(Vector3(0, 0, 0), solution.velocity, GRAVITY, 0.0f, solution.flightTime), Vector3(10, 0, 0), 5.0e-3f);
 }
 
 }
