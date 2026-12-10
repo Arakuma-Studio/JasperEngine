@@ -110,12 +110,13 @@ The **?** link on each module header opens its section here.
 Duration, Looping, Prewarm, Start Delay, the start values (lifetime, speed, size, rotation, colour), gravity,
 simulation space and speed, Max Particles, the seed, culling and bounds.
 
-**Max Instances** caps how many Particle Systems of a scene play this `.particles` asset at once (0: no
-limit). A system starting past it does what **When Limited** says: Skip (it stays stopped), Steal Oldest (the
+**Max Instances** caps how many Particle Systems play this `.particles` asset at once, over every running
+scene (0: no limit). A system starting past it does what **When Limited** says: Skip (it stays stopped), Steal Oldest (the
 one that started first stops and clears, and its Stop Action runs) or Use Fallback (it plays **Fallback
 Effect**, a cheaper `.particles`, whose own limit applies in turn). Only assets are counted: an inline
 effect's Max Instances does nothing, and the Inspector says so. A fallback chain that comes back, or a
-fallback that cannot be read, shows as a warning on Fallback Effect.
+fallback that cannot be read, shows as a warning on Fallback Effect; Use Fallback with no Fallback Effect yet
+is a warning too, and such a start is skipped. Scripts read these fields but cannot set them: edit the asset.
 
 ### Emission
 Rate over Time, Rate over Distance and bursts (time, count, cycles, interval, probability).

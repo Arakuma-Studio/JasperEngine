@@ -57,6 +57,12 @@ async def setup(ed: Editor) -> dict:
             "subEmitters": {},
         },
     })
+    # an asset with an instance limit, played by one system (the limit's Lua reads)
+    capped = (await ed.call("create_particle_effect", path="assets/fx/capped.particles", preset="sparks"))["path"]
+    await ed.call("edit_particle_effect", path=capped, patch={"maxInstances": 3, "whenLimited": "skip"})
+    made = await ed.call("create_particles", scene=S["scene"], name="Capped", preset="none", position=[4, 0, 0])
+    await ed.call("set_particle_effect", scene=S["scene"], entity=made["particle_system"]["id"], effect=capped)
+    S["capped"] = capped
     await ed.call("play", action="start")
     await ed.call("wait", frames=5)
     S["ed"] = ed
@@ -135,15 +141,13 @@ async def test_send_trigger(ed: Editor):
 
 
 async def test_limits_paths_skinned(ed: Editor):
-    """docs/specs/particle-limits-paths-skinned-shape.md R27, AC16: in Play a script sets the instance limit through
-    ps.main, binds the Path between a GameObject and a point (a wrong end is refused), sets the Skinned Mesh Renderer
+    """docs/specs/particle-limits-paths-skinned-shape.md R27, AC16: in Play a script reads the instance limit through
+    ps.main (read-only: the asset's), binds the Path between a GameObject and a point (a wrong end is refused), sets the Skinned Mesh Renderer
     shape and its GameObject, and reads the live instance counts (an inline effect is never counted)."""
-    await setup(ed)
+    s = await setup(ed)
     got = await lua(ed, """
         local ps = object('Rain', 'ParticleSystem')
         local shape = ps.shape.shapeType
-        ps.main.maxInstances = 3
-        ps.main.whenLimited = ParticleSystemWhenLimited.UseFallback
         local camera = object('Main Camera')
         local bound = ps:setPathEndpoints(camera, Vector3(0, 5, 0))
         local wrong = ps:setPathEndpoints(Vector3(0, 0, 0), 'nope')
@@ -156,10 +160,17 @@ async def test_limits_paths_skinned(ed: Editor):
         ps:clearPath()
         result[9] = ps.shape.skinnedMeshRenderer == nil
         ps.shape.shapeType = shape
-        ps.main.maxInstances = 0
         return result
     """)
-    ed.check_eq(got, [3, "useFallback", True, False, "skinnedMeshRenderer", True, 0, 0, True], f"Lua: {got}")
+    ed.check_eq(got, [0, "stealOldest", True, False, "skinnedMeshRenderer", True, 0, 0, True], f"Lua: {got}")
+    # an asset's limit from Lua: read, counted, and never switched off by a write (R27)
+    capped = await lua(ed, f"""
+        local ps = object('Capped', 'ParticleSystem')
+        local before = {{ps.main.maxInstances, ps.main.whenLimited, ps.instanceCount, ParticleSystem.getInstanceCount('{s['capped']}')}}
+        ps.main.maxInstances = 9
+        return {{before[1], before[2], before[3], before[4], ps.main.maxInstances, ps.effect, ps.instanceCount}}
+    """)
+    ed.check_eq(capped, [3, "skip", 1, 1, 3, s["capped"], 1], f"Lua on a limited asset: {capped}")
 
 
 async def test_deprecated_setters(ed: Editor):

@@ -16,6 +16,7 @@
 #include "subsystem/ParticleSubsystem.h"
 #include "util/Angle.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -153,6 +154,38 @@ TEST(ParticleSkinnedShapeTest, FollowBoneMovesWithTheBirthBone){
     }
 }
 
+TEST(ParticleSkinnedShapeTest, FollowBoneSurvivesATargetChangeOrLoss){
+    Pose pose(0.0f);
+    Sim sim(skinned(ShapeEmitFrom::Triangle, true), 13);
+    sim.input.gravity[1] = 0.0f;
+    sim.input.skin = &pose.input;
+    sim.ticks(2);
+    ASSERT_EQ(sim.count(), 200u);
+    std::vector<float> before(sim.count());
+    for (uint32_t i = 0; i < sim.count(); i++) before[i] = sim.ch(ChPosZ, i);
+    // another character with as many joints, its joint 1 elsewhere: nothing jumps (R15)
+    Pose other(5.0f);
+    sim.input.skin = &other.input;
+    sim.ticks(1);
+    for (uint32_t i = 0; i < sim.count(); i++) EXPECT_NEAR(sim.ch(ChPosZ, i), before[i], 1.0e-5f) << "particle " << i;
+    // the target gone (destroyed, unbound): the particles stay where they are
+    sim.input.skin = nullptr;
+    sim.ticks(2);
+    for (uint32_t i = 0; i < sim.count(); i++) EXPECT_NEAR(sim.ch(ChPosZ, i), before[i], 1.0e-5f) << "particle " << i;
+}
+
+TEST(ParticleSkinnedShapeTest, AWeightlessPointFollowsNoBone){
+    // a quad without weights moves with the mesh only: its births follow no joint (never joint 0)
+    Pose pose(0.0f);
+    std::fill(pose.source.boneWeights.begin(), pose.source.boneWeights.end(), 0.0f);
+    Sim sim(skinned(ShapeEmitFrom::Triangle, true), 13);
+    sim.input.gravity[1] = 0.0f;
+    sim.input.skin = &pose.input;
+    sim.ticks(1);
+    ASSERT_EQ(sim.count(), 200u);
+    for (uint32_t i = 0; i < sim.count(); i++) EXPECT_EQ(sim.chu(ChBone, i), 0xffffffffu) << "particle " << i;
+}
+
 TEST(ParticleSkinnedShapeTest, FollowBoneOverLifetime){
     // Over Lifetime 0 at birth to 1 at death of a 1 s life: at half its life a particle takes half the motion
     ParticleEffectDocument d = skinned(ShapeEmitFrom::Triangle, true, 1.0f);
@@ -217,6 +250,12 @@ TEST(ParticleSkinnedShapeTest, EmitFromIsVertexOrTriangle){
     ASSERT_EQ(sim.count(), 200u);
     EXPECT_EQ(sim.runtime.skinnedVertexCount(), 600u);
     std::vector<Diagnostic> diagnostics;
+    // Edge is asked for and not done: said, not refused
+    EXPECT_TRUE(ParticleEffectCodec::validate(skinned(ShapeEmitFrom::Edge), diagnostics));
+    bool said = false;
+    for (const Diagnostic& d : diagnostics) said = said || (d.path == "shape.emitFrom" && d.severity == Diagnostic::Severity::Warning);
+    EXPECT_TRUE(said) << ParticleEffectCodec::format(diagnostics);
+    diagnostics.clear();
     // the fields round-trip, defaults left out
     ParticleEffectDocument follow = skinned(ShapeEmitFrom::Vertex, true, 0.25f);
     const std::string text = ParticleEffectCodec::write(follow);

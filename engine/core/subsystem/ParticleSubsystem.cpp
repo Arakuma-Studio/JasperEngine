@@ -87,7 +87,7 @@ namespace {
     // the Skinned Mesh Renderer shape's target (R13): a Mesh with a skinned submesh and a palette
     // (by its bone attributes, as cpuskin reads them: hasSkinning is set only when the mesh is
     // drawn, and a preview's scene that never draws is skinned all the same)
-    bool isSkinned(const MeshComponent* mesh){
+    bool particleSkinTarget(const MeshComponent* mesh){
         if (!mesh || mesh->bonesMatrix.stored() == 0)
             return false;
         MeshComponent& m = const_cast<MeshComponent&>(*mesh);
@@ -362,6 +362,8 @@ bool ParticleSubsystem::ensureEffect(Entity entity, ParticleSystemComponent& par
         if (wasPlaying)
             state.runtime.play();
     }
+    // the asset the running program came from (a failed compile keeps the last one's, R3)
+    state.boundPath = path;
     state.render.needReload = true;
     return true;
 }
@@ -475,6 +477,8 @@ void ParticleSubsystem::resetForPlay(){
         particles.state->cull = particles::CullState();
     }
     stopActions.clear();
+    // a Play starts with no refusals, steals or warnings counted (R25)
+    resetInstanceCounters();
 }
 
 void ParticleSubsystem::restart(Entity entity){
@@ -672,24 +676,69 @@ ParticleSystemStats ParticleSubsystem::getStats(Entity entity){
     stats.raysLastTick = r.raysLastTick();
     stats.bytesPerParticle = r.program() ? (uint32_t)r.program()->bytesPerParticle() : 0u;
     stats.seed = state->seed;
-    stats.effectPlaying = state->effectPath;
+    stats.effectPlaying = state->boundPath;
     stats.fallback = !state->playingFallback.empty();
     return stats;
 }
 
 // ---------------------------------------------------------------- the instance limit
 
-uint32_t ParticleSubsystem::liveInstances(const std::string& asset, Entity except){
-    auto systems = scene->getComponentArray<ParticleSystemComponent>();
-    uint32_t live = 0;
-    for (size_t i = 0; i < systems->size(); i++){
-        const ParticleSystemComponent& other = systems->getComponentFromIndex(i);
-        const particles::ParticleSystemState* s = other.state.get();
-        if (systems->getEntity(i) == except || !other.enabled || !s || !s->effect || s->effectPath != asset)
-            continue;
-        if (s->runtime.state() != particles::PlayState::Stopped || s->runtime.isAlive())
-            live++;
+namespace {
+
+    // the instance limit's state (docs/specs/particle-limits-paths-skinned-shape.md R2, R25): counts
+    // run over every scene the engine runs, as Sound Events' do, so it is one for the process
+    struct InstanceCounters{
+        uint32_t skipped = 0;
+        uint32_t stolen = 0;
+        uint32_t fellBack = 0;
+    };
+    std::map<std::string, InstanceCounters>& instanceCounters(){
+        static std::map<std::string, InstanceCounters> counters;
+        return counters;
     }
+    std::vector<std::string>& fallbackLogged(){
+        static std::vector<std::string> logged;
+        return logged;
+    }
+    uint64_t admissionCounter = 0;
+
+    // the scenes whose systems count: the engine's, and the starting system's own (a private
+    // scene, the preview's, counts only itself)
+    std::vector<Scene*> countedScenes(Scene* own){
+        std::vector<Scene*> scenes = Engine::getSceneLayers();
+        if (std::find(scenes.begin(), scenes.end(), own) == scenes.end()) scenes.push_back(own);
+        return scenes;
+    }
+
+    // every running system of `asset` in the counted scenes, `except` left out
+    template<typename F>
+    void forEachInstance(Scene* own, const std::string& asset, Entity except, F&& visit){
+        for (Scene* scene : countedScenes(own)){
+            if (!scene || !scene->isComponentRegistered<ParticleSystemComponent>()) continue;
+            auto systems = scene->getComponentArray<ParticleSystemComponent>();
+            for (size_t i = 0; i < systems->size(); i++){
+                ParticleSystemComponent& other = systems->getComponentFromIndex(i);
+                particles::ParticleSystemState* s = other.state.get();
+                if ((scene == own && systems->getEntity(i) == except) || !other.enabled || !s || !s->effect || s->boundPath != asset)
+                    continue;
+                if (s->runtime.state() == particles::PlayState::Stopped && !s->runtime.isAlive())
+                    continue;
+                visit(*s);
+            }
+        }
+    }
+
+}
+
+void ParticleSubsystem::resetInstanceCounters(){
+    instanceCounters().clear();
+    fallbackLogged().clear();
+    admissionCounter = 0;
+}
+
+uint32_t ParticleSubsystem::liveInstances(const std::string& asset, Entity except){
+    uint32_t live = 0;
+    forEachInstance(scene, asset, except, [&](particles::ParticleSystemState&){ live++; });
     return live;
 }
 
@@ -700,15 +749,16 @@ uint32_t ParticleSubsystem::getInstanceCount(const std::string& asset){
 bool ParticleSubsystem::admit(Entity entity, ParticleSystemComponent& particles){
     particles::ParticleSystemState& state = *particles.state;
     const std::string own = particles.effect.empty() ? std::string() : particles.effect.path;
+    auto logOnce = [](const std::string& key, const std::string& text){
+        std::vector<std::string>& logged = fallbackLogged();
+        if (std::find(logged.begin(), logged.end(), key) != logged.end())
+            return;
+        logged.push_back(key);
+        Log::warn("[Particles] %s", text.c_str());
+    };
     // an inline effect is never counted (R2): it plays
     std::string chosen = own;
     bool plays = true;
-    auto logOnce = [this](const std::string& key, const std::string& text){
-        if (std::find(fallbackLogged.begin(), fallbackLogged.end(), key) != fallbackLogged.end())
-            return;
-        fallbackLogged.push_back(key);
-        Log::warn("[Particles] %s", text.c_str());
-    };
     std::vector<std::string> chain;
     std::string current = own;
     while (!current.empty()){
@@ -719,7 +769,7 @@ bool ParticleSubsystem::admit(Entity entity, ParticleSystemComponent& particles)
             if (!chain.empty()){
                 logOnce(chain.back() + ">" + current, chain.back() + ": its fallbackEffect " + current +
                         " cannot be read: a start past Max Instances is skipped");
-                instanceCounters[chain.back()].skipped++;
+                instanceCounters()[chain.back()].skipped++;
                 plays = false;
             }
             break;
@@ -729,27 +779,19 @@ bool ParticleSubsystem::admit(Entity entity, ParticleSystemComponent& particles)
             break;
         }
         if (d->whenLimited == particles::WhenLimited::Skip){
-            instanceCounters[current].skipped++;
+            instanceCounters()[current].skipped++;
             plays = false;
             break;
         }
         if (d->whenLimited == particles::WhenLimited::StealOldest){
             // the live instance admitted first stops and clears (its stop action runs: it ended)
-            auto systems = scene->getComponentArray<ParticleSystemComponent>();
             particles::ParticleSystemState* oldest = nullptr;
-            for (size_t i = 0; i < systems->size(); i++){
-                ParticleSystemComponent& other = systems->getComponentFromIndex(i);
-                particles::ParticleSystemState* s = other.state.get();
-                if (systems->getEntity(i) == entity || !other.enabled || !s || !s->effect || s->effectPath != current)
-                    continue;
-                if (s->runtime.state() == particles::PlayState::Stopped && !s->runtime.isAlive())
-                    continue;
-                if (!oldest || s->admittedSerial < oldest->admittedSerial)
-                    oldest = s;
-            }
+            forEachInstance(scene, current, entity, [&](particles::ParticleSystemState& s){
+                if (!oldest || s.admittedSerial < oldest->admittedSerial) oldest = &s;
+            });
             if (oldest)
                 oldest->runtime.stop(true);
-            instanceCounters[current].stolen++;
+            instanceCounters()[current].stolen++;
             chosen = current;
             break;
         }
@@ -760,11 +802,11 @@ bool ParticleSubsystem::admit(Entity entity, ParticleSystemComponent& particles)
             logOnce(current + ">" + next, current + ": " + (next.empty() ? std::string("When Limited is Use Fallback but fallbackEffect is empty")
                                                                           : "its fallbackEffect " + next + " leads back along the chain") +
                     ": a start past Max Instances is skipped (fix fallbackEffect)");
-            instanceCounters[current].skipped++;
+            instanceCounters()[current].skipped++;
             plays = false;
             break;
         }
-        instanceCounters[current].fellBack++;
+        instanceCounters()[current].fellBack++;
         current = next;
     }
     if (!plays)
@@ -775,6 +817,16 @@ bool ParticleSubsystem::admit(Entity entity, ParticleSystemComponent& particles)
         state.fallbackFor = fallback.empty() ? std::string() : own;
         // what this play runs, bound now (its own effect again once it has room)
         ensureEffect(entity, particles);
+        // a fallback that does not compile plays nothing: never the effect it stands in for,
+        // past that one's cap and counted as the fallback (R3)
+        if (!fallback.empty() && state.boundPath != fallback){
+            logOnce(fallback + "!", own + ": its fallback " + fallback + " does not compile: a start past Max Instances is skipped");
+            instanceCounters()[fallback].skipped++;
+            state.playingFallback.clear();
+            state.fallbackFor.clear();
+            ensureEffect(entity, particles);
+            return false;
+        }
     }
     state.admittedSerial = ++admissionCounter;
     return state.effect != nullptr;
@@ -782,15 +834,18 @@ bool ParticleSubsystem::admit(Entity entity, ParticleSystemComponent& particles)
 
 std::vector<ParticleInstanceStats> ParticleSubsystem::getInstanceStats(){
     std::vector<std::string> paths;
-    auto systems = scene->getComponentArray<ParticleSystemComponent>();
-    for (size_t i = 0; i < systems->size(); i++){
-        const ParticleSystemComponent& c = systems->getComponentFromIndex(i);
-        // a limited effect, or a fallback one plays in its place (R25)
-        if (c.state && c.state->effect && !c.state->effectPath.empty() &&
-                (c.state->effect->document.maxInstances > 0 || !c.state->playingFallback.empty()))
-            paths.push_back(c.state->effectPath);
+    for (Scene* counted : countedScenes(scene)){
+        if (!counted || !counted->isComponentRegistered<ParticleSystemComponent>()) continue;
+        auto systems = counted->getComponentArray<ParticleSystemComponent>();
+        for (size_t i = 0; i < systems->size(); i++){
+            const ParticleSystemComponent& c = systems->getComponentFromIndex(i);
+            // a limited effect, or a fallback one plays in its place (R25)
+            if (c.state && c.state->effect && !c.state->boundPath.empty() &&
+                    (c.state->effect->document.maxInstances > 0 || !c.state->playingFallback.empty()))
+                paths.push_back(c.state->boundPath);
+        }
     }
-    for (const auto& entry : instanceCounters) paths.push_back(entry.first);
+    for (const auto& entry : instanceCounters()) paths.push_back(entry.first);
     std::sort(paths.begin(), paths.end());
     paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
     std::vector<ParticleInstanceStats> out;
@@ -802,8 +857,8 @@ std::vector<ParticleInstanceStats> ParticleSubsystem::getInstanceStats(){
             s.maxInstances = d->maxInstances;
             s.whenLimited = d->whenLimited;
         }
-        auto found = instanceCounters.find(path);
-        if (found != instanceCounters.end()){
+        auto found = instanceCounters().find(path);
+        if (found != instanceCounters().end()){
             s.skipped = found->second.skipped;
             s.stolen = found->second.stolen;
             s.fellBack = found->second.fellBack;
@@ -818,7 +873,7 @@ std::vector<ParticleInstanceStats> ParticleSubsystem::getInstanceStats(){
 bool ParticleSubsystem::hasSkinnedMesh(Scene* scene, Entity entity){
     if (!scene || entity == NULL_ENTITY || !scene->isEntityCreated(entity))
         return false;
-    if (isSkinned(scene->findComponent<MeshComponent>(entity)))
+    if (particleSkinTarget(scene->findComponent<MeshComponent>(entity)))
         return true;
     auto transforms = scene->getComponentArray<Transform>();
     if (!transforms->hasEntity(entity))
@@ -826,7 +881,7 @@ bool ParticleSubsystem::hasSkinnedMesh(Scene* scene, Entity entity){
     const size_t start = transforms->getIndex(entity);
     const size_t last = scene->findBranchLastIndex(entity);
     for (size_t i = start + 1; i <= last && i < transforms->size(); i++){
-        if (isSkinned(scene->findComponent<MeshComponent>(transforms->getEntity(i))))
+        if (particleSkinTarget(scene->findComponent<MeshComponent>(transforms->getEntity(i))))
             return true;
     }
     return false;
@@ -839,7 +894,7 @@ Entity ParticleSubsystem::resolveSkinnedMesh(Scene* scene, Entity system){
     const Entity target = particles->skinnedMeshRenderer != NULL_ENTITY ? particles->skinnedMeshRenderer : system;
     if (!scene->isEntityCreated(target))
         return NULL_ENTITY;
-    if (isSkinned(scene->findComponent<MeshComponent>(target)))
+    if (particleSkinTarget(scene->findComponent<MeshComponent>(target)))
         return target;
     // the first skinned Mesh of its children, depth first (a model's root)
     auto transforms = scene->getComponentArray<Transform>();
@@ -849,7 +904,7 @@ Entity ParticleSubsystem::resolveSkinnedMesh(Scene* scene, Entity system){
     const size_t last = scene->findBranchLastIndex(target);
     for (size_t i = start + 1; i <= last && i < transforms->size(); i++){
         const Entity child = transforms->getEntity(i);
-        if (isSkinned(scene->findComponent<MeshComponent>(child)))
+        if (particleSkinTarget(scene->findComponent<MeshComponent>(child)))
             return child;
     }
     return NULL_ENTITY;

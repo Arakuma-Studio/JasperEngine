@@ -90,7 +90,7 @@
         "particles": {
             "chars": 10500,
             "tools": 13,
-            "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); 10500: 10453 measured with particle-limits-paths-skinned-shape's bindings (edit_particle_effect path_binding and skinned_mesh_renderer, preview_particle_effect path_endpoints and skinned_model; eval case particle_beam_between_objects) and get_particle_stats' instances, up to the next 500",
+            "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); 10500: 10127 measured with particle-limits-paths-skinned-shape's bindings (edit_particle_effect path_binding and skinned_mesh_renderer, preview_particle_effect path_endpoints and skinned_model; eval case particle_beam_between_objects) and get_particle_stats' instances, up to the next 500",
             "reason": "R12's Bake Sprite Sheet writes two files as one undo step and runs as a job, as bake_vertex_animation does; folding it into preview_particle_effect would make that read-only tool write, so the 13th tool is the bake"
         },
         "tilemaps": {
@@ -159,10 +159,6 @@
         "send_input": {
             "limit": 2000,
             "reason": "grandfathered by S31: 1832 chars when the limits were set, +5% (tighter than its HTML UI cap 2030); 1980 measured with the text event's per_unit (unicode-text: typing one UTF-16 unit at a time, as Windows and Android deliver it; eval case guard_typing_utf16_units); +10 measured for the app actions hide|show (platform-lifecycle, eval case bad_app_hide); input-recorder-and-input-scripts' file parameter and shot, wait until, gamepad connect|disconnect and safe_area steps (eval cases guard_input_script_file, bad_input_ms_in_file) beside text-entry's app back and gamepad warp: 2000 measured after the description dropped what the play description and the event schema already say"
-        },
-        "preview_particle_effect": {
-            "limit": 1755,
-            "reason": "particle-limits-paths-skinned-shape R26: path_endpoints and skinned_model, the bindings a private scene lacks (a Path-shape effect runs on the unit segment, a Skinned Mesh Renderer shape on nothing without them); 1755 measured with them, its S91 text unchanged"
         },
         "create_particles": {
             "limit": 1878,

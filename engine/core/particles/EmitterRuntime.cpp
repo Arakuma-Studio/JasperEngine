@@ -1751,7 +1751,9 @@ void EmitterRuntime::prepareSkin(const EmitterInput& input){
     // world to simulation space at this tick
     float toSim[12];
     to3x4(worldSim, toSim);
-    if (skinJoints.size() != skin->jointCount){
+    // another surface (a new target, even with as many joints): its joints' motion starts now, so
+    // the particles do not jump by the distance between the two
+    if (skinJoints.size() != skin->jointCount || skinFrame.source != skin->source){
         skinJoints.resize(skin->jointCount);
         skinLastValid = false;
     }

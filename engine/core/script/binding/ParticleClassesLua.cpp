@@ -416,6 +416,14 @@ namespace {
         if (!key.isString() || !alive(self)) return luabridge::LuaRef(L);
         const std::string name = key.unsafe_cast<std::string>();
         ParticleSystem system = systemOf(self);
+        // the instance limit belongs to the .particles asset: a write here would copy the effect
+        // inline, which is never counted, and so switch the limit off for this system
+        // (docs/specs/particle-limits-paths-skinned-shape.md R27): read-only
+        if (self.module == "main" && (name == "maxInstances" || name == "whenLimited" || name == "fallbackEffect")){
+            Log::error("ParticleSystem.main.%s is the .particles asset's and read-only from a script (a write would make this system's "
+                       "effect inline, which is never counted): edit the asset (Inspector, edit_particle_effect)", name.c_str());
+            return luabridge::LuaRef(L);
+        }
         if (self.module == "shape" && name == "skinnedMeshRenderer"){
             if (value.isNil()){
                 system.setSkinnedMeshRenderer(NULL_ENTITY);

@@ -136,6 +136,9 @@ namespace jasperengine{
         uint32_t getInstanceCount(const std::string& asset);
         // every effect with Max Instances that played here, by path
         std::vector<ParticleInstanceStats> getInstanceStats();
+        // the refusals, steals and fallbacks counted and the fallback warnings said, forgotten (Play
+        // start and stop, R25)
+        static void resetInstanceCounters();
 
         // ---- the bindings (R10, R13, R17): the skinned Mesh the Skinned Mesh Renderer shape of
         // `system` emits from (its field's GameObject or this one, or the first skinned Mesh in
@@ -170,7 +173,7 @@ namespace jasperengine{
         // a start of a system that is not running (R3): its effect's limit decides; false when it
         // stays stopped (its state then plays what it was given: its own effect or a fallback)
         bool admit(Entity entity, ParticleSystemComponent& particles);
-        // the systems running `asset` (the one this play resolved to), `except` left out
+        // the systems of every counted scene running `asset` (the one their play resolved to), `except` left out
         uint32_t liveInstances(const std::string& asset, Entity except);
         // the bound path into the runtime when it changed (R8), the skinned target's pose (R14)
         void applyPathBinding(ParticleSystemComponent& particles, particles::ParticleSystemState& state);
@@ -199,16 +202,7 @@ namespace jasperengine{
         uint32_t nextSeed();
         uint32_t seedCounter = 0x9e3779b9u;
 
-        // admissions so far (Steal Oldest's order), and what each limited effect refused or moved
-        uint64_t admissionCounter = 0;
-        struct InstanceCounters{
-            uint32_t skipped = 0;
-            uint32_t stolen = 0;
-            uint32_t fellBack = 0;
-        };
-        std::map<std::string, InstanceCounters> instanceCounters;
-        // the fallback problems said once each
-        std::vector<std::string> fallbackLogged;
+
 
         particles::ParticleWorld world;
         // the systems whose stop action runs at the end of this frame (Disable, Destroy, Callback)

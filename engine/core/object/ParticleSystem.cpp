@@ -444,7 +444,7 @@ unsigned int ParticleSystem::getInstanceCount() const{
     if (component.effect.empty())
         return 0;
     // the asset this play resolved to (a fallback's while one stands in)
-    const std::string asset = component.state && !component.state->effectPath.empty() ? component.state->effectPath : component.effect.path;
+    const std::string asset = component.state && !component.state->boundPath.empty() ? component.state->boundPath : component.effect.path;
     return getInstanceCount(scene, asset);
 }
 

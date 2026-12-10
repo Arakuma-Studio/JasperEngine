@@ -247,10 +247,33 @@ namespace jasperengine { namespace particles {
         float meshWorld[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     };
 
+    // the joints a birth's vertices are bound to and their summed weights: at most 3 vertices of 4
+    // joints each, whatever the rig's size
+    struct SkinnedJointWeights {
+        uint32_t joint[12];
+        float weight[12];
+        uint32_t count = 0;
+        void add(uint32_t j, float w){
+            for (uint32_t k = 0; k < count; k++){
+                if (joint[k] == j){ weight[k] += w; return; }
+            }
+            if (count < 12){ joint[count] = j; weight[count] = w; count++; }
+        }
+        // the heaviest (the first of equals); kNoBone without a weight
+        uint32_t dominant() const {
+            uint32_t best = 0xffffffffu;
+            float most = 0.0f;
+            for (uint32_t k = 0; k < count; k++){
+                if (weight[k] > most){ most = weight[k]; best = joint[k]; }
+            }
+            return best;
+        }
+    };
+
     // a vertex under the frame's pose: position and (unit) normal in simulation space; `jointWeight`
-    // (if given) adds `scale` times each of its weights to its joints' entries
+    // (if given) gets `scale` times each of its weights
     inline void skinVertex(const SkinnedEmitFrame& frame, uint32_t vertex, float position[3], float normal[3],
-                           float* jointWeight = nullptr, float scale = 1.0f){
+                           SkinnedJointWeights* jointWeight = nullptr, float scale = 1.0f){
         const SkinnedEmitSource& s = *frame.source;
         const float* p = &s.positions[vertex * 3];
         const float* n = &s.normals[vertex * 3];
@@ -264,7 +287,7 @@ namespace jasperengine { namespace particles {
             for (int e = 0; e < 12; e++) m[e] += frame.joints[id][e] * w;
             total += w;
             if (jointWeight)
-                jointWeight[id] += w * scale;
+                jointWeight->add((uint32_t)id, w * scale);
         }
         const float* t = frame.meshToSim;
         float inv = 1.0f;
@@ -288,20 +311,16 @@ namespace jasperengine { namespace particles {
 
     // One birth on the posed surface: a vertex (vertexMode), or a triangle picked by its
     // bind-pose area (u) and a uniform point on it (v, w). Returns the joint the point is most
-    // bound to (its weights summed over the picked vertices, by their barycentric share), 0
-    // without weights. The source must not be empty.
+    // bound to (its weights summed over the picked vertices, by their barycentric share), or
+    // 0xffffffff for a point without weights (it moves with the mesh, no bone). The source must
+    // not be empty.
     inline uint32_t sampleSkinned(const SkinnedEmitFrame& frame, bool vertexMode, float u, float v, float w, float position[3], float normal[3]){
         const SkinnedEmitSource& s = *frame.source;
-        // joints in the palette (a joint past it moves nothing): the dominant one's scratch
-        constexpr uint32_t kMaxDominant = 256;
-        float jointWeight[kMaxDominant];
-        const uint32_t joints = frame.jointCount < kMaxDominant ? frame.jointCount : kMaxDominant;
-        std::memset(jointWeight, 0, sizeof(float) * joints);
-        float* weights = joints > 0 ? jointWeight : nullptr;
+        SkinnedJointWeights weights;
         if (vertexMode || s.triangleCount() == 0){
             uint32_t vi = (uint32_t)(u * (float)s.vertexCount());
             if (vi >= s.vertexCount()) vi = s.vertexCount() - 1;
-            skinVertex(frame, vi, position, normal, frame.jointCount <= kMaxDominant ? weights : nullptr);
+            skinVertex(frame, vi, position, normal, &weights);
         }else{
             uint32_t lo = 0, hi = s.triangleCount() - 1;
             while (lo < hi){
@@ -315,7 +334,7 @@ namespace jasperengine { namespace particles {
             normal[0] = normal[1] = normal[2] = 0.0f;
             for (int corner = 0; corner < 3; corner++){
                 float cp[3], cn[3];
-                skinVertex(frame, s.triangles[lo * 3 + corner], cp, cn, frame.jointCount <= kMaxDominant ? weights : nullptr, bary[corner]);
+                skinVertex(frame, s.triangles[lo * 3 + corner], cp, cn, &weights, bary[corner]);
                 for (int c = 0; c < 3; c++){
                     position[c] += cp[c] * bary[corner];
                     normal[c] += cn[c] * bary[corner];
@@ -328,13 +347,7 @@ namespace jasperengine { namespace particles {
                 normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
             }
         }
-        uint32_t best = 0;
-        if (weights && frame.jointCount <= kMaxDominant){
-            for (uint32_t j = 1; j < joints; j++){
-                if (jointWeight[j] > jointWeight[best]) best = j;
-            }
-        }
-        return best;
+        return weights.dominant();
     }
 
     // a 3x4 affine matrix's inverse (column-major); false (and the identity) when singular

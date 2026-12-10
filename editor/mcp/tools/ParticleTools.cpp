@@ -1494,21 +1494,21 @@ void registerParticleTools(McpRegistry& registry) {
         tool.title = "Preview Particle Effect";
         tool.description =
             "Run an effect (path, or entity: its subtree) deterministically in a private scene, changing nothing: a filmstrip "
-            "(frames, default 6; 0: none), metrics and checks with fix hints. Cost is an estimate, never measured on a device. "
+            "(frames; 0: none), metrics and checks. Cost is an estimate, never measured on a device. "
             "capture_particles shows it in its scene instead.";
         tool.inputSchema = object(withRun({
-            {"times", array(number(""), "Seconds, instead of frames.")},
+            {"times", array(number(""), "")},
             {"frames", withDefault(integer("", 0, 24), 6)},
             {"view", withDefault(stringEnum("", {"three_quarter", "front", "side", "top", "pixel"}), "three_quarter")},
             {"scale", integer("")},   // the pixel view's, 1 to 8: the handler checks it (the listed schema stays lean)
             {"background", withDefault(stringEnum("", {"dark", "light", "checker"}), "dark")},
-            {"overdraw_map", withDefault(boolean("Adds a GPU heat row."), false)},
+            {"overdraw_map", withDefault(boolean(""), false)},
             {"platform", withDefault(stringEnum("", {"mobile", "web", "desktop"}), "mobile")},
             {"fail_on", stringEnum("", {"fail", "warn"})},
-            {"reference", string("Image shown as the last cell.")},
-            {"save_path", string("Also write the PNG.")},
-            {"path_endpoints", array(array(number(""), ""), "[[x,y,z],[x,y,z]]: the path every system reads.")},
-            {"skinned_model", assetPath("Animated model the skinnedMeshRenderer shape emits from.")},
+            {"reference", string("")},
+            {"save_path", string("")},
+            {"path_endpoints", array(array(number(""), ""), "")},
+            {"skinned_model", assetPath("")},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number("", 1, 3600), 120)}}), std::vector<std::string>{});
         tool.annotations.readOnly = true;

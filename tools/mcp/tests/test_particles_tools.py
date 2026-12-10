@@ -215,8 +215,10 @@ async def test_instance_limit(ed: Editor):
     s = await setup(ed)
     boom = (await ed.call("create_particle_effect", path="assets/fx/boom.particles", preset="fire"))["path"]
     lite = (await ed.call("create_particle_effect", path="assets/fx/boom_lite.particles", preset="sparks"))["path"]
-    err = await ed.call("edit_particle_effect", path=boom, patch={"maxInstances": 2, "whenLimited": "useFallback"}, expect_error=True)
-    ed.check_in("Fallback", err)
+    # the Inspector's order (When Limited before Fallback Effect): the file still loads, with a warning
+    half = await ed.call("edit_particle_effect", path=boom, patch={"maxInstances": 2, "whenLimited": "useFallback"})
+    ed.check([d for d in half["diagnostics"] if d.get("code") == "fallback_missing" and d["severity"] == "warning"], f"{half['diagnostics']}")
+    ed.check_eq((await ed.call("get_particle_effect", path=boom))["effect"]["whenLimited"], "useFallback", "the file reads back")
     edited = await ed.call("edit_particle_effect", path=boom, patch={"maxInstances": 2, "whenLimited": "useFallback", "fallbackEffect": lite})
     ed.check_eq(edited["changed"], True)
     got = await ed.call("get_particle_effect", path=boom)
@@ -248,6 +250,8 @@ async def test_instance_limit(ed: Editor):
         for entity in ids:
             await ed.call("control_particles", scene=s["scene"], entity=entity, action="stop")
     await ed.call("undo", scope="project")
+    ed.check_eq((await ed.call("get_particle_effect", path=boom))["effect"].get("fallbackEffect"), None, "undo the fallback")
+    await ed.call("undo", scope="project")
     ed.check("maxInstances" not in (await ed.call("get_particle_effect", path=boom))["effect"], "undo removes the limit")
 
 
@@ -274,6 +278,15 @@ async def test_bindings(ed: Editor):
     await ed.call("undo", scene=s["scene"])
     undone = await ed.call("get_particle_effect", scene=s["scene"], entity=beam)
     ed.check([d for d in undone["diagnostics"] if "Path is Authored" in d["message"]], "undo unbinds the path")
+    # the Inspector's rows set the nested properties (path.mode, path.to): one undo step each
+    await ed.call("set_properties", scene=s["scene"], entity=beam, values={"particlesystem": {"path.mode": "endpoints"}})
+    await ed.call("set_properties", scene=s["scene"], entity=beam, values={"particlesystem": {"path.to": [0, 2, 4]}})
+    rows = await ed.call("get_particle_effect", scene=s["scene"], entity=beam)
+    ed.check(not [d for d in rows["diagnostics"] if "Path is Authored" in d["message"]], f"rows bound it: {rows['diagnostics']}")
+    await ed.call("undo", scene=s["scene"])
+    await ed.call("undo", scene=s["scene"])
+    rows = await ed.call("get_particle_effect", scene=s["scene"], entity=beam)
+    ed.check([d for d in rows["diagnostics"] if "Path is Authored" in d["message"]], "two undos put the rows back")
     err = await ed.call("edit_particle_effect", path="assets/fx/boom.particles", path_binding=None, expect_error=True)
     ed.check_in("entity", err)
 

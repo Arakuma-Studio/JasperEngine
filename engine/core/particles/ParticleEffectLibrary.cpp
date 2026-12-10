@@ -5,6 +5,7 @@
 
 #include "Log.h"
 #include "io/Data.h"
+#include "particles/AnalyticParticles.h"
 #include "particles/ParticleEffectCodec.h"
 
 #include <algorithm>
@@ -110,6 +111,18 @@ std::vector<Diagnostic> ParticleEffectLibrary::fallbackDiagnostics(const std::st
             missing.code = "fallback_missing";
             missing.fix = "set fallbackEffect of " + currentName + " to an existing .particles";
             out.push_back(std::move(missing));
+            break;
+        }
+        // one that reads but would not compile (its errors, or Analytic's refusals) plays nothing
+        std::vector<Diagnostic> problems;
+        ParticleEffectCodec::validate(*asset.document, problems);
+        if (asset.document->simulationMode == SimulationMode::Analytic) AnalyticParticles::validate(*asset.document, problems);
+        if (ParticleEffectCodec::hasErrors(problems)){
+            Diagnostic broken{Diagnostic::Severity::Warning, "fallbackEffect",
+                              "the Fallback Effect " + next + " does not compile (" + ParticleEffectCodec::format(problems) + "): a start past Max Instances is skipped"};
+            broken.code = "fallback_missing";
+            broken.fix = "fix " + next + ", or set fallbackEffect of " + currentName + " to another .particles";
+            out.push_back(std::move(broken));
             break;
         }
         chain.push_back(next);

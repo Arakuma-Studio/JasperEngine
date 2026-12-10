@@ -115,13 +115,13 @@ for a given seed and frame-rate independent.
 
 ## Instance limits
 
-- `maxInstances` (1 to 255; 0: no limit) caps the Particle Systems of a scene playing one
-  `.particles` asset at once; an inline effect is never counted. A start past it (play, Play On
+- `maxInstances` (1 to 255; 0: no limit) caps the Particle Systems playing one `.particles` asset
+  at once, over every running scene (as Sound Events); an inline effect is never counted. A start past it (play, Play On
   Awake, emit, a play trigger) does what `whenLimited` says: `skip` (it stays stopped),
   `stealOldest` (the default: the one that started first stops and clears, its stop action runs) or
   `useFallback` (it plays `fallbackEffect`, a cheaper `.particles`, whose own limit applies in turn).
-- A chain that comes back is refused as `fallback_cycle`; a fallback that cannot be read is
-  `fallback_missing`. Both name `fallbackEffect`.
+- A chain that comes back is refused as `fallback_cycle`; a fallback missing, unreadable or not
+  compiling is `fallback_missing` and skips that start. Both name `fallbackEffect`.
 - `get_particle_stats` lists `instances_by_effect` (live, limit, skipped, stolen, fell_back) and
   each system's `effect_playing`; spawn the effect N times in Play and read them to check a limit.
 
@@ -239,7 +239,7 @@ first, said once): `ps.main.startSpeed = 4` (any curve value: a number, `MinMaxC
 `ps:setPathEndpoints(from, to)` (each a Vector3 or a GameObject it follows), `ps:setPath(splineObject)`
 and `ps:clearPath()` bind the Path as VisualEffect's do; `ps.shape.skinnedMeshRenderer = character`;
 `ps.main.maxInstances`, `ps.main.whenLimited` (`ParticleSystemWhenLimited.UseFallback`),
-`ps.main.fallbackEffect`; `ps.instanceCount` (live instances of the asset it plays, in its scene) and
+`ps.main.fallbackEffect` (read-only: the limit is the asset's); `ps.instanceCount` (live instances of the asset it plays) and
 `ParticleSystem.getInstanceCount("fx/boom.particles")`.
 
 Properties: `isPlaying`, `isPaused`, `isEmitting`, `particleCount` (with its sub-emitter children), `time`, `playbackSpeed`,

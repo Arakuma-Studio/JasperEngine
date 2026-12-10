@@ -7,7 +7,9 @@
 
 #include "ParticleTestUtil.h"
 
+#include "Engine.h"
 #include "Scene.h"
+#include "particles/ParticleModules.h"
 #include "object/ParticleSystem.h"
 #include "particles/ParticleEffectLibrary.h"
 #include "subsystem/ParticleSubsystem.h"
@@ -46,6 +48,8 @@ namespace {
 
         void SetUp() override {
             ParticleEffectLibrary::clear();
+            // the counts are the process's (every running scene's): each test starts from none
+            ParticleSubsystem::resetInstanceCounters();
             particles = scene.getSystem<ParticleSubsystem>();
         }
         void TearDown() override {
@@ -92,14 +96,40 @@ TEST(ParticleEffectCodecTest, InstanceLimitFields){
     EXPECT_EQ(plain.find("whenLimited"), std::string::npos);
     EXPECT_EQ(plain.find("fallbackEffect"), std::string::npos);
 
-    // Use Fallback without a fallback: fallback_missing at the field
+    // Use Fallback without a fallback (the Inspector's order: When Limited, then Fallback Effect):
+    // the file it writes reads back, with fallback_missing at the field as a warning
     diagnostics.clear();
     ParticleEffectDocument missing = looping(2, WhenLimited::UseFallback);
-    EXPECT_FALSE(ParticleEffectCodec::validate(missing, diagnostics));
+    EXPECT_TRUE(ParticleEffectCodec::validate(missing, diagnostics)) << ParticleEffectCodec::format(diagnostics);
     bool found = false;
     for (const Diagnostic& diagnostic : diagnostics)
-        found = found || (diagnostic.code == "fallback_missing" && diagnostic.path == "fallbackEffect" && !diagnostic.fix.empty());
+        found = found || (diagnostic.code == "fallback_missing" && diagnostic.path == "fallbackEffect" && !diagnostic.fix.empty() &&
+                          diagnostic.severity == Diagnostic::Severity::Warning);
     EXPECT_TRUE(found) << ParticleEffectCodec::format(diagnostics);
+    ParticleEffectDocument reread;
+    diagnostics.clear();
+    ASSERT_TRUE(ParticleEffectCodec::read(ParticleEffectCodec::write(missing), reread, diagnostics)) << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(reread.whenLimited, WhenLimited::UseFallback);
+    EXPECT_EQ(reread.maxInstances, 2);
+
+    // a fallback set with another When Limited: fallback_unused
+    diagnostics.clear();
+    EXPECT_TRUE(ParticleEffectCodec::validate(looping(2, WhenLimited::Skip, "fx/lite.particles"), diagnostics));
+    found = false;
+    for (const Diagnostic& diagnostic : diagnostics) found = found || diagnostic.code == "fallback_unused";
+    EXPECT_TRUE(found) << ParticleEffectCodec::format(diagnostics);
+
+    // the fallback is an effect reference: renames and export follow it (R29)
+    bool visited = false;
+    ParticleEffectDocument withFallback = looping(2, WhenLimited::UseFallback, "fx/lite.particles");
+    ParticleModules::visitAssets(withFallback, [&](std::string& path, std::string&, ParticleModules::AssetKind kind, const std::string& field){
+        if (field == "fallbackEffect"){
+            visited = path == "fx/lite.particles" && kind == ParticleModules::AssetKind::Effect;
+            path = "fx/renamed.particles";
+        }
+    });
+    EXPECT_TRUE(visited);
+    EXPECT_EQ(withFallback.fallbackEffect, "fx/renamed.particles");
 
     // out of range names the field
     diagnostics.clear();
@@ -267,6 +297,98 @@ TEST_F(ParticleInstanceLimitTest, FallbackDiagnostics){
     frames(1);
     EXPECT_TRUE(a.isPlaying());
     EXPECT_FALSE(b.isPlaying());
+}
+
+TEST_F(ParticleInstanceLimitTest, UseFallbackWithoutAFallbackSkips){
+    ParticleEffectLibrary::set("fx/boom.particles", looping(1, WhenLimited::UseFallback));
+    ParticleSystem& a = add("fx/boom.particles");
+    ParticleSystem& b = add("fx/boom.particles");
+    a.play();
+    b.play();
+    frames(1);
+    EXPECT_TRUE(a.isPlaying());
+    EXPECT_FALSE(b.isPlaying());
+}
+
+TEST_F(ParticleInstanceLimitTest, AFallbackThatDoesNotCompileSkips){
+    // the fallback reads but does not compile (Analytic refuses the skinned shape): the start is
+    // skipped, never played as the effect it stands in for past that one's cap (R3)
+    ParticleEffectDocument broken = looping(0, WhenLimited::Skip);
+    broken.simulationMode = SimulationMode::Analytic;
+    broken.shape.enabled = true;
+    broken.shape.shape = ShapeType::SkinnedMeshRenderer;
+    ParticleEffectLibrary::set("fx/boom.particles", looping(2, WhenLimited::UseFallback, "fx/broken.particles"));
+    ParticleEffectLibrary::set("fx/broken.particles", broken);
+    ParticleSystem& a = add("fx/boom.particles");
+    ParticleSystem& b = add("fx/boom.particles");
+    ParticleSystem& c = add("fx/boom.particles");
+    a.play();
+    b.play();
+    c.play();
+    frames(2);
+    EXPECT_FALSE(c.isPlaying());
+    EXPECT_EQ(particles->getInstanceCount("fx/boom.particles"), 2u);
+    EXPECT_EQ(particles->getInstanceCount("fx/broken.particles"), 0u);
+    EXPECT_EQ(particles->getStats(c.getEntity()).effectPlaying, "fx/boom.particles") << "it stays on its own effect, stopped";
+    bool said = false;
+    for (const Diagnostic& d : ParticleEffectLibrary::fallbackDiagnostics("fx/boom.particles", *ParticleEffectLibrary::get("fx/boom.particles").document))
+        said = said || (d.code == "fallback_missing" && d.message.find("does not compile") != std::string::npos);
+    EXPECT_TRUE(said);
+}
+
+TEST_F(ParticleInstanceLimitTest, StealRunsTheStopAction){
+    ParticleEffectDocument d = looping(1, WhenLimited::StealOldest);
+    d.stopAction = StopAction::Disable;
+    ParticleEffectLibrary::set("fx/boom.particles", d);
+    ParticleSystem& a = add("fx/boom.particles");
+    ParticleSystem& b = add("fx/boom.particles");
+    a.play();
+    frames(2);
+    b.play();
+    frames(2);
+    EXPECT_FALSE(scene.isEntityActive(a.getEntity())) << "the stolen instance ended: its Stop Action (Disable) ran";
+    EXPECT_TRUE(b.isPlaying());
+}
+
+TEST_F(ParticleInstanceLimitTest, CountersResetAtPlay){
+    ParticleEffectLibrary::set("fx/boom.particles", looping(1, WhenLimited::Skip));
+    ParticleSystem& a = add("fx/boom.particles");
+    ParticleSystem& b = add("fx/boom.particles");
+    a.play();
+    b.play();
+    frames(1);
+    ASSERT_NE(stats("fx/boom.particles"), nullptr);
+    EXPECT_EQ(stats("fx/boom.particles")->skipped, 1u);
+    particles->resetForPlay();
+    const ParticleInstanceStats* after = stats("fx/boom.particles");
+    EXPECT_TRUE(after == nullptr || after->skipped == 0u) << "a Play starts with nothing counted";
+}
+
+TEST_F(ParticleInstanceLimitTest, CountedOverEveryRunningScene){
+    // as Sound Events: a layered scene's instances count against the same asset (R2)
+    ParticleEffectLibrary::set("fx/boom.particles", looping(2, WhenLimited::Skip));
+    Scene layer;
+    Engine::setScene(&scene);
+    Engine::addSceneLayer(&layer);
+    std::shared_ptr<ParticleSubsystem> layerParticles = layer.getSystem<ParticleSubsystem>();
+    ParticleSystem& a = add("fx/boom.particles");
+    ParticleSystem& b = add("fx/boom.particles");
+    ParticleSystem c(&layer);
+    c.setPlayOnAwake(false);
+    c.setEffect("fx/boom.particles");
+    a.play();
+    b.play();
+    c.play();
+    frames(1);
+    layerParticles->update(1.0 / 30.0);
+    EXPECT_FALSE(c.isPlaying()) << "two play in the main scene: the layer's start is the third";
+    EXPECT_EQ(layerParticles->getInstanceCount("fx/boom.particles"), 2u);
+    a.stop(true);
+    frames(1);
+    c.play();
+    EXPECT_TRUE(c.isPlaying());
+    Engine::removeScene(&layer);
+    Engine::removeScene(&scene);
 }
 
 TEST_F(ParticleInstanceLimitTest, InlineEffectsAreNotCounted){

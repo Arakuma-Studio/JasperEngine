@@ -103,10 +103,14 @@ Public concepts only; no other engine's code is read or copied.
   `whenLimited` (`skip`, `stealOldest`, `useFallback`; default `stealOldest`, as Sound Events steal
   the oldest by default) and `fallbackEffect` (a `.particles` path, with `fallbackEffectGuid`).
   Labels: Max Instances, When Limited (Skip, Steal Oldest, Use Fallback), Fallback Effect.
-- **R2. What counts.** A live instance of an asset is a Particle System of the scene whose effect
-  for this play is that asset and which is playing, paused or still has particles. Counting is per
-  scene, as the world budget is. Inline effects are not counted and their limit fields do nothing.
-  Visual Effect layers are not counted.
+- **R2. What counts.** A live instance of an asset is a Particle System whose effect for this play
+  is that asset and which is playing, paused or still has particles, in any scene the engine runs
+  (the main scene and its layers; a private scene such as the preview's counts only itself). That is
+  how Sound Events count their instances, "over every scene", and it is what "per effect asset"
+  means for a game with additive scenes: a cap of 4 is 4 on screen, not 4 per layer. It works the
+  same in Simulated and Analytic mode (an Analytic system is live while its particles are, as its
+  `isAlive` says). Inline effects are not counted and their limit fields do nothing. Visual Effect
+  layers are not counted.
 - **R3. Admission.** A system is admitted when it starts from not running: Play, Play On Awake, an
   `emit`, a Play trigger or a restart. If its asset has `maxInstances` > 0 and that many live
   instances:
@@ -117,13 +121,17 @@ Public concepts only; no other engine's code is read or copied.
     the fallback's own When Limited applies, down the chain, until an effect has room, one Skips,
     or one Steals.
   - A missing or unreadable fallback, or an effect seen twice in the chain, Skips that play and
-    logs once, naming the field.
+    logs once, naming the field. So does a fallback that reads but does not compile: the start is
+    skipped, never played as the effect it stands in for.
+  - The counts of refusals, steals and fallbacks, and the once-only warnings, start again at Play
+    start and stop.
 - **R4. A fallback play** keeps the component's seed, transform, playback speed and exposed values
   (names the fallback does not have are ignored without a warning). The next admission starts again
   from the system's own effect.
 - **R5. Diagnostics** (each with `code`, `path` and a `fix` that names the field):
-  - `fallback_missing` Error at `fallbackEffect` when When Limited is Use Fallback and it is empty
-    (the codec).
+  - `fallback_missing` Warning at `fallbackEffect` when When Limited is Use Fallback and it is empty
+    (the codec). A warning, not an error: the Inspector sets When Limited before Fallback Effect,
+    and every step of that edit must stay a file that loads. Such a start is skipped.
   - `fallback_missing` Warning at `fallbackEffect` when the file does not exist or cannot be read.
   - `fallback_cycle` Error at `fallbackEffect` when following the chain comes back to an effect
     already on it.
@@ -138,7 +146,8 @@ Public concepts only; no other engine's code is read or copied.
   `toObject` (GameObjects, default none). With an object, the endpoint is the object's world
   transform applied to `from` / `to` (then an offset in its space). Without one, `from` / `to` are
   world points as before. `VfxSystem` resolves objects every frame and resends a binding only when a
-  resolved point changed.
+  resolved point changed. Lua `VisualEffect:setPathEndpoints(path, from, to)` takes a Vector3 or a
+  GameObject for each end, as the Particle System's does.
 - **R8. Resolution.** Each frame, for a system whose program reads the path (Path shape, Follow
   Path, or the R11 driver), `ParticleSubsystem` builds the path in the Shape module's space:
   - Endpoints: the unit segment moved, turned and scaled so its ends land on the two points, its
@@ -257,9 +266,11 @@ Public concepts only; no other engine's code is read or copied.
     in `scene_context`.
 - **R27. Lua.**
   - `ps.main.maxInstances`, `ps.main.whenLimited` (`ParticleSystemWhenLimited.Skip`,
-    `.StealOldest`, `.UseFallback`) and `ps.main.fallbackEffect`.
-  - `ps.instanceCount`: the live instances of the asset this system plays, in its scene.
-  - `ParticleSystem.getInstanceCount(path)`: the same for a path in the current scene.
+    `.StealOldest`, `.UseFallback`) and `ps.main.fallbackEffect`, read-only: the limit is the
+    asset's, and a module write copies the effect inline, which is never counted, so a write would
+    switch the limit off for that system. A write logs an error naming the asset as the place to edit.
+  - `ps.instanceCount`: the live instances of the asset this system plays (R2's scenes).
+  - `ParticleSystem.getInstanceCount(path)`: the same for a path.
   - `ps:setPathEndpoints(from, to)` (each a Vector3 or a GameObject), `ps:setPath(splineGameObject)`
     and `ps:clearPath()`, mirroring `VisualEffect`.
   - `ps.shape.skinnedMeshRenderer` (a GameObject, nil for none), and
@@ -305,8 +316,12 @@ Public concepts only; no other engine's code is read or copied.
   world skin matrices (mesh world × palette, from `cpuskin::computeSkinMatrices`). The spawn kernel
   samples it per lane in scalar code, like the Mesh shape, and writes simulation-space positions.
   The bone is `ChBone` (uint32), declared only with Follow Bone. The runtime keeps the last tick's
-  joint matrices in simulation space for R15's D. Follow Bone runs on the main thread after the
-  chunks update and before the bounds, as Follow Parent does.
+  joint matrices in simulation space for R15's D. Follow Bone runs in the emitter's `finishTick`
+  (a worker of `ParticleWorld`, one emitter per job) after the chunks update and before the bounds,
+  as Follow Parent does; it reads only that emitter's joints, filled in `beginTick`. Another target
+  (a new surface) starts the joints' motion again, so nothing jumps; a point without weights follows
+  no bone (`0xffffffff`), and the dominant joint is found among the picked vertices' at most 12
+  joints, whatever the rig's size.
 - **D7. Preview.** `ParticlePreviewSystem` gains a resolved `ParticlePath` (optional) and a
   skinned flag. The private scene loads `skinned_model` through `Model::loadModel`, starts its
   animation 0, and before each step advances it with `ActionSystem::updateAnimationPreview` and
@@ -334,15 +349,20 @@ ps.shape.followBone = true
 print(ParticleSystem.getInstanceCount("fx/boom.particles"))
 ```
 
-**MCP budget.** The new parameters add about 400 chars to `particles`. `tools/mcp/budget.json`
-raises the group's chars with that reason. The tool count stays 13.
+**MCP budget.** The new text brings `particles` to 10127 chars: `tools/mcp/budget.json` raises the
+group's chars to 10500 with that reason. `preview_particle_effect` stays under the 1500 `tool_default`:
+its new parameters carry no description (the guide explains them, and the eval cases
+`particle_preview_path_effect` and `particle_preview_on_a_model` cover them), and S91 text no eval
+case needs went to the guide, which already holds it: "default 6" (the schema says it), "with fix
+hints" (the result's `fix_hint`), and the descriptions of `times`, `overdraw_map`, `reference` and
+`save_path`. The tool count stays 13.
 
 ## 7. Acceptance criteria
 
 | AC | Check | Verified by |
 |---|---|---|
-| AC1 | Fields round-trip and are left out at defaults; Use Fallback without a fallback is `fallback_missing`; a range error names `maxInstances` | `ParticleEffectCodecTest.InstanceLimitFields` |
-| AC2 | Max 2: a 3rd play Skips; Steal Oldest stops the first admitted; Use Fallback plays the fallback, then the chain, then Skips on a cycle; inline effects are not counted | `ParticleInstanceLimitTest.*` (ParticleSubsystem in a Scene) |
+| AC1 | Fields round-trip and are left out at defaults; Use Fallback without a fallback is a `fallback_missing` warning and the file reads back; `fallback_unused`; `visitAssets` names the fallback; a range error names `maxInstances` | `ParticleEffectCodecTest.InstanceLimitFields` |
+| AC2 | Max 2: a 3rd play Skips; Steal Oldest stops the first admitted; Use Fallback plays the fallback, then the chain, then Skips on a cycle; inline effects are not counted; a fallback that does not compile skips; a steal runs the stop action; counts reset at Play; a layer scene's start counts against the main scene's | `ParticleInstanceLimitTest.*` (ParticleSubsystem in a Scene) |
 | AC3 | `fallbackDiagnostics` reports missing and cycle with their codes and the field | `ParticleInstanceLimitTest.FallbackDiagnostics` |
 | AC4 | `get_particle_stats` lists `instances_by_effect`; an edit closing a cycle is refused; the Main fields patch and undo | `test_particles_tools.py::test_instance_limit` |
 | AC5 | Endpoints bound to two moving GameObjects put Path-shape births on the segment between them; Spline binding samples the spline; an Endpoints binding with still ends calls `setPath` once over 30 frames, and again after one moves | `ParticlePathBindingTest.*` |
@@ -378,8 +398,8 @@ raises the group's chars with that reason. The tool count stays 13.
    as stretching is small for most rigs.
 4. **Seeks replay the current pose.** A seek runs every tick with the pose as it is now. Default:
    documented; the preview samples the animation per step instead.
-5. **Counting per scene.** A game with additive scenes counts each scene alone. Default: per
-   scene, as the world budget is.
+5. **Counting over the running scenes.** A private scene (the preview) counts only itself, so a
+   preview never refuses a game's start nor the other way. Default: as Sound Events.
 
 ## Deviations
 
@@ -392,3 +412,8 @@ raises the group's chars with that reason. The tool count stays 13.
 - **R15, Follow Bone between ticks.** A frame's first tick takes the joints' whole motion since the
   last tick; further ticks in that frame see the same pose and move nothing. Seeks replay the pose
   as it is now, so they move nothing either (Risk 4).
+- **Review fixes.** Use Fallback without a Fallback Effect was an error; the Inspector writes the
+  When Limited row first, so the asset became unreadable. It is now a warning and such a start is
+  skipped (R5). The limit fields became read-only from Lua (R27), the count runs over every running
+  scene as Sound Events' (R2; first written per scene), a fallback that does not compile skips (R3),
+  and the counters reset at Play start and stop.

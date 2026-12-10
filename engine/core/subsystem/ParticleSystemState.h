@@ -119,6 +119,8 @@ namespace jasperengine{
             std::shared_ptr<CompiledEffect> ownEffect;
             std::vector<ParticleExposedValue> exposedApplied;
             std::string effectPath;          // the asset it was read from (empty: inline)
+            // the asset the running program was compiled from (effectPath once a compile succeeded)
+            std::string boundPath;
             // the instance limit (docs/specs/particle-limits-paths-skinned-shape.md D2): the
             // fallback asset this play runs instead of the component's (empty: its own), the
             // component's asset it stands in for, and when it was admitted (Steal Oldest)

@@ -968,11 +968,18 @@ bool ParticleEffectCodec::validate(const ParticleEffectDocument& d, std::vector<
             validateMesh(d.shape.mesh, "shape.mesh", out);
         if (d.shape.shape == ShapeType::Cone && d.shape.angle >= 90.0f)
             error(out, "shape.angle", "a cone's angle is below 90 degrees");
+        // the value a shape switch leaves (the Cone's Base) emits from triangles; Edge, Shell and
+        // Volume are asked for and not done, so they are said
+        if (d.shape.shape == ShapeType::SkinnedMeshRenderer && (d.shape.emitFrom == ShapeEmitFrom::Edge ||
+                d.shape.emitFrom == ShapeEmitFrom::Shell || d.shape.emitFrom == ShapeEmitFrom::Volume))
+            warn(out, "shape.emitFrom", "the Skinned Mesh Renderer shape emits from vertex or triangle: this emits from triangles");
     }
     // the instance limit (docs/specs/particle-limits-paths-skinned-shape.md R5): what the library's
     // fallbackDiagnostics cannot add without the other files
+    // a warning, not an error: the Inspector sets When Limited before Fallback Effect, and every
+    // step of that edit must stay a file that loads; such a start is skipped at run time (R3)
     if (d.whenLimited == WhenLimited::UseFallback && d.fallbackEffect.empty()){
-        Diagnostic missing{Diagnostic::Severity::Error, "fallbackEffect", "When Limited is Use Fallback but no Fallback Effect is set"};
+        Diagnostic missing{Diagnostic::Severity::Warning, "fallbackEffect", "When Limited is Use Fallback but no Fallback Effect is set: a start past Max Instances is skipped"};
         missing.code = "fallback_missing";
         missing.fix = "set fallbackEffect to a cheaper .particles, or When Limited to skip or stealOldest";
         out.push_back(std::move(missing));
