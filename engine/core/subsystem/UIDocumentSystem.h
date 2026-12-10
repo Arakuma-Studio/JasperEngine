@@ -451,6 +451,7 @@ namespace jasperengine{
             int32_t angleStep = INT32_MIN;      // --anchor-angle in 0.5 degree steps
             int32_t distanceStep = INT32_MIN;   // --anchor-distance in 0.1 unit steps
             bool testOcclusion = false;         // this update's budget includes it
+            bool writesState = true;            // set with options: data-* and the custom properties
         };
         std::vector<WorldAnchor> worldAnchors;
         // the round robin of the occlusion tests, and how many the last update made
@@ -465,6 +466,7 @@ namespace jasperengine{
             Vector3 canvas;
             Vector3 world;
             Vector3 cameraPosition;
+            Vector3 rayOrigin;
             float distance = 0.0f;
             bool orthographic = false;
         };

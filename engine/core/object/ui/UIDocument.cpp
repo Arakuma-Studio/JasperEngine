@@ -337,8 +337,14 @@ void UIDocument::setReducedMotion(bool reduced){
 
 // ---- #258 ----
 
+// #258's anchor: positions only (no state for CSS)
 bool UIDocument::setWorldAnchor(const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera){
-    return setWorldAnchor(element, targetScene, target, offset, camera, UIWorldAnchorOptions());
+    std::string error;
+    if (!scene->getSystem<UIDocumentSystem>()->setWorldAnchor(entity, element, targetScene, target, offset, camera, error)){
+        Log::error("UIDocument.setWorldAnchor: %s", error.c_str());
+        return false;
+    }
+    return true;
 }
 
 bool UIDocument::getWorldAnchorState(const UIElement& element, UIWorldAnchorState& out) const{

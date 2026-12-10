@@ -1249,14 +1249,17 @@ namespace {
     void documentSetWorldAnchor(UIDocument* self, const UIElement& element, const luabridge::LuaRef& target, const luabridge::LuaRef& third,
                                 const luabridge::LuaRef& fourth, const luabridge::LuaRef& fifth, lua_State* L){
         UIWorldAnchorOptions options;
+        bool hasOptions = false;
         luabridge::LuaRef offset = third;
         luabridge::LuaRef camera = fourth;
         if (third.isTable() && !third.isInstance<Vector3>()){
             offset = luabridge::LuaRef(L);
             camera = luabridge::LuaRef(L);
             readWorldAnchorOptions(L, third, options, offset, camera);
+            hasOptions = true;
         }else if (fifth.isTable()){
             readWorldAnchorOptions(L, fifth, options, offset, camera);
+            hasOptions = true;
         }else if (!fifth.isNil()){
             throw std::runtime_error("UIDocument:setWorldAnchor: options must be a table or nil");
         }
@@ -1291,9 +1294,14 @@ namespace {
         }
         if (cameraScene && cameraScene != targetScene)
             throw std::runtime_error("UIDocument:setWorldAnchor: the camera must be in the target's scene");
+        // without options: #258's anchor (positions only); with them, the state for CSS too
         std::string error;
-        if (!self->getScene()->getSystem<UIDocumentSystem>()->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue,
-                                                                             cameraEntity, options, error))
+        UIDocumentSystem* system = self->getScene()->getSystem<UIDocumentSystem>().get();
+        const bool set = hasOptions ? system->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue, cameraEntity,
+                                                             options, error)
+                                    : system->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue, cameraEntity,
+                                                             error);
+        if (!set)
             throw std::runtime_error("UIDocument:setWorldAnchor: " + error);
     }
 

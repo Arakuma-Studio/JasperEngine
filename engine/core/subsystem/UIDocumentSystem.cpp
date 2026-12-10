@@ -478,7 +478,11 @@ void UIDocumentSystem::toContext(float& x, float& y) const{
 
 bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset,
                                       Entity camera, std::string& error){
-    return setWorldAnchor(entity, element, targetScene, target, offset, camera, UIWorldAnchorOptions(), error);
+    if (!setWorldAnchor(entity, element, targetScene, target, offset, camera, UIWorldAnchorOptions(), error))
+        return false;
+    // #258's anchor: positions only, as before (no state for CSS, no cost added)
+    worldAnchors.back().writesState = false;
+    return true;
 }
 
 bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset,
@@ -521,6 +525,13 @@ bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, S
 bool UIDocumentSystem::clearWorldAnchor(const UIElement& element){
     for (auto it = worldAnchors.begin(); it != worldAnchors.end(); ++it){
         if (*it->element == element){
+            // its state for CSS goes with it (left, top and visibility stay, as before)
+            if (Rml::Element* rmlElement = UIElementAccess::get(element)){
+                for (const char* name : {"data-offscreen", "data-occluded", "data-in-range"})
+                    rmlElement->RemoveAttribute(name);
+                rmlElement->RemoveProperty("--anchor-angle");
+                rmlElement->RemoveProperty("--anchor-distance");
+            }
             worldAnchors.erase(it);
             return true;
         }
@@ -578,13 +589,20 @@ bool UIDocumentSystem::resolveWorldAnchor(const WorldAnchor& anchor, AnchorView&
     view.orthographic = camera.isOrthographicProjection();
     view.cameraPosition = GameObject(target, cameraEntity).getWorldPosition();
     view.distance = (point - view.cameraPosition).length();
+    // where an occlusion ray starts: the camera, or for an orthographic one the point on its plane
+    // (its rays are parallel to its view)
+    view.rayOrigin = view.cameraPosition;
+    if (view.orthographic){
+        const Vector3 forward = GameObject(target, cameraEntity).getWorldRotation() * Vector3(0.0f, 0.0f, -1.0f);
+        view.rayOrigin = point - forward * (-view.eye.z);
+    }
     return std::isfinite(view.eye.x) && std::isfinite(view.eye.y) && std::isfinite(view.eye.z);
 }
 
 bool UIDocumentSystem::testAnchorOcclusion(const WorldAnchor& anchor, const AnchorView& view){
 #ifdef JASPERENGINE_PHYSICS_3D
     occlusionTests++;
-    const Vector3 toPoint = view.world - view.cameraPosition;
+    const Vector3 toPoint = view.world - view.rayOrigin;
     const float distance = toPoint.length();
     if (!(distance > 1e-4f))
         return false;
@@ -597,7 +615,7 @@ bool UIDocumentSystem::testAnchorOcclusion(const WorldAnchor& anchor, const Anch
     options.layerMask = anchor.options.occlusionLayers;
     options.triggers = QueryTriggerInteraction::IGNORE;
     // a hair short of the point: a collider whose surface it sits on does not hide it
-    const std::vector<RayReturn> hits = Physics::raycastAll(target, view.cameraPosition, toPoint * (1.0f / distance),
+    const std::vector<RayReturn> hits = Physics::raycastAll(target, view.rayOrigin, toPoint * (1.0f / distance),
                                                             std::max(0.0f, distance - 0.01f), options);
     for (const RayReturn& hit : hits){
         if (root == NULL_ENTITY || !target->isEntityCreated(hit.body) || target->findOldestParent(hit.body) != root)
@@ -620,7 +638,9 @@ void UIDocumentSystem::updateWorldAnchors(bool late){
 
     // the occlusion budget: the next OCCLUSION_TESTS_PER_FRAME anchors that ask for it, round robin
     // (the late pass tests nothing: the update's results hold)
-    occlusionTests = 0;
+    // one budget a frame: the update pass tests, the late pass keeps those results
+    if (!late)
+        occlusionTests = 0;
     if (!late){
         size_t asking = 0;
         for (WorldAnchor& anchor : worldAnchors){
@@ -687,7 +707,8 @@ void UIDocumentSystem::updateWorldAnchors(bool late){
         float px = view.canvas.x;
         float py = view.canvas.y;
         toContext(px, py);
-        const float margin = anchor.options.margin;
+        // the margin is where a clamped element waits; Hide counts the whole safe area as the screen
+        const float margin = anchor.options.clamp ? anchor.options.margin : 0.0f;
         const Rect area(left + margin, top + margin, std::max(0.0f, (float)dimensions.x - left - right - 2.0f * margin),
                         std::max(0.0f, (float)dimensions.y - top - bottom - 2.0f * margin));
         // the eye's x and y in document px per view unit do not matter: only their side does
@@ -698,7 +719,7 @@ void UIDocumentSystem::updateWorldAnchors(bool late){
         state.angle = result.angle;
         state.distance = view.distance;
         state.inRange = anchor.options.maxDistance <= 0.0f || view.distance <= anchor.options.maxDistance;
-        if (anchor.testOcclusion)
+        if (anchor.testOcclusion && !late)
             state.occluded = testAnchorOcclusion(anchor, view);
         else if (!anchor.options.occlusion)
             state.occluded = false;
@@ -729,6 +750,8 @@ void UIDocumentSystem::updateWorldAnchors(bool late){
         state.y = anchor.top;
 
         // the state for CSS: attributes on change, custom properties when their step changes
+        if (!anchor.writesState)
+            continue;
         setFlag(element, "data-offscreen", !result.inside, anchor.offscreenAttribute);
         setFlag(element, "data-occluded", state.occluded, anchor.occludedAttribute);
         setFlag(element, "data-in-range", state.inRange, anchor.inRangeAttribute);
