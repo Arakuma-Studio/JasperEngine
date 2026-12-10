@@ -135,9 +135,9 @@ namespace testsupport {
 
         std::vector<uint8_t> envelope;
         put64(envelope, spec.manifest.buildStamp);
-        PackKeyId keyId{};
-        if (spec.ownKey) keyId = ownKeyId(*spec.ownKey);
-        envelope.insert(envelope.end(), keyId.begin(), keyId.end());
+        PackKeyId envelopeKey{};
+        if (spec.ownKey) envelopeKey = ownKeyId(*spec.ownKey);
+        envelope.insert(envelope.end(), envelopeKey.begin(), envelopeKey.end());
         putText(envelope, spec.manifest.name);
         putText(envelope, spec.manifest.platform);
         putText(envelope, spec.manifest.shaderLanguage);

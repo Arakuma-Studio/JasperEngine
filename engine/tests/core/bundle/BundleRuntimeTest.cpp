@@ -65,7 +65,11 @@ namespace {
         }
 
         // the build: the base bundle embedded with `files`, which it holds all of
-        void makeBuild(const std::map<std::string, std::string>& files, BundleManifest base = baseManifest()) {
+        void makeBuild(const std::map<std::string, std::string>& files) {
+            makeBuild(files, baseManifest());
+        }
+
+        void makeBuild(const std::map<std::string, std::string>& files, BundleManifest base) {
             testsupport::TestEmbedded embedded;
             std::vector<std::string> held;
             for (const auto& [path, data] : files) held.push_back(path);
