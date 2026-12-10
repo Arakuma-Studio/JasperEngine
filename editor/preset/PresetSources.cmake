@@ -4,6 +4,7 @@
 
 list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/preset/Preset.cpp
+    ${EDITOR_DIR}/preset/PresetManagerCmd.cpp
     ${EDITOR_DIR}/window/InspectorPresets.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsPresets.cpp
 )

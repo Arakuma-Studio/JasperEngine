@@ -12,7 +12,7 @@
 #include "Theme.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
-#include "command/type/ProjectSettingsValuesCmd.h"
+#include "preset/PresetManagerCmd.h"
 #include "external/IconsFontAwesome6.h"
 #include "mcp/McpRefs.h"
 #include "preset/Preset.h"
@@ -45,9 +45,7 @@ namespace {
         row.path = path;
         row.guid = project->getAssetDatabase().getAssetGuid(path).str();
         rows.push_back(row);
-        auto* command = new ProjectSettingsValuesCmd(project, {{"editor.preset_manager", presets::rowsJson(project, rows)}}, "Add Default Preset");
-        command->setNoMerge();
-        return project->getProjectCommandHistory()->addCommand(command);
+        return project->getProjectCommandHistory()->addCommand(new PresetManagerCmd(project, rows, "Add Default Preset"));
     }
 
     // the preset a file holds, read again only when the file changes (the Inspector draws every frame)

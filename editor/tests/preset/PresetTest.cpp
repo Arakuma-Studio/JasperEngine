@@ -21,7 +21,6 @@
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/AddComponentCmd.h"
-#include "command/type/ProjectSettingsValuesCmd.h"
 #include "component/CameraFollowComponent.h"
 #include "component/LightComponent.h"
 #include "component/ModelComponent.h"
@@ -31,6 +30,7 @@
 #include "component/Transform.h"
 #include "export/AssetStripping.h"
 #include "preset/Preset.h"
+#include "preset/PresetManagerCmd.h"
 #include "util/EntityClipboard.h"
 #include "util/Util.h"
 
@@ -375,17 +375,41 @@ TEST_F(PresetTest, IncludeToggleRewritesFileWithUndo) {
 TEST_F(PresetTest, PresetManagerRowEditIsUndoable) {
     const Entity sun = light("Sun", 4.0f, Vector3(1, 0, 0));
     saved("Presets/Sun.preset", sun, ComponentType::LightComponent);
-    DefaultPreset row;
-    row.component = "light";
-    row.path = "assets/Presets/Sun.preset";
-    row.filter = "Sun*";
+    std::vector<DefaultPreset> rows;
+    std::string error;
+    ASSERT_TRUE(presets::managerFromJson(project.get(), mcp::Json::array({mcp::Json{{"component", "light"}, {"preset", "Presets/Sun.preset"}, {"filter", "Sun*"}}}), rows,
+                                         error)) << error;
     CommandHistory* projectHistory = project->getProjectCommandHistory();
-    ASSERT_TRUE(projectHistory->addCommand(new ProjectSettingsValuesCmd(project.get(), {{"editor.preset_manager", presets::rowsJson(project.get(), {row})}},
-                                                                       "Add Default Preset")));
+    ASSERT_TRUE(projectHistory->addCommand(new PresetManagerCmd(project.get(), rows, "Add Default Preset")));
     ASSERT_EQ(project->getPresetManager().size(), 1u);
     EXPECT_EQ(project->getPresetManager()[0].filter, "Sun*");
     EXPECT_FALSE(project->getPresetManager()[0].guid.empty()) << "the row keeps the preset's GUID";
     ASSERT_TRUE(projectHistory->undo());
+    EXPECT_TRUE(project->getPresetManager().empty());
+}
+
+// Review fix (R25): undo and redo put the rows back after the preset file they name was deleted
+TEST_F(PresetTest, PresetManagerUndoSurvivesADeletedPreset) {
+    const Entity sun = light("Sun", 4.0f, Vector3(1, 0, 0));
+    saved("Presets/Sun.preset", sun, ComponentType::LightComponent);
+    std::vector<DefaultPreset> rows;
+    std::string error;
+    ASSERT_TRUE(presets::managerFromJson(project.get(), mcp::Json::array({mcp::Json{{"component", "light"}, {"preset", "Presets/Sun.preset"}}}), rows, error)) << error;
+    CommandHistory* projectHistory = project->getProjectCommandHistory();
+    ASSERT_TRUE(projectHistory->addCommand(new PresetManagerCmd(project.get(), rows, "Add Default Preset")));
+    const std::vector<DefaultPreset> added = project->getPresetManager();
+    ASSERT_TRUE(projectHistory->addCommand(new PresetManagerCmd(project.get(), {}, "Remove Default Preset")));
+    std::filesystem::remove(root / "assets" / "Presets" / "Sun.preset");
+    Preset gone;
+    ASSERT_FALSE(presets::read(project.get(), "Presets/Sun.preset", gone, error)) << "the file is gone";
+
+    ASSERT_TRUE(projectHistory->undo());
+    EXPECT_EQ(project->getPresetManager(), added) << "the removed row is back, GUID included";
+    ASSERT_TRUE(projectHistory->undo());
+    EXPECT_TRUE(project->getPresetManager().empty());
+    ASSERT_TRUE(projectHistory->redo());
+    EXPECT_EQ(project->getPresetManager(), added) << "redo needs no file either";
+    ASSERT_TRUE(projectHistory->redo());
     EXPECT_TRUE(project->getPresetManager().empty());
 }
 

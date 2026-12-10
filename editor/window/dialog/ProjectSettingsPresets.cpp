@@ -4,14 +4,14 @@
 // Project Settings > Preset Manager (docs/specs/scene-check-presets-build-content.md R10, R25): the
 // default preset of each component type, with an optional filter over the GameObject's name. Add
 // Component and add_component apply the first matching row. Every change is one undo step of the
-// project history (ProjectSettingsValuesCmd on editor.preset_manager).
+// project history (PresetManagerCmd).
 
 #include "ProjectSettingsWindow.h"
 
 #include "Project.h"
 #include "Theme.h"
 #include "command/CommandHistory.h"
-#include "command/type/ProjectSettingsValuesCmd.h"
+#include "preset/PresetManagerCmd.h"
 #include "external/IconsFontAwesome6.h"
 #include "preset/Preset.h"
 #include "util/UIProbe.h"
@@ -28,9 +28,7 @@ using namespace jasperengine::editor;
 namespace {
 
     void applyPresetManagerRows(Project* project, const std::vector<DefaultPreset>& rows, const char* step) {
-        auto* command = new ProjectSettingsValuesCmd(project, {{"editor.preset_manager", presets::rowsJson(project, rows)}}, step);
-        command->setNoMerge();
-        project->getProjectCommandHistory()->addCommand(command);
+        project->getProjectCommandHistory()->addCommand(new PresetManagerCmd(project, rows, step));
     }
 
     DefaultPreset presetManagerRow(Project* project, const std::string& path, ComponentType type) {
