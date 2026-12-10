@@ -52,7 +52,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
         game.scenes.push_back(std::move(item));
     }
     if (!game.findScene(game.startScene) && !game.scenes.empty()) game.startScene = game.scenes.front().id;
-    for (const CookedPrefabInfo& prefab : target.prefabs) game.prefabs.push_back({prefab.id, prefab.name, prefab.guid, prefab.file});
+    for (const CookedPrefabInfo& prefab : target.prefabs) game.prefabs.push_back({prefab.guid, prefab.name, prefab.file});
     game.windowMode = static_cast<int>(window.mode);
     game.windowWidth = static_cast<int>(window.width);
     game.windowHeight = static_cast<int>(window.height);

@@ -4230,7 +4230,7 @@ void editor::Exporter::mapBuildReportAssets() {
         std::map<uint32_t, std::string> sceneFiles;
         for (const SceneProject& scene : project->getScenes())
             if (!scene.filepath.empty()) sceneFiles[scene.id] = FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(scene.filepath));
-        std::map<std::string, std::string> prefabFiles;   // prefabs/<id>.jpfb -> its GUID
+        std::map<std::string, std::string> prefabFiles;   // prefabs/<guid>.jpfb -> its GUID
         for (const cook::CookedPrefabInfo& prefab : cookedPrefabs) prefabFiles[prefab.file] = prefab.guid;
         std::error_code ec;
         for (BuildReportFile& file : buildReport.files) {

@@ -9322,7 +9322,7 @@ void editor::Project::writeCookedPrefabs() {
         FileUtils::writeIfChanged(target, std::string(reinterpret_cast<const char*>(file.bytes.data()), file.bytes.size()));
         written.insert(target.filename());
     }
-    // a prefab removed since: its id is another prefab's or nobody's now
+    // a prefab no longer in the build, and the prefabs/<n>.jpfb an editor before prefabs by GUID wrote
     std::error_code ec;
     for (auto it = fs::directory_iterator(dir / "prefabs", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         if (it->path().extension() == ".jpfb" && !written.count(it->path().filename())) {

@@ -400,7 +400,8 @@ async def test_edit_bundle(ed: Editor):
 
 async def test_profile_runs_in_a_real_player(ed: Editor):
     """AC3, AC5 at runtime: the headless player of a profile's build reads its profile and defines, and a
-    load of a left-out scene says it is not in this build"""
+    load of a left-out scene says it is not in this build. And a script instantiates a prefab the build
+    names by its GUID (content-bundles R12: prefabs/<guid>.jpfb, game.json entries without an id)"""
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real player (the run builds its prebuilt runtime once)")
     await build_cache.player_runtime(ed, "glcore", "release")
@@ -409,10 +410,15 @@ async def test_profile_runs_in_a_real_player(ed: Editor):
         await real.call("create_scene", name="Menu", path="scenes/Menu.scene", close_previous=True, unsaved="discard", in_build=True)
         await real.call("create_scene", name="Bonus", path="scenes/Bonus.scene", in_build=True)
         await real.call("select_scene", scene="Menu")
+        await real.call("create_entity", name="Coin", type="box")
+        await real.call("create_prefab", scene="Menu", entity="Coin", path="prefabs/Coin.prefab")
         await real.call("create_entity", name="Probe", type="empty")
         await real.call("create_script", kind="lua", name="Probe", entity="Probe", content=(
             "local Probe = {}\nfunction Probe:start()\n"
             "    print('profile=' .. System.getBuildProfile() .. ' demo=' .. tostring(System.isDefined('DEMO')))\n"
+            "    local coin = PrefabAsset.load('prefabs/Coin')\n"
+            "    local made = GameObject.instantiate(coin)\n"
+            "    print('prefab guid=' .. coin.guid .. ' made=' .. (made and made.name or 'nil'))\n"
             "    SceneManager.loadScene('Bonus')\nend\nreturn Probe\n"))
         await real.call("save_project")
         await real.call("edit_build_profile", action="create", name="Demo", platform="linux",
@@ -423,4 +429,10 @@ async def test_profile_runs_in_a_real_player(ed: Editor):
         run = await real.call("run_build", path=str(out), headless=True, quit_after=30, log_lines=200)
         log = "\n".join(run.get("log", [])) if isinstance(run.get("log"), list) else json.dumps(run)
         real.check_in("profile=Demo demo=true", log)
+        coin = [p for p in json.loads((out / "game.json").read_text())["prefabs"] if p.get("name") == "prefabs/Coin"]
+        real.check_eq(len(coin), 1, "game.json lists the prefab")
+        real.check("id" not in coin[0], f"no id: {coin[0]}")
+        real.check_eq(coin[0]["file"], f"prefabs/{coin[0]['guid']}.jpfb", "named after its GUID")
+        real.check((out / coin[0]["file"]).is_file() or (out / "content.jpak").is_file(), f"{coin[0]['file']} ships")
+        real.check_in(f"prefab guid={coin[0]['guid']} made=Coin", log)
         real.check_in("Scene 'Bonus' is not in this build (Build Profile 'Demo')", log)
