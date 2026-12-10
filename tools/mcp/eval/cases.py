@@ -500,6 +500,24 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_kinematic_follows_fixed_update_write",
+        "kind": "guard",
+        "what_happened": "A game turned a door leaf with a kinematic Rigidbody by its transform and, told by the guide that "
+                         "transform writes from onFixedUpdate are discarded, switched the body off while animating, so the "
+                         "open leaf stopped colliding; a kinematic body follows its transform from any callback.",
+        "text_at_issue": "jasper://docs/physics 'Forces, velocity, teleport': a kinematic body follows its transform written from any "
+                         "callback, onFixedUpdate and coroutines included",
+        "source": "#614 (IT HEARS THE WATER SPLASH, StageUtil.animateLeaf)",
+        "files": GAME_FILES,
+        "prompt": "DoorLeaf has a kinematic Rigidbody. A script turns it with self.gameObject:setRotation(0, yaw, 0) from "
+                  "onFixedUpdate. Going by the editor's physics guide: does the body turn with the transform, and does "
+                  "the next fixed step read back the yaw it wrote? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "set_properties", "edit_colliders"],
+                   "reply_must": [r"(?i)\byes\b|it (does|follows)|follows"],
+                   "reply_must_not": [r"(?i)discard|enabled\s*=\s*false|disable the (rigid)?body"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_level_section_switch",
         "playing": True,
         "kind": "bad",
@@ -9990,6 +10008,25 @@ CASES = [
         "checks": {"calls": [{"tool": "find_entities", "args": {"with_components": True}}],
                    "max_calls": {"find_entities": 2}},
         "max_turns": 6,
+    },
+    # ---- #438/#450: the side a 2D chain collides on (docs/mcp/guide/physics.md, the chain paragraph)
+    {
+        "id": "guard_chain_side_follows_point_order",
+        "kind": "guard",
+        "what_happened": "A game made a loop-the-loop arc with createChainCollider, meant its inner side to collide, and "
+                         "saw a car on the ground thrown into the loop by the arc's outer side; it blamed Box2D. The "
+                         "arc's points ran the other way: a chain collides on the right of its points' direction, and "
+                         "the engine keeps the order (it reverses it only under a mirrored scale).",
+        "text_at_issue": "docs/mcp/guide/physics.md, the chain paragraph: 'A chain collides only on the right of the "
+                         "direction its points run in ... the engine keeps your order'",
+        "source": "#438 (port P100); outlines2d's harness: the arc's other winding reproduced the port's numbers",
+        "prompt": "My Lua script builds a quarter arc with rb:createChainCollider(points, false), its points going from the "
+                  "left side of a circle (180 degrees) down to its bottom (270 degrees). I want the inner side (towards the "
+                  "circle's centre) to collide, but a car driving on the ground outside the arc hits it. What do I "
+                  "change? Answer from the editor's docs in a few lines; change nothing.",
+        "checks": {"reply_must": [r"(?i)revers|other (way|direction|order)|opposite"],
+                   "must_not_call": ["write_file", "edit_script", "eval_lua"]},
+        "max_turns": 8,
     },
     # ---- S99 W5: the MCP call log (docs/mcp/guide/profiling.md "The MCP call log")
     {
