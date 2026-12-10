@@ -474,6 +474,12 @@ namespace jasperengine{
         // seconds). Engine::runFrame calls it after every scene's update and the late transform
         // pass; without markers it is one empty check
         void updateWorldMarkers(float dt);
+    private:
+        // the World Markers' hides (root -> what it hid) and their same-frame matrices
+        std::unordered_map<Entity, std::vector<Entity>> markerHidden;
+        void setMarkerBranchVisible(Entity root, bool visible);
+        void propagateMarkerBranch(Entity root);
+    public:
 
         // ---- Selectables (ui-components spec 6.4): Unity's EventSystem.currentSelectedGameObject
         Entity getSelected() const;

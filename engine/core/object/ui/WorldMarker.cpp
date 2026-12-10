@@ -68,9 +68,12 @@ Entity WorldMarker::getTarget() const{
     return getComponent<WorldMarkerComponent>().target;
 }
 
+// another scene is given out only while the engine runs it (a level unloaded under the marker)
 Scene* WorldMarker::getTargetScene() const{
     const WorldMarkerComponent& marker = getComponent<WorldMarkerComponent>();
-    return marker.target == NULL_ENTITY ? nullptr : (marker.targetScene ? marker.targetScene : scene);
+    if (marker.target == NULL_ENTITY) return nullptr;
+    if (!marker.targetScene) return scene;
+    return Engine::isSceneRunning(marker.targetScene) ? marker.targetScene : nullptr;
 }
 
 void WorldMarker::setTargetPoint(Vector3 point, Scene* worldScene){
@@ -107,7 +110,9 @@ Entity WorldMarker::getCamera() const{
 
 Scene* WorldMarker::getCameraScene() const{
     const WorldMarkerComponent& marker = getComponent<WorldMarkerComponent>();
-    return marker.camera == NULL_ENTITY ? nullptr : (marker.cameraScene ? marker.cameraScene : scene);
+    if (marker.camera == NULL_ENTITY) return nullptr;
+    if (!marker.cameraScene) return scene;
+    return Engine::isSceneRunning(marker.cameraScene) ? marker.cameraScene : nullptr;
 }
 
 bool WorldMarker::setOffscreen(const std::string& mode){

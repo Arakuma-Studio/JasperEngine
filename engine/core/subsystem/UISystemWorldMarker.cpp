@@ -18,6 +18,7 @@
 #include "component/WorldMarkerComponent.h"
 #include "manager/ObjectManager.h"
 #include "object/Camera.h"
+#include "subsystem/RenderSystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "util/OffscreenIndicator.h"
 
@@ -28,22 +29,6 @@ using namespace jasperengine;
 
 namespace {
 
-    // the branch of `root` (itself and its descendants) shown or hidden; only what changes is written
-    void setBranchVisible(Scene* scene, Entity root, bool visible){
-        if (!scene->findComponent<Transform>(root))
-            return;
-        auto transforms = scene->getComponentArray<Transform>();
-        const size_t first = transforms->getIndex(root);
-        const size_t last = scene->findBranchLastIndex(root);
-        for (size_t k = first; k <= last && k < transforms->size(); k++){
-            Transform& transform = transforms->getComponentFromIndex(k);
-            if (transform.visible != visible){
-                transform.visible = visible;
-                transform.needUpdate = true;
-            }
-        }
-    }
-
     // the scene and entity a marker's target and camera are in (R9)
     struct MarkerWorld {
         Scene* scene = nullptr;
@@ -52,10 +37,16 @@ namespace {
         Entity camera = NULL_ENTITY;
     };
 
+    // another scene is read only while the engine runs it: a level unloaded under a HUD's marker
+    // (a ping spawned into it) is a pointer that is only compared, never followed
+    bool readable(Scene* own, Scene* other){
+        return other && (other == own || Engine::isSceneRunning(other));
+    }
+
     bool resolveMarker(Scene* own, const WorldMarkerComponent& marker, MarkerWorld& world){
         Scene* targetScene = marker.target != NULL_ENTITY ? (marker.targetScene ? marker.targetScene : own) : nullptr;
         if (marker.target != NULL_ENTITY){
-            if (!targetScene || (targetScene != own && !Engine::isSceneRunning(targetScene)) || !targetScene->isEntityCreated(marker.target) ||
+            if (!readable(own, targetScene) || !targetScene->isEntityCreated(marker.target) ||
                 !targetScene->isEntityActiveInHierarchy(marker.target) || !targetScene->findComponent<Transform>(marker.target))
                 return false;
             world.point = computeWorldPose(*targetScene, marker.target).position + marker.worldOffset;
@@ -69,15 +60,64 @@ namespace {
         }else{
             world.cameraScene = targetScene ? targetScene : (marker.cameraScene ? marker.cameraScene : Engine::getMainScene());
             if (!world.cameraScene) world.cameraScene = own;
+            if (!readable(own, world.cameraScene))
+                return false;
             world.camera = world.cameraScene->getCamera();
         }
         world.scene = targetScene ? targetScene : world.cameraScene;
         Scene* cameraScene = world.cameraScene;
-        return world.camera != NULL_ENTITY && cameraScene->isEntityCreated(world.camera) &&
-               cameraScene->findComponent<CameraComponent>(world.camera) && cameraScene->findComponent<Transform>(world.camera) &&
-               (cameraScene == own || Engine::isSceneRunning(cameraScene));
+        return readable(own, cameraScene) && world.camera != NULL_ENTITY && cameraScene->isEntityCreated(world.camera) &&
+               cameraScene->findComponent<CameraComponent>(world.camera) && cameraScene->findComponent<Transform>(world.camera);
     }
 
+}
+
+// a marker's branch hidden or shown again: hiding records what it hid, showing gives back only
+// those, so a child the game hid itself stays hidden
+void UISystem::setMarkerBranchVisible(Entity root, bool visible){
+    if (!scene->findComponent<Transform>(root))
+        return;
+    auto transforms = scene->getComponentArray<Transform>();
+    if (!visible){
+        std::vector<Entity>& hidden = markerHidden[root];
+        const size_t first = transforms->getIndex(root);
+        const size_t last = scene->findBranchLastIndex(root);
+        for (size_t k = first; k <= last && k < transforms->size(); k++){
+            Transform& transform = transforms->getComponentFromIndex(k);
+            if (transform.visible){
+                transform.visible = false;
+                transform.needUpdate = true;
+                hidden.push_back(transforms->getEntity(k));
+            }
+        }
+        return;
+    }
+    auto it = markerHidden.find(root);
+    if (it == markerHidden.end())
+        return;
+    for (Entity entity : it->second){
+        if (Transform* transform = scene->findComponent<Transform>(entity)){
+            transform->visible = true;
+            transform->needUpdate = true;
+        }
+    }
+    markerHidden.erase(it);
+}
+
+// what the marker wrote this frame in the matrices the draw uses: the world matrices of its branch
+// are composed again now, after the late transform pass that has already run (R10)
+void UISystem::propagateMarkerBranch(Entity root){
+    auto transforms = scene->getComponentArray<Transform>();
+    if (!scene->findComponent<Transform>(root))
+        return;
+    std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>();
+    const size_t first = transforms->getIndex(root);
+    const size_t last = scene->findBranchLastIndex(root);
+    for (size_t k = first; k <= last && k < transforms->size(); k++){
+        const Entity entity = transforms->getEntity(k);
+        render->updateTransform(transforms->getComponentFromIndex(k), entity);
+        scene->markChanged<Transform>(entity);
+    }
 }
 
 void UISystem::updateWorldMarkers(float dt){
@@ -135,8 +175,9 @@ void UISystem::updateWorldMarkers(float dt){
             marker.onScreen = false;
             marker.clamped = false;
             if (marker.shown){
-                setBranchVisible(scene, entity, false);
+                setMarkerBranchVisible(entity, false);
                 marker.shown = false;
+                propagateMarkerBranch(entity);
             }
             continue;
         }
@@ -147,13 +188,14 @@ void UISystem::updateWorldMarkers(float dt){
         const Vector3 cameraPosition = computeWorldPose(*world.cameraScene, world.camera).position;
         marker.distance = (world.point - cameraPosition).length();
 
-        const float padding = std::max(0.0f, marker.padding) * pixelsPerUnit;
-        const float left = safe.getX() * sx + padding;
-        const float top = safe.getY() * sy + padding;
-        const Rect area(left, top, std::max(0.0f, safe.getWidth() * sx - 2.0f * padding), std::max(0.0f, safe.getHeight() * sy - 2.0f * padding));
         const IndicatorClamp clamp = marker.offscreen == WorldMarkerOffscreen::ClampToEdge ? IndicatorClamp::Rect
                                    : marker.offscreen == WorldMarkerOffscreen::ClampToEllipse ? IndicatorClamp::Ellipse
                                    : IndicatorClamp::None;
+        // Padding is where a clamped marker waits; a marker that only follows (Hide) shows on the whole Safe Area
+        const float padding = clamp == IndicatorClamp::None ? 0.0f : std::max(0.0f, marker.padding) * pixelsPerUnit;
+        const float left = safe.getX() * sx + padding;
+        const float top = safe.getY() * sy + padding;
+        const Rect area(left, top, std::max(0.0f, safe.getWidth() * sx - 2.0f * padding), std::max(0.0f, safe.getHeight() * sy - 2.0f * padding));
         const IndicatorResult result = computeIndicator(view, Vector2(canvas.x, canvas.y), eye.isOrthographicProjection(), area, clamp);
         marker.onScreen = result.inside;
         marker.clamped = result.clamped;
@@ -163,9 +205,14 @@ void UISystem::updateWorldMarkers(float dt){
 
         const bool show = result.inside || clamp != IndicatorClamp::None;
         if (show != marker.shown){
-            setBranchVisible(scene, entity, show);
+            // the Arrow's own hide is given back first, so the branch's comes back whole
+            if (show) setMarkerBranchVisible(entity, true);
+            else{
+                setMarkerBranchVisible(marker.arrow, true);
+                setMarkerBranchVisible(entity, false);
+            }
             marker.shown = show;
-            marker.arrowShown = show;
+            marker.arrowShown = true;
         }
 
         if (show){
@@ -192,14 +239,26 @@ void UISystem::updateWorldMarkers(float dt){
         if (marker.arrow != NULL_ENTITY && marker.arrow != entity){
             if (Transform* arrow = scene->findComponent<Transform>(marker.arrow)){
                 const bool arrowShown = show && result.clamped;
-                if (arrowShown != marker.arrowShown || arrow->visible != arrowShown){
-                    setBranchVisible(scene, marker.arrow, arrowShown);
+                if (show && arrowShown != marker.arrowShown){
+                    setMarkerBranchVisible(marker.arrow, arrowShown);
                     marker.arrowShown = arrowShown;
                 }
                 if (arrowShown){
-                    // clockwise on the screen is +Z in the layout's y-down space; a 2D (y-up) camera
-                    // mirrors the whole layout, its rotations with it, so the same angle holds there
-                    const float radians = result.angle * 0.017453292519943295f;
+                    // the Arrow points the way it stands from the marker's pivot (its centre from its
+                    // own pivot, the art's up when they meet); that direction is turned onto the
+                    // target's: on the screen clockwise from up, in the world y down under a UI camera
+                    // and y up under an orthographic one
+                    const bool yUp = ownCamera->type != CameraType::CAMERA_UI;
+                    const float radiansOnScreen = result.angle * 0.017453292519943295f;
+                    const Vector2 toTarget(std::sin(radiansOnScreen), yUp ? std::cos(radiansOnScreen) : -std::cos(radiansOnScreen));
+                    Vector2 rest(0.0f, yUp ? 1.0f : -1.0f);
+                    if (const RectTransformComponent* arrowLayout = scene->findComponent<RectTransformComponent>(marker.arrow)){
+                        const Vector2 offset((0.5f - arrowLayout->pivot.x) * (float)arrowLayout->width,
+                                             (0.5f - arrowLayout->pivot.y) * (float)arrowLayout->height);
+                        if (offset.x * offset.x + offset.y * offset.y > 1e-6f)
+                            rest = offset;
+                    }
+                    const float radians = std::atan2(toTarget.y, toTarget.x) - std::atan2(rest.y, rest.x);
                     const Quaternion rotation(std::cos(radians * 0.5f), 0.0f, 0.0f, std::sin(radians * 0.5f));
                     if (arrow->rotation != rotation){
                         arrow->rotation = rotation;
@@ -208,6 +267,9 @@ void UISystem::updateWorldMarkers(float dt){
                 }
             }
         }
+
+        // drawn this frame where it was placed now
+        propagateMarkerBranch(entity);
 
         // the distance fade, through the GameObject's Canvas Group
         float alpha = 1.0f;

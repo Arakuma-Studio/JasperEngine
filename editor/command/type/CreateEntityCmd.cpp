@@ -563,10 +563,16 @@ bool editor::CreateEntityCmd::execute(){
         RectTransformComponent& arrowLayout = scene->getComponent<RectTransformComponent>(arrow);
         arrowLayout.width = 24;
         arrowLayout.height = 24;
-        // turning about the marker's centre: its pivot 36 px under its top-left, the marker's middle
-        arrowLayout.pivot = Vector2(0.5f, 1.5f);
         arrowLayout.ignoreScissor = true;
-        scene->getComponent<Transform>(arrow).position = Vector3(12.0f, -12.0f, 0.0f);
+        // above the marker on the screen, turning about the marker's centre (its pivot there). A UI
+        // camera's layout is y down; a 2D or 3D scene's camera draws its UI y up, so there "above" is +y
+        if (sceneProject->sceneType == SceneType::SCENE_UI){
+            arrowLayout.pivot = Vector2(0.5f, 1.5f);
+            scene->getComponent<Transform>(arrow).position = Vector3(12.0f, -12.0f, 0.0f);
+        }else{
+            arrowLayout.pivot = Vector2(0.5f, -1.0f);
+            scene->getComponent<Transform>(arrow).position = Vector3(12.0f, 48.0f, 0.0f);
+        }
         scene->setEntityName(arrow, "Arrow");
         registerChildEntity(arrow, entity);
         scene->getComponent<WorldMarkerComponent>(entity).arrow = arrow;

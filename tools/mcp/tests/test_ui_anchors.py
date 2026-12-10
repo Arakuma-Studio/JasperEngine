@@ -173,6 +173,9 @@ async def test_world_marker_follows_and_clamps(ed: Editor):
     made = await ed.call("create_ui", scene=sid, root={"type": "world_marker", "name": "Marker", "color": [1, 0.8, 0, 1],
                                                        "marker": {"target": "Beacon", "offscreen": "clamp_to_edge", "padding": 40}})
     ed.check("arrow" in made["root"], f"the marker's Arrow child: {made}")
+    plate = await ed.call("create_ui", scene=sid, root={"type": "world_marker", "name": "Plate",
+                                                        "marker": {"target": "Beacon", "offscreen": "hide", "arrow": False}})
+    ed.check("arrow" not in plate["root"], f"arrow: false makes no Arrow: {plate}")
     bad = await ed.call_raw("create_ui", {"scene": sid, "root": {"type": "world_marker", "name": "Bad", "marker": {"offscreen": "edge"}}})
     ed.check(bad.is_error and "clamp_to_edge" in bad.text, f"a bad mode names the choices: {bad.text}")
     bad = await ed.call_raw("create_ui", {"scene": sid, "root": {"type": "image", "name": "Bad", "marker": {"padding": 4}}})
@@ -195,10 +198,56 @@ async def test_world_marker_follows_and_clamps(ed: Editor):
         tip = await ed.call("get_runtime_entity", entity=arrow, components=["transform"])
         ed.check(tip["components"]["transform"]["worldPosition"][0] > marker["components"]["transform"]["worldPosition"][0],
                  f"the Arrow is right of the marker: {tip['components']['transform']} vs {marker['components']['transform']}")
+        # above the view (the 2D camera's y is up): the Arrow above the marker on the screen
+        await ed.call("set_runtime_property", entity="Beacon", component="transform", property="position", value=[640, 100000, 0])
+        await ed.call("wait", frames=2)
+        runtime = (await ed.call("get_runtime_entity", entity="Marker", components=["worldmarker"]))["components"]["worldmarker"]["runtime"]
+        ed.check(abs(runtime["arrow_angle"]) < 1 or abs(runtime["arrow_angle"] - 360) < 1, f"up: {runtime}")
+        marker = await ed.call("get_runtime_entity", entity="Marker", components=["transform"])
+        tip = await ed.call("get_runtime_entity", entity=arrow, components=["transform"])
+        ed.check(tip["components"]["transform"]["worldPosition"][1] > marker["components"]["transform"]["worldPosition"][1] + 10,
+                 f"the Arrow is above the marker (y up): {tip['components']['transform']} vs {marker['components']['transform']}")
+        await ed.call("set_runtime_property", entity="Beacon", component="transform", property="position", value=[100000, 360, 0])
+        await ed.call("wait", frames=2)
         # evidence: the Game view with the marker on the right edge
         shots = REPO / "build" / "test-results" / "screenshots"
         shots.mkdir(parents=True, exist_ok=True)
         (shots / "world-marker-clamped.png").write_bytes(await ed.screenshot("game", max_width=1280))
+        await ed.call("select_entities", scene=sid, entities=["Marker"])
+        await ed.call("focus_window", window="inspector")
+        await ed.call("wait", frames=3)
+        (shots / "world-marker-inspector.png").write_bytes(await ed.screenshot("editor", max_width=1600))
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+async def test_hud_objective_marker(ed: Editor):
+    """indicators-camera-avoidance-stick-response R6, R7 (AC5): the hud template's objective marker over a
+    GameObject far to the right of the view waits on the right edge with data-offscreen; inspect_ui reports
+    the anchor's state; clearObjective lets it go."""
+    sid = await new_scene(ed, "2d", "HudMarker2D")
+    await ed.call("create_ui_document", scene=sid, name="Hud", html="assets/ui/hud/hud.html", template="hud", script=True,
+                  overwrite=True)
+    await ed.call("save_scene", scene=sid, path="scenes/HudMarker2D")
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=5)
+        target = (await ed.call("eval_lua", code="local hud = script('Hud'); local go = GameObject(hud.scene); go.entityOwned = false; "
+                                                  "go.position = Vector3(100000, 360, 0); hud:setObjective(go); return go.entity"))["values"][0]
+        await ed.call("wait", frames=3)
+        tree = await ed.call("inspect_ui", entity="Hud", selector="#objective-marker", depth=0)
+        anchors = tree.get("anchors", [])
+        ed.check(len(anchors) == 1 and anchors[0]["ref"] == "#objective-marker" and anchors[0]["offscreen"] == "clamp"
+                 and anchors[0]["clamped"] and not anchors[0]["onscreen"] and abs(anchors[0]["angle"] - 90) < 1
+                 and anchors[0]["target"]["entity"] == target, f"inspect_ui reports the objective marker on the right edge: {anchors}")
+        has = (await ed.call("eval_lua", code="return UIDocument(scene, entity('Hud')):getElementById('objective-marker'):hasAttribute('data-offscreen')"))["values"]
+        ed.check(has == [True], "#objective-marker gets data-offscreen")
+        shots = REPO / "build" / "test-results" / "screenshots"
+        shots.mkdir(parents=True, exist_ok=True)
+        (shots / "hud-objective-marker.png").write_bytes(await ed.screenshot("game", max_width=1280))
+        await ed.call("eval_lua", code="script('Hud'):clearObjective()")
+        await ed.call("wait", frames=1)
+        ed.check("anchors" not in await ed.call("inspect_ui", entity="Hud", selector="#objective-marker", depth=0), "clearObjective lets it go")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 

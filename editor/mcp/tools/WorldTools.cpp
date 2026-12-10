@@ -5616,11 +5616,11 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
         }
         const Json& marker = node["marker"];
         static const std::set<std::string> KEYS = {"target", "target_point", "world_offset", "camera", "offscreen", "padding",
-                                                   "fade_by_distance", "fade_start", "fade_end", "lifetime"};
+                                                   "fade_by_distance", "fade_start", "fade_end", "lifetime", "arrow"};
         for (auto it = marker.begin(); it != marker.end(); ++it) {
             if (!KEYS.count(it.key())) {
                 error = where + ".marker has target, target_point, world_offset, camera, offscreen, padding, fade_by_distance, "
-                        "fade_start, fade_end and lifetime, not \"" + it.key() + "\".";
+                        "fade_start, fade_end, lifetime and arrow, not \"" + it.key() + "\".";
                 return false;
             }
         }
@@ -5657,6 +5657,22 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
                 return false;
             }
             addProp<float>(*multi, target, entity, ComponentType::WorldMarkerComponent, property, marker[key].get<float>());
+        }
+        // arrow: false makes a marker that only follows (a nameplate): no Arrow child
+        if (has(marker, "arrow")) {
+            if (!marker["arrow"].is_boolean()) {
+                error = where + ".marker.arrow must be true or false (false: no Arrow child).";
+                return false;
+            }
+            const WorldMarkerComponent* made = scene->findComponent<WorldMarkerComponent>(entity);
+            if (!marker["arrow"].get<bool>() && made && made->arrow != NULL_ENTITY) {
+                const Entity arrowEntity = made->arrow;
+                addProp<Entity>(*multi, target, entity, ComponentType::WorldMarkerComponent, "arrow", NULL_ENTITY);
+                if (!build.step->add(new DeleteEntityCmd(target.project, target.sceneId(), arrowEntity))) {
+                    error = where + ": could not remove the Arrow.";
+                    return false;
+                }
+            }
         }
         if (has(marker, "fade_by_distance")) {
             if (!marker["fade_by_distance"].is_boolean()) {
@@ -5751,7 +5767,8 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
         out["background"] = entityJson(target, stick->background);
         out["handle"] = entityJson(target, stick->handle);
     }
-    if (WorldMarkerComponent* marker = scene->findComponent<WorldMarkerComponent>(entity); marker && marker->arrow != NULL_ENTITY)
+    if (WorldMarkerComponent* marker = scene->findComponent<WorldMarkerComponent>(entity);
+            marker && marker->arrow != NULL_ENTITY && scene->isEntityCreated(marker->arrow))
         out["arrow"] = entityJson(target, marker->arrow);
     if (has(node, "children")) {
         if (!node["children"].is_array()) {

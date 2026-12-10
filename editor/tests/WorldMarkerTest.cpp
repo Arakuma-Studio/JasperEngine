@@ -19,6 +19,7 @@
 #include "component/Transform.h"
 #include "component/WorldMarkerComponent.h"
 #include "manager/ObjectManager.h"
+#include "object/Camera.h"
 #include "object/ui/WorldMarker.h"
 #include "script/LuaBinding.h"
 #include "subsystem/UISystem.h"
@@ -29,6 +30,7 @@
 #include "LuaBridge.h"
 
 #include <cmath>
+#include <memory>
 #include <string>
 
 namespace WorldMarkerTest_cpp {
@@ -92,7 +94,9 @@ namespace {
             world.addComponent<Transform>(target, Transform());
             camera(hud, CameraType::CAMERA_UI, Vector3(0, 0, 0));
             marker = element(hud, 48, Vector2(0.5f, 0.5f));
+            // the Arrow above the 48 px marker, its pivot on the marker's centre (as GameObject > UI > World Marker makes it)
             arrow = element(hud, 24, Vector2(0.5f, 1.5f), marker);
+            hud.getComponent<Transform>(arrow).position = Vector3(12, -12, 0);
             WorldMarkerComponent component;
             component.arrow = arrow;
             hud.addComponent<WorldMarkerComponent>(marker, component);
@@ -108,6 +112,28 @@ namespace {
 
         void step(float dt = MARKER_DT){
             hud.getSystem<UISystem>()->updateWorldMarkers(dt);
+        }
+
+        // the HUD scene's camera replaced (a 2D UI scene: an orthographic, y-up camera)
+        void hudCamera(CameraType type){
+            hud.getComponent<CameraComponent>(hud.getCamera()).type = type;
+            hud.updateCameraSize();
+        }
+
+        // where a point of the HUD's world is on its screen (canvas px, y down)
+        Vector2 hudScreen(const Vector3& world){
+            const Vector3 p = Camera(&hud, hud.getCamera()).worldToScreenPoint(world);
+            return Vector2(p.x, p.y);
+        }
+
+        // the drawn (model matrix) screen points of the marker's pivot and of the Arrow's centre
+        Vector2 drawnPivot(){
+            const RectTransformComponent& layout = hud.getComponent<RectTransformComponent>(marker);
+            return hudScreen(place(marker).modelMatrix * Vector3(layout.pivot.x * layout.width, layout.pivot.y * layout.height, 0.0f));
+        }
+        Vector2 drawnArrowCentre(){
+            const RectTransformComponent& layout = hud.getComponent<RectTransformComponent>(arrow);
+            return hudScreen(place(arrow).modelMatrix * Vector3(0.5f * layout.width, 0.5f * layout.height, 0.0f));
         }
 
         WorldMarkerComponent& state(){ return hud.getComponent<WorldMarkerComponent>(marker); }
@@ -273,6 +299,136 @@ TEST_F(WorldMarkerTest, LuaFieldsStateAndSpawn){
     EXPECT_NE(copy.arrow, arrow) << "the copy turns its own Arrow";
     EXPECT_TRUE(hud.isEntityCreated(copy.arrow));
     ASSERT_EQ(luaL_dostring(L, "markerScene = nil; worldScene = nil; PING = nil"), LUA_OK);
+}
+
+// R10 (finding 1 of the review): what is drawn is this frame's: with the gameplay camera panning,
+// the marker's model matrix (not only its Transform) puts its pivot on the target's projection of
+// the same frame
+TEST_F(WorldMarkerTest, DrawnWhereTheTargetIsThisFrame){
+    moveTarget(Vector3(1, 0.5f, 0));
+    for (int frame = 0; frame < 6; frame++){
+        world.getComponent<Transform>(eye).position = Vector3(0.4f * (float)frame, 0, 10);
+        world.getComponent<Transform>(eye).needUpdate = true;
+        step();
+        const Vector3 projected = Camera(&world, eye).worldToScreenPoint(Vector3(1, 0.5f, 0));
+        const Vector2 drawn = drawnPivot();
+        EXPECT_NEAR(drawn.x, projected.x, 0.05f) << "frame " << frame;
+        EXPECT_NEAR(drawn.y, projected.y, 0.05f) << "frame " << frame;
+    }
+}
+
+// R13 (finding 2): the Arrow stands on the target's side and points at it in every direction, for
+// a 3D (perspective) and a 2D (orthographic) gameplay camera, under a UI camera HUD and a 2D
+// (orthographic, y-up) one, whichever way the Arrow is authored
+TEST_F(WorldMarkerTest, ArrowPointsAtTheTargetInEveryDirection){
+    const Vector2 directions[] = {{0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}};
+    for (CameraType worldType : {CameraType::CAMERA_PERSPECTIVE, CameraType::CAMERA_ORTHO}){
+        world.getComponent<CameraComponent>(eye).type = worldType;
+        world.updateCameraSize();
+        // the screen's middle in the world, at the target's depth
+        const Vector3 middle = Camera(&world, eye).screenToWorldPoint(Vector3(400, 300, 10));
+        for (CameraType hudType : {CameraType::CAMERA_UI, CameraType::CAMERA_ORTHO}){
+            hudCamera(hudType);
+            for (Vector2 pivot : {Vector2(0.5f, 1.5f), Vector2(0.5f, -1.0f)}){
+                // either layout keeps the Arrow's pivot on the marker's centre (24, 24)
+                hud.getComponent<RectTransformComponent>(arrow).pivot = pivot;
+                place(arrow).position = Vector3(12.0f, 24.0f - pivot.y * 24.0f, 0.0f);
+                for (const Vector2& d : directions){
+                    const std::string what = std::string(worldType == CameraType::CAMERA_ORTHO ? "2D" : "3D") + " world, " +
+                                             (hudType == CameraType::CAMERA_UI ? "UI" : "2D") + " HUD, pivot y " +
+                                             std::to_string(pivot.y) + ", direction (" + std::to_string(d.x) + ", " + std::to_string(d.y) + ")";
+                    moveTarget(Vector3(middle.x + d.x * 5000.0f, middle.y + d.y * 5000.0f, 0));
+                    step();
+                    ASSERT_TRUE(state().clamped) << what;
+                    // screen up is world up for both gameplay cameras: clockwise from up
+                    const float expected = std::fmod(std::atan2(d.x, d.y) * 57.2957795f + 360.0f, 360.0f);
+                    const float got = state().arrowAngle;
+                    EXPECT_LT(std::fabs(std::remainder(got - expected, 360.0f)), 1.0f) << what << ": angle " << got;
+                    // the drawn Arrow stands from the drawn pivot toward the target, on the screen
+                    const Vector2 along = drawnArrowCentre() - drawnPivot();
+                    const float length = std::sqrt(along.x * along.x + along.y * along.y);
+                    ASSERT_GT(length, 1.0f) << what;
+                    const float radians = expected / 57.2957795f;
+                    const float dot = (along.x * std::sin(radians) - along.y * std::cos(radians)) / length;
+                    EXPECT_GT(dot, 0.99f) << what << ": the Arrow is at (" << along.x << ", " << along.y << ")";
+                    EXPECT_TRUE(place(arrow).visible) << what;
+                }
+            }
+        }
+    }
+}
+
+// R12 (finding 7): a nameplate (Hide) shows wherever its target is on the Safe Area, Padding is only
+// where a clamped marker waits; R8: the four Safe Area insets move the clamp edges
+TEST_F(WorldMarkerTest, HideIgnoresPaddingAndTheSafeAreaMovesEveryEdge){
+    state().offscreen = WorldMarkerOffscreen::Hide;
+    const Camera view(&world, eye);
+    moveTarget(view.screenToWorldPoint(Vector3(790, 300, 10)));
+    step();
+    EXPECT_TRUE(state().onScreen) << "10 px from the edge, inside the default 32 of Padding";
+    EXPECT_TRUE(place(marker).visible);
+
+    state().offscreen = WorldMarkerOffscreen::ClampToEdge;
+    Screen::setPlatformSafeArea(EdgeInsets(30, 20, 60, 40));
+    const struct { Vector3 at; float x; float y; } cases[] = {
+        {view.screenToWorldPoint(Vector3(-5000, 300, 10)), 30.0f + 32.0f, -1.0f},
+        {view.screenToWorldPoint(Vector3(5000, 300, 10)), 800.0f - 60.0f - 32.0f, -1.0f},
+        {view.screenToWorldPoint(Vector3(400, -5000, 10)), -1.0f, 20.0f + 32.0f},
+        {view.screenToWorldPoint(Vector3(400, 5000, 10)), -1.0f, 600.0f - 40.0f - 32.0f},
+    };
+    for (const auto& c : cases){
+        moveTarget(c.at);
+        step();
+        ASSERT_TRUE(state().clamped);
+        if (c.x >= 0.0f){
+            EXPECT_NEAR(state().screenPosition.x, c.x, 0.5f);
+        }
+        if (c.y >= 0.0f){
+            EXPECT_NEAR(state().screenPosition.y, c.y, 0.5f);
+        }
+    }
+    Screen::setPlatformSafeArea(EdgeInsets());
+}
+
+// finding 16: a child the game hid stays hidden when the marker shows again
+TEST_F(WorldMarkerTest, AChildTheGameHidStaysHidden){
+    const Entity label = element(hud, 20, Vector2(0, 0), marker);
+    state().offscreen = WorldMarkerOffscreen::Hide;
+    place(label).visible = false;
+    moveTarget(Vector3(1000, 0, 0));
+    step();
+    EXPECT_FALSE(place(marker).visible);
+    moveTarget(Vector3(0, 0, 0));
+    step();
+    EXPECT_TRUE(place(marker).visible);
+    EXPECT_FALSE(place(label).visible);
+}
+
+// R9 (finding 3): a ping spawned into a level that unloads before its Lifetime ends, and a camera
+// of an unloaded scene: the marker holds, no freed scene is read, Lua reads nil
+TEST_F(WorldMarkerTest, AnUnloadedWorldIsNeverRead){
+    auto level = std::make_unique<Scene>();
+    Engine::addSceneLayer(level.get());
+    const Entity levelCamera = camera(*level, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 10));
+    const Entity ping = WorldMarker::spawn(&hud, marker, Vector3(0, 0, 0), level.get(), 5.0f);
+    ASSERT_NE(ping, NULL_ENTITY);
+    WorldMarker(&hud, marker).setCamera(level.get(), levelCamera);
+    step();
+    EXPECT_TRUE(hud.getComponent<WorldMarkerComponent>(ping).resolved);
+    EXPECT_TRUE(state().resolved);
+    Engine::removeScene(level.get());
+    level.reset();
+    step();
+    EXPECT_FALSE(hud.getComponent<WorldMarkerComponent>(ping).resolved);
+    EXPECT_FALSE(state().resolved);
+    EXPECT_EQ(WorldMarker(&hud, marker).getCameraScene(), nullptr);
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    luabridge::setGlobal(L, &hud, "markerScene");
+    lua_pushinteger(L, marker);
+    lua_setglobal(L, "MARKER");
+    ASSERT_EQ(luaL_dostring(L, "local m = WorldMarker(markerScene, MARKER); assert(m.camera == nil); markerScene = nil"), LUA_OK)
+        << lua_tostring(L, -1);
 }
 
 }  // namespace WorldMarkerTest_cpp
