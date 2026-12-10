@@ -1419,8 +1419,10 @@ void controlAnimatorTool(const CallPtr& call) {
         }
     }
     if (args.contains("triggers")) {
+        const bool aged = args.contains("trigger_max_age") && args["trigger_max_age"].is_number();
+        const float maxAge = aged ? args["trigger_max_age"].get<float>() : -1.0f;
         for (const Json& t : args["triggers"]) {
-            if (instance->setTrigger(t.get<std::string>())) done.push_back("trigger " + t.get<std::string>());
+            if (instance->setTrigger(t.get<std::string>(), maxAge)) done.push_back("trigger " + t.get<std::string>());
             else errors.push_back("no parameter \"" + t.get<std::string>() + "\"");
         }
     }
@@ -2010,13 +2012,12 @@ void registerAnimatorTools(McpRegistry& registry) {
         tool.name = "control_animator";
         tool.title = "Control Animator";
         tool.description =
-            "parameters, triggers, play {state, duration > 0 crossfades}, montage {path, rate, "
-            "section}, stop_montage, montage_section {jump | from, next}, ik {name: {target: [x,y,z]|null, weight, soften, twist, "
-            "hinge_axis, aim_offset}}, "
-            "layer_weights, seed. Play: live; edit: preview start (advance s), stop restores.";
+            "parameters {name: value}, triggers (trigger_max_age s; 0: next update only), play (duration > 0 crossfades), montage, "
+            "stop_montage, montage_section {jump | from, next}, ik {name: {target: [x,y,z] | null, weight, soften, twist, hinge_axis, "
+            "aim_offset}}, layer_weights, seed. Play: live; edit: preview start (advance s), stop restores.";
         tool.inputSchema = object({
             {"entity", entityRef()}, {"scene", sceneRef()},
-            {"parameters", anyObject("")}, {"triggers", array(string(""), "")}, {"reset_triggers", array(string(""), "")},
+            {"parameters", anyObject("")}, {"triggers", array(string(""), "")}, {"trigger_max_age", number("")}, {"reset_triggers", array(string(""), "")},
             {"play", obj({{"state", string("")}, {"layer", integer("")}, {"normalized_time", number("")}, {"duration", number("")},
                           {"fixed_duration", boolean("")}, {"offset", number("")}}, {"state"})},
             {"montage", obj({{"path", assetPath("")}, {"rate", number("")}, {"section", string("")}}, {"path"})},

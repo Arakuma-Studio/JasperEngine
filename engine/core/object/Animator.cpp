@@ -44,10 +44,13 @@ void Animator::unknown(const std::string& what, const std::string& name) const{
 void Animator::unknownBone(const std::string& bone) const{
     anim::AnimatorInstance* instance = runtime();
     const std::string message = "bone \"" + bone + "\"";
-    if (!instance || instance->warnOnce(message)){
-        Log::warn("Animator '%s': unknown %s: name a humanoid slot (snake_case: hips, head, left_hand, right_foot ...), a path below "
-                  "the Animator (\"Armature/Hips\") or a bone name no other bone has", scene->getEntityName(entity).c_str(), message.c_str());
-    }
+    if (!instance || !instance->warnOnce(message)) return;
+    std::string nearest;
+    for (const std::string& name : instance->nearestBoneNames(bone, 3)) nearest += (nearest.empty() ? "\"" : ", \"") + name + "\"";
+    Log::warn("Animator '%s': unknown %s, the result is nil (nearest names this rig has: %s); a bone is a humanoid slot "
+              "(snake_case: hips, head, left_hand ...), a path below the Animator (\"Armature/Hips\") or a bone name no other "
+              "bone has; hasBone asks without a warning", scene->getEntityName(entity).c_str(), message.c_str(),
+              nearest.empty() ? "none" : nearest.c_str());
 }
 
 void Animator::setController(const std::string& path){
@@ -531,26 +534,28 @@ bool Animator::hasBone(const std::string& bone) const{
     return instance && instance->bound && instance->resolveBoneOrName(bone) >= 0;
 }
 
-Vector3 Animator::getBonePosition(const std::string& bone) const{
+std::optional<Vector3> Animator::getBonePosition(const std::string& bone) const{
     anim::AnimatorInstance* instance = runtime();
-    if (!instance || !instance->bound) return Vector3(0, 0, 0);
+    if (!instance || !instance->bound) return std::nullopt;
     const int index = instance->resolveBoneOrName(bone);
-    if (index < 0 || (size_t)index >= instance->rigPositions().size()){
+    if (index < 0){
         unknownBone(bone);
-        return Vector3(0, 0, 0);
+        return std::nullopt;
     }
+    if ((size_t)index >= instance->rigPositions().size()) return std::nullopt;
     const Transform& root = getComponent<Transform>();
     return root.modelMatrix * instance->rigPositions()[(size_t)index];
 }
 
-Quaternion Animator::getBoneRotation(const std::string& bone) const{
+std::optional<Quaternion> Animator::getBoneRotation(const std::string& bone) const{
     anim::AnimatorInstance* instance = runtime();
-    if (!instance || !instance->bound) return Quaternion();
+    if (!instance || !instance->bound) return std::nullopt;
     const int index = instance->resolveBoneOrName(bone);
-    if (index < 0 || (size_t)index >= instance->rigRotations().size()){
+    if (index < 0){
         unknownBone(bone);
-        return Quaternion();
+        return std::nullopt;
     }
+    if ((size_t)index >= instance->rigRotations().size()) return std::nullopt;
     const Transform& root = getComponent<Transform>();
     return root.worldRotation * instance->rigRotations()[(size_t)index];
 }

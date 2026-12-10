@@ -15,6 +15,7 @@
 #include "subsystem/MeshSystem.h"
 
 #include <cmath>
+#include <limits>
 
 using namespace jasperengine;
 
@@ -73,8 +74,10 @@ JASPERENGINE_INIT void init(){
         }
         if (frames == 12 && !reported){
             reported = true;
-            const Vector3 h = heroAnimator.getBonePosition("left_foot");
-            const Vector3 r = robotAnimator.getBonePosition("left_foot");
+            // nil-able since #587: a missing foot prints NaN, and the gate's line no longer matches
+            const float nan = std::numeric_limits<float>::quiet_NaN();
+            const Vector3 h = heroAnimator.getBonePosition("left_foot").value_or(Vector3(nan, nan, nan));
+            const Vector3 r = robotAnimator.getBonePosition("left_foot").value_or(Vector3(nan, nan, nan));
             Log::print("[gate] animator %s %s humanoid %d %d", heroAnimator.getCurrentState(0).name.c_str(),
                        robotAnimator.getCurrentState(0).name.c_str(), heroAnimator.isHumanoid() ? 1 : 0, robotAnimator.isHumanoid() ? 1 : 0);
             Log::print("[gate] animator left_foot %.2f %.2f %.2f / %.2f %.2f %.2f", round2(h.x), round2(h.y), round2(h.z),

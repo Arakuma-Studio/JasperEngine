@@ -1033,6 +1033,63 @@ TEST_F(ScriptLifecycleTest, EnabledMidFrameStartsBeforeItsFirstUpdate) {
     EXPECT_EQ(takeLog(), "startX2 updateX2");
 }
 
+// Owner decision 2026-12-08 (found reproducing #614): a script defining a function named like an
+// engine event without registering it ran nothing, silently. Once its start has ended (the next
+// frame on, or when a waiting start finishes) it is said at Info level (a strict console counting
+// warnings stays clean), once per script class and Play; a registration in init, by a base class
+// on the instance's behalf, late in start, a name that is no engine event and a by-name message
+// (onEnable) say nothing
+TEST_F(ScriptLifecycleTest, AnEngineEventNeverRegisteredIsToldOncePerScriptClass) {
+    writeScript("Forgot", "local M = {}\n"
+                          "function M:onUpdate() log[#log + 1] = 'ran' end\n"
+                          "function M:onHit() end\n"
+                          "function M:onEnable() end\n"
+                          "function M:helper() end\n"
+                          "return M\n");
+    writeScript("InInit", "local M = {}\n"
+                          "function M:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+                          "function M:onUpdate() end\n"
+                          "return M\n");
+    writeScript("InStart", "local M = {}\n"
+                           "function M:start() RegisterEngineEvent(self, 'onFixedUpdate') end\n"
+                           "function M:onFixedUpdate() end\n"
+                           "return M\n");
+    // a base class registers for the instance (self is the derived instance)
+    writeScript("BaseRegisters", "local M = {}\n"
+                                 "function M:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+                                 "function M:onUpdate() end\n"
+                                 "return M\n");
+    writeScript("Derived", "local Base = require('BaseRegisters')\n"
+                           "local M = setmetatable({}, {__index = Base})\n"
+                           "function M:onUpdate() end\n"
+                           "return M\n");
+    writeScript("AfterWait", "local M = {}\n"
+                             "function M:start() Coroutine.waitFrames(2); RegisterEngineEvent(self, 'onPostUpdate') end\n"
+                             "function M:onPostUpdate() end\n"
+                             "return M\n");
+    Scene* scene = newScene();
+    addScript(scene, entity(scene, "A"), "Forgot");
+    addScript(scene, entity(scene, "B"), "Forgot");
+    addScript(scene, entity(scene, "C"), "InInit");
+    addScript(scene, entity(scene, "D"), "InStart");
+    addScript(scene, entity(scene, "E"), "AfterWait");
+    addScript(scene, entity(scene, "F"), "Derived");
+    LuaBinding::initializeLuaScripts(scene);
+    auto count = [this](const std::string& part) {
+        ::jasperengine::Logger::flush();
+        return std::count_if(system.logLines.begin(), system.logLines.end(),
+                             [&](const std::string& line) { return line.find(part) != std::string::npos; });
+    };
+    frame();
+    EXPECT_EQ(count("but does not register it"), 0) << "not in the frame its start ran: a registration may still come";
+    for (int i = 0; i < 6; i++) frame();
+    EXPECT_EQ(count("Script 'Forgot.lua' defines onUpdate but does not register it: it runs only if something calls it. Call "
+                    "RegisterEngineEvent(self, \"onUpdate\") in its init to have the engine call it"), 1)
+        << "once for the class: not per instance, not per frame";
+    EXPECT_EQ(count("but does not register it"), 1) << "onHit, onEnable and helper are no engine events; the others registered";
+    EXPECT_EQ(takeLog(), "") << "the unregistered onUpdate never ran";
+}
+
 // A canvas change between a script's init and its start (the editor's Game view takes its Play
 // size in those frames) reaches its onCanvasChanged right after its start: its engine events were
 // held until then (#404). One delivery, only to the scripts that missed it.

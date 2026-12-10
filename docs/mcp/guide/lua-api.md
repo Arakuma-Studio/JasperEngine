@@ -132,7 +132,8 @@ of these names is an error (the script does not run until it is renamed).
 
 Update methods (`onUpdate`, `onFixedUpdate`, `onPostUpdate`, input events) are called **only if
 registered** with `RegisterEngineEvent`, and are skipped while the script's GameObject is
-inactive or the script disabled. `RegisterEvent` (component/physics events) is not guarded.
+inactive or the script disabled. A function named like an Engine event that is still not
+registered when the script's `start` has ended is logged at Info level, once per script and Play. `RegisterEvent` (component/physics events) is not guarded.
 Disabling a script does not stop what it started (tweens, sounds); deactivating its GameObject
 pauses its updates. Unity names (`Awake`, `Start`, `Update`, `OnEnable`, ...) are never called:
 `check_script` warns about them.
@@ -1699,7 +1700,7 @@ For delayed destruction `GameObject.destroy(obj, delay)` also works; tweens are 
 
 ```lua
 InputRecording.start({ checkpointFrames = 60 })            -- true | nil, err (one at a time)
-local path = InputRecording.stop("data://recordings/run.input.json")   -- written on a job
+local path = InputRecording.stop("data://recordings/run.input.json")   -- written before stop returns
 local replay = InputRecording.play("asset://demo/attract.input.json",
     { loop = true, stopOnRealInput = true, onFinished = function(r) self:showMenu() end })
 InputRecording.checkpoint("score", self.score)            -- a value checkpoints compare
@@ -2248,6 +2249,9 @@ table across a scene load), raises a Lua error on any call ("GameObject 12 no lo
 was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
 `exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
 answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+A wrapper kept past its scene's unload is refused as an argument too (`GameObject.destroy(go)`,
+`other:addChild(go)`, `obj.parent = go`): the call raises "...: its scene was unloaded" or takes it
+as no GameObject; one C++ hands a script after the unload is live.
 
 ### 4.1 EntityHandle (base of everything)
 
@@ -2887,7 +2891,7 @@ controller does not have warn once and do nothing.
 | `poseFrameRate` | rw, fps (0 = smooth): held poses, every track on whole steps from its previous key, transitions step too; root motion, the root bone's translation and events stay at the true time |
 | `setFloat(name, v [, dampTime, deltaTime])`, `getFloat` | with damping: Unity's SmoothDamp towards `v` over `dampTime` s |
 | `setInteger`, `getInteger`, `setBool`, `getBool` | `getBool` on a trigger: true while it is set and no transition took it yet |
-| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing |
+| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` > 0 (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing; `maxAge` 0: only the Animator's next update can take it, else it is dropped (a one-frame intent); a negative `maxAge` is the same as none |
 | `getParameterIndex(name)`, `getParameterCount()`, `getParameterName(i)` | 0-based; -1 / `""` when unknown |
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
@@ -2906,7 +2910,7 @@ controller does not have warn once and do nothing.
 | `setLookAt(position [, weight])` | the first look_at constraint |
 | `isIKReached(constraint)` | the last solve left the end within 1 mm of its target (look_at: the aim within 0.1 degree; foot_ik: on ground it found), measured on the final pose: false for a partial weight, a soft limit, a clamp, a target out of reach, weight 0, a disabled or culled Animator, an unknown name |
 | `setIKSoften(constraint, soften)`, `setIKHingeAxis(constraint, axis)`, `setIKTwist(constraint, degrees)`, `setIKAimOffset(constraint, offset)` | the constraint's fields: `soften` 0..1 (0: a hard limit), `axis` the middle bone's local hinge (`Vector3(0, 0, 0)`: auto), `offset` the eyes from the last bone |
-| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); an unknown bone warns once and gives zero / identity, `hasBone` false |
+| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); the getters give `nil` until the Animator's rig is bound (while its model loads) and for a bone the rig does not have (warned once, naming the nearest names the rig has), as Unity's `GetBoneTransform` gives null: test with `hasBone` or `if p then`; `hasBone` answers false there without a warning |
 | `speed`, `applyRootMotion` | rw |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on Animators saved before that rule) |
 | `getDeltaPosition()`, `getDeltaRotation()` | the last update's root motion (world space) |
@@ -3126,7 +3130,7 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 
 | `CameraShake` (static, a dot) | Notes |
 |---|---|
-| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); invalid with a warning when there is none |
+| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); with none, an invalid handle and a warning on every such call (as `shakeAt`, `kick`, `addTrauma`): add a Camera Shaker (Global on) to the camera that should shake |
 | `shakeAt(position, radius, preset [, options])` | the same, strength and roughness scaled by `max(0, 1 - d / radius)` (d from the shaker, x/y only in 2D); none at d >= radius |
 | `addTrauma(amount)` | every global shaker; trauma in [0, 1], shake = trauma ^ power, decaying linearly |
 | `kick(amplitudePx, seconds)` | a pixel kick (pixelfx's hit shake: whole pixels, decaying) on every global shaker; a `ShakeInstance` |
