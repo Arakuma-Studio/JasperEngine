@@ -145,7 +145,7 @@ namespace jasperengine::editor::recordinput {
     // A pause point given as text: a frame number, else a marker of `script` (the first after
     // `afterFrame`, else the first). False + error naming the fix: an unknown marker lists the
     // file's, a frame past the end names the last one
-    bool resolvePausePoint(const input::ParsedScript& script, const std::string& file, const std::string& text, uint32_t afterFrame,
+    bool resolvePausePoint(const input::ParsedScript& script, const std::string& file, const std::string& text, int64_t afterFrame,
                            uint32_t& frame, std::string& marker, std::string& error);
 
     // The pause a replay frame's end asks for (R5, R6): the first checkpoint that differs (with the
@@ -235,6 +235,10 @@ namespace jasperengine::editor::recordinput {
         bool transportShown() const;
         // the frames the replay ran (its frame; the last one once it ended); -1 before it starts
         int64_t replayFrame() const;
+        // the replay sessions prepared so far: a restart (a Run To behind) is a new one
+        uint64_t replaySerial() const { return serial; }
+        // a Run To behind waits for Play to stop to replay again
+        bool restartPending() const { return restart.has_value(); }
         // a pause point ahead of the replay: it pauses there (fastForward: running to it without drawing)
         void setPausePoint(uint32_t frame, const std::string& marker, bool fastForward);
         const std::optional<uint32_t>& pausePoint() const { return transport.pauseAt; }
@@ -321,8 +325,11 @@ namespace jasperengine::editor::recordinput {
             fs::path shotFolder;
             bool shots = true;
             TransportOptions transport;
+            ReplaySpeed speed = ReplaySpeed::Normal;
+            std::string playData;           // the session's Play Data profile: the replay starts from the same data
         };
-        std::optional<Restart> restart;     // a Run To behind: replays again once Play stopped
+        std::optional<Restart> restart;
+        uint64_t serial = 0;     // a Run To behind: replays again once Play stopped
 
         // replay
         std::shared_ptr<input::ParsedScript> pendingScript;

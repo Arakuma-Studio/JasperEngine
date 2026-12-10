@@ -445,6 +445,9 @@ void RecordInput::prepareReplay(std::shared_ptr<input::ParsedScript> script, con
     // pause points and divergence pauses are a recording's (a script's steps have no fixed frames)
     if (!script || script->header.kind != input::ScriptKind::Recording) transportOptions = TransportOptions();
     nextTransport = std::move(transportOptions);
+    serial++;
+    // Speed is the session's that set it (the bar's), never a later replay's: record_game's, an agent's
+    replaySpeed = ReplaySpeed::Normal;
     // a new session's pauses (play's reply waits for the first)
     pauses = 0;
     lastPauseReport.reset();
@@ -746,8 +749,12 @@ void RecordInput::tick() {
             Restart again = std::move(*restart);
             restart.reset();
             std::string error;
+            // the same data as the session it replaces (a clean folder or a snapshot copy, made anew)
+            gametests::PlayData::get().setNextSession(again.playData);
             if (!startSession(again.script, again.file, again.shotFolder, again.shots, error, again.transport))
                 Out::error("Replay Input: the replay did not restart: %s", error.c_str());
+            else
+                replaySpeed = again.speed;
         }
         return;
     }
@@ -825,7 +832,7 @@ std::string PauseReport::next() const {
     return "Inspect: " + inspect + "; then play {action: \"resume\"} (or step).";
 }
 
-bool resolvePausePoint(const input::ParsedScript& script, const std::string& file, const std::string& text, uint32_t afterFrame,
+bool resolvePausePoint(const input::ParsedScript& script, const std::string& file, const std::string& text, int64_t afterFrame,
                        uint32_t& frame, std::string& marker, std::string& error) {
     marker.clear();
     if (script.header.kind != input::ScriptKind::Recording) {
@@ -978,7 +985,7 @@ bool RecordInput::runTo(const std::string& frameOrMarker, std::string& error) {
     const int64_t at = replayFrame();
     uint32_t frame = 0;
     std::string marker;
-    if (!resolvePausePoint(*script, replayPath, frameOrMarker, static_cast<uint32_t>(std::max<int64_t>(at, 0)), frame, marker, error))
+    if (!resolvePausePoint(*script, replayPath, frameOrMarker, at, frame, marker, error))
         return false;
     if (!runToRestarts(at, replay->isDone(), frame)) {
         setPausePoint(frame, marker, true);
@@ -1000,6 +1007,8 @@ bool RecordInput::runTo(const std::string& frameOrMarker, std::string& error) {
     again.transport.pauseAt = frame;
     again.transport.pauseMarker = marker;
     again.transport.fastForward = true;
+    again.speed = replaySpeed;
+    again.playData = gametests::PlayData::get().profile();
     restart = std::move(again);
     p->stop(p->getPlaySessionSceneId());
     return true;

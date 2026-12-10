@@ -454,6 +454,10 @@ namespace jasperengine {
         static bool releasingScenesGpu;
         // pauseGameEvents: the editor's Pause (and edit mode), which stops the scheduler's game clocks
         static bool gameEventsPaused;
+        // the frame that runs has counted itself (gameFrames++): false from a frame's start to its count
+        static bool gameFrameCounted;
+        // update-only frames call onDraw too (a replay's Fast Forward: replay-transport-and-benchmark.md R10)
+        static bool drawEventsWithoutDraw;
 
         static std::atomic<bool> viewLoaded;
         static std::atomic<bool> paused;
@@ -618,6 +622,14 @@ namespace jasperengine {
 
         static void pauseGameEvents(bool pause);
         static bool areGameEventsPaused();
+        // Whether the running frame has counted itself yet (getTotalGameFrames includes it): a
+        // callback before the count (the input latch's actions and buttons, a scene load at the
+        // frame's start) belongs to the frame about to be counted. True between frames.
+        static bool isGameFrameCounted();
+        // Update-only frames (systemUpdate) still call onDraw while on: a replay's Fast Forward and
+        // its speeds above 1x skip the GPU work, never a callback a script can see (R10)
+        static void setDrawEventsWithoutDraw(bool on);
+        static bool getDrawEventsWithoutDraw();
         // One frame of the scheduler's Game (scaled), Unscaled and Frames clocks, unless the
         // game is paused, held or its events are (the editor's Pause). True when they ran.
         static bool advanceGameClocks(Scheduler& scheduler, double frameTime);

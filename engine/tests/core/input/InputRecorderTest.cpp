@@ -28,7 +28,9 @@
 namespace jasperengine {
     // the frame counter Engine::systemDraw advances after the latch
     struct EngineTestAccess {
-        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; }
+        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; Engine::gameFrameCounted = true; }
+        // a frame's start, before its count (the input latch's callbacks run here)
+        static void beginFrame() { Engine::gameFrameCounted = false; }
     };
 }
 
@@ -473,6 +475,12 @@ TEST_F(InputRecorderTest, MarkersCarryTheirFrame){
     EXPECT_NE(error.find("no recording runs"), std::string::npos) << error;
     ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
     for (int frame = 0; frame < 10; frame++) {
+        EngineTestAccess::beginFrame();
+        // the input latch's callbacks (an action's performed, onButtonDown) and a scene load at the
+        // frame's start run before the frame counts itself: frame 3's still belongs to frame 3
+        if (frame == 3) {
+            EXPECT_TRUE(InputRecorder::marker("jump", error)) << error;
+        }
         if (ScriptRunner::isActive()) ScriptRunner::beforeFrame(true);
         Input::beginFrame();
         EngineTestAccess::countGameFrame();
@@ -485,11 +493,23 @@ TEST_F(InputRecorderTest, MarkersCarryTheirFrame){
         }
         if (InputRecorder::isActive()) InputRecorder::afterUpdate();
     }
+    // frames of the editor's Pause are not the recording's: a marker after them has the same count
+    Engine::pauseGameEvents(true);
+    for (int frame = 0; frame < 5; frame++) {
+        EngineTestAccess::beginFrame();
+        EngineTestAccess::countGameFrame();
+        if (InputRecorder::isActive()) InputRecorder::afterUpdate();
+    }
+    Engine::pauseGameEvents(false);
+    EXPECT_EQ(InputRecorder::frame(), 10u) << "paused frames do not count";
+    EXPECT_TRUE(InputRecorder::marker("after_pause", error)) << error;
     EXPECT_FALSE(InputRecorder::marker("", error));
     EXPECT_FALSE(InputRecorder::marker(std::string(65, 'x'), error));
+    EXPECT_FALSE(InputRecorder::marker("2024", error));
     std::shared_ptr<ParsedScript> script = stop();
-    const std::vector<Marker> expected = {{4, "boss_start"}, {8, "boss_dead"}};
+    const std::vector<Marker> expected = {{4, "jump"}, {4, "boss_start"}, {8, "boss_dead"}, {10, "after_pause"}};
     EXPECT_EQ(script->header.markers, expected);
+    EXPECT_EQ(script->header.frames, 10u);
     std::string written;
     ASSERT_TRUE(writeScript(*script, written, error)) << error;
     EXPECT_NE(written.find("{\"frame\":4,\"name\":\"boss_start\"}"), std::string::npos) << written;

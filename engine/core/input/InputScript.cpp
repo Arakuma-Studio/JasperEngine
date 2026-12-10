@@ -1068,13 +1068,10 @@ namespace {
                 header.checkpoints.push_back(std::move(checkpoint));
             }
         }
-        if (root.contains("markers")) {
-            // named moments of a recording (replay-transport-and-benchmark.md R1)
+        // named moments of a recording (replay-transport-and-benchmark.md R1); a script's own
+        // `markers` key (its steps have no fixed frames) stays an unknown key, kept on rewrite
+        if (recording && root.contains("markers")) {
             const ScriptJson& markers = root["markers"];
-            if (!recording) {
-                error = "markers belong to recordings: a script's steps have no fixed frames";
-                return false;
-            }
             if (!markers.is_array()) {
                 error = "markers must be an array of {frame, name}";
                 return false;
@@ -1092,8 +1089,8 @@ namespace {
                     return false;
                 }
                 const std::string name = stringOf(m, "name");
-                if (name.empty() || name.size() > MARKER_MAX_NAME) {
-                    error = at + "name must be 1 to " + std::to_string(MARKER_MAX_NAME) + " characters";
+                if (const std::string problem = markerNameProblem(name); !problem.empty()) {
+                    error = at + problem;
                     return false;
                 }
                 if (!header.markers.empty() && frame < header.markers.back().frame) {
@@ -1105,8 +1102,10 @@ namespace {
         }
         static const char* const known[] = {"format", "version", "kind", "start", "fixed_fps", "space", "gap_frames", "seed",
                                             "scene", "platform", "engine_version", "canvas", "simulate_touch", "probes",
-                                            "checkpoints", "truncated", "frames", "events", "markers"};
+                                            "checkpoints", "truncated", "frames", "events"};
         for (auto it = root.begin(); it != root.end(); ++it) {
+            if (recording && it.key() == "markers")
+                continue;
             if (std::find(std::begin(known), std::end(known), it.key()) == std::end(known))
                 header.extra[it.key()] = it.value();
         }
@@ -1394,12 +1393,23 @@ bool writeScript(const ParsedScript& script, std::string& out, std::string& erro
     return true;
 }
 
-const Marker* findMarker(const ScriptHeader& header, std::string_view name, uint32_t afterFrame){
+std::string markerNameProblem(std::string_view name){
+    size_t characters = 0;
+    for (const char c : name)
+        characters += (static_cast<unsigned char>(c) & 0xC0) != 0x80 ? 1 : 0;
+    if (characters == 0 || characters > MARKER_MAX_NAME)
+        return "name must be 1 to " + std::to_string(MARKER_MAX_NAME) + " characters";
+    if (std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return "name \"" + std::string(name) + "\" is digits alone, which pause_at and Run To read as a frame number: add a letter";
+    return std::string();
+}
+
+const Marker* findMarker(const ScriptHeader& header, std::string_view name, int64_t afterFrame){
     const Marker* first = nullptr;
     for (const Marker& marker : header.markers) {
         if (marker.name != name)
             continue;
-        if (marker.frame > afterFrame)
+        if (static_cast<int64_t>(marker.frame) > afterFrame)
             return &marker;
         if (!first)
             first = &marker;

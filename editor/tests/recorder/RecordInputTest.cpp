@@ -269,6 +269,21 @@ TEST(RecordInputTransport, PausePointsResolveFramesAndMarkers) {
     EXPECT_NE(error.find("needs a recording"), std::string::npos) << error;
 }
 
+// review finding 4: Speed is the session's that set it, never a later replay's (record_game's, an agent's)
+TEST(RecordInputTransport, SpeedBelongsToItsSession) {
+    RecordInput replay;
+    replay.setSpeed(ReplaySpeed::FastForward);
+    auto script = std::make_shared<input::ParsedScript>();
+    std::string error;
+    ASSERT_TRUE(input::parseScript(R"({"format": "jasperengine-input", "version": 1, "kind": "recording",
+        "events": [{"frame": 0, "type": "key", "key": "a", "action": "down"}]})", *script, error)) << error;
+    const uint64_t serial = replay.replaySerial();
+    replay.prepareReplay(script, "Tests/Input/x.input.json", "/tmp/shots", false);
+    EXPECT_EQ(replay.speed(), ReplaySpeed::Normal) << "a new replay session starts at 1x";
+    EXPECT_EQ(replay.replaySerial(), serial + 1);
+    replay.cancelPrepared();
+}
+
 TEST(RecordInputTransport, SummaryListsMarkers) {
     const FileSummary summary = summarize(R"({"format": "jasperengine-input", "version": 1, "kind": "recording",
         "markers": [{"frame": 4, "name": "door"}], "events": [{"frame": 0, "type": "key", "key": "a", "action": "down"}]})");

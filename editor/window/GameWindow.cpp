@@ -1681,7 +1681,6 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             drawList->AddText(at, diverged.empty() ? IM_COL32(255, 200, 80, 255) : IM_COL32(255, 110, 90, 255), text.c_str());
             UIProbe::rect("game.replayBanner", at.x, at.y, at.x + size.x, at.y + size.y);
         }
-        drawReplayBar(areaMin, areaSize);
 
         // a capture mutes the device: say why the game is silent (S35 R31)
         if (AudioCapture::isActive()) {
@@ -1785,6 +1784,11 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             drawList->AddText(ImVec2(bannerMin.x + pad.x, bannerMin.y + pad.y), IM_COL32(255, 200, 80, 255), inputBlockedReason.c_str());
         }
 
+        // the replay bar after every overlay of the canvas: a child window's background goes into
+        // the canvas's draw list when it begins, so an overlay drawn later (the audio capture's
+        // notice at the same corner) would show through the gaps between its widgets
+        drawReplayBar(areaMin, areaSize);
+
         if (settings.showStats) {
             drawStats(areaMin, ImVec2(areaMin.x + areaSize.x, areaMin.y + areaSize.y), sceneProject);
         }
@@ -1817,7 +1821,14 @@ void editor::GameWindow::drawReplayBar(ImVec2 areaMin, ImVec2 areaSize) {
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::SetNextItemWidth(Theme::dpi(110.0f));
-        if (ImGui::BeginCombo("Speed##ReplayBar", recordinput::speedName(replay.speed()))) {
+        const bool speedOpen = ImGui::BeginCombo("Speed##ReplayBar", recordinput::speedName(replay.speed()));
+        // BeginCombo reports no item to the test engine: find_ui_item finds Speed through this
+        {
+            ImGuiContext& g = *GImGui;   // (IMGUI_TEST_ENGINE_ITEM_INFO reads it)
+            (void)g;
+            IMGUI_TEST_ENGINE_ITEM_INFO(ImGui::GetItemID(), "Speed##ReplayBar", ImGuiItemStatusFlags_None);
+        }
+        if (speedOpen) {
             using Speed = recordinput::ReplaySpeed;
             for (const Speed speed : {Speed::Quarter, Speed::Half, Speed::Normal, Speed::Double, Speed::Quadruple, Speed::FastForward}) {
                 if (ImGui::Selectable(recordinput::speedName(speed), replay.speed() == speed)) replay.setSpeed(speed);

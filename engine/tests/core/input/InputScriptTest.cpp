@@ -256,8 +256,20 @@ TEST(InputScriptFormat, MarkersRoundTripAndValidate){
     for (size_t i = 0; i <= SCRIPT_MAX_MARKERS; i++)
         many += std::string(i ? "," : "") + R"({"frame": 1, "name": "m"})";
     expectRejected(recordingFile(events, many + "]"), "at most 1000 markers");
-    expectRejected(scriptFile(R"([{"type": "wait", "frames": 1}])", R"(, "markers": [{"frame": 1, "name": "a"}])"),
-                   "markers belong to recordings");
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": "2024"}])"), "markers[0]: name \"2024\" is digits alone");
+    // characters, not bytes: 30 three-byte characters are a good name
+    std::string wide;
+    for (int i = 0; i < 30; i++) wide += "\xe3\x81\x82";
+    EXPECT_EQ(parsed(recordingFile(events, R"(, "markers": [{"frame": 9, "name": ")" + wide + R"("}])"))->header.markers.size(), 1u);
+    EXPECT_EQ(markerNameProblem(wide), "");
+    // a marker at frame 0 is the next one before any frame (a replay about to start)
+    const std::shared_ptr<ParsedScript> zero = parsed(recordingFile(events, R"(, "markers": [{"frame": 0, "name": "x"}, {"frame": 50, "name": "x"}])"));
+    EXPECT_EQ(findMarker(zero->header, "x", -1)->frame, 0u);
+    EXPECT_EQ(findMarker(zero->header, "x", 0)->frame, 50u);
+    // a script's own `markers` key (no fixed frames) stays an unknown key, kept on rewrite: old files load
+    const std::shared_ptr<ParsedScript> script2 = parsed(scriptFile(R"([{"type": "wait", "frames": 1}])", R"(, "markers": "mine")"));
+    EXPECT_TRUE(script2->header.markers.empty());
+    EXPECT_EQ(script2->header.extra["markers"], "mine");
 }
 
 TEST(InputScriptFormat, RandomBytesNeverCrash){

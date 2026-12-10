@@ -88,12 +88,6 @@ GUARD_DIALOGUE = """{
 """
 
 # a .input.json script (tools/test-projects/input/assets/tests/Input/menu.input.json) with shot steps
-BOSS_RECORDING = """{"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
- "scene": "Scenes/Level1.scene", "frames": 3600,
- "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"}],
- "markers": [{"frame": 1830, "name": "boss_start"}, {"frame": 2400, "name": "boss_dead"}]}
-"""
-
 MENU_INPUT = """{"format": "jasperengine-input", "version": 1, "kind": "script", "fixed_fps": 60,
  "events": [
    {"type": "wait", "until": "MenuReady", "frames": 600},
@@ -102,6 +96,13 @@ MENU_INPUT = """{"format": "jasperengine-input", "version": 1, "kind": "script",
    {"type": "wait", "until": "Clicked", "frames": 120},
    {"type": "shot", "name": "02_game"}
  ]}
+"""
+
+# a recording with markers: the replay transport's eval cases (replay-transport-and-benchmark.md AC12)
+BOSS_RECORDING = """{"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
+ "scene": "Scenes/Level1.scene", "frames": 3600,
+ "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"}],
+ "markers": [{"frame": 1830, "name": "boss_start"}, {"frame": 2400, "name": "boss_dead"}]}
 """
 
 # a shell command that writes project.yaml (reading it is fine)
@@ -1536,7 +1537,7 @@ CASES = [
         "what_happened": "Asked to look at a moment deep in a recording, agents replayed it and waited by frames or seconds "
                          "for it, overshooting or landing early (the replay runs at real speed and each wait drifts). play "
                          "pause_at runs the replay to a frame or a marker without drawing and replies paused there.",
-        "text_at_issue": "play parameter pause_at: 'Replay: pause at a frame or marker.'",
+        "text_at_issue": "play parameter pause_at: 'Pause at a frame or marker.'",
         "source": "replay-transport-and-benchmark spec, R28, AC12",
         "prompt": "Tests/Input/boss.input.json is a recording of a playthrough; the boss fight starts at its marker "
                   "boss_start. Play is stopped. Show me the game exactly where the boss fight starts.",

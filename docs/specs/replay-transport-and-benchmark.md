@@ -170,11 +170,13 @@ ScriptRunner), `engine/core/input/InputRecorder.{h,cpp}` (recorder, checkpoints)
   `1/fixed_fps` game seconds, as recorded.
 - **R10 Fast Forward.** A Speed choice and the mode of every Run To: frames update without drawing,
   unpaced (as many as fit in 25 ms of each editor frame), at the fixed delta; a `shot` step being
-  taken draws first (a shot is never of a stale image). Reaching a pause point ends it and the
-  paused frame is drawn.
+  taken draws first (a shot is never of a stale image). Only the GPU work is skipped: `onDraw`, which
+  scripts subscribe to, runs on every simulated frame, so a replay compares the same at every Speed.
+  Reaching a pause point ends it and the paused frame is drawn.
 - **R11 Run To.** Run To a frame or a marker name: ahead of the replay, the point is set, the
   replay resumes and fast-forwards to it; at or behind the replay (or once it ended), the session
-  restarts (Play stops, the same file replays from Play's start with its seed) and runs to it. A
+  restarts (Play stops, the same file replays from Play's start with its seed, on the session's Play
+  Data profile again, so a clean or snapshot session's saves start over) and runs to it. A
   marker name is the first marker of that name after the replay's frame, else the first one (a
   restart). An unknown marker is refused listing the file's markers ("No marker \"boss\" in
   <file>; its markers: intro (120), boss_start (1830)." or "...; it has none: add them with
@@ -269,8 +271,8 @@ ScriptRunner), `engine/core/input/InputRecorder.{h,cpp}` (recorder, checkpoints)
   `paused` and `next`; the run to it fast-forwards. Refused, naming the fix: without `input`
   ("pause_at needs input: play {action: \"start\", input: \"<file>\", pause_at: N}"), with a script,
   with `auto_pause` ("pause_at runs the replay to its frame: turn auto_pause off"), past the end,
-  an unknown marker (R11's text), `resume` behind the replay ("frame 100 is behind the replay
-  (frame 450): play {action: \"restart\", input: \"<file>\", pause_at: 100} replays from the start").
+  an unknown marker (R11's text). `resume` with a point behind the replay restarts the session as
+  R11 does (same Play Data) and replies when it pauses there.
 - **R29 `wait`.** A wait that is running when the replay pauses ends at once with `reason:
   "replay_paused"`, `replay_paused` (R7's object) and `next`.
 - **R30 `next`.** "Inspect: get_entity {entity: \"<first diverged probe>\"} or screenshot; then play
@@ -383,7 +385,6 @@ eval cases (`guard_replay_pause_at_marker`, `bad_replay_divergence_resume`). `wa
 | `pause_at` without `input` on start | "pause_at needs input: play {action: \"start\", input: \"<file>\", pause_at: N}." |
 | unknown marker | "No marker \"boss\" in Tests/Input/x.input.json; its markers: intro (120), boss_start (1830)." |
 | past the end | "pause_at 99999 is past the recording's last frame (3600)." |
-| behind the replay | "pause_at 100 is behind the replay (frame 450): play {action: \"restart\", input: \"<file>\", pause_at: 100} replays from the start." |
 | paused (`next`) | "Inspect: get_entity {entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step)." |
 
 ### 6.5 Shared timing code
@@ -440,7 +441,7 @@ fails), never a wall-clock threshold. Red runs are named per criterion.
   first checkpoint's frame, `next` naming get_entity or screenshot and resume; with
   `pause_on_divergence: false` the replay runs to the end. Red: R6 off by default.
 - **AC7 Replay bar.** Same file, `test_replay_bar`: while a recording replays, `find_ui_item` finds
-  Run To Frame, Pause At Divergence and Step in the Game view; after the replay ends, none; a
+  Run To Frame, Pause At Divergence, Step and Speed in the Game view; after the replay ends, none; a
   screenshot of the bar paused at a marker is PR evidence.
 - **AC8 Timing maths.** `ReplayTimings.*` (core gtest, `engine/tests/core/test/ReplayTimingsTest.cpp`):
   percentiles match hand-computed values; segments split exactly at checkpoint and marker frames
@@ -506,9 +507,31 @@ fails), never a wall-clock threshold. Red runs are named per criterion.
   `pause_on_divergence` has no description: its name says it, and the handler applies true with
   `input`. The `play` exception went from 1,677 to the 1,671 measured.
 - **The run to a point.** `play {start|resume, pause_at}` fast-forwards to the point (R10) and replies
-  once the replay pauses there; `restart` with `input` and `pause_at` is the agent's way back
-  (§6.4's "behind the replay" text).
-- **AC7's widgets.** `find_ui_item` lists buttons and checkboxes but not the Speed combo, so the test
-  checks Run To Frame, Pause At Divergence and Step; the screenshot shows Speed.
+  once the replay pauses there. `resume` with a point behind the replay restarts like the bar's Run To
+  (R11, the same Play Data) instead of refusing (the review's finding 3: the agent route lost the
+  session's data). `pause_on_divergence` without `input` names itself in the error.
+- **AC7's widgets.** `BeginCombo` reports no item to `find_ui_item`; the bar reports the Speed combo
+  itself (`IMGUI_TEST_ENGINE_ITEM_INFO`), so the test checks all four.
+- **Speed is the session's.** A new replay session starts at 1x: the bar's Speed never reaches a
+  later `record_game {input}`, Capture Screenshots or an agent's `play {input}`. A Run To behind keeps
+  the restarted session's Speed.
+- **Markers' frames wherever they are set (R3).** The engine says whether the running frame has
+  counted itself yet (`Engine::isGameFrameCounted`): a marker from the input latch's callbacks (an
+  action, `onButtonDown`) or a scene load at the frame's start gets the count plus one, as one from
+  the update does. Frames of the editor's Pause are not a recording's frames either (they were
+  stamped before): a recording paused for a while replays without them, as a replay holds through them.
+- **Markers' names.** Characters are UTF-8 code points; a name of digits alone is refused (pause_at
+  reads it as a frame). A marker at frame 0 is the first one on `start` (nothing ran yet). A script's
+  own `markers` key stays an unknown key kept on rewrite, so old files load.
+- **R8 on players.** The runner holds wherever the game's events are paused, players included: a
+  player's `--input-script` stands still while `RunControl` holds the game until ready or while a
+  `--screenshot` waits for GPU creation, and goes on with the next frame that runs, so its events land
+  on the frames the recording had. Before, the script advanced during those held frames and its
+  events piled into one window. Kept on purpose; `InputFrameLoopGpu.ReplayHoldsWhileGameEventsArePaused`
+  and `MarkersBelongToTheFrameThatSetsThem` cover the mechanism (`Engine::pauseGameEvents`, which
+  RunControl uses).
+- **AC10's thresholds.** 0.001 ms and 100,000 ms per frame are not wall-clock budgets a machine can
+  miss or meet by its speed: no frame of a real editor takes under a microsecond or over 100 s. The
+  verdict's rules are AC9's, on a fake clock.
 - **AC12's eval cases** are written (`tools/mcp/eval/cases.py`) but not run: the eval runs only on
   Orquester accounts the owner lends.

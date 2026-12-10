@@ -8,6 +8,7 @@
 #include "Engine.h"
 #include "GpuEnvironment.h"
 #include "Input.h"
+#include "input/InputRecorder.h"
 #include "input/InputScript.h"
 #include "input/InputScriptRunner.h"
 
@@ -41,6 +42,8 @@ namespace {
             Engine::setUpdateTime(updateTime);
             Engine::setSimulationHeld(false);
             Engine::pauseGameEvents(false);
+            Engine::onPostUpdate.remove(inputFrameLoopCallbackTag);
+            input::InputRecorder::end();
             input::ScriptRunner::stopAll();
             // a failed expectation may have left the game paused; the pause took the focus: back,
             // as a platform gives it on return
@@ -98,6 +101,50 @@ TEST_F(InputFrameLoopGpu, ReplayHoldsWhileGameEventsArePaused){
     EXPECT_EQ(input::ScriptRunner::frameOf(player.get()), 1);
     EXPECT_TRUE(Input::isKeyPressed(D_KEY_Q)) << "frame 0's event lands on the first running frame";
     input::ScriptRunner::stopAll();
+}
+
+// replay-transport-and-benchmark.md R3, AC2 in the real frame loop: a marker set before the frame
+// counts itself (here a script's wait-until condition, evaluated before the input latch, where the
+// actions' and buttons' callbacks run) and one set after the update (onPostUpdate) of the same frame
+// carry the same frame; and the frames of a replay or recording paused by pauseGameEvents (the
+// editor's Pause; a player's capture wait) are neither a replay's frames nor a recording's
+TEST_F(InputFrameLoopGpu, MarkersBelongToTheFrameThatSetsThem){
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::drawFrames(1);
+    input::RecordOptions options;
+    options.checkpointFrames = 0;
+    std::string error;
+    ASSERT_TRUE(input::InputRecorder::begin(options, error)) << error;
+    GpuEnvironment::drawFrames(2);
+    auto script = std::make_shared<input::ParsedScript>();
+    ASSERT_TRUE(input::parseScript(R"({"format": "jasperengine-input", "version": 1, "kind": "script",
+        "events": [{"type": "wait", "until": "x", "frames": 5}]})", *script, error)) << error;
+    input::PlayerHost host;
+    bool latched = false;
+    host.evalCondition = [&](const std::string&, bool& truthy, std::string& markerError) {
+        if (!latched) latched = input::InputRecorder::marker("latch", markerError);
+        truthy = true;
+        return true;
+    };
+    bool posted = false;
+    Engine::onPostUpdate.add(inputFrameLoopCallbackTag, std::function<void()>([&]() {
+        if (latched && !posted) posted = input::InputRecorder::marker("update", error);
+    }));
+    input::ScriptRunner::start(std::make_shared<input::ScriptPlayer>(script, host, input::PlayOptions()));
+    GpuEnvironment::drawFrames(2);
+    Engine::pauseGameEvents(true);
+    GpuEnvironment::drawFrames(4);
+    Engine::pauseGameEvents(false);
+    const uint32_t before = input::InputRecorder::frame();
+    GpuEnvironment::drawFrames(1);
+    std::shared_ptr<input::RecordedInput> recorded = input::InputRecorder::end();
+    Engine::onPostUpdate.remove(inputFrameLoopCallbackTag);
+    ASSERT_TRUE(recorded);
+    ASSERT_EQ(recorded->header.markers.size(), 2u);
+    EXPECT_EQ(recorded->header.markers[0].frame, recorded->header.markers[1].frame) << "both belong to the frame that set them";
+    EXPECT_EQ(recorded->header.markers[0].frame, 3u) << "the third recorded frame: 3 frames run once it ends";
+    EXPECT_EQ(before, 4u) << "the four paused frames are not the recording's";
+    EXPECT_EQ(recorded->header.frames, 5u);
 }
 
 TEST_F(InputFrameLoopGpu, FixedStepsSeeEachEdgeOnce){

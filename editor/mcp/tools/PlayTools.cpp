@@ -1696,10 +1696,9 @@ void replyWithOptionalScreenshot(const CallPtr& call, ToolResult result) {
 void playStart(const CallPtr& call, const Json& sceneRef);
 
 // pause_at (a frame number or a marker name) as the transport's point after `afterFrame`; false + error
-bool pausePointArg(const Json& args, const std::string& file, const input::ParsedScript& script, uint32_t afterFrame,
-                   recordinput::TransportOptions& transport, std::string& error) {
+// pause_at as text (a frame number or a marker's name); false + error
+bool pausePointText(const Json& args, std::string& text, std::string& error) {
     const Json& value = args["pause_at"];
-    std::string text;
     if (value.is_number_unsigned() || (value.is_number_integer() && value.get<int64_t>() >= 0)) text = std::to_string(value.get<uint64_t>());
     else if (value.is_string() && !value.get<std::string>().empty()) text = value.get<std::string>();
     else {
@@ -1710,6 +1709,13 @@ bool pausePointArg(const Json& args, const std::string& file, const input::Parse
         error = "pause_at runs the replay to its frame: turn auto_pause off (play {action: \"set\", auto_pause: false}).";
         return false;
     }
+    return true;
+}
+
+bool pausePointArg(const Json& args, const std::string& file, const input::ParsedScript& script, int64_t afterFrame,
+                   recordinput::TransportOptions& transport, std::string& error) {
+    std::string text;
+    if (!pausePointText(args, text, error)) return false;
     uint32_t frame = 0;
     std::string marker;
     if (!recordinput::resolvePausePoint(script, file, text, afterFrame, frame, marker, error)) return false;
@@ -1719,20 +1725,26 @@ bool pausePointArg(const Json& args, const std::string& file, const input::Parse
     return true;
 }
 
-// play start / resume with pause_at (R28): replies once the replay pauses (or ends, or Play ends)
-void replyWhenReplayPauses(const CallPtr& call, uint64_t pausesBefore, double timeout, const std::string& prefix) {
-    call->waitUntil([call, pausesBefore]() {
+// play start / resume with pause_at (R28): replies once the replay pauses (or ends, or Play ends).
+// A restart (a point behind the replay) is a new replay session: its first pause counts
+void replyWhenReplayPauses(const CallPtr& call, uint64_t serialBefore, uint64_t pausesBefore, double timeout, const std::string& prefix) {
+    auto paused = [serialBefore, pausesBefore]() {
+        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        return rec.replaySerial() == serialBefore ? rec.pauseCount() > pausesBefore : rec.pauseCount() > 0;
+    };
+    call->waitUntil([call, paused]() {
         McpContext& c = call->ctx();
         observeSession(c);
         const recordinput::RecordInput& rec = recordinput::RecordInput::get();
-        return rec.pauseCount() > pausesBefore || c.project()->getPlaySessionSceneId() == NULL_PROJECT_SCENE ||
-               (rec.replayStarted() && !rec.replayRunning());
-    }, static_cast<int>(timeout * 1000.0), [call, pausesBefore, prefix](bool timedOut) {
+        // a restart stops Play first: not an end
+        if (rec.restartPending()) return false;
+        return paused() || c.project()->getPlaySessionSceneId() == NULL_PROJECT_SCENE || (rec.replayStarted() && !rec.replayRunning());
+    }, static_cast<int>(timeout * 1000.0), [call, paused, prefix](bool timedOut) {
         McpContext& c = call->ctx();
         observeSession(c);
         const recordinput::RecordInput& rec = recordinput::RecordInput::get();
         Json data = w3::playStateJson(c);
-        if (rec.pauseCount() > pausesBefore && rec.lastPause()) {
+        if (paused() && rec.lastPause()) {
             const recordinput::PauseReport& pause = *rec.lastPause();
             data["paused"] = pause.toJson();
             data["next"] = pause.next();
@@ -1881,7 +1893,8 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     recordinput::TransportOptions transport;
     const bool hasPauseAt = args.contains("pause_at") && !args["pause_at"].is_null();
     if ((hasPauseAt || (args.contains("pause_on_divergence") && !args["pause_on_divergence"].is_null())) && inputFile.empty()) {
-        call->fail("pause_at needs input: play {action: \"start\", input: \"<file>\", pause_at: N}.");
+        call->fail(std::string(hasPauseAt ? "pause_at" : "pause_on_divergence") +
+                   " needs input: play {action: \"start\", input: \"<file>\", pause_at: N}.");
         return;
     }
     if (!inputFile.empty()) {
@@ -1892,7 +1905,8 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
         }
         transport.pauseOnDivergence = args.value("pause_on_divergence", true);
         if (hasPauseAt) {
-            if (!pausePointArg(args, inputFile, *replay, 0, transport, error)) {
+            // a replay about to start: a marker at frame 0 is the first one (-1: before any frame)
+            if (!pausePointArg(args, inputFile, *replay, -1, transport, error)) {
                 call->fail(error);
                 return;
             }
@@ -2024,7 +2038,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
                 call->reply(std::move(result));
                 return;
             }
-            replyWhenReplayPauses(call, 0, timeout, result.text + "\n");
+            replyWhenReplayPauses(call, recordinput::RecordInput::get().replaySerial(), 0, timeout, result.text + "\n");
         });
         return;
     }
@@ -2123,6 +2137,10 @@ void playTool(const CallPtr& call) {
             return;
         }
     }
+    if (args.contains("pause_at") && !args["pause_at"].is_null() && action != "start" && action != "restart" && action != "resume") {
+        call->fail("pause_at is for start (with input), restart and resume.");
+        return;
+    }
     if (action == "set") {
         Json data = w3::playStateJson(ctx);
         call->ok(timeSummary() + (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE
@@ -2158,10 +2176,6 @@ void playTool(const CallPtr& call) {
 
     const uint32_t playId = project->getPlaySessionSceneId();
     SceneProject* sp = playId != NULL_PROJECT_SCENE ? project->getScene(playId) : nullptr;
-    if (action != "resume" && args.contains("pause_at") && !args["pause_at"].is_null()) {
-        call->fail("pause_at is for start (with input), restart and resume.");
-        return;
-    }
     if (action != "pause" && action != "resume" && action != "step") {
         call->fail("action must be start, stop, restart, pause, resume, step or set.");
         return;
@@ -2181,31 +2195,34 @@ void playTool(const CallPtr& call) {
         return;
     }
     if (action == "resume" && args.contains("pause_at") && !args["pause_at"].is_null()) {
-        // run on to a later point of the replay (R28); behind it, a restart replays from the start
-        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
-        const input::ParsedScript* script = rec.replayScript();
-        if (!script || !rec.replayStarted()) {
+        // run to a point of the replay (R28): ahead, it fast-forwards there; behind (or once it
+        // ended), the session restarts from Play's start on the same Play Data and runs to it
+        recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        if (!rec.replayScript() || !rec.replayStarted()) {
             call->fail("pause_at needs a replay: play {action: \"start\", input: \"<file>\", pause_at: N}.");
             return;
         }
-        recordinput::TransportOptions point;
-        std::string error;
-        const int64_t at = rec.replayFrame();
-        if (!pausePointArg(args, rec.replayFileName(), *script, static_cast<uint32_t>(std::max<int64_t>(at, 0)), point, error)) {
+        std::string text, error;
+        if (!pausePointText(args, text, error)) {
             call->fail(error);
             return;
         }
-        if (!rec.replayRunning() || static_cast<int64_t>(*point.pauseAt) <= at) {
-            call->fail("pause_at " + (args["pause_at"].is_string() ? args["pause_at"].get<std::string>() : args["pause_at"].dump()) +
-                       " is behind the replay (frame " + std::to_string(at) + "): play {action: \"restart\", input: \"" + rec.replayFileName() +
-                       "\", pause_at: " + args["pause_at"].dump() + "} replays from the start.");
+        const uint64_t serial = rec.replaySerial();
+        const uint64_t before = rec.pauseCount();
+        const bool restarts = !rec.replayRunning() || [&]() {
+            uint32_t frame = 0;
+            std::string marker, ignored;
+            return recordinput::resolvePausePoint(*rec.replayScript(), rec.replayFileName(), text, rec.replayFrame(), frame, marker, ignored) &&
+                   recordinput::runToRestarts(rec.replayFrame(), false, frame);
+        }();
+        if (!rec.runTo(text, error)) {
+            call->fail(error);
             return;
         }
-        const uint64_t before = rec.pauseCount();
-        recordinput::RecordInput::get().setPausePoint(*point.pauseAt, point.pauseMarker, true);
-        project->resume(playId);
         const double timeout = std::clamp(args.value("timeout_seconds", 120.0), 1.0, 3600.0);
-        replyWhenReplayPauses(call, before, timeout, "Resumed \"" + sp->name + "\". ");
+        replyWhenReplayPauses(call, serial, before, timeout,
+                              restarts ? "Behind the replay: restarted \"" + sp->name + "\" from Play's start on the same data. "
+                                       : "Resumed \"" + sp->name + "\". ");
         return;
     }
     if (action == "resume") {

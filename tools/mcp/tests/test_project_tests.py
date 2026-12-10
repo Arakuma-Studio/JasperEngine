@@ -559,6 +559,11 @@ async def test_replay_perf_budgets(ed: Editor):
         nxt = result.get("next", "")
         ed.check_in("input: \"Tests/Input/perf.input.json\", pause_at:", nxt, "next replays to the worst frame")
         ed.check_in("capture_profile", nxt, "and profiles it")
+        # the numbers in run_tests itself, for the passing case too (R18)
+        numbers = {p["id"]: p for p in result.get("perf", [])}
+        generous = numbers.get("perf.test.lua#Generous budget")
+        ed.check(generous is not None and generous["status"] == "passed" and generous["frames"] == 50, f"run_tests perf: {result.get('perf')}")
+        ed.check(set(generous["frame_ms"]) == {"mean", "p50", "p95", "p99", "max"} and generous["worst_frames"], f"its numbers: {generous}")
         doc = json.loads((s["project"] / result["results_file"]).read_text())
         perf = {case["name"]: case.get("perf") for case in doc["cases"]}
         ed.check_eq(perf["Tight budget"]["frames"], 60, f"every replayed frame timed: {perf['Tight budget']}")

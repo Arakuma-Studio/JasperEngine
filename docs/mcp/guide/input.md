@@ -404,8 +404,8 @@ text, for `UserSettings`), `Input.importBindings(json)`. Runtime state: Play sto
 - Get to the moment in a recording: `play {action: "start", input: "<file>", pause_at: 1830}` (a frame,
   or a marker's name) runs the replay there without drawing and replies paused, with `paused {frame,
   reason, marker, diverged_probes}` and `next`. Look (`get_entity`, `screenshot`, `eval_lua`), then
-  `play {action: "resume"}`, `step`, or `resume {pause_at: <later point>}`. A point behind the replay
-  is `play {action: "restart", input, pause_at}`: it replays from Play's start.
+  `play {action: "resume"}`, `step`, or `resume {pause_at: <point>}`. A point behind the replay
+  restarts it from Play's start on the same Play Data and runs there.
 - A replay pauses at its first checkpoint that differs (`pause_on_divergence`, default true with
   `input`): a running `wait` ends with `reason: "replay_paused"` and `replay_paused`, and
   `get_play_state` `input.replaying.paused` says where. Inspect before resuming: past the first

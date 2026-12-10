@@ -98,6 +98,7 @@ ToolResult outcomeResult(Project* project, const gametests::RunOutcome& outcome,
     std::string firstCapture;   // "<id>/<name>"
     Json firstCaptureJson;
     const gt::CaseResult* firstOverBudget = nullptr;   // the first perf_budget failure's case
+    Json perf = Json::array();                         // every budget case's numbers
     for (const gt::CaseResult& r : run.cases) {
         std::string line = std::string(statusWord(r.status)) + " " + r.spec.id;
         if (!r.failures.empty()) {
@@ -107,6 +108,19 @@ ToolResult outcomeResult(Project* project, const gametests::RunOutcome& outcome,
             line += "  (" + r.skipReason + ")";
         }
         text += line + "\n";
+        // a budget case's numbers, passed or not (replay-transport-and-benchmark.md R18)
+        if (r.perf.is_object()) {
+            const Json& ms = r.perf.value("frame_ms", Json::object());
+            const Json worst = r.perf.value("worst_frames", Json::array());
+            char numbers[200];
+            std::snprintf(numbers, sizeof(numbers), "  perf: %lld frames, p50 %.2f ms, p95 %.2f ms, max %.2f ms",
+                          static_cast<long long>(r.perf.value("frames", int64_t(0))), ms.value("p50", 0.0), ms.value("p95", 0.0), ms.value("max", 0.0));
+            text += numbers;
+            if (!worst.empty()) text += ", worst frame " + worst[0].value("frame", Json(0)).dump() + " (" + worst[0].value("ms", Json(0.0)).dump() + " ms)";
+            text += "\n";
+            perf.push_back({{"id", r.spec.id}, {"status", gt::statusName(r.status)}, {"frames", r.perf.value("frames", Json(0))},
+                            {"frame_ms", ms}, {"budget", r.perf.value("budget", Json::object())}, {"worst_frames", worst}});
+        }
         for (const gt::Failure& f : r.failures) {
             if (!firstOverBudget && f.kind == "perf_budget") firstOverBudget = &r;
             if (failures.size() >= MAX_FAILURES) break;
@@ -133,6 +147,7 @@ ToolResult outcomeResult(Project* project, const gametests::RunOutcome& outcome,
                  {"failures", failures},
                  {"unverified", unverified},
                  {"results_file", outcome.resultsFile.empty() ? Json(nullptr) : Json(relative(project, outcome.resultsFile))}};
+    if (!perf.empty()) data["perf"] = perf;
     if (outcome.cancelled) data["cancelled"] = true;
     if (!outcome.notes.empty()) data["notes"] = outcome.notes;
     std::vector<std::string> next;

@@ -120,7 +120,8 @@ end
 ```
 
 The marker goes into the file as `{"frame": 1830, "name": "boss_start"}` in `markers` (the frames run
-when the frame that set it ended; 1 to 64 characters, at most 1000 markers), for Record Input's
+when the frame that set it ended, wherever in the frame it was set; 1 to 64 characters, not digits
+alone, at most 1000 markers), for Record Input's
 recordings and `InputRecording.start`'s alike. Replays run to them, benchmarks split their numbers
 at them, and the Inspector lists them. Files without markers load as before.
 
@@ -136,7 +137,10 @@ the Game view holds the replay bar:
   Forward** (updates without drawing, as fast as the machine runs, never a larger delta).
 - **Run To**: a frame number or a marker's name (the bookmark button lists the markers), then **Run
   To Frame**: the replay fast-forwards there and pauses. A point behind the replay restarts the
-  session and runs to it (no snapshots: a replay always runs from Play's start).
+  session on the same Play Data (a Clean or Snapshot session starts from fresh data again) and runs
+  to it (no snapshots: a replay always runs from Play's start).
+- Every Speed runs the same game: only drawing is skipped, `Engine.onDraw` still runs each frame.
+  Speed belongs to the replay it was set in: the next one starts at 1x.
 - **Pause At Divergence** (on by default): the replay pauses at the first checkpoint that differs,
   with the banner naming what moved. Inspect it before going on: past the first difference every
   checkpoint differs.
@@ -145,6 +149,11 @@ the Game view holds the replay bar:
 Agents do the same with `play {action: "start", input, pause_at}` and `play {action: "resume",
 pause_at}`, which reply paused with where and why (docs/mcp/guide/input.md). There is no timeline
 and no marker editor: markers come from the game's code and the file is JSON.
+
+While Play is paused (the editor's Pause, a player holding its game until ready or while a
+`--screenshot` waits for its shaders) a replay or an input script stands still, and a recording does
+not count those frames: Step runs one replay frame, and a player's script goes on with the next frame
+the game runs.
 
 ## Replay benchmarks
 

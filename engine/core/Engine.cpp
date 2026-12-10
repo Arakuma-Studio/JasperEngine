@@ -263,6 +263,8 @@ bool Engine::releasingScenesGpu = false;
 std::atomic<bool> Engine::viewLoaded = false;
 std::atomic<bool> Engine::paused = false;
 bool Engine::gameEventsPaused = false;
+bool Engine::gameFrameCounted = true;
+bool Engine::drawEventsWithoutDraw = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
 std::atomic<bool> Engine::focused = true;
@@ -629,6 +631,18 @@ bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
     scheduler.advance(TimeDomain::Unscaled, frameTime);
     scheduler.advance(TimeDomain::Frames, 1.0);
     return true;
+}
+
+bool Engine::isGameFrameCounted() {
+    return gameFrameCounted;
+}
+
+void Engine::setDrawEventsWithoutDraw(bool on) {
+    drawEventsWithoutDraw = on;
+}
+
+bool Engine::getDrawEventsWithoutDraw() {
+    return drawEventsWithoutDraw;
 }
 
 bool Engine::areGameEventsPaused() {
@@ -2722,6 +2736,7 @@ void Engine::runFrame(bool draw){
     SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
 
     Logger::setFrame(++drawnFrames);
+    gameFrameCounted = false;
     // the game's main-loop heartbeat, and what a hang report says about the frames
     diag::heartbeat();
     diag::watchdog::setFrameInfo(drawnFrames, static_cast<float>(framePeriod * 1000.0));
@@ -2922,6 +2937,7 @@ void Engine::runFrame(bool draw){
         gameFrames++;
         totalGameTime += frameDelta;
         totalGameFrames++;
+        gameFrameCounted = true;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
         // physics, the update and the draw of the frame see one value; a paused scene holds
         for (int i = 0; i < scenes.size(); i++)
@@ -3109,6 +3125,10 @@ void Engine::runFrame(bool draw){
 
     // what is still being created off the render thread (spec S32) does not draw this frame
     const bool gpuCreationIdleForDraw = SystemRender::isGpuCreationIdle();
+
+    // a frame that does not draw (a replay's Fast Forward) still calls what scripts subscribe to
+    if (!draw && drawEventsWithoutDraw)
+        Engine::onDraw.call();
 
     if (draw){
         Engine::onDraw.call();

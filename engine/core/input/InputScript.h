@@ -204,7 +204,11 @@ namespace jasperengine::input {
     JASPERENGINE_API bool writeScript(const ParsedScript& script, std::string& out, std::string& error);
     // the first marker named `name` reached after `afterFrame`, else the first of that name (a run to it
     // restarts); nullptr when the recording has none of that name
-    JASPERENGINE_API const Marker* findMarker(const ScriptHeader& header, std::string_view name, uint32_t afterFrame);
+    // afterFrame -1: before any frame (a replay about to start: a marker at frame 0 is the next one)
+    JASPERENGINE_API const Marker* findMarker(const ScriptHeader& header, std::string_view name, int64_t afterFrame);
+    // a marker's name: 1 to MARKER_MAX_NAME characters (UTF-8 code points), not digits alone (those
+    // are a frame number where a frame or a marker is asked for); "" when good, else the rule broken
+    JASPERENGINE_API std::string markerNameProblem(std::string_view name);
 
     // Input a run holds down, released at its end, at stop and on error. The editor shares one
     // across its send_input calls (a key held by one call is released by a later one).

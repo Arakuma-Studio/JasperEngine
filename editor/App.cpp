@@ -151,9 +151,9 @@
 #include "recorder/CaptureScreenshotsDialog.h"
 #include "recorder/InputCapture.h"
 #include "recorder/RecordInput.h"
-#include "test/ReplayTimings.h"
 #include "recorder/RecorderSession.h"
 #include "test/PlayData.h"
+#include "test/ReplayTimings.h"
 #include "test/TestRun.h"
 #include "window/TestRunnerWindow.h"
 #include "hub/HubPaths.h"
@@ -3734,8 +3734,9 @@ void editor::App::parseBenchmarkArgs(int argc, char** argv) {
         std::ostringstream text;
         if (in) text << in.rdbuf();
         benchmarkCompareText = text.str();
-        if (!in || !nlohmann::json::accept(benchmarkCompareText))
-            failBenchmark("--compare: " + benchmarkCompare.string() + " is not a readable result.json");
+        const nlohmann::json previous = nlohmann::json::parse(benchmarkCompareText, nullptr, false);
+        if (!in || previous.is_discarded() || !previous.is_object())
+            failBenchmark("--compare: " + benchmarkCompare.string() + " is not a readable result.json (a JSON object)");
     }
 }
 
@@ -5153,8 +5154,10 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
     recorder::RecorderSession::get().prepareFrame();
     // a replay above 1x (replay-transport-and-benchmark.md R9): the extra frames update without
     // drawing before the drawn one, each at the fixed delta; a pause point reached stops them
+    Engine::setDrawEventsWithoutDraw(true);
     for (int extra = recordinput::RecordInput::get().extraUpdates(); extra > 0 && !steppingFrame && runningGameScene() == &sceneProject; extra--)
         Engine::systemUpdate();
+    Engine::setDrawEventsWithoutDraw(false);
     Engine::systemDraw();
 
     if (steppingFrame) {
@@ -5255,6 +5258,8 @@ bool editor::App::runHiddenGameFrame() {
     }
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
+    // Fast Forward skips the GPU work only: onDraw, which scripts subscribe to, still runs
+    Engine::setDrawEventsWithoutDraw(fastForward);
     Engine::systemUpdate();
     if (fastForward) {
         // until a pause point holds the game (runningGameScene: none then) or the slice is spent
@@ -5264,6 +5269,7 @@ bool editor::App::runHiddenGameFrame() {
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() < FAST_FORWARD_SLICE_MS)
             Engine::systemUpdate();
     }
+    Engine::setDrawEventsWithoutDraw(false);
     return true;
 }
 
@@ -5660,6 +5666,14 @@ void editor::App::tickBenchmark() {
             }
             if (ran >= 0) benchmarkTimedAt = now;
             measured = replay.replayStarted() && !replay.replayRunning();
+            // a replay that failed on an event did not run the recording's work: no result
+            if (measured) {
+                const nlohmann::json replaying = replay.replayingJson();
+                if (replaying.is_object() && replaying.contains("error")) {
+                    failBenchmark("--input: the replay failed: " + replaying["error"].get<std::string>());
+                    return;
+                }
+            }
             if (project.getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
                 failBenchmark("Play ended before the recording did (see the log)");
                 return;
@@ -5762,15 +5776,8 @@ void editor::App::finishBenchmark() {
         if (sample.frame >= benchmarkFirstFrame && (benchmarkLastFrame == 0 || sample.frame <= benchmarkLastFrame))
             benchmarkCpuMs.push_back(sample.cpuMs);
     }
-    auto stat = [](std::vector<double> values, double p) {
-        if (values.empty())
-            return 0.0;
-        std::sort(values.begin(), values.end());
-        const double position = p * static_cast<double>(values.size() - 1);
-        const size_t low = static_cast<size_t>(position);
-        const size_t high = std::min(low + 1, values.size() - 1);
-        return values[low] + (values[high] - values[low]) * (position - static_cast<double>(low));
-    };
+    // linear between ranks, as the replay numbers below are (test/ReplayTimings.h)
+    auto stat = [](std::vector<double> values, double p) { return gametest::percentile(std::move(values), p); };
     auto mean = [](const std::vector<double>& values) {
         double sum = 0.0;
         for (double value : values)
