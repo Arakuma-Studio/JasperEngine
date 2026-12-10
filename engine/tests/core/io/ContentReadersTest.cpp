@@ -180,7 +180,7 @@ TEST(ContentReaders, LuaFileAndFileListReadAMountedPack){
     testsupport::ScopedContentPack pack(testsupport::ScopedContentPack::Files{{"assets/bundled/notes.txt", "from the pack"},
                                          {"assets/bundled/more/a.txt", "a"},
                                          {"lua/bundled/mod.lua", "return 2"}});
-    ASSERT_EQ(runReadersLua(R"(
+    ASSERT_EQ(runReadersLua(R"lua(
         local notes = File()
         readersNotes = notes:open("asset://bundled/notes.txt", false) == 0 and notes:readString() or "(not opened)"
         notes:close()
@@ -188,7 +188,7 @@ TEST(ContentReaders, LuaFileAndFileListReadAMountedPack){
         readersMod = mod:open("lua://bundled/mod.lua", false) == 0 and mod:readString() or "(not opened)"
         mod:close()
         readersList = table.concat(File.list("asset://bundled") or {}, ",")
-    )"), "");
+    )lua"), "");
     EXPECT_EQ(readersLuaGlobal("readersNotes"), "from the pack");
     EXPECT_EQ(readersLuaGlobal("readersMod"), "return 2");
     EXPECT_EQ(readersLuaGlobal("readersList"), "more,notes.txt");
