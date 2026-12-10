@@ -826,6 +826,10 @@ void InputActionsWindow::drawProcessors(const InputBindingDesc& binding){
     };
     if (!ImGui::CollapsingHeader("Processors##BindingProcessors", ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::Indent();
+    // the processors shape analog controls; keys, buttons, the mouse and touch pass through
+    const InputControlKind kind = InputControlPath::parse(binding.path).kind;
+    if (kind != InputControlKind::GAMEPAD_AXIS && kind != InputControlKind::GAMEPAD_STICK && kind != InputControlKind::VIRTUAL)
+        ImGui::TextDisabled("%s", "Not used by this control: the processors shape gamepad sticks, axes and virtual controls.");
     bool own = binding.deadzone.has_value();
     if (ImGui::Checkbox("Override Deadzone", &own)) setValue("deadzone", own ? InputJson(InputActions::getDefaultDeadzone()) : InputJson());
     ImGui::SetItemTooltip("The inner deadzone (Unity's Stick Deadzone Min): smaller magnitudes read 0. Off: the action's, else Project Settings > Input's.");

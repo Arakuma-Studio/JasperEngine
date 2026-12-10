@@ -177,6 +177,9 @@ async def test_stick_processors_raw_and_processed(ed: Editor):
         await ed.check_error("edit_input_actions", path=ASSET, ops=[{"op": "set", "binding": stick, "values": values}], contains=contains)
     await ed.check_error("edit_input_actions", path=ASSET, ops=[{"op": "set", "binding": composite, "values": {"deadzone_max": 0.9}}],
                          contains="composite's parts")
+    # under the inner deadzone the binding inherits (Project Settings > Input's 0.15): accepted, and said
+    low = await ed.call("edit_input_actions", path=ASSET, dry_run=True, ops=[{"op": "set", "binding": stick, "values": {"deadzone_max": 0.1}}])
+    ed.check("ignored" in low.get("next", "") and stick in low.get("next", ""), f"the inherited inner deadzone is named: {low.get('next')}")
     await ed.call("undo", scope="project")
     ed.check_eq(read_bytes(ed), before, "one undo step restores the file")
     await ed.call("redo", scope="project")
