@@ -189,6 +189,58 @@ Recipes: **footsteps** are a `shuffle` with small pitch and volume ranges and a 
 **UI clicks** a `random` event on a Button's AudioSource with `playOn: ["ui_click"]`; **impacts** an event on
 a Rigidbody's AudioSource with `playOn: ["collision_3d"]`, `minImpactSpeed` and `fullVolumeImpactSpeed`.
 
+## Ambience
+
+Never script an ambience loop or a zone check: a level's background is **scattered Sound Events** and **Ambience Zones**.
+
+**Scatter.** `scatter` on a Sound Event (`edit_sound_event` `values`) makes a playing event keep firing its picks at random
+times and places round the listener until it is stopped: birds, drips, distant shots. It is not a mode: `random`, `shuffle`
+and `sequence` still choose the clip, and the cooldown, `max_instances` and steal apply to every fire.
+
+```json
+{"path": "sounds/birds.soundevent", "values": {"mode": "shuffle", "clips": ["sounds/bird_1.wav", "sounds/bird_2.wav"],
+  "volume_db": [-6, 0], "max_instances": 3, "scatter": {"interval_s": [2, 6], "radius": [8, 20], "height": [2, 6]}}}
+```
+
+| Key | Default | Range and meaning |
+|---|---|---|
+| `interval_s` | `[2, 8]` | 0.05..600 s of game time between fires; the first fire waits one interval |
+| `radius` | `[5, 20]` | 0..10000 world units from the listener, at a uniform angle |
+| `height` | `[0, 4]` | -1000..1000 above the listener (3D); unused in a 2D scene, which scatters in XY |
+
+- `scatter` with `loop: true` is refused: each fire is a one-shot. `null` removes the block.
+- `Audio.play` and Ambience Zones scatter it; an Audio Source, a cue or a stinger plays one pick (warned once).
+  `Audio.play`'s handle stays valid until `stop()`; `target` and `position` are not used.
+- Same fires every run under the deterministic driver: times, places and picks come from `audio.seed`. Capture lines of
+  a fire carry `"scatter": true`.
+
+**Ambience Zone** (`add_component ambiencezone`): a sphere (`radius`) or box (`size`) round its GameObject, scaled and
+turned with it, with `priority`, `requireLineOfSight`, `events` (Sound Event paths or GUIDs: looping beds, scattered
+events, or one-shots played once on entry), `snapshot` (a mixer snapshot) and `fadeTime` (2 s).
+
+```json
+{"entity": "Forest", "values": {"ambiencezone": {"shape": "box", "size": [40, 10, 40], "priority": 1,
+  "events": ["sounds/forest_bed.soundevent", "sounds/birds.soundevent"], "snapshot": "Outdoors", "fadeTime": 3}}}
+```
+
+- **Which zone plays:** of the zones holding the listener (main and persistent scenes), the highest `priority`, then the
+  nearest centre. `requireLineOfSight` skips a zone while a collider is between the listener and its centre (a ray four
+  times a second). A 2D scene (orthographic camera) tests the shapes in XY.
+- **Switching** crossfades over the new zone's `fadeTime`: events both zones list keep playing, the others fade out, the
+  new fade in, and the mixer moves to its `snapshot`. Leaving every zone fades everything out and gives back the
+  snapshot from before (unless a script moved the mixer since). No zone in the scene: nothing runs.
+- **Overlaps:** give overlapping zones different priorities; equal ones switch by distance.
+- **Lua:** `Audio.setAmbience(events [, {fade, snapshot}])` plays its own ambience over the zones until
+  `Audio.setAmbience(nil)`; `Audio.getAmbience()` reads it (`jasper://docs/lua-api`).
+- **Check it:** `get_play_state` `audio.ambience` gives `zone`, `events` (`state` in, playing, out or missing, `volume`,
+  `voices`), `override`, `snapshot` and `candidates`: each zone holding the listener that does not play, with its `reason`
+  (`lower_priority`, `farther`, `no_line_of_sight`, `overridden`). Captures mark its voices owner `ambience`.
+- **Budget (mobile and web):** a zone costs its beds plus its scattered events' live fires; a crossfade plays both sets
+  for `fadeTime`. Give scattered events `max_instances` 2 to 4.
+
+Recipes: a **forest** is a looping bed plus a scattered `shuffle` of birds; a **cave** a drip bed, scattered drips and a
+`Cave` snapshot that raises a group's Reverb; a **2D** level uses the same zones with radii in its pixels.
+
 ## Timeline audio
 
 Sound that must land on an animation frame goes on the clip, not in a script: `edit_animation {clip, audio}`
@@ -269,9 +321,9 @@ animation events, spawns, destroys, scene loads and input are marked for you. Pr
 | `audibility` | a voice's main band stands `audio.qa.audibility_margin_db` over the other groups; `limited_by` names the group and the band |
 | `voice_budget` | WARN near `audio.max_voices`; FAIL when a voice of `audio.qa.important_priority` or better is lost |
 | `ducking` | a `duck` effect drops its group while the side chain plays |
-| `silence` | no gap over `audio.qa.max_silence_seconds` after the first voice of `audio.qa.music_group` |
+| `silence` | no gap over `audio.qa.max_silence_seconds` after the first voice of `audio.qa.music_group`; without music, a WARN for one after the first ambience or scattered voice |
 | `load_delay` | WARN for a voice that waited for its load |
-| `repetition` | WARN for one clip `audio.qa.repeat_min_plays` times in a row from one source |
+| `repetition` | WARN for one clip `audio.qa.repeat_min_plays` times in a row from one source or event (scattered fires included) |
 | `regression` | against `baseline`: starts within `audio.qa.regression_timing_ms`, bands within `audio.qa.regression_band_db` |
 
 `expect` items: `{on, entity, sound, within_ms, offset_ms, align}`. `on` is a marker kind (`ui_click`, `collision_3d`...) or an
