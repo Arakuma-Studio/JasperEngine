@@ -15,9 +15,13 @@
 #include "input/InputRecorder.h"
 #include "input/InputScriptRunner.h"
 #include "input/StateHash.h"
+#include "io/FileData.h"
+#include "jobs/JobSystem.h"
+#include "script/LuaBinding.h"
 #include "support/AllocationCounter.h"
 
 #include "input/InputActions.h"
+#include "lua.hpp"
 
 #include <gtest/gtest.h>
 
@@ -25,7 +29,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <limits>
+#include <string>
 
 namespace jasperengine {
     // the frame counter Engine::systemDraw advances after the latch
@@ -616,6 +622,38 @@ TEST_F(InputRecorderTest, SendInputParityEventsGiveTheSameSystemCalls){
     const std::string file = trace(*stop());
     EXPECT_GT(live.size(), 1000u);
     EXPECT_EQ(live, file);
+}
+
+// InputRecording.stop returns a path a script reads at once: the file is written before stop returns.
+// The Background lane is held so that no job could write it in between (main wrote it on a job: the
+// read in the same chunk found nothing, and test_lua_input_recording read it 10 frames later)
+TEST_F(InputRecorderTest, LuaStopWritesTheFileBeforeItReturns){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const std::string systemPath = FileData::getSystemPath("data://input-recorder-test-stop.input.json");
+    std::error_code ec;
+    std::filesystem::remove(systemPath, ec);
+    jobs::BackgroundGate& gate = jobs::system().getGate();
+    gate.setMaxOverride(1);
+    const bool held = gate.tryAcquire(jobs::GateClass::Default);
+    const int status = luaL_dostring(L, R"(
+        assert(InputRecording.start() == true, "start")
+        local path = InputRecording.stop("data://input-recorder-test-stop.input.json")
+        assert(path == "data://input-recorder-test-stop.input.json", "stop returns the path: " .. tostring(path))
+        local text, err = File.readText(path)
+        assert(text and text:find("jasperengine-input", 1, true), "read right after stop: " .. tostring(err))
+    )");
+    const std::string error = status == LUA_OK ? std::string() : (lua_tostring(L, -1) ? lua_tostring(L, -1) : "(error)");
+    if (status != LUA_OK) {
+        lua_pop(L, 1);
+    }
+    if (held) {
+        gate.release(jobs::GateClass::Default);
+    }
+    gate.setMaxOverride(0);
+    EXPECT_TRUE(held) << "the Background lane was held";
+    EXPECT_EQ(error, "");
+    std::filesystem::remove(systemPath, ec);
 }
 
 }  // namespace InputRecorderTest_cpp

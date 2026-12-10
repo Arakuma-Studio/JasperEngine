@@ -263,6 +263,7 @@ bool Engine::releasingScenesGpu = false;
 std::atomic<bool> Engine::viewLoaded = false;
 std::atomic<bool> Engine::paused = false;
 bool Engine::gameEventsPaused = false;
+bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
 std::atomic<bool> Engine::focused = true;
@@ -635,8 +636,16 @@ bool Engine::areGameEventsPaused() {
     return gameEventsPaused;
 }
 
+void Engine::setGameTimeHeld(bool held) {
+    if (gameTimeHeld && !held){
+        clampNextDelta = true;
+    }
+    gameTimeHeld = held;
+}
+
 void Engine::pauseGameEvents(bool pause) {
     gameEventsPaused = pause;
+    setGameTimeHeld(false);
     // Pause ALL subscriptions for game events
     // Don't pause drawing and lifecycle events
     onUpdate.setEnabled(!pause);
@@ -2784,7 +2793,8 @@ void Engine::runFrame(bool draw){
     unscaledDeltatime = (paused || simulationHeld || !onUpdate.isEnabled()) ? 0.0 : frameTime;
     // S48's Hit-Stop counts down on that unscaled delta and scales the game delta for the part
     // of the frame it covers (pixelart/HitStop.h); idle, its factor is 1
-    const double unfrozenDeltatime = simulationHeld ? 0.0 : frameTime * timeScale;
+    // (and the editor's paused Play: its frames update the scenes at a game delta of 0)
+    const double unfrozenDeltatime = (simulationHeld || gameTimeHeld) ? 0.0 : frameTime * timeScale;
     deltatime = unfrozenDeltatime * pixelart::HitStop::beginFrame(unscaledDeltatime, unfrozenDeltatime);
     // the UI clock: the same, but it keeps running while only the game events are paused (HTML
     // UI documents animate in edit mode and in a paused Play)
@@ -2792,7 +2802,7 @@ void Engine::runFrame(bool draw){
     // the audio mixer's snapshot transitions and timed values, once a frame before the scenes
     // (scaled ones hold at time scale 0; both hold while the app or the simulation is held, and on
     // the deterministic driver while its pump holds: what a Play's pause lasted is not in the mix)
-    const bool audioHeld = paused || simulationHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
+    const bool audioHeld = paused || simulationHeld || gameTimeHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
     // (a hit-stop does not reach the audio: its scaled values follow the unfrozen delta)
     AudioMixer::update(audioHeld ? 0.0 : unfrozenDeltatime, audioHeld ? 0.0 : frameTime);
 
@@ -2916,7 +2926,10 @@ void Engine::runFrame(bool draw){
 
         double frameDelta = deltatime;
         gameTime += frameDelta;
-        gameFrames++;
+        // a paused Play's frame is no game frame (Time.frameCount); the count of the frames the
+        // engine updated goes on (the tools' frame waits, a recording)
+        if (!gameTimeHeld)
+            gameFrames++;
         totalGameTime += frameDelta;
         totalGameFrames++;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
@@ -2931,7 +2944,8 @@ void Engine::runFrame(bool draw){
             HtmlUIClock::advanceGame(frameDelta, timeScale > 0.0 ? frameTime : 0.0);
 
         unscaledTime += unscaledDeltatime;
-        smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);
+        if (!gameTimeHeld)
+            smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);
 
         // the script coroutines and timers advance with the game events: not at edit time nor
         // while the editor's Play is paused (Engine::pauseGameEvents)
@@ -3406,6 +3420,9 @@ void Engine::systemShutdown(){
     player::endGame();
     // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
     ModelCpuData::clear();
+    // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
+    // starts from nothing)
+    TextureDataPool::clearGenerators();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 
