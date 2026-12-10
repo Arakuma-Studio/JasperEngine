@@ -355,7 +355,8 @@ void registerLevelCheckTools(McpRegistry& registry) {
     tool.title = "Check Level";
     tool.description =
         "Scene Check of a scene or entity (Level World, Level, Grid); only: visible or selection. References, missing assets, "
-        "stacked duplicates, zero scale, tilemap rules. fix [ids, rules, all] previews; output:true applies (one undo step). "
+        "stacked duplicates, zero scale, tilemap rules; empty_objects, reachable when listed. fix [ids, rules, all] previews; "
+        "output:true applies (one undo step). "
         "jasper://docs/tilemaps.";
     tool.inputSchema = object({
         {"scene", sceneRef()},

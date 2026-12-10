@@ -27,6 +27,7 @@
 #include "component/GridComponent.h"
 #include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
+#include "component/ParticleSystemComponent.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/ObjectLayerComponent.h"
@@ -1108,6 +1109,97 @@ TEST_F(SceneCheck, WindowOpenForEntityScopesTheCheck) {
     EXPECT_EQ(window.result()->findings[0].entity, logicA);
     window.clearScope();
     EXPECT_EQ(window.result()->count(lc::Status::Fail), 2u) << "the whole scene again";
+}
+
+// Review fix: two stacked GameObjects are duplicates only when their whole subtrees match: a copy
+// with other children is no duplicate; a pasted-twice group (a Transform-only root) is one
+TEST_F(SceneCheck, DuplicatesCompareWholeSubtrees) {
+    const Entity shelf = sprite("Shelf", Vector3(3, 0, 0));
+    sprite("Book", Vector3(0, 1, 0), shelf);
+    const Entity other = sprite("Shelf (1)", Vector3(3, 0, 0));
+    sprite("Vase", Vector3(0, 1, 0), other, 2);
+    sprite("Lamp", Vector3(1, 1, 0), other);
+    EXPECT_TRUE(checkWith({"stacked_duplicates"}).findings.empty()) << "other children: no duplicate";
+
+    const Entity group = make("Props", NULL_ENTITY, Vector3(9, 0, 0));
+    sprite("Crate", Vector3(0, 0, 0), group);
+    const Entity pasted = make("Props (1)", NULL_ENTITY, Vector3(9, 0, 0));
+    sprite("Crate", Vector3(0, 0, 0), pasted);
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"stacked_duplicates/duplicate"})) << "the group pasted twice";
+    EXPECT_EQ(result.findings[0].entity, pasted);
+    EXPECT_TRUE(result.findings[0].fixable());
+}
+
+// Review fix: a copy something references is not deleted by a fix (the finding names the referrer)
+TEST_F(SceneCheck, ReferencedCopyIsNotFixable) {
+    sprite("Crate", Vector3(1, 1, 0));
+    const Entity copy = sprite("Crate (1)", Vector3(1, 1, 0));
+    const Entity guard = makeGuard("Guard");
+    prop(guard, "door").value = EntityReference{copy, 0};
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    ASSERT_EQ(result.findings.size(), 1u);
+    EXPECT_FALSE(result.findings[0].fixable()) << "Fix All must not delete it";
+    EXPECT_NE(result.findings[0].fix.find("\"Guard\""), std::string::npos) << result.findings[0].fix;
+    EXPECT_TRUE(lc::planFixes(result, {"all"}).fixes.empty());
+}
+
+// Review fix: a duplicate inside a prefab instance is the prefab's: not fixed in the scene
+TEST_F(SceneCheck, PrefabMemberCopyIsNotFixable) {
+    Scene* s = scene();
+    const Entity rack = make("Rack");
+    sprite("Box", Vector3(0, 0, 0), rack);
+    sprite("Box (1)", Vector3(0, 0, 0), rack);
+    const fs::path path = fs::path("prefabs") / "Rack.prefab";
+    ASSERT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, path, Stream::encodeEntity(rack, s, project.get(), sceneProject()))));
+    ASSERT_TRUE(history()->addCommandNoMerge(new DeleteEntityCmd(project.get(), sceneId, rack)));
+    const Entity grid = makeGrid("Grid");
+    const Entity objects = makeObjectLayer("Objects", grid);
+    const std::vector<Entity> placed = place(path, objects, {CellCoord{1, 1}});
+    ASSERT_EQ(placed.size(), 1u);
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    ASSERT_EQ(result.findings.size(), 1u) << "the instance's stacked boxes";
+    EXPECT_FALSE(result.findings[0].fixable());
+    EXPECT_NE(result.findings[0].fix.find("Rack.prefab"), std::string::npos) << result.findings[0].fix;
+}
+
+// Review fix: undoing Fix All gives the scene back exactly (every GameObject, id and value)
+TEST_F(SceneCheck, UndoRestoresTheExactScene) {
+    const Entity crate = sprite("Crate", Vector3(1, 1, 0));
+    sprite("Lid", Vector3(0, 1, 0), crate);
+    const Entity copy = sprite("Crate (1)", Vector3(1, 1, 0));
+    sprite("Lid", Vector3(0, 1, 0), copy);
+    const Entity flat = sprite("Flat", Vector3(5, 0, 0));
+    scene()->getComponent<Transform>(flat).scale = Vector3(1, 0, 1);
+    const std::string before = YAML::Dump(Stream::encodeSceneProject(project.get(), sceneProject()));
+    const lc::Result result = checkWith({"stacked_duplicates", "zero_scale"});
+    const lc::FixPlan plan = lc::planFixes(result, {"all"});
+    ASSERT_EQ(plan.count(), 2u) << "the copy (with its lid) and the flat scale";
+    std::string error;
+    ASSERT_TRUE(lc::applyFixes(project.get(), sceneId, result, plan, error)) << error;
+    EXPECT_FALSE(scene()->isEntityCreated(copy));
+    EXPECT_NE(YAML::Dump(Stream::encodeSceneProject(project.get(), sceneProject())), before);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(YAML::Dump(Stream::encodeSceneProject(project.get(), sceneProject())), before) << "undo restores the scene exactly";
+}
+
+// Review fix: references held in lists (a particle system's collision planes, a script's list of
+// targets) keep a Transform-only GameObject from being an empty object
+TEST_F(SceneCheck, EmptyObjectsSeeReferencesInLists) {
+    const Entity plane = make("Plane");
+    const Entity emitter = make("Emitter");
+    ParticleSystemComponent particles;
+    particles.collisionPlanes = {plane};
+    scene()->addComponent<ParticleSystemComponent>(emitter, particles);
+    const Entity point = make("Point");
+    const Entity guard = makeGuard("Guard");
+    ScriptPropertyList waypoints;
+    waypoints.items = {EntityReference{point, 0}};
+    prop(guard, "waypoints").value = waypoints;
+    const Entity lone = make("Lone");
+    const lc::Result result = checkWith({"empty_objects"});
+    ASSERT_EQ(result.findings.size(), 1u) << (result.findings.empty() ? std::string() : result.findings[0].id);
+    EXPECT_EQ(result.findings[0].entity, lone);
 }
 
 }

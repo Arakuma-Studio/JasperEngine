@@ -400,3 +400,13 @@ async def test_scene_check_fixes_in_one_undo_step(ed: Editor):
 
     await ed.call("undo", scene=sid)
     ed.check_eq(kinds(await ed.call("check_level", scene=sid, rules=rules)), kinds(found), "one undo brings all three back")
+
+    # only: "visible": a GameObject far outside the Scene view's camera is left out
+    await ed.call("create_entity", scene=sid, type="cube", name="Far", select=False, position=[100000, 0, 0])
+    await ed.call("set_transform", scene=sid, entity="Far", scale=[1, 0, 1])
+    await ed.call("frame_entity", scene=sid, entity="Flat")
+    await ed.call("wait", frames=4)
+    everywhere = [f["entity"]["name"] for f in (await ed.call("check_level", scene=sid, rules=["zero_scale"]))["findings"]]
+    visible = [f["entity"]["name"] for f in (await ed.call("check_level", scene=sid, rules=["zero_scale"], only="visible"))["findings"]]
+    ed.check("Far" in everywhere and "Far" not in visible, f"visible leaves out what the camera does not see: {everywhere} / {visible}")
+    ed.check("Flat" in visible, f"and keeps what it sees: {visible}")

@@ -495,6 +495,18 @@ async def test_inspector_check_level(ed: Editor):
         await ui_input.frames(ed, 6)
         await shot(ed, "presets-popup")
         await ui(ed).key("Escape")
+        # a .preset picked in the Project window shows its Inspector
+        saved = await ed.call("copy_component", scene=sid, entity="A", component="level", save_preset="Presets/Room.preset",
+                              exclude=["color"])
+        await ed.call("tool_groups", enable=["editor_ux"])
+        await ed.call("edit_bookmarks", action="add", ref=saved["preset"]["path"])
+        await ed.call("edit_bookmarks", action="navigate", index=0)
+        await ui_input.frames(ed, 8)
+        names = [n for n in ed.ui_items() if n.startswith("project.file.Room")]
+        if names:
+            await ui(ed).click(point(ed, *centre(ed.ui_items()[names[0]])))
+            await ui_input.frames(ed, 8)
+            await shot(ed, "preset-inspector")
 
 
 # ---------------------------------------------------------------- ui_input: an item under the window's edge (#794)

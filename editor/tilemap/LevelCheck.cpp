@@ -37,6 +37,8 @@
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TilesetPool.h"
 #include "util/ScriptFieldInfo.h"
+#include "preset/Preset.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -874,6 +876,50 @@ namespace levelcheckdetail {
         return rotationDegrees(a.rotation, b.rotation) * 0.01f <= epsilon;
     }
 
+    // every GameObject of the scene a component references, and the first referrer of each
+    // (reflection fields, lists and structs included, and script properties)
+    std::unordered_map<Entity, Entity> referencedBy(Ctx& c) {
+        std::unordered_map<Entity, Entity> out;
+        for (Entity entity : c.order) {
+            for (ComponentType type : Catalog::findComponents(c.scene, entity)) {
+                presets::forEachEntityReference(c.scene, entity, type, [&](Entity target) {
+                    // a GameObject's own Transform parent is the hierarchy, not a reference
+                    if (target != NULL_ENTITY && target != entity && (type != ComponentType::Transform || target != parentOf(c.scene, entity)))
+                        out.emplace(target, entity);
+                });
+            }
+        }
+        return out;
+    }
+
+    // the GameObjects whose parent is each one, in hierarchy order
+    std::unordered_map<Entity, std::vector<Entity>> childrenOf(Ctx& c) {
+        std::unordered_map<Entity, std::vector<Entity>> out;
+        for (Entity entity : c.order) {
+            const Entity parent = parentOf(c.scene, entity);
+            if (parent != NULL_ENTITY) out[parent].push_back(entity);
+        }
+        return out;
+    }
+
+    // two GameObjects and everything under them hold the same: the same components and values, and
+    // children that match one by one in order (their local transforms within epsilon)
+    bool sameSubtree(Ctx& c, const std::unordered_map<Entity, std::vector<Entity>>& children, Entity a, Entity b, float epsilon, int depth) {
+        if (depth > 64 || !(c.scene->getSignature(a) == c.scene->getSignature(b))) return false;
+        if (!sameTransform(c.scene->getComponent<Transform>(a), c.scene->getComponent<Transform>(b), epsilon)) return false;
+        if (!sameComponents(c.scene, a, b, Catalog::findComponents(c.scene, a))) return false;
+        static const std::vector<Entity> none;
+        auto ia = children.find(a);
+        auto ib = children.find(b);
+        const std::vector<Entity>& ca = ia != children.end() ? ia->second : none;
+        const std::vector<Entity>& cb = ib != children.end() ? ib->second : none;
+        if (ca.size() != cb.size()) return false;
+        for (size_t i = 0; i < ca.size(); i++) {
+            if (!sameSubtree(c, children, ca[i], cb[i], epsilon, depth + 1)) return false;
+        }
+        return true;
+    }
+
     void checkStackedDuplicates(Ctx& c) {
         // siblings with the same component set, then a sweep along x within epsilon: linear in
         // GameObjects but for crowds stacked on one x
@@ -881,22 +927,17 @@ namespace levelcheckdetail {
             Entity entity;
             size_t order;
         };
-        // grouped by parent and component set (the signature: no per-component lookup); a GameObject
-        // with only a Transform holds nothing to duplicate (markers and groups sit at the origin)
+        const std::unordered_map<Entity, std::vector<Entity>> children = childrenOf(c);
+        // grouped by parent and component set (the signature: no per-component lookup); a childless
+        // GameObject with only a Transform holds nothing to duplicate (a marker)
         std::map<std::pair<Entity, std::string>, std::vector<Candidate>> groups;
         const ComponentId transformId = Catalog::getComponentId(c.scene, ComponentType::Transform);
         for (size_t i = 0; i < c.order.size(); i++) {
             const Entity entity = c.order[i];
             Signature signature = c.scene->getSignature(entity);
-            if (signature.count() <= (signature.test(transformId) ? 1u : 0u)) continue;
+            if (signature.count() <= (signature.test(transformId) ? 1u : 0u) && !children.count(entity)) continue;
             groups[{parentOf(c.scene, entity), signature.to_string()}].push_back({entity, i});
         }
-        std::unordered_map<Entity, std::vector<ComponentType>> components;
-        auto componentsOf = [&](Entity entity) -> const std::vector<ComponentType>& {
-            auto it = components.find(entity);
-            if (it == components.end()) it = components.emplace(entity, Catalog::findComponents(c.scene, entity)).first;
-            return it->second;
-        };
         const float epsilon = std::max(0.0f, c.options->epsilon);
         std::map<size_t, std::pair<Entity, Entity>> copies;   // hierarchy order -> (copy, original)
         for (auto& [key, members] : groups) {
@@ -916,12 +957,28 @@ namespace levelcheckdetail {
                     // the later one in hierarchy order is the copy
                     const Candidate& first = members[i].order < members[j].order ? members[i] : members[j];
                     const Candidate& later = members[i].order < members[j].order ? members[j] : members[i];
-                    if (flagged.count(later.entity) || !sameComponents(c.scene, first.entity, later.entity, componentsOf(first.entity))) continue;
+                    if (flagged.count(later.entity) || !sameSubtree(c, children, first.entity, later.entity, epsilon, 0)) continue;
                     flagged.insert(later.entity);
                     copies[later.order] = {later.entity, first.entity};
                 }
             }
         }
+        if (copies.empty()) return;
+        // a fix deletes the copy and its subtree: not one that anything references, nor a member of
+        // a prefab instance (the duplicate is the prefab's)
+        const std::unordered_map<Entity, Entity> referenced = referencedBy(c);
+        auto referrerOfSubtree = [&](Entity root) -> std::pair<Entity, Entity> {
+            std::vector<Entity> stack{root};
+            while (!stack.empty()) {
+                const Entity at = stack.back();
+                stack.pop_back();
+                auto it = referenced.find(at);
+                if (it != referenced.end()) return {at, it->second};
+                auto kids = children.find(at);
+                if (kids != children.end()) stack.insert(stack.end(), kids->second.begin(), kids->second.end());
+            }
+            return {NULL_ENTITY, NULL_ENTITY};
+        };
         for (const auto& [order, pair] : copies) {
             const auto [copy, original] = pair;
             if (!c.covers(copy)) continue;
@@ -931,9 +988,21 @@ namespace levelcheckdetail {
             finding.status = Status::Warn;
             finding.entity = copy;
             finding.id = finding.rule + "/" + finding.kind + "/" + c.path(copy);
-            finding.message = c.name(copy) + " is a copy of " + c.quoted(original) + " on the same spot (same components and values)";
-            finding.fix = "delete it if the copy is a mistake (delete_entity {\"entity\": " + c.quoted(copy) + "})";
-            finding.fixAction = "Delete " + c.quoted(copy);
+            finding.message = c.name(copy) + " is a copy of " + c.quoted(original) +
+                              " on the same spot (same components, values and children)";
+            PrefabObjectRef prefab;
+            const auto [target, referrer] = referrerOfSubtree(copy);
+            if (c.project->findPrefabObject(c.sceneProject->id, copy, prefab) && !prefab.isRoot) {
+                finding.fix = "it is part of the prefab " + FileUtils::pathToGenericUtf8(prefab.path) +
+                              ": open it (prefab_mode) and delete the copy there, once for every instance";
+            } else if (referrer != NULL_ENTITY) {
+                finding.fix = c.quoted(referrer) + " references " + c.quoted(target) +
+                              (target == copy ? std::string() : " (inside the copy)") + ": point it at " + c.quoted(original) +
+                              " first, then delete the copy (delete_entities {\"entities\": [" + c.quoted(copy) + "]})";
+            } else {
+                finding.fix = "delete it if the copy is a mistake (delete_entities {\"entities\": [" + c.quoted(copy) + "]})";
+                finding.fixAction = "Delete " + c.quoted(copy);
+            }
             c.add(std::move(finding));
         }
     }
@@ -977,18 +1046,9 @@ namespace levelcheckdetail {
     }
 
     void checkEmptyObjects(Ctx& c, const std::unordered_set<Entity>& parents) {
-        // what any component of the scene references (a spawn point, a follow target) is not empty
-        std::unordered_set<Entity> referenced;
-        for (Entity entity : c.order) {
-            for (ComponentType type : Catalog::findComponents(c.scene, entity)) {
-                if (!Catalog::mayHoldReferences(c.scene, entity, type, true, false)) continue;
-                for (const auto& [name, property] : Catalog::findEntityProperties(c.scene, entity, type)) {
-                    if (!property.ref) continue;
-                    if (property.type == PropertyType::Entity) referenced.insert(*static_cast<const Entity*>(property.ref));
-                    else if (property.type == PropertyType::EntityReference) referenced.insert(static_cast<const EntityReference*>(property.ref)->entity);
-                }
-            }
-        }
+        // what any component of the scene references (a spawn point, a follow target, a particle
+        // collision plane, a script's list of targets) is not empty
+        const std::unordered_map<Entity, Entity> referenced = referencedBy(c);
         for (Entity entity : c.order) {
             if (!c.covers(entity) || parents.count(entity) || referenced.count(entity)) continue;
             if (Catalog::findComponents(c.scene, entity).size() != 1) continue;
@@ -999,8 +1059,13 @@ namespace levelcheckdetail {
             finding.entity = entity;
             finding.id = finding.rule + "/" + finding.kind + "/" + c.path(entity);
             finding.message = c.name(entity) + " has only a Transform, no children, and nothing references it";
-            finding.fix = "delete it, or keep it as a marker";
-            finding.fixAction = "Delete " + c.quoted(entity);
+            PrefabObjectRef prefab;
+            if (c.project->findPrefabObject(c.sceneProject->id, entity, prefab)) {
+                finding.fix = "it is part of the prefab " + FileUtils::pathToGenericUtf8(prefab.path) + ": delete it there (prefab_mode), or keep it";
+            } else {
+                finding.fix = "delete it, or keep it as a marker";
+                finding.fixAction = "Delete " + c.quoted(entity);
+            }
             c.add(std::move(finding));
         }
     }

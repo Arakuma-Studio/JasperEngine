@@ -201,15 +201,15 @@
             "reason": "upstream round 3 (Vertex Animation Textures): one tool for bake, rebake, import and placement (preview, then the same arguments with output), its detail in jasper://docs/vertex-animation; upstream capped it at 2000 (1977 measured); 2075 with S31's schema conventions (place.crowd's nested objects say additionalProperties false). In the animation group, outside the default listing; lowered to the 1525 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "check_level": {
-            "limit": 1074,
-            "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1074 measured"
+            "limit": 1112,
+            "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1112 measured"
         }
     },
     "core_trades": [
         {
             "tool": "check_level",
             "spec": "scene-check-presets-build-content R18",
-            "chars": 1074,
+            "chars": 1112,
             "trimmed": "result-field lists and examples out of core descriptions (docs/mcp/conventions.md: descriptions hold no result field lists or examples): get_asset_info, get_animation, get_prefab_info, get_play_state, get_scene_settings, list_shaders, prefab_overrides, import_files, write_file, wait, eval_lua, preview_animation, set_scene_settings, screenshot; about 1,480 characters, which also pays copy_component's save_preset/exclude and paste_component's preset/exclude"
         }
     ]
