@@ -133,12 +133,16 @@ unsigned int Data::open(const char *aFilename) {
 
     std::unique_ptr<unsigned char[]> packedData;
     unsigned int packedSize = 0;
-    if (ResourcePack::readOwned(aFilename, packedData, packedSize)) {
+    bool refused = false;
+    if (ResourcePack::readOwned(aFilename, packedData, packedSize, &refused)) {
         dataLength = packedSize;
         dataPtr = packedData.release();
         dataOwned = true;
         return FileErrors::FILEDATA_OK;
     }
+    // a mounted bundle's copy that failed its check: the build's older copy does not stand in
+    if (refused)
+        return FileErrors::FILE_NOT_FOUND;
 
     File df;
     int res = df.openOnDisk(aFilename, false);

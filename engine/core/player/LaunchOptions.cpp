@@ -92,6 +92,7 @@ std::string usage() {
         "  --content DIR           read the game's content from DIR\n"
         "  --log-level SPEC        the log level (\"debug\", \"warn,render=debug\")\n"
         "  --verify-content        check every content file's SHA-256 before starting (exit 5)\n"
+        "  --allow-unsigned-bundles a development player: mount unsigned bundle files of data://bundles/\n"
         "  --fail-on-error         exit 3 when an error is logged (ignored with --run-tests)\n"
         "  --input-script PATH     run an input file (.input.json) from the ready frame (implies --after-ready)\n"
         "  --input-shots DIR       where its shot steps go (default data://input-shots/)\n"
@@ -192,12 +193,13 @@ std::variant<LaunchOptions, ParseError> parse(std::span<const std::string> args,
             if (name == "--input-script") options.inputScript = text;
             else options.inputShots = text;
         } else if (name == "--headless" || name == "--after-ready" || name == "--silent-audio" || name == "--fail-on-error" ||
-            name == "--verify-content") {
+            name == "--verify-content" || name == "--allow-unsigned-bundles") {
             if (!noValue()) return fail(name + " takes no value");
             if (name == "--headless") options.headless = true;
             else if (name == "--after-ready") options.afterReady = true;
             else if (name == "--silent-audio") options.silentAudio = true;
             else if (name == "--fail-on-error") options.failOnError = true;
+            else if (name == "--allow-unsigned-bundles") options.allowUnsignedBundles = true;
             else options.verifyContent = true;
         } else if (name == "--quit-after") {
             auto taken = takeValue("600");

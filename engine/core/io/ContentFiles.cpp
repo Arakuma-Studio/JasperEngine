@@ -110,6 +110,12 @@ bool ContentFiles::list(const std::string& dir, std::vector<Entry>& out) {
 }
 
 size_t ContentFiles::readIndex(const std::string& path, const std::function<void(const std::string& text)>& each) {
+    // with bundles mounted, each active bundle's copy, oldest first (content bundles R26)
+    if (const ResourcePack::ContentLayer* layer = ResourcePack::contentLayer()) {
+        const std::string key = ResourcePack::packKey(path);
+        const long copies = key.empty() ? -1 : layer->readIndex(key, each);
+        if (copies >= 0) return static_cast<size_t>(copies);
+    }
     Data data;
     if (data.open(path.c_str()) != FileErrors::FILEDATA_OK) return 0;
     each(std::string(reinterpret_cast<const char*>(data.getMemPtr()), data.length()));
