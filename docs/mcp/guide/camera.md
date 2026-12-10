@@ -246,7 +246,7 @@ Cinemachine's Deoccluder, on the Camera Follow (Inspector foldout "Obstacle Avoi
 | `avoidObstacles` | false | off: nothing runs, old scenes are unchanged |
 | `obstacleRadius` | 0.2 | the sphere cast from `target + lookAtOffset` to the damped position (0: a ray) |
 | `obstacleLayers` | the raycast layers | what blocks the camera (a layer mask) |
-| `obstacleMinDistance` | 0.5 | never closer to the target than this; below the offset's length (else `set_properties` refuses it, and Lua raises) |
+| `obstacleMinDistance` | 0.5 | never closer to the target than this; below the pivot distance `|offset - lookAtOffset|` (else `set_properties` refuses it, and Lua raises) |
 | `obstacleRecoverTime` | 0.3 | seconds to go back out (99%) once the view is clear; in is always at once |
 
 The target's whole hierarchy (its root's branch) and the follower are never obstacles. When the

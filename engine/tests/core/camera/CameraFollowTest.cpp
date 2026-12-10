@@ -23,6 +23,9 @@
 #include "physics/PhysicsQueryDebug.h"
 #include "registry/PhysicsLayers.h"
 #include "subsystem/RenderSystem.h"
+#include "script/LuaBinding.h"
+#include "lua.hpp"
+#include "LuaBridge.h"
 #include "../ecs/EcsTestUtil.h"
 
 #include <cmath>
@@ -464,6 +467,57 @@ TEST_F(FollowAvoidance, StepDownUnderALowCeilingAndShakeAfter){
     EXPECT_NEAR(position(eye).y, 1.7f, 0.01f);
     EXPECT_NEAR(position(eye).z, -6.0f, 1e-3f);
     EXPECT_FALSE(f.obstructed) << "the line to the lowered camera is clear";
+    // the shake runs after: a view offset on top of the lowered pose, the Transform the follow's
+    const CameraComponent& view = scene.getComponent<CameraComponent>(eye);
+    EXPECT_TRUE(view.hasViewOffset);
+    EXPECT_GT(view.viewOffsetPosition.length() + std::fabs(view.viewOffsetRotation.w - 1.0f), 0.0f);
+    step();
+    EXPECT_NEAR(position(eye).y, 1.7f, 0.01f) << "the shake never moved the Transform the next step damps from";
+}
+
+TEST_F(FollowAvoidance, AWallTheCastStartsInBlocksAtOnce){
+    // the target backed into a wall: the 0.2 sphere at the pivot (0, 1, 0) already overlaps it
+    const Entity target = object(Vector3(0, 0, 0));
+    const Entity eye = camera(Vector3(0, 1, -6));
+    const Entity wall = body(Vector3(0, 1, -0.15f), Vector3(10, 10, 0.2f));
+    build();
+    CameraFollowComponent& f = avoider(eye, target);
+    step();
+    EXPECT_TRUE(f.obstructed);
+    EXPECT_EQ(f.obstructedBy, wall);
+    EXPECT_NEAR(f.currentDistance, f.obstacleMinDistance, 1e-3f) << "pulled all the way in";
+}
+
+TEST_F(FollowAvoidance, LuaReadsTheStateAndRefusesImpossibleValues){
+    const Entity target = object(Vector3(0, 0, 0));
+    const Entity eye = camera(Vector3(0, 1, -6));
+    const Entity wall = body(Vector3(0, 1, -3), Vector3(10, 10, 0.2f));
+    build();
+    avoider(eye, target);
+    step();
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    luabridge::setGlobal(L, &scene, "followScene");
+    lua_pushinteger(L, eye);
+    lua_setglobal(L, "EYE");
+    lua_pushinteger(L, wall);
+    lua_setglobal(L, "WALL");
+    ASSERT_EQ(luaL_dostring(L, R"(
+        local f = CameraFollow(followScene, EYE)
+        assert(f.isObstructed and f.obstructedBy.entity == WALL)
+        assert(math.abs(f.currentDistance - 2.7) < 0.01 and math.abs(f.desiredDistance - 6) < 0.01, tostring(f.currentDistance))
+        local ok, message = pcall(function() f.obstacleMinDistance = 7 end)
+        assert(not ok and message:find("pivot distance 6"), message)
+        ok, message = pcall(function() f.obstacleLayers = 0 end)
+        assert(not ok and message:find("turn avoidObstacles off first"), message)
+        f.avoidObstacles = false
+        f.obstacleLayers = 0
+        ok, message = pcall(function() f.avoidObstacles = true end)
+        assert(not ok and message:find("set the layers walls are on"), message)
+        f.obstacleMinDistance = 1
+        assert(f.obstacleMinDistance == 1)
+        followScene = nil
+    )"), LUA_OK) << lua_tostring(L, -1);
 }
 
 TEST_F(FollowAvoidance, TwoDFollowerIgnoresItWithOneWarning){

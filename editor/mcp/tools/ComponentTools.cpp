@@ -571,7 +571,7 @@ std::string followAvoidanceError(SceneProject* scene, const std::vector<Entity>&
     for (const McpValues::Change& change : changes) {
         if (change.component == ComponentType::CameraFollowComponent &&
             (change.property == "avoidObstacles" || change.property == "obstacleMinDistance" || change.property == "offset" ||
-             change.property == "obstacleLayers"))
+             change.property == "lookAtOffset" || change.property == "obstacleLayers"))
             touched = true;
     }
     if (!touched) return {};
@@ -579,6 +579,7 @@ std::string followAvoidanceError(SceneProject* scene, const std::vector<Entity>&
         const CameraFollowComponent* follow = scene->scene->findComponent<CameraFollowComponent>(entity);
         if (!follow) continue;
         bool avoid = follow->avoidObstacles;
+        Vector3 lookAtOffset = follow->lookAtOffset;
         float minDistance = follow->obstacleMinDistance;
         Vector3 offset = follow->offset;
         uint32_t layers = follow->obstacleLayers;
@@ -588,16 +589,18 @@ std::string followAvoidanceError(SceneProject* scene, const std::vector<Entity>&
             if (change.property == "avoidObstacles" && v.is_boolean()) avoid = v.get<bool>();
             else if (change.property == "obstacleMinDistance" && v.is_number()) minDistance = v.get<float>();
             else if (change.property == "obstacleLayers" && v.is_number_integer()) layers = (uint32_t)v.get<long long>();
-            else if (change.property == "offset" && v.is_array() && v.size() == 3 && v[0].is_number() && v[1].is_number() && v[2].is_number())
-                offset = Vector3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
+            else if ((change.property == "offset" || change.property == "lookAtOffset") && v.is_array() && v.size() == 3 &&
+                     v[0].is_number() && v[1].is_number() && v[2].is_number())
+                (change.property == "offset" ? offset : lookAtOffset) = Vector3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
         }
         if (!avoid) continue;
-        const float length = offset.length();
+        // the cast runs from the pivot (target + lookAtOffset) to the camera (target + offset)
+        const float length = (offset - lookAtOffset).length();
         char text[320];
         if (length > 0.0f && minDistance >= length) {
             std::snprintf(text, sizeof(text),
-                          "obstacleMinDistance %g is not below the offset's length %g: the camera could never be pulled in. Lower "
-                          "obstacleMinDistance below %g (or lengthen offset).", minDistance, length, length);
+                          "obstacleMinDistance %g is not below the pivot distance %g (offset - lookAtOffset): the camera could never be "
+                          "pulled in. Lower obstacleMinDistance below %g (or lengthen offset).", minDistance, length, length);
             return text;
         }
         if (layers == 0)

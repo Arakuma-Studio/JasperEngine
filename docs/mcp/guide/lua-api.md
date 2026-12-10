@@ -3142,7 +3142,7 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 | `deadZone` (Vector2, world x/y; orthographic and UI cameras), `useBounds`, `boundsMin`, `boundsMax` | rw |
 | `unscaledTime`, `enabled` | rw |
 | `avoidObstacles`, `obstacleRadius`, `obstacleLayers` (layer mask), `obstacleRecoverTime` | rw; Obstacle Avoidance (3D): a sphere cast pulls the camera in at once, eases it out |
-| `obstacleMinDistance` | rw; never closer to the target; at or past the offset's length raises an error naming the fix |
+| `obstacleMinDistance` | rw; never closer to the target; at or past the pivot distance (`offset - lookAtOffset`) raises an error naming the fix |
 | `isObstructed`, `obstructedBy` (GameObject or nil), `currentDistance`, `desiredDistance` | ro, this frame |
 | `snap()` | the next update places it without damping |
 

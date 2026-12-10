@@ -248,7 +248,6 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     }
 
     const Vector3 lookPoint = target.position + follow.lookAtOffset;
-    placement.free = world;
     if (avoiding){
         world = avoidObstacles(entity, follow, lookPoint, world, dt, snapNow);
     }else if (follow.hasFreePosition || follow.obstructed){
@@ -340,6 +339,8 @@ Vector3 CameraControlSystem::avoidObstacles(Entity entity, CameraFollowComponent
     options.layerMask = follow.obstacleLayers;
     options.ignore = &obstacleIgnore;
     options.triggers = QueryTriggerInteraction::IGNORE;
+    // a wall the sphere starts in (the target backed into it) blocks at once: distance 0
+    options.hitFromInside = true;
     auto cast = [&](const Vector3& direction, float distance){
         if (!(distance > 1e-5f) || follow.obstacleLayers == 0) return Ray::NO_HIT;
         return follow.obstacleRadius > 0.0f ? PhysicsQueries3D::sphereCast(scene, pivot, follow.obstacleRadius, direction, distance, options)

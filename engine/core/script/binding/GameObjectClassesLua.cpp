@@ -5384,10 +5384,28 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("unscaledTime", &CameraFollow::isUnscaledTime, &CameraFollow::setUnscaledTime)
         .addProperty("enabled", &CameraFollow::isEnabled, &CameraFollow::setEnabled)
         // Obstacle Avoidance (3D): a sphere cast pulls the camera in front of what blocks the view
-        .addProperty("avoidObstacles", &CameraFollow::isAvoidObstacles, &CameraFollow::setAvoidObstacles)
+        // on with no layer to hit is an error (as set_properties): nothing could block the camera
+        .addProperty("avoidObstacles", &CameraFollow::isAvoidObstacles,
+            +[](CameraFollow* self, lua_State* L){
+                const bool avoid = lua_toboolean(L, lua_gettop(L)) != 0;
+                if (avoid && self->getObstacleLayers() == 0)
+                    luaL_error(L, "CameraFollow.avoidObstacles: obstacleLayers is 0 (Nothing): set the layers walls are on first "
+                                  "(LayerMask.getMask(\"Default\"))");
+                self->setAvoidObstacles(avoid);
+            })
         .addProperty("obstacleRadius", &CameraFollow::getObstacleRadius, &CameraFollow::setObstacleRadius)
-        // A layer mask (LayerMask.getMask)
-        .addProperty("obstacleLayers", &CameraFollow::getObstacleLayers, &CameraFollow::setObstacleLayers)
+        // A layer mask (LayerMask.getMask); 0 while avoidObstacles is on is an error
+        .addProperty("obstacleLayers", &CameraFollow::getObstacleLayers,
+            +[](CameraFollow* self, lua_State* L){
+                const int index = lua_gettop(L);
+                if (!lua_isinteger(L, index))
+                    luaL_error(L, "CameraFollow.obstacleLayers: a layer mask (an integer, LayerMask.getMask)");
+                const uint32_t layers = (uint32_t)lua_tointeger(L, index);
+                if (layers == 0 && self->isAvoidObstacles())
+                    luaL_error(L, "CameraFollow.obstacleLayers: 0 (Nothing) leaves Avoid Obstacles nothing to hit: set the layers walls "
+                                  "are on, or turn avoidObstacles off first");
+                self->setObstacleLayers(layers);
+            })
         // Never closer to the target than this; below the offset's length (else an error)
         .addProperty("obstacleMinDistance", &CameraFollow::getObstacleMinDistance,
             +[](CameraFollow* self, lua_State* L){

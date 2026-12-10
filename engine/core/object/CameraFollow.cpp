@@ -219,12 +219,15 @@ uint32_t CameraFollow::getObstacleLayers() const{
 }
 
 std::string CameraFollow::obstacleMinDistanceProblem(float distance) const{
-    const float length = getComponent<CameraFollowComponent>().offset.length();
+    // the cast runs from the pivot (target + lookAtOffset) to the camera (target + offset)
+    const CameraFollowComponent& follow = getComponent<CameraFollowComponent>();
+    const float length = (follow.offset - follow.lookAtOffset).length();
     if (!std::isfinite(distance) || distance < 0.0f)
         return "obstacleMinDistance must be 0 or more";
     if (length > 0.0f && distance >= length){
         char text[200];
-        std::snprintf(text, sizeof(text), "obstacleMinDistance %g is not below the offset's length %g: lower it below %g (or lengthen offset)",
+        std::snprintf(text, sizeof(text), "obstacleMinDistance %g is not below the pivot distance %g (offset - lookAtOffset): lower it below %g "
+                      "(or lengthen offset)",
                       distance, length, length);
         return text;
     }

@@ -53,7 +53,6 @@ namespace jasperengine{
         bool hasCameraTarget = false;   // a useTarget camera's CameraComponent::target
         Vector3 cameraTarget = Vector3(0, 0, 0);
         Vector3 desired = Vector3(0, 0, 0);     // world
-        Vector3 free = Vector3(0, 0, 0);        // world, before obstacle avoidance pulled it in
     };
 
     // A GameObject's world pose now (local TRS composed up its parents)

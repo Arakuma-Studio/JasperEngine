@@ -548,7 +548,8 @@ void editor::InspectorWindow::drawCameraFollowComponent(ComponentType cpType, Sc
     endTable();
 
     // Obstacle Avoidance (Cinemachine's Deoccluder): 3D only
-    if (ImGui::TreeNodeEx("Obstacle Avoidance##camerafollow_avoid", ImGuiTreeNodeFlags_SpanAvailWidth)){
+    if (ImGui::TreeNodeEx("Obstacle Avoidance##camerafollow_avoid",
+                          ImGuiTreeNodeFlags_SpanAvailWidth | (follow.avoidObstacles ? ImGuiTreeNodeFlags_DefaultOpen : 0))){
         RowSettings avoidSettings;
         avoidSettings.help = "Pull the camera in front of what blocks the view of the target (in at once, out over Recover Time). "
                              "3D cameras only; the target's own hierarchy is never an obstacle.";
@@ -578,8 +579,9 @@ void editor::InspectorWindow::drawCameraFollowComponent(ComponentType cpType, Sc
                 drawNote("Avoid Obstacles is 3D only: an orthographic or UI camera ignores it.");
             }else if (follow.obstacleLayers == 0){
                 drawWarning("Layers is Nothing: no obstacle can block the camera. Pick the layers walls are on (Default).");
-            }else if (follow.obstacleMinDistance >= follow.offset.length() && follow.offset.length() > 0.0f){
-                drawWarning("Min Distance is not below the Offset's length: the camera is never pulled in. Lower Min Distance.");
+            }else if ((follow.offset - follow.lookAtOffset).length() > 0.0f &&
+                      follow.obstacleMinDistance >= (follow.offset - follow.lookAtOffset).length()){
+                drawWarning("Min Distance is not below the distance from the look point to the camera (Offset - Look Offset): the camera is never pulled in. Lower Min Distance.");
             }
             if (!stopped){
                 if (follow.obstructed){

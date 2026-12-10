@@ -6,7 +6,7 @@ the camera's Transform never shaken, a game-view screenshot, and the camera foll
 
 import math
 
-from harness import Editor
+from harness import REPO, Editor
 from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Camera Shake"}
@@ -221,6 +221,13 @@ async def test_d2_camera_follow_obstacle_avoidance(ed: Editor):
                  f"obstructed by the Wall: {runtime}")
         ed.check(abs(runtime["distance"] - 3.7) < 0.05 and abs(runtime["desired_distance"] - 8) < 0.01, f"pulled in: {runtime}")
         ed.check(abs(got["transform"]["position"][2] - 3.7) < 0.05, f"the camera in front of the wall: {got['transform']['position']}")
+        # evidence: the Inspector's Obstacle Avoidance foldout ("Obstructed by Wall")
+        await ed.call("select_entities", scene=s["scene"], entities=["Main Camera"])
+        await ed.call("focus_window", window="inspector")
+        await ed.call("wait", frames=3)
+        shots = REPO / "build" / "test-results" / "screenshots"
+        shots.mkdir(parents=True, exist_ok=True)
+        (shots / "camera-follow-obstacle-avoidance-inspector.png").write_bytes(await ed.screenshot("editor", max_width=1600))
         # the wall goes: back out over Recover Time
         await ed.call("set_runtime_property", entity="Wall", component="transform", property="position", value=[0, 100, 4])
         await ed.call("wait", frames=40)
