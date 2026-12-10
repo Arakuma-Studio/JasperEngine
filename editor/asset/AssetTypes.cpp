@@ -98,6 +98,8 @@ namespace {
             {{AssetType::MapSource, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".ldtk", ".tmj", ".tmx"}},
             // Visual Effects (docs/specs/VFX-visual-effects.md R105): their GUID in their JSON, as .titleart
             {{AssetType::VisualEffect, AssetIdentity::InFile, AssetPathBase::Assets, false, false}, {".vfx"}},
+            // Post-processing Profiles (docs/specs/scene-rendering-controls.md R2): the file holds no GUID, its .meta does
+            {{AssetType::PostProcessingProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".postprofile"}},
         };
         return table;
     }

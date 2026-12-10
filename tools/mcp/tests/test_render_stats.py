@@ -1,7 +1,8 @@
 """Draw submission (spec S55, docs/mcp/guide/meshes.md): get_render_stats' counters by kind of pass
 (R7, AC7), GPU Instancing on and off through the project settings (R10, R11: undoable), a
 Mesh's Allow GPU Instancing (set_properties), and
-Lua's Scene:getRenderStats() and Mesh.allowGpuInstancing (R12) in Play. Culling
+Lua's Scene:getRenderStats() and Mesh.allowGpuInstancing (R12) in Play. Render-texture cameras'
+Update Modes (scene-rendering-controls R22, AC10): render_texture_cameras and its next. Culling
 (culling-group-and-simulation-distance AC20-AC22): the `culling` block, the Game view's
 culling_debug drawing and the culling monitors."""
 
@@ -267,3 +268,94 @@ async def test_render_budget_counts_instanced_draws(ed: Editor):
     ed.check(values["draw_calls"] <= values["draw_calls_without_instancing"] - 15, f"the spheres as one draw: {values}")
     message = await ed.call("check_render_budgets", scene=scene, platform="desktop", expect_error=True)
     ed.check("No render budget for desktop" in message, f"desktop has no default: {message}")
+
+
+async def rtt_row(ed: Editor, name: str, frames: int = 3) -> tuple:
+    """(the render_texture_cameras row of the camera named `name`, the stats) after `frames` frames"""
+    await ed.call("wait", frames=frames)
+    stats = await ed.call("get_render_stats", view="game")
+    rows = [row for row in stats.get("render_texture_cameras", []) if row["name"] == name]
+    return (rows[0] if rows else None), stats
+
+
+async def test_render_texture_cameras(ed: Editor):
+    """scene-rendering-controls R22 (AC10): each render-to-texture camera's Update Mode, whether it
+    rendered and why it skipped, and the hint for an Every Frame camera nothing showed for 120 frames"""
+    scene = (await ed.call("create_scene", name="Monitors", type="3D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 0, 10], select=False,
+                  values={"camera": {"target": [0, 0, 0]}})
+    await ed.call("set_main_camera", scene=scene, entity="Main Camera")
+    cam = await ed.call("create_entity", scene=scene, type="camera", name="Monitor Cam", position=[200, 0, 6], select=False,
+                        values={"camera": {"target": [200, 0, 0]}})
+    cam_id = cam["entity_id"]
+    await ed.call("create_entity", scene=scene, type="box", name="Subject", position=[200, 0, 0], select=False)
+    monitor = await ed.call("create_entity", scene=scene, type="box", name="Monitor", position=[0, 0, 0], select=False)
+    await ed.call("set_properties", scene=scene, entity=monitor["entity_id"],
+                  values={"mesh": {"submeshes[0].material.baseColorTexture": {"camera": cam_id}}})
+
+    await ed.call("play", action="start", scene=scene)
+    try:
+        row, stats = await rtt_row(ed, "Monitor Cam", frames=10)
+        ed.check(row is not None, f"a row for the render-to-texture camera: {stats.get('render_texture_cameras')}")
+        ed.check_eq((row["entity"], row["update_mode"], row["rendered"], row["skip_reason"]), (cam_id, "every_frame", True, None),
+                    "Every Frame renders")
+        ed.check_eq(row["frames_without_consumer"], 0, "the monitor is in view")
+        ed.check("next" not in stats or "Monitor Cam" not in stats["next"], f"no hint while it is shown: {stats.get('next')}")
+
+        # nothing shows it any more: after 120 frames the hint names it
+        await ed.call("eval_lua", code="object('Monitor'):setActive(false)")
+        row, stats = await rtt_row(ed, "Monitor Cam", frames=130)
+        ed.check(row["frames_without_consumer"] >= 120, f"frames without a consumer count up: {row}")
+        ed.check_eq((row["rendered"], row["skip_reason"]), (True, None), "Every Frame still renders")
+        ed.check("Monitor Cam" in stats.get("next", "") and "when_visible" in stats.get("next", ""),
+                 f"the hint names the camera and the mode: {stats.get('next')}")
+
+        await ed.call("eval_lua", code="object('Monitor Cam', 'Camera').updateMode = CameraUpdateMode.WHEN_VISIBLE")
+        row, stats = await rtt_row(ed, "Monitor Cam")
+        ed.check_eq((row["update_mode"], row["rendered"], row["skip_reason"]), ("when_visible", False, "no_consumer"),
+                    "When Visible skips it")
+        ed.check("Monitor Cam" not in stats.get("next", ""), f"no hint for a When Visible camera: {stats.get('next')}")
+        await ed.call("eval_lua", code="object('Monitor'):setActive(true)")
+        row, _ = await rtt_row(ed, "Monitor Cam")
+        ed.check_eq((row["rendered"], row["skip_reason"]), (True, None), "rendered again with its monitor in view")
+
+        await ed.call("eval_lua", code="local c = object('Monitor Cam', 'Camera'); c.updateMode = CameraUpdateMode.INTERVAL; "
+                                       "c.updateInterval = 1000")
+        row, _ = await rtt_row(ed, "Monitor Cam")
+        ed.check_eq((row["update_mode"], row["rendered"], row["skip_reason"]), ("interval", False, "interval"), "Interval waits")
+
+        await ed.call("eval_lua", code="object('Monitor Cam', 'Camera').updateMode = CameraUpdateMode.VIA_SCRIPTING")
+        row, _ = await rtt_row(ed, "Monitor Cam")
+        ed.check_eq((row["update_mode"], row["skip_reason"]), ("via_scripting", "not_requested"), "Via Scripting waits for render()")
+
+        await ed.call("eval_lua", code="object('Monitor Cam', 'Camera').enabled = false")
+        row, _ = await rtt_row(ed, "Monitor Cam")
+        ed.check_eq((row["rendered"], row["skip_reason"]), (False, "disabled"), "a disabled camera")
+    finally:
+        await ed.call("play", action="stop")
+
+    # the Inspector's fields, saved only away from their defaults and undoable
+    await ed.call("set_properties", scene=scene, entity=cam_id,
+                  values={"camera": {"updateMode": "interval", "updateInterval": 0.5, "renderShadows": False}})
+    got = (await ed.call("get_entity", scene=scene, entity=cam_id, components=["camera"],
+                         properties=["updateMode", "updateInterval", "renderShadows"]))["components"]["camera"]
+    ed.check_eq((got["updateMode"], got["updateInterval"], got["renderShadows"]), ("interval", 0.5, False), "set_properties")
+    # one undo step (before anything else enters the scene's history: selecting does)
+    await ed.call("undo", scope="scene")
+    got = (await ed.call("get_entity", scene=scene, entity=cam_id, components=["camera"], properties=["updateMode"]))["components"]["camera"]
+    ed.check_eq(got["updateMode"], "every_frame", "undone")
+    await ed.call("redo", scope="scene")
+    # R24: the Inspector's Render Target rows (Interval only in Interval)
+    await ed.call("select_entities", scene=scene, entities=[cam_id])
+    await ed.call("focus_window", window="inspector")
+    await ed.call("wait", frames=3)
+    layout = await ed.call("get_inspector_layout", scene=scene, entities=[cam_id])
+    shown = {row["path"]: row["label"] for row in layout["rows"]
+             if row.get("visible", True) and row.get("component", "").lower() == "camera"}
+    ed.check_eq((shown.get("updateMode"), shown.get("updateInterval"), shown.get("renderShadows")),
+                ("Update Mode", "Interval", "Render Shadows"), f"the Render Target rows: {sorted(shown)}")
+    await ed.call("set_properties", scene=scene, entity=cam_id, values={"camera": {"updateMode": "every_frame"}})
+    await ed.call("wait", frames=3)
+    layout = await ed.call("get_inspector_layout", scene=scene, entities=[cam_id])
+    paths = {row["path"] for row in layout["rows"] if row.get("visible", True) and row.get("component", "").lower() == "camera"}
+    ed.check("updateMode" in paths and "updateInterval" not in paths, f"Every Frame: no Interval row: {sorted(paths)}")

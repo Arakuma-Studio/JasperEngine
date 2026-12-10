@@ -202,6 +202,8 @@ namespace jasperengine {
         // a render target going away (Framebuffer's destructor): the globals holding it take
         // their default texture again (warned)
         static void forgetFramebuffer(const Framebuffer* framebuffer);
+        // a global binds this render target (a When Visible camera's texture: every shader may read it)
+        static bool bindsFramebuffer(const Framebuffer* framebuffer);
         // a texture global whose file could not be loaded (it binds the fallback until it changes)
         static bool hasTextureFailed(int id);
     };

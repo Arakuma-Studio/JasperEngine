@@ -149,6 +149,7 @@ namespace jasperengine::editor {
         PhysicsQuerySettings m_physicsQueries;
         Physics2DNewSceneSettings m_physics2DNewScenes;
         int m_particleWorldBudget = 0;
+        int m_maxDecals = 256;
         ParticleQaSettings m_particleQa;
         procmat::ProcMatQaSettings m_procMatQa;
         vfxedit::VfxQaSettings m_vfxQa;

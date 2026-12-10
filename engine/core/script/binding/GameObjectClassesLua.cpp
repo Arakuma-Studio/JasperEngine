@@ -2444,6 +2444,12 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("slideForward", &Camera::slideForward)
         .addFunction("slideUp", &Camera::slideUp)
         .addProperty("renderToTexture", &Camera::isRenderToTexture, &Camera::setRenderToTexture)
+        // a render-to-texture camera's Update Mode (CameraUpdateMode.*), its Interval in seconds,
+        // Render Shadows, and render(): renders it next frame whatever the mode
+        .addProperty("updateMode", &Camera::getUpdateMode, &Camera::setUpdateMode)
+        .addProperty("updateInterval", &Camera::getUpdateInterval, &Camera::setUpdateInterval)
+        .addProperty("renderShadows", &Camera::isRenderShadows, &Camera::setRenderShadows)
+        .addFunction("render", &Camera::render)
         .addFunction("getFramebuffer", &Camera::getFramebuffer)
         .addFunction("setFramebufferSize", &Camera::setFramebufferSize)
         .addFunction("setFramebufferFilter", &Camera::setFramebufferFilter)
@@ -2458,6 +2464,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getDistanceFromTarget", &Camera::getDistanceFromTarget)
         .addFunction("updateCamera", &Camera::updateCamera)
         .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("CameraUpdateMode")
+        .addVariable("EVERY_FRAME", CameraUpdateMode::EVERY_FRAME)
+        .addVariable("WHEN_VISIBLE", CameraUpdateMode::WHEN_VISIBLE)
+        .addVariable("INTERVAL", CameraUpdateMode::INTERVAL)
+        .addVariable("VIA_SCRIPTING", CameraUpdateMode::VIA_SCRIPTING)
+        .endNamespace();
 
 
     luabridge::getGlobalNamespace(L)

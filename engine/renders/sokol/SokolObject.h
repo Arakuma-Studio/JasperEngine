@@ -242,6 +242,8 @@ namespace jasperengine{
         // the last beginDraw drew nothing because its pipeline (or shader) is still being created
         // or warmed, not because it failed: the object needs no reload (isDrawWaiting)
         bool drawWaiting = false;
+        // the last beginDraw drew with its view variant (isViewDrawn)
+        bool viewDrawn = false;
         // the pipelines made ahead for another variant of the shader (prewarmWith), per type
         struct Prewarmed {
             uint32_t shader;
@@ -423,6 +425,7 @@ namespace jasperengine{
         uint32_t getPipelineSortKey(PipelineType pipType) const;
         bool prewarmWith(ShaderRender* shader);
         bool isDrawWaiting() const;
+        bool isViewDrawn() const;
         static uint32_t getWaitingDrawCount();
         bool endLoad(uint32_t pipelines, const RenderState& state, int msaaSamples = 1);
         // records shader, vertex layout and index type for beginDraw(PipelineState); creates no pipeline

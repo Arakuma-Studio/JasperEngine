@@ -204,6 +204,25 @@ triangles it covers (none: the box holds no surface facing it). Not covered: ski
 terrains, instanced meshes, transparent meshes; a surface moved after the build keeps the decal
 where it was (Lua `DecalProjector(scene, entity):rebuild()`).
 
+## Runtime decals
+
+Impacts, footprints and splats a game makes while it runs are **runtime decals**, not Decal
+Projectors: Lua `Decals.spawn(material, point, normal, size, {lifetime, fade, rotation, permanent,
+maxAngle, scene})` (`jasper://docs/lua-api`), or `edit_decals` in Play (group `rendering_fx`:
+`spawn` at a `point` and `normal` or where a `ray` lands on a collider or Terrain, `remove`,
+`clear`; every call lists the live decals). They land on opaque, unskinned meshes and on Terrain
+(its holes left out; a Terrain World's resident tiles), never on skinned or instanced meshes,
+sprites, voxel volumes or transparent surfaces, and are never saved. `material` is a texture path
+(drawn alpha-blended in the built-in Lit, as a new projector) or a `.material` used by a mesh of
+the scene (the build carries only those). All decals of a material are one mesh, one draw. A decal
+over more than 1,024 vertices is refused; a decal whose surface moves, turns off or goes is removed
+(put one that must follow a moving object on a Decal Projector child of it); a terrain edit removes
+those on the edited area. The pool is Project Settings > Graphics > Decals > Max Decals
+(`decals.max_decals`, 256), capped by a Device Tier's `max_decals` (64 on Low): a full pool
+recycles the oldest decal not `permanent`, and a larger decal of the same material replaces the
+older smaller ones inside it. `get_render_stats` shows `decals` (max, used, recycled) while the
+scene has any; its `next` says when the pool recycles every frame.
+
 ## Property Overrides
 
 Per-object colours or textures over one shared material (Unity's MaterialPropertyBlock, saved

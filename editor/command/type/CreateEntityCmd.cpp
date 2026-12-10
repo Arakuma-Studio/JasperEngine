@@ -30,6 +30,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "object/DecalProjector.h"
 #include "component/LevelComponent.h"
@@ -732,6 +733,11 @@ bool editor::CreateEntityCmd::execute(){
 
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<FogZoneComponent>(entity, {});
+
+    }else if (type == EntityCreationType::POST_PROCESSING_VOLUME){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<PostProcessingVolumeComponent>(entity, {});
 
     }else if (type == EntityCreationType::LEVEL){
 

@@ -28,6 +28,7 @@
 #include "command/type/InputActionsCmd.h"
 #include "command/type/DebugSettingsCmd.h"
 #include "command/type/PhysicsQuerySettingsCmd.h"
+#include "command/type/MaxDecalsSettingsCmd.h"
 #include "titleart/TitleArtSettingsCmd.h"
 #include "command/type/DrawSubmissionSettingsCmd.h"
 #include "command/type/SortingLayersCmd.h"
@@ -997,7 +998,7 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 std::string("The ") + DeviceNames::tierLabel(tier) + " tier's overrides on " + DeviceNames::groupLabel(group) +
                 " (docs/device-tiers.md): an object of cells merged in, null inherits the project's value; caps lower, never raise "
                 "(render_scale, msaa_samples, shadow_quality, shadow_distance, lit_quality, target_frame_rate, max_pixel_lights, "
-                "particle_budget, cavity_samples 4/8/16), texture_quality drops at least, bloom/ssao/volumetrics false turns them off, lod_bias and "
+                "particle_budget, cavity_samples 4/8/16, max_decals), texture_quality drops at least, bloom/ssao/volumetrics false turns them off, lod_bias and "
                 "shadow_lod_bias multiply.",
                 [group, tier](const DeviceSettings& d) { return deviceTierJson(d.tier(group, tier)); },
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
@@ -3315,6 +3316,30 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        // ---- runtime decals (docs/specs/scene-rendering-controls.md R36, R46; Project Settings > Graphics > Decals)
+        {
+            Setting s;
+            s.key = "decals.max_decals";
+            s.type = "int";
+            s.description = "Runtime decals (Decals.spawn, edit_decals) alive at once in a scene, 1..4096 (256); a full pool recycles the "
+                            "oldest non-permanent one. A Device Tier's max_decals caps it. Applies at once.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getMaxDecals()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                long long v;
+                if (!readInt(value, Project::minMaxDecals, Project::maxMaxDecals, v, error)) return false;
+                Project* p = ctx.project();
+                if (apply && static_cast<uint32_t>(v) != p->getMaxDecals()) {
+                    auto* command = new MaxDecalsSettingsCmd(p, p->getMaxDecals(), static_cast<uint32_t>(v));
+                    command->setNoMerge();
+                    if (!p->getProjectCommandHistory()->addCommand(command)) {
+                        error = "Max Decals could not be applied";
+                        return false;
+                    }
+                }
+                return true;
+            };
+            add(s);
+        }
         // the thresholds of the particle checks (S91 R28)
         for (const ParticleQaField& field : particleQaFields()) {
             Setting s;
@@ -5138,6 +5163,7 @@ const Placement placements[] = {
     {"graphics.html_ui_sdf_primitives", "Graphics", "", "HTML UI SDF Primitives", "batching shapes borders box shadows"},
     {"graphics.html_ui_transform_aware_text", "Graphics", "", "HTML UI Transform-Aware Text", "sharp text scale msdf distance field"},
     {"particles.world_budget", "Graphics", "", "World Particle Budget", "particles limit max effects sub-emitters"},
+    {"decals.max_decals", "Graphics", "Decals", "Max Decals", "decals runtime pool limit recycle impacts bullet holes footprints splats"},
     {"particles.qa.overdraw_mobile", "Graphics", "Particle Checks", "Overdraw Layers Mobile", "particles check overdraw fill rate"},
     {"particles.qa.overdraw_web", "Graphics", "Particle Checks", "Overdraw Layers Web", "particles check overdraw fill rate"},
     {"particles.qa.overdraw_desktop", "Graphics", "Particle Checks", "Overdraw Layers Desktop", "particles check overdraw fill rate"},
@@ -5156,6 +5182,8 @@ const Placement placements[] = {
     {"materials.qa.roughness_min_range", "Graphics", "Material Checks", "Roughness Min Range", "procedural material check roughness flat"},
     {"materials.qa.metallic_mid_percent", "Graphics", "Material Checks", "Metallic Mid (%)", "procedural material check metal"},
     {"materials.qa.fix_rounds", "Graphics", "Material Checks", "Fix Rounds", "procedural material check agent"},
+    {"materials.qa.validate_albedo_min_luminance", "Graphics", "Material Checks", "Validate Albedo Min Luminance", "scene view draw mode albedo dark luminance"},
+    {"materials.qa.validate_albedo_max_luminance", "Graphics", "Material Checks", "Validate Albedo Max Luminance", "scene view draw mode albedo bright luminance"},
     {"vfx.reduce_flashing", "Graphics", "Visual Effects", "Reduce Flashing", "visual effect vfx flash photosensitive epilepsy impact frame accessibility"},
     {"vfx.qa.overdraw_mobile", "Graphics", "Visual Effect Checks", "Overdraw Layers Mobile", "visual effect vfx check overdraw fill rate"},
     {"vfx.qa.overdraw_web", "Graphics", "Visual Effect Checks", "Overdraw Layers Web", "visual effect vfx check overdraw fill rate"},

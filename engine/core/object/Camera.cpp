@@ -3,6 +3,7 @@
 
 #include "Camera.h"
 #include <cmath>
+#include <algorithm>
 
 #include "util/Angle.h"
 #include "Engine.h"
@@ -675,6 +676,36 @@ void Camera::setFramebufferFilter(TextureFilter filter){
 	if (camera.renderToTexture){
 		scene->getSystem<RenderSystem>()->updateFramebuffer(camera);
 	}
+}
+
+void Camera::setUpdateMode(CameraUpdateMode mode){
+    getComponent<CameraComponent>().updateMode = mode;
+}
+
+CameraUpdateMode Camera::getUpdateMode() const{
+    return getComponent<CameraComponent>().updateMode;
+}
+
+void Camera::setUpdateInterval(float seconds){
+    if (std::isfinite(seconds))
+        getComponent<CameraComponent>().updateInterval = std::max(seconds, 0.001f);
+}
+
+float Camera::getUpdateInterval() const{
+    return getComponent<CameraComponent>().updateInterval;
+}
+
+void Camera::setRenderShadows(bool renderShadows){
+    getComponent<CameraComponent>().renderShadows = renderShadows;
+}
+
+bool Camera::isRenderShadows() const{
+    return getComponent<CameraComponent>().renderShadows;
+}
+
+void Camera::render(){
+    if (std::shared_ptr<RenderSystem> renderSystem = scene->getSystem<RenderSystem>())
+        renderSystem->requestCameraRender(entity);
 }
 
 void Camera::setTransparencyMode(TransparencyMode mode){

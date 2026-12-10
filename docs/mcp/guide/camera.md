@@ -37,6 +37,28 @@ A camera made by `create_entity` looks down its -Z (`useTarget` false). `camera.
 point) given by `create_entity` values or `set_properties` turns `useTarget` on in the same undo
 step, as Lua's `Camera:setTarget` does, unless the call also sets `useTarget`.
 
+## Render-texture cameras: Update Mode
+
+A camera with `renderToTexture` draws into its texture before the display camera draws, so a mesh,
+sprite, Points or UI image showing that texture shows this frame's image. Its `camera.updateMode`
+says when it renders (`set_properties`, Inspector > Camera > Render Target > Update Mode):
+
+- `every_frame` (default; scenes saved before it): each frame.
+- `when_visible`: when something drawn last frame (by any camera, the Scene or Game view) showed its
+  texture, when a mesh showing it is inside a display camera's frustum this frame (so it never shows
+  a stale image as it comes into view), or when it never rendered. Frustum, not occlusion: a
+  monitor behind a wall still counts. A texture set as a shader global always counts.
+- `interval`: every `camera.updateInterval` seconds of scene time (time scale applies).
+- `via_scripting`: only on the frame after Lua's `camera:render()`, which also forces a render
+  of a camera in another mode.
+
+A skipped frame keeps the last image and costs no pass, shadow map, terrain cut or foliage list.
+`camera.renderShadows` false draws its image without shadows and makes no shadow map for it.
+`get_render_stats` lists each one under `render_texture_cameras` (`update_mode`, `rendered`,
+`skip_reason`: `no_consumer`, `interval`, `not_requested` or `disabled`, `frames_without_consumer`);
+its `next` names an `every_frame` camera nothing showed for 120 frames. HTML UI and video players
+cannot show a camera's texture.
+
 ## Frame order
 
 Each frame, `Scene::update` runs the systems in order. Animations and physics interpolation come

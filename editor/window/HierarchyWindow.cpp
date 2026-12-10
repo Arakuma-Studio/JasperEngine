@@ -658,6 +658,8 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"Effects", "Local Volumetric Fog", ICON_FA_SMOG, T::LOCAL_VOLUMETRIC_FOG, "Local Volumetric Fog", CREATE_IN_3D},
         // a place with its own fog look, blended by the camera's position (docs/specs/S101-vapor.md R27)
         {"Effects", "Fog Zone", ICON_FA_SMOG, T::FOG_ZONE, "Fog Zone", CREATE_IN_3D},
+        // a place with its own post-processing look, Global by default (docs/specs/scene-rendering-controls.md R9)
+        {"Effects", "Post-processing Volume", ICON_FA_FILM, T::POST_PROCESSING_VOLUME, "Post-processing Volume", CREATE_IN_3D},
         {"Effects", "Volumetric Clouds", ICON_FA_CLOUD, T::VOLUMETRIC_CLOUDS, "Volumetric Clouds", CREATE_IN_3D},
         // a mesh decal from the surfaces in its box (docs/specs/decal-projector.md)
         {"Effects", "Decal Projector", ICON_FA_STAMP, T::DECAL_PROJECTOR, "Decal Projector", CREATE_IN_3D},

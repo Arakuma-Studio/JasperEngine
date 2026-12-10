@@ -130,12 +130,15 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
   `io::writeFileAtomic`. Unknown keys are kept on rewrite and reported; a bad value is an error
   naming the field.
 - **R3. Blendable and base-only fields.** Blendable: every Float, Vector3 (colour or vector) field of
-  `PostProcessingSettings` that `getPostProcessingTiers` does not read. Base-only: every Bool, enum,
-  integer and asset field, `renderScale`, `msaaSamples`, the dynamic resolution fields, and every
-  field `getPostProcessingTiers` reads. A profile may hold a base-only field (from a hand edit or
-  `set`); the resolve ignores it and the volume Inspector, `edit_post_processing_profile` and
-  `get_post_processing_status` warn "`<field>` is taken from the scene's settings only: a volume
-  cannot change which passes run".
+  `PostProcessingSettings` but `renderScale` and `dynamicResolutionMinScale`. Base-only: every
+  Bool, enum, integer and asset field, `renderScale`, `msaaSamples` and the dynamic resolution
+  fields. A strength `getPostProcessingTiers` compares against a threshold (exposure, the grade,
+  LUT contribution, the intensities, `pixelateSize`, the film damage amounts) blends, but never
+  across that threshold: an effect the base turns on stays on (the value is kept a hair above
+  it), one the base leaves off keeps the base's value (R6). A profile may hold a base-only field
+  (from a hand edit or `set`); the resolve ignores it and the volume Inspector,
+  `edit_post_processing_profile` and `get_post_processing_status` warn "`<field>` is taken from
+  the scene's settings only: a volume cannot change which passes run".
 - **R4. Resolve.** Each frame, when at least one active volume with a profile exists, the base
   (the scene's settings, including script writes) is copied and the volumes are applied in order of
   ascending priority, ties by entity id: each ticked blendable field is lerped toward the profile's
@@ -144,9 +147,10 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
 - **R5. Display camera.** The resolve uses the scene's main camera (the Game view's and the
   player's camera). The Scene view shows that same resolved look.
 - **R6. Effect off in the base.** A volume's blendable value for an effect whose pass the base
-  settings leave off has no effect; the volume Inspector and `get_post_processing_status` say
-  "`<Effect>` is off in the scene's settings: turn it on there (at zero strength) to let volumes
-  blend it".
+  settings leave off has no effect: the resolve keeps the base's value; the volume Inspector and
+  `get_post_processing_status` say "`<Effect>` is off in the scene's settings: turn it on there (at
+  a strength above zero) to let volumes blend it". Exposure's effect is the colour curve (a tone
+  mapping curve, or an exposure other than 0, in the base).
 - **R7. Consumers.** Every renderer read of the post-processing values (the 18 sites of §3) reads
   the resolved settings when a resolve ran this frame, the scene's otherwise. The pass and variant
   set is always computed from the base.
@@ -162,8 +166,8 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
   Zone's. The R3 and R6 warnings show there.
 - **R10.** Assets > Create > Post-processing Profile. The `.postprofile` Inspector lists the
   blendable fields grouped by effect (Color Grading, Monochrome, Vignette, Chromatic Aberration,
-  CRT, Edge Detect, Cavity, Film Grain, VHS, Film Damage, Sharpen, Bloom, Blur, Depth of Field,
-  Halation, Palette, Glitch) with an override tick per row and All/None per group. Every edit is
+  Pixelate, CRT, Edge Detect, Cavity, Film Grain, VHS, Film Damage, Sharpen, Bloom, Blur, Depth of
+  Field, Halation, Palette, Glitch) with an override tick per row and All/None per group. Every edit is
   one undo step (drags merge); hot reload of an external edit applies on the next frame.
 - **R11.** Gizmo: the Box or Sphere shape and its blend shell, drawn as Fog Zone's; none for Global.
 
@@ -204,8 +208,10 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
   pass or the editor's Scene or Game view in frame N-1, or (b) a consumer that samples its texture
   has world bounds inside a display camera's frustum in frame N (checked before the render-texture
   cameras draw, so a consumer coming into view never shows a stale image), or (c) the camera has
-  never rendered. Consumers: meshes and sprites whose material samples the texture, Points, UI
-  components. A camera texture bound as a shader global counts as always visible.
+  never rendered (or its target was made anew). Consumers: meshes and sprites whose material
+  samples the texture (a texture slot or a shader texture), Points, UI components; in (b) an
+  active, visible Points or UI consumer counts as inside. A camera texture bound as a shader
+  global counts as always visible. The scene's own camera always renders, whatever its mode.
 - **R18. Interval** renders when `updateInterval` seconds of scene time passed since its last
   render (the first frame included); time scale applies, as for Reflection Probes.
 - **R19. Via Scripting** renders only on the frame after `camera:render()`; several calls in one
@@ -246,7 +252,8 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
   -0.5..1 untinted, above 1 red rising to full at 3 (the texture is larger than the view needs).
   Untextured surfaces draw mid grey.
 - **R28. Validate Albedo.** For a dielectric (metallic below 0.5) the albedo's sRGB luminance below
-  the minimum is red, above the maximum blue, else its grey luminance; metals draw dark grey.
+  the minimum is red, above the maximum blue, else its grey luminance; metals (and unlit materials,
+  which have no metallic) draw dark grey.
   Thresholds: Project Settings > Graphics > Material Checks, Validate Albedo Min Luminance (default
   30/255) and Max Luminance (240/255); a change shows on the next frame without a shader rebuild
   being visible to the user.
@@ -254,7 +261,7 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
   bit 63 with the channel in bits 56-59), compiled on first use, only in builds with
   `JE_VIEW_DRAW_MODES` (editor and tests); players compile and ship none of it. The Lit path
   (`mesh.frag`, and library shaders built on it) carries the hook. A shader without it (a custom or
-  library shader that does not run the Lit path, sprites) draws a flat stand-in colour (slate,
+  library shader that does not run the Lit path, a library sprite shader) draws a flat stand-in colour (slate,
   0.25, 0.28, 0.33) and is listed (R31). Play shows Shaded, as the existing modes do.
 
 **Editor UX**
@@ -276,7 +283,7 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
   -Z along `-normal`, `size` a number (square, depth = size) or a Vector3 (width, height, depth).
   Options: `rotation` (degrees about the normal, 0), `lifetime` (seconds of scene time, 0 = until
   recycled), `fade` (seconds at the end of the lifetime, 0), `permanent` (false), `maxAngle` (80),
-  `scene` (Lua: default the calling script's scene). `material` is a material asset path, or a
+  `scene` (Lua: default `Engine.scene`; Deviations). `material` is a material asset path (on a mesh of the running scenes), or a
   texture path that gets the projector's default look (built-in Lit, alpha blended). It returns
   an integer handle, or nil (with a reason in the log) when nothing can receive it.
 - **R33. Clipping on a job.** The main thread gathers the receivers' triangles in the decal's
@@ -412,7 +419,7 @@ print(scene.resolvedPostProcessing.exposure)
 | AC8 | R16-R20 | `RenderTextureCameraGpu.*`: per mode, the count of `"camera rtt"` passes per frame; When Visible renders on the frame its monitor enters the frustum (the read-back shows the new image that frame) and not while it is outside; Interval renders every `updateInterval`; Via Scripting only after `render()` |
 | AC9 | R21 | `RenderTextureCameraGpu.RenderShadowsOffDrawsNoShadow`: a caster's shadow shows in the target with it on and not with it off; no shadow pass for that camera |
 | AC10 | R22 | MCP `test_render_stats.py`: `render_texture_cameras` rows and skip reasons; the `next` hint after 120 frames with no consumer |
-| AC11 | R23, R15 | `LuaCamera` tests of the fields and `render()`; `CameraFramebuffer` field round trip; old scenes default Every Frame |
+| AC11 | R23, R15 | `LuaCamera` tests of the fields and `render()`; `StreamComponent.CameraUpdateModeRoundTrip` (field round trip, old scenes default Every Frame) |
 | AC12 | R25-R29 | `MaterialChannelViewGpu.*`: per mode a golden (`material_view_<key>`), on glcore and Vulkan; Mipmaps blue near, red far; Validate Albedo red/blue/grey for three albedos; a shader without the hook draws slate |
 | AC13 | R29 | `ModuleUsage`/player build check: the player library has no `MATERIAL_CHANNEL_VIEW` string; `tools/build.sh web` and `android` build |
 | AC14 | R30, R31 | MCP `test_meshes.py`: each key accepted, a screenshot differs from Shaded, `next` names a stand-in shader; workspace keeps the mode by name |
@@ -447,4 +454,106 @@ print(scene.resolvedPostProcessing.exposure)
 
 ## Deviations (implementation)
 
-- None yet.
+- **Part B, R17 (b)**: the up-front pre-test checks a mesh's world bounds against the display
+  cameras (the scene's, and the editor's Scene views); a Points or UI consumer has no bounds the
+  pre-test can use cheaply, so one that is active and visible counts as inside. The stamp also
+  covers a material's shader textures (`setShaderTexture`), which `samplesCameraTarget` does not
+  look at. The scene's own camera (`getDisplayCamera`/`getFrameCamera`) is never skipped.
+- **Part B, AC11**: the field round trip is `StreamComponent.CameraUpdateModeRoundTrip` (the codec
+  lives in the editor), not a `CameraFramebuffer` test.
+- **Part B, AC8 and R49**: the bookkeeping is timed inside `RenderSystem` (the Update Mode pass
+  before the camera loop, pre-test included; `getRenderTextureCameraBookkeepingMs`) and printed by
+  `RenderTextureCameraGpu.WhenVisibleBookkeepingBench`.
+- **Part C, D8 (thresholds and the hook record)**: the Validate Albedo range and whether the
+  material has a base colour texture (Mipmaps' "untextured") travel in the material block's
+  `foliageTransmission`, which no channel reads (`includes/material_channel_view.glsl`
+  `materialChannelUnpack`); an unlit variant's block has no room, so an unlit material uses the
+  default range, counts as textured when it has UVs, and Validate Albedo draws it dark grey (no
+  metallic to judge). "Records the shader as lacking it" is one test both sides make:
+  `ShaderVariantCompiler::hasMaterialChannelHook` looks for mesh.frag's marker in the fragment
+  sources; the compiler then defines `MATERIAL_CHANNEL_VIEW_STANDIN`, and
+  `RenderSystem::getMaterialChannelStandIns` lists the scene's custom shaders without it, so R31's
+  `next` is right before the first frame draws. The built-in Sprite and other built-in unlit meshes
+  run mesh.frag and show their values; only library and custom shaders draw slate.
+- **Part C, R30**: the Mipmaps and Validate Albedo legends are drawn in the Scene view's top-left
+  corner, under the toolbar's Draw Mode combo (as the LOD Level legend is drawn in a corner).
+- **Part C, AC13**: a player built with the runtime shader compiler embeds `engine/shaderlib`
+  as text, so mesh.frag's hook and `includes/material_channel_view.glsl` are in it as
+  `vertex_color_view.glsl` already is; no player builds or ships the variant. The C++ (the
+  compiler's defines, main wrapping and hook test, `RenderSystem`'s view code) compiles only
+  under `JE_VIEW_DRAW_MODES` (editor and the unit-test engine, `engine/CMakeLists.txt`), which is
+  what is checked, by building `web` and `android`.
+- **Part C, API**: `RenderSystem::isVertexColorViewPending` is `isViewVariantPending` (both view
+  variants share one cache, `viewVariants`).
+- **Part A, R3 and AC2**: the spec first made every field `getPostProcessingTiers` reads base-only.
+  That function reads exposure, every grade field, LUT contribution, monochrome intensity and every
+  effect's intensity (each against a zero threshold), which would leave a volume nothing but tints
+  and radii, against R8 and AC4 (a volume's exposure darkens the frame). Those strengths blend; the
+  resolve keeps each on the side of its threshold the base has it on and leaves an effect the base
+  turns off at the base's values, so `getPostProcessingTiers` of the resolved settings equals the
+  base's (`PostProcessingResolve.BlendableFieldsNeverChangeThePassSet` checks every blendable field
+  at both range ends over three bases). R6's message says "at a strength above zero" (zero strength
+  is off as far as the passes go).
+- **Part A, R10**: Pixelate has a group of its own (pixelateSize is blendable); the base-only
+  switches without an effect (FXAA, dither, render scale, MSAA, dynamic resolution) are listed under
+  "Rendering" when a profile holds them.
+- **Part A, R12, R13**: `scene.resolvedPostProcessing` and `get_post_processing_status`'s
+  `resolved` return the renderer's own resolve of its last frame (`RenderSystem::
+  getPostProcessingResolve`, with its colour LUT's gating), the scene's settings when none ran;
+  `volumes` and the warnings are worked out at the game camera when asked.
+- **Part A, R8**: the throttle reads real time (the engine's clocks stand still at edit time and in
+  a paused Play): a rebake at most every 1/15 s while the LUT inputs move, so the bake of the final
+  values follows the last change within 67 ms plus a frame. `RenderSystem::setPostLutClock` gives
+  tests their own clock (`PostProcessingVolumeGpu` steps it 1/60 s a frame).
+- **Part D, R32 (scene)**: the runtime has no "calling script" a Lua function can ask for its
+  scene, so `options.scene` defaults to `Engine.scene` (the main scene), as `VisualEffect.spawn`'s
+  does; `Decals.clear` and `Decals.count` take the same default.
+- **Part D, R32 (material)**: a `.material` path must be on a mesh of the running scenes
+  (`MeshSystem::findLinkedMaterial`, `Material.load`'s rule): a game's build carries only the
+  materials its scenes use. Anything else is taken as a texture path on the projector's look.
+- **Part D, R32, R33 (refusals)**: the spawn returns nil at once for what the gather knows (no
+  receiver in the box, skinned only, a terrain footprint past the vertex cap, a full pool of
+  permanent decals, bad values); a clip that covers no facing surface or more than 1,024 vertices is
+  known only when the job comes back, so that decal is dropped then with the warning (`isAlive`
+  false). Without a job system the clip runs in the spawn and these return nil too.
+- **Part D, R35, D9 (the buffer)**: each material's mesh keeps a power-of-two capacity of vertices
+  and 32-bit indices, the tail filled with copies of its first vertex and triangles of no area, so
+  a change (a spawn, a removal, a fade) rewrites the DYNAMIC buffers in place once per frame; a
+  mesh outgrowing its capacity is loaded again larger. The mesh is rebuilt from its decals (not
+  compacted in place) on each frame it changed.
+- **Part D, R36 (pool)**: the pool is per scene (each scene holds up to Max Decals). Low tiers get
+  Max Decals 64 by default (R49's "Low tiers should cap Max Decals"); the key is `max_decals`, the
+  Project Settings key `decals.max_decals`, `project.yaml`'s `maxDecals` and game.json's `maxDecals`
+  (written only when not 256).
+- **Part D, R41 (terrain edits)**: an edit's texel rectangle (heights or holes; paint and density
+  move no surface) is turned into terrain-local x and z with a texel of margin and tested against
+  each terrain decal's footprint; a Terrain World's rectangle is taken in its lattice's samples
+  (holes in its hole texels).
+- **Part D, R44**: `get_render_stats` reads the decals of the scene it reports (the selected scene,
+  the played one in Play); "recycled in each of the last 30 frames" counts MeshSystem updates.
+- **Part D, R45**: `edit_decals` lives in its own module ("Runtime decals", `DecalTools.cpp`); its ray
+  looks 10,000 units; `normal` defaults to up; a clear, removals and a spawn in one call run in that
+  order, after every argument is checked.
+- **Part B, R49 (the pre-test's scan)**: walking every mesh's materials each frame cost 0.28 ms for 4
+  cameras over 5,000 meshes. The meshes sampling a target are kept between frames and scanned again
+  only when a texture came to show a render target (`Texture::getFramebufferLinkRevision`: made,
+  set or copied with one), the meshes are not as many, or the targets changed: 0.002 ms a frame.
+- **Part C, R29 (a view that cannot be made)**: the material carries the packed view values only
+  when the draw really uses the view variant (`ObjectRender::isViewDrawn`); a shaded stand-in drawn
+  because the variant failed reads the material as it is (no transmission glow).
+- **Part C, D8 (bindings)**: the material view samples the occlusion and emissive maps before the
+  lighting does, so its GL texture-sampler pairs come in another order. A pair's place is internal
+  to the shader (`SokolShader` binds textures and samplers by slot), so `sameLodFadeBindings`
+  compares the pairs as a set; the LOD fade variant's check is the same rule.
+- **Part D, R34 (released model bytes)**: a receiver whose cooked model's CPU bytes a player freed is
+  read back (`ModelCpuData::ensure`); when the file cannot give them, the spawn logs an error naming
+  the fix (Read/Write in the model's import settings) and skips that receiver.
+- **Part D, D9 (the capacity's tail)**: the unused tail of a material's buffers is at most the live
+  part (capacities double): copies of one vertex and zero-area triangles, which cost index fetches
+  and primitive set-up but no fragments: for 256 decals of about 60 vertices, at most about 15,000
+  vertices (720 KB with 48-byte vertices) and the same number of culled triangles a draw.
+- **AC21 (measured on the rendering build box, 16 vCPU, release)**: `PostProcessingScene::resolve`
+  of 16 volumes 0.0047 ms (budget 0.05); `RenderTextureCameraGpu.WhenVisibleBookkeeping` 0.0022 ms
+  a frame, worst 0.0053 (budget 0.1); `RuntimeDecals.Bench` gather 0.330 ms on the main thread
+  (budget 0.5) and clip 1.084 ms on a worker (budget 2) for a 1 m decal over a 10,000-triangle mesh
+  and a terrain (238 vertices).

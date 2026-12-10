@@ -19,12 +19,16 @@
 
 #include "DocumentFile.h"
 #include "PostProcessingPresets.h"
+#include "PostProcessingProfileAssets.h"
 #include "Project.h"
 #include "StreamMigrations.h"
 #include "StreamPreserved.h"
 #include "command/CommandNames.h"
 #include "command/type/AddChildSceneCmd.h"
 #include "command/type/DeleteFileCmd.h"
+#include "command/type/LinkPostProcessingProfileCmd.h"
+#include "command/type/PostProcessingProfileAssetCmd.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/RemoveChildSceneCmd.h"
 #include "command/type/SceneNameCmd.h"
@@ -35,6 +39,8 @@
 #include "lighting/ExtractSun.h"
 #include "pool/ShaderPool.h"
 #include "render/FogResolve.h"
+#include "render/PostProcessingProfile.h"
+#include "render/PostProcessingResolve.h"
 #include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/CubeLut.h"
@@ -49,6 +55,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -2095,8 +2102,334 @@ void listPostProcessingPresetsTool(const CallPtr& call) {
     call->ok(text, Json{{"presets", presets}, {"current", current}});
 }
 
+// ------------------------------------------------------------------ Post-processing Volumes and Profiles
+
+const char* postVolumeShapeName(PostProcessingVolumeShape shape) {
+    switch (shape) {
+        case PostProcessingVolumeShape::GLOBAL: return "global";
+        case PostProcessingVolumeShape::BOX: return "box";
+        case PostProcessingVolumeShape::SPHERE: return "sphere";
+    }
+    return "global";
+}
+
+// the ticked fields of a profile by snake name, as get_scene_settings shows post_processing values
+Json postProfileFieldsJson(const PostProcessingProfileData& data, Project* project) {
+    Json fields = Json::object();
+    for (size_t i = 0; i < PostFields::count(); i++) {
+        if (!data.isSet(i)) continue;
+        const PostProcessingSettings::Field& field = *PostFields::info(i).field;
+        fields[field.snakeName] = postProcessingFieldToJson(data.values, field, project);
+    }
+    return fields;
+}
+
+Json postProfileUsersJson(const postprofiles::PostProfileUsers& users) {
+    Json list = Json::array();
+    for (const postprofiles::PostProfileUser& user : users.open)
+        list.push_back({{"scene", user.sceneId}, {"scene_name", user.sceneName}, {"entity", (uint64_t)user.entity}});
+    for (const std::string& file : users.closedFiles)
+        list.push_back({{"file", file}});
+    return list;
+}
+
+std::string postProfileList(const Project& project) {
+    std::string paths;
+    for (const postprofiles::ProjectPostProfile& profile : postprofiles::listProjectProfiles(project))
+        paths += (paths.empty() ? "" : ", ") + profile.path;
+    return paths.empty() ? std::string("none") : paths;
+}
+
+// the warnings (R3, R6) joined for `next`, each once
+void appendPostWarnings(std::vector<std::string>& out, const std::vector<std::string>& warnings) {
+    for (const std::string& warning : warnings)
+        if (std::find(out.begin(), out.end(), warning) == out.end()) out.push_back(warning);
+}
+
+std::string joinPostWarnings(const std::vector<std::string>& warnings) {
+    std::string text;
+    for (const std::string& warning : warnings) text += (text.empty() ? "" : " ") + warning;
+    return text;
+}
+
+// where the display camera is: the Game view's (the game's) camera (R5)
+Vector3 postDisplayCamera(Project* project, SceneProject* scene) {
+    return FogScene::cameraPosition(scene->scene, project->getGameCamera(scene->id));
+}
+
+// apply_post_processing_preset {entity}: link (or unlink) a Post-processing Volume's profile
+void applyPostVolumeProfile(const CallPtr& call, Project& project, SceneProject& scene) {
+    const Json& args = call->args();
+    std::string error;
+    const Entity entity = McpRefs::resolveEntity(&scene, args["entity"], error);
+    if (entity == NULL_ENTITY) {
+        call->fail(error);
+        return;
+    }
+    const std::string name = scene.scene->getEntityName(entity);
+    if (!scene.scene->isComponentRegistered<PostProcessingVolumeComponent>() ||
+        !scene.scene->findComponent<PostProcessingVolumeComponent>(entity)) {
+        call->fail("\"" + name + "\" has no Post-processing Volume: create_entity {type: \"post_processing_volume\"}, or drop entity "
+                   "to set the scene's own post-processing.");
+        return;
+    }
+    const bool unlink = args.value("unlink", false);
+    if (unlink == args.contains("preset")) {
+        call->fail("Pass preset (a preset, a Look or a .postprofile path) or unlink: true, not both.");
+        return;
+    }
+    if (unlink) {
+        Command* cmd = LinkPostProcessingProfileCmd::unlink(&project, scene.id, {entity}, error);
+        if (!cmd) {
+            if (!error.empty()) call->fail(error + ".");
+            else call->ok("The Post-processing Volume of " + name + " has no profile: nothing changed.", {{"changed", false}});
+            return;
+        }
+        if (!runSceneCommand(scene.id, cmd, error)) {
+            call->fail(error);
+            return;
+        }
+        call->ok("Unlinked the profile of the Post-processing Volume " + name + " (one undo step): it blends nothing now.",
+                 {{"changed", true}, {"entity", (uint64_t)entity}, {"profile", nullptr}});
+        return;
+    }
+    const std::string preset = args.value("preset", std::string());
+    const postprofiles::ResolvedPostProfile profile = postprofiles::resolveProfileName(project, preset);
+    if (!profile.ok) {
+        call->fail("Unknown post-processing profile: " + profile.error + ". Presets: " + postPresetIdsText() + "; project profiles: " +
+                   postProfileList(project) + ".");
+        return;
+    }
+    Command* cmd = LinkPostProcessingProfileCmd::link(&project, scene.id, {entity}, preset, error);
+    if (!cmd) {
+        if (!error.empty()) call->fail(error + ".");
+        else call->ok(name + " already uses " + profile.path + ": nothing changed.", {{"changed", false}, {"profile", profile.path}});
+        return;
+    }
+    if (!runSceneCommand(scene.id, cmd, error)) {
+        call->fail(error);
+        return;
+    }
+    const size_t users = postprofiles::profileUsers(project, profile.assetPath).count();
+    std::string text = "Linked the Post-processing Volume " + name + " to " + profile.path;
+    if (profile.needsCopy) text += " (the project's new copy of the " + profile.presetId + " preset)";
+    text += " (one undo step). Used by " + std::to_string(users) + ".";
+    Json data = {{"changed", true}, {"entity", (uint64_t)entity}, {"profile", profile.path}, {"created", profile.needsCopy},
+                 {"used_by", users}, {"fields", postProfileFieldsJson(profile.data, &project)}};
+    std::vector<std::string> next;
+    appendPostWarnings(next, PostProcessingScene::profileWarnings(scene.scene, profile.data));
+    if (users > 1)
+        next.push_back("\"" + profile.path + "\" is used by " + std::to_string(users) + " volumes: edit_post_processing_profile {path: \"" +
+                       profile.path + "\", set} changes all of them; for this one only, edit_post_processing_profile {path: <new "
+                       ".postprofile>, from: {profile: \"" + profile.path + "\"}} and link the copy here.");
+    if (!next.empty()) data["next"] = joinPostWarnings(next);
+    call->ok(text, data);
+}
+
+// the project file edit_post_processing_profile's `path` names: project- or assets-relative, under the assets folder
+bool postProfileFile(Project& project, const std::string& given, std::string& projectRelative, bool& exists, std::string& error) {
+    if (!PostProcessingProfileIO::isProfilePath(given)) {
+        error = "path must be a .postprofile file (\"PostProcessingProfiles/cave.postprofile\"); presets and Looks are copied with "
+                "from: {preset}.";
+        return false;
+    }
+    const fs::path root = project.getProjectPath().lexically_normal();
+    const fs::path assets = project.getAssetsPath().lexically_normal();
+    fs::path file = (root / FileUtils::pathFromUtf8(given)).lexically_normal();
+    std::error_code ec;
+    const auto inside = [](const fs::path& path, const fs::path& folder) {
+        const std::string relative = FileUtils::pathToGenericUtf8(path.lexically_relative(folder));
+        return !relative.empty() && relative.rfind("..", 0) != 0;
+    };
+    if (!inside(file, assets) || (!fs::is_regular_file(file, ec) && fs::is_regular_file(assets / FileUtils::pathFromUtf8(given), ec)))
+        file = (assets / FileUtils::pathFromUtf8(given)).lexically_normal();
+    if (!inside(file, assets)) {
+        error = "path must be inside the project's assets folder.";
+        return false;
+    }
+    projectRelative = FileUtils::pathToGenericUtf8(file.lexically_relative(root));
+    exists = fs::is_regular_file(file, ec);
+    return true;
+}
+
+// edit_post_processing_profile's `from`: the profile a new file starts as
+bool postProfileFrom(Project& project, const Json& from, const std::string& path, PostProcessingProfileData& data, std::string& error) {
+    const std::string stem = fs::path(FileUtils::pathFromUtf8(path)).stem().generic_string();
+    if (!from.is_object() || (int)from.contains("preset") + (int)from.contains("scene") + (int)from.contains("profile") != 1) {
+        error = "from takes one of preset (a preset or Look id), scene (the scene's settings, every blendable field ticked) or profile "
+                "(a .postprofile path).";
+        return false;
+    }
+    if (from.contains("preset")) {
+        const std::string id = from["preset"].is_string() ? from["preset"].get<std::string>() : from["preset"].dump();
+        const PostProcessingPreset* preset = findPostProcessingPreset(id);
+        if (!preset) {
+            error = "No post-processing preset \"" + id + "\". The presets: " + postPresetIdsText() + ".";
+            return false;
+        }
+        data = PostProcessingProfileData::fromSettings(preset->settings, preset->name);
+        return true;
+    }
+    if (from.contains("profile")) {
+        const std::string name = from["profile"].is_string() ? from["profile"].get<std::string>() : from["profile"].dump();
+        const postprofiles::ResolvedPostProfile source = postprofiles::resolveProfileName(project, name);
+        if (!source.ok) {
+            error = "from.profile: " + source.error + ".";
+            return false;
+        }
+        data = source.data;
+        data.name = stem;
+        return true;
+    }
+    SceneProject* scene = McpRefs::resolveScene(&project, from["scene"], error);
+    if (!scene || !scene->scene) {
+        if (scene) error = McpRefs::notOpenError(&project, *scene);
+        return false;
+    }
+    data = PostProcessingProfileData::allBlendable(scene->scene->getPostProcessing(), stem);
+    return true;
+}
+
+void editPostProcessingProfileTool(const CallPtr& call) {
+    const Json& args = call->args();
+    Project& project = *call->ctx().project();
+    std::string error;
+    std::string path;
+    bool exists = false;
+    if (!postProfileFile(project, args.value("path", std::string()), path, exists, error)) {
+        call->fail(error);
+        return;
+    }
+    const bool creating = args.contains("from");
+    if (creating && exists) {
+        call->fail("\"" + path + "\" exists: drop from to edit it, or create another path.");
+        return;
+    }
+    if (!creating && !exists) {
+        call->fail("No post-processing profile at \"" + path + "\": pass from ({preset}, {scene} or {profile}) to create it. Project "
+                   "profiles: " + postProfileList(project) + ".");
+        return;
+    }
+    PostProcessingProfileData before;
+    PostProcessingProfileData data;
+    if (creating) {
+        if (!postProfileFrom(project, args["from"], path, data, error)) {
+            call->fail(error);
+            return;
+        }
+    } else {
+        std::ifstream in(project.getProjectPath() / FileUtils::pathFromUtf8(path), std::ios::binary);
+        if (!in) {
+            call->fail("\"" + path + "\" does not read.");
+            return;
+        }
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string why;
+        if (!PostProcessingProfileIO::parse(text, before, &why)) {
+            call->fail("\"" + path + "\" is not a post-processing profile (" + why + "): fix it, or create another path with from.");
+            return;
+        }
+        data = before;
+    }
+
+    // set: fields by camelCase or snake_case name, values as get_scene_settings shows them; name, description
+    std::vector<std::string> changedFields;
+    if (args.contains("set")) {
+        const Json& set = args["set"];
+        for (auto it = set.begin(); it != set.end(); ++it) {
+            if (it.key() == "name" || it.key() == "description") {
+                if (!it.value().is_string()) {
+                    call->fail("set." + it.key() + " must be a string.");
+                    return;
+                }
+                (it.key() == "name" ? data.name : data.description) = it.value().get<std::string>();
+                continue;
+            }
+            size_t index = 0;
+            if (!PostFields::find(it.key(), index)) {
+                call->fail("set: '" + it.key() + "' is not a post-processing field; the fields are get_scene_settings' "
+                           "post_processing.<field> (e.g. exposure, vignette_intensity, bloom_tint).");
+                return;
+            }
+            if (!PostProcessingProfileIO::readFieldJson(it.value().dump(), index, data.values, &error)) {
+                call->fail("set: " + error + ".");
+                return;
+            }
+            data.set.set(index);
+            changedFields.push_back(PostFields::info(index).field->snakeName);
+        }
+    }
+    if (args.contains("clear")) {
+        for (const Json& item : args["clear"]) {
+            const std::string name = item.is_string() ? item.get<std::string>() : item.dump();
+            size_t index = 0;
+            if (!PostFields::find(name, index)) {
+                call->fail("clear: '" + name + "' is not a post-processing field.");
+                return;
+            }
+            data.clear(index);
+        }
+    }
+
+    const std::string assetPath = FileUtils::pathToGenericUtf8(
+        (project.getProjectPath() / FileUtils::pathFromUtf8(path)).lexically_normal().lexically_relative(project.getAssetsPath().lexically_normal()));
+    Command* cmd = creating ? PostProcessingProfileAssetCmd::create(&project, assetPath, data)
+                            : PostProcessingProfileAssetCmd::edit(&project, assetPath, before, data);
+    bool changed = false;
+    if (cmd) {
+        if (!runProjectCommand(&project, cmd, error, "Could not write " + path + ".")) {
+            call->fail(error);
+            return;
+        }
+        changed = true;
+    }
+
+    const postprofiles::PostProfileUsers users = postprofiles::profileUsers(project, assetPath);
+    Json result = {{"path", path}, {"created", creating}, {"changed", changed}, {"name", data.name}, {"description", data.description},
+                   {"fields", postProfileFieldsJson(data, &project)}, {"users", postProfileUsersJson(users)}, {"used_by", users.count()}};
+    // R3 for any scene; R6 against the scene of its first open user (the base it blends over)
+    std::vector<std::string> next;
+    SceneProject* userScene = users.open.empty() ? nullptr : project.getScene(users.open.front().sceneId);
+    if (userScene && userScene->scene) {
+        appendPostWarnings(next, PostProcessingScene::profileWarnings(userScene->scene, data));
+    } else {
+        for (size_t index : data.baseOnlyFields()) next.push_back(PostFields::baseOnlyWarning(index));
+    }
+    if (users.count() == 0)
+        next.push_back("apply_post_processing_preset {entity, preset: \"" + path + "\"} links it to a Post-processing Volume "
+                       "(create_entity {type: \"post_processing_volume\"}).");
+    if (!next.empty()) result["next"] = joinPostWarnings(next);
+    std::string text = std::string(creating ? "Created" : (changed ? "Edited" : "Unchanged:")) + " the post-processing profile " + path;
+    if (!changedFields.empty()) {
+        text += " (set";
+        for (const std::string& field : changedFields) text += " " + field;
+        text += ")";
+    }
+    text += changed ? "; one undo step." : ".";
+    text += " " + std::to_string(data.set.count()) + " fields ticked; used by " + std::to_string(users.count()) + ".";
+    call->ok(text, result);
+}
+
 void applyPostProcessingPresetTool(const CallPtr& call) {
     Project* project = call->ctx().project();
+    if (call->args().contains("entity")) {
+        SceneProject* scene = sceneArg(call);
+        if (!scene) return;
+        if (!scene->scene) {
+            call->fail(McpRefs::notOpenError(project, *scene));
+            return;
+        }
+        applyPostVolumeProfile(call, *project, *scene);
+        return;
+    }
+    if (call->args().value("unlink", false)) {
+        call->fail("unlink is for a Post-processing Volume: pass its entity.");
+        return;
+    }
+    if (!call->args().contains("preset")) {
+        call->fail("preset is required: a preset id (list_post_processing_presets).");
+        return;
+    }
     const std::string id = call->args().value("preset", std::string());
     const PostProcessingPreset* preset = findPostProcessingPreset(id);
     if (!preset) {
@@ -2264,6 +2597,36 @@ void getPostProcessingStatusTool(const CallPtr& call) {
                      {"world_samples", cavitySamples}, {"normals", cavity.normals}, {"added_prepass", cavity.addedPrepass},
                      {"draws", cavity.draws}};
     if (render) out["debug"] = postDebugJson(*render);
+    // Post-processing Volumes (R12): those weighing anything at the display camera, and with
+    // resolved the blended values and where each comes from; next carries R3 and R6
+    const Vector3 camera = postDisplayCamera(project, scene);
+    Json volumes = Json::array();
+    std::vector<std::string> warnings;
+    for (const PostVolumeState& state : PostProcessingScene::volumeStates(scene->scene, camera)) {
+        if (!(state.weight > 0.0f)) continue;
+        const std::string profilePath = state.profileKey.empty() ? std::string() : postprofiles::projectPathOfKey(*project, state.profileKey);
+        volumes.push_back({{"entity", (uint64_t)state.entity}, {"name", scene->scene->getEntityName(state.entity)},
+                           {"shape", postVolumeShapeName(state.shape)}, {"priority", state.priority},
+                           {"weight", McpValues::number(state.weight)}, {"profile", profilePath.empty() ? Json(nullptr) : Json(profilePath)}});
+        if (const std::shared_ptr<const PostProcessingProfileData> profile = PostProcessingProfileLibrary::get(state.profileKey))
+            appendPostWarnings(warnings, PostProcessingScene::profileWarnings(scene->scene, *profile));
+    }
+    out["volumes"] = volumes;
+    if (call->args().value("resolved", false)) {
+        // what the renderer's last frame read (its own resolve, its LUT's gating), the scene's
+        // settings when no volume resolved there
+        const PostProcessingResolve* resolve = render ? render->getPostProcessingResolve() : nullptr;
+        const PostProcessingSettings& values = resolve ? resolve->resolved : settings;
+        Json resolved = Json::object();
+        for (size_t i = 0; i < PostFields::count(); i++) {
+            if (!PostFields::isBlendable(i)) continue;
+            const PostProcessingSettings::Field& field = *PostFields::info(i).field;
+            resolved[field.snakeName] = {{"value", postProcessingFieldToJson(values, field, project)},
+                                         {"source", postFieldSourceName(resolve ? resolve->source[i] : NULL_ENTITY)}};
+        }
+        out["resolved"] = resolved;
+    }
+    if (!warnings.empty()) out["next"] = joinPostWarnings(warnings);
     char text[256];
     std::snprintf(text, sizeof(text), "\"%s\": %s, uber pass %s, render scale %.2f applied", scene->name.c_str(),
                   tiers.tailColor ? "in-shader colour" : "no in-shader colour", tiers.uber ? "on" : "off", applied);
@@ -2282,6 +2645,7 @@ void getPostProcessingStatusTool(const CallPtr& call) {
         if (cavity.active) message += std::string(", normals ") + cavity.normals + (cavity.addedPrepass ? ", added pre-pass" : "");
         message += ")";
     }
+    if (!volumes.empty()) message += "; " + std::to_string(volumes.size()) + " Post-processing Volume(s) blending at the camera";
     call->ok(message + ".", out);
 }
 
@@ -2567,9 +2931,7 @@ void registerSceneTools(McpRegistry& registry) {
         tool.name = "list_post_processing_presets";
         tool.title = "List Post-processing Presets";
         tool.description =
-            "Post-processing presets (none, mobile, mobile_adaptive, console, stylised, crt_retro, film, vhs): id, name, "
-            "description, the post_processing fields each sets, estimated cost. current: the scene's preset (null = custom), "
-            "settings and cost; in play also applied.";
+            "The post-processing presets and their costs; current: the scene's preset (null = custom).";
         tool.inputSchema = object({{"scene", sceneRef()}});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -2582,11 +2944,14 @@ void registerSceneTools(McpRegistry& registry) {
         tool.title = "Apply Post-processing Preset";
         tool.description =
             "Replace the scene's post_processing with a preset (list_post_processing_presets) in one undo step; "
-            "fine-tune with set_scene_settings post_processing.<field>.";
+            "fine-tune with set_scene_settings post_processing.<field>. entity: a Post-processing Volume to link instead "
+            "(a Look or .postprofile too); unlink drops its link.";
         tool.inputSchema = object({
             {"preset", string("Preset id or name, e.g. \"mobile\".")},
-            {"scene", sceneRef()}
-        }, {"preset"});
+            {"scene", sceneRef()},
+            {"entity", entityRef()},
+            {"unlink", boolean("")}
+        });
         tool.annotations.idempotent = true;
         tool.handler = applyPostProcessingPresetTool;
         registry.addTool(std::move(tool));
@@ -2614,8 +2979,12 @@ void registerSceneTools(McpRegistry& registry) {
         tool.description =
             "What the scene's renderer applies now: tail_color, uber, uber_features, render_scale (settings) and "
             "render_scale_applied, passes (estimate), dynamic_resolution {enabled, running, idle, scale, source gpu|frame, "
-            "smoothed_ms, target_ms, saturated_low, ineffective, accepted_changes, probe_seconds}, debug pins.";
-        tool.inputSchema = object({{"scene", sceneRef()}});
+            "smoothed_ms, target_ms, saturated_low, ineffective, accepted_changes, probe_seconds}, debug pins, the "
+            "Post-processing Volumes blending at the game camera.";
+        tool.inputSchema = object({
+            {"scene", sceneRef()},
+            {"resolved", withDefault(boolean("Each blendable field's value at the game camera and its source."), false)}
+        });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
         tool.handler = getPostProcessingStatusTool;
@@ -2643,6 +3012,29 @@ void registerSceneTools(McpRegistry& registry) {
         });
         tool.annotations.idempotent = true;
         tool.handler = setPostProcessingDebugTool;
+        registry.addTool(std::move(tool));
+    }
+    {
+        ToolDef tool;
+        tool.name = "edit_post_processing_profile";
+        tool.group = "rendering_fx";
+        tool.title = "Edit Post-processing Profile";
+        tool.description =
+            "Change or create a .postprofile, the look Post-processing Volumes blend over the scene's post_processing; one "
+            "undo step. from creates path from a preset or Look, the scene's settings or another profile; set writes fields "
+            "and ticks them; clear unticks. It changes every volume using it. The scene's settings keep which effects run.";
+        tool.inputSchema = object({
+            {"path", string("The .postprofile, e.g. PostProcessingProfiles/cave.postprofile.")},
+            {"from", object({
+                {"preset", string("")},
+                {"scene", sceneRef()},
+                {"profile", string("")}
+            })},
+            {"set", anyObject("{field: value} as get_scene_settings shows post_processing; also name, description.")},
+            {"clear", array(string(""), "Fields to untick.")}
+        }, {"path"});
+        tool.allowedWhilePlaying = false;
+        tool.handler = editPostProcessingProfileTool;
         registry.addTool(std::move(tool));
     }
 }

@@ -113,6 +113,56 @@ small textures and, without bloom, adds 2 passes of about 0.08 of a screen. Devi
 such device was available to the S13 stream, and the emulator's GPU is the host's); the static
 budgets are checked by the `UberBudget` unit test.
 
+## Post-processing Volumes
+
+A Post-processing Volume (GameObject > Effects > Post-processing Volume; Add Component > Effects;
+`create_entity {type: "post_processing_volume"}`) gives one place its own look: a cave darker, an
+underwater blue. It blends its profile's ticked fields over the scene's `post_processing` by
+where the game camera is, as Fog Zones blend fog. Use it, not `set_scene_settings`, when the look
+must change in one place only; a script tweens its `weight` for a fade.
+
+| Field | Meaning |
+|---|---|
+| `shape` (Mode) | `global` (everywhere), `box` or `sphere`; `size` before the Transform's scale |
+| `blendDistance` | how far outside the shape the look fades in (0: a hard switch at its surface) |
+| `priority` | volumes apply in ascending priority over the scene's settings (ties by entity id): the higher wins |
+| `weight` | how much of the look applies inside (0..1); a Global volume weighs this everywhere |
+| `profile` | the `.postprofile` whose ticked fields it blends in; none: no effect |
+
+A profile (`.postprofile`, Assets > Create > Post-processing Profile) is JSON:
+`{"version": 1, "name", "description", "fields": {<camelCase field>: <value>}}`; a field present is
+ticked. Its Inspector groups the fields by effect with a tick per row. Edit it with
+`edit_post_processing_profile {path, from?: {preset | scene | profile}, set?, clear?}` (one undo step;
+`set` takes the names and values `get_scene_settings` shows). Link it with
+`apply_post_processing_preset {entity, preset}`: a preset or Look id is copied on first use to
+`PostProcessingProfiles/<id>.postprofile` with its non-default blendable fields ticked; a
+`.postprofile` path links that file; `{entity, unlink: true}` unlinks. Editing a profile changes
+every volume using it; for one place only, create a copy (`from: {profile}`) and link that.
+
+What a volume can change:
+
+- **Blendable**: the number and colour fields (exposure, temperature, contrast, lift/gamma/gain,
+  intensities, thresholds, tints, radii...), lerped by the volume's weight.
+- **Scene only**: every on/off switch, enum, integer and asset field (`bloom_enabled`, `tonemap`,
+  `lut_texture`, `palette`...), `render_scale`, `msaa_samples` and dynamic resolution. A profile
+  may hold one (a hand edit, `set`); it is ignored, and the tools' `next` says so: a volume never
+  changes which passes run, so a blend never compiles a shader mid-game.
+- **Effect off in the scene**: a volume's value for an effect the scene's settings leave off has
+  no effect (`next` names the effect). Turn the effect on in the scene's settings at a small
+  strength (vignette intensity 0.01, a tone mapping curve for exposure) and let the volumes
+  raise it. An effect the scene has on keeps a strength above zero while a volume blends it.
+
+`get_post_processing_status` lists `volumes` (those weighing anything at the game camera:
+entity, name, shape, priority, weight, profile) and, with `resolved: true`, every blendable
+field's `value` and `source` (`scene` or `volume:<entity>`). The Scene view shows the look at the
+game camera, not at the Scene view's camera.
+
+Cost: none without a volume. With volumes, one CPU blend per frame (well under 0.1 ms for 16) and,
+while exposure, grading or monochrome values change, the colour LUT is baked again at most 15
+times a second, the exact final values within 100 ms of the camera stopping. Every other blended
+value is a uniform. Lua: `PostProcessingVolume(scene, entity)` and `scene.resolvedPostProcessing`
+(lua-api.md).
+
 ## Limits
 
 Design limits of this stack, each a trade for mobile cost:

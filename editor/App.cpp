@@ -81,6 +81,7 @@
 #include "spline/SplineEditor.h"
 #include "particles/ParticleEffectLibrary.h"
 #include "render/FogProfile.h"
+#include "render/PostProcessingProfile.h"
 #include "pixelart/PaletteSwap.h"
 #include "util/ParticleMigrationReport.h"
 #include "AppMenuCommand.h"
@@ -1537,6 +1538,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::AssetsCreateFogProfile:
             projectWindow->createAsset(AssetCreateKind::FogProfile, projectWindow->createTargetDirectory());
+            break;
+        case AppMenuCommand::AssetsCreatePostProcessingProfile:
+            projectWindow->createAsset(AssetCreateKind::PostProcessingProfile, projectWindow->createTargetDirectory());
             break;
         case AppMenuCommand::AssetsCreateTileset:
             projectWindow->createAsset(AssetCreateKind::Tileset, projectWindow->createTargetDirectory());
@@ -6102,6 +6106,8 @@ void editor::App::prepareForProjectSwitch() {
     jasperengine::pixelart::PaletteLibrary::clear();
     // and its fog profiles (docs/specs/S101-vapor.md R5)
     FogProfileLibrary::clear();
+    // and its post-processing profiles (docs/specs/scene-rendering-controls.md R10)
+    PostProcessingProfileLibrary::clear();
     ParticleMigrationReport::clear();
     dockspaceNeedsRebuild = true;
 }

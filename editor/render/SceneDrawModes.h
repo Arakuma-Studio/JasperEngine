@@ -34,15 +34,20 @@ namespace jasperengine::editor{
 
     struct TerrainOverlayLegendStop;
 
-    constexpr int SCENE_DRAW_MODE_COUNT = 9;
+    constexpr int SCENE_DRAW_MODE_COUNT = 18;
     constexpr int VERTEX_COLOR_CHANNEL_COUNT = 5;
 
     // "shaded", "wireframe", "shaded_wireframe", "lod_level", "overdraw", "vertex_color",
-    // "baked_shadow_mask", "lightmap_texel_density", "baked_bounce" (saved, MCP)
+    // "baked_shadow_mask", "lightmap_texel_density", "baked_bounce", and the material channel
+    // modes "unlit", "albedo", "normals", "roughness", "metallic", "ambient_occlusion", "emission",
+    // "mipmaps", "validate_albedo" (saved, MCP)
     const char* drawModeKey(ViewDrawMode mode);
     bool drawModeFromKey(std::string_view key, ViewDrawMode& mode);
+    // every key, "shaded, wireframe, ... or validate_albedo" (an error naming the valid ones)
+    std::string drawModeKeyList();
     // "Shaded", "Wireframe", "Shaded Wireframe", "LOD Level", "Overdraw", "Vertex Color", "Baked
-    // Shadow Mask", "Lightmap Texel Density", "Baked Bounce" (the toolbar)
+    // Shadow Mask", "Lightmap Texel Density", "Baked Bounce", "Unlit", "Albedo", "Normals",
+    // "Roughness", "Metallic", "Ambient Occlusion", "Emission", "Mipmaps", "Validate Albedo" (the toolbar)
     const char* drawModeLabel(ViewDrawMode mode);
     bool drawModeHasWires(ViewDrawMode mode);
     // the Vertex Color mode's channel (V1 R102): "rgb", "r", "g", "b", "a" (saved, MCP) and
@@ -82,6 +87,11 @@ namespace jasperengine::editor{
 
     // the LOD Level legend in a view's corner: LOD 0..3 in their colours
     void drawLodLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax);
+    // the colours of the Mipmaps and Validate Albedo modes (scene-rendering-controls R30), empty
+    // for another mode; minLuminance and maxLuminance the range (0-255) Validate Albedo uses
+    std::vector<TerrainOverlayLegendStop> materialDrawModeLegend(ViewDrawMode mode, float minLuminance, float maxLuminance);
+    // that legend in a view's top left corner, under the toolbar's Draw Mode
+    void drawMaterialDrawModeLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, ViewDrawMode mode, float minLuminance, float maxLuminance);
     // T1 R65: the terrain overlay's colour stops, a column in the view's lower left corner, above
     // the LOD legend when that shows
     void drawTerrainOverlayLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, const std::string& title,

@@ -313,6 +313,11 @@ uint32_t QualityResolver::particleBudget(uint32_t budget){
     return c ? std::min(budget, (uint32_t)*c) : budget;
 }
 
+uint32_t QualityResolver::maxDecals(uint32_t maxDecals){
+    const auto& c = resolvedCell(DeviceOverride::MaxDecals);
+    return c ? std::min(maxDecals, (uint32_t)*c) : maxDecals;
+}
+
 float QualityResolver::simulationDistanceScale(){
     const auto& c = resolvedCell(DeviceOverride::SimulationDistance);
     return c ? std::clamp(*c, 0.25f, 1.0f) : 1.0f;

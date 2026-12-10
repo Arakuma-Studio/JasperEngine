@@ -280,12 +280,15 @@ namespace jasperengine::editor{
         ObjectLayerComponent,
         MapImportComponent,
         // plays a .vfx at its GameObject (docs/specs/VFX-visual-effects.md R24)
-        VisualEffectComponent
+        VisualEffectComponent,
+        // a place with its own post-processing look, blended by the camera's position
+        // (docs/specs/scene-rendering-controls.md R1)
+        PostProcessingVolumeComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::VisualEffectComponent;
+    constexpr ComponentType LastComponentType = ComponentType::PostProcessingVolumeComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

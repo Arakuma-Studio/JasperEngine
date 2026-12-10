@@ -14,6 +14,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/MirrorComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/ShadowCaster2DComponent.h"
@@ -416,6 +417,32 @@ namespace {
                  .tooltip = "The Fog Profile whose set fields blend over the scene's fog while the camera is in the zone. None: no effect."),
     };
 
+    // ---------------------------------------------------------------- Post-processing Volume
+
+    // Size and Blend Distance mean nothing to a Global volume
+    bool postVolumeHasShape(const void* owner){
+        return static_cast<const PostProcessingVolumeComponent*>(owner)->shape != PostProcessingVolumeShape::GLOBAL;
+    }
+
+    constexpr FieldDesc kPostProcessingVolumeFields[] = {
+        JE_FIELD(PostProcessingVolumeComponent, shape, .enumDesc = &enums::kPostProcessingVolumeShape, .label = "Mode",
+                 .tooltip = "Global applies everywhere; a Box or a Sphere in the GameObject's space (its Transform moves, turns and "
+                            "scales it) applies by where the camera is."),
+        JE_FIELD(PostProcessingVolumeComponent, size, .unit = Unit::Meters, .tooltip = "The shape's size before the Transform's scale.",
+                 .visibleIf = &postVolumeHasShape),
+        JE_FIELD(PostProcessingVolumeComponent, blendDistance, .unit = Unit::Meters, .min = 0.0f,
+                 .tooltip = "How far outside the shape the volume's look starts fading in as the camera comes closer. 0: it switches "
+                            "at the surface.",
+                 .visibleIf = &postVolumeHasShape),
+        JE_FIELD(PostProcessingVolumeComponent, priority,
+                 .tooltip = "Volumes apply in ascending priority over the scene's Post-processing: a higher one wins where they overlap."),
+        JE_FIELD(PostProcessingVolumeComponent, weight, .min = 0.0f, .max = 1.0f,
+                 .tooltip = "How much of the volume's look applies inside it (0..1)."),
+        JE_FIELD(PostProcessingVolumeComponent, profile, .ops = &ops::AssetRefIfSet, .flags = OmitIfDefault,
+                 .asset = AssetKind::PostProcessingProfile, .label = "Profile",
+                 .tooltip = "The Post-processing Profile whose ticked fields blend over the scene's Post-processing. None: no effect."),
+    };
+
     // ---------------------------------------------------------------- Volumetric Clouds
 
     constexpr FieldDesc kVolumetricCloudsFields[] = {
@@ -540,6 +567,13 @@ const ComponentDesc kFogZoneDesc{
     .type = ComponentType::FogZoneComponent, .cppName = "FogZoneComponent", .key = "fogzone", .displayName = "Fog Zone", .icon = ICON_FA_SMOG,
     .body = JE_STRUCT_DESC(FogZoneComponent, "FogZoneComponent", kFogZoneFields),
     .hasEnabled = false, .structural = true, JE_COMPONENT_ACCESS(FogZoneComponent),
+};
+
+const ComponentDesc kPostProcessingVolumeDesc{
+    .type = ComponentType::PostProcessingVolumeComponent, .cppName = "PostProcessingVolumeComponent", .key = "postprocessingvolume",
+    .displayName = "Post-processing Volume", .icon = ICON_FA_FILM,
+    .body = JE_STRUCT_DESC(PostProcessingVolumeComponent, "PostProcessingVolumeComponent", kPostProcessingVolumeFields),
+    .hasEnabled = false, .structural = true, JE_COMPONENT_ACCESS(PostProcessingVolumeComponent),
 };
 
 const ComponentDesc kVolumetricCloudsDesc{

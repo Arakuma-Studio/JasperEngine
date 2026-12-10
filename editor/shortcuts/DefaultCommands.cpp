@@ -185,6 +185,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("assets.createShakePreset", "Create Shake Preset", AppMenuCommand::AssetsCreateShakePreset);
     b.menu("assets.createFogProfile", "Create Fog Profile", AppMenuCommand::AssetsCreateFogProfile).description =
         "A new .fogprofile that sets no field yet: a fog look shared by the Fogs and Fog Zones that link it";
+    b.menu("assets.createPostProcessingProfile", "Create Post-processing Profile", AppMenuCommand::AssetsCreatePostProcessingProfile).description =
+        "A new .postprofile that sets no field yet: a post-processing look Post-processing Volumes blend over the scene's";
     b.menu("assets.createPalette", "Create Palette", AppMenuCommand::AssetsCreatePalette).description =
         "A new palette (black and white): edit it in Window > 2D > Palette";
     b.menu("assets.createProceduralMaterial", "Create Procedural Material", AppMenuCommand::AssetsCreateProceduralMaterial).description =

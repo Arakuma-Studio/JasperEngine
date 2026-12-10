@@ -1721,6 +1721,13 @@ bool editor::InspectorWindow::drawInspectedAsset(){
         drawFogProfileAsset(asset);
         return true;
     }
+    // a .postprofile: its fields and users (InspectorPostProcessingVolumes.cpp)
+    if (Util::isPostProcessingProfileFile(file)){
+        std::error_code ec;
+        if (!fs::is_regular_file(asset, ec)) return false;
+        drawPostProcessingProfileAsset(asset);
+        return true;
+    }
     // a .shake: its own view (InspectorWindowCamera.cpp)
     if (Util::isShakePresetFile(file)){
         std::error_code ec;

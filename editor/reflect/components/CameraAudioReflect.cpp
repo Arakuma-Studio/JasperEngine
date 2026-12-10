@@ -37,6 +37,10 @@ namespace {
         return type == CameraType::CAMERA_ORTHO || type == CameraType::CAMERA_UI;
     }
     bool cameraRendersToTexture(const void* camera) { return static_cast<const CameraComponent*>(camera)->renderToTexture; }
+    bool cameraUpdatesOnInterval(const void* camera) {
+        const CameraComponent* component = static_cast<const CameraComponent*>(camera);
+        return component->renderToTexture && component->updateMode == CameraUpdateMode::INTERVAL;
+    }
     bool cameraOrderIndependent(const void* camera) {
         return static_cast<const CameraComponent*>(camera)->transparencyMode == TransparencyMode::ORDER_INDEPENDENT;
     }
@@ -101,6 +105,19 @@ namespace {
         JE_FIELD(CameraComponent, framebufferFilter, .enumDesc = &enums::kTextureFilter, .label = "Filter", .group = "Render Target",
                  .visibleIf = &cameraRendersToTexture, .uiOrder = 17,
                  .enumMask = enums::bit((int)TextureFilter::NEAREST) | enums::bit((int)TextureFilter::LINEAR)),
+        // scene-rendering-controls R15: read by RenderSystem::drawCameras each frame, written only
+        // away from their defaults (a scene saved before them: Every Frame, with shadows)
+        JE_FIELD(CameraComponent, updateMode, .enumDesc = &enums::kCameraUpdateMode, .flags = OmitIfDefault, .label = "Update Mode",
+                 .tooltip = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its "
+                            "texture, or one showing it comes into view. Interval renders every Interval seconds of scene time. "
+                            "Via Scripting renders only after camera:render(). A skipped frame keeps the last image.",
+                 .group = "Render Target", .visibleIf = &cameraRendersToTexture, .uiOrder = 20),
+        JE_FIELD(CameraComponent, updateInterval, .flags = OmitIfDefault, .unit = Unit::Seconds, .min = 0.001f, .label = "Interval",
+                 .tooltip = "Seconds of scene time between renders (time scale applies).", .group = "Render Target",
+                 .visibleIf = &cameraUpdatesOnInterval, .uiOrder = 21),
+        JE_FIELD(CameraComponent, renderShadows, .flags = OmitIfDefault, .label = "Render Shadows",
+                 .tooltip = "Off: its image shows no shadows and it makes no shadow map of its own.", .group = "Render Target",
+                 .visibleIf = &cameraRendersToTexture, .uiOrder = 22),
         // S57 R4: read by RenderSystem each frame (it reloads the variants itself), written only
         // away from their defaults
         JE_FIELD(CameraComponent, transparencyMode, .enumDesc = &enums::kTransparencyMode, .flags = OmitIfDefault,

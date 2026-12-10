@@ -22,7 +22,11 @@ namespace jasperengine{
     // baked receivers by their bake (the other meshes in a flat slate): Baked Shadow Mask their
     // coverage in grey (the selected Mixed light's alone, RenderSystem::setBakedViewLight),
     // Lightmap Texel Density a checker of their texels tinted blue (dense) to red (sparse), Baked
-    // Bounce their summed bounce light alone. Saved by name: append only
+    // Bounce their summed bounce light alone. The material channel modes (scene-rendering-controls
+    // R25-R29) draw each mesh's material as it is, through one view variant of its shader
+    // (ShaderPool::getMaterialChannelViewProperties): Unlit its base colour and emission, Albedo
+    // .. Emission one input of it, Mipmaps the base colour texture's mip level, Validate Albedo its
+    // albedo against the project's luminance range. Saved by name: append only
     enum class ViewDrawMode : uint8_t{
         SHADED,
         WIREFRAME,
@@ -32,8 +36,27 @@ namespace jasperengine{
         VERTEX_COLOR,
         BAKED_SHADOW_MASK,
         LIGHTMAP_TEXEL_DENSITY,
-        BAKED_BOUNCE
+        BAKED_BOUNCE,
+        UNLIT,
+        ALBEDO,
+        NORMALS,
+        ROUGHNESS,
+        METALLIC,
+        AMBIENT_OCCLUSION,
+        EMISSION,
+        MIPMAPS,
+        VALIDATE_ALBEDO
     };
+
+    // the material channel modes, UNLIT ... VALIDATE_ALBEDO
+    constexpr bool isMaterialChannelDrawMode(ViewDrawMode mode){
+        return mode >= ViewDrawMode::UNLIT && mode <= ViewDrawMode::VALIDATE_ALBEDO;
+    }
+    // what the view variant draws (MATERIAL_CHANNEL_VIEW, includes/material_channel_view.glsl): 0
+    // Unlit .. 8 Validate Albedo, -1 for another mode
+    constexpr int materialChannelOf(ViewDrawMode mode){
+        return isMaterialChannelDrawMode(mode) ? (int)mode - (int)ViewDrawMode::UNLIT : -1;
+    }
 
     // What the Vertex Color Draw Mode shows: the colour, or one channel as grey (A over a
     // checker, so where it is 0 shows). Stored as ints: append only

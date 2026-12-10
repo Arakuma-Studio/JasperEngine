@@ -30,6 +30,7 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/VisualEffectComponent.h"
@@ -283,6 +284,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<MapImportComponent>(ComponentOrder::Insertion, "MapImportComponent");
     // docs/specs/VFX-visual-effects.md R24, R104: appended, so no ComponentType moves (registered without the module too)
     registerComponent<VisualEffectComponent>(ComponentOrder::Insertion, "VisualEffectComponent");
+    // docs/specs/scene-rendering-controls.md R1, R14: appended, so no ComponentType moves
+    registerComponent<PostProcessingVolumeComponent>(ComponentOrder::Insertion, "PostProcessingVolumeComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

@@ -303,6 +303,7 @@ static std::vector<editor::EnumEntry>& entriesTransparencyMode = *editor::Inspec
 static std::vector<editor::EnumEntry>& entriesCapsuleCastShadows = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleCastShadows);
 static std::vector<editor::EnumEntry>& entriesCapsuleDirection = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleDirection);
 // render-target framebuffers have no mipmaps, so only the non-mipmap filters apply
+static std::vector<editor::EnumEntry>& entriesCameraUpdateMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCameraUpdateMode);
 static std::vector<editor::EnumEntry>& entriesTextureFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter, editor::reflect::enums::bit((int)TextureFilter::NEAREST) | editor::reflect::enums::bit((int)TextureFilter::LINEAR));
 // full filter set for a texture's minification (mipmap variants trigger mipmap generation)
 static std::vector<editor::EnumEntry>& entriesTextureMinFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter);
@@ -10216,10 +10217,42 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         filterSettings.enumEntries = &entriesTextureFilter;
 
         separatorText("Render Target");
-        beginTable(cpType, getLabelSize("Height"), "camera_framebuffer");
+        beginTable(cpType, std::max(getLabelSize("Render Shadows"), getLabelSize("Update Mode")), "camera_framebuffer");
         propertyRow(RowPropertyType::UInt, cpType, "framebufferWidth", "Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "framebufferHeight", "Height", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::Enum, cpType, "framebufferFilter", "Filter", sceneProject, entities, filterSettings);
+
+        // scene-rendering-controls R24: when it renders, and whether its image has shadows
+        RowSettings updateSettings;
+        updateSettings.enumEntries = &entriesCameraUpdateMode;
+        updateSettings.help = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its texture, "
+                              "or one showing it comes into view (frustum, not occlusion). Interval renders every Interval seconds of "
+                              "scene time. Via Scripting renders only after camera:render(). A skipped frame keeps the last image.";
+        propertyRow(RowPropertyType::Enum, cpType, "updateMode", "Update Mode", sceneProject, entities, updateSettings);
+        if (camera.updateMode == CameraUpdateMode::INTERVAL){
+            RowSettings intervalSettings;
+            intervalSettings.indent = true;
+            intervalSettings.stepSize = 0.05f;
+            intervalSettings.format = "%.2f s";
+            intervalSettings.help = "Seconds of scene time between renders (time scale applies).";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "updateInterval", "Interval", sceneProject, entities, intervalSettings);
+        }
+        RowSettings shadowSettings;
+        shadowSettings.help = "Off: its image shows no shadows and it makes no shadow map of its own.";
+        propertyRow(RowPropertyType::Bool, cpType, "renderShadows", "Render Shadows", sceneProject, entities, shadowSettings);
+
+        // what its Update Mode did in the last frame
+        if (entities.size() == 1 && camera.updateMode == CameraUpdateMode::WHEN_VISIBLE){
+            if (std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>()){
+                for (const RenderSystem::RenderTextureCameraStats& row : render->getRenderTextureCameraStats()){
+                    if (row.entity != entities[0] || !row.skipReason || std::strcmp(row.skipReason, "no_consumer") != 0)
+                        continue;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::TextDisabled("Skipped last frame: nothing visible shows this texture");
+                }
+            }
+        }
         endTable();
     }
 }

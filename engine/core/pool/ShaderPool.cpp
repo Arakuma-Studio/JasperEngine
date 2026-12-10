@@ -742,6 +742,23 @@ uint64_t ShaderPool::getVertexColorViewMask(){
     return shaderPropertyBit(56) | shaderPropertyBit(57) | shaderPropertyBit(58) | shaderPropertyBit(59);
 }
 
+// MESH 63, the last bit: 'Mcv' the material channel view, its channel in V1's 56-59 (the Vertex
+// Color view is never on with it). Only the editor's Scene view asks for it (RenderSystem::drawMesh)
+uint64_t ShaderPool::getMaterialChannelViewProperties(int channel){
+    const uint64_t index = (uint64_t)std::clamp(channel, 0, 15);
+    return shaderPropertyBit(63) | (index << 56);
+}
+
+uint64_t ShaderPool::getMaterialChannelViewMask(){
+    return shaderPropertyBit(63) | getVertexColorViewMask();
+}
+
+int ShaderPool::getMaterialChannel(uint64_t properties){
+    if (!(properties & shaderPropertyBit(63)))
+        return -1;
+    return (int)((properties >> 56) & 15);
+}
+
 // MESH 60-62, after V1's 59 (S105 R57): 'Bk1' and 'Bk2' a field (ShaderPool::BakedLighting), 'Lpt'
 uint64_t ShaderPool::getBakedLightingProperty(BakedLighting field){
     return (uint64_t)((int)field & 3) << 60;
@@ -865,8 +882,8 @@ uint64_t ShaderPool::getPostColorProperty(ShaderType shaderType){
 int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
     switch (shaderType) {
         // (through S105's 'Bk1', 'Bk2' and 'Lpt', 60-62: a build ships its baked variants, by
-        // names of their own)
-        case ShaderType::MESH:   return 63;
+        // names of their own; and the editor's 'Mcv', 63)
+        case ShaderType::MESH:   return 64;
         case ShaderType::DEPTH:  return 27;
         case ShaderType::GBUFFER: return 29;
         case ShaderType::UI:     return 6;
@@ -1022,6 +1039,9 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 60: return shortName ? "Bk1" : "Baked Lighting Bit 1";
             case 61: return shortName ? "Bk2" : "Baked Lighting Bit 2";
             case 62: return shortName ? "Lpt" : "Light Patterns";
+            // the editor's material channel Draw Modes (getMaterialChannelViewProperties): with it,
+            // 56-59 hold the channel
+            case 63: return shortName ? "Mcv" : "Material Channel View";
         }
     } else if (shaderType == ShaderType::DEPTH) {
         switch (bit) {

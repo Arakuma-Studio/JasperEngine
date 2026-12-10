@@ -97,6 +97,12 @@
             "chars": 4000,
             "tools": 4,
             "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules and check_level (S106 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
+        },
+        "rendering_fx": {
+            "chars": 9000,
+            "tools": 13,
+            "spec": "S10-S13's 11 tools, and docs/specs/scene-rendering-controls.md's edit_post_processing_profile and edit_decals (D10); 9000 chars: 8529 measured on feat/scene-rendering-controls, up to the next 500",
+            "reason": "a Post-processing Profile is a project asset edited by many operations (from, set, clear) as one undo step, as edit_fog_profile is; runtime decals are Play-only spawn, list and remove calls no existing tool takes"
         }
     },
     "exceptions": {
@@ -145,8 +151,8 @@
             "reason": "grandfathered by S31: 2067 chars when the limits were set, +5% (tighter than its HTML UI cap 2400); 2031 measured after mcp-budget-trim cut wording (the craftsman merge took core over 99,000); 2020 once 'languages' left its description (no eval case needed it)"
         },
         "create_entity": {
-            "limit": 2187,
-            "reason": "grandfathered by S31: 1984 chars when the limits were set, +5%; 2196 measured on the upstream sync (upstream's types water, fluid_simulation, lattice); 2188 with Vapor's fog_zone and a trimmed description; 2187 with decal_projector and a trimmed description"
+            "limit": 2182,
+            "reason": "grandfathered by S31: 1984 chars when the limits were set, +5%; 2196 measured on the upstream sync (upstream's types water, fluid_simulation, lattice); 2188 with Vapor's fog_zone and a trimmed description; 2187 with decal_projector and a trimmed description; 2182 with scene-rendering-controls' post_processing_volume and a trimmed description"
         },
         "set_sprite_frames": {
             "limit": 1792,

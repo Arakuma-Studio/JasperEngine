@@ -25,6 +25,7 @@
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
 #include "render/FogResolve.h"
+#include "render/RuntimeDecals.h"
 #include "object/TerrainEdit.h"
 #include "object/VisualEffect.h"
 #include "component/TerrainComponent.h"
@@ -4303,6 +4304,15 @@ void editor::Project::setParticleWorldBudget(uint32_t budget){
     if (!settingsSnapshot) particles::ParticleWorld::setProjectBudget(budget);
 }
 
+uint32_t editor::Project::getMaxDecals() const{
+    return maxDecals;
+}
+
+void editor::Project::setMaxDecals(uint32_t max){
+    maxDecals = std::clamp(max, (uint32_t)minMaxDecals, (uint32_t)maxMaxDecals);
+    if (!settingsSnapshot) RuntimeDecals::setProjectMaxDecals(maxDecals);
+}
+
 const editor::ThreadingProjectSettings& editor::Project::getThreadingSettings() const{
     return threadingSettings;
 }
@@ -7370,6 +7380,7 @@ void editor::Project::resetConfigs() {
     setLightMode(defaultLightMode);
     setThreadingSettings(ThreadingProjectSettings());
     setParticleWorldBudget(0);
+    setMaxDecals(defaultMaxDecals);
     setParticleQaSettings(ParticleQaSettings());
     setProcMatQaSettings(procmat::ProcMatQaSettings());
     setVfxQaSettings(vfxedit::VfxQaSettings());
@@ -7961,6 +7972,8 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
 
         // GameObject.destroy calls still pending; what the game made goes with the snapshot
         ObjectManager::forgetScene(sceneProject->scene);
+        // the runtime decals and their meshes (system entities the snapshot does not hold)
+        RuntimeDecals::clear(sceneProject->scene);
 
         // Stop scene audio before restoring snapshot to prevent stale SoLoud handles on the next play
         sceneProject->scene->getSystem<AudioSystem>()->stopSceneSounds();
@@ -10258,6 +10271,11 @@ void editor::Project::updateSceneRender(uint32_t sceneId){
         // the Lighting window's Preview Effects (S105 R66) has its own clock, whatever Always Refresh says
         if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene && delta > 0.0)
             sceneProject->scene->advanceLightEffectsPreview(delta);
+    }
+    // the Validate Albedo Draw Mode's range (Project Settings > Graphics > Material Checks), read at the draw
+    if (sceneProject->scene){
+        if (RenderSystem* render = sceneProject->scene->getSystem<RenderSystem>().get())
+            render->setValidateAlbedoRange(procMatQa.validateAlbedoMin / 255.0f, procMatQa.validateAlbedoMax / 255.0f);
     }
     // what the Scene view hides (R22, R23) has no icon or gizmo there either
     JE_PROFILE_SCOPE("Scene View Gizmos");

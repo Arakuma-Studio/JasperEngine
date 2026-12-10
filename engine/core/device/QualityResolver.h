@@ -107,6 +107,8 @@ namespace jasperengine {
         static int targetFrameRate(int fps);
         static int maxPixelLights(int lights);
         static uint32_t particleBudget(uint32_t budget);
+        // the project's Max Decals under the tier's max_decals (runtime decals' pool)
+        static uint32_t maxDecals(uint32_t maxDecals);
         // the Device Tier's Simulation Distance multiplier (1 without one); not thermal-adjusted
         static float simulationDistanceScale();
         static uint64_t uploadBudgetBytes();

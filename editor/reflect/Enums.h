@@ -19,6 +19,7 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kAudioSourceState;
     extern const EnumDesc kBodyType;
     extern const EnumDesc kCameraType;
+    extern const EnumDesc kCameraUpdateMode;
     extern const EnumDesc kCascadeSplitMode;
     extern const EnumDesc kCloudsPreset;
     extern const EnumDesc kCloudsRendering;
@@ -32,6 +33,7 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kFogVolumeFalloff;
     extern const EnumDesc kFogVolumeShape;
     extern const EnumDesc kFogZoneShape;
+    extern const EnumDesc kPostProcessingVolumeShape;
     extern const EnumDesc kJoint2DType;
     extern const EnumDesc kJoint3DType;
     extern const EnumDesc kLayoutGroupType;

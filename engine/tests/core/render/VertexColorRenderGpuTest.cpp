@@ -183,7 +183,7 @@ namespace vertex_color_render_gpu_test {
             return GpuEnvironment::runFrames([current, bound](){
                 RenderSystem* system = current->getSystem<RenderSystem>().get();
                 const VertexColorRenderer* vc = system->findVertexColors();
-                return system->isAllLoaded() && !system->isVertexColorViewPending() &&
+                return system->isAllLoaded() && !system->isViewVariantPending() &&
                        (!vc || vc->getPendingSplits() == 0) && (!bound || bound());
             });
         }

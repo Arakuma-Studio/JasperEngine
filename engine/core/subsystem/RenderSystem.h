@@ -824,6 +824,7 @@ namespace jasperengine{
 
 	class FluidSystem;
 	class TitleArtSystem;
+	struct PostProcessingResolve;
 	struct IesProfile;
 
 
@@ -2509,6 +2510,25 @@ namespace jasperengine{
 		uint64_t postProcessGlobalsVersion = 0; // ShaderGlobals version the pass values bind
 		// the scene's PostProcessingSettings changed since they were applied (phase 4)
 		bool postProcessingDirty = true;
+		// Post-processing Volumes (docs/specs/scene-rendering-controls.md R4-R8, D2, D3): the
+		// scene's settings resolved at the main camera once per frame (only while a volume with a
+		// profile exists), what postSettings() hands the passes; the pass set stays the base's
+		std::unique_ptr<PostProcessingResolve> framePostProcessing;
+		bool postResolveActive = false;
+		// the camera the volumes resolve at (setPostResolveCamera); none: the scene's camera
+		Entity postResolveCamera = NULL_ENTITY;
+		// the colour LUT inputs (exposure, the grade, LUT contribution, monochrome) the LUTs were
+		// last baked with; while a resolve moves them, rebakes at most 15 a second (R8)
+		std::array<float, 20> postLutBakedInputs{};
+		bool postLutBakedResolved = false;
+		// the throttle's clock (seconds): real time unless a test sets its own
+		std::function<double()> postLutClock;
+		double postLutLastBake = 0.0;
+		uint32_t postLutBakeCount = 0;
+		double postLutNow() const;
+		void updatePostLutThrottle();
+		void markPostLutBaked();
+		static std::array<float, 20> postLutInputs(const PostProcessingSettings& settings);
 		// the QualityResolver revision the post-processing tiers, the LOD picks and the SSAO
 		// variants follow (a device tier, a thermal step)
 		uint32_t qualityRevisionSeen = 0;
@@ -3436,11 +3456,11 @@ namespace jasperengine{
 		static bool readSubmeshLodSource(MeshComponent& mesh, unsigned int submeshIndex, MeshLodSource& source);
 	private:
 		void releaseSubmeshLodFade(Submesh& submesh);
-		// the Vertex Color Draw Mode's view variant of a drawn submesh (MESH 'Vcv' on its
-		// properties and shader; V1 R102, D8), made while the mode draws it and checked against
-		// its base variant's bindings; null while it is not ready, or when it cannot be made (the
-		// submesh then draws shaded)
-		struct VertexColorView{
+		// a Draw Mode's view variant of a drawn submesh (the Vertex Color mode's MESH 'Vcv', V1 R102,
+		// D8; the material channel modes' 'Mcv', scene-rendering-controls R29), on its properties and
+		// shader, made while the mode draws it and checked against its base variant's bindings; null
+		// while it is not ready, or when it cannot be made (the submesh then draws shaded)
+		struct ViewVariant{
 			std::shared_ptr<ShaderRender> shader;
 			// the base variant it was made for (a stand-in's or the submesh's own)
 			const ShaderRender* base = nullptr;
@@ -3449,13 +3469,20 @@ namespace jasperengine{
 			bool checked = false;
 			bool refused = false;
 		};
-		std::unordered_map<uint64_t, VertexColorView> vertexColorViews;
+		std::unordered_map<uint64_t, ViewVariant> viewVariants;
 		std::unique_ptr<VertexColorRenderer> vertexColors;
-		// drawCount at the last draw in the mode: the variants go a few draws after it
-		uint64_t vertexColorViewDraw = 0;
-		// (defined where JE_VIEW_DRAW_MODES is)
-		ShaderRender* prepareVertexColorView(Entity entity, unsigned int submeshIndex, Submesh& submesh, ViewVertexColorChannel channel);
-		void releaseVertexColorViews();
+		// drawCount at the last draw in a view mode: the variants go a few draws after it
+		uint64_t viewVariantDraw = 0;
+		// the material channel modes: their Validate Albedo range (sRGB luminance, 0-1;
+		// setValidateAlbedoRange), and per custom shader id whether its fragment stage has their hook
+		float validateAlbedoMin = 30.0f / 255.0f;
+		float validateAlbedoMax = 240.0f / 255.0f;
+		std::unordered_map<uint16_t, bool> materialChannelHooks;
+		// (defined where JE_VIEW_DRAW_MODES is) viewProperties: the mode's bits
+		// (getVertexColorViewProperties, getMaterialChannelViewProperties); modeName for its warnings
+		ShaderRender* prepareViewVariant(Entity entity, unsigned int submeshIndex, Submesh& submesh, uint64_t viewProperties, const char* modeName);
+		void releaseViewVariants();
+		bool hasMaterialChannelHook(uint16_t customShaderId);
 		LodView shadowLodView(const LightComponent& light, int lightIndex, int cameraIndex, int slot) const;
 		// projective atlas slots the shadow pass of the camera being drawn fills, into shadowSlots
 		const std::vector<ShadowSlot>& collectShadowSlots();
@@ -4422,8 +4449,16 @@ namespace jasperengine{
 		// the Mixed light whose coverage alone the Baked Shadow Mask Draw Mode shows (S105 R69;
 		// NULL_ENTITY: every light's)
 		void setBakedViewLight(Entity light){ bakedViewLight = light; }
-		// a mesh drawn in the Vertex Color Draw Mode waits for its view variant (drawn shaded meanwhile)
-		bool isVertexColorViewPending() const;
+		// a mesh drawn in the Vertex Color or a material channel Draw Mode waits for its view variant
+		// (drawn shaded meanwhile)
+		bool isViewVariantPending() const;
+		// the Validate Albedo Draw Mode's range, in sRGB luminance (0-1): below min red, above max blue
+		// (Project Settings > Graphics > Material Checks); read at each draw, no variant is rebuilt
+		void setValidateAlbedoRange(float minLuminance, float maxLuminance);
+		// the custom shaders of the scene's meshes that draw the material channel Draw Modes in the
+		// stand-in slate, having no hook (scene-rendering-controls R29, R31): their names, sorted
+		// (empty outside JE_VIEW_DRAW_MODES)
+		std::vector<std::string> getMaterialChannelStandIns();
 		// the scene's Vertex Colors components on their meshes (V1 R11-R16), made on first use;
 		// find: null while the scene never had one (R95)
 		VertexColorRenderer& getVertexColors();
@@ -4484,6 +4519,22 @@ namespace jasperengine{
 		double getPostProcessingDebugTime() const { return postDebugTime; }
 		// the post-processing settings last set are applied (a new uber variant is built, or failed)
 		bool isPostProcessingApplied() const { return !postProcessingDirty; }
+		// the post-processing values the passes read this frame (D2): the scene's settings resolved
+		// at the main camera when a Post-processing Volume weighed anything, else the scene's own
+		const PostProcessingSettings& postSettings() const;
+		// this frame's volume resolve (values and sources), null when none ran
+		const PostProcessingResolve* getPostProcessingResolve() const;
+		// the colour LUT bakes so far, and whether the last one holds the values the passes read now (R8)
+		uint32_t getPostLutBakeCount() const { return postLutBakeCount; }
+		bool isPostLutCurrent() const;
+		// the editor's game camera, where the volumes resolve while the scene is edited (its frames
+		// are the Scene view's, drawn through the editor's camera); NULL_ENTITY: the scene's camera
+		void setPostResolveCamera(Entity camera){ postResolveCamera = camera; }
+		// the frame's volume resolve at the main camera (update runs it before the post-processing
+		// is applied; a test without a device runs it alone)
+		void resolvePostProcessingVolumes();
+		// the clock the LUT throttle reads, seconds (null: real time); tests step it
+		void setPostLutClock(std::function<double()> clock) { postLutClock = std::move(clock); }
 		// the scene's post-process passes are loaded (none enabled: true); a frame drawn before
 		// leaves them out while their shaders build (the draw asks for them)
 		bool isPostProcessChainLoaded() const;
@@ -4874,6 +4925,57 @@ namespace jasperengine{
 	private:
 		PlanarReflectionStats planarReflectionStats;
 		PlanarReflectionStats lastPlanarReflectionStats;
+	public:
+		// what each render-to-texture camera (not the scene's) did in the last frame's camera loop,
+		// by its Update Mode (get_render_stats, the Camera Inspector); empty without such cameras
+		struct RenderTextureCameraStats{
+			Entity entity = NULL_ENTITY;
+			CameraUpdateMode mode = CameraUpdateMode::EVERY_FRAME;
+			bool rendered = false;
+			// null when it rendered, else "no_consumer", "interval", "not_requested" or "disabled"
+			const char* skipReason = nullptr;
+			// frames in a row in which nothing drawn showed its texture
+			uint32_t framesWithoutConsumer = 0;
+		};
+		const std::vector<RenderTextureCameraStats>& getRenderTextureCameraStats() const{ return rttCameraStats; }
+		// the CPU time of the last frame's Update Mode bookkeeping (the consumer pre-test included)
+		double getRenderTextureCameraBookkeepingMs() const{ return rttBookkeepingMs; }
+		// Camera::render(): the camera renders in the next camera loop, whatever its Update Mode
+		// (several requests before it: one render)
+		void requestCameraRender(Entity camera);
+	private:
+		// a render-to-texture camera's Update Mode state, by camera entity (drawCameras)
+		struct RenderTextureCameraState{
+			uint64_t lastConsumerFrame = 0;   // rttFrame in which a pass last drew something showing it (0: never)
+			uint64_t seenFrame = 0;           // the last camera loop that found it a render-to-texture camera
+			double lastRenderTime = 0.0;      // rttSceneTime of its last render
+			bool hasRendered = false;         // its target holds an image (false again when the target is made anew)
+			bool renderRequested = false;     // Camera::render() since its last loop
+			bool renderNow = false;           // this frame's loop renders it
+			uint32_t framesWithoutConsumer = 0;
+		};
+		std::unordered_map<Entity, RenderTextureCameraState> rttCameraStates;
+		// the render-to-texture cameras' targets this frame, for the draws' consumer stamp (empty:
+		// no camera of the kind, and the draws stamp nothing)
+		std::vector<std::pair<const Framebuffer*, RenderTextureCameraState*>> rttConsumerTargets;
+		std::vector<RenderTextureCameraStats> rttCameraStats;
+		uint64_t rttFrame = 0;
+		double rttSceneTime = 0.0;
+		double rttBookkeepingMs = 0.0;
+		// the meshes whose materials sampled a render-to-texture camera's target at the last full
+		// scan, kept while no texture came to show a render target (Texture::getFramebufferLinkRevision),
+		// the meshes are as many and the targets the same: the pre-test walks these alone
+		std::vector<Entity> rttConsumerMeshes;
+		uint64_t rttConsumerLinks = UINT64_MAX;
+		size_t rttConsumerMeshCount = SIZE_MAX;
+		uint64_t rttConsumerTargetsKey = 0;
+		// the frame's render-to-texture cameras (not the scene's): their states, stats, stamp targets
+		// and whether each renders now, a When Visible one also when a consumer of its texture is
+		// inside a display camera's frustum (before any of them draws)
+		void prepareRenderTextureCameras();
+		void findVisibleCameraConsumers(std::vector<std::pair<const Framebuffer*, RenderTextureCameraState*>>& pending);
+		void stampCameraConsumer(const Texture& texture);
+		void stampCameraConsumers(const MeshComponent& mesh);
 	public:
 		// the instance fast path (docs/specs/instance-fast-path.md), on by default; off: every opaque
 		// draw walks drawMesh (JASPER_INSTANCE_FAST_PATH=0 at start, tests through the setter)
