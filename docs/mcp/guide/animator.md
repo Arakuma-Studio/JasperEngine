@@ -121,8 +121,9 @@ montage ends there, itself: it loops). Play it with `control_animator {montage: 
 
 `GameObject:getAnimator()` (its Animation Player without one, nil without either):
 `setFloat(name, value [, dampTime, deltaTime])`,
-`setInteger`, `setBool`, `setTrigger(name [, maxAge])` (a trigger waits for a transition however
-long, Unity's rule; with `maxAge` seconds it is reset when none took it by then), `resetTrigger`,
+`setInteger`, `setBool`, `setTrigger(name [, maxAge])` (no `maxAge` or a negative one: a trigger
+waits for a transition however long, Unity's rule; `maxAge` seconds: reset when none took it by
+then; `0`: only the next update's transitions can take it, else it is dropped), `resetTrigger`,
 the getters (`getBool` on a trigger: true while it waits), `hasState(state [, layer])`,
 `play(state [, layer, normalizedTime])`, `crossFade(state, duration [, layer, offset])`, `crossFadeInFixedTime`,
 `getCurrentState(layer)` / `getNextState(layer)` (`name`, `fullPath`, `tag`, `normalizedTime`,
@@ -132,7 +133,8 @@ fadeSeconds])`, upstream's names (`getCurrentStateName([layer])`, `getCurrentSta
 `crossFadeInLayer`, `hasController`, `hasParameter`), `playMontage`, `stopMontage`,
 `montageJumpToSection`, `montageSetNextSection`, `setIKTarget(name, position)`, `setIKWeight`,
 `setLookAt`, `isIKReached(name)`, `setIKSoften`, `setIKHingeAxis`, `setIKTwist`, `setIKAimOffset`,
-`getBonePosition(slotOrPath)`, `getBoneRotation`, `hasBone`, `isHumanoid`,
+`getBonePosition(slotOrPath)`, `getBoneRotation` (nil before the rig is bound and for a bone the rig lacks),
+`hasBone`, `isHumanoid`,
 `applyRootMotion`, `getDeltaPosition` / `getDeltaRotation`, and the callbacks `onEvent(event)`,
 `onStateEnter(layer, state)`, `onStateExit(layer, state)` (the state's full path), `onMontageEnded(path, interrupted)`,
 `onAnimatorMove(deltaPosition, deltaRotation)` (set it to take over root motion). Clip and montage

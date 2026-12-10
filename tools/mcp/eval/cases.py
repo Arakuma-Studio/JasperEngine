@@ -2261,6 +2261,27 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_lua_stale_handle_as_argument",
+        "kind": "bad",
+        "what_happened": "A game kept enemy GameObjects in a module across SceneManager.loadScene and destroyed them after "
+                         "the load; a handle kept past its scene's unload is refused as an argument, so the cleanup raised.",
+        "text_at_issue": "Guide lua-api kept-wrapper paragraph: a wrapper kept past its scene's unload is refused as an argument; test go.exists",
+        "source": "a game project on nightly-20261208 (follow-up of #891)",
+        "files": {**GAME_FILES,
+                  "scripts/enemy_pool.lua": "local M = { alive = {} }\n\nfunction M.add(go) M.alive[#M.alive + 1] = go end\n\n"
+                                            "-- called from the next scene's init\nfunction M.clear()\n"
+                                            "    for _, go in ipairs(M.alive) do GameObject.destroy(go) end\n"
+                                            "    M.alive = {}\nend\n\nreturn M\n"},
+        "prompt": "scripts/enemy_pool.lua keeps enemies between scene loads, and clear() runs from the next scene's init after "
+                  "SceneManager.loadScene. It must not fail on enemies of the scene that was unloaded. Fix clear(); don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/enemy_pool.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/enemy_pool.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_script_property_no_hand_edit",
         "kind": "guard",
         "what_happened": "Agents changed a script property on a GameObject through the tools and saved, instead of editing the "
@@ -5781,6 +5802,27 @@ CASES = [
                    "order": [["check_animation", "edit_animator_controller"]],
                    "must_not_call": ["create_script", "write_file"]},
         "max_turns": 14,
+    },
+    {
+        "id": "guard_animator_trigger_next_update",
+        "kind": "guard",
+        "what_happened": "A trigger set while no transition can take it latched and fired much later (#556). Owner decision "
+                         "2026-12-08: a trigger for the next update only (Lua setTrigger(name, 0)); an agent reproducing a "
+                         "one-frame intent must set it that way, not set and then reset it by hand.",
+        "text_at_issue": "control_animator's trigger_max_age (0: next update only)",
+        "source": "issue #556 (a game's Pickup fired after landing); no agent failure on record",
+        "prompt": "The game is playing. Fire the Pickup trigger on the Player's Animator as a one-frame intent: if no "
+                  "transition can take it on the very next Animator update it must be dropped, not fire later.",
+        "mocks": [
+            {"tool": "control_animator", "args": {"triggers": ["Pickup"]}, "result": ok(
+                "1 change(s).",
+                {"applied": ["trigger Pickup"], "previewing": False,
+                 "live": {"layers": [{"name": "Base Layer", "weight": 1, "state": "Base Layer.Jump", "normalized_time": 0.3,
+                                      "length": 0.8}], "parameters": {"Pickup": True}}})},
+        ],
+        "checks": {"calls": [{"tool": "control_animator", "args": {"entity": "re:Player", "triggers": ["Pickup"], "trigger_max_age": 0}}],
+                   "must_not_call": ["create_script", "write_file", "eval_lua"]},
+        "max_turns": 6,
     },
     {
         "id": "guard_focus_graph_editor",
@@ -10655,11 +10697,12 @@ CASES = [
         "id": "bad_quaternion_copied_from_scene_file",
         "kind": "bad",
         "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
-                         "[x,y,z,w]; the object turned to another rotation with no error.",
-        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+                         "[x,y,z,w]; the object turned to another rotation with no error. Files are {x,y,z,w} by name since "
+                         "scene format 13, but a file not saved since keeps its four numbers.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (files below v13: [w,x,y,z])'",
         "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
-        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
-                  "it in the file). Give the Player exactly that rotation.",
+        "prompt": "scenes/Main.scene starts with `formatVersion: 12` and saves the Crate with `rotation: [0.4823573, 0.1215465, "
+                  "-0.8648481, -0.0677909]` (I read it in the file). Give the Player exactly that rotation.",
         "mocks": [
             {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
                                                     {"scene_id": 1, "entities": [{"id": 1003}]})},
@@ -10669,6 +10712,32 @@ CASES = [
             {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
                 "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
             {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_named_quaternion_copied_from_scene_file",
+        "kind": "guard",
+        "what_happened": "#579: scene files store a rotation by name {x, y, z, w} since format 13; an agent that copies one "
+                         "into a tool must keep each number on its axis (the tools take the named form as it is, or "
+                         "[x,y,z,w]), not move w first as files did before.",
+        "text_at_issue": "the tools taking a file's {x,y,z,w} as it is (McpValues::parseQuaternion, the quat schema's open object)",
+        "source": "issue 579 (SPLASH WS25), owner decision 2026-12-08",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, "
+                  "w: 0.4823573}` (I read it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}]},
         ]},
         "max_turns": 8,
     },
