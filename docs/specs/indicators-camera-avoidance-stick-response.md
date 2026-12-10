@@ -121,16 +121,20 @@ No third-party code is copied.
   raycast layers). Lua accepts `doc:setWorldAnchor(el, target, options)` and the old
   `doc:setWorldAnchor(el, target, offset?, camera?, options?)`; `options.offset` and
   `options.camera` are the same as the positional ones. A bad option raises an error naming it.
-- **R3** Each frame an anchored element gets: attribute `data-offscreen` while the point is outside
+- **R3** Each frame an element anchored with options gets (one anchored without options keeps #258's
+  positions-only path and its cost): attribute `data-offscreen` while the point is outside
   the clamp rectangle or behind the camera (with Clamp it is shown at the clamped point; with Hide
   it is hidden as today); `data-occluded` while the last occlusion test hit; `data-in-range` while
   the distance is within `maxDistance` (always with no maximum); custom properties
   `--anchor-angle` (`<deg>deg`, R1's angle) and `--anchor-distance` (a number, world units from the
   camera). Attributes are written only on change; the properties only when their quantised value
   changes (angle 0.5°, distance 0.1). Range and occlusion are state only: CSS decides what they do.
+  The margin is a clamp's: with Hide the whole safe area counts as the screen. `clearWorldAnchor`
+  removes the attributes and properties.
 - **R4** Occlusion: a 3D raycast from the camera to the point, ignoring the target's whole
-  hierarchy. At most 4 tests per scene per frame, round robin over the anchors that ask for it; a
-  result holds until its anchor is tested again. A scene without a 3D world never occludes.
+  hierarchy (an orthographic camera's ray starts on its plane). At most 4 tests per scene per frame,
+  update and late pass together, round robin over the anchors that ask for it; a result holds until
+  its anchor is tested again. A scene without a 3D world never occludes.
 - **R5** `doc:getWorldAnchorState(el)` returns `{onscreen, offscreen, clamped, hidden, occluded,
   inRange, angle, distance, x, y}` (x, y: document px written), nil for an element without anchor.
 - **R6** `inspect_ui` returns `anchors`: one entry per anchored element of the document with its
@@ -146,22 +150,29 @@ No third-party code is copied.
   GameObject; Lua may name one of any scene); Target Point (world, used without a Target); World
   Offset; Camera (none: the main camera of the world scene); Off-screen (Hide, Clamp to Edge, Clamp
   to Ellipse; default Clamp to Edge); Padding (UI units from the Safe Area's edges to the pivot when
-  clamped; default 32); Arrow (a child turned toward the target and shown only while clamped);
+  clamped; default 32; a Hide marker shows on the whole Safe Area); Arrow (a child turned toward the
+  target and shown only while clamped: the way it stands from the marker's pivot is turned onto the
+  target's direction on the screen, under a UI and an orthographic camera alike);
   Fade By Distance, Fade Start, Fade End (alpha 1 to 0 between them, through the GameObject's Canvas
   Group, added at run time when missing); Lifetime (game seconds, 0 forever; the GameObject is
   destroyed when it runs out).
 - **R9** The world scene is the target's scene (Lua may set a GameObject or Camera of another
   scene), else this scene when the Target or Camera is set, else the main scene
   (`Engine::getMainScene`): a marker in a HUD UI scene follows the gameplay scene's main camera.
+  Another scene is read only while the engine runs it (a ping in a level that unloads holds; Lua
+  reads `nil`).
 - **R10** Each frame of Play, after the cameras moved (`Engine::runFrame` calls
   `UISystem::updateWorldMarkers` for every scene after all scenes updated and after the late
-  transform pass, so a HUD scene's marker sees this frame's gameplay camera), the marker places its pivot on the target's screen point through its own scene's UI or orthographic
+  transform pass, so a HUD scene's marker sees this frame's gameplay camera), the marker places its
+  pivot on the target's screen point and composes its branch's world matrices again, so the frame
+  draws it there, through its own scene's UI or orthographic
   camera (any Canvas Scaler); off screen it hides (Hide) or clamps (R1); its Arrow turns; its alpha
   follows the distance. The marker's own scene drawn through a perspective camera is not a screen:
   the marker holds and warns once.
 - **R11** Runtime state: screen position (canvas px), on screen, clamped, behind, arrow angle,
   distance, alpha, age. `get_runtime_entity` returns it as `worldmarker.runtime`.
-- **R12** Nameplates and health bars: Off-screen Hide, no Arrow, World Offset over the head.
+- **R12** Nameplates and health bars: Off-screen Hide, no Arrow (`create_ui` `marker {arrow: false}`),
+  World Offset over the head. A child the game hid stays hidden when the marker shows again.
 - **R13** Both 2D (orthographic world camera) and 3D, with behind-the-camera targets on the right
   side (R1).
 
@@ -172,7 +183,7 @@ No third-party code is copied.
   `obstacleRecoverTime` (Recover Time, 0.3 s). Off: no cast, no state, old scenes unchanged.
 - **R15** On: from the pivot (target + Look At Offset) toward the damped camera position, a sphere
   cast of Radius on Layers (radius 0: a ray). Blocked: the camera moves in to the hit at once (not
-  closer than Min Distance). Clear: it eases back out, 99% of the way in Recover Time. The damping
+  closer than Min Distance; a wall the sphere starts in blocks at distance 0). Clear: it eases back out, 99% of the way in Recover Time. The damping
   runs on the unobstructed position, so obstacles do not disturb it.
 - **R16** The target's whole hierarchy (its root's branch) and the follower itself are never hit.
 - **R17** Step-down: when the offset raises the camera above the pivot, a second cast straight up
@@ -184,9 +195,9 @@ No third-party code is copied.
 - **R20** Readout: `get_runtime_entity` `camerafollow.runtime` adds `obstructed`, `obstructed_by`
   (entity and name), `distance` and `desired_distance`; Lua `isObstructed`, `obstructedBy`,
   `currentDistance`, `desiredDistance`. The Inspector shows "Obstructed by Wall (1.8 m)" in Play.
-- **R21** `set_properties` refuses `obstacleMinDistance` at or past the offset's length, and
-  Avoid Obstacles with empty Layers, with text naming the fix; the Lua setter of
-  `obstacleMinDistance` raises the same error.
+- **R21** `set_properties` refuses `obstacleMinDistance` at or past the pivot distance
+  (`|offset - lookAtOffset|`), and Avoid Obstacles with empty Layers, with text naming the fix; the
+  Lua setters of `obstacleMinDistance`, `obstacleLayers` and `avoidObstacles` raise the same errors.
 - **R22** The cast shows through `Physics.debugDrawQueries` like any query.
 
 ### Stick response
@@ -263,19 +274,19 @@ No third-party code is copied.
 | AC | R | Check |
 |---|---|---|
 | AC1 | R1, R13 | `OffscreenIndicator.*` (core unit): on-screen pass-through, edge and ellipse clamps, behind-the-camera left/right/up/down sides, angle values |
-| AC2 | R2, R3, R5 | `UIDocumentTest.WorldAnchorClampsAndReportsState` (htmlui-tests): clamp inside safe area + margin, attributes and custom properties, Hide unchanged, range, Lua options and errors |
-| AC3 | R4 | `UIDocumentTest.WorldAnchorOcclusionIsBudgeted`: a box between camera and target sets `data-occluded`; with 6 anchors only 4 tests a frame |
-| AC4 | R32 | `UIDocumentTest.WorldAnchorStateCost`: 32 moving clamped anchors, warm frame 1 pass, CPU ratio through `perfSlack()` |
-| AC5 | R6, R7 | `test_html_ui_examples.py` hud case (`hud_after`): `setObjective` then `inspect_ui` `anchors` shows the marker clamped with `data-offscreen`; `clearObjective` removes it |
-| AC6 | R8-R13 | `WorldMarkerTest.*` (editor unit, a HUD UI scene over a 3D scene): follow, clamp to edge and ellipse with padding and the Safe Area, arrow direction, behind the camera, Hide, fade alpha, Lifetime destroys, perspective warning |
+| AC2 | R2, R3, R5, R13 | `UIDocumentTest.WorldAnchorClampsAndReportsState` (clamp, state, Lua options and errors) and `WorldAnchorOrthographicSafeAreaAndHide` (an orthographic camera in four directions, the four safe-area insets, Hide ignoring the margin, clearWorldAnchor removing the state); `WorldAnchorAndWorldMarkerAgree` (both systems give the same edge point and angle) |
+| AC3 | R4 | `UIDocumentTest.WorldAnchorOcclusionIsBudgeted`: a box between camera and target sets `data-occluded`, the target's own body never does; 6 anchors share 4 tests a frame, the late pass adds none |
+| AC4 | R32 | `UIDocumentTest.WorldAnchorStateCost`: 32 moving anchors, CPU per frame (`gatedCpuMs`) of anchors with options against #258's positions-only anchors, at most 2x (enforced with `JASPER_HTMLUI_PERF_SLACK`, printed always); a warm drawn frame in 1 pass |
+| AC5 | R6, R7 | `test_ui_anchors.py::test_hud_objective_marker` (MCP, CI): `setObjective` then `inspect_ui` `anchors` shows the marker clamped with `data-offscreen`; `clearObjective` removes it |
+| AC6 | R8-R13 | `WorldMarkerTest.*` (editor unit, a HUD scene over a gameplay scene): follow; drawn (model matrix) where the target is the same frame with the camera moving; clamp to edge and ellipse; the Arrow on the target's side in eight directions for perspective and orthographic gameplay cameras under UI and orthographic HUD cameras and two Arrow layouts; behind the camera; Hide ignoring Padding; the four Safe Area insets; a hidden child kept hidden; fade, Lifetime, perspective warning; an unloaded world never read |
 | AC7 | R8, R11 | `test_ui_anchors.py::test_world_marker_follows_and_clamps` (MCP): `create_ui` world_marker (bad keys refused), Play, `get_runtime_entity` runtime on screen, then clamped after moving the target with `set_runtime_property` |
 | AC8 | R8 Lua | `WorldMarkerTest.LuaFieldsStateAndSpawn`: fields, read-only state, errors, `WorldMarker.spawn` with lifetime |
-| AC9 | R14-R18, R22 | `FollowAvoidance.*` (core unit): wall pulls in at once (recorded for debug draw), eases out in Recover Time, min distance, target hierarchy ignored, step-down, off = untouched, the shaker after it |
+| AC9 | R14-R18, R22 | `FollowAvoidance.*` (core unit): wall pulls in at once (recorded for debug draw), eases out in Recover Time, min distance, target hierarchy ignored, a wall the cast starts in, step-down, off untouched, the shake's view offset on top of the lowered pose |
 | AC10 | R19 | `FollowAvoidance.TwoDFollowerWarnsOnce` |
-| AC11 | R20, R21 | `test_camera_shake.py::test_d2_camera_follow_obstacle_avoidance` (MCP): runtime readout, set_properties errors naming the fix, back out when clear |
-| AC12 | R23-R25, R27 | `InputActionsTest.Processors*` (core unit): outer deadzone, presets and exponent, acceleration ramp/reset and repeatability, defaults identical, file and edit-op rules |
+| AC11 | R20, R21 | `test_camera_shake.py::test_d2_camera_follow_obstacle_avoidance` (MCP): runtime readout, set_properties errors naming the fix, back out when clear; `FollowAvoidance.LuaReadsTheStateAndRefusesImpossibleValues` (Lua readout and errors) |
+| AC12 | R23-R25, R27 | `InputActionsTest.Processors*` (core unit): outer deadzone, presets and exponent, acceleration ramp/reset and repeatability, defaults identical, file and edit-op rules; `InputRecorderTest.LookAccelerationReplaysBitForBit` (record then replay at the same fixed delta) |
 | AC13 | R26 | `InputActionsTest.ProcessorOverridesSaveLoadAndReset`, with Lua `InputActions.setBindingProcessorOverride` |
-| AC14 | R27-R29 | `test_input_actions.py::test_stick_processors_raw_and_processed` (MCP): set processors in one undo step (the window commits through the same op), errors, `get_input_state` raw/processed after a `send_input` stick |
+| AC14 | R27-R29 | `test_input_actions.py::test_stick_processors_raw_and_processed` (MCP): set processors in one undo step (the window commits through the same op), errors, an outer deadzone under the inherited inner one named in `next`, `get_input_state` raw/processed after a `send_input` stick |
 | AC15 | R34 | Asset round trip (`ProcessorsFileAndEditRules`: a file without processors saves without them); `CatalogSnapshot`, `ReflectParity`, `ReflectLocators` regenerated with the new fields |
 
 ## 8. Dependencies & conflicts
@@ -300,11 +311,10 @@ No third-party code is copied.
   in its own commit with `EntityRegistryTest.ARootIsItsOwnOldestParent`; the HTML occlusion test walks the hits
   (`Physics::raycastAll`) and skips the target's root's GameObjects.
 - **D-2 Where the markers run.** R10 first said `UISystem::update`; a HUD scene can update before the gameplay
-  scene, so `Engine::runFrame` calls `updateWorldMarkers` once per scene after every scene and the late pass.
-- **D-3 Arrow in a 2D scene.** The arrow turns by the same angle under a UI camera and a 2D (y-up) one, since the
-  layout is mirrored with its rotations; the default Arrow of GameObject > UI > World Marker sits above the
-  marker in layout terms, so in a 2D scene it starts below it and still points at the target when clamped.
-- **D-4 Tool text budget.** `create_ui` gained `world_marker` within the core budget by trimming its
+  scene, so `Engine::runFrame` calls `updateWorldMarkers` once per scene after every scene and the late pass, and
+  the marker composes its branch's world matrices there (`RenderSystem::updateTransform`), since the late pass has
+  already run: the draw of the same frame uses them (`WorldMarkerTest.DrawnWhereTheTargetIsThisFrame`).
+- **D-3 Tool text budget.** `create_ui` gained `world_marker` within the core budget by trimming its
   `canvas_group` keys (the guide `ui.md` lists them) and `inspect_ui` by one word; `create_ui`'s result
   `next` names `get_runtime_entity` for markers.
 - **D-5 Cost measure.** AC4 measured 32 moving anchors over 120 frames: position only 11.38 ms, with the state
