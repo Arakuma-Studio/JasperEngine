@@ -175,6 +175,25 @@ bool VisualEffect::setPathEndpoints(const std::string& path, const Vector3& from
     return false;
 }
 
+bool VisualEffect::setPathEndpoints(const std::string& path, const Vector3& from, Entity fromObject, const Vector3& to, Entity toObject){
+    // checked as a plain bind is: the effect has the path
+    if (!setPathEndpoints(path, from, to)) return false;
+    VisualEffectComponent* component = scene->findComponent<VisualEffectComponent>(entity);
+    if (!component) return false;
+    VisualEffectPathBinding binding;
+    binding.path = path;
+    binding.mode = VisualEffectPathMode::Endpoints;
+    binding.from = from;
+    binding.to = to;
+    binding.fromObject = fromObject;
+    binding.toObject = toObject;
+    auto it = std::find_if(component->paths.begin(), component->paths.end(), [&](const VisualEffectPathBinding& b){ return b.path == path; });
+    if (it != component->paths.end()) *it = binding;
+    else component->paths.push_back(binding);
+    component->needUpdate = true;
+    return true;
+}
+
 bool VisualEffect::setPath(const std::string& path, GameObject* spline){
     VfxSystem* system = vfxSystemOf(scene);
     if (spline && spline->getScene() == scene && system && system->setPathSpline(entity, path, spline->getEntity())) return true;
@@ -243,6 +262,7 @@ bool VisualEffect::setFloat(const std::string&, float){ vfxModuleOff(); return f
 bool VisualEffect::setColor(const std::string&, const Vector4&){ vfxModuleOff(); return false; }
 bool VisualEffect::setGradient(const std::string&, const Gradient&){ vfxModuleOff(); return false; }
 bool VisualEffect::setPathEndpoints(const std::string&, const Vector3&, const Vector3&){ vfxModuleOff(); return false; }
+bool VisualEffect::setPathEndpoints(const std::string&, const Vector3&, Entity, const Vector3&, Entity){ vfxModuleOff(); return false; }
 bool VisualEffect::setPath(const std::string&, GameObject*){ vfxModuleOff(); return false; }
 bool VisualEffect::clearPath(const std::string&){ vfxModuleOff(); return false; }
 void VisualEffect::onFinished(lua_State*){ vfxModuleOff(); }

@@ -39,6 +39,11 @@ namespace jasperengine { namespace particles {
         static uint64_t version(const std::string& path);
         // moves on with any read, edit or clear: a user of many assets compares it first
         static uint64_t generation();
+        // The fallback chain of `document` (the asset at `path`; empty for one not saved as an
+        // asset) followed through the files (docs/specs/particle-limits-paths-skinned-shape.md
+        // R5): fallback_missing (Warning) for a fallback that cannot be read, fallback_cycle
+        // (Error) for one leading back to an effect already on the chain; both at fallbackEffect
+        static std::vector<Diagnostic> fallbackDiagnostics(const std::string& path, const ParticleEffectDocument& document);
     };
 
 }}

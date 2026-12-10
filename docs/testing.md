@@ -139,6 +139,9 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   scripts at its root: the harness sets `JASPER_TEST_FLAT_NEW_PROJECT=1` unless the test passes
   `env={"JASPER_TEST_FLAT_NEW_PROJECT": "0"}`, which gives a new project's real layout (`assets/`,
   `scripts/`, `test_asset_stripping.py`).
+  No test editor asks GitHub for a newer nightly: the harness sets `JASPER_NO_UPDATE_CHECK=1`, and
+  `tools/build.sh` sets it in every container (and a CI runner's `CI` stops it too);
+  `test_update_notice.py` turns the check on with a recorded answer (`JASPER_UPDATE_CHECK_RESPONSE`).
 - `test_audio_meter.py` takes no editor: it compiles `engine/tests/core/audio/AudioMeterProbe.cpp` with
   `AudioMeter.cpp` and `TruePeak.cpp` alone (so it needs a C++ compiler; FFmpeg decodes the fixtures)
   and compares the meter with pyloudnorm (`uv run --with`, pinned in the test).

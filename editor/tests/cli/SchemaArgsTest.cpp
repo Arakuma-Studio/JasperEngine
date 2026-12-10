@@ -278,7 +278,11 @@ TEST(SchemaValidate, AnyOf) {
     EXPECT_TRUE(validate(q, Json{0, 0, 0, 1}).empty());
     EXPECT_TRUE(validate(q, Json{{"euler", {0, 90, 0}}}).empty());
     EXPECT_TRUE(hasError(validate(q, Json{0, 0, 1}), "matches none of the allowed forms"));
-    EXPECT_FALSE(validate(q, Json{{"euler", {0, 90, 0}}, {"w", 1}}).empty());
+    // the object forms are told apart by the server (McpValues::parseQuaternion): the named
+    // {x,y,z,w} of a scene file and a read {quat, euler} reach it from the CLI too (#579)
+    EXPECT_TRUE(validate(q, Json{{"x", 0}, {"y", 0.7071}, {"z", 0}, {"w", 0.7071}}).empty());
+    EXPECT_TRUE(validate(q, Json{{"quat", {0, 0, 0, 1}}, {"euler", {0, 0, 0}}}).empty());
+    EXPECT_TRUE(hasError(validate(q, Json{{"euler", {0, 90}}}), "matches none of the allowed forms"));
 }
 
 TEST(SchemaValidate, DescribeType) {
