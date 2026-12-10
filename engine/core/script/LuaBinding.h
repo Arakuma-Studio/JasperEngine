@@ -28,6 +28,7 @@ namespace jasperengine {
     struct ControllerColliderHit;
     struct ScriptProperty;
     enum class ScriptPropertyType;
+    namespace lua_reload { struct Report; }
 
     class JASPERENGINE_API LuaBinding {
         
@@ -380,6 +381,55 @@ namespace jasperengine {
         // creation (ScriptInstanceBase's methods, the members table), keeping the values of its
         // engine members
         static void rebindScriptClass(lua_State* L, int instanceIndex, int moduleIndex);
+
+        // ---- content bundles: each bundle's view of the Lua (LuaContentViews.h, content-bundles R19, R21)
+        //
+        // With views installed (setLuaContentViews), require from a function resolves in the view
+        // of the copy that function came from: the chunk that defined it, whatever called it
+        // (pcall, a coroutine, another bundle's code). A function is known by the _ENV upvalue
+        // its chunk gave it, so one that reaches require only through a local alias and uses no
+        // global resolves in the view of the nearest known caller on the stack (else -1). Chunks
+        // keep the name "@<path>", so messages and tracebacks read path:line for every copy.
+        //
+        // A module a bundle holds has one instance per identity (LuaChunkSource::identity), kept
+        // in the registry, not as a plain entry of package.loaded: package.loaded[name] read or
+        // written by a script of view V is the instance of the copy V sees (nil until loaded;
+        // nil written makes the next require load it again, for every view sharing that copy),
+        // and pairs(package.loaded) lists the plain entries only. Names no bundle holds stay
+        // plain entries as before, read from lua:// and shared by every view; a plain entry made
+        // before a bundle held its name keeps answering for it. Attached scripts load through
+        // the view of their scene's bundle (bundleOfScene), compiled once per copy. The bundle
+        // runtime changes generation() at a mount; the loader asks again from then on.
+
+        // The view and identity of the copy the Lua function at `index` came from; false when it
+        // is not a known copy (always, without views)
+        static bool getLuaFunctionCopy(lua_State* L, int index, int* view, std::string* identity);
+        struct LuaCopy {
+            std::string path;          // "shared/Economy.lua"
+            std::string identity;
+            int chunkView = -1;        // where its own requires resolve
+            std::vector<int> views;    // the views that got it (require, a scene's attached script)
+            bool module = true;        // false: an attached script's compiled copy
+        };
+        // The module instances and compiled attached scripts loaded from the bundles, by path
+        // (two of one path: an old bundle's own copy beside the newest, Bundles.list()'s private
+        // modules that are in use)
+        static std::vector<LuaCopy> getLuaCopies();
+        // R19 When Mounted, after the views changed (a new generation): each module and attached
+        // script of these paths whose view now gets another copy is hot reloaded with
+        // lua_reload (source or bytecode; instances keep their tables and fields, a module its
+        // table; a failed reload keeps the old code and says so in its report). Limits:
+        // - A module copy shared by views of which only some now get another copy is not
+        //   reloaded (it is still theirs): the others load theirs at their next require. Nor is
+        //   one whose new copy is loaded already: those views get that instance at their next
+        //   require. Either way a report with a warning tells, and the tables, functions and
+        //   upvalues scripts captured from the old instance keep pointing at it: Lua references
+        //   cannot be redirected.
+        // - Attached scripts reload per copy; when some instances of the old copy stay on it,
+        //   the old copy's anonymous callbacks are not retired (they cannot be told apart).
+        //   Their declared properties are the instances' own (a player parses no script).
+        // Main thread, between frames.
+        static void reloadForContentChange(const std::vector<std::string>& luaPaths, std::vector<lua_reload::Report>& reports);
         // Pushes a script property's value as an instance field gets it at creation (an unset
         // prefab or asset is nil; an EntityReference is resolved in `scene` like init's pass 2)
         static void pushScriptPropertyValue(lua_State* L, Scene* scene, const ScriptProperty& property);

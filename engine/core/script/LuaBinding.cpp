@@ -32,6 +32,7 @@
 #include "ScriptProperty.h"
 #include "DataAsset.h"
 #include "LuaReload.h"
+#include "LuaContentViews.h"
 #include "ScriptScheduler.h"
 #include "ScriptEvent.h"
 #include "ScriptMessages.h"
@@ -126,6 +127,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <locale>
+#include <map>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -709,6 +711,377 @@ void LuaBinding::stackDump (lua_State *L) {
     Log::debug("--------------- Stack Dump Finished ---------------" );
 }
 
+// ---- content bundles: each bundle's view of the Lua (LuaContentViews.h, content-bundles R21)
+//
+// Which view a running function resolves require in. Loading a chunk gives its main function a
+// fresh _ENV upvalue cell, and every function the chunk defines that reaches a global (require is
+// one) shares that very cell, closures and coroutine bodies included. So the cell's address
+// (lua_upvalueid) tells which loaded copy a function came from, while every copy keeps the chunk
+// name "@<path>" that messages, tracebacks and the debugger show (a binary chunk carries its own
+// name anyway). The main functions are kept alive (LUA_VIEW_CHUNKS), so the address of a known
+// cell is never reused. require and package.loaded walk the stack to the first Lua function of a
+// known copy; none (code the loader did not load, C) is the newest view, -1.
+namespace {
+
+    LuaContentViews* luaViewsInstalled = nullptr;
+
+    // registry keys: cell -> main function; identity -> module value; package.loaded's metatable
+    const char* const LUA_VIEW_CHUNKS = "jasperengine.luaViewChunks";
+    const char* const LUA_VIEW_MODULES = "jasperengine.luaViewModules";
+    const char* const LUA_VIEW_LOADED_META = "jasperengine.luaViewLoadedMeta";
+
+    struct LuaViewChunk {
+        int view = -1;          // where its requires resolve
+        std::string identity;   // "" for content outside the bundles
+    };
+
+    struct LuaViewResolved {
+        bool held = false;
+        std::string identity;
+        int chunkView = -1;
+    };
+
+    // a module instance, filed under its identity
+    struct LuaViewModule {
+        std::string path;
+        std::string name;
+        int chunkView = -1;
+        std::set<int> views;    // the views whose require got it
+    };
+
+    // an attached script's compiled copy, by identity
+    struct LuaViewScriptChunk {
+        int ref = LUA_NOREF;
+        std::string path;
+        int chunkView = -1;
+        std::set<int> views;    // the views (scenes' bundles) that instantiated it
+    };
+
+    // the copy a live script instance runs, by its registry ref
+    struct LuaViewScriptInstance {
+        uint64_t instanceGeneration = 0;
+        int view = -1;
+        std::string identity;   // "" when it was made from content outside the bundles
+    };
+
+    struct LuaViewState {
+        bool generationKnown = false;
+        uint64_t generation = 0;
+        // (view, lua path) -> the copy it sees, for the generation above
+        std::map<std::pair<int, std::string>, LuaViewResolved> resolved;
+        std::unordered_map<const void*, LuaViewChunk> chunks;
+        std::unordered_map<std::string, LuaViewModule> modules;
+        std::unordered_map<std::string, LuaViewScriptChunk> scriptChunks;
+        std::unordered_map<int, LuaViewScriptInstance> scriptInstances;
+    };
+    LuaViewState luaViewState;
+
+    // the views the loader consults now: none in an editor preview, which reads the project as
+    // it is edited
+    LuaContentViews* activeLuaViews(){
+        if (!luaViewsInstalled || LuaBinding::isPreviewContext()) return nullptr;
+        return luaViewsInstalled;
+    }
+
+    // the copy of lua://<luaPath> that `view` sees, asked once per generation
+    const LuaViewResolved& resolveLuaView(LuaContentViews* views, int view, const std::string& luaPath){
+        auto [entry, inserted] = luaViewState.resolved.try_emplace(std::make_pair(view, luaPath));
+        if (inserted) {
+            LuaChunkSource source;
+            if (views->readLua(view, luaPath, source)) {
+                entry->second.held = true;
+                entry->second.identity = std::move(source.identity);
+                entry->second.chunkView = source.bundle;
+            }
+        }
+        return entry->second;
+    }
+
+    // A mount changed what the views give: the answers are asked again, and the compiled script
+    // copies no view gets any more go (live instances keep the code they run)
+    void syncLuaViewGeneration(LuaContentViews* views){
+        const uint64_t generation = views->generation();
+        if (luaViewState.generationKnown && generation == luaViewState.generation) return;
+        luaViewState.generationKnown = true;
+        luaViewState.generation = generation;
+        luaViewState.resolved.clear();
+        lua_State* L = LuaBinding::getLuaState();
+        for (auto chunk = luaViewState.scriptChunks.begin(); chunk != luaViewState.scriptChunks.end();) {
+            std::set<int>& served = chunk->second.views;
+            for (auto view = served.begin(); view != served.end();) {
+                const LuaViewResolved& now = resolveLuaView(views, *view, chunk->second.path);
+                if (now.held && now.identity == chunk->first) ++view;
+                else view = served.erase(view);
+            }
+            if (served.empty()) {
+                if (L) luaL_unref(L, LUA_REGISTRYINDEX, chunk->second.ref);
+                chunk = luaViewState.scriptChunks.erase(chunk);
+            } else {
+                ++chunk;
+            }
+        }
+    }
+
+    // the main function at `index`, just loaded, is the copy `identity`; its requires resolve in
+    // `view`
+    void tagLuaViewChunk(lua_State* L, int index, int view, const std::string& identity){
+        index = lua_absindex(L, index);
+        void* cell = lua_upvalueid(L, index, 1);
+        if (!cell) return;
+        if (lua_getfield(L, LUA_REGISTRYINDEX, LUA_VIEW_CHUNKS) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_pushvalue(L, -1);
+            lua_setfield(L, LUA_REGISTRYINDEX, LUA_VIEW_CHUNKS);
+        }
+        lua_pushvalue(L, index);
+        lua_rawsetp(L, -2, cell);
+        lua_pop(L, 1);
+        luaViewState.chunks[cell] = LuaViewChunk{view, identity};
+    }
+
+    // the copy the Lua function at `index` came from; nullptr for a C function, code the loader
+    // did not load, or a function that reaches no global
+    const LuaViewChunk* luaViewChunkOf(lua_State* L, int index){
+        if (luaViewState.chunks.empty() || !lua_isfunction(L, index) || lua_iscfunction(L, index)) return nullptr;
+        for (int n = 1;; n++) {
+            const void* cell = lua_upvalueid(L, index, n);
+            if (!cell) return nullptr;
+            auto chunk = luaViewState.chunks.find(cell);
+            if (chunk != luaViewState.chunks.end()) return &chunk->second;
+        }
+    }
+
+    // the view of the nearest Lua function on L's stack that belongs to a known copy (C frames:
+    // require, pcall, a metamethod, are passed), -1 without one
+    int luaViewOfCaller(lua_State* L){
+        lua_Debug ar;
+        for (int level = 0; lua_getstack(L, level, &ar); level++) {
+            if (!lua_getinfo(L, "f", &ar)) continue;
+            const LuaViewChunk* chunk = luaViewChunkOf(L, -1);
+            lua_pop(L, 1);
+            if (chunk) return chunk->view;
+        }
+        return -1;
+    }
+
+    // where the loader reads module `name` ("a.b"): "a/b.lua", else "lua/a/b.lua"
+    std::string luaModulePath(const char* name, bool luaFolder){
+        std::string path = luaFolder ? "lua/" : "";
+        const size_t start = path.size();
+        path += name;
+        std::replace(path.begin() + static_cast<std::ptrdiff_t>(start), path.end(), '.', '/');
+        path += ".lua";
+        return path;
+    }
+
+    // the copy of module `name` that `view` sees (`path` names it); nullptr when no bundle holds it
+    const LuaViewResolved* resolveLuaViewModule(LuaContentViews* views, int view, const char* name, std::string& path){
+        for (const bool luaFolder : {false, true}) {
+            path = luaModulePath(name, luaFolder);
+            const LuaViewResolved& resolved = resolveLuaView(views, view, path);
+            if (resolved.held) return &resolved;
+        }
+        return nullptr;
+    }
+
+    void pushLuaViewModules(lua_State* L){
+        if (lua_getfield(L, LUA_REGISTRYINDEX, LUA_VIEW_MODULES) == LUA_TTABLE) return;
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, LUA_VIEW_MODULES);
+    }
+
+    // package.loaded[name] (require reads it so too) for a name no entry holds: for a module a
+    // bundle holds, the instance of the copy the caller's view sees
+    int luaViewLoadedIndex(lua_State* L){
+        LuaContentViews* views = activeLuaViews();
+        if (!views || lua_type(L, 2) != LUA_TSTRING) {
+            lua_pushnil(L);
+            return 1;
+        }
+        syncLuaViewGeneration(views);
+        const int view = luaViewOfCaller(L);
+        std::string path;
+        const LuaViewResolved* resolved = resolveLuaViewModule(views, view, lua_tostring(L, 2), path);
+        if (!resolved) {
+            lua_pushnil(L);
+            return 1;
+        }
+        pushLuaViewModules(L);
+        lua_pushlstring(L, resolved->identity.data(), resolved->identity.size());
+        lua_rawget(L, -2);
+        auto module = luaViewState.modules.find(resolved->identity);
+        if (module != luaViewState.modules.end() && !lua_isnil(L, -1)) module->second.views.insert(view);
+        return 1;
+    }
+
+    // package.loaded[name] = value (require stores a module so): for a module a bundle holds, the
+    // instance of the caller's view's copy, shared by every view that sees the same copy; nil
+    // makes the next require load it again
+    int luaViewLoadedNewIndex(lua_State* L){
+        LuaContentViews* views = activeLuaViews();
+        if (views && lua_type(L, 2) == LUA_TSTRING) {
+            syncLuaViewGeneration(views);
+            const int view = luaViewOfCaller(L);
+            std::string path;
+            if (const LuaViewResolved* resolved = resolveLuaViewModule(views, view, lua_tostring(L, 2), path)) {
+                const std::string identity = resolved->identity;
+                const int chunkView = resolved->chunkView;
+                pushLuaViewModules(L);
+                lua_pushlstring(L, identity.data(), identity.size());
+                lua_pushvalue(L, 3);
+                lua_rawset(L, -3);
+                if (lua_isnil(L, 3)) {
+                    luaViewState.modules.erase(identity);
+                } else {
+                    LuaViewModule& module = luaViewState.modules[identity];
+                    if (module.path.empty()) {
+                        module.path = path;
+                        module.name = lua_tostring(L, 2);
+                        module.chunkView = chunkView;
+                    }
+                    module.views.insert(view);
+                }
+                return 0;
+            }
+        }
+        lua_settop(L, 3);
+        lua_rawset(L, 1);
+        return 0;
+    }
+
+    // the registry's loaded table (package.loaded) answers per view, or no longer does
+    void setLuaViewLoadedMeta(lua_State* L, bool install){
+        lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+        if (!lua_istable(L, -1)) {
+            lua_pop(L, 1);
+            return;
+        }
+        if (install) {
+            if (lua_getfield(L, LUA_REGISTRYINDEX, LUA_VIEW_LOADED_META) != LUA_TTABLE) {
+                lua_pop(L, 1);
+                lua_createtable(L, 0, 2);
+                lua_pushcfunction(L, luaViewLoadedIndex);
+                lua_setfield(L, -2, "__index");
+                lua_pushcfunction(L, luaViewLoadedNewIndex);
+                lua_setfield(L, -2, "__newindex");
+                lua_pushvalue(L, -1);
+                lua_setfield(L, LUA_REGISTRYINDEX, LUA_VIEW_LOADED_META);
+            }
+            lua_setmetatable(L, -2);
+        } else if (lua_getmetatable(L, -1)) {
+            lua_getfield(L, LUA_REGISTRYINDEX, LUA_VIEW_LOADED_META);
+            const bool ours = lua_rawequal(L, -1, -2) != 0;
+            lua_pop(L, 2);
+            if (ours) {
+                lua_pushnil(L);
+                lua_setmetatable(L, -2);
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    // forgets every copy (the state closes, or the editor's Play starts again); L is the state
+    // still open, its references are let go
+    void resetLuaViewState(lua_State* L){
+        if (L) {
+            for (const auto& [identity, chunk] : luaViewState.scriptChunks) luaL_unref(L, LUA_REGISTRYINDEX, chunk.ref);
+            lua_pushnil(L);
+            lua_setfield(L, LUA_REGISTRYINDEX, LUA_VIEW_CHUNKS);
+            lua_pushnil(L);
+            lua_setfield(L, LUA_REGISTRYINDEX, LUA_VIEW_MODULES);
+        }
+        luaViewState.generationKnown = false;
+        luaViewState.resolved.clear();
+        luaViewState.chunks.clear();
+        luaViewState.modules.clear();
+        luaViewState.scriptChunks.clear();
+        luaViewState.scriptInstances.clear();
+    }
+
+    // an attached script's compiled copy, kept for the instances made from now on
+    void keepLuaViewScriptChunk(lua_State* L, int index, const std::string& path, const std::string& identity, int chunkView,
+                                const std::set<int>& views){
+        lua_pushvalue(L, index);
+        const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        LuaViewScriptChunk& chunk = luaViewState.scriptChunks[identity];
+        luaL_unref(L, LUA_REGISTRYINDEX, chunk.ref);
+        chunk.ref = ref;
+        chunk.path = path;
+        chunk.chunkView = chunkView;
+        chunk.views.insert(views.begin(), views.end());
+    }
+
+    enum class LuaViewLoad { NotHeld, Pushed, Failed };
+
+    // pushes the compiled copy of the attached script `path` that `view` sees (`identity`: its
+    // identity), compiled once per copy
+    LuaViewLoad pushLuaViewScriptChunk(lua_State* L, LuaContentViews* views, int view, const std::string& path, std::string& identity){
+        syncLuaViewGeneration(views);
+        const LuaViewResolved& resolved = resolveLuaView(views, view, path);
+        if (!resolved.held) return LuaViewLoad::NotHeld;
+        identity = resolved.identity;
+        auto cached = luaViewState.scriptChunks.find(identity);
+        if (cached == luaViewState.scriptChunks.end()) {
+            LuaChunkSource source;
+            if (!views->readLua(view, path, source)) return LuaViewLoad::NotHeld;
+            const std::string chunkName = lua_reload::chunkName(path);
+            if (luaL_loadbuffer(L, reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size(), chunkName.c_str()) != LUA_OK) {
+                LuaBinding::logLuaError("Failed to load Lua file '%s': %s", path.c_str(), LuaBinding::getLuaStackErrorString(L, -1).c_str());
+                lua_pop(L, 1);
+                return LuaViewLoad::Failed;
+            }
+            tagLuaViewChunk(L, -1, source.bundle, source.identity);
+            identity = source.identity;
+            keepLuaViewScriptChunk(L, -1, path, identity, source.bundle, {view});
+            lua_pop(L, 1);
+            cached = luaViewState.scriptChunks.find(identity);
+        }
+        cached->second.views.insert(view);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, cached->second.ref);
+        return LuaViewLoad::Pushed;
+    }
+
+}
+
+void jasperengine::setLuaContentViews(LuaContentViews* views){
+    if (lua_State* L = LuaBinding::getLuaState()) {
+        if (views && !luaViewsInstalled) setLuaViewLoadedMeta(L, true);
+        else if (!views && luaViewsInstalled) setLuaViewLoadedMeta(L, false);
+    }
+    luaViewsInstalled = views;
+    luaViewState.generationKnown = false;
+    luaViewState.resolved.clear();
+}
+
+LuaContentViews* jasperengine::luaContentViews(){
+    return luaViewsInstalled;
+}
+
+bool LuaBinding::getLuaFunctionCopy(lua_State* L, int index, int* view, std::string* identity){
+    const LuaViewChunk* chunk = luaViewChunkOf(L, index);
+    if (!chunk) return false;
+    if (view) *view = chunk->view;
+    if (identity) *identity = chunk->identity;
+    return true;
+}
+
+std::vector<LuaBinding::LuaCopy> LuaBinding::getLuaCopies(){
+    std::vector<LuaCopy> copies;
+    for (const auto& [identity, module] : luaViewState.modules) {
+        copies.push_back({module.path, identity, module.chunkView, std::vector<int>(module.views.begin(), module.views.end()), true});
+    }
+    for (const auto& [identity, chunk] : luaViewState.scriptChunks) {
+        copies.push_back({chunk.path, identity, chunk.chunkView, std::vector<int>(chunk.views.begin(), chunk.views.end()), false});
+    }
+    std::sort(copies.begin(), copies.end(), [](const LuaCopy& a, const LuaCopy& b) {
+        return a.path != b.path ? a.path < b.path : a.identity < b.identity;
+    });
+    return copies;
+}
+
 void LuaBinding::configureProjectLuaLoader() {
 
     lua_State *L = luastate;
@@ -732,6 +1105,8 @@ void LuaBinding::configureProjectLuaLoader() {
     lua_rawseti(L, -2, 1);
 
     lua_pop(L, 1);
+
+    if (luaViewsInstalled) setLuaViewLoadedMeta(L, true);
 }
 
 // ui-multitouch D4: a method named like an EventSystem callback (onPointerDown, onDrag...)
@@ -1097,7 +1472,7 @@ int LuaBinding::luaRegisterEngineEvent(lua_State* L) {
 namespace {
     // An editor script (S23: a file under a folder named Editor with ---@menu, ---@toolbar or
     // ---@validate annotations) belongs to the editor: a game never require()s it
-    bool isEditorScriptModule(const std::string& chunkPath, Data& data){
+    bool isEditorScriptModule(const std::string& chunkPath, const unsigned char* bytes, size_t length){
         bool editorFolder = false;
         size_t start = 0;
         while (start < chunkPath.size()) {
@@ -1112,16 +1487,38 @@ namespace {
         // Bytecode is a game's protected content (content-bundles R55): the export leaves editor
         // scripts out (EditorScripts::isEditorOnlyScript) and compiles the rest without comments,
         // so a binary chunk has no annotation to read, only string constants that may look like one
-        if (data.length() > 0 && data.getMemPtr()[0] == static_cast<unsigned char>(LUA_SIGNATURE[0])) return false;
-        const std::string_view text(reinterpret_cast<const char*>(data.getMemPtr()), data.length());
+        if (length > 0 && bytes[0] == static_cast<unsigned char>(LUA_SIGNATURE[0])) return false;
+        const std::string_view text(reinterpret_cast<const char*>(bytes), length);
         for (const char* annotation : {"---@menu ", "---@toolbar ", "---@validate "}) {
             if (text.find(annotation) != std::string_view::npos) return true;
         }
         return false;
     }
+
+    // require's search for a module a bundle holds: the copy the caller's view sees, named
+    // "@<path>" and tagged with the view its own requires resolve in. False: no bundle holds it
+    bool loadLuaViewModule(lua_State* L, LuaContentViews* views){
+        syncLuaViewGeneration(views);
+        const int view = luaViewOfCaller(L);
+        std::string path;
+        if (!resolveLuaViewModule(views, view, lua_tostring(L, 1), path)) return false;
+        LuaChunkSource source;
+        if (!views->readLua(view, path, source)) return false;
+        if (isEditorScriptModule(path, source.bytes.data(), source.bytes.size())) {
+            lua_pushfstring(L, "\n\t'%s' is an editor script (an Editor folder with ---@menu annotations): only the editor runs it", path.c_str());
+            return true;
+        }
+        const std::string chunkName = lua_reload::chunkName(path);
+        if (luaL_loadbuffer(L, reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size(), chunkName.c_str()) == LUA_OK)
+            tagLuaViewChunk(L, -1, source.bundle, source.identity);
+        return true;
+    }
 }
 
 int LuaBinding::moduleLoader(lua_State *L) {
+    if (LuaContentViews* views = activeLuaViews()) {
+        if (loadLuaViewModule(L, views)) return 1;
+    }
     
     const char *filename = lua_tostring(L, 1);
     std::string separator(1, System::instance().getDirSeparator());
@@ -1136,7 +1533,7 @@ int LuaBinding::moduleLoader(lua_State *L) {
 
     filepath = std::string("lua://") + filename + ".lua";
     filedata.open(filepath.c_str());
-    if (filedata.getMemPtr() != NULL && isEditorScriptModule(chunkPath, filedata)) {
+    if (filedata.getMemPtr() != NULL && isEditorScriptModule(chunkPath, filedata.getMemPtr(), filedata.length())) {
         lua_pushfstring(L, "\n\t'%s' is an editor script (an Editor folder with ---@menu annotations): only the editor runs it", chunkPath.c_str());
         return 1;
     }
@@ -1144,13 +1541,15 @@ int LuaBinding::moduleLoader(lua_State *L) {
         const int status = luaL_loadbuffer(L, (const char *) filedata.getMemPtr(), filedata.length(),
                                           lua_reload::chunkName(chunkPath).c_str());
         if (status == LUA_OK && pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
+        // content outside the bundles is shared by every view: it requires in the newest
+        if (status == LUA_OK && activeLuaViews()) tagLuaViewChunk(L, -1, -1, std::string());
         
         return 1;
     }
 
     filepath = "lua://" + std::string("lua") + System::instance().getDirSeparator() + filename + ".lua";
     filedata.open(filepath.c_str());
-    if (filedata.getMemPtr() != NULL && isEditorScriptModule("lua/" + chunkPath, filedata)) {
+    if (filedata.getMemPtr() != NULL && isEditorScriptModule("lua/" + chunkPath, filedata.getMemPtr(), filedata.length())) {
         lua_pushfstring(L, "\n\t'lua/%s' is an editor script (an Editor folder with ---@menu annotations): only the editor runs it", chunkPath.c_str());
         return 1;
     }
@@ -1158,6 +1557,7 @@ int LuaBinding::moduleLoader(lua_State *L) {
         const int status = luaL_loadbuffer(L, (const char *) filedata.getMemPtr(), filedata.length(),
                                           lua_reload::chunkName("lua/" + chunkPath).c_str());
         if (status == LUA_OK && pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
+        if (status == LUA_OK && activeLuaViews()) tagLuaViewChunk(L, -1, -1, std::string());
         
         return 1;
     }
@@ -1197,17 +1597,35 @@ void LuaBinding::init(){
     Data filedata;
     std::string chunk = lua_reload::chunkName("main.lua");
 
+    // with content bundles, the newest copy any bundle holds (in practice the base's)
+    LuaContentViews* views = activeLuaViews();
+    LuaChunkSource viewSource;
+    bool fromView = false;
+    if (views) {
+        syncLuaViewGeneration(views);
+        for (const char* path : {"main.lua", "lua/main.lua"}) {
+            if (views->readLua(-1, path, viewSource)) {
+                chunk = lua_reload::chunkName(path);
+                fromView = true;
+                break;
+            }
+        }
+    }
+
     //First try open on root assets dir
-    if (filedata.open(luafile.c_str()) != FileErrors::FILEDATA_OK){
+    if (!fromView && filedata.open(luafile.c_str()) != FileErrors::FILEDATA_OK){
         //Second try to open on lua dir
         filedata.open(luafile_subdir.c_str());
         chunk = lua_reload::chunkName("lua/main.lua");
     }
+    const char* bytes = fromView ? reinterpret_cast<const char*>(viewSource.bytes.data()) : (const char*)filedata.getMemPtr();
+    const size_t length = fromView ? viewSource.bytes.size() : filedata.length();
 
     // A main.lua that fails is logged and the game runs on with what it defined before the error.
     // The state stays open: closing it here left luastate pointing at a freed state, which every
     // later script, binding and frame then used (a crash on desktop, a hung web page).
-    if (luaL_loadbuffer(L,(const char*)filedata.getMemPtr(),filedata.length(), chunk.c_str()) == 0){
+    if (luaL_loadbuffer(L, bytes, length, chunk.c_str()) == 0){
+        if (views) tagLuaViewChunk(L, -1, fromView ? viewSource.bundle : -1, viewSource.identity);
         if(pcallWithTraceback(L, 0, LUA_MULTRET) != 0){
             logLuaError("Lua Error: %s", getLuaStackErrorString(L, -1).c_str());
             lua_pop(L, 1);
@@ -1575,6 +1993,8 @@ namespace {
             }
         }
         scriptChunks.clear();
+        // and the bundles' copies of scripts and modules
+        resetLuaViewState(L);
     }
 }
 
@@ -2271,8 +2691,20 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
     // A cached live chunk shares its _ENV upvalue with functions returned to live scripts.
     // Preview chunks must never rebind that upvalue or enter the live chunk cache.
     const bool preview = isPreviewContext();
-    auto chunk = preview ? scriptChunks.end() : scriptChunks.find(scriptEntry.path);
-    if (chunk == scriptChunks.end()) {
+    // content bundles: the copy the bundle of the scene sees, compiled once per copy
+    LuaContentViews* views = preview ? nullptr : activeLuaViews();
+    int view = -1;
+    std::string copy;
+    bool fromView = false;
+    if (views) {
+        view = views->bundleOfScene(SceneManager::getSceneIdOf(scene));
+        const LuaViewLoad load = pushLuaViewScriptChunk(L, views, view, scriptEntry.path.str(), copy);
+        if (load == LuaViewLoad::Failed) return false;
+        fromView = load == LuaViewLoad::Pushed;
+        if (!fromView) copy.clear();
+    }
+    auto chunk = (preview || fromView) ? scriptChunks.end() : scriptChunks.find(scriptEntry.path);
+    if (!fromView && chunk == scriptChunks.end()) {
         std::string luaFile = std::string("lua://") + scriptEntry.path;
         Data filedata;
         if (filedata.open(luaFile.c_str()) != FileErrors::FILEDATA_OK) {
@@ -2290,10 +2722,12 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
         if (preview){
             if (pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
         }else{
+            // content outside the bundles is shared by every view: it requires in the newest
+            if (views) tagLuaViewChunk(L, -1, -1, std::string());
             chunk = scriptChunks.emplace(scriptEntry.path, luaL_ref(L, LUA_REGISTRYINDEX)).first;
         }
     }
-    if (!preview) lua_rawgeti(L, LUA_REGISTRYINDEX, chunk->second);
+    if (!preview && !fromView) lua_rawgeti(L, LUA_REGISTRYINDEX, chunk->second);
 
     int status = pcallWithTraceback(L, 0, 1);
     if (status != LUA_OK) {
@@ -2359,6 +2793,8 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
     // the refs are reused: the generation tells this instance from an earlier one (main thread)
     static uint64_t instanceGenerations = 0;
     scriptEntry.instanceGeneration = ++instanceGenerations;
+    // the copy it runs, for a reload when its view gets another (reloadForContentChange)
+    if (views) luaViewState.scriptInstances[ref] = LuaViewScriptInstance{scriptEntry.instanceGeneration, view, copy};
 
     // lets RegisterEngineEvent and the instance's members find this entry
     lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
@@ -2407,6 +2843,157 @@ std::vector<std::string> LuaBinding::scriptChunkPaths() {
     paths.reserve(scriptChunks.size());
     for (const auto& [path, ref] : scriptChunks) paths.push_back(path);
     return paths;
+}
+
+namespace {
+    // the module copies of `path` whose views now get another copy (reloadForContentChange)
+    void reloadLuaViewModules(lua_State* L, LuaContentViews* views, const std::string& path, std::vector<lua_reload::Report>& reports) {
+        std::vector<std::string> identities;
+        for (const auto& [identity, module] : luaViewState.modules) {
+            if (module.path == path) identities.push_back(identity);
+        }
+        std::sort(identities.begin(), identities.end());
+        for (const std::string& identity : identities) {
+            auto found = luaViewState.modules.find(identity);
+            if (found == luaViewState.modules.end()) continue;
+            const LuaViewModule module = found->second;
+            std::map<std::string, std::vector<int>> moved;   // new identity -> the views that get it
+            bool kept = false;
+            for (const int view : module.views) {
+                const LuaViewResolved& now = resolveLuaView(views, view, path);
+                if (!now.held || now.identity == identity) kept = true;
+                else moved[now.identity].push_back(view);
+            }
+            if (moved.empty()) continue;
+            const std::string target = moved.begin()->first;
+            if (kept || moved.size() > 1 || luaViewState.modules.count(target)) {
+                for (const auto& [newIdentity, movedViews] : moved) {
+                    for (const int view : movedViews) found->second.views.erase(view);
+                }
+                lua_reload::Report report;
+                report.path = path;
+                report.warnings.push_back(path + (kept ? ": other bundles still use this copy, so it was not reloaded"
+                                                       : ": the copy now served is loaded already") +
+                                          "; the bundles now served another copy get it at their next require (what they hold of this one stays)");
+                reports.push_back(std::move(report));
+                continue;
+            }
+            LuaChunkSource source;
+            if (!views->readLua(moved.begin()->second.front(), path, source)) continue;
+
+            // patched in place under its name, a plain entry the views' metatable never sees,
+            // then filed under its new identity; a plain entry of that name is put back after
+            const int base = lua_gettop(L);
+            lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+            const int loaded = lua_gettop(L);
+            lua_pushlstring(L, module.name.data(), module.name.size());
+            lua_rawget(L, loaded);
+            const int plain = lua_gettop(L);
+            pushLuaViewModules(L);
+            const int modules = lua_gettop(L);
+            lua_pushlstring(L, module.name.data(), module.name.size());
+            lua_pushlstring(L, identity.data(), identity.size());
+            lua_rawget(L, modules);
+            lua_rawset(L, loaded);
+
+            lua_reload::CopyReload copy;
+            copy.oldCopy = identity;
+            copy.newCopy = source.identity;
+            const int chunkView = source.bundle;
+            const std::string newIdentity = source.identity;
+            copy.compiled = [chunkView, newIdentity](lua_State* state, int chunk) { tagLuaViewChunk(state, chunk, chunkView, newIdentity); };
+            const std::string_view code(reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size());
+            lua_reload::Report report = lua_reload::reloadModule(L, module.name, path, code, true, &copy);
+            if (!report.keptOld) {
+                lua_pushlstring(L, newIdentity.data(), newIdentity.size());
+                lua_pushlstring(L, module.name.data(), module.name.size());
+                lua_rawget(L, loaded);
+                lua_rawset(L, modules);
+                lua_pushlstring(L, identity.data(), identity.size());
+                lua_pushnil(L);
+                lua_rawset(L, modules);
+                LuaViewModule reloaded = module;
+                reloaded.chunkView = chunkView;
+                luaViewState.modules.erase(identity);
+                luaViewState.modules[newIdentity] = std::move(reloaded);
+            }
+            lua_pushlstring(L, module.name.data(), module.name.size());
+            lua_pushvalue(L, plain);
+            lua_rawset(L, loaded);
+            lua_settop(L, base);
+            reports.push_back(std::move(report));
+        }
+    }
+
+    // the live attached scripts of `path` whose scene's view now gets another copy
+    void reloadLuaViewScripts(lua_State* L, LuaContentViews* views, const std::string& path, std::vector<lua_reload::Report>& reports) {
+        if (luaViewState.scriptInstances.empty()) return;
+        struct Group {
+            int view = -1;                 // one of theirs, to read the new copy through
+            std::set<int> views;
+            std::vector<ScriptInstanceRef> instances;
+        };
+        std::map<std::pair<std::string, std::string>, Group> groups;   // (old identity, new identity)
+        std::set<std::string> stillRun;   // old copies some instances stay on
+        for (Scene* scene : SceneManager::getScenePtrs()) {
+            if (!scene) continue;
+            auto scripts = scene->getComponentArray<ScriptComponent>();
+            for (size_t i = 0; i < scripts->size(); i++) {
+                ScriptComponent& component = scripts->getComponentFromIndex(i);
+                for (ScriptEntry& entry : component.scripts) {
+                    if (entry.type != ScriptType::LUA || !entry.instance || entry.path.str() != path) continue;
+                    auto tag = luaViewState.scriptInstances.find(static_cast<int>(reinterpret_cast<intptr_t>(entry.instance)));
+                    if (tag == luaViewState.scriptInstances.end() || tag->second.instanceGeneration != entry.instanceGeneration) continue;
+                    const LuaViewResolved& now = resolveLuaView(views, tag->second.view, path);
+                    if (!now.held || now.identity == tag->second.identity) {
+                        stillRun.insert(tag->second.identity);
+                        continue;
+                    }
+                    Group& group = groups[std::make_pair(tag->second.identity, now.identity)];
+                    group.view = tag->second.view;
+                    group.views.insert(tag->second.view);
+                    group.instances.push_back({scene, scripts->getEntity(i), &entry});
+                }
+            }
+        }
+        for (const auto& [identities, group] : groups) {
+            LuaChunkSource source;
+            if (!views->readLua(group.view, path, source)) continue;
+            lua_reload::CopyReload copy;
+            copy.oldCopy = identities.first;
+            copy.newCopy = source.identity;
+            copy.retireOld = stillRun.count(identities.first) == 0;
+            const int chunkView = source.bundle;
+            const std::string newIdentity = source.identity;
+            const std::set<int> groupViews = group.views;
+            copy.compiled = [chunkView, newIdentity](lua_State* state, int chunk) { tagLuaViewChunk(state, chunk, chunkView, newIdentity); };
+            copy.install = [path, chunkView, newIdentity, groupViews](lua_State* state, int chunk) {
+                keepLuaViewScriptChunk(state, chunk, path, newIdentity, chunkView, groupViews);
+            };
+            const std::vector<ScriptProperty> properties = group.instances.front().entry->properties;
+            const std::string_view code(reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size());
+            lua_reload::Report report = lua_reload::reloadScript(L, path, code, group.instances, properties, &copy);
+            if (!report.keptOld) {
+                for (const ScriptInstanceRef& instance : group.instances) {
+                    auto tag = luaViewState.scriptInstances.find(static_cast<int>(reinterpret_cast<intptr_t>(instance.entry->instance)));
+                    if (tag != luaViewState.scriptInstances.end()) tag->second.identity = newIdentity;
+                }
+            }
+            reports.push_back(std::move(report));
+        }
+    }
+}
+
+void LuaBinding::reloadForContentChange(const std::vector<std::string>& luaPaths, std::vector<lua_reload::Report>& reports) {
+    lua_State* L = luastate;
+    LuaContentViews* views = activeLuaViews();
+    if (!L || !views) return;
+    checkLuaThread();
+    syncLuaViewGeneration(views);
+    for (const std::string& path : luaPaths) {
+        reloadLuaViewModules(L, views, path, reports);
+        reloadLuaViewScripts(L, views, path, reports);
+    }
 }
 
 namespace {
@@ -2752,6 +3339,7 @@ void LuaBinding::releaseLuaScriptInstance(Scene* scene, ScriptEntry& scriptEntry
     // callbacks
     AsyncOwners::scriptInstanceReleased(scriptEntry.instance);
     int ref = static_cast<int>(reinterpret_cast<intptr_t>(scriptEntry.instance));
+    if (!luaViewState.scriptInstances.empty()) luaViewState.scriptInstances.erase(ref);
     // its coroutines and timers end with it (destroy, scene unload, Play stop), while the
     // instance still exists for their to-be-closed variables
     ScriptScheduler::cancelOwner(scriptEntry.instance);

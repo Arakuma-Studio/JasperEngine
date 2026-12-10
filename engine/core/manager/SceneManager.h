@@ -270,6 +270,8 @@ namespace jasperengine {
 
         // The name of a stored scene pointer's scene (setScenePtr), or "" (messages)
         static std::string getSceneNameOf(const Scene* scene);
+        // The id of a stored scene pointer's scene (setScenePtr), or 0
+        static uint32_t getSceneIdOf(const Scene* scene);
 
         // Return all registered scene names in registration order.
         static std::vector<std::string> getSceneNames();

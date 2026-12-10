@@ -1027,3 +1027,5 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
 - **What `base` holds (R2, R6).** A child scene that belongs to a bundle scene's stack goes with
   that bundle, also when it is in Scenes In Build. Under Referenced Only, files no bundle reaches
   whose type is never stripped today (Lua, data) stay in `base`, as they ship today.
+- **Duplicate (R38).** Duplicating a bundle copies every field but its scenes: a scene belongs
+  to one bundle (R1).
