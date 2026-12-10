@@ -1,5 +1,5 @@
 """Build Profiles (docs/specs/build-profiles.md): edit_build_profile and its undo steps, the active
-profile in Play, build_project profile and the CLI's --profile, what a build of a profile writes
+profile in Play, edit_bundle (docs/specs/content-bundles.md R44) beside it, build_project profile and the CLI's --profile, what a build of a profile writes
 (identity, defines, Scene List, content exclusions) and that a build without a profile writes the keys
 it wrote before, and the Build Settings pane through EditorModal.
 
@@ -313,6 +313,89 @@ async def test_build_settings_profile_pane(ed: Editor):
         await ed.call("respond_dialog", choice="cancel")
     await ed.call("edit_build_profile", action="activate", name=None)
     await ed.call("edit_build_profile", action="delete", name="Pane Demo")
+
+
+async def test_edit_bundle(ed: Editor):
+    """content-bundles R44, R48, R64: edit_bundle lists the implicit base first, creates and edits a bundle in one undo step
+    each and refuses an edit that would stop it exporting, naming the fix; a scene's String Tables are a scene setting; the
+    protection settings are settings keys"""
+    await setup(ed)
+    for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
+        if not entry.get("implicit"):
+            await ed.call("edit_bundle", action="delete", name=entry["name"])
+    folder = ed.project / "EditorSettings" / "Bundles"
+
+    listed = await ed.call("edit_bundle", action="list")
+    base = listed["bundles"][0]
+    ed.check_eq(base["name"], "base")
+    ed.check("scenes/Bonus.scene" in [s["path"] for s in base["scenes"]], f"every scene starts in base: {base}")
+    start = base["scenes"][0]["path"]
+
+    # create: one file, one step; its scene leaves base
+    r = await ed.call("edit_bundle", action="create", name="bonus",
+                      values={"scenes": ["scenes/Bonus.scene"], "include_in_build": True, "data": [{"key": "title", "value": "BONUS"}]})
+    ed.check_eq(r["files_written"], ["EditorSettings/Bundles/bonus.bundle"])
+    ed.check_eq([s["path"] for s in r["values"]["scenes"]], ["scenes/Bonus.scene"])
+    ed.check_eq(r["values"]["data"], [{"key": "title", "value": "BONUS"}])
+    ed.check_eq(r["findings"], [])
+    base = (await ed.call("edit_bundle", action="list"))["bundles"][0]
+    ed.check("scenes/Bonus.scene" not in [s["path"] for s in base["scenes"]], f"base no longer holds it: {base}")
+    await ed.call("undo", scope="project")
+    ed.check(not (folder / "bonus.bundle").exists(), "undo removes the new file")
+    await ed.call("redo", scope="project")
+    ed.check((folder / "bonus.bundle").is_file(), "redo writes it again")
+
+    # set: one step, undone to the bytes before
+    before = (folder / "bonus.bundle").read_text()
+    await ed.call("edit_bundle", action="set", name="bonus", values={"key": "own", "extra_paths": ["assets/bonus/**"]})
+    ed.check_in("key: own", (folder / "bonus.bundle").read_text())
+    await ed.call("undo", scope="project")
+    ed.check_eq((folder / "bonus.bundle").read_text(), before, "undo restores the file")
+
+    # refused edits name their fix and write nothing
+    await ed.check_error("edit_bundle", action="set", name="bonus", values={"scenes": [start]}, contains="which belongs to base")
+    await ed.check_error("edit_bundle", action="create", name="Bonus Two", contains='could be "bonus_two"')
+    await ed.check_error("edit_bundle", action="create", name="base", contains="implicit bundle")
+    await ed.check_error("edit_bundle", action="create", name="other", values={"scenes": ["scenes/Bonus.scene"]},
+                         contains="also in bundle bonus")
+    await ed.check_error("edit_bundle", action="set", name="bonus", values={"data": [{"key": "a", "value": "1"}, {"key": "a", "value": "2"}]},
+                         contains="a is listed twice")
+    ed.check_eq((folder / "bonus.bundle").read_text(), before, "a refused edit writes nothing")
+    ed.check(not (folder / "other.bundle").exists(), "nor creates a file")
+
+    # rename and delete: one step each
+    await ed.call("edit_bundle", action="rename", name="bonus", new_name="bonus-level")
+    ed.check((folder / "bonus-level.bundle").is_file() and not (folder / "bonus.bundle").exists(), "renamed")
+    r = await ed.call("edit_bundle", action="get", name="bonus-level")
+    ed.check_eq([s["path"] for s in r["values"]["scenes"]], ["scenes/Bonus.scene"])
+    await ed.call("edit_bundle", action="delete", name="bonus-level")
+    ed.check(not (folder / "bonus-level.bundle").exists(), "deleted")
+    await ed.call("undo", scope="project")
+    ed.check((folder / "bonus-level.bundle").is_file(), "undo puts it back")
+    await ed.call("edit_bundle", action="delete", name="bonus-level")
+
+    # R48: the scene's String Tables, set where its other settings are, undoable
+    table = "assets/l10n/bonus.stringtable"
+    await ed.call("edit_string_table", path=table, create={}, ops=[{"op": "set", "key": "bonus.title", "text": "Bonus"}])
+    await ed.call("open_scene", scene="scenes/Bonus.scene")
+    await ed.call("set_scene_settings", scene="Bonus", settings={"string_tables": [table]})
+    got = await ed.call("get_scene_settings", scene="Bonus", names=["string_tables"])
+    ed.check_eq(got["settings"]["string_tables"], [table])
+    await ed.call("undo", scene="Bonus")
+    got = await ed.call("get_scene_settings", scene="Bonus", names=["string_tables"])
+    ed.check_eq(got["settings"]["string_tables"], [], "undo empties the list again")
+    await ed.check_error("set_scene_settings", scene="Bonus", settings={"string_tables": ["scenes/Menu.scene"]},
+                         contains="is not a String Table")
+
+    # R64: settings keys the settings tools read and write
+    keys = ["player.protect_content", "player.strip_lua_line_numbers", "player.bundles.apply_updates", "android.allowed_signing_certificates"]
+    ed.check_eq((await ed.call("get_project_settings", keys=keys))["settings"],
+                {"player.protect_content": False, "player.strip_lua_line_numbers": False, "player.bundles.apply_updates": "next_start",
+                 "android.allowed_signing_certificates": []})
+    await ed.check_error("set_project_settings", values={"android.allowed_signing_certificates": ["AB:CD"]}, contains="64 hex characters")
+    await ed.call("set_project_settings", values={"player.protect_content": True, "player.bundles.apply_updates": "when_mounted"})
+    ed.check_eq((await ed.call("get_project_settings", keys=["player.protect_content"]))["settings"], {"player.protect_content": True})
+    await ed.call("set_project_settings", values={"player.protect_content": False, "player.bundles.apply_updates": "next_start"})
 
 
 async def test_profile_runs_in_a_real_player(ed: Editor):
