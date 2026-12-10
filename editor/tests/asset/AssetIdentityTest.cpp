@@ -973,7 +973,8 @@ TEST(AssetIndex, HtmlUiInlineStylePaths) {
 // only when it names a folder below the root
 namespace luapaths {
     const char* const kTextures[] = {"Layer Lab/GUI/IconMisc/Icon_Sword03.png", "Layer Lab/GUI/IconMisc/Icon_Shield.png", "TeamSeasRTX/Sprites/UI/fish.png",
-                                     "TeamSeasRTX/Sprites/UI/fish.jpg", "ui/joined.png", "ui/moved.png", "ui/top.png", "ui/css/bg_1.png"};
+                                     "TeamSeasRTX/Sprites/UI/fish.jpg", "ui/joined.png", "ui/moved.png", "ui/top.png", "ui/css/bg_1.png",
+                                     "ui/in_call.png", "ui/icons/gem.png"};
     const char* const kCards =
         "local LL = \"/Layer Lab/GUI/\"\n"                                             // 1
         "local card = { icon = LL .. \"IconMisc/Icon_Sword03.png\" }\n"                 // 2
@@ -983,7 +984,9 @@ namespace luapaths {
         "MOVED = \"/elsewhere/\"\n"                                                     // 6
         "local moved = MOVED .. \"moved.png\"\n"                                        // 7
         "local any = \"/ui/\" .. name\n"                                               // 8
-        "el.style = \"background-image: url('/ui/css/bg_\" .. n .. \".png')\"\n";      // 9
+        "el.style = \"background-image: url('/ui/css/bg_\" .. n .. \".png')\"\n"       // 9
+        "img:setAttribute(\"src\", \"/ui/\" .. \"in_call.png\")\n"                       // 10
+        "Texture(\"/ui/icons/\" .. kind .. \".png\")\n";                                // 11
 
     void write(const fs::path& project) {
         assetIdentityWrite(project / "project.yaml", "name: luapaths\nassetsDir: assets\n");
@@ -1010,6 +1013,8 @@ TEST(AssetIndex, LuaPathsJoinedFromLiterals) {
     };
     EXPECT_EQ(referrers("assets/Layer Lab/GUI/IconMisc/Icon_Sword03.png"), (std::set<std::string>{"scripts/Cards.lua|text:2"}));
     EXPECT_EQ(referrers("assets/ui/joined.png"), (std::set<std::string>{"scripts/Cards.lua|text:4"}));
+    // a join inside a call's arguments
+    EXPECT_EQ(referrers("assets/ui/in_call.png"), (std::set<std::string>{"scripts/Cards.lua|text:10"}));
     // a local assigned twice is no constant, and a runtime-built path is no reference
     EXPECT_TRUE(referrers("assets/ui/moved.png").empty());
     EXPECT_TRUE(referrers("assets/TeamSeasRTX/Sprites/UI/fish.png").empty());
@@ -1038,6 +1043,8 @@ TEST(AssetIndex, LuaRuntimeBuiltPathsArePatterns) {
     EXPECT_EQ(runtime("assets/TeamSeasRTX/Sprites/UI/fish.png"), (std::set<std::string>{"scripts/Cards.lua|3|assets/TeamSeasRTX/Sprites/UI/*.png"}));
     EXPECT_TRUE(runtime("assets/TeamSeasRTX/Sprites/UI/fish.jpg").empty());
     EXPECT_EQ(runtime("assets/ui/css/bg_1.png"), (std::set<std::string>{"scripts/Cards.lua|9|assets/ui/css/bg_*.png"}));
+    // a runtime path built inside a call's arguments
+    EXPECT_EQ(runtime("assets/ui/icons/gem.png"), (std::set<std::string>{"scripts/Cards.lua|11|assets/ui/icons/*.png"}));
     // "/ui/" alone names half a project; a joined path is no pattern
     EXPECT_TRUE(runtime("assets/ui/top.png").empty());
     EXPECT_TRUE(runtime("assets/ui/moved.png").empty());

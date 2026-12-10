@@ -27,6 +27,7 @@
 #include "component/AnimationComponent.h"
 #include "component/AudioSnapshotComponent.h"
 #include "component/CameraComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "io/UserSettings.h"
 #include "object/sound/AudioSource.h"
 #include "object/GameObject.h"
@@ -44,11 +45,16 @@
 #include "soloud.h"
 #include "audio/AudioTap.h"
 #include "soloud_wav.h"
+#include "support/AllocationCounter.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1211,6 +1217,10 @@ namespace jasperengine {
         static void applyVoiceParameters(AudioSystem& system, AudioSourceComponent& audio, unsigned int handle, bool use3D) {
             system.applyVoiceParameters(audio, handle, true, use3D);
         }
+        // the per-source work of its updates so far
+        static uint64_t spatialVisits(const AudioSystem& system) { return system.spatialVisits; }
+        static uint64_t occlusionRays(const AudioSystem& system) { return system.occlusionRays; }
+        static uint64_t groupResolves(const AudioSystem& system) { return system.groupResolves; }
     };
 }
 
@@ -1964,6 +1974,450 @@ TEST_F(AudioSourceTest, MovedInPostUpdateIsHeardThereThatFrame) {
     Engine::systemUpdate();
     Engine::pauseGameEvents(!eventsWereEnabled);
     sound.stop();
+}
+
+// ================================================================== a source with no sound costs nothing
+// (owner request 2026-12-09, a Unity report: 500 ended sources on a mixer group kept costing until disabled)
+
+namespace {
+#ifdef JASPERENGINE_PHYSICS_3D
+    // a static box across the view down -Z, at `z`
+    Entity idleSourcesWall(Scene* scene, float z) {
+        const Entity wall = scene->createEntity();
+        Transform transform;
+        transform.position = transform.worldPosition = Vector3(10, 0, z);
+        scene->addComponent<Transform>(wall, transform);
+        RigidbodyComponent body;
+        body.type = BodyType::STATIC;
+        Collider3D box;
+        box.type = Collider3DType::BOX;
+        box.width = 60.0f;
+        box.height = 4.0f;
+        box.depth = 1.0f;
+        body.colliders = {box};
+        scene->addComponent<RigidbodyComponent>(wall, body);
+        scene->fixedUpdate(0.02f);
+        return wall;
+    }
+#endif
+
+    // the sources' last states, each reached from the one before: never played, ended, stopped,
+    // disabled, on an inactive GameObject; `check` runs in each
+    void idleSourcesEachState(std::vector<AudioSource>& sources, const std::function<void()>& frame, const std::function<void(const char*)>& check) {
+        check("never played");
+        for (AudioSource& sound : sources) sound.play();
+        frame();
+        for (int i = 0; i < 50; i++) frame();
+        check("ended");
+        for (AudioSource& sound : sources) {
+            sound.setLooping(true);
+            sound.play();
+        }
+        frame();
+        for (AudioSource& sound : sources) sound.stop();
+        frame();
+        check("stopped");
+        for (AudioSource& sound : sources) sound.play();
+        frame();
+        for (AudioSource& sound : sources) sound.setEnabled(false);
+        frame();
+        check("disabled");
+        // (enabled again, a source left Playing starts over)
+        for (AudioSource& sound : sources) sound.setEnabled(true);
+        frame();
+        for (AudioSource& sound : sources) sound.setActive(false);
+        frame();
+        check("inactive GameObject");
+        for (AudioSource& sound : sources) sound.setActive(true);
+        frame();
+    }
+}
+
+TEST_F(AudioSourceTest, EndedAndStoppedSourcesHoldNoVoiceAndNoBusInput) {
+    audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
+    AudioConfig config;
+    config.maxVoices = 1000;
+    AudioSystem::configure(config);
+    loadMusicMixer();
+    ASSERT_TRUE(AudioSystem::init());
+    run(0.04);
+    // the mixer's buses are SoLoud voices of their own
+    const unsigned int buses = soloud().getActiveVoiceCount();
+    std::vector<AudioSource> sources;
+    for (int i = 0; i < 500; i++) sources.push_back(source("short.wav", "SFX"));
+    for (AudioSource& sound : sources) sound.play();
+    step(0.02);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 500u);
+    EXPECT_EQ(AudioSystem::getGroupVoices("5fx00001").size(), 500u);
+    // past the 32 real voices the others are virtual and keep their time: 500 x 0.1 s end well
+    // within this
+    run(2.5);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u) << "the one-shots ended";
+    EXPECT_TRUE(AudioSystem::getGroupVoices("5fx00001").empty());
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses) << "nothing left on the buses";
+
+    for (AudioSource& sound : sources) {
+        sound.setLooping(true);
+        sound.play();
+    }
+    step(0.02);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 500u);
+    for (AudioSource& sound : sources) sound.stop();
+    step(0.02);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u) << "stopped";
+    EXPECT_TRUE(AudioSystem::getGroupVoices("5fx00001").empty());
+    run(0.04);
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses);
+    AudioSystem::configure(AudioConfig());
+}
+
+TEST_F(AudioSourceTest, ASilentOrDisabledSourceIsNotPlacedNorRouted) {
+    audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
+    AudioConfig config;
+    config.maxVoices = 1000;
+    // (all of them mixed, as the bench's table was measured)
+    config.maxRealVoices = 255;
+    AudioSystem::configure(config);
+    loadMusicMixer();
+    camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
+    // 3D and blended sources (a Spatial Blend between 0 and 1 is panned by the engine), moving
+    std::vector<AudioSource> sources;
+    for (int i = 0; i < 200; i++) {
+        AudioSource sound = source3d("short.wav");
+        sound.setOutputGroup("SFX");
+        if (i % 2) sound.getComponent<AudioSourceComponent>().spatialBlend = 0.5f;
+        place(sound, Vector3((float)(i % 20), 0.0f, -5.0f - (float)(i / 20)));
+        sources.push_back(std::move(sound));
+    }
+    std::shared_ptr<AudioSystem> system = scene->getSystem<AudioSystem>();
+    auto frame = [&]() {
+        for (AudioSource& sound : sources) sound.getComponent<Transform>().worldPosition.x += 0.05f;
+        step(kFrame60);
+        system->updateLate(false);
+    };
+    idleSourcesEachState(sources, frame, [&](const char* state) {
+        SCOPED_TRACE(state);
+        const uint64_t spatial = AudioSystemTestAccess::spatialVisits(*system);
+        const uint64_t groups = AudioSystemTestAccess::groupResolves(*system);
+        for (int i = 0; i < 30; i++) frame();
+        EXPECT_EQ(AudioSystemTestAccess::spatialVisits(*system) - spatial, 0u) << "placed or panned";
+        EXPECT_EQ(AudioSystemTestAccess::groupResolves(*system) - groups, 0u) << "its mixer group looked up";
+        int tracked = 0;
+        for (AudioSource& sound : sources) tracked += sound.getComponent<AudioSourceComponent>().positionTracked ? 1 : 0;
+        EXPECT_EQ(tracked, 0) << "followed for Doppler";
+    });
+    // playing, each of them is placed once a frame
+    const uint64_t spatial = AudioSystemTestAccess::spatialVisits(*system);
+    for (int i = 0; i < 10; i++) frame();
+    EXPECT_EQ(AudioSystemTestAccess::spatialVisits(*system) - spatial, 2000u);
+    AudioSystem::configure(AudioConfig());
+}
+
+#ifdef JASPERENGINE_PHYSICS_3D
+TEST_F(AudioSourceTest, ASilentOrDisabledSourceCastsNoOcclusionRay) {
+    audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
+    AudioConfig config;
+    config.maxVoices = 1000;
+    // (all of them mixed, as the bench's table was measured)
+    config.maxRealVoices = 255;
+    AudioSystem::configure(config);
+    camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
+    idleSourcesWall(scene, -3.0f);
+    std::vector<AudioSource> sources;
+    for (int i = 0; i < 500; i++) {
+        AudioSource sound = source3d("short.wav");
+        sound.getComponent<AudioSourceComponent>().occlusion = true;
+        place(sound, Vector3((float)(i % 20), 0.0f, -5.0f - (float)(i / 20)));
+        sources.push_back(std::move(sound));
+    }
+    std::shared_ptr<AudioSystem> system = scene->getSystem<AudioSystem>();
+    auto frame = [&]() { step(0.02); };
+    idleSourcesEachState(sources, frame, [&](const char* state) {
+        SCOPED_TRACE(state);
+        const uint64_t rays = AudioSystemTestAccess::occlusionRays(*system);
+        run(1.0);
+        EXPECT_EQ(AudioSystemTestAccess::occlusionRays(*system) - rays, 0u) << "rays in a second";
+        int occluded = 0;
+        for (AudioSource& sound : sources) occluded += sound.getComponent<AudioSourceComponent>().occlusionAmount > 0.0f ? 1 : 0;
+        EXPECT_EQ(occluded, 0) << "a silent source is not occluded";
+    });
+    // playing, about ten a second each
+    const uint64_t rays = AudioSystemTestAccess::occlusionRays(*system);
+    run(1.0);
+    EXPECT_GE(AudioSystemTestAccess::occlusionRays(*system) - rays, 500u * 8u);
+    EXPECT_LE(AudioSystemTestAccess::occlusionRays(*system) - rays, 500u * 11u);
+    AudioSystem::configure(AudioConfig());
+}
+
+TEST_F(AudioSourceTest, AnOccludedSourceIsMuffledFromItsFirstFrame) {
+    camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
+    AudioSource sound = source3d();
+    place(sound, Vector3(0, 0, -10));
+    sound.getComponent<AudioSourceComponent>().occlusion = true;
+    sound.getComponent<AudioSourceComponent>().occlusionVolume = 0.5f;
+    sound.setLooping(true);
+    const Entity wall = idleSourcesWall(scene, -5.0f);
+    run(1.0);
+    sound.play();
+    step(0.02);
+    unsigned int handle = sound.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    EXPECT_FLOAT_EQ(sound.getComponent<AudioSourceComponent>().occlusionAmount, 1.0f) << "behind the wall from its first frame";
+    EXPECT_NEAR(soloud().getVolume(handle), 0.5f, 1e-3);
+
+    // silent, the wall goes: its next sound starts open
+    sound.stop();
+    step(0.02);
+    scene->destroyEntity(wall);
+    scene->fixedUpdate(0.02f);
+    run(0.5);
+    sound.play();
+    step(0.02);
+    handle = sound.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    EXPECT_FLOAT_EQ(sound.getComponent<AudioSourceComponent>().occlusionAmount, 0.0f);
+    EXPECT_NEAR(soloud().getVolume(handle), 1.0f, 1e-3);
+
+    // and a wall that comes while it is silent muffles its next sound from the start
+    sound.stop();
+    step(0.02);
+    idleSourcesWall(scene, -5.0f);
+    run(0.5);
+    sound.play();
+    step(0.02);
+    handle = sound.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    EXPECT_FLOAT_EQ(sound.getComponent<AudioSourceComponent>().occlusionAmount, 1.0f);
+    EXPECT_NEAR(soloud().getVolume(handle), 0.5f, 1e-3);
+}
+#endif
+
+TEST_F(AudioSourceTest, ASoundAfterASilenceStartsWithoutADopplerJump) {
+    camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
+    AudioSource sound = source3d();
+    place(sound, Vector3(0, 0, -100));
+    sound.setLooping(true);
+    sound.play();
+    step(kFrame60);
+    sound.stop();
+    run(1.0, kFrame60);
+    // it went far while silent, and plays the frame it arrives
+    place(sound, Vector3(0, 0, -10));
+    sound.play();
+    step(kFrame60);
+    const unsigned int handle = sound.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    EXPECT_NEAR(doppler(handle), 1.0f, 1e-6f) << "where it was before the silence is no speed";
+    const Vector3 at = voicePosition(handle);
+    EXPECT_FLOAT_EQ(at.z, -10.0f) << "heard where it is";
+    // and moving from there, it has one
+    const float c = soloud().get3dSoundSpeed();
+    Vector3 position(0, 0, -10);
+    for (int i = 0; i < 3; i++) {
+        position.z += (float)(0.1 * c * kFrame60);
+        place(sound, position);
+        step(kFrame60);
+    }
+    EXPECT_NEAR(doppler(handle), 1.0f / 0.9f, 1e-3f);
+}
+
+TEST_F(AudioSourceTest, ASourceMovedWhileSilentPlaysFromWhereItIs) {
+    camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
+    AudioSource sound = source3d();
+    place(sound, Vector3(-10, 0, -1));
+    sound.setLooping(true);
+    sound.play();
+    step(kFrame60);
+    sound.stop();
+    step(kFrame60);
+    place(sound, Vector3(10, 0, -1));
+    run(0.2, kFrame60);
+    sound.play();
+    step(kFrame60);
+    const unsigned int handle = sound.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    const Vector3 at = voicePosition(handle);
+    EXPECT_FLOAT_EQ(at.x, 10.0f);
+    EXPECT_GT(channelVolume(handle, 1), channelVolume(handle, 0) + 0.5f) << "on the right";
+}
+
+TEST_F(AudioSourceTest, AMixerGroupChangedWhileSilentAppliesAtPlay) {
+    loadMusicMixer();
+    AudioSource sound = source("tone.wav", "SFX");
+    sound.setLooping(true);
+    sound.play();
+    step(kFrame60);
+    unsigned int handle = sound.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    EXPECT_EQ(AudioSystem::getGroupVoices("5fx00001"), std::vector<unsigned int>{handle});
+    sound.stop();
+    step(kFrame60);
+    sound.setOutputGroup("Music");
+    run(0.1, kFrame60);
+    sound.play();
+    step(kFrame60);
+    handle = sound.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    EXPECT_EQ(AudioSystem::getGroupVoices("9b51c0de"), std::vector<unsigned int>{handle});
+    EXPECT_TRUE(AudioSystem::getGroupVoices("5fx00001").empty());
+}
+
+// ================================================================== AudioIdleSourcesBench
+
+namespace {
+
+    // What sources that do not play cost a frame (a Unity report: 500 ended sources on a mixer
+    // group kept costing until disabled): the scene's audio update, its late pass, the mixer's
+    // frame (the null driver mixes it here) and one 512-frame block of SoLoud's mix, the device
+    // callback's work. Medians over the frames; printed, never asserted.
+    class AudioIdleSourcesBench : public AudioFixture {
+    protected:
+        enum class Idle { NeverPlayed, Ended, Stopped, Disabled, Inactive, Playing };
+
+        struct Cost {
+            double update = 0.0;
+            double late = 0.0;
+            double mix = 0.0;
+            double block = 0.0;
+            double allocations = 0.0;
+            unsigned int voices = 0;
+            unsigned int soloudActive = 0;
+        };
+
+        static double median(std::vector<double> values) {
+            if (values.empty()) return 0.0;
+            std::sort(values.begin(), values.end());
+            return values[values.size() / 2];
+        }
+
+        Cost measure(int count, Idle idle, bool is3D, const std::string& group, bool moving, bool occlusion = false) {
+            Engine::removeScene(scene);
+            delete scene;
+            AudioSystem::stopAll();
+            scene = new Scene();
+            Engine::setScene(scene);
+            // (a scene without sources does not open the output; the block below mixes it)
+            EXPECT_TRUE(AudioSystem::init());
+            if (is3D) camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
+
+            std::vector<AudioSource> sources;
+            sources.reserve((size_t)count);
+            for (int i = 0; i < count; i++) {
+                AudioSource sound = is3D ? AudioSource(scene, true) : AudioSource(scene);
+                sound.loadSound("short.wav");
+                if (!group.empty()) sound.setOutputGroup(group);
+                if (is3D) place(sound, Vector3((float)(i % 20), 0.0f, -5.0f - (float)(i / 20)));
+                sound.setLooping(idle == Idle::Playing);
+                sound.getComponent<AudioSourceComponent>().occlusion = occlusion;
+                sources.push_back(std::move(sound));
+            }
+#ifdef JASPERENGINE_PHYSICS_3D
+            // a wall between the listener and every source: their rays hit it
+            if (occlusion) idleSourcesWall(scene, -3.0f);
+#endif
+            if (idle == Idle::Ended || idle == Idle::Stopped || idle == Idle::Playing) {
+                for (AudioSource& sound : sources) sound.play();
+            }
+            step(0.02);
+            if (idle == Idle::Stopped) {
+                for (AudioSource& sound : sources) sound.stop();
+            }
+            if (idle == Idle::Disabled) {
+                for (AudioSource& sound : sources) sound.setEnabled(false);
+            }
+            if (idle == Idle::Inactive) {
+                for (AudioSource& sound : sources) sound.setActive(false);
+            }
+            // the 0.1 s clip ends by itself well within this
+            run(1.0);
+            if (idle != Idle::Playing) {
+                int playing = 0;
+                for (AudioSource& sound : sources) playing += sound.isPlaying() ? 1 : 0;
+                EXPECT_EQ(playing, 0);
+            }
+
+            using Clock = std::chrono::steady_clock;
+            auto micros = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::micro>(b - a).count(); };
+            std::shared_ptr<AudioSystem> system = scene->getSystem<AudioSystem>();
+            std::vector<double> update, late, mix, allocations;
+            const double dt = 1.0 / 60.0;
+            for (int frame = 0; frame < 300; frame++) {
+                if (moving) {
+                    for (AudioSource& sound : sources) sound.getComponent<Transform>().worldPosition.x += 0.01f;
+                }
+                const auto t0 = Clock::now();
+                AudioMixer::update(dt, dt);
+                const auto t1 = Clock::now();
+                testsupport::ThreadAllocationCount counted;
+                system->update(dt);
+                const uint64_t allocated = counted.count();
+                const auto t2 = Clock::now();
+                system->updateLate(false);
+                const auto t3 = Clock::now();
+                mix.push_back(micros(t0, t1));
+                update.push_back(micros(t1, t2));
+                late.push_back(micros(t2, t3));
+                allocations.push_back((double)allocated);
+            }
+            std::vector<float> buffer(512 * 2);
+            std::vector<double> blocks;
+            for (int i = 0; i < 300; i++) {
+                const auto t0 = Clock::now();
+                soloud().mix(buffer.data(), 512);
+                blocks.push_back(micros(t0, Clock::now()));
+            }
+            Cost cost;
+            cost.update = median(update);
+            cost.late = median(late);
+            cost.mix = median(mix);
+            cost.block = median(blocks);
+            cost.allocations = median(allocations);
+            cost.voices = AudioSystem::getVoiceCount();
+            cost.soloudActive = soloud().getActiveVoiceCount();
+            return cost;
+        }
+
+        void report(const char* name, const Cost& cost) {
+            std::printf("[bench] idle sources %-44s update %8.1f us  late %6.1f us  mixer frame %7.1f us  block %6.1f us  allocs %5.0f  voices %u  soloud active %u\n",
+                        name, cost.update, cost.late, cost.mix, cost.block, cost.allocations, cost.voices, cost.soloudActive);
+            std::fflush(stdout);
+        }
+    };
+
+}
+
+TEST_F(AudioIdleSourcesBench, IdleSourcesTable) {
+    audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
+    AudioConfig config;
+    config.maxVoices = 1000;
+    // (all of them mixed, as the bench's table was measured)
+    config.maxRealVoices = 255;
+    AudioSystem::configure(config);
+    loadMusicMixer();
+    const int n = 500;
+    report("0 sources", measure(0, Idle::NeverPlayed, false, "SFX", false));
+    report("500 2D SFX never played", measure(n, Idle::NeverPlayed, false, "SFX", false));
+    report("500 2D SFX ended", measure(n, Idle::Ended, false, "SFX", false));
+    report("500 2D SFX stopped", measure(n, Idle::Stopped, false, "SFX", false));
+    report("500 2D SFX disabled", measure(n, Idle::Disabled, false, "SFX", false));
+    report("500 2D SFX inactive object", measure(n, Idle::Inactive, false, "SFX", false));
+    report("500 2D Master ended", measure(n, Idle::Ended, false, "", false));
+    report("500 2D Music (2 effects) ended", measure(n, Idle::Ended, false, "Music", false));
+    report("500 3D SFX never played", measure(n, Idle::NeverPlayed, true, "SFX", false));
+    report("500 3D SFX ended", measure(n, Idle::Ended, true, "SFX", false));
+    report("500 3D SFX stopped", measure(n, Idle::Stopped, true, "SFX", false));
+    report("500 3D SFX disabled", measure(n, Idle::Disabled, true, "SFX", false));
+    report("500 3D SFX ended, moving", measure(n, Idle::Ended, true, "SFX", true));
+    report("500 3D SFX disabled, moving", measure(n, Idle::Disabled, true, "SFX", true));
+    report("500 3D Music (2 effects) ended", measure(n, Idle::Ended, true, "Music", false));
+#ifdef JASPERENGINE_PHYSICS_3D
+    report("500 3D SFX occlusion never played", measure(n, Idle::NeverPlayed, true, "SFX", false, true));
+    report("500 3D SFX occlusion ended", measure(n, Idle::Ended, true, "SFX", false, true));
+    report("500 3D SFX occlusion disabled", measure(n, Idle::Disabled, true, "SFX", false, true));
+#endif
+    report("500 2D SFX looping (reference)", measure(n, Idle::Playing, false, "SFX", false));
+    report("500 3D SFX looping (reference)", measure(n, Idle::Playing, true, "SFX", false));
+    AudioSystem::configure(AudioConfig());
 }
 
 // ---- virtual voices: a voice SoLoud does not mix keeps its time ----------------------------------
