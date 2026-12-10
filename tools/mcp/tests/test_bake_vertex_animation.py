@@ -68,8 +68,16 @@ def check(cond, message: str) -> None:
 
 def files_under(project: Path) -> set[str]:
     # (not the asset database's sidecars, S04: it gives a file it adopts a .meta in the
-    # background, whatever reads the file)
-    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*") if p.is_file() and p.suffix != ".meta"}
+    # background, whatever reads the file; nor that write's temporary sibling,
+    # ".<name>.meta.<pid>-<n>.je-tmp", there for a millisecond: a snapshot that caught it
+    # found it gone at the comparison, "errors write nothing: set()")
+    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*")
+            if p.is_file() and p.suffix != ".meta" and not (p.name.startswith(".") and p.name.endswith(".je-tmp"))}
+
+
+def same_files(project: Path, before: set[str], what: str) -> None:
+    now = files_under(project)
+    check(now == before, f"{what}: added {sorted(now - before)}, removed {sorted(before - now)}")
 
 
 def copy_fixtures(project: Path) -> None:
@@ -137,14 +145,14 @@ async def test_argument_errors(ed: Editor):
     for args, needle in cases:
         msg = await ed.call("bake_vertex_animation", args, expect_error=True)
         check(needle in msg, f"{args}: the error says {needle!r}: {msg}")
-    check(files_under(ed.project) == before, f"errors write nothing: {files_under(ed.project) - before}")
+    same_files(ed.project, before, "errors write nothing")
 
 
 async def test_preview_report_and_sheet(ed: Editor):
     before = files_under(ed.project)
     r = await bake(ed, source=ARM, clips=["Swing"], fps=20)
     v = r.structured
-    check(files_under(ed.project) == before, f"a preview writes nothing: {files_under(ed.project) - before}")
+    same_files(ed.project, before, "a preview writes nothing")
     for key in ("mode", "mode_reason", "vertices", "bones", "clips", "texture", "bytes", "max_error_mm", "mean_error_mm",
                 "fetches_per_vertex", "warnings"):
         check(key in v, f"the report has {key}: {sorted(v)}")
@@ -223,7 +231,7 @@ async def test_write_exactly_the_preview_one_undo_step(ed: Editor):
     check(v["bytes"] == p["bytes"] and v["max_error_mm"] == p["max_error_mm"], "same report")
     S["guid"] = data["guid"]
     await ed.call("undo", scope="project")
-    check(files_under(ed.project) == before, f"one undo removes both files: {files_under(ed.project) - before}")
+    same_files(ed.project, before, "one undo removes both files")
     await ed.call("redo", scope="project")
     check((ed.project / vat).is_file() and (ed.project / mesh).is_file(), "redo writes them again")
     check(read_vat(ed.project, vat)["guid"] == S["guid"], "the same asset")
@@ -595,7 +603,7 @@ async def test_import_openvat(ed: Editor):
     check("clips is for baked sources" in msg, f"an import takes its clips as they are: {msg}")
     r = await bake(ed, source="assets/exports/flag")
     v = r.structured
-    check(files_under(ed.project) == before, f"an import preview writes nothing: {sorted(files_under(ed.project) ^ before)}")
+    same_files(ed.project, before, "an import preview writes nothing")
     check(v["kind"] == "openvat" and v["mode"] == "vertices" and v["written"] is False, f"report: {v}")
     check(sorted(c["name"] for c in v["clips"]) == ["Flap", "Wave"], f"clips from remap_info: {v['clips']}")
     check(v["default_output"] == "assets/exports/flag/Flag.vat", f"default output next to the export: {v.get('default_output')}")

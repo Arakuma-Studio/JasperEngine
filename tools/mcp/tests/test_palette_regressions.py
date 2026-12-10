@@ -13,6 +13,7 @@ import re
 import shutil
 
 import pngdiff
+import stored_rotations
 from harness import REPO, Editor
 
 CI = True
@@ -76,6 +77,9 @@ async def test_old_scenes_render_and_resave_unchanged(ed: Editor):
             resaved = resaved[:start] + resaved[end:]
             old_main = re.search(rb"\nmainCamera: [^\n]*", original)
             resaved = re.sub(rb"\nmainCamera: [^\n]*", old_main.group(0) if old_main else b"", resaved, count=1)
+        # scene format 13 (#579): its rotations by name {x, y, z, w}, no longer [w, x, y, z]
+        if int(before.group(1)) < 13:
+            original = stored_rotations.named(original.decode()).encode()
         if resaved != original:
             diff = "".join(difflib.unified_diff(original.decode().splitlines(True), resaved.decode().splitlines(True),
                                                 f"{name}.scene (before S43)", f"{name}.scene (re-saved)", n=1))
