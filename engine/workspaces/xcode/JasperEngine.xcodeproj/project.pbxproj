@@ -5443,6 +5443,9 @@
 		4A534E4751416EE0440CC470 /* BundleCatalogFile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47391C1528BAFB97E6 /* BundleCatalogFile.cpp */; };
 		4A534E47D76EA85361DA1939 /* BundleCatalogFile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47391C1528BAFB97E6 /* BundleCatalogFile.cpp */; };
 		4A534E4721BF1791003D1B85 /* BundleCatalogFile.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E475C10F9A57D294506 /* BundleCatalogFile.h */; };
+		4A534E535E4B70C485D13753 /* ContentFiles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532EBABEA85C75B02F /* ContentFiles.cpp */; };
+		4A534E534EFFAD88E64F2C93 /* ContentFiles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532EBABEA85C75B02F /* ContentFiles.cpp */; };
+		4A534E47DF9633A5D8164934 /* ContentFiles.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4716347EF730909498 /* ContentFiles.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10347,6 +10350,8 @@
 		4A534E53C4F93D5535219BF4 /* monocypher.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = monocypher.c; sourceTree = "<group>"; };
 		4A534E47391C1528BAFB97E6 /* BundleCatalogFile.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BundleCatalogFile.cpp; sourceTree = "<group>"; };
 		4A534E475C10F9A57D294506 /* BundleCatalogFile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleCatalogFile.h; sourceTree = "<group>"; };
+		4A534E532EBABEA85C75B02F /* ContentFiles.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ContentFiles.cpp; sourceTree = "<group>"; };
+		4A534E4716347EF730909498 /* ContentFiles.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentFiles.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12835,6 +12840,8 @@
 				4A534E47A46D102198AF060B /* StrippedAssets.cpp */,
 				4A534E47315BA78BA4D638EE /* StrippedAssets.h */,
 				4A534E47F5FD5DD2D6D5C8E8 /* UserDataOverride.h */,
+				4A534E532EBABEA85C75B02F /* ContentFiles.cpp */,
+				4A534E4716347EF730909498 /* ContentFiles.h */,
 			);
 			path = io;
 			sourceTree = "<group>";
@@ -18253,6 +18260,7 @@
 				4A534E4709FE011EED60CC55 /* BundleCrypto.h in Headers */,
 				4A534E478954D64F06F714E6 /* BundleSigning.h in Headers */,
 				4A534E4721BF1791003D1B85 /* BundleCatalogFile.h in Headers */,
+				4A534E47DF9633A5D8164934 /* ContentFiles.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21121,6 +21129,7 @@
 				4A534E531413004498C9CEB5 /* monocypher-ed25519.c in Sources */,
 				4A534E53EB621A50BD48DA67 /* monocypher.c in Sources */,
 				4A534E4751416EE0440CC470 /* BundleCatalogFile.cpp in Sources */,
+				4A534E534EFFAD88E64F2C93 /* ContentFiles.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22280,6 +22289,7 @@
 				4A534E53A146383859219228 /* monocypher-ed25519.c in Sources */,
 				4A534E53F9E5123028E453C4 /* monocypher.c in Sources */,
 				4A534E47D76EA85361DA1939 /* BundleCatalogFile.cpp in Sources */,
+				4A534E535E4B70C485D13753 /* ContentFiles.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
