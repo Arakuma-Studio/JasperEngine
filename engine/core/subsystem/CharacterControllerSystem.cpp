@@ -825,7 +825,11 @@ bool CharacterControllerSystem::overlaps(Entity entity, float grow, std::vector<
 }
 
 void CharacterControllerSystem::moveExternal(Runtime& runtime, CharacterControllerComponent& controller, float dt){
-    PhysicsVolumes::stepExternalVelocity(controller.externalVelocity, physics->getGravity3D(), controller.isLaunched, controller.effected,
+    // an effector's touch lasts one step: the next pre-step sets it again while one still acts, so a
+    // destroyed, disabled or left effector (the scene's last too) stops pushing
+    const bool effected = controller.effected;
+    controller.effected = false;
+    PhysicsVolumes::stepExternalVelocity(controller.externalVelocity, physics->getGravity3D(), controller.isLaunched, effected,
                                          controller.isGrounded, dt);
     const Vector3 motion = controller.externalVelocity * dt;
     if (!finite(motion) || motion.length() < controller.minMoveDistance)

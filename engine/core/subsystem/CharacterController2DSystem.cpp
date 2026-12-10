@@ -687,7 +687,10 @@ void CharacterController2DSystem::moveExternal(Entity entity, CharacterControlle
     const float s = physics->pointsToMeterScale2D;
     const Vector2 gravity2D = physics->getGravity2D() * s;
     Vector3 velocity(controller.externalVelocity.x, controller.externalVelocity.y, 0.0f);
-    PhysicsVolumes::stepExternalVelocity(velocity, Vector3(gravity2D.x, gravity2D.y, 0.0f), controller.isLaunched, controller.effected,
+    // an effector's touch lasts one step (see CharacterControllerSystem::moveExternal)
+    const bool effected = controller.effected;
+    controller.effected = false;
+    PhysicsVolumes::stepExternalVelocity(velocity, Vector3(gravity2D.x, gravity2D.y, 0.0f), controller.isLaunched, effected,
                                          controller.isGrounded, dt);
     controller.externalVelocity = Vector2(velocity.x, velocity.y);
     const Vector2 motion = controller.externalVelocity * dt;
