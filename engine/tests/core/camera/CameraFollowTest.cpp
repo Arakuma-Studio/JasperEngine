@@ -12,11 +12,18 @@
 #include "Engine.h"
 #include "Scene.h"
 #include "component/CameraComponent.h"
+#include "component/CameraShakerComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
 #include "object/CameraFollow.h"
 #include "manager/ObjectManager.h"
 #include "manager/SceneManager.h"
 #include "subsystem/CameraControlSystem.h"
+#include "subsystem/PhysicsSystem.h"
+#include "physics/PhysicsQueryDebug.h"
+#include "registry/PhysicsLayers.h"
+#include "subsystem/RenderSystem.h"
+#include "../ecs/EcsTestUtil.h"
 
 #include <cmath>
 
@@ -326,5 +333,153 @@ TEST_F(Follow, ATargetMovedToThePersistentSceneIsFollowedThere){
     EXPECT_EQ(position(cam), Vector3(7, 0, -3));
     SceneManager::destroyPersistentScene();
 }
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// Obstacle Avoidance (indicators-camera-avoidance-stick-response R14-R19, AC9, AC10): a wall
+// between the target and a rigid follower pulls it in at once and lets it out over Recover Time;
+// Min Distance, the target's hierarchy, the step-down, off untouched, the shaker after it, 2D ignored
+namespace {
+
+    class FollowAvoidance : public Follow {
+    protected:
+        Entity body(Vector3 position, Vector3 size, Entity parent = NULL_ENTITY){
+            const Entity entity = object(position, parent);
+            Collider3D collider;
+            collider.type = Collider3DType::BOX;
+            collider.width = size.x;
+            collider.height = size.y;
+            collider.depth = size.z;
+            RigidbodyComponent rigidbody;
+            rigidbody.type = BodyType::STATIC;
+            rigidbody.colliders = {collider};
+            scene.addComponent<RigidbodyComponent>(entity, rigidbody);
+            return entity;
+        }
+
+        void SetUp() override{
+            // only the physics runs in a fixed update (the follower is stepped by hand)
+            test::disableSubSystems(scene);
+            scene.getScheduler().setEnabled("PhysicsSystem", true);
+        }
+
+        // the bodies made where their Transforms are (a physics step)
+        void build(){
+            auto transforms = scene.getComponentArray<Transform>();
+            for (size_t i = 0; i < transforms->size(); i++){
+                Transform& transform = transforms->getComponentFromIndex(i);
+                transform.needUpdate = true;
+                scene.getSystem<RenderSystem>()->updateTransform(transform, transforms->getEntity(i));
+            }
+            scene.fixedUpdate(CAMERA_FOLLOW_DT);
+        }
+
+        // a rigid follower 6 m behind the target's pivot (target + (0, 1, 0)), level with it
+        CameraFollowComponent& avoider(Entity cameraEntity, Entity target){
+            CameraFollowComponent& f = follow(cameraEntity, target);
+            f.offset = Vector3(0, 1, -6);
+            f.damping = Vector3(0, 0, 0);
+            f.rotationDamping = 0.0f;
+            f.avoidObstacles = true;
+            return f;
+        }
+    };
+
+}
+
+TEST_F(FollowAvoidance, PullsInAtOnceAndEasesOut){
+    const Entity target = object(Vector3(0, 0, 0));
+    const Entity eye = camera(Vector3(0, 1, -6));
+    // its front face at z = -2.9: a 0.2 sphere from (0, 1, 0) stops at z = -2.7
+    const Entity wall = body(Vector3(0, 1, -3), Vector3(10, 10, 0.2f));
+    build();
+    CameraFollowComponent& f = avoider(eye, target);
+    // R22: the cast is a spatial query like any other: Physics.debugDrawQueries records it
+    Physics::setDebugDrawQueries(true);
+    step();
+    Physics::setDebugDrawQueries(false);
+    const PhysicsQueryDebug* debug = scene.getSystem<PhysicsSystem>()->findQueryDebug();
+    ASSERT_NE(debug, nullptr);
+    EXPECT_GE(debug->liveCount(Engine::getUnscaledTime()), 1u);
+    EXPECT_NEAR(position(eye).z, -2.7f, 0.01f) << "in at once";
+    EXPECT_TRUE(f.obstructed);
+    EXPECT_EQ(f.obstructedBy, wall);
+    EXPECT_NEAR(f.currentDistance, 2.7f, 0.01f);
+    EXPECT_NEAR(f.desiredDistance, 6.0f, 1e-4f);
+
+    // the wall goes: back out over Recover Time (0.3 s, 99%), never at once
+    scene.destroyEntity(wall);
+    build();
+    step();
+    EXPECT_FALSE(f.obstructed);
+    EXPECT_NEAR(f.currentDistance, 6.0f - 3.3f * std::exp(-4.6f * CAMERA_FOLLOW_DT / 0.3f), 0.01f);
+    float last = f.currentDistance;
+    for (int i = 1; i < 18; i++){
+        step();
+        EXPECT_GT(f.currentDistance, last);
+        last = f.currentDistance;
+    }
+    EXPECT_NEAR(position(eye).z, -6.0f, 0.04f) << "99% in Recover Time";
+    step(CAMERA_FOLLOW_DT, 60);
+    EXPECT_NEAR(position(eye).z, -6.0f, 1e-3f);
+}
+
+TEST_F(FollowAvoidance, MinDistanceTargetHierarchyAndOff){
+    const Entity root = object(Vector3(0, 0, 0));
+    const Entity target = object(Vector3(0, 0, 0), root);
+    // the player's own back (a body of the target's root): never an obstacle
+    body(Vector3(0, 1, -1), Vector3(1, 1, 1), root);
+    const Entity eye = camera(Vector3(0, 1, -6));
+    build();
+    CameraFollowComponent& f = avoider(eye, target);
+    step();
+    EXPECT_FALSE(f.obstructed);
+    EXPECT_NEAR(position(eye).z, -6.0f, 1e-4f);
+
+    // a wall right behind the pivot: not closer than Min Distance
+    body(Vector3(0, 1, -0.5f), Vector3(10, 10, 0.2f));
+    build();
+    step();
+    EXPECT_TRUE(f.obstructed);
+    EXPECT_NEAR(f.currentDistance, 0.5f, 1e-3f);
+
+    // off: nothing runs, the follower is where the damping puts it
+    f.avoidObstacles = false;
+    step();
+    EXPECT_FALSE(f.obstructed);
+    EXPECT_NEAR(position(eye).z, -6.0f, 1e-4f);
+}
+
+TEST_F(FollowAvoidance, StepDownUnderALowCeilingAndShakeAfter){
+    const Entity target = object(Vector3(0, 0, 0));
+    const Entity eye = camera(Vector3(0, 3, -6));
+    // its underside at y = 1.9: a 0.2 sphere going up from the pivot (y = 1) stops at y = 1.7
+    body(Vector3(0, 2, 0), Vector3(10, 0.2f, 1));
+    build();
+    CameraFollowComponent& f = avoider(eye, target);
+    f.offset = Vector3(0, 3, -6);
+    // a shaker on the camera shakes its view, after the follow: the Transform is the follow's
+    scene.addComponent<CameraShakerComponent>(eye, {});
+    CameraControlSystem::addTrauma(scene.getComponent<CameraShakerComponent>(eye), 1.0f);
+    step();
+    EXPECT_NEAR(position(eye).y, 1.7f, 0.01f);
+    EXPECT_NEAR(position(eye).z, -6.0f, 1e-3f);
+    EXPECT_FALSE(f.obstructed) << "the line to the lowered camera is clear";
+}
+
+TEST_F(FollowAvoidance, TwoDFollowerIgnoresItWithOneWarning){
+    const Entity target = object(Vector3(0, 0, 0));
+    const Entity eye = camera(Vector3(0, 1, -6), CameraType::CAMERA_ORTHO);
+    body(Vector3(0, 1, -3), Vector3(10, 10, 0.2f));
+    build();
+    CameraFollowComponent& f = avoider(eye, target);
+    cameratest::takeWarnings();
+    step(CAMERA_FOLLOW_DT, 3);
+    EXPECT_NEAR(position(eye).z, -6.0f, 1e-4f);
+    EXPECT_FALSE(f.obstructed);
+    const std::vector<std::string> warnings = cameratest::takeWarnings();
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_NE(warnings[0].find("3D only"), std::string::npos) << warnings[0];
+}
+#endif
 
 }  // namespace CameraFollowTest_cpp

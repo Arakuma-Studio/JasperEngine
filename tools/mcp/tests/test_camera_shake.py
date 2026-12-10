@@ -196,6 +196,42 @@ async def test_d_camera_follow(ed: Editor):
     await ed.call("remove_component", scene=s["scene"], entity=s["camera"], component="camerafollow")
 
 
+async def test_d2_camera_follow_obstacle_avoidance(ed: Editor):
+    """indicators-camera-avoidance-stick-response R14-R22 (AC11): a wall between the Player and its
+    follower pulls the camera in front of it (camerafollow.runtime obstructed, obstructed_by, distance);
+    set_properties refuses a Min Distance the offset never reaches and empty Layers, naming the fix;
+    clear again, it goes back out."""
+    s = await setup(ed)
+    await ed.call("add_component", scene=s["scene"], entity=s["camera"], component="camerafollow",
+                  values={"camerafollow": {"target": s["player"], "offset": [0, 1, 8], "damping": [0, 0, 0], "lookAt": False}})
+    await ed.check_error("set_properties", scene=s["scene"], entity=s["camera"],
+                         values={"camerafollow": {"avoidObstacles": True, "obstacleMinDistance": 9}}, contains="Lower obstacleMinDistance")
+    await ed.check_error("set_properties", scene=s["scene"], entity=s["camera"],
+                         values={"camerafollow": {"avoidObstacles": True, "obstacleLayers": 0}}, contains="layers walls are on")
+    await ed.call("set_properties", scene=s["scene"], entity=s["camera"], values={"camerafollow": {"avoidObstacles": True}})
+    await ed.call("create_entity", scene=s["scene"], name="Wall", type="box", position=[0, 1, 4], scale=[10, 10, 0.2])
+    await ed.call("edit_colliders", scene=s["scene"], entity="Wall", body_type="static", add=[{"shape": "box"}])
+    await ed.call("play", action="start", scene=s["scene"], fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=3)
+        got = await runtime_of(ed, "Main Camera", "camerafollow")
+        runtime = got["camerafollow"]["runtime"]
+        # the wall's near face at z = 3.9: a 0.2 sphere from the pivot (0, 1, 0) stops at z = 3.7
+        ed.check(runtime.get("obstructed") is True and runtime.get("obstructed_by", {}).get("name") == "Wall",
+                 f"obstructed by the Wall: {runtime}")
+        ed.check(abs(runtime["distance"] - 3.7) < 0.05 and abs(runtime["desired_distance"] - 8) < 0.01, f"pulled in: {runtime}")
+        ed.check(abs(got["transform"]["position"][2] - 3.7) < 0.05, f"the camera in front of the wall: {got['transform']['position']}")
+        # the wall goes: back out over Recover Time
+        await ed.call("set_runtime_property", entity="Wall", component="transform", property="position", value=[0, 100, 4])
+        await ed.call("wait", frames=40)
+        runtime = (await runtime_of(ed, "Main Camera", "camerafollow"))["camerafollow"]["runtime"]
+        ed.check(runtime["obstructed"] is False and abs(runtime["distance"] - 8) < 0.05, f"back out: {runtime}")
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+    await ed.call("remove_component", scene=s["scene"], entity=s["camera"], component="camerafollow")
+    await ed.call("delete_entities", scene=s["scene"], entities=["Wall"])
+
+
 KICK = """{
   "format": "jasperengine.shake",
   "version": 1,

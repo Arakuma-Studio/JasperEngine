@@ -237,6 +237,28 @@ The last three are in art pixels (`units: pixels`); `pixel_rumble` ticks at 30 H
   says so over MCP.
 - **Shake on top.** A Camera Shaker on the same camera shakes around the followed pose.
 
+### Obstacle Avoidance (3D)
+
+Cinemachine's Deoccluder, on the Camera Follow (Inspector foldout "Obstacle Avoidance"):
+
+| property | default | meaning |
+|---|---|---|
+| `avoidObstacles` | false | off: nothing runs, old scenes are unchanged |
+| `obstacleRadius` | 0.2 | the sphere cast from `target + lookAtOffset` to the damped position (0: a ray) |
+| `obstacleLayers` | the raycast layers | what blocks the camera (a layer mask) |
+| `obstacleMinDistance` | 0.5 | never closer to the target than this; below the offset's length (else `set_properties` refuses it, and Lua raises) |
+| `obstacleRecoverTime` | 0.3 | seconds to go back out (99%) once the view is clear; in is always at once |
+
+The target's whole hierarchy (its root's branch) and the follower are never obstacles. When the
+offset raises the camera above the pivot, a second cast straight up lowers it under a low ceiling.
+The damping runs on the unobstructed position, so a wall does not disturb it; the cast runs in the
+follow step, before the Camera Shaker (the shake stays a view offset). An orthographic or UI camera
+(2D) ignores it with one warning. `get_runtime_entity` shows `camerafollow.runtime.obstructed`,
+`obstructed_by` {entity, name}, `distance` and `desired_distance`; Lua `follow.isObstructed`,
+`follow.obstructedBy`, `follow.currentDistance`, `follow.desiredDistance`. `Physics.debugDrawQueries`
+(or `configure_game_view {physics_debug_queries: true}`) draws the casts. One sphere cast per follower
+a frame (two with the step-down).
+
 ## MCP recipes
 
 ```text

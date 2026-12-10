@@ -5383,6 +5383,38 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("boundsMax", &CameraFollow::getBoundsMax, &CameraFollow::setBoundsMax)
         .addProperty("unscaledTime", &CameraFollow::isUnscaledTime, &CameraFollow::setUnscaledTime)
         .addProperty("enabled", &CameraFollow::isEnabled, &CameraFollow::setEnabled)
+        // Obstacle Avoidance (3D): a sphere cast pulls the camera in front of what blocks the view
+        .addProperty("avoidObstacles", &CameraFollow::isAvoidObstacles, &CameraFollow::setAvoidObstacles)
+        .addProperty("obstacleRadius", &CameraFollow::getObstacleRadius, &CameraFollow::setObstacleRadius)
+        // A layer mask (LayerMask.getMask)
+        .addProperty("obstacleLayers", &CameraFollow::getObstacleLayers, &CameraFollow::setObstacleLayers)
+        // Never closer to the target than this; below the offset's length (else an error)
+        .addProperty("obstacleMinDistance", &CameraFollow::getObstacleMinDistance,
+            +[](CameraFollow* self, lua_State* L){
+                // the assigned value is on the top of the stack
+                const int index = lua_gettop(L);
+                if (lua_type(L, index) != LUA_TNUMBER)
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: a number (world units)");
+                const float distance = (float)lua_tonumber(L, index);
+                const std::string problem = self->obstacleMinDistanceProblem(distance);
+                if (!problem.empty())
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: %s", problem.c_str());
+                self->setObstacleMinDistance(distance);
+            })
+        // Seconds to go back out (99%) once clear
+        .addProperty("obstacleRecoverTime", &CameraFollow::getObstacleRecoverTime, &CameraFollow::setObstacleRecoverTime)
+        .addProperty("isObstructed", &CameraFollow::isObstructed)
+        // The GameObject blocking the view this frame, nil when clear
+        .addProperty("obstructedBy",
+            +[](const CameraFollow* self, lua_State* L) -> luabridge::LuaRef {
+                const Entity by = self->getObstructedBy();
+                Scene* scene = self->getScene();
+                if (by == NULL_ENTITY || !scene || !scene->isEntityCreated(by))
+                    return luabridge::LuaRef(L);
+                return luabridge::LuaRef(L, GameObject(scene, by));
+            })
+        .addProperty("currentDistance", &CameraFollow::getCurrentDistance)
+        .addProperty("desiredDistance", &CameraFollow::getDesiredDistance)
         .endClass();
 
     // Unity's VideoPlayer enums (docs/mcp/guide/video.md)

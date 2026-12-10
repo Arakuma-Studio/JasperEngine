@@ -547,6 +547,54 @@ void editor::InspectorWindow::drawCameraFollowComponent(ComponentType cpType, Sc
     propertyRow(RowPropertyType::Bool, cpType, "unscaledTime", "Unscaled Time", sceneProject, entities, unscaledSettings);
     endTable();
 
+    // Obstacle Avoidance (Cinemachine's Deoccluder): 3D only
+    if (ImGui::TreeNodeEx("Obstacle Avoidance##camerafollow_avoid", ImGuiTreeNodeFlags_SpanAvailWidth)){
+        RowSettings avoidSettings;
+        avoidSettings.help = "Pull the camera in front of what blocks the view of the target (in at once, out over Recover Time). "
+                             "3D cameras only; the target's own hierarchy is never an obstacle.";
+        RowSettings radiusSettings = speedSettings;
+        radiusSettings.indent = true;
+        radiusSettings.help = "The radius of the sphere cast from the target to the camera (0: a ray); keep the near plane clear of walls.";
+        RowSettings layersSettings;
+        layersSettings.indent = true;
+        layersSettings.help = "The layers that block the camera.";
+        RowSettings minDistanceSettings = speedSettings;
+        minDistanceSettings.indent = true;
+        minDistanceSettings.help = "The camera never comes closer to the target than this; below the Offset's length.";
+        RowSettings recoverSettings = speedSettings;
+        recoverSettings.indent = true;
+        recoverSettings.help = "Seconds to go back out (99%) once the view is clear; 0 = at once.";
+        beginTable(cpType, getLabelSize("Rotation Damping"), "camerafollow_avoid");
+        propertyRow(RowPropertyType::Bool, cpType, "avoidObstacles", "Avoid Obstacles", sceneProject, entities, avoidSettings);
+        if (follow.avoidObstacles){
+            propertyRow(RowPropertyType::FloatPositive, cpType, "obstacleRadius", "Radius", sceneProject, entities, radiusSettings);
+            propertyRow(RowPropertyType::LayerMask, cpType, "obstacleLayers", "Layers", sceneProject, entities, layersSettings);
+            propertyRow(RowPropertyType::FloatPositive, cpType, "obstacleMinDistance", "Min Distance", sceneProject, entities, minDistanceSettings);
+            propertyRow(RowPropertyType::FloatPositive, cpType, "obstacleRecoverTime", "Recover Time", sceneProject, entities, recoverSettings);
+        }
+        endTable();
+        if (entities.size() == 1 && follow.avoidObstacles){
+            if (orthographic){
+                drawNote("Avoid Obstacles is 3D only: an orthographic or UI camera ignores it.");
+            }else if (follow.obstacleLayers == 0){
+                drawWarning("Layers is Nothing: no obstacle can block the camera. Pick the layers walls are on (Default).");
+            }else if (follow.obstacleMinDistance >= follow.offset.length() && follow.offset.length() > 0.0f){
+                drawWarning("Min Distance is not below the Offset's length: the camera is never pulled in. Lower Min Distance.");
+            }
+            if (!stopped){
+                if (follow.obstructed){
+                    const std::string by = follow.obstructedBy != NULL_ENTITY && scene->isEntityCreated(follow.obstructedBy)
+                                               ? scene->getEntityName(follow.obstructedBy) : std::string("an obstacle");
+                    drawNote("Obstructed by " + by + " (" + std::to_string(follow.currentDistance).substr(0, 4) + " m of " +
+                             std::to_string(follow.desiredDistance).substr(0, 4) + " m)");
+                }else{
+                    drawNote("Clear (" + std::to_string(follow.currentDistance).substr(0, 4) + " m)");
+                }
+            }
+        }
+        ImGui::TreePop();
+    }
+
     if (entities.size() != 1) return;
 
     std::shared_ptr<CameraControlSystem> followSystem = scene->findSystem<CameraControlSystem>();

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace jasperengine;
 
@@ -191,4 +192,74 @@ void CameraFollow::setEnabled(bool enabled){
 
 bool CameraFollow::isEnabled() const{
     return getComponent<CameraFollowComponent>().enabled;
+}
+
+void CameraFollow::setAvoidObstacles(bool avoid){
+    getComponent<CameraFollowComponent>().avoidObstacles = avoid;
+}
+
+bool CameraFollow::isAvoidObstacles() const{
+    return getComponent<CameraFollowComponent>().avoidObstacles;
+}
+
+void CameraFollow::setObstacleRadius(float radius){
+    getComponent<CameraFollowComponent>().obstacleRadius = nonNegative(radius, 0.2f);
+}
+
+float CameraFollow::getObstacleRadius() const{
+    return getComponent<CameraFollowComponent>().obstacleRadius;
+}
+
+void CameraFollow::setObstacleLayers(uint32_t layers){
+    getComponent<CameraFollowComponent>().obstacleLayers = layers;
+}
+
+uint32_t CameraFollow::getObstacleLayers() const{
+    return getComponent<CameraFollowComponent>().obstacleLayers;
+}
+
+std::string CameraFollow::obstacleMinDistanceProblem(float distance) const{
+    const float length = getComponent<CameraFollowComponent>().offset.length();
+    if (!std::isfinite(distance) || distance < 0.0f)
+        return "obstacleMinDistance must be 0 or more";
+    if (length > 0.0f && distance >= length){
+        char text[200];
+        std::snprintf(text, sizeof(text), "obstacleMinDistance %g is not below the offset's length %g: lower it below %g (or lengthen offset)",
+                      distance, length, length);
+        return text;
+    }
+    return std::string();
+}
+
+void CameraFollow::setObstacleMinDistance(float distance){
+    getComponent<CameraFollowComponent>().obstacleMinDistance = nonNegative(distance, 0.5f);
+}
+
+float CameraFollow::getObstacleMinDistance() const{
+    return getComponent<CameraFollowComponent>().obstacleMinDistance;
+}
+
+void CameraFollow::setObstacleRecoverTime(float seconds){
+    getComponent<CameraFollowComponent>().obstacleRecoverTime = nonNegative(seconds, 0.3f);
+}
+
+float CameraFollow::getObstacleRecoverTime() const{
+    return getComponent<CameraFollowComponent>().obstacleRecoverTime;
+}
+
+bool CameraFollow::isObstructed() const{
+    return getComponent<CameraFollowComponent>().obstructed;
+}
+
+Entity CameraFollow::getObstructedBy() const{
+    const CameraFollowComponent& follow = getComponent<CameraFollowComponent>();
+    return follow.obstructed ? follow.obstructedBy : NULL_ENTITY;
+}
+
+float CameraFollow::getCurrentDistance() const{
+    return getComponent<CameraFollowComponent>().currentDistance;
+}
+
+float CameraFollow::getDesiredDistance() const{
+    return getComponent<CameraFollowComponent>().desiredDistance;
 }

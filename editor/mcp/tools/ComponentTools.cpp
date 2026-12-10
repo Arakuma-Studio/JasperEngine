@@ -41,6 +41,7 @@
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/ObjectTransformCmd.h"
 #include "command/type/RemoveComponentCmd.h"
+#include "component/CameraFollowComponent.h"
 #include "component/FogComponent.h"
 #include "component/GridComponent.h"
 #include "component/LevelComponent.h"
@@ -562,6 +563,50 @@ Json readBack(Project* project, SceneProject* scene, Entity entity, const std::v
     return out;
 }
 
+// Camera Follow obstacle avoidance (indicators-camera-avoidance-stick-response R21): a call that
+// leaves Avoid Obstacles on with a Min Distance the offset never reaches, or with no layer to hit,
+// is refused with the fix; "" otherwise. The values the call sets count, the others are the component's
+std::string followAvoidanceError(SceneProject* scene, const std::vector<Entity>& entities, const std::vector<McpValues::Change>& changes) {
+    bool touched = false;
+    for (const McpValues::Change& change : changes) {
+        if (change.component == ComponentType::CameraFollowComponent &&
+            (change.property == "avoidObstacles" || change.property == "obstacleMinDistance" || change.property == "offset" ||
+             change.property == "obstacleLayers"))
+            touched = true;
+    }
+    if (!touched) return {};
+    for (Entity entity : entities) {
+        const CameraFollowComponent* follow = scene->scene->findComponent<CameraFollowComponent>(entity);
+        if (!follow) continue;
+        bool avoid = follow->avoidObstacles;
+        float minDistance = follow->obstacleMinDistance;
+        Vector3 offset = follow->offset;
+        uint32_t layers = follow->obstacleLayers;
+        for (const McpValues::Change& change : changes) {
+            if (change.component != ComponentType::CameraFollowComponent || change.op != "set") continue;
+            const Json& v = change.value;
+            if (change.property == "avoidObstacles" && v.is_boolean()) avoid = v.get<bool>();
+            else if (change.property == "obstacleMinDistance" && v.is_number()) minDistance = v.get<float>();
+            else if (change.property == "obstacleLayers" && v.is_number_integer()) layers = (uint32_t)v.get<long long>();
+            else if (change.property == "offset" && v.is_array() && v.size() == 3 && v[0].is_number() && v[1].is_number() && v[2].is_number())
+                offset = Vector3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
+        }
+        if (!avoid) continue;
+        const float length = offset.length();
+        char text[320];
+        if (length > 0.0f && minDistance >= length) {
+            std::snprintf(text, sizeof(text),
+                          "obstacleMinDistance %g is not below the offset's length %g: the camera could never be pulled in. Lower "
+                          "obstacleMinDistance below %g (or lengthen offset).", minDistance, length, length);
+            return text;
+        }
+        if (layers == 0)
+            return "obstacleLayers is 0 (Nothing): no obstacle could block the camera. Set the layers walls are on (1 = Default) "
+                   "or turn avoidObstacles off.";
+    }
+    return {};
+}
+
 // A Fog look field its profile sets: a write would not show beneath the profile, so it is refused
 // with both ways to change it (docs/specs/S101-vapor.md R43); "" when every change writes normally.
 // A call that links or unlinks the profile itself writes against what it links.
@@ -653,7 +698,8 @@ void setPropertiesTool(const CallPtr& call) {
     for (const McpValues::Change& change : changes) {
         if (refuseMapOwned(call, project, scene, entities, change.component, change.property)) return;
     }
-    error = profileSetFogFieldError(project, scene, entities, changes);
+    error = followAvoidanceError(scene, entities, changes);
+    if (error.empty()) error = profileSetFogFieldError(project, scene, entities, changes);
     if (!error.empty()) {
         call->fail(error);
         return;

@@ -121,10 +121,17 @@ namespace {
         JE_FIELD(CameraFollowComponent, boundsMin),
         JE_FIELD(CameraFollowComponent, boundsMax),
         JE_FIELD(CameraFollowComponent, unscaledTime),
+        JE_FIELD(CameraFollowComponent, avoidObstacles, .flags = OmitIfDefault, .label = "Avoid Obstacles",
+                 .tooltip = "Pull the camera in front of what blocks the view of the target (3D only)."),
+        JE_FIELD(CameraFollowComponent, obstacleRadius, .flags = OmitIfDefault, .min = 0.0f, .label = "Radius"),
+        JE_FIELD(CameraFollowComponent, obstacleLayers, .ops = &ops::LayerMask, .flags = OmitIfDefault, .label = "Layers"),
+        JE_FIELD(CameraFollowComponent, obstacleMinDistance, .flags = OmitIfDefault, .min = 0.0f, .label = "Min Distance"),
+        JE_FIELD(CameraFollowComponent, obstacleRecoverTime, .flags = OmitIfDefault, .unit = Unit::Seconds, .min = 0.0f, .label = "Recover Time"),
     };
     const ComponentCodec kCameraFollowCodec = JE_STREAM_CODEC(CameraFollowComponent, encodeCameraFollowComponent, decodeCameraFollowComponent);
-    constexpr const char* kCameraFollowKnownKeys[] = {"boundsMax", "boundsMin", "damping", "deadZone", "enabled", "lookAt", "lookAtOffset",
-        "maxSpeed", "offset", "offsetSpace", "rotationDamping", "target", "unscaledTime", "useBounds"};
+    constexpr const char* kCameraFollowKnownKeys[] = {"avoidObstacles", "boundsMax", "boundsMin", "damping", "deadZone", "enabled", "lookAt",
+        "lookAtOffset", "maxSpeed", "obstacleLayers", "obstacleMinDistance", "obstacleRadius", "obstacleRecoverTime", "offset", "offsetSpace",
+        "rotationDamping", "target", "unscaledTime", "useBounds"};
 
     // ---------------------------------------------------------------- Text Effect
 
