@@ -432,6 +432,27 @@ namespace {
         return !guid.isNull();
     }
 
+    // The GUID a text of an in-file identity holds (null: none, or not a valid one), and whether
+    // the text parses as such a file at all (a JSON object, a YAML map): an empty or a cut text does not
+    Guid heldInFileGuid(const fs::path& path, const std::string& text, bool& parses) {
+        parses = false;
+        if (isClipFile(path)) {
+            const Json root = Json::parse(text, nullptr, false);
+            parses = root.is_object();
+            std::vector<Guid> former;
+            Guid guid;
+            return parses && clipIdentity(text, guid, former) ? guid : Guid();
+        }
+        try {
+            const YAML::Node node = YAML::Load(text);
+            parses = node.IsMap();
+            if (parses && node["guid"] && node["guid"].IsScalar()) return Guid::parse(node["guid"].Scalar());
+        } catch (const std::exception&) {
+            parses = false;
+        }
+        return Guid();
+    }
+
     // `unknown` (a JSON asset's unknown top-level keys) holding `formerGuids` as the list; false
     // when it already did (the text needs no rewrite for them)
     bool setFormerGuids(std::vector<std::pair<std::string, std::string>>& unknown, const std::vector<Guid>& formerGuids) {
@@ -956,14 +977,21 @@ bool editor::AssetDatabase::readInFileIdentity(const fs::path& assetPath, Guid& 
     return !guid.isNull();
 }
 
-bool editor::AssetDatabase::writeInFileIdentity(const fs::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids) {
+bool editor::AssetDatabase::writeInFileIdentity(const fs::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
+                                                bool yieldToFile, bool* yielded, std::optional<SeenStamp> seen) {
+    if (yielded) *yielded = false;
     // The GUID goes into the bytes on disk: a save of another program that lands between the
     // read and the write (an agent editing the clip while the asset refresh adds its GUID) is
     // read again, not overwritten with what was read before it
     constexpr int ATTEMPTS = 5;
     for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
         bool superseded = false;
-        const bool ok = writeInFileIdentityOnce(fullPath, guid, formerGuids, &superseded);
+        bool held = false;
+        const bool ok = writeInFileIdentityOnce(fullPath, guid, formerGuids, &superseded, yieldToFile, &held, seen);
+        if (held) {
+            if (yielded) *yielded = true;
+            return false;
+        }
         if (!superseded) return ok;
     }
     Out::warning("Could not write the GUID of %s: it kept changing while it was written", fullPath.string().c_str());
@@ -971,12 +999,26 @@ bool editor::AssetDatabase::writeInFileIdentity(const fs::path& fullPath, const 
 }
 
 bool editor::AssetDatabase::writeInFileIdentityOnce(const fs::path& assetPath, const Guid& guid, const std::vector<Guid>& formerGuids,
-                                                    bool* superseded) {
+                                                    bool* superseded, bool yieldToFile, bool* yielded, std::optional<SeenStamp> seen) {
     const fs::path fullPath = AssetTypes::identityFileOf(assetPath);
     const assetio::ReadStamp read = assetio::stampOf(fullPath);
     std::string text;
     if (!read.exists || !assetio::readFile(fullPath, text)) {
         return false;
+    }
+    // in the bytes this edit starts from: a GUID the file holds now (it was being written when it was
+    // first read: truncated, then written) is its own; a file that is empty or does not parse is not
+    // that asset yet, whatever its age (a slow writer, a checkout under load); and one whose size or
+    // time changed since it was found without its identity is still being written. Nothing is put into
+    // those, or published over the bytes their writer is still adding
+    if (yieldToFile) {
+        bool parses = false;
+        const Guid held = heldInFileGuid(fullPath, text, parses);
+        const bool growing = seen && (seen->size != read.size || seen->time != read.modified);
+        if ((!held.isNull() && held != guid) || !parses || growing) {
+            *yielded = true;
+            return false;
+        }
     }
     if (isClipFile(fullPath)) {
         // a file that is not a clip (a Unity YAML .anim, broken JSON: its error must keep its
@@ -1383,7 +1425,33 @@ void editor::AssetDatabase::stampAfterIdentityWrite(Entry& entry, bool written) 
     }
 }
 
-bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, bool* yielded) const {
+void editor::AssetDatabase::forgetStampOfUnsettled(Entry& entry, bool unsettled) const {
+    // an in-file identity that could not be read or written (an empty file, or one still being
+    // written): the stamp of the bytes that did not parse, so the next refresh reads the file once it
+    // changes; when it parses by now (its writer finished meanwhile) the stamp is left unknown, so
+    // the next refresh reads it at once
+    if (!unsettled || AssetTypes::info(entry.type).identity != AssetIdentity::InFile) {
+        return;
+    }
+    statFile(entry.path, entry.writeTime, entry.size);
+    std::string text;
+    bool parses = false;
+    const fs::path fullPath = AssetTypes::identityFileOf(projectPath / entry.path);
+    if (assetio::readFile(fullPath, text)) heldInFileGuid(fullPath, text, parses);
+    if (parses) {
+        entry.writeTime = fs::file_time_type{};
+        entry.size = 0;
+    }
+}
+
+std::optional<editor::AssetDatabase::SeenStamp> editor::AssetDatabase::seenStampOf(const Entry& entry) {
+    if (AssetTypes::isFolderAsset(fs::path(entry.path).filename().string())) {
+        return std::nullopt;
+    }
+    return SeenStamp{entry.size, entry.writeTime};
+}
+
+bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, bool* yielded, std::optional<SeenStamp> seen) const {
     if (yielded) *yielded = false;
     // read-only: the identity lives in memory (a legacy file's GUID is the one an editor
     // upgrading it writes, R3)
@@ -1404,7 +1472,7 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         if (current == entry.guid && currentFormer == wanted) {
             return true;
         }
-        return writeInFileIdentity(projectPath / entry.path, entry.guid, entry.formerGuids);
+        return writeInFileIdentity(projectPath / entry.path, entry.guid, entry.formerGuids, yieldToFile, yielded, seen);
     }
 
     // The meta is read, its identity set, and published only if it is still what was read: a
@@ -1601,7 +1669,8 @@ bool editor::AssetDatabase::refreshSubAssets(Entry& entry, const Entry* previous
     return changed;
 }
 
-editor::AssetDatabase::Entry editor::AssetDatabase::identify(const std::string& relative, AssetType type, const std::string& preferredGuid) {
+editor::AssetDatabase::Entry editor::AssetDatabase::identify(const std::string& relative, AssetType type, const std::string& preferredGuid,
+                                                            std::optional<SeenStamp> seen) {
     Entry entry;
     entry.path = relative;
     entry.type = type;
@@ -1610,7 +1679,7 @@ editor::AssetDatabase::Entry editor::AssetDatabase::identify(const std::string& 
     entry.guid = freshGuid(preferredGuid);
     refreshSubAssets(entry, nullptr);
     bool yielded = false;
-    bool written = writeIdentity(entry, true, &yielded);
+    bool written = writeIdentity(entry, true, &yielded, seen);
     if (yielded) {
         // another program wrote its meta meanwhile: that meta's GUID and settings are the asset's
         written = adoptFileIdentity(entry);
@@ -1625,6 +1694,7 @@ editor::AssetDatabase::Entry editor::AssetDatabase::identify(const std::string& 
     }
     stampAfterIdentityWrite(entry, written);
     noteIdentityWrite(entry, written);
+    forgetStampOfUnsettled(entry, yielded && !written);
     return entry;
 }
 
@@ -2232,9 +2302,11 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
         if (!file.identified) {
             const bool inFile = AssetTypes::info(type).identity == AssetIdentity::InFile;
             const std::string written = inFile ? readGuid(projectPath / relative) : std::string();
-            if (!written.empty()) {
+            // a valid one read now was being written when readIdentity read the file (truncated, then
+            // written): identify adopts it
+            if (!written.empty() && Guid::parse(written).isNull()) {
                 Out::warning("%s has an invalid GUID \"%s\", it gets a new one", relative.c_str(), written.c_str());
-            } else {
+            } else if (written.empty()) {
                 file.legacy = true;
             }
         } else if (AssetTypes::info(type).hasSubAssets) {
@@ -2312,6 +2384,8 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
     for (const std::string& relative : assets) presentKeys.insert(relativeKeyOf(relative));
     collectOrphans(metas, cached, &presentKeys);
     std::vector<std::string> withoutIdentity;
+    // the stamp each had when it was read without its identity (identify's writer check)
+    std::unordered_map<std::string, std::optional<SeenStamp>> seenStamps;
     std::set<std::string> legacyFiles;
     for (const Found& file : found) {
         if (!file.identified) {
@@ -2321,6 +2395,7 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
                 continue;
             }
             withoutIdentity.push_back(file.entry.path);
+            seenStamps[file.entry.path] = seenStampOf(file.entry);
             if (file.legacy) legacyFiles.insert(file.entry.path);
         }
     }
@@ -2333,7 +2408,8 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
         }
         const AssetType type = AssetTypes::find(relative, assetsDir)->type;
         const std::string preferred = legacyFiles.count(relative) ? legacyGuid(relative) : std::string();
-        Entry entry = identify(relative, type, preferred);
+        const auto seen = seenStamps.find(relative);
+        Entry entry = identify(relative, type, preferred, seen != seenStamps.end() ? seen->second : std::nullopt);
         // the redirect maps change only with sub-assets (the next identity's collision check
         // reads them); rebuilding them per file made a first open quadratic
         const bool redirects = !entry.subAssets.empty() || !entry.formerGuids.empty();
@@ -2470,7 +2546,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     const auto now = std::chrono::steady_clock::now();
     const std::chrono::milliseconds metaRestoreDelay{metaRestoreDelayMs.load()};
     // the identity a tracked file lost written again: it is still the same asset
-    auto restoreIdentity = [&](const std::string& relative, const Entry& known, bool fileSame) {
+    auto restoreIdentity = [&](const std::string& relative, const Entry& known, bool fileSame, bool overwriteFileGuid, std::optional<SeenStamp> seen) {
         Entry updated = known;
         statFile(relative, updated.writeTime, updated.size);
         if (!fileSame) {
@@ -2478,13 +2554,15 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             refreshSubAssets(updated, &known);
         }
         bool yielded = false;
-        bool written = writeIdentity(updated, true, &yielded);
+        // a clip that holds another clip's GUID is still this asset: its own is written over it
+        bool written = writeIdentity(updated, !overwriteFileGuid, &yielded, seen);
         if (yielded) {
             // a meta another program wrote meanwhile (or is still writing) is the asset's
             written = adoptFileIdentity(updated);
         }
         stampAfterIdentityWrite(updated, written);
         noteIdentityWrite(updated, written);
+        forgetStampOfUnsettled(updated, yielded && !written);
         if (updated.guid != known.guid) {
             // another asset now, as a checkout that replaced it
             const Guid knownGuid = known.guid;
@@ -2591,7 +2669,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
         }
         if (!identified || copiedClipGuid) {
             // Written again without its identity (another tool): it is still the same asset
-            restoreIdentity(relative, known, fileSame);
+            restoreIdentity(relative, known, fileSame, copiedClipGuid, seenStampOf(updated));
             continue;
         }
         if (updated.guid != known.guid) {
@@ -2641,6 +2719,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     }
 
     std::vector<std::string> withoutIdentity;
+    std::unordered_map<std::string, std::optional<SeenStamp>> seenStamps;
     for (const std::string& relative : fresh) {
         // the walk is older than this file's deletion (a later step took it back, with the folder
         // made for it): no asset, and writing its identity would make the meta and the folder again
@@ -2658,6 +2737,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
                 continue;
             }
             withoutIdentity.push_back(relative);
+            seenStamps[relative] = seenStampOf(entry);
             continue;
         }
         auto moved = gone.find(entry.guid);
@@ -2717,7 +2797,8 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             continue;
         }
         const AssetType type = AssetTypes::find(relative, assetsDir)->type;
-        Entry entry = identify(relative, type, legacyGuid(relative));
+        const auto seen = seenStamps.find(relative);
+        Entry entry = identify(relative, type, legacyGuid(relative), seen != seenStamps.end() ? seen->second : std::nullopt);
         changes.push_back({Change::Type::Added, entry.guid.str(), relative, {}});
         insert(std::move(entry));
         indexRedirectsOf(relative);
@@ -2756,7 +2837,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
         fs::file_time_type time{};
         uint64_t size = 0;
         statFile(relative, time, size);
-        restoreIdentity(relative, known->second, time == known->second.writeTime && size == known->second.size);
+        restoreIdentity(relative, known->second, time == known->second.writeTime && size == known->second.size, false, std::nullopt);
     }
     // what was known of an asset whose meta is no longer an orphan is not needed
     for (auto it = orphanLast.begin(); it != orphanLast.end();) {
