@@ -181,15 +181,18 @@ class Builds(unittest.TestCase):
     def test_area_lints_by_path(self):
         raw, keys, events, text, keys_lint = ("tools/check_raw_writes.py", "tools/check_stream_keys.py", "tools/check_event_clears.py",
                                               "tools/check_text_encoding.py", "tools/ci/check-hardcoded-shortcuts.py")
+        reads = "tools/check_content_reads.py"
         cases = {
             "editor/window/Foo.cpp": [raw, text, keys_lint],
             "editor/StreamComponents.cpp": [raw, keys, text, keys_lint],
             "editor/reflect/components/Light.yaml": [keys],
-            "engine/core/io/File.cpp": [raw, events, text],
+            "engine/core/io/File.cpp": [raw, reads, events, text],
             "engine/renders/Render.cpp": [events, text],
             "engine/platform/mac/Window.mm": [events, text],
             "tools/raw_writes_allowlist.txt": [raw],
             "tools/check_raw_writes.py": [raw, f"{raw} --self-test"],
+            "tools/content_reads_allowlist.txt": [reads],
+            "tools/check_content_reads.py": [reads, f"{reads} --self-test"],
             "tools/check_stream_keys.py": [keys],                       # (no --self-test)
             "tools/check_event_clears.py": [events, f"{events} --self-test"],
             "tools/ci/check-hardcoded-shortcuts.py": [keys_lint, f"{keys_lint} --self-test"],

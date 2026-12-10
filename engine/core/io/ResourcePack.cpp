@@ -8,6 +8,7 @@
 #include "System.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
@@ -47,8 +48,9 @@ namespace {
     struct PackState {
         std::string filename;
         std::map<std::string, PackEntry> entries;
-        // the .jpak content pack (mounted, or found next to the executable)
-        std::unique_ptr<JPak> content;
+        // the .jpak content pack (mounted, or found next to the executable); shared with the
+        // RangeReaders open on it
+        std::shared_ptr<const JPak> content;
     };
 
     // Same static-destruction guard as TextureDataPool::getMap()
@@ -59,6 +61,8 @@ namespace {
 
     // Filled once, then read-only, so lookups take no lock
     std::once_flag loadFlag;
+
+    std::atomic<uint64_t> contentGenerationValue{0};
 
     // Keys are '/'-separated and relative to the export root. "." and ".." resolve
     // like FileData::simplifyPath, so a glTF "models/../textures/a.png" still hits.
@@ -233,7 +237,7 @@ namespace {
                 FILE* probe = System::instance().platformFopen(candidate.c_str(), "rb");
                 if (!probe) continue;
                 std::fclose(probe);
-                auto pack = std::make_unique<JPak>();
+                auto pack = std::make_shared<JPak>();
                 std::string error;
                 if (pack->openFile(candidate, &error)) {
                     state().content = std::move(pack);
@@ -291,25 +295,53 @@ namespace {
         return pack;
     }
 
-    bool mountPack(std::unique_ptr<JPak> pack) {
+    bool mountPack(std::shared_ptr<const JPak> pack) {
         // the automatic lookup must not replace (or race) the mounted pack later
         std::call_once(loadFlag, loadPackOnce);
         state().content = std::move(pack);
+        contentGenerationValue.fetch_add(1, std::memory_order_acq_rel);
         return true;
+    }
+
+    // The folder key of a content folder ("assets/shaders/"; "" for the content root), false for
+    // a path no pack holds (data://, absolute)
+    bool packFolderKey(const std::string& dir, std::string& key) {
+        key = getPackKey(dir);
+        if (key.empty() && dir.rfind("content://", 0) != 0) return false;
+        if (!key.empty() && key.back() != '/') key += '/';
+        return true;
+    }
+
+    // `path` under `prefix`: the name of the file or folder directly in it
+    void addPackChild(const std::string& path, const std::string& prefix, std::vector<ResourcePack::DirEntry>& out) {
+        if (path.size() <= prefix.size() || path.compare(0, prefix.size(), prefix) != 0) return;
+        const size_t slash = path.find('/', prefix.size());
+        ResourcePack::DirEntry entry;
+        entry.name = path.substr(prefix.size(), slash == std::string::npos ? std::string::npos : slash - prefix.size());
+        entry.folder = slash != std::string::npos;
+        out.push_back(std::move(entry));
     }
 
 }
 
 bool ResourcePack::mountContentPack(const std::filesystem::path& path, std::string* error) {
-    auto pack = std::make_unique<JPak>();
+    auto pack = std::make_shared<JPak>();
     if (!pack->openFile(path, error)) return false;
     return mountPack(std::move(pack));
 }
 
 bool ResourcePack::mountContentPack(std::span<const uint8_t> bytes, std::string* error) {
-    auto pack = std::make_unique<JPak>();
+    auto pack = std::make_shared<JPak>();
     if (!pack->openMemory(bytes, error)) return false;
     return mountPack(std::move(pack));
+}
+
+void ResourcePack::unmountContentPack() {
+    mountPack(nullptr);
+}
+
+uint64_t ResourcePack::contentGeneration() {
+    return contentGenerationValue.load(std::memory_order_acquire);
 }
 
 const JPak* ResourcePack::contentPack() {
@@ -321,15 +353,50 @@ std::string ResourcePack::packKey(const std::string& path) {
     return getPackKey(path);
 }
 
-bool ResourcePack::contains(const std::string& path) {
+bool ResourcePack::contains(std::string_view path) {
+    std::call_once(loadFlag, loadPackOnce);
+    if (!state().content && state().entries.empty()) return false;
+    const std::string text(path);
     std::string key;
-    return contentEntryPack(path, key) != nullptr || findEntry(path) != nullptr;
+    return contentEntryPack(text, key) != nullptr || findEntry(text) != nullptr;
 }
 
 bool ResourcePack::size(const std::string& path, uint64_t& outSize) {
+    std::string key;
+    if (const JPak* pack = contentEntryPack(path, key)) {
+        outSize = pack->find(key)->size;
+        return true;
+    }
     const PackEntry* entry = findEntry(path);
     if (!entry) return false;
     outSize = entry->size;
+    return true;
+}
+
+bool ResourcePack::list(const std::string& dir, std::vector<DirEntry>& out) {
+    std::call_once(loadFlag, loadPackOnce);
+    const PackState& packs = state();
+    if (!packs.content && packs.entries.empty()) return false;
+    std::string prefix;
+    if (!packFolderKey(dir, prefix)) return false;
+
+    std::vector<DirEntry> found;
+    if (packs.content) {
+        for (const JPak::Entry& entry : packs.content->entries()) addPackChild(entry.path, prefix, found);
+    }
+    for (auto it = packs.entries.lower_bound(prefix); it != packs.entries.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
+        addPackChild(it->first, prefix, found);
+    }
+    if (found.empty()) return false;
+    // a folder's name once (each file in it named it), and a name both packs hold once
+    std::sort(found.begin(), found.end(), [](const DirEntry& a, const DirEntry& b) { return a.name < b.name; });
+    for (size_t i = 0; i < found.size(); i++) {
+        if (i > 0 && found[i].name == found[i - 1].name) {
+            out.back().folder = out.back().folder || found[i].folder;
+            continue;
+        }
+        out.push_back(found[i]);
+    }
     return true;
 }
 
@@ -374,12 +441,23 @@ ResourcePack::RangeReader::~RangeReader() {
 }
 
 bool ResourcePack::RangeReader::open(const std::string& path) {
+    std::string entryKey;
+    if (contentEntryPack(path, entryKey)) {
+        if (file) std::fclose(static_cast<FILE*>(file));
+        file = nullptr;
+        pack = state().content;
+        packEntry = pack->find(entryKey);
+        entrySize = packEntry->size;
+        return true;
+    }
     const PackEntry* entry = findEntry(path);
     if (!entry) return false;
     FILE* handle = System::instance().platformFopen(state().filename.c_str(), "rb");
     if (!handle) return false;
     if (file) std::fclose(static_cast<FILE*>(file));
     file = handle;
+    pack.reset();
+    packEntry = nullptr;
     entryOffset = entry->offset;
     entrySize = entry->size;
     key = entry->key;
@@ -389,6 +467,7 @@ bool ResourcePack::RangeReader::open(const std::string& path) {
 
 // Byte i of the entry is stored at (i + shift) % size, XOR key (deobfuscate's rotation, inverted)
 bool ResourcePack::RangeReader::readRange(uint64_t from, unsigned char* dst, size_t count) {
+    if (pack) return pack->readRange(*packEntry, from, dst, count);
     if (!file || from + count > entrySize) return false;
     FILE* handle = static_cast<FILE*>(file);
     size_t done = 0;

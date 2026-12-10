@@ -141,7 +141,7 @@ unsigned int Data::open(const char *aFilename) {
     }
 
     File df;
-    int res = df.open(aFilename);
+    int res = df.openOnDisk(aFilename, false);
     if (res != 0)
         return res;
 

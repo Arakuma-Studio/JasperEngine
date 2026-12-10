@@ -161,8 +161,8 @@ Run the generator and commit its output:
   your change broke there.
 - What CI runs, and how to reproduce a lane: `docs/testing.md`, "CI".
 - check-changed runs the area lints for the paths you changed, before the builds: `tools/check_raw_writes.py`,
-  `tools/check_stream_keys.py`, `tools/check_event_clears.py`, `tools/check_text_encoding.py` and
-  `tools/ci/check-hardcoded-shortcuts.py`.
+  `tools/check_content_reads.py`, `tools/check_stream_keys.py`, `tools/check_event_clears.py`,
+  `tools/check_text_encoding.py` and `tools/ci/check-hardcoded-shortcuts.py`.
 - After renaming a path or build target these docs name: `python3 tools/check_agent_docs.py`.
 - Unit tests: `tools/build.sh unit-tests`.
 - Narrow them with `UNIT_TEST_ARGS=--gtest_filter=...` and `UNIT_SUITE=core` or `UNIT_SUITE=editor`;

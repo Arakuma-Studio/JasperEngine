@@ -42,7 +42,9 @@ namespace jasperengine {
         static bool remove(const std::string& path, std::string& error);
         // Makes the folder and the missing ones above it; true when it is there already
         static bool makeDirs(const std::string& path, std::string& error);
-        // Names of the files and folders in a data:// folder, sorted (byte order)
+        // Names of the files and folders in a data://, asset:// or lua:// folder, sorted (byte
+        // order); asset:// and lua:// list the packs' and the loose folder's (only the packs' on
+        // Android, whose APK folders cannot be listed)
         static bool list(const std::string& dir, std::vector<std::string>& names, std::string& error);
 
         // File system level (no path rules; UTF-8 paths, on Windows too): `bytes` into

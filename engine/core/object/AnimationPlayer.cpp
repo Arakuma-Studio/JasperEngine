@@ -17,7 +17,7 @@
 #include "Log.h"
 #include "System.h"
 #include "io/FileData.h"
-#include "io/ResourcePack.h"
+#include "io/ContentFiles.h"
 
 #include <algorithm>
 #include <cmath>
@@ -511,11 +511,7 @@ AnimationStateInfo AnimationPlayer::getStateInfo(const std::string& name) const{
 namespace {
 
     bool assetReadable(const std::string& path){
-        if (ResourcePack::contains(path)) return true;
-        FILE* file = System::instance().platformFopen(FileData::getSystemPath(path).c_str(), "rb");
-        if (!file) return false;
-        std::fclose(file);
-        return true;
+        return ContentFiles::exists(path);
     }
 
     // #532: the editor's Project window and the MCP tools show an asset as "assets/anim/a.anim",

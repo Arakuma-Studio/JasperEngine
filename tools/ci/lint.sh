@@ -62,6 +62,9 @@ check cmake -P tools/tests/enginelib-fingerprint/run.cmake
 # data safety (docs/data-safety.md)
 check python3 tools/check_raw_writes.py --self-test
 check python3 tools/check_raw_writes.py
+# content reads go through the read interface a mounted bundle stands behind (content bundles R26)
+check python3 tools/check_content_reads.py --self-test
+check python3 tools/check_content_reads.py
 check python3 tools/check_stream_keys.py
 # editor keys live in the command catalog
 check python3 tools/ci/check-hardcoded-shortcuts.py --self-test

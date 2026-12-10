@@ -4,7 +4,7 @@
 #include "ImportedAssets.h"
 
 #include "Log.h"
-#include "io/Data.h"
+#include "io/ContentFiles.h"
 #include "texture/CookedTextures.h"
 
 #include "json.hpp"
@@ -21,6 +21,8 @@ namespace {
         ImportedAssets::Provider provider;
         ImportedAssets::Provider sheetProvider;
         bool loaded = false;
+        // the content generation the index was read at: a mount reads it again
+        uint64_t generation = 0;
         std::unordered_map<std::string, std::string> files;
     };
 
@@ -29,15 +31,8 @@ namespace {
         return *s;
     }
 
-    void ensureIndex(ImportedState& s){
-        if (s.loaded)
-            return;
-        s.loaded = true;
-        const std::string dir = std::string(ImportedAssets::kImportedDir) + "/";
-        Data file;
-        if (file.open((dir + "index.json").c_str()) != FileErrors::FILEDATA_OK)
-            return;   // a game without imported assets
-        const std::string text = file.readString();
+    // one copy of the index into the files, over those of the copies before it
+    void parseImportedIndex(ImportedState& s, const std::string& dir, const std::string& text){
         const nlohmann::json index = nlohmann::json::parse(text, nullptr, false);
         if (index.is_discarded() || !index.is_object() || index.value("format", std::string()) != ImportedAssets::kIndexFormat ||
             !index.contains("files") || !index["files"].is_object()){
@@ -53,6 +48,17 @@ namespace {
             if (value.is_string())
                 s.files[ref] = value.get<std::string>();
         }
+    }
+
+    void ensureIndex(ImportedState& s){
+        if (s.loaded && s.generation == ContentFiles::generation())
+            return;
+        s.loaded = true;
+        s.generation = ContentFiles::generation();
+        s.files.clear();
+        const std::string dir = std::string(ImportedAssets::kImportedDir) + "/";
+        // none: a game without imported assets
+        ContentFiles::readIndex(dir + "index.json", [&](const std::string& text){ parseImportedIndex(s, dir, text); });
     }
 
 }

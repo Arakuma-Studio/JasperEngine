@@ -8,7 +8,7 @@
 #include "AudioImport.h"
 
 #include "Log.h"
-#include "io/Data.h"
+#include "io/ContentFiles.h"
 #include "pool/SoundPool.h"
 
 #include "json.hpp"
@@ -144,18 +144,15 @@ bool AudioImportTable::parse(const std::string& text, std::string* error){
 }
 
 bool AudioImportTable::load(const std::string& assetPath){
-    Data data;
-    if (data.open(assetPath.c_str()) != FileErrors::FILEDATA_OK){
-        return true;
-    }
-    std::string text;
-    text.assign(reinterpret_cast<const char*>(data.getMemPtr()), data.length());
-    std::string error;
-    if (!parse(text, &error)){
-        Log::error("%s: %s", assetPath.c_str(), error.c_str());
-        return false;
-    }
-    return true;
+    bool ok = true;
+    ContentFiles::readIndex(assetPath, [&](const std::string& text){
+        std::string error;
+        if (!parse(text, &error)){
+            Log::error("%s: %s", assetPath.c_str(), error.c_str());
+            ok = false;
+        }
+    });
+    return ok;
 }
 
 void AudioImportTable::set(const std::string& clip, const ClipImportSettings& settings){

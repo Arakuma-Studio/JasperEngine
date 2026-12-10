@@ -66,6 +66,9 @@ namespace jasperengine {
         bool read(const Entry& entry, uint8_t* out, std::string* error = nullptr) const;
         // the entry's bytes in place (memory packs only; checked once, on the first view)
         bool view(std::string_view path, std::span<const uint8_t>& out, std::string* error = nullptr) const;
+        // bytes [from, from + count) of the entry, unchecked: the hash covers the whole entry, and a
+        // reader that wants parts (a video, a streamed sound) never holds it whole. False past its end.
+        bool readRange(const Entry& entry, uint64_t from, void* out, uint64_t count) const;
 
         // the legal-path rule (no message: empty when legal)
         static std::string checkPath(std::string_view path);
