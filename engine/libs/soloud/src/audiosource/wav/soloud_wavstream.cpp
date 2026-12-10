@@ -22,6 +22,7 @@ freely, subject to the following restrictions:
    distribution.
 */
 
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -410,6 +411,36 @@ namespace SoLoud
 		mOffset = pos;
 		mStreamPosition = pos / mBaseSamplerate;
 		return sought ? SO_NO_ERROR : UNKNOWN_ERROR;
+	}
+
+	bool WavStreamInstance::skipHeld(unsigned int aFrames)
+	{
+		const unsigned int count = mParent->mSampleCount;
+		const double at = mOffset + mPendingFrames + aFrames;
+		if (mFile == NULL || count == 0 || at < count)
+		{
+			mPendingFrames += aFrames;
+			return mFile == NULL && !(mFlags & AudioSourceInstance::LOOPING);
+		}
+		if (!(mFlags & AudioSourceInstance::LOOPING))
+		{
+			mPendingFrames = count - (double)mOffset;
+			return true;
+		}
+		double point = floor(mLoopPoint * mBaseSamplerate);
+		const double loop = point > 0 ? (point < count ? point : count) : 0;
+		const double span = count - loop;
+		mPendingFrames = (span > 0 ? loop + fmod(at - count, span) : loop) - mOffset;
+		mLoopCount++;
+		return false;
+	}
+
+	void WavStreamInstance::applyHeld(float *aScratch, unsigned int aScratchSize)
+	{
+		const double target = mOffset + mPendingFrames;
+		mPendingFrames = 0;
+		// (half a frame: the seek floors rate x seconds)
+		seek((target + 0.5) / mBaseSamplerate, aScratch, aScratchSize);
 	}
 
 	result WavStreamInstance::rewind()

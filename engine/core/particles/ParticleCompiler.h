@@ -64,6 +64,8 @@ namespace jasperengine { namespace particles {
         // The emitter shape's outline as line segments (point pairs) in the emitter's space,
         // with the shape's position, rotation and scale: the Scene view's gizmo
         static void shapeOutline(const ShapeModule& shape, std::vector<Vector3>& segments);
+        // a curve or colour value of a module present and on is read over `driver`
+        static bool usesDriver(const ParticleEffectDocument& document, CurveDriver driver);
     };
 
 }}

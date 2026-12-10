@@ -1,6 +1,6 @@
-formatVersion: 12
-guid: 2a4ca3f2ac204a9964375d10cec949ee
-id: 2621642547
+formatVersion: 13
+guid: 2367aba7381e1a307a64068682fd69c3
+id: 1968196720
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -50,10 +50,10 @@ entities:
     components:
       transform:
         position: [0, 1, -10]
-        rotation: [-4.371139e-08, 0, 1, 0]
+        rotation: {x: 0, y: 1, z: 0, w: -4.371139e-08}
         scale: [1, 1, 1]
         visible: true
-        billboardRotation: [1, 0, 0, 0]
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false
