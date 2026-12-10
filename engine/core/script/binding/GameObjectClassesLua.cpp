@@ -209,6 +209,12 @@ bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle)
     return true;
 }
 
+const char* jasperengine::luabridgeRefuseArgument(const EntityHandle* handle){
+    if (handle->hasLoadedScene())
+        return nullptr;
+    return "a GameObject that no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first";
+}
+
 // The Lua BitmapFont (docs/specs/S51-pixel-fonts.md R29): a loaded bitmap font's metrics and its
 // layout, in whole font pixels
 namespace {
@@ -574,7 +580,9 @@ Entity entityOf(const luabridge::LuaRef& value, const char* field){
 bool luaObjectArg(lua_State* L, int index, Scene*& scene, Entity& entity, std::string* scriptClass = nullptr){
     if (luabridge::isInstance<EntityHandle>(L, index)){
         auto handle = luabridge::get<EntityHandle*>(L, index);
-        if (!handle || !handle.value()){
+        // one a script kept past its scene's unload is no object: its id may name another
+        // GameObject of the Scene playing again (LuaBridge change 11 refuses it in typed decodes)
+        if (!handle || !handle.value() || !handle.value()->hasLoadedScene()){
             return false;
         }
         scene = handle.value()->getScene();
