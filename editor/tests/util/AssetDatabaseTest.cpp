@@ -8,6 +8,7 @@
 #include "util/AssetDatabase.h"
 
 #include "TempDir.h"
+#include "LogCapture.h"
 #include "io/AtomicFile.h"
 
 #include <gtest/gtest.h>
@@ -723,6 +724,224 @@ TEST_F(AssetDatabaseTest, ToRelativeStripsTheProject){
     EXPECT_EQ(database.toRelative(project.path() / "x" / ".." / "y.prefab"), std::filesystem::path("y.prefab"));
     EXPECT_EQ(database.toRelative("already/relative.prefab"), std::filesystem::path("already/relative.prefab"));
     EXPECT_EQ(database.toRelative(""), std::filesystem::path());
+}
+
+// An in-file identity whose file another program is still writing (a non-atomic save: truncated,
+// then written) is the file's: the database never puts a GUID of its own over the one the file
+// holds once complete, nor into a file that does not parse yet (found by merge group 74f0c84:
+// a .procmat written while the project opened got a new GUID written over its own)
+namespace {
+
+    struct InFileKind {
+        const char* name;
+        // a version of the file without its GUID that parses, and the complete one holding `guid`
+        std::string (*partial)();
+        std::string (*complete)(const std::string& guid);
+    };
+
+    std::string yamlPartial() { return "name: Thing\n"; }
+    std::string yamlComplete(const std::string& guid) { return "guid: " + guid + "\nname: Thing\n"; }
+    std::string procMatPartial() {
+        return "{\n  \"formatVersion\": 1,\n  \"kind\": \"procedural_material\",\n  \"kindVersion\": 1,\n  \"nextId\": 1,\n  \"nodes\": []\n}\n";
+    }
+    std::string procMatComplete(const std::string& guid) {
+        return "{\n  \"formatVersion\": 1,\n  \"kind\": \"procedural_material\",\n  \"kindVersion\": 1,\n  \"nextId\": 1,\n  \"nodes\": [],\n"
+               "  \"guid\": \"" + guid + "\"\n}\n";
+    }
+
+    const InFileKind inFileKinds[] = {
+        {"assets/wood.procmat", procMatPartial, procMatComplete},
+        {"assets/box.prefab", yamlPartial, yamlComplete},
+        {"scenes/Level.scene", yamlPartial, yamlComplete},
+        {"assets/stone.material", yamlPartial, yamlComplete},
+    };
+
+    // the modification time of a file another program is writing now (the database's "moments ago")
+    void touchNow(const std::filesystem::path& path) {
+        std::error_code ec;
+        std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ec);
+    }
+
+    // an old file, settled long ago
+    void touchOld(const std::filesystem::path& path) {
+        std::error_code ec;
+        std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1), ec);
+    }
+
+    // the log lines of any level that hold `text`
+    size_t inFileLogLines(const jasperengine::test::LogCapture& log, const std::string& text) {
+        size_t count = 0;
+        for (const auto& entry : log.entries()) {
+            if (entry.message.find(text) != std::string::npos) count++;
+        }
+        return count;
+    }
+
+}
+
+TEST_F(AssetDatabaseTest, AFileCompletedWithItsGuidDuringTheIdentityWriteKeepsItsGuid){
+    for (const InFileKind& kind : inFileKinds) {
+        SCOPED_TRACE(kind.name);
+        TempDir dir;
+        AssetDatabase db;
+        jasperengine::test::LogCapture log;
+        dir.write(kind.name, kind.partial());
+        touchOld(dir.file(kind.name));
+        // the other program's write lands while the database publishes the GUID it chose
+        bool completed = false;
+        const std::string ownTemp = "." + std::filesystem::path(kind.name).filename().string() + ".";
+        io::setAtomicFileFaultInjector([&](std::string_view step, const std::filesystem::path& temp) -> std::error_code {
+            if (step == "write" && !completed && temp.filename().string().rfind(ownTemp, 0) == 0) {
+                completed = true;
+                dir.write(kind.name, kind.complete(assetDatabaseGuidB));
+            }
+            return {};
+        });
+        db.open(dir.path());
+        io::setAtomicFileFaultInjector(nullptr);
+        ASSERT_TRUE(completed);
+        EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidB) << "the file's own GUID";
+        EXPECT_EQ(dir.read(kind.name), kind.complete(assetDatabaseGuidB)) << "its bytes untouched";
+        EXPECT_EQ(inFileLogLines(log, "invalid GUID"), 0u) << "a valid GUID is not reported as invalid";
+    }
+}
+
+TEST_F(AssetDatabaseTest, AFileFirstSeenEmptyGetsNoWriteAndItsGuidOnceComplete){
+    for (const bool atOpen : {true, false}) {
+        for (const InFileKind& kind : inFileKinds) {
+            SCOPED_TRACE(std::string(kind.name) + (atOpen ? " at open" : " in a refresh"));
+            TempDir dir;
+            AssetDatabase db;
+            if (!atOpen) db.open(dir.path());
+            // truncated by its writer, not written yet
+            dir.write(kind.name, "");
+            touchNow(dir.file(kind.name));
+            if (atOpen) db.open(dir.path());
+            else db.refresh();
+            EXPECT_TRUE(AssetDatabase::isGuid(db.getGuid(kind.name))) << "tracked, its identity in memory";
+            EXPECT_EQ(dir.read(kind.name), "") << "nothing is put into a file being written";
+            dir.write(kind.name, kind.complete(assetDatabaseGuidA));
+            db.refresh();
+            EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA) << "the GUID it holds once complete";
+            EXPECT_EQ(dir.read(kind.name), kind.complete(assetDatabaseGuidA)) << "its bytes untouched";
+        }
+    }
+}
+
+TEST_F(AssetDatabaseTest, AFileLeftEmptyLongerThanAMomentIsStillNotWrittenTo){
+    for (const InFileKind& kind : inFileKinds) {
+        SCOPED_TRACE(kind.name);
+        TempDir dir;
+        AssetDatabase db;
+        dir.write(kind.name, kind.complete(assetDatabaseGuidA));
+        db.open(dir.path());
+        // a slow writer: truncated, and nothing more written for a long while
+        dir.write(kind.name, "");
+        touchOld(dir.file(kind.name));
+        db.refresh();
+        db.refresh();
+        EXPECT_EQ(dir.read(kind.name), "") << "no GUID line is put into a file that is not that asset yet";
+        EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA) << "it keeps its identity meanwhile";
+        dir.write(kind.name, kind.complete(assetDatabaseGuidA));
+        db.refresh();
+        EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA);
+        EXPECT_EQ(dir.read(kind.name), kind.complete(assetDatabaseGuidA)) << "the writer's bytes, untouched";
+    }
+}
+
+// A YAML asset's first lines parse without its GUID (a scene starts with formatVersion): a writer
+// still writing such a prefix after the walk found it is seen by its stamp (size or time), and
+// nothing is put in
+TEST_F(AssetDatabaseTest, APrefixRewrittenBeforeTheIdentityWriteIsNotWrittenTo){
+    const std::string prefix = "formatVersion: 12\n";
+    // grown, or written again at the same size
+    for (const std::string& rewritten : {prefix + "name: Lev\n", std::string("formatVersion: 13\n")}) {
+        for (const InFileKind& kind : inFileKinds) {
+            if (std::string(kind.name).find(".procmat") != std::string::npos) continue;   // a cut JSON object does not parse
+            SCOPED_TRACE(std::string(kind.name) + " rewritten as " + rewritten);
+            TempDir dir;
+            AssetDatabase db;
+            db.open(dir.path());
+            dir.write(kind.name, prefix);
+            touchOld(dir.file(kind.name));
+            bool rewrote = false;
+            const std::string ownTemp = "." + std::filesystem::path(kind.name).filename().string() + ".";
+            io::setAtomicFileFaultInjector([&](std::string_view step, const std::filesystem::path& temp) -> std::error_code {
+                if (step == "write" && !rewrote && temp.filename().string().rfind(ownTemp, 0) == 0) {
+                    rewrote = true;
+                    dir.write(kind.name, rewritten);
+                    touchNow(dir.file(kind.name));
+                }
+                return {};
+            });
+            db.refresh();
+            io::setAtomicFileFaultInjector(nullptr);
+            ASSERT_TRUE(rewrote);
+            EXPECT_EQ(dir.read(kind.name), rewritten) << "nothing put into a file its writer is still writing";
+            dir.write(kind.name, "guid: " + assetDatabaseGuidA + "\n" + rewritten);
+            db.refresh();
+            EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA) << "settled once whole";
+            EXPECT_EQ(dir.read(kind.name), "guid: " + assetDatabaseGuidA + "\n" + rewritten);
+        }
+    }
+}
+
+// A folder asset keeps its identity in its manifest: the walk's stamp is the folder's, so it says
+// nothing of whether the manifest is being written, and the manifest still gets its GUID
+TEST_F(AssetDatabaseTest, AFolderAssetWithoutAGuidGetsOneWrittenIntoItsManifest){
+    for (const bool atOpen : {true, false}) {
+        SCOPED_TRACE(atOpen ? "at open" : "in a refresh");
+        TempDir dir;
+        AssetDatabase db;
+        const std::string world = "assets/Island.terrainworld";
+        if (!atOpen) db.open(dir.path());
+        dir.write(world + "/manifest.yaml", "name: Island\n");
+        touchOld(dir.file(world + "/manifest.yaml"));
+        if (atOpen) db.open(dir.path());
+        else db.refresh();
+        const std::string guid = db.getGuid(world);
+        EXPECT_TRUE(AssetDatabase::isGuid(guid));
+        EXPECT_EQ(AssetDatabase::readGuid(dir.file(world + "/manifest.yaml")), guid) << "written into the manifest";
+    }
+}
+
+TEST_F(AssetDatabaseTest, AFileWithoutAGuidOrWithAnInvalidOneStillGetsANewOneWritten){
+    for (const InFileKind& kind : inFileKinds) {
+        SCOPED_TRACE(kind.name);
+        TempDir dir;
+        AssetDatabase db;
+        jasperengine::test::LogCapture log;
+        const std::string bad = std::string(kind.name).insert(std::string(kind.name).rfind('.'), "_bad");
+        dir.write(kind.name, kind.partial());
+        dir.write(bad, kind.complete("not-a-guid"));
+        db.open(dir.path());
+        const std::string minted = db.getGuid(kind.name);
+        EXPECT_TRUE(AssetDatabase::isGuid(minted));
+        EXPECT_EQ(AssetDatabase::readGuid(dir.file(kind.name)), minted) << "written into the file, as before";
+        const std::string replaced = db.getGuid(bad);
+        EXPECT_TRUE(AssetDatabase::isGuid(replaced));
+        EXPECT_EQ(AssetDatabase::readGuid(dir.file(bad)), replaced) << "an invalid GUID is replaced, as before";
+        // the open walk reports the invalid `guid:` line of a YAML asset (a JSON one is replaced quietly, as before)
+        const bool yaml = std::string(kind.name).find(".procmat") == std::string::npos;
+        EXPECT_EQ(inFileLogLines(log, "invalid GUID"), yaml ? 1u : 0u) << "reported only for the file that really holds one";
+        EXPECT_EQ(inFileLogLines(log, std::filesystem::path(bad).filename().string() + " has an invalid GUID"), yaml ? 1u : 0u);
+    }
+}
+
+TEST_F(AssetDatabaseTest, ACopyWithAnotherFilesGuidStillGetsANewOne){
+    for (const InFileKind& kind : inFileKinds) {
+        SCOPED_TRACE(kind.name);
+        TempDir dir;
+        AssetDatabase db;
+        dir.write(kind.name, kind.complete(assetDatabaseGuidA));
+        db.open(dir.path());
+        const std::string copy = std::string(kind.name).insert(std::string(kind.name).rfind('.'), "_copy");
+        dir.write(copy, kind.complete(assetDatabaseGuidA));
+        db.refresh();
+        EXPECT_EQ(db.getGuid(kind.name), assetDatabaseGuidA);
+        EXPECT_NE(db.getGuid(copy), assetDatabaseGuidA);
+        EXPECT_EQ(AssetDatabase::readGuid(dir.file(copy)), db.getGuid(copy)) << "the copy's new GUID is written into it";
+    }
 }
 
 }  // namespace AssetDatabaseTest_cpp

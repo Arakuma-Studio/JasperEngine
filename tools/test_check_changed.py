@@ -477,6 +477,69 @@ CMakeFiles/jasperengine.dir/core/Engine.cpp.o: #deps 3, deps mtime 1 (VALID)
         # what the HTML UI tree does not include: its tree builds (a no-op), no suite of it runs
         self.assertEqual((plans["editor"].unit_htmlui, plans["editor"].htmlui_all), ([], False))
 
+    def test_the_lua_api_inputs_select_the_units_that_read_its_data(self):
+        # PR #907 changed CharacterController's Lua members in GameObjectClassesLua.cpp: ShaderNeutralApi
+        # (ModuleUsageTest.cpp) hashes them from the lua_api_data.h tools/lua_api generates, which no
+        # include ties to the binding, so no plan selected it (only the queue's macOS lane, which runs all)
+        editor = """\
+tests/CMakeFiles/jasperengine-editor-tests.dir/players/ModuleUsageTest.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/tests/players/ModuleUsageTest.cpp
+    /src/editor/util/LuaApiData.h
+
+tests/CMakeFiles/jasperengine-editor-tests.dir/CodeEditorTest.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/tests/CodeEditorTest.cpp
+    /src/editor/window/widget/CustomTextEditor.h
+
+tests/CMakeFiles/jasperengine-editor-tests.dir/GeneratorTest.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/tests/GeneratorTest.cpp
+    /src/editor/Generator.h
+
+CMakeFiles/jasperengine-editor.dir/util/LuaApiData.cpp.o: #deps 3, deps mtime 1 (VALID)
+    /src/editor/util/LuaApiData.cpp
+    /src/editor/util/LuaApiData.h
+    /src/build/linux/editor-tests/generated/lua_api_data.h
+
+CMakeFiles/jasperengine-editor.dir/window/widget/CustomTextEditor.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/window/widget/CustomTextEditor.cpp
+    /src/build/linux/editor-tests/generated/engine_api_suggestions.h
+
+CMakeFiles/jasperengine-editor.dir/Generator.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/Generator.cpp
+    /src/build/linux/editor-tests/generated/engine_lua_stubs.h
+
+CMakeFiles/jasperengine.dir/core/script/binding/GameObjectClassesLua.cpp.o: #deps 1, deps mtime 1 (VALID)
+    /src/engine/core/script/binding/GameObjectClassesLua.cpp
+"""
+        tmp = Path(tempfile.mkdtemp(prefix="cc-lua-api-"))
+        plans = {}
+        try:
+            cc.use_root(tmp)
+            for unit, text in {**SOURCES, "editor/tests/players/ModuleUsageTest.cpp": "TEST(ShaderNeutralApi, NeutralClassesAreTheReviewedOnes) {}\n",
+                               "editor/tests/CodeEditorTest.cpp": "TEST(CodeEditorCompletion, A) {}\n",
+                               "editor/tests/GeneratorTest.cpp": "TEST(Generator, A) {}\n"}.items():
+                (tmp / unit).parent.mkdir(parents=True, exist_ok=True)
+                (tmp / unit).write_text(text)
+            for files in (["engine/core/script/binding/GameObjectClassesLua.cpp"], ["tools/lua_api/parser.py"],
+                          ["engine/core/script/binding/stubs/Physics.lua"], ["engine/core/object/physics/CharacterController.h"],
+                          ["editor/App.cpp"], ["tools/lua_api/tests/test_parser.py"]):
+                p = plans[files[0]] = cc.Plan()
+                cc.plan_builds(files, p)
+                cc.plan_units(cc.Changes("b", "x", files), p, DEPS, editor)
+        finally:
+            cc.use_root(REAL_ROOT)
+            shutil.rmtree(tmp, ignore_errors=True)
+        for f in ("engine/core/script/binding/GameObjectClassesLua.cpp", "tools/lua_api/parser.py",
+                  "engine/core/script/binding/stubs/Physics.lua", "engine/core/object/physics/CharacterController.h"):
+            p = plans[f]
+            self.assertIn("unit-tests", p.builds, f)
+            self.assertEqual(p.unit_editor, ["CodeEditorCompletion", "ShaderNeutralApi"], f)
+            kind, why = p.unit_reasons["editor"]["ShaderNeutralApi"]
+            self.assertEqual(kind, "dependency", f)
+            self.assertIn("editor/util/LuaApiData.h, which reads the Lua API data tools/lua_api generates (lua_api_data.h)", why)
+        # not what tools/lua_api reads (its own tests, the editor); the stubs' writer (Generator.h) never counts
+        self.assertEqual(plans["editor/App.cpp"].unit_editor, [])
+        self.assertNotIn("unit-tests", plans["tools/lua_api/tests/test_parser.py"].builds)
+
 
 SRC = {
     "test_agent_docs.py": "x\n",

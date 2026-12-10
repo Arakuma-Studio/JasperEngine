@@ -874,6 +874,9 @@ def main() -> int:
                 path, offset = found
                 known.setdefault(os.path.basename(path), path)
                 frame["module"], frame["offset"] = os.path.basename(path), offset
+                # shown even when the module is not here to name the frame (a driver of the
+                # machine the report came from): where the frame is, not "module?"
+                frame["line"] += f"  ({frame['module']}+0x{offset:x})"
 
     by_module: dict[str, list[dict]] = {}
     for frame in every:
@@ -887,8 +890,12 @@ def main() -> int:
             continue
         # a return address points after its call: one byte back is inside it
         addresses = [f["offset"] - (1 if f["index"] > 0 and f["offset"] > 0 else 0) for f in group]
+        # the path the report lists, found on this machine (not given by --binary-dir or --symbols):
+        # a system library there may be another build than the report's, its names then wrong
+        unverified = name in known and module == Path(known[name]) and not any(
+            module.parent == Path(d) for d in args.binary_dir)
         for frame, resolved in zip(group, symbolize(module, addresses)):
-            frame["resolved"] = resolved
+            frame["resolved"] = resolved + (f"  [this machine's {module}: maybe not the report's]" if resolved and unverified else "")
 
     named = sum(1 for f in frames if f.get("resolved"))
     if args.json:

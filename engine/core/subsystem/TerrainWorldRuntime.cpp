@@ -141,6 +141,8 @@ namespace {
         const uint32_t only[] = {terraincore::TILE_SECTION_OVERVIEW_HEIGHT, terraincore::TILE_SECTION_OVERVIEW_COLOUR, terraincore::TILE_SECTION_EDGE};
         const terraincore::TileCodec codec = terrainWorldDecodeCodec();
         for (const terraincore::WorldTileInfo& info : manifest.tiles) {
+            // the world went: the overview is not wanted
+            if (jobs::cancelRequested()) break;
             std::vector<uint8_t> bytes;
             std::string error;
             if (!AssetIOService::readFile(source.tilePath(info.coord), 0, 0, bytes, error)) continue;
@@ -257,7 +259,10 @@ TerrainWorldRuntime::~TerrainWorldRuntime() {
     // render and collision release what they hold before the streamer goes
     collision.reset();
     render.reset();
-    if (overviewLoading) overviewTask.cancel();
+    if (overviewLoading) {
+        overviewTask.cancel();
+        overviewCancel.cancel();
+    }
 }
 
 bool TerrainWorldRuntime::start(std::string& error) {
@@ -325,6 +330,7 @@ void TerrainWorldRuntime::startOverviewLoad() {
     const std::string path = worldSource->overviewPath();
     const terraincore::WorldManifest manifest = worldManifest;
     std::shared_ptr<TerrainWorldSource> source = worldSource;
+    overviewCancel = jobs::CancelToken();
     // D10: Tag::Asset jobs, so the scene's load wait includes the overview
     if (!path.empty()) {
         const auto decode = [source, manifest](std::vector<uint8_t>&& bytes) -> std::shared_ptr<terraincore::WorldOverview> {
@@ -336,10 +342,12 @@ void TerrainWorldRuntime::startOverviewLoad() {
         request.path = path;
         request.priority = IOPriority::Critical;
         request.name = "terrain-world-overview";
+        request.cancel = overviewCancel;
         overviewTask = AssetIOService::instance().submitRead(request, decode);
     } else if (jobs::hasSystem()) {
         jobs::SubmitOptions options{jobs::Lane::Background, jobs::GateClass::Default, "terrain-world-overview"};
         options.tags = jobs::Tag::Asset;
+        options.cancel = &overviewCancel;
         overviewTask = jobs::submit([source, manifest]() { return assembleOverview(*source, manifest); }, options);
     } else {
         overview = *assembleOverview(*source, manifest);
@@ -427,7 +435,10 @@ void TerrainWorldRuntime::refreshOverview(double now) {
 }
 
 void TerrainWorldRuntime::rebuildOverview(bool wait) {
-    if (overviewLoading) overviewTask.cancel();
+    if (overviewLoading) {
+        overviewTask.cancel();
+        overviewCancel.cancel();
+    }
     overviewLoading = false;
     terraincore::WorldManifest manifest = worldManifest;
     manifest.tiles.clear();
@@ -443,8 +454,10 @@ void TerrainWorldRuntime::rebuildOverview(bool wait) {
         return;
     }
     std::shared_ptr<TerrainWorldSource> source = worldSource;
+    overviewCancel = jobs::CancelToken();
     jobs::SubmitOptions options{jobs::Lane::Background, jobs::GateClass::Default, "terrain-world-overview"};
     options.tags = jobs::Tag::Asset;
+    options.cancel = &overviewCancel;
     overviewTask = jobs::submit([source, manifest]() { return assembleOverview(*source, manifest); }, options);
     overviewLoading = true;
 }

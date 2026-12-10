@@ -220,6 +220,8 @@ Engine::FrameStats Engine::currentFrameStats;
 // and physics never receive a giant step that teleports objects or triggers the
 // spiral of death.
 double Engine::maxDeltatime = 0.25;
+int Engine::smoothStartFrames = 0;
+int Engine::smoothStartFramesLeft = 0;
 int Engine::maxFixedStepsPerFrame = 0;
 uint64_t Engine::droppedFixedSteps = 0;
 bool Engine::reportedDroppedFixedSteps = false;
@@ -261,6 +263,7 @@ bool Engine::releasingScenesGpu = false;
 std::atomic<bool> Engine::viewLoaded = false;
 std::atomic<bool> Engine::paused = false;
 bool Engine::gameEventsPaused = false;
+bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
 std::atomic<bool> Engine::focused = true;
@@ -633,8 +636,16 @@ bool Engine::areGameEventsPaused() {
     return gameEventsPaused;
 }
 
+void Engine::setGameTimeHeld(bool held) {
+    if (gameTimeHeld && !held){
+        clampNextDelta = true;
+    }
+    gameTimeHeld = held;
+}
+
 void Engine::pauseGameEvents(bool pause) {
     gameEventsPaused = pause;
+    setGameTimeHeld(false);
     // Pause ALL subscriptions for game events
     // Don't pause drawing and lifecycle events
     onUpdate.setEnabled(!pause);
@@ -1372,6 +1383,16 @@ void Engine::setMaxDeltatime(float seconds){
     maxDeltatime = seconds;
 }
 
+int Engine::getSmoothStartFrames(){
+    return smoothStartFrames;
+}
+
+void Engine::setSmoothStartFrames(int frames){
+    smoothStartFrames = std::clamp(frames, 0, 1000);
+    // a lower value set inside the window shortens what is left of it
+    smoothStartFramesLeft = std::min(smoothStartFramesLeft, smoothStartFrames);
+}
+
 void Engine::setMaxFixedStepsPerFrame(int steps){
     maxFixedStepsPerFrame = std::max(0, steps);
 }
@@ -1426,6 +1447,12 @@ double Engine::getTimeSinceLevelLoad(){
 
 void Engine::markLevelLoad(){
     levelLoadGameTime = gameTime;
+    // the load runs inside a frame and holds the main thread (the factory, the scripts' init): the
+    // next frame measured it, and a load is not game time (#574), as a hold or a resume is not
+    clampNextDelta = true;
+    // Time.smoothStartFrames: the slow frames that follow a load (shaders being made, first
+    // draws) are real time, so they are capped, not skipped
+    smoothStartFramesLeft = smoothStartFrames;
 }
 
 bool Engine::isInFixedStep(){
@@ -1870,7 +1897,8 @@ void Engine::clearPools(){
     ModelPool::clear();
     MeshLodPool::clear();
     MeshBufferPool::clear();
-    ModelCpuData::clear();
+    // (not ModelCpuData: which parses' file bytes were released is CPU state a view loss keeps,
+    // their meshes read the files again from it; systemShutdown clears it)
     AnimationClipPool::clear();
     AnimatorAssetPool::clear();
     ShakePresetPool::clear();
@@ -2590,11 +2618,7 @@ std::string Engine::describeNotLoaded(){
     if (const size_t pending = ShaderPool::getPendingShaderCount()) add(std::to_string(pending) + " shader build(s) pending");
     if (const size_t uploads = SystemRender::getDeferredUploadCount())
         add(std::to_string(uploads) + " queued upload(s) waiting for the upload budget (Project Settings > Graphics > Upload Budget)");
-    if (const size_t textures = TextureDataPool::getLoadingCount()){
-        std::string list;
-        for (const std::string& id : TextureDataPool::getLoadingIds(8)) list += (list.empty() ? "" : ", ") + id;
-        add(std::to_string(textures) + " texture load(s) pending: " + list);
-    }
+    if (const std::string textures = TextureDataPool::describeLoading(8, false); !textures.empty()) add(textures);
     for (Scene* scene : scenes){
         const std::vector<std::string> waiting = scene->getSystem<RenderSystem>()->describeNotLoaded();
         if (!waiting.empty()){
@@ -2752,6 +2776,12 @@ void Engine::runFrame(bool draw){
         clampNextDelta = false;
         if (updateTime > 0.0 && frameTime > updateTime) frameTime = updateTime;
     }
+    // the smooth start after a load: a slow frame runs as slow motion, not as a jump (a fast one
+    // is under the cap); the frames that run the game count
+    if (smoothStartFramesLeft > 0 && !paused && !simulationHeld && onUpdate.isEnabled()){
+        smoothStartFramesLeft--;
+        if (updateTime > 0.0 && frameTime > updateTime) frameTime = updateTime;
+    }
     // a fixed frame delta replaces the measured one; the time scale applies to both
     if (fixedDeltatime > 0.0){
         frameTime = fixedDeltatime;
@@ -2763,7 +2793,8 @@ void Engine::runFrame(bool draw){
     unscaledDeltatime = (paused || simulationHeld || !onUpdate.isEnabled()) ? 0.0 : frameTime;
     // S48's Hit-Stop counts down on that unscaled delta and scales the game delta for the part
     // of the frame it covers (pixelart/HitStop.h); idle, its factor is 1
-    const double unfrozenDeltatime = simulationHeld ? 0.0 : frameTime * timeScale;
+    // (and the editor's paused Play: its frames update the scenes at a game delta of 0)
+    const double unfrozenDeltatime = (simulationHeld || gameTimeHeld) ? 0.0 : frameTime * timeScale;
     deltatime = unfrozenDeltatime * pixelart::HitStop::beginFrame(unscaledDeltatime, unfrozenDeltatime);
     // the UI clock: the same, but it keeps running while only the game events are paused (HTML
     // UI documents animate in edit mode and in a paused Play)
@@ -2771,7 +2802,7 @@ void Engine::runFrame(bool draw){
     // the audio mixer's snapshot transitions and timed values, once a frame before the scenes
     // (scaled ones hold at time scale 0; both hold while the app or the simulation is held, and on
     // the deterministic driver while its pump holds: what a Play's pause lasted is not in the mix)
-    const bool audioHeld = paused || simulationHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
+    const bool audioHeld = paused || simulationHeld || gameTimeHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
     // (a hit-stop does not reach the audio: its scaled values follow the unfrozen delta)
     AudioMixer::update(audioHeld ? 0.0 : unfrozenDeltatime, audioHeld ? 0.0 : frameTime);
 
@@ -2895,7 +2926,10 @@ void Engine::runFrame(bool draw){
 
         double frameDelta = deltatime;
         gameTime += frameDelta;
-        gameFrames++;
+        // a paused Play's frame is no game frame (Time.frameCount); the count of the frames the
+        // engine updated goes on (the tools' frame waits, a recording)
+        if (!gameTimeHeld)
+            gameFrames++;
         totalGameTime += frameDelta;
         totalGameFrames++;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
@@ -2910,7 +2944,8 @@ void Engine::runFrame(bool draw){
             HtmlUIClock::advanceGame(frameDelta, timeScale > 0.0 ? frameTime : 0.0);
 
         unscaledTime += unscaledDeltatime;
-        smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);
+        if (!gameTimeHeld)
+            smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);
 
         // the script coroutines and timers advance with the game events: not at edit time nor
         // while the editor's Play is paused (Engine::pauseGameEvents)
@@ -3378,6 +3413,11 @@ void Engine::systemShutdown(){
     SceneManager::destroyPersistentScene();
     // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
     player::endGame();
+    // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
+    ModelCpuData::clear();
+    // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
+    // starts from nothing)
+    TextureDataPool::clearGenerators();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 
