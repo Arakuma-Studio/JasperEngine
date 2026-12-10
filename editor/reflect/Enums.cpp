@@ -7,6 +7,7 @@
 #include "component/RectTransformComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/FogComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/Joint2DComponent.h"
@@ -851,6 +852,11 @@ namespace {
         {v(CapsuleCastShadows::CAPSULES_ONLY), "capsules_only", "Capsules Only", "CapsuleCastShadows::CAPSULES_ONLY"},
     };
 
+    constexpr EnumItem kSpringColliderShapeItems[] = {
+        {v(SpringColliderShape::SPHERE), "sphere", "Sphere", "SpringColliderShape::SPHERE"},
+        {v(SpringColliderShape::CAPSULE), "capsule", "Capsule", "SpringColliderShape::CAPSULE"},
+    };
+
     // Unity's CapsuleCollider Direction names
     constexpr EnumItem kCapsuleDirectionItems[] = {
         {v(CapsuleDirection::X_AXIS), "x_axis", "X-Axis", "CapsuleDirection::X_AXIS"},
@@ -1040,6 +1046,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kTransparencyMode{"TransparencyMode", kTransparencyModeItems, v(TransparencyMode::SORTED)};
     const EnumDesc kCapsuleCastShadows{"CapsuleCastShadows", kCapsuleCastShadowsItems, v(CapsuleCastShadows::ON)};
     const EnumDesc kCapsuleDirection{"CapsuleDirection", kCapsuleDirectionItems, v(CapsuleDirection::Y_AXIS)};
+    const EnumDesc kSpringColliderShape{"SpringColliderShape", kSpringColliderShapeItems, v(SpringColliderShape::SPHERE)};
     const EnumDesc kTextureAlphaBorder{"TextureAlphaBorder", kTextureAlphaBorderItems, v(TextureAlphaBorder::AUTO), nullptr, kTextureAlphaBorderOrder};
     const EnumDesc kTextureFilter{"TextureFilter", kTextureFilterItems, v(TextureFilter::LINEAR)};
     const EnumDesc kInputFieldKeyboardType{"InputFieldKeyboardType", kInputFieldKeyboardTypeItems, v(InputFieldKeyboardType::DEFAULT)};

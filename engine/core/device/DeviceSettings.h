@@ -33,9 +33,10 @@ namespace jasperengine {
         MaxPixelLights,   // per-object lights at most
         ParticleBudget,   // live particles at most
         Cavity,           // Cavity's World samples at most (4, 8, 16; S100): never turns Cavity off
-        SimulationDistance // multiplies every Simulation Culling distance (0.25..1)
+        SimulationDistance, // multiplies every Simulation Culling distance (0.25..1)
+        SpringBones       // 0: Spring Bones off (the bones show the animation)
     };
-    constexpr int DEVICE_OVERRIDE_COUNT = 16;
+    constexpr int DEVICE_OVERRIDE_COUNT = 17;
 
     struct DeviceOverrideInfo {
         enum class Kind { Cap, Multiplier, AtLeast, Off };

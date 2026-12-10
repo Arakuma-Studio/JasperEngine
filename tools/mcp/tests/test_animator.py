@@ -424,3 +424,145 @@ async def test_mesh_space_rotation_pose_and_coverage(ed: Editor):
     got = await ed.call("get_animation", entity="Proxy")
     ed.check_eq([c["mesh_space_rotation"] for c in got["animator"]["mask_coverage"]], [True], "the coverage says it is on")
     await ed.call("undo", scope="project")
+
+
+# ---------------------------------------------------------------------------- variations
+
+async def test_variations(ed: Editor):
+    """docs/specs/skeleton-sharing-spring-bones-variations.md AC22 (R51, R52): set_state's variations, avoid_repeat,
+    pick_on and variation_parameter, echoed by get_animator; the field errors; the live variation; control_animator's
+    seed replaying the same picks."""
+    ops = [{"op": "add_parameter", "name": "Pick", "type": "int"},
+           {"op": "add_state", "name": "Fidget", "position": [700, 100]},
+           {"op": "set_state", "name": "Fidget", "variations": [{"clip": IDLE}, {"clip": WALK, "weight": 3}, {"clip": WAVE, "weight": 0}],
+            "avoid_repeat": False, "pick_on": "each_loop", "variation_parameter": "Pick"}]
+    out = await ed.call("edit_animator_controller", path=CONTROLLER, ops=ops)
+    fidget = states_of(out["controller"])["Fidget"]
+    ed.check_eq([v.get("weight", 1) for v in fidget["variations"]], [1, 3, 0], f"the weights: {fidget}")
+    ed.check_eq((fidget.get("avoid_repeat"), fidget.get("pick_on"), fidget.get("variation_parameter")), (False, "each_loop", "Pick"),
+                "the fields are echoed")
+    data = file_json(ed, CONTROLLER)
+    written = states_of(data)["Fidget"]
+    ed.check(written["variations"][0]["clip"]["path"].endswith("#Idle") and "weight" not in written["variations"][0],
+             f"a weight of 1 is not written: {written['variations']}")
+    got = await ed.call("get_animator", controller=CONTROLLER)
+    ed.check_eq(len(states_of(got)["Fidget"]["variations"]), 3, "get_animator {controller} shows them")
+
+    await refused(ed, "edit_animator_controller", {"path": CONTROLLER, "ops": [
+        {"op": "set_state", "name": "Fidget", "variations": [{"clip": IDLE, "weight": 200}]}]}, "weight")
+    await refused(ed, "edit_animator_controller", {"path": CONTROLLER, "ops": [
+        {"op": "set_state", "name": "Fidget", "variation_parameter": "Speed"}]}, "Int")
+    await refused(ed, "edit_animator_controller", {"path": CONTROLLER, "ops": [
+        {"op": "set_state", "name": "Locomotion", "variations": [{"clip": IDLE}]}]}, "Blend Tree")
+    await refused(ed, "edit_animator_controller", {"path": CONTROLLER, "ops": [
+        {"op": "set_state", "name": "Fidget", "pick_on": "sometimes"}]}, "each_loop")
+
+    async def picks(seed: int) -> list:
+        r = await ed.call_raw("control_animator", {"entity": "Hero", "preview": "start", "seed": seed})
+        ed.check(not r.is_error, r.text[:800])
+        seen = []
+        for _ in range(8):
+            await ed.call("control_animator", entity="Hero", play={"state": "Idle"})
+            r = await ed.call_raw("control_animator", {"entity": "Hero", "play": {"state": "Fidget"}})
+            ed.check(not r.is_error, r.text[:800])
+            layer = r.structured["live"]["layers"][0]
+            variation = layer.get("variation")
+            ed.check(variation and variation["count"] == 3 and variation["index"] in (0, 1), f"a live variation of weight above 0: {layer}")
+            ed.check_eq(r.structured["live"]["parameters"].get("Pick"), variation["index"], "the Variation Parameter holds the pick")
+            seen.append(variation["index"])
+        await ed.call("control_animator", entity="Hero", preview="stop")
+        return seen
+
+    first = await picks(5)
+    again = await picks(5)
+    ed.check_eq(again, first, "the same seed replays the same picks")
+    ed.check(1 in first, f"the heavier clip is picked: {first}")
+    await ed.call("edit_animator_controller", path=CONTROLLER, ops=[{"op": "remove_state", "name": "Fidget"},
+                                                                    {"op": "remove_parameter", "name": "Pick"}])
+
+
+# ---------------------------------------------------------------------------- Wear on Skeleton
+
+async def test_wear_on_skeleton(ed: Editor):
+    """docs/specs/skeleton-sharing-spring-bones-variations.md AC6, AC7 (R1, R9, R13, R14): set_model's root_bone_source
+    on the same rig (every joint by name), on another humanoid rig (by humanoid slot, its twist bone unmatched with a
+    next, its A-pose bind reported), the refusals, get_model_info's wear, one undo step, and a duplicate of the
+    character with its outfit wearing the copy."""
+    await ed.call("set_model", path="assets/models/hero_tpose.gltf", create={"name": "Coat", "position": [-0.75, 0, 0]})
+    r = await ed.call_raw("set_model", {"entity": "Coat", "root_bone_source": "Hero"})
+    ed.check(not r.is_error, r.text[:800])
+    wear = r.structured["wear"]
+    ed.check_eq((wear["matched"], wear["total"], wear["unmatched"], wear["by_humanoid"]), (43, 43, [], 0),
+                f"the same rig: every joint matches by name: {json.dumps(wear)[:600]}")
+    ed.check("next" not in r.structured, f"nothing unmatched, no next: {r.structured.get('next')}")
+    ed.check(wear["bind_pose"]["max_distance"] < 1e-3 and "warnings" not in wear, f"the same bind pose: {wear['bind_pose']}")
+    info = await ed.call("get_model_info", entity="Coat", include_bones=False)
+    ed.check_eq((info["root_bone_source"] or {}).get("name"), "Hero", "get_model_info names the source")
+    ed.check_eq(info["wear"]["matched"], 43, "and its wear")
+
+    r = await ed.call_raw("set_model", {"entity": "Robot", "root_bone_source": "Hero"})
+    ed.check(not r.is_error, r.text[:800])
+    wear = r.structured["wear"]
+    ed.check(wear["by_humanoid"] >= 15 and 0 < len(wear["unmatched"]) < wear["total"],
+             f"other names: matched by humanoid slot, the twist bones left over: {json.dumps(wear)[:800]}")
+    ed.check(any("twist" in name for name in wear["unmatched"]), f"upper_arm_twist has no slot: {wear['unmatched']}")
+    ed.check("rename" in r.structured.get("next", ""), f"a next for the unmatched joints: {r.structured.get('next')}")
+    ed.check(wear["bind_pose"]["max_angle_deg"] > 5 and wear.get("warnings"), f"an A-pose on a T-pose: reported: {wear}")
+    await ed.call("undo")
+    ed.check((await ed.call("get_model_info", entity="Robot", include_bones=False))["root_bone_source"] is None, "one undo step")
+
+    await refused(ed, "set_model", {"entity": "Coat", "root_bone_source": "Coat"}, "own skeleton")
+    await refused(ed, "set_model", {"entity": "Coat", "root_bone_source": "Directional Light"}, "no Model")
+    await refused(ed, "set_model", {"entity": "Hero", "root_bone_source": "Coat"}, "wears")
+
+    # the character duplicated with the outfit under it: the copy of the outfit wears the copy (R9)
+    await ed.call("move_entity", entity="Coat", parent="Hero")
+    created = (await ed.call("duplicate_entities", entities=["Hero"]))["created"]
+    copy = created[0]
+    coat = await ed.call("get_model_info", entity=copy["path"] + "/Coat", include_bones=False)
+    ed.check_eq((coat["root_bone_source"] or {}).get("id"), copy["id"], f"the copied coat wears the copied hero: {coat['root_bone_source']}")
+    await ed.call("delete_entities", entities=[copy["id"]])
+    r = await ed.call_raw("set_model", {"entity": "Hero/Coat", "root_bone_source": None})
+    ed.check(not r.is_error, r.text[:600])
+    ed.check((await ed.call("get_model_info", entity="Hero/Coat", include_bones=False))["root_bone_source"] is None, "null clears")
+
+
+# ---------------------------------------------------------------------------- Spring Bones
+
+async def test_spring_bones(ed: Editor):
+    """AC14, AC15 (R37, R38): add_component spring_bones with a preset and chain roots (values: {spring_bones: {preset,
+    chain_roots}}), a missing root named with the
+    nearest bones and nothing added, the offline simulation's deflection and settle time, the next for a chain that
+    never settles, the scene unchanged."""
+    hand = "mixamorig:LeftHand"
+    await refused(ed, "add_component", {"entity": "Hero", "component": "spring_bones",
+                                        "values": {"spring_bones": {"chain_roots": ["mixamorig:LeftHnd"]}}}, "mixamorig:LeftHand")
+    got = await ed.call("get_entity", entity="Hero")
+    ed.check("springbones" not in json.dumps(got).lower(), "a refused call adds nothing")
+    await refused(ed, "add_component", {"entity": "Hero", "component": "outline", "values": {"spring_bones": {"preset": "tail"}}},
+                  "spring_bones")
+
+    r = await ed.call_raw("add_component", {"entity": "Hero", "component": "spring_bones",
+                                            "values": {"spring_bones": {"preset": "tail", "chain_roots": [hand]}}})
+    ed.check(not r.is_error, r.text[:800])
+    chains = r.structured["spring_bones"][0]["chains"]
+    ed.check_eq([(c["root"], c["bones"]) for c in chains], [(hand, 10)], f"one chain: the hand and its fingers: {chains}")
+    props = await ed.call("get_entity", entity="Hero", components=["springbones"])
+    ed.check(abs(harness.find_key(props, "stiffness") - 0.2) < 1e-6, f"the tail preset's stiffness: {json.dumps(props)[:600]}")
+
+    arm = "Hero/mixamorig:Hips/mixamorig:Spine/mixamorig:Spine1/mixamorig:Spine2/mixamorig:LeftShoulder/mixamorig:LeftArm/mixamorig:LeftForeArm/" + hand
+    rest = await local_rotation(ed, arm + "/mixamorig:LeftHandIndex1")
+    r = await ed.call_raw("sample_animation_pose", {"entity": "Hero", "simulate_seconds": 3, "impulse": [0, 0, 2]})
+    ed.check(not r.is_error, r.text[:800])
+    chain = r.structured["spring_bones"]["chains"][0]
+    ed.check(chain["max_deflection_deg"] > 1 and chain["settled"] and 0 <= chain["settle_seconds"] < 3,
+             f"the impulse swings it and it settles: {chain}")
+    ed.check("next" not in r.structured, "every chain settled: no next")
+    ed.check(approx(await local_rotation(ed, arm + "/mixamorig:LeftHandIndex1"), rest, 1e-6), "the simulation leaves the scene as it was")
+
+    await ed.call("set_properties", entity="Hero", values={"springbones": {"chains[0].damping": 0, "chains[0].stiffness": 0}})
+    r = await ed.call_raw("sample_animation_pose", {"entity": "Hero", "simulate_seconds": 3, "impulse": [0, 0, 2]})
+    chain = r.structured["spring_bones"]["chains"][0]
+    ed.check(not chain["settled"] and chain["settle_seconds"] is None, f"no damping, no stiffness: it swings on: {chain}")
+    ed.check("damping" in r.structured.get("next", "").lower(), f"next suggests more damping: {r.structured.get('next')}")
+    await ed.call("remove_component", entity="Hero", component="spring_bones")

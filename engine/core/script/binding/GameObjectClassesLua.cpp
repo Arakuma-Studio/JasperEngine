@@ -3195,6 +3195,36 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("loadModel", &Model::loadModel)
         .addProperty("filename", &Model::getFilename)
         .addProperty("preserveHierarchy", &Model::isPreserveHierarchy, &Model::setPreserveHierarchy)
+        // Wear on Skeleton: a GameObject (or its id) whose Model's bones the skins use; nil: its own
+        .addProperty("rootBoneSource",
+            +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+                const Entity source = self->getRootBoneSource();
+                return source == NULL_ENTITY ? luabridge::LuaRef(L) : luabridge::LuaRef(L, (lua_Integer)source);
+            },
+            +[](Model* self, luabridge::LuaRef value, lua_State* L) {
+                Entity source = NULL_ENTITY;
+                if (value.isNumber()){
+                    source = (Entity)value.unsafe_cast<lua_Integer>();
+                }else if (!value.isNil()){
+                    value.push(L);
+                    if (luabridge::isInstance<EntityHandle>(L, -1)){
+                        auto handle = luabridge::get<EntityHandle*>(L, -1);
+                        if (handle && handle.value()) source = handle.value()->getEntity();
+                    }
+                    lua_pop(L, 1);
+                    if (source == NULL_ENTITY){
+                        luaL_error(L, "Model.rootBoneSource: a GameObject, its id or nil");
+                        return;
+                    }
+                }
+                self->setRootBoneSource(source);
+            })
+        .addFunction("getUnmatchedBones", +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+            luabridge::LuaRef table = luabridge::newTable(L);
+            const std::vector<std::string> names = self->getUnmatchedBones();
+            for (size_t i = 0; i < names.size(); i++) table[(int)i + 1] = names[i];
+            return table;
+        })
         .addFunction("getAnimationCount", &Model::getAnimationCount)
         .addFunction("getAnimation", &Model::getAnimation)
         .addFunction("findAnimation", &Model::findAnimation)
@@ -5104,6 +5134,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // the state's humanoid playback: left and right swapped / the legs reach the foot goals
         .addProperty("mirror", &AnimatorStateInfo::mirror)
         .addProperty("footIK", &AnimatorStateInfo::footIK)
+        // the state's Variations: the clip in play (0-based, -1 when none) and its path
+        .addProperty("variation", &AnimatorStateInfo::variation)
+        .addProperty("variationClip", &AnimatorStateInfo::variationClip)
         .endClass();
 
     // Unity's Animator: an Animator Controller's parameters, states, layers, montages, IK and root motion
@@ -5169,6 +5202,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("hasState",
             luabridge::constOverload<const std::string&>(&Animator::hasState),
             luabridge::constOverload<const std::string&, int>(&Animator::hasState))
+        .addFunction("setRandomSeed", &Animator::setRandomSeed)
         .addFunction("getLayerCount", &Animator::getLayerCount)
         .addFunction("getLayerName", &Animator::getLayerName)
         .addFunction("getLayerIndex", &Animator::getLayerIndex)

@@ -77,6 +77,7 @@
 #include "component/MapImportComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/SpriteAnimationComponent.h"
 #include "component/Transform.h"
 #include "component/LightComponent.h"

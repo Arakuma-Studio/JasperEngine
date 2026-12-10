@@ -230,6 +230,8 @@ namespace{
         out.speed = info.speed;
         out.mirror = info.mirror;
         out.footIK = info.footIK;
+        out.variation = info.variation;
+        out.variationClip = info.variationClip;
         return out;
     }
 
@@ -259,6 +261,12 @@ std::string Animator::getLayerName(int layer) const{
     anim::AnimatorInstance* instance = runtime();
     if (!instance || !instance->controller || layer < 0 || (size_t)layer >= instance->controller->layers.size()) return std::string();
     return instance->controller->layers[(size_t)layer].name;
+}
+
+void Animator::setRandomSeed(double seed){
+    anim::AnimatorInstance* instance = runtime();
+    if (!instance || !std::isfinite(seed)) return;
+    instance->setRandomSeed((uint64_t)(int64_t)seed);
 }
 
 int Animator::getLayerIndex(const std::string& name) const{

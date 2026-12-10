@@ -1223,4 +1223,60 @@ TEST(AnimatorWindow, CompareShowsThePoseWithoutMeshSpaceRotationUntilPreviewStop
     EXPECT_EQ(animatorWindowHistory()->position(), start) << "no undo step";
 }
 
+// Variations (docs/specs/skeleton-sharing-spring-bones-variations.md AC21, R49, R50): Add Variation
+// and Avoid Repeat are one undo step each that restore the file's bytes; the first added clip is
+// the Motion's; the Motion field is disabled while variations replace it; in preview the node's
+// subtitle names the clip in play and its place
+TEST(AnimatorWindow, VariationsListEditsAreUndoable) {
+    ASSERT_TRUE(animatorWindowHeadless().ready);
+    const std::string idle = writeClip("varidle", 1.0f);
+    AnimatorWindow window(animatorWindowProject(), nullptr);
+    std::shared_ptr<AnimatorAssetDocument> doc = freshController(window, "variations");
+    ASSERT_TRUE(doc);
+    ASSERT_TRUE(window.addState("Idle", ImVec2(300, 100), clipMotion(window, idle)));
+    window.setOpen(true);
+    ASSERT_TRUE(window.inspect("layers[0].state_machine.states[0]"));
+    const fs::path file = animatorWindowAssets() / "animator/variations.controller";
+    const std::string before = animatorWindowReadAll(file);
+    EXPECT_EQ(window.stateSubtitle(machine(doc).states[0], "Base Layer.Idle"), "varidle");
+
+    InspectorProbe probe;
+    probe.at(window, 0.0f, 0.0f);
+    UiItemLocator::Item add = probe.locate(window, "Add Variation");
+    ASSERT_TRUE(add.enabled);
+    const size_t start = animatorWindowHistory()->position();
+    probe.click(window, add);
+    ASSERT_EQ(machine(doc).states[0].variations.size(), 1u) << window.getStatus();
+    EXPECT_EQ(machine(doc).states[0].variations[0].clip, machine(doc).states[0].motion.clip) << "starts from the Motion's clip";
+    EXPECT_EQ(animatorWindowHistory()->position(), start + 1) << "one step";
+    ASSERT_TRUE(animatorWindowHistory()->top());
+    EXPECT_EQ(animatorWindowHistory()->top()->name(), "Edit State Idle");
+    const std::string added = animatorWindowReadAll(file);
+    EXPECT_NE(added.find("\"variations\""), std::string::npos) << added;
+    UiItemLocator::Item clip = probe.locate(window, "Clip");
+    EXPECT_FALSE(clip.enabled) << "the variations replace the Motion";
+    EXPECT_EQ(window.stateSubtitle(machine(doc).states[0], "Base Layer.Idle"), "1 variation(s)");
+
+    UiItemLocator::Item avoid = probe.locate(window, "Avoid Repeat");
+    probe.click(window, avoid);
+    EXPECT_FALSE(machine(doc).states[0].avoidRepeat);
+    EXPECT_EQ(animatorWindowHistory()->position(), start + 2);
+    EXPECT_NE(animatorWindowReadAll(file).find("\"avoid_repeat\": false"), std::string::npos);
+
+    ASSERT_TRUE(animatorWindowHistory()->undo());
+    EXPECT_EQ(animatorWindowReadAll(file), added);
+    ASSERT_TRUE(animatorWindowHistory()->undo());
+    EXPECT_EQ(animatorWindowReadAll(file), before) << "undo restores the file bytes";
+    ASSERT_TRUE(animatorWindowHistory()->redo());
+    EXPECT_EQ(animatorWindowReadAll(file), added);
+
+    // preview: the node names the clip in play
+    AnimatorScene s = animatorScene("animator/variations.controller");
+    window.openController("animator/variations.controller", s.sceneProject->id, s.root);
+    ASSERT_TRUE(window.startPreview()) << window.getStatus();
+    ASSERT_TRUE(window.stepPreview(0.1f)) << window.getStatus();
+    EXPECT_EQ(window.stateSubtitle(machine(doc).states[0], "Base Layer.Idle"), "varidle (1/1)");
+    window.stopPreview();
+}
+
 }  // namespace AnimatorWindowTest_cpp

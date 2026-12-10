@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "animation/ModelWear.h"
+#include "animation/ModelWearEdit.h"
+#include "component/AnimatorComponent.h"
 #include "util/CppIdentifier.h"
 #include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
@@ -1857,6 +1860,20 @@ void editor::InspectorWindow::handleComponentMenu(const char* popupId, SceneProj
             addMenuCommand(ComponentValuesCmd::buildReset(project, sceneProject->id, entities, cpType));
         }
         reasonTooltip(canReset, reason);
+        if (cpType == ComponentType::ModelComponent) {
+            // Wear on Skeleton (R12): the other selected models put on the selected character
+            Entity character = NULL_ENTITY;
+            std::vector<Entity> wearers;
+            std::string wearReason;
+            const bool canWear = !readOnly && modelwear::planWear(sceneProject->scene, project->getSelectedEntities(sceneProject->id), character,
+                                                                  wearers, wearReason);
+            if (ImGui::MenuItem(ICON_FA_SHIRT " Wear on Selected Character", nullptr, false, canWear)) {
+                if (Command* wear = modelwear::wearCommand(project, sceneProject->id, sceneProject->scene, character, wearers)) addMenuCommand(wear);
+            }
+            UIProbe::item("model.wear.menu");
+            if (canWear) ImGui::SetItemTooltip("The other selected models wear %s's skeleton", sceneProject->scene->getEntityName(character).c_str());
+            else reasonTooltip(false, wearReason);
+        }
         if (cpType == ComponentType::ModelComponent && entities.size() == 1) {
             // a model root: the Ragdoll wizard over its bones
             if (ImGui::MenuItem(ICON_FA_PERSON_FALLING " Create Ragdoll...")) {
@@ -8982,6 +8999,38 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
     }
 
     propertyRow(RowPropertyType::LocalEntity, cpType, "skeleton", "Skeleton", sceneProject, entities);
+
+    // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R11): the character whose bones
+    // the skins use, and how many of the skins' joints matched
+    propertyRow(RowPropertyType::LocalEntity, cpType, "rootBoneSource", "Root Bone Source", sceneProject, entities);
+    if (entities.size() == 1) {
+        const ModelComponent& wearer = sceneProject->scene->getComponent<ModelComponent>(entities[0]);
+        if (wearer.rootBoneSource != NULL_ENTITY) {
+            const anim::WearMatch match = anim::matchWear(sceneProject->scene, entities[0], wearer.rootBoneSource);
+            propertyHeader("Matched Bones");
+            if (!match.error.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", match.error.c_str());
+            } else {
+                const bool warn = !match.unmatched.empty() || !match.warnings.empty();
+                if (warn) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %d/%d", match.matched, match.total);
+                else ImGui::Text("%d/%d", match.matched, match.total);
+                UIProbe::item("model.wear.matched");
+                std::string tip = std::to_string(match.matched) + " of the skins' " + std::to_string(match.total) + " joints use \"" +
+                                  sceneProject->scene->getEntityName(wearer.rootBoneSource) + "\"'s bones";
+                if (match.byHumanoid > 0) tip += " (" + std::to_string(match.byHumanoid) + " by humanoid slot)";
+                tip += ".";
+                if (!match.unmatched.empty()) {
+                    tip += "\nUnmatched (they keep this model's own bones): ";
+                    for (size_t i = 0; i < match.unmatched.size(); i++) tip += (i ? ", " : "") + match.unmatched[i];
+                    tip += "\nRename them like the character's bones, or give both models a humanoid map (Avatar).";
+                }
+                for (const std::string& warning : match.warnings) tip += "\n" + warning;
+                if (sceneProject->scene->findComponent<AnimatorComponent>(entities[0]))
+                    tip += "\nThis model's own Animator no longer moves what it shows: remove it.";
+                ImGui::SetItemTooltip("%s", tip.c_str());
+            }
+        }
+    }
 
     endTable();
 

@@ -1340,6 +1340,7 @@ const std::map<std::string, bool SceneDisplaySettings::*>& displayFlags() {
         {"show_root_motion", &SceneDisplaySettings::showRootMotion},
         {"show_foot_trails", &SceneDisplaySettings::showFootTrails},
         {"show_torso_direction", &SceneDisplaySettings::showTorsoDirection},
+        {"show_spring_bones", &SceneDisplaySettings::showSpringBones},
         {"frame_checks", &SceneDisplaySettings::frameChecks},
         // S106 R113: every GameObject's script-field gizmos
         {"field_gizmos", &SceneDisplaySettings::fieldGizmos},

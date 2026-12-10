@@ -28,6 +28,9 @@ namespace jasperengine{
         // exposed), so a joint a script moves after it (onPostUpdate) poses the skin from the
         // Transforms in RenderSystem's late pass (#323)
         bool animatorWritesJoints = false;
+        // runtime: while the model wears a Root Bone Source, its own joints (`joints` then holds
+        // the source's bones where they matched); empty otherwise
+        std::vector<Entity> ownJoints;
     };
 
     struct JASPERENGINE_API ModelComponent{
@@ -85,6 +88,24 @@ namespace jasperengine{
         bool needUpdateModel = true;
         // runtime: a Mesh call refused on this model made of parts was logged (Mesh::refuseOnParts)
         bool refusedPartsCallLogged = false;
+
+        // Wear on Skeleton (Unity's Root Bone): a GameObject holding a Model whose bones this
+        // model's skins use instead of its own, matched by name, then by humanoid slot
+        // (anim::matchWear; docs/specs/skeleton-sharing-spring-bones-variations.md Part A)
+        Entity rootBoneSource = NULL_ENTITY;
+        // runtime: each load of the model's file (the skins rebuilt) increases it
+        uint64_t loadGeneration = 0;
+        // runtime (MeshSystem::updateWear): the source applied, the generations and hierarchy it
+        // was applied for, the own joints it deactivated, and what matched
+        Entity wornSource = NULL_ENTITY;
+        uint64_t wornGeneration = 0;
+        uint64_t wornSourceGeneration = 0;
+        uint64_t wornHierarchy = 0;
+        std::vector<Entity> wornDeactivated;
+        int wornMatched = 0;
+        int wornTotal = 0;
+        std::vector<std::string> wornUnmatched;
+        bool wornWarned = false;
     };
 
 }

@@ -61,6 +61,9 @@ namespace{
         {AnimatorStateLoop::Inherit, "inherit"}, {AnimatorStateLoop::Loop, "loop"}, {AnimatorStateLoop::Once, "once"},
         {AnimatorStateLoop::PingPong, "ping_pong"}, {AnimatorStateLoop::ClampForever, "clamp_forever"}, {AnimatorStateLoop::Repeat, "repeat"},
     };
+    constexpr NameEntry<VariationPickOn> kPickOn[] = {
+        {VariationPickOn::StateEnter, "state_enter"}, {VariationPickOn::EachLoop, "each_loop"},
+    };
     constexpr NameEntry<AdditiveReference> kReferences[] = {
         {AdditiveReference::FirstFrame, "first_frame"}, {AdditiveReference::Rest, "rest"}, {AdditiveReference::Time, "time"},
         {AdditiveReference::Clip, "clip"},
@@ -626,10 +629,28 @@ namespace{
         reader.boolean(value, path, "mirror", out.mirror);
         reader.boolean(value, path, "foot_ik", out.footIK);
         reader.boolean(value, path, "retarget", out.retarget);
+        if (const OJson* variations = reader.array(value, path, "variations")){
+            for (size_t i = 0; i < variations->size(); i++){
+                const std::string at = Reader::index(Reader::member(path, "variations"), i);
+                const OJson& v = (*variations)[i];
+                if (!v.is_object()){
+                    reader.warn(at, "expected an object: dropped");
+                    continue;
+                }
+                StateVariationDef variation;
+                reader.assetRef(v, at, "clip", variation.clip);
+                reader.number(v, at, "weight", variation.weight);
+                reader.keep(v, at, {"clip", "weight"}, variation.unknownKeys);
+                out.variations.push_back(std::move(variation));
+            }
+        }
+        reader.boolean(value, path, "avoid_repeat", out.avoidRepeat);
+        reader.enumeration(value, path, "pick_on", kPickOn, out.pickOn);
+        reader.string(value, path, "variation_parameter", out.variationParameter);
         readTransitions(reader, value, path, "transitions", out.transitions);
         reader.keep(value, path, {"name", "position", "motion", "speed", "speed_parameter", "cycle_offset", "cycle_offset_parameter",
                                   "time_parameter", "loop", "tag", "additive_reference", "additive_time", "mirror", "foot_ik", "retarget",
-                                  "transitions"}, out.unknownKeys);
+                                  "variations", "avoid_repeat", "pick_on", "variation_parameter", "transitions"}, out.unknownKeys);
     }
 
     void readMachine(Reader& reader, const OJson& value, const std::string& path, StateMachineDef& out, int depth){
@@ -796,6 +817,22 @@ namespace{
             if (state.mirror){ out.key("mirror"); out.boolean(true); }
             if (state.footIK){ out.key("foot_ik"); out.boolean(true); }
             if (state.retarget){ out.key("retarget"); out.boolean(true); }
+            if (!state.variations.empty()){
+                out.key("variations");
+                out.open('[');
+                for (const StateVariationDef& variation : state.variations){
+                    out.element();
+                    out.open('{');
+                    out.key("clip"); writeRef(out, variation.clip);
+                    if (variation.weight != 1.0f){ out.key("weight"); out.num(variation.weight); }
+                    writeUnknown(out, variation.unknownKeys);
+                    out.close('}');
+                }
+                out.close(']');
+            }
+            if (!state.avoidRepeat){ out.key("avoid_repeat"); out.boolean(false); }
+            if (state.pickOn != VariationPickOn::StateEnter){ out.key("pick_on"); out.str(nameOf(kPickOn, state.pickOn)); }
+            if (!state.variationParameter.empty()){ out.key("variation_parameter"); out.str(state.variationParameter); }
             out.key("transitions"); writeTransitionList(out, state.transitions);
             writeUnknown(out, state.unknownKeys);
             out.close('}');
@@ -892,6 +929,15 @@ namespace{
             if (!std::isfinite(state.cycleOffset)) state.cycleOffset = 0.0f;
             if (!(state.additiveTime >= 0.0f)) state.additiveTime = 0.0f;
             if (state.motion.isTree()) normalizeTree(state.motion.tree.front(), at + ".motion.blend_tree", warnings);
+            for (size_t v = 0; v < state.variations.size(); v++){
+                float& weight = state.variations[v].weight;
+                if (!(weight >= 0.0f && weight <= VARIATION_WEIGHT_MAX)){
+                    const float fixed = std::isfinite(weight) ? std::min(std::max(weight, 0.0f), VARIATION_WEIGHT_MAX) : 1.0f;
+                    if (warnings) warnings->push_back({at + ".variations[" + std::to_string(v) + "].weight",
+                                                       "a weight outside 0.." + std::to_string((int)VARIATION_WEIGHT_MAX) + ": set to " + std::to_string(fixed)});
+                    weight = fixed;
+                }
+            }
             normalizeTransitions(state.transitions, at + ".transitions", warnings);
         }
         for (size_t i = 0; i < machine.subMachines.size(); i++){
@@ -965,6 +1011,8 @@ const char* interruptionSourceName(TransitionInterruptionSource source){ return 
 bool interruptionSourceFromName(const std::string& name, TransitionInterruptionSource& out){ return valueOf(kSources, name, out); }
 const char* stateLoopName(AnimatorStateLoop loop){ return nameOf(kLoops, loop); }
 bool stateLoopFromName(const std::string& name, AnimatorStateLoop& out){ return valueOf(kLoops, name, out); }
+const char* variationPickOnName(VariationPickOn pickOn){ return nameOf(kPickOn, pickOn); }
+bool variationPickOnFromName(const std::string& name, VariationPickOn& out){ return valueOf(kPickOn, name, out); }
 const char* additiveReferenceName(AdditiveReference reference){ return nameOf(kReferences, reference); }
 bool additiveReferenceFromName(const std::string& name, AdditiveReference& out){ return valueOf(kReferences, name, out); }
 const char* bodyPartName(AvatarBodyPart part){ return nameOf(kBodyParts, part); }
@@ -1022,6 +1070,10 @@ namespace{
     void visitMachine(StateMachineDef& machine, const std::string& path, const std::function<void(AnimatorAssetRef&, const std::string&)>& visit){
         for (size_t i = 0; i < machine.states.size(); i++){
             visitMotion(machine.states[i].motion, path + ".states[" + std::to_string(i) + "].motion", visit);
+            for (size_t v = 0; v < machine.states[i].variations.size(); v++){
+                AnimatorAssetRef& clip = machine.states[i].variations[v].clip;
+                if (!clip.empty()) visit(clip, path + ".states[" + std::to_string(i) + "].variations[" + std::to_string(v) + "].clip");
+            }
         }
         for (size_t i = 0; i < machine.subMachines.size(); i++){
             visitMachine(machine.subMachines[i], path + ".sub_state_machines[" + std::to_string(i) + "]", visit);
@@ -1056,7 +1108,7 @@ namespace{
         for (anim::StateDef& s : machine.states){
             prune(s.transitions);
             clearParameterInMotion(s.motion, name);
-            for (std::string* p : {&s.speedParameter, &s.cycleOffsetParameter, &s.timeParameter}) if (*p == name) p->clear();
+            for (std::string* p : {&s.speedParameter, &s.cycleOffsetParameter, &s.timeParameter, &s.variationParameter}) if (*p == name) p->clear();
         }
         for (anim::StateMachineDef& sub : machine.subMachines) removeParameterInMachine(sub, name);
     }
@@ -1123,7 +1175,8 @@ namespace{
                                                    "exit_transitions", "entry_position", "any_state_position", "exit_position"};
     const std::set<std::string> kStateMembers = {"name", "position", "motion", "speed", "speed_parameter", "cycle_offset", "cycle_offset_parameter",
                                                  "time_parameter", "loop", "tag", "additive_reference", "additive_time", "mirror", "foot_ik",
-                                                 "retarget", "transitions"};
+                                                 "retarget", "variations", "avoid_repeat", "pick_on", "variation_parameter", "transitions"};
+    const std::set<std::string> kVariationMembers = {"clip", "weight"};
     const std::set<std::string> kTransitionMembers = {"to", "conditions", "has_exit_time", "exit_time", "fixed_duration", "duration", "offset",
                                                       "interruption_source", "ordered_interruption", "can_transition_to_self", "mute"};
     const std::set<std::string> kTreeMembers = {"type", "parameter", "parameter_y", "children"};
@@ -1173,6 +1226,9 @@ namespace{
             const std::string at = path + ".states[" + std::to_string(i) + "]";
             dedupeUnknown(machine.states[i].unknownKeys, kStateMembers, at, warnings);
             dedupeMotion(machine.states[i].motion, at + ".motion", warnings);
+            for (size_t v = 0; v < machine.states[i].variations.size(); v++){
+                dedupeUnknown(machine.states[i].variations[v].unknownKeys, kVariationMembers, at + ".variations[" + std::to_string(v) + "]", warnings);
+            }
             dedupeTransitions(machine.states[i].transitions, at + ".transitions", warnings);
         }
         for (size_t i = 0; i < machine.subMachines.size(); i++){
@@ -1978,11 +2034,37 @@ namespace{
                 read(s.speedParameter);
                 read(s.cycleOffsetParameter);
                 read(s.timeParameter);
+                read(s.variationParameter);
                 bool loops = motion(s.motion, at + ".motion");
+                if (!s.variations.empty()){
+                    if (s.motion.isTree()){
+                        out.push_back({at + ".variations", "variations are ignored on a Blend Tree state (clip variations only)"});
+                    }else{
+                        float total = 0.0f;
+                        bool variationsLoop = true;
+                        for (size_t v = 0; v < s.variations.size(); v++){
+                            const StateVariationDef& variation = s.variations[v];
+                            const std::string vat = at + ".variations[" + std::to_string(v) + "]";
+                            if (variation.clip.empty()){
+                                out.push_back({vat + ".clip", "a variation without a clip: never picked"});
+                                continue;
+                            }
+                            total += variation.weight;
+                            MotionDef single;
+                            single.clip = variation.clip;
+                            variationsLoop = motion(single, vat) && variationsLoop;
+                        }
+                        if (!(total > 0.0f)){
+                            out.push_back({at + ".variations", "variations: the weights add up to 0, so the state plays its Motion"});
+                        }else{
+                            loops = variationsLoop;
+                        }
+                    }
+                }
                 switch (s.loop){
                     case AnimatorStateLoop::Inherit: break;
                     case AnimatorStateLoop::Loop: case AnimatorStateLoop::PingPong: case AnimatorStateLoop::Repeat: loops = true; break;
-                    case AnimatorStateLoop::Once: case AnimatorStateLoop::ClampForever: loops = s.motion.empty(); break;
+                    case AnimatorStateLoop::Once: case AnimatorStateLoop::ClampForever: loops = s.motion.empty() && s.variations.empty(); break;
                 }
                 // a time parameter drives the state: it never ends by itself
                 if (!s.timeParameter.empty()) loops = true;

@@ -8,7 +8,10 @@
 #include "component/LatticeComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/Transform.h"
+#include "animation/ModelWear.h"
+#include "animation/SpringBones.h"
 #include "lattice/LatticeSolver.h"
 
 #include <algorithm>
@@ -73,6 +76,8 @@ int anim::AnimatorRig::findBone(Entity entity) const{
 }
 
 bool anim::AnimatorRig::stillValid(Scene* scene) const{
+    // an outfit put on or taken off, a Spring Bones chain changed: what is written changes
+    if (inputsRevision != rigInputsRevision()) return false;
     for (size_t i = 0; i < bones.size(); i++){
         const RigBone& bone = bones[i];
         if (!scene->isEntityCreated(bone.entity)) return false;
@@ -172,6 +177,40 @@ void anim::AnimatorRig::build(Scene* scene, Entity root, const std::vector<std::
         }
     }
 
+    // bones written whatever Write Bones says: the joints that outfits outside the root wear
+    // (Wear on Skeleton) and the bones Spring Bones move, with their chains' frames
+    std::vector<Entity> forced;
+    inputsRevision = rigInputsRevision();
+    {
+        auto allModels = scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < allModels->size(); i++){
+            const ModelComponent& model = allModels->getComponentFromIndex(i);
+            if (model.wornSource == NULL_ENTITY) continue;
+            const Entity modelEntity = allModels->getEntity(i);
+            for (size_t b = 0; b < model.skinBindings.size(); b++){
+                const bool rigSkin = std::any_of(pendingSkins.begin(), pendingSkins.end(), [&](const PendingSkin& p){
+                    return p.model == modelEntity && p.binding == b;
+                });
+                if (rigSkin) continue;
+                for (Entity joint : model.skinBindings[b].joints){
+                    if (joint != root && scene->findComponent<Transform>(joint) && isUnder(scene, root, joint)) forced.push_back(joint);
+                }
+            }
+        }
+        auto springs = scene->getComponentArray<SpringBonesComponent>();
+        std::vector<Entity> moved;
+        for (size_t i = 0; i < springs->size(); i++){
+            const Entity owner = springs->getEntity(i);
+            if (!isUnder(scene, root, owner) && !isUnder(scene, owner, root)) continue;
+            moved.clear();
+            springWrittenEntities(scene, owner, springs->getComponentFromIndex(i), moved);
+            for (Entity entity : moved){
+                if (entity != root && isUnder(scene, root, entity)) forced.push_back(entity);
+            }
+        }
+        for (Entity entity : forced) need(entity);
+    }
+
     // parents first: the hierarchy walked from the root in child order
     if (rootBone){
         RigBone bone;
@@ -202,6 +241,11 @@ void anim::AnimatorRig::build(Scene* scene, Entity root, const std::vector<std::
         byEntity[entity] = index;
         std::vector<Entity> children = getChildren(scene, entity);
         for (auto it = children.rbegin(); it != children.rend(); ++it) stack.push_back({*it, index});
+    }
+    forcedWrites.clear();
+    for (Entity entity : forced){
+        const int bone = findBone(entity);
+        if (bone >= 0 && std::find(forcedWrites.begin(), forcedWrites.end(), bone) == forcedWrites.end()) forcedWrites.push_back(bone);
     }
     parents.resize(bones.size());
     for (size_t i = 0; i < bones.size(); i++){

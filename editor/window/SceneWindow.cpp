@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "component/SpringBonesComponent.h"
 #include "TerrainQualityPanel.h"
 #include "component/TerrainComponent.h"
 #include "pixelart/PixelArtAssign.h"
@@ -1840,6 +1841,27 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 }
             }
 
+            // Spring Bones collider handles of a selected Spring Bones: the centres and radii
+            if (gizmoSelected == GizmoSelected::TRANSLATE && !sceneProject->sceneRender->hasEditLayer()) {
+                std::vector<Entity> selEntities = project->getSelectedEntities(sceneId);
+                if (selEntities.size() == 1 && !io.KeyShift && sceneProject->scene->findComponent<SpringBonesComponent>(selEntities[0])) {
+                    Entity selEntity = selEntities[0];
+                    if (!sceneProject->sceneRender->isAnyGizmoSideSelected()) {
+                        int handleHit = sceneProject->sceneRender->hitTestSpringHandle(selEntity, x, y);
+                        if (handleHit >= 0) {
+                            sceneProject->sceneRender->selectSpringHandle(selEntity, handleHit);
+                            subSelectionClickConsumesRelease[sceneId] = true;
+                            project->updateSceneRender(sceneId);
+                            sceneProject->sceneRender->mouseHoverEvent(x, y);
+                        } else if (sceneProject->sceneRender->getSelectedSpringHandleIndex() >= 0) {
+                            sceneProject->sceneRender->clearSpringHandleSelection();
+                            project->updateSceneRender(sceneId);
+                            sceneProject->sceneRender->mouseHoverEvent(x, y);
+                        }
+                    }
+                }
+            }
+
             // Capsule Shadow Caster handles of a selected caster: the capsules' ends and radius
             // (3D translate; the same side guard as the blocks above)
             if (gizmoSelected == GizmoSelected::TRANSLATE && !sceneProject->sceneRender->hasEditLayer()) {
@@ -2084,6 +2106,8 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 Entity prevJointAnchorEntity = sceneProject->sceneRender->getSelectedJointAnchorEntity();
                 int prevCapsuleHandleIndex = sceneProject->sceneRender->getSelectedCapsuleHandleIndex();
                 Entity prevCapsuleHandleEntity = sceneProject->sceneRender->getSelectedCapsuleHandleEntity();
+                int prevSpringHandleIndex = sceneProject->sceneRender->getSelectedSpringHandleIndex();
+                Entity prevSpringHandleEntity = sceneProject->sceneRender->getSelectedSpringHandleEntity();
 
                 // a click on empty space while lattice points are selected clears the points
                 // and keeps the lattice (the next one deselects it as usual); the same for the
@@ -2137,6 +2161,9 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 }
                 if (prevCapsuleHandleIndex >= 0 && !(soleHost && selAfter[0] == prevCapsuleHandleEntity)){
                     sceneProject->sceneRender->clearCapsuleHandleSelection();
+                }
+                if (prevSpringHandleIndex >= 0 && !(soleHost && selAfter[0] == prevSpringHandleEntity)){
+                    sceneProject->sceneRender->clearSpringHandleSelection();
                 }
             }
             subSelectionClickConsumesRelease[sceneId] = false;
@@ -2203,6 +2230,7 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 sceneProject->sceneRender->clearTrackPointSelection();
                 sceneProject->sceneRender->clearJointAnchorSelection();
                 sceneProject->sceneRender->clearCapsuleHandleSelection();
+                sceneProject->sceneRender->clearSpringHandleSelection();
                 project->selectObjectsByRect(sceneId, clickStartPos, clickEndPos);
                 project->clearInspectedAsset();
                 project->syncSceneRenderEditLayer(sceneId);
@@ -3089,6 +3117,8 @@ void editor::SceneWindow::drawGizmosMenu(SceneProject& sceneProject) {
         ImGui::SetItemTooltip("Foot IK and Foot Lock feet, %.0f s: green planted, yellow to red sliding", anim::kAnimatorTrailSeconds);
         drawSettingRow(ICON_FA_COMPASS " Torso Direction", sceneProject.displaySettings.showTorsoDirection);
         ImGui::SetItemTooltip("The selected Animator's Mesh Space Rotation bones: where they face in green, where they would face without it in red");
+        drawSettingRow(ICON_FA_WIND " Spring Bones", sceneProject.displaySettings.showSpringBones);
+        ImGui::SetItemTooltip("The selected Spring Bones' chains, each bone's Angle Limit cone and the colliders");
         ImGui::EndTable();
     }
 

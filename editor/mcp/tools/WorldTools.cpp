@@ -59,6 +59,8 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "animation/ClipAudio.h"
+#include "animation/ModelWear.h"
+#include "animation/ModelWearEdit.h"
 #include "audio/AudioMixer.h"
 #include "component/BoneComponent.h"
 #include "component/ButtonComponent.h"
@@ -6461,6 +6463,33 @@ void addModelFileInfo(const Target& target, Entity entity, Json& info) {
     }
 }
 
+// Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R13, R14): the Root Bone Source
+// and what of the skins' joints matched its bones; null without one. `next` gets the hint for
+// unmatched bones
+Json wearJson(const Target& target, Entity entity, std::string* next) {
+    Scene* scene = target.engineScene();
+    const ModelComponent& model = scene->getComponent<ModelComponent>(entity);
+    if (model.rootBoneSource == NULL_ENTITY) return Json();
+    const anim::WearMatch match = anim::matchWear(scene, entity, model.rootBoneSource);
+    Json out = {{"source", scene->isEntityCreated(model.rootBoneSource) ? entityJson(target, model.rootBoneSource) : Json()}};
+    if (!match.error.empty()) {
+        out["error"] = match.error;
+        return out;
+    }
+    out["matched"] = match.matched;
+    out["total"] = match.total;
+    out["by_humanoid"] = match.byHumanoid;
+    out["unmatched"] = match.unmatched;
+    out["bind_pose"] = {{"max_distance", match.bindDistance}, {"max_angle_deg", match.bindAngleDeg}, {"worst_bone", match.worstBone}};
+    if (!match.warnings.empty()) out["warnings"] = match.warnings;
+    if (next && !match.unmatched.empty()) {
+        *next = std::to_string(match.unmatched.size()) + " joint(s) found no bone of \"" + scene->getEntityName(model.rootBoneSource) +
+                "\" and keep the outfit's own (" + match.unmatched.front() + (match.unmatched.size() > 1 ? ", ..." : "") +
+                "): rename them like the character's bones, or give both models a humanoid map (Avatar), then get_model_info shows wear.matched.";
+    }
+    return out;
+}
+
 void getModelInfoTool(const CallPtr& call) {
     Target target;
     if (!resolveEntityArg(call, target)) return;
@@ -6472,6 +6501,13 @@ void getModelInfoTool(const CallPtr& call) {
     Json info = modelInfoJson(target, target.entity);
     if (!boolOr(call->args(), "include_bones", true)) info.erase("bones");
     addModelFileInfo(target, target.entity, info);
+    {
+        const Entity source = scene->getComponent<ModelComponent>(target.entity).rootBoneSource;
+        info["root_bone_source"] = source != NULL_ENTITY && scene->isEntityCreated(source) ? entityJson(target, source) : Json();
+        std::string next;
+        if (Json wear = wearJson(target, target.entity, &next); !wear.is_null()) info["wear"] = wear;
+        if (!next.empty()) info["next"] = next;
+    }
     // its size in edit mode too (#510): the meshes of the model's GameObjects, null while it loads
     if (target.scene->playState == ScenePlayState::STOPPED) McpValues::refreshTransforms(target.scene);
     info["bounds"] = McpValues::meshBoundsJson(scene, target.entity);
@@ -6499,12 +6535,14 @@ void setModelTool(const CallPtr& call) {
     Scene* scene = target.engineScene();
     std::string error;
     const bool clear = boolOr(args, "clear", false);
-    if (!clear && !has(args, "path")) {
-        call->fail("Pass path (a .gltf / .glb / .obj / .fbx inside the assets directory) to load, or clear: true to clear the model.");
+    const bool wear = args.contains("root_bone_source");   // null clears
+    if (!clear && !has(args, "path") && !wear) {
+        call->fail("Pass path (a .gltf / .glb / .obj / .fbx inside the assets directory) to load, clear: true to clear the model, or "
+                   "root_bone_source to wear a character's skeleton.");
         return;
     }
     std::string stored;
-    if (!clear) {
+    if (!clear && has(args, "path")) {
         std::filesystem::path absolute;
         if (!McpRefs::resolveProjectPath(target.project, stringOr(args, "path", ""), absolute, error, true) ||
             !McpValues::assetPathFromJson(target.project, stringOr(args, "path", ""), stored, error)) {
@@ -6523,10 +6561,51 @@ void setModelTool(const CallPtr& call) {
         return;
     }
     // the model loads into the GameObject's Mesh (ModelLoadCmd refuses without one)
-    if (!clear && !scene->findComponent<MeshComponent>(target.entity)) {
+    if (!clear && has(args, "path") && !scene->findComponent<MeshComponent>(target.entity)) {
         step.fail(call, "\"" + scene->getEntityName(target.entity) + "\" has no Mesh component for the model to load into: "
                         "add_component mesh, then set_model again.");
         return;
+    }
+    // Wear on Skeleton: the character whose bones the skins use (null clears), in the same step
+    if (wear) {
+        Entity source = NULL_ENTITY;
+        if (!args["root_bone_source"].is_null()) {
+            source = McpRefs::resolveEntity(target.scene, args["root_bone_source"], error);
+            if (source == NULL_ENTITY) {
+                step.fail(call, "root_bone_source: " + error);
+                return;
+            }
+        }
+        const std::string refused = anim::wearSourceError(scene, target.entity, source);
+        if (!refused.empty()) {
+            step.fail(call, "root_bone_source: " + refused + ".");
+            return;
+        }
+        if (Command* command = modelwear::wearCommand(target.project, target.sceneId(), scene, source, {target.entity})) {
+            if (!step.add(command)) {
+                step.fail(call, "The editor could not set the Root Bone Source.");
+                return;
+            }
+        }
+        if (!clear && !has(args, "path")) {
+            step.commit();
+            std::string next;
+            Json out = {{"model", entityJson(target, target.entity)}, {"root_bone_source", source != NULL_ENTITY ? entityJson(target, source) : Json()}};
+            Json worn = wearJson(target, target.entity, &next);
+            out["wear"] = worn;
+            if (!next.empty()) out["next"] = next;
+            std::string text = source == NULL_ENTITY
+                ? "\"" + scene->getEntityName(target.entity) + "\" wears its own skeleton again (one undo step)."
+                : "\"" + scene->getEntityName(target.entity) + "\" wears \"" + scene->getEntityName(source) + "\"'s skeleton (one undo step)";
+            if (source != NULL_ENTITY && worn.contains("matched")) {
+                text += ": " + std::to_string(worn["matched"].get<int>()) + "/" + std::to_string(worn["total"].get<int>()) + " joints matched.";
+                if (!next.empty()) text += " " + next;
+            } else if (source != NULL_ENTITY) {
+                text += ".";
+            }
+            call->ok(text, out);
+            return;
+        }
     }
     if (clear) {
         std::string reason;
@@ -6563,6 +6642,9 @@ void setModelTool(const CallPtr& call) {
         Json info = modelInfoJson(target, target.entity);
         info["created"] = created;
         info.erase("bones");
+        std::string next;
+        if (Json worn = wearJson(target, target.entity, &next); !worn.is_null()) info["wear"] = worn;
+        if (!next.empty()) info["next"] = next;
         if (timedOut) {
             call->ok("The model is still loading; call get_model_info later.", info);
             return;
@@ -7297,9 +7379,8 @@ void registerWorldTools(McpRegistry& registry) {
         getModelInfoTool, true, true);
 
     add("set_model", "Load / Clear Model",
-        "Load a .gltf/.glb/.obj/.fbx into a Model GameObject (replacing it), or clear it; create instead of entity "
-        "makes one; an .fbx loads through its glTF conversion, redone when it changes. Waits for the load; returns "
-        "get_model_info's summary.",
+        "Load a .gltf/.glb/.obj/.fbx (an .fbx via glTF) into a Model GameObject, replacing it, or clear it; create "
+        "makes one. Waits for the load; returns get_model_info's summary. root_bone_source: wear a character's bones.",
         object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
@@ -7307,6 +7388,7 @@ void registerWorldTools(McpRegistry& registry) {
             {"path", assetPath("")},
             {"merge_static_meshes", boolean("")},
             {"clear", boolean("")},
+            {"root_bone_source", any("")},
             {"timeout_seconds", withDefault(integer("", 1, 600), 60)}
         }),
         setModelTool, false, false);

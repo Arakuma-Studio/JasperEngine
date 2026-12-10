@@ -43,6 +43,7 @@ namespace tinygltf {
 namespace jasperengine{
 
     struct InstanceData;
+    struct ModelSkinBinding;
     struct SpriteSlicedMesh;
     struct SpriteFrame;
     struct SpriteFrameGeometryInput;
@@ -179,6 +180,8 @@ namespace jasperengine{
         // a bone still at its saved bind pose moves to the file's
         void refreshBoneBinds(ModelComponent& model);
         void buildGLTFSkinBindings(Entity entity, ModelComponent& model);
+        void restoreWear(ModelComponent& model);
+        void markSkinDirty(const ModelSkinBinding& binding);
         Entity generateSketetalStructure(Entity entity, ModelComponent& model, int nodeIndex, int skinIndex);
         TextureFilter convertFilter(int filter, TextureFilter unset);
         TextureWrap convertWrap(int wrap);
@@ -196,6 +199,10 @@ namespace jasperengine{
 
 
     public:
+        // Wear on Skeleton (anim::matchWear): applies or removes each model's Root Bone Source; update
+        // runs it every frame (public: the tests drive it)
+        void updateWear();
+
         // Sprite:playTag (S44 R38): the tag's frames at the sheet's durations, at the tag's speed; a
         // step longer than the tag goes round whole loops (or ends it) at once
         static void stepSpriteTag(SpriteComponent& sprite, double dt);

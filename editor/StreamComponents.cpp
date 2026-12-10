@@ -1140,6 +1140,8 @@ YAML::Node editor::Stream::encodeModelComponent(const ModelComponent& model) {
     if (model.preserveHierarchy) node["preserveHierarchy"] = true;
 
     node["skeleton"] = static_cast<uint32_t>(model.skeleton);
+    // Wear on Skeleton: written only when set, so files with models save as before
+    if (model.rootBoneSource != NULL_ENTITY) node["rootBoneSource"] = static_cast<uint32_t>(model.rootBoneSource);
 
     YAML::Node animsNode(YAML::NodeType::Sequence);
     for (const auto& anim : model.animations) {
@@ -1224,6 +1226,8 @@ ModelComponent editor::Stream::decodeModelComponent(const YAML::Node& node, cons
         }
     }
     if (node["skeleton"]) model.skeleton = static_cast<Entity>(YamlNumbers::as<uint32_t>(node["skeleton"]));
+    // a missing key reads as none, never as the old value (a cleared override decodes onto the prefab's)
+    model.rootBoneSource = node["rootBoneSource"] ? static_cast<Entity>(YamlNumbers::as<uint32_t>(node["rootBoneSource"])) : NULL_ENTITY;
 
     if (node["animations"]) {
         model.animations.clear();
