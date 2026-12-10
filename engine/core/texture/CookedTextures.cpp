@@ -5,7 +5,7 @@
 
 #include "Log.h"
 #include "System.h"
-#include "io/Data.h"
+#include "io/ContentFiles.h"
 #include "render/SystemRender.h"
 #include "texture/TextureData.h"
 
@@ -29,6 +29,8 @@ namespace {
         CookedTextures::CpuReadHandler cpuReadHandler;
         std::unordered_map<std::string, std::string> cpuReadFailures;
         bool loaded = false;
+        // the content generation the index was read at: a mount reads it again
+        uint64_t generation = 0;
         std::string family;
         std::unordered_map<std::string, CookedTextureEntry> entries;
     };
@@ -57,12 +59,8 @@ namespace {
         return out;
     }
 
-    bool readCookedIndex(const std::string& family, std::unordered_map<std::string, CookedTextureEntry>& out){
-        const std::string dir = std::string(CookedTextures::kCookedDir) + "/" + family + "/";
-        Data file;
-        if (file.open((dir + "index.json").c_str()) != FileErrors::FILEDATA_OK)
-            return false;
-        const std::string text = file.readString();
+    // one copy of the index into `out`, its entries over those of the copies before it
+    bool parseCookedIndex(const std::string& dir, const std::string& text, std::unordered_map<std::string, CookedTextureEntry>& out){
         const nlohmann::json index = nlohmann::json::parse(text, nullptr, false);
         if (index.is_discarded() || !index.is_object() || !index.contains("textures") || !index["textures"].is_object()){
             Log::error("Cooked texture index %sindex.json is not valid", dir.c_str());
@@ -88,19 +86,25 @@ namespace {
         return true;
     }
 
+    void readCookedIndex(const std::string& family, std::unordered_map<std::string, CookedTextureEntry>& out){
+        const std::string dir = std::string(CookedTextures::kCookedDir) + "/" + family + "/";
+        ContentFiles::readIndex(dir + "index.json", [&](const std::string& text){ parseCookedIndex(dir, text, out); });
+    }
+
 #if defined(__ANDROID__)
     bool cookedIndexExists(const std::string& family){
-        Data file;
-        return file.open((std::string(CookedTextures::kCookedDir) + "/" + family + "/index.json").c_str()) == FileErrors::FILEDATA_OK;
+        return ContentFiles::exists(std::string(CookedTextures::kCookedDir) + "/" + family + "/index.json");
     }
 #endif
 
-    // first use: the build's family and its index (Android without ASTC takes android_etc2
-    // when the export shipped it)
+    // first use, and the first after a mount: the build's family and its index (Android without
+    // ASTC takes android_etc2 when the export shipped it)
     void ensureCookedIndex(CookedState& s){
-        if (s.loaded)
+        if (s.loaded && s.generation == ContentFiles::generation())
             return;
         s.loaded = true;
+        s.generation = ContentFiles::generation();
+        s.entries.clear();
         s.family = CookedTextures::defaultFamily();
 #if defined(__ANDROID__)
         if (!SystemRender::isTextureFormatSupported(GpuTextureFormat::ASTC_4x4) && cookedIndexExists("android_etc2")){

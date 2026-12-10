@@ -881,7 +881,7 @@ decode `null` (`"sentinel"`/`"nil"`), `allowComments`. Unknown option names rais
 | `File.exists(path)` | boolean (files and folders) |
 | `File.remove(path)` | `true` (also when nothing was there), or `nil, message`; files only |
 | `File.makeDirs(path)` | `true`, or `nil, message` |
-| `File.list(dir)` | sorted names of the files and folders of a `data://` folder, or `nil, message` |
+| `File.list(dir)` | sorted names of the files and folders of a `data://`, `asset://` or `lua://` folder (packed or loose), or `nil, message` |
 | `Json.readFile(path [, opts])` | the decoded value, or `nil, "not found: data://save.json"` / `nil, "data://save.json: syntax error at ..."` |
 | `Json.writeFile(path, value [, opts])` | `true`, or `nil, message` (encode error or write error) |
 

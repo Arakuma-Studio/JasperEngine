@@ -32,6 +32,7 @@
 #include "animation/VertexAnimation.h"
 #include "buffer/InterleavedBuffer.h"
 #include "thread/MainThreadQueue.h"
+#include "io/ContentFiles.h"
 #include "io/FileData.h"
 #include "io/Data.h"
 #include "io/ResourcePack.h"
@@ -461,11 +462,8 @@ static std::string gltfExternalImagePath(const std::string& modelFilename, const
     const std::string path = CookedTextures::normalize(joined);
     if (path.empty())
         return std::string();
-    std::string assets = System::instance().getAssetPath();
-    if (!assets.empty() && assets.back() != '/' && assets.back() != '\\')
-        assets += '/';
-    std::error_code ec;
-    return std::filesystem::is_regular_file(std::filesystem::path(assets + path), ec) ? path : std::string();
+    // packed or loose, as the texture pool will read it
+    return ContentFiles::exists(path) ? path : std::string();
 }
 
 // tinygltf's warnings less the ones about external images that ship cooked only (not found,

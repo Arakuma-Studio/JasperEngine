@@ -122,8 +122,10 @@ TEST_F(FileUtilsTest, ListsDataFolders) {
     EXPECT_EQ(error, "not found: data://missing");
     EXPECT_FALSE(jasperengine::FileUtils::list("data://slots/a.json", names, error));
     EXPECT_EQ(error, "not a folder: data://slots/a.json");
-    EXPECT_FALSE(jasperengine::FileUtils::list("asset://", names, error));
-    EXPECT_NE(error.find("only data:// folders can be listed"), std::string::npos);
+    EXPECT_FALSE(jasperengine::FileUtils::list("/abs/folder", names, error));
+    EXPECT_NE(error.find("only data://, asset:// and lua:// folders can be listed"), std::string::npos);
+    EXPECT_FALSE(jasperengine::FileUtils::list("asset://no-such-folder", names, error));
+    EXPECT_EQ(error, "not found: asset://no-such-folder");
 }
 
 TEST_F(FileUtilsTest, DesktopUserDataFolderMigratesTheOldSettingsOnce) {

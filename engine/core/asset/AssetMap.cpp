@@ -3,7 +3,7 @@
 
 #include "AssetMap.h"
 
-#include "Data.h"
+#include "ContentFiles.h"
 #include "Log.h"
 
 #include <algorithm>
@@ -52,6 +52,10 @@ namespace {
     std::mutex mapMutex;
     LoadedMap loaded;
     bool attempted = false;
+    // the map came from the content's file (not loadFromMemory), at this content generation: a
+    // mount reads it again
+    bool mapFromContent = false;
+    uint64_t mapContentGeneration = 0;
     const AssetMap::Resolver* resolver = nullptr;
 
     bool parse(std::vector<uint8_t> bytes, LoadedMap& map) {
@@ -83,19 +87,21 @@ namespace {
 
     // Under mapMutex
     void ensureLoaded() {
-        if (attempted) {
+        if (attempted && (!mapFromContent || mapContentGeneration == ContentFiles::generation())) {
             return;
         }
         attempted = true;
-        Data data;
+        mapFromContent = true;
+        mapContentGeneration = ContentFiles::generation();
+        loaded = LoadedMap();
         const std::string path = std::string("asset://") + AssetMap::fileName;
-        if (data.open(path.c_str()) != FileErrors::FILEDATA_OK) {
+        const size_t copies = ContentFiles::readIndex(path, [](const std::string& text) {
+            if (!parse(std::vector<uint8_t>(text.begin(), text.end()), loaded)) {
+                Log::error("%s is malformed: Asset GUID queries find nothing", AssetMap::fileName);
+            }
+        });
+        if (copies == 0) {
             Log::warn("No %s in this build: Asset GUID queries find nothing", AssetMap::fileName);
-            return;
-        }
-        std::vector<uint8_t> bytes(data.getMemPtr(), data.getMemPtr() + data.length());
-        if (!parse(std::move(bytes), loaded)) {
-            Log::error("%s is malformed: Asset GUID queries find nothing", AssetMap::fileName);
         }
     }
 
@@ -234,6 +240,7 @@ std::vector<uint8_t> AssetMap::encode(std::vector<Entry> entries) {
 bool AssetMap::loadFromMemory(const uint8_t* bytes, size_t size) {
     std::lock_guard<std::mutex> lock(mapMutex);
     attempted = true;
+    mapFromContent = false;
     loaded = LoadedMap();
     return bytes && parse(std::vector<uint8_t>(bytes, bytes + size), loaded);
 }

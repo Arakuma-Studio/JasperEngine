@@ -33,10 +33,11 @@ keytool -genkeypair -keystore "$WORK/b.jks" -storepass "$PASS" -keypass "$PASS" 
     -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 36500 \
     -dname "CN=JasperEngine APK fixture B" >/dev/null 2>&1
 
+# (target API 29: from 30 apksigner refuses to verify the JAR-signed-only APK)
 cat > "$WORK/AndroidManifest.xml" <<'EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.jasperengine.apkfixture"
     android:versionCode="1" android:versionName="1">
-    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="29" />
     <application android:hasCode="false" />
 </manifest>
 EOF

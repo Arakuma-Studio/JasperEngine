@@ -854,6 +854,7 @@ jobs:
         SMOKE_METHOD=compile SMOKE_DIR=build/smoke-post-processing tools/smoke-test.sh tools/fixtures/post-processing
         SMOKE_METHOD=compile SMOKE_DIR=build/smoke-ecs-collision tools/smoke-test.sh tools/fixtures/ecs-collision
         PLAYER_VARIANTS=full PLAYER_BACKENDS=glcore PLAYER_FLAVOURS=release tools/build.sh players
+        python3 -I tools/ci/check_stripped.py build/players/linux-x64-glcore-release
         SMOKE_METHOD=prebuilt SMOKE_DIR=build/smoke-unified-lighting tools/smoke-test.sh tools/fixtures/unified-lighting
         SMOKE_METHOD=prebuilt tools/ci/smoke-templates.sh
     steps:
@@ -891,6 +892,9 @@ jobs:
       - name: Player runtime (Linux, OpenGL, full, release)
         id: players
         run: tools/ci/logged.sh smoke-players 'PLAYER_VARIANTS=full PLAYER_BACKENDS=glcore PLAYER_FLAVOURS=release tools/build.sh players'
+      # docs/specs/content-bundles.md R60 (the Compile builds below are held to it by the editor's own check)
+      - name: Release player without symbols (R60)
+        run: tools/ci/logged.sh smoke-players-stripped 'python3 -I tools/ci/check_stripped.py build/players/linux-x64-glcore-release'
 
       - name: Compile smoke test, post-processing
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
