@@ -68,7 +68,7 @@ TEST(LaunchOptions, EveryFlag) {
                                       "--fixed-fps=60", "--screenshot", shot, "--screenshot-frame", "100",
                                       "--resolution", "1280x720", "--scene", "Main", "--silent-audio",
                                       "--content", dir.str(), "--log-level", "debug", "--verify-content",
-                                      "--fail-on-error", "--profile", "--profile-frames", "10"});
+                                      "--fail-on-error", "--profile", "--profile-frames", "10", "--allow-unsigned-bundles"});
     EXPECT_TRUE(options.headless);
     EXPECT_TRUE(options.afterReady);
     EXPECT_DOUBLE_EQ(options.readyTimeout, 30.5);
@@ -84,6 +84,7 @@ TEST(LaunchOptions, EveryFlag) {
     EXPECT_EQ(options.logLevel, "debug");
     EXPECT_TRUE(options.verifyContent);
     EXPECT_TRUE(options.failOnError);
+    EXPECT_TRUE(options.allowUnsignedBundles);
 }
 
 TEST(LaunchOptions, DoubleDashGoesToTheScripts) {
