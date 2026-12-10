@@ -4,6 +4,7 @@
 #include "BundleCatalog.h"
 
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
 
 namespace jasperengine::bundle {
