@@ -206,6 +206,9 @@ namespace {
         std::unordered_map<std::string, BundleFileRefs> refsOf;
         std::unordered_map<std::string, bool> editorOnly;
         std::unordered_map<std::string, std::vector<std::pair<std::string, uint32_t>>> keysOf;
+        // every edge of the index by referrer, the overlay of unsaved documents applied once (asking
+        // per referrer builds the overlay each time)
+        std::unordered_map<Guid, std::vector<DepEdge>> edgesOf;
 
         // one bundle as it is walked
         struct Walk {
@@ -250,12 +253,13 @@ namespace {
             if (!assetio::readFile(projectPath / FileUtils::pathFromUtf8(path), text)) text.clear();
             return text;
         }
-        // the file a literal names: the S98 rule, plus "/x" from the assets root as the HTML UI and
-        // UIKit read it
+        // the file a literal names: the S98 rule (a data file under the Lua root is no asset, so the
+        // disk answers for what the database does not know), plus "/x" from the assets root as the
+        // HTML UI and UIKit read it
         std::string literalTarget(const std::string& literal) const {
             const bool rooted = literal.size() > 1 && literal[0] == '/' && literal[1] != '/';
             for (const std::string& candidate : literalPathCandidates(rooted ? "asset://" + literal.substr(1) : literal, roots)) {
-                if (assets.count(candidate)) return candidate;
+                if (exists(candidate)) return candidate;
             }
             return std::string();
         }
@@ -288,7 +292,8 @@ namespace {
             return !edge.targetPath.empty() && exists(edge.targetPath) ? edge.targetPath : std::string();
         }
         std::vector<BundleRef> edgeRefs(const Guid& referrer, const std::string& via, bool skipSceneList) const {
-            std::vector<DepEdge> edges = index.dependenciesOf(referrer, 1);
+            const auto found = edgesOf.find(referrer);
+            std::vector<DepEdge> edges = found == edgesOf.end() ? std::vector<DepEdge>() : found->second;
             std::sort(edges.begin(), edges.end(), [](const DepEdge& a, const DepEdge& b) {
                 if (a.field != b.field) return a.field < b.field;
                 if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
@@ -575,6 +580,7 @@ namespace {
     BundleClosure BundleWalker::run() {
         BundleClosure closure;
         index.waitUntilReady();
+        index.forEachEdge([&](const DepEdge& edge) { edgesOf[edge.referrer].push_back(edge); });
 
         // the build's scenes, in the project's order
         std::vector<uint32_t> projectOrder;
