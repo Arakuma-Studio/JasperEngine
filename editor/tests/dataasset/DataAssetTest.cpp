@@ -11,14 +11,17 @@
 
 #include "../stream/StreamTestAccess.h"
 #include "asset/AssetMap.h"
+#include "cook/SceneCooker.h"
 #include "dataasset/DataAssets.h"
 #include "script/DataAsset.h"
+#include "serialization/CookedScene.h"
 #include "serialization/codecs/CustomCodecs.h"
 #include "util/ProjectUtils.h"
 
 #include <fstream>
 #include <map>
 #include <iterator>
+#include <span>
 
 namespace DataAssetTest_cpp {
 
@@ -265,12 +268,14 @@ TEST_F(DataAssetTest, ScriptPropertiesTheEntryLacksGetTheirDefaults) {
         "  { name = 'item', type = 'ItemData', default = 'items/sword.dataasset' },\n"
         "  { name = 'target', type = 'GameObject' },\n"
         "  { name = 'targets', type = 'list', of = 'entity' },\n"
+        "  { name = 'crowd', type = 'list', of = 'GameObject' },\n"
+        "  { name = 'boss', type = 'Prefab' },\n"
         "  { name = 'untyped' },\n"
         "} }\n"
         "function M:init()\n"
         "  log[#log + 1] = table.concat({tostring(self.speed), tostring(self.moveAccel), tostring(self.lives), tostring(self.armed),\n"
         "    tostring(self.label), tostring(self.up.y), tostring(#self.tags), tostring(self.item and self.item.displayName),\n"
-        "    tostring(self.target), type(self.targets), tostring(self.untyped)}, ' ')\n"
+        "    tostring(self.target), type(self.targets), type(self.crowd) .. #self.crowd, tostring(self.boss), tostring(self.untyped)}, ' ')\n"
         "end\n"
         "return M\n");
 
@@ -286,7 +291,18 @@ TEST_F(DataAssetTest, ScriptPropertiesTheEntryLacksGetTheirDefaults) {
     speed.defaultValue = 5.0f;
     scene->getComponent<ScriptComponent>(mover).scripts[0].properties = {speed};
     LuaBinding::initializeLuaScripts(scene);
-    EXPECT_EQ(log(), "2.0 8.5 3 true x 1.0 2 Sword nil table 0.0") << "the stored value wins, the others are the declared defaults";
+    const std::string expected = "2.0 8.5 3 true x 1.0 2 Sword nil table table0 nil 0.0";
+    EXPECT_EQ(log(), expected) << "the stored value wins, the others are the declared defaults";
+
+    // the same scene cooked for a player (CookedSceneLoader, as Transition.loadScene in an exported game)
+    clearLog();
+    const std::vector<uint8_t> bytes = editor::cook::SceneCooker::cookScene(scene, 4242, {mover}, NULL_ENTITY, SceneResources{});
+    Scene* cooked = newScene();
+    std::string error;
+    ASSERT_TRUE(CookedSceneLoader::loadScene(cooked, std::span<const uint8_t>(bytes.data(), bytes.size()), &error)) << error;
+    Engine::setScene(cooked);
+    LuaBinding::initializeLuaScripts(cooked);
+    EXPECT_EQ(log(), expected) << "a cooked scene's script gets the same values";
 }
 
 TEST_F(DataAssetTest, DocumentKeepsUnknownValues) {

@@ -40,10 +40,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iterator>
+#include <cstdio>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -193,7 +197,15 @@ namespace {
         int plates;
         int indexBits;
         int copies;
+        // its plates drawn by a PNG the file holds (glTF images: TextureDataPool's generators)
+        bool textured = false;
     };
+
+    // a 4x4 orange PNG
+    const unsigned char kVisitPng[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x04,
+        0x00, 0x00, 0x00, 0x04, 0x08, 0x02, 0x00, 0x00, 0x00, 0x26, 0x93, 0x09, 0x29, 0x00, 0x00, 0x00, 0x10, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63,
+        0x78, 0x56, 0x21, 0x02, 0x47, 0x0c, 0xc4, 0x71, 0x00, 0x66, 0xb2, 0x17, 0x21, 0xed, 0xb3, 0xb2, 0xed, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+        0x44, 0xae, 0x42, 0x60, 0x82};
     const std::vector<VisitFile> kCircuitFiles = {{"road", 1, 16, 12}, {"turn", 3, 8, 4}, {"collision", 1, 32, 4}, {"bank", 6, 16, 2}};
     // the port's most shared road piece (186 entities) and its sibling collision file: one draw
     // automatic GPU instancing (S55) makes of all of them
@@ -235,12 +247,13 @@ namespace {
         for (int p = 0; p < file.plates; p++){
             const int quads = 2 + p;
             const int vertices = 2 * (quads + 1);
-            std::string positions, normals, indices;
+            std::string positions, normals, uvs, indices;
             for (int k = 0; k <= quads; k++){
                 const float x = (float)p + 0.9f * (float)k / (float)quads;
                 for (float z : {-0.4f, 0.4f}){
                     appendValue(positions, x); appendValue(positions, 0.0f); appendValue(positions, z);
                     appendValue(normals, 0.0f); appendValue(normals, 1.0f); appendValue(normals, 0.0f);
+                    appendValue(uvs, (float)k / (float)quads); appendValue(uvs, z < 0.0f ? 0.0f : 1.0f);
                 }
             }
             for (int q = 0; q < quads; q++){
@@ -255,18 +268,29 @@ namespace {
             const std::string bounds = ",\"min\":[" + std::to_string(p) + ",0,-0.4],\"max\":[" + std::to_string((float)p + 0.9f) + ",0,0.4]";
             const int position = add(positions, 34962, "VEC3", 5126, vertices, bounds);
             const int normal = add(normals, 34962, "VEC3", 5126, vertices, "");
+            const int uv = file.textured ? add(uvs, 34962, "VEC2", 5126, vertices, "") : -1;
             const int index = add(indices, 34963, "SCALAR", indexType, (size_t)quads * 6, "");
             meshes += std::string(p ? "," : "") + "{\"primitives\":[{\"attributes\":{\"POSITION\":" + std::to_string(position) + ",\"NORMAL\":" +
-                      std::to_string(normal) + "},\"indices\":" + std::to_string(index) + ",\"material\":" + std::to_string(p) + "}]}";
+                      std::to_string(normal) + (uv >= 0 ? ",\"TEXCOORD_0\":" + std::to_string(uv) : std::string()) + "},\"indices\":" + std::to_string(index) + ",\"material\":" + std::to_string(p) + "}]}";
             nodes += std::string(p ? "," : "") + "{\"mesh\":" + std::to_string(p) + ",\"name\":\"Plate " + std::to_string(p) + "\"}";
             roots += std::string(p ? "," : "") + std::to_string(p);
             materials += std::string(p ? "," : "") + "{\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[" + std::to_string(shade) + "," +
-                         std::to_string(0.2f + 0.7f * (float)p / (float)file.plates) + ",0.3,1],\"metallicFactor\":0,\"roughnessFactor\":1}}";
+                         std::to_string(0.2f + 0.7f * (float)p / (float)file.plates) + ",0.3,1]" +
+                         (file.textured ? ",\"baseColorTexture\":{\"index\":0}" : "") + ",\"metallicFactor\":0,\"roughnessFactor\":1}}";
+        }
+        std::string images;
+        if (file.textured){
+            while (bin.size() % 4 != 0)
+                bin.push_back('\0');
+            const size_t offset = bin.size();
+            bin.append(reinterpret_cast<const char*>(kVisitPng), sizeof(kVisitPng));
+            views += ",{\"buffer\":0,\"byteOffset\":" + std::to_string(offset) + ",\"byteLength\":" + std::to_string(sizeof(kVisitPng)) + "}";
+            images = ",\"images\":[{\"bufferView\":" + std::to_string(viewCount++) + ",\"mimeType\":\"image/png\"}],\"textures\":[{\"source\":0}]";
         }
         while (bin.size() % 4 != 0)
             bin.push_back('\0');
         std::string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + roots + "]}],\"nodes\":[" + nodes +
-                           "],\"meshes\":[" + meshes + "],\"materials\":[" + materials + "],\"buffers\":[{\"byteLength\":" +
+                           "],\"meshes\":[" + meshes + "],\"materials\":[" + materials + "]" + images + ",\"buffers\":[{\"byteLength\":" +
                            std::to_string(bin.size()) + "}],\"bufferViews\":[" + views + "],\"accessors\":[" + accessors + "]}";
         while (json.size() % 4 != 0)
             json.push_back(' ');
@@ -289,6 +313,8 @@ namespace {
         TempDir dir;
         std::vector<std::string> paths;
         std::vector<std::unique_ptr<tinygltf::Model>> sources;
+        // what the export's index says: a script reads the meshes (Read/Write on), the copies stay
+        bool keepCpuData = false;
 
         bool write(){
             for (int f = 0; f < (int)visitFileTable().size(); f++){
@@ -301,11 +327,12 @@ namespace {
                 }
             }
             std::vector<std::string> cooked = paths;
-            CookedModels::setProvider([cooked](const std::string& assetPath, CookedModelEntry& out){
+            const bool keep = keepCpuData;
+            CookedModels::setProvider([cooked, keep](const std::string& assetPath, CookedModelEntry& out){
                 for (int f = 0; f < (int)visitFileTable().size(); f++){
                     if (assetPath == std::string("models/visit_") + visitFileTable()[f].name + ".glb"){
                         out.file = cooked[(size_t)f];
-                        out.keepCpuData = false;
+                        out.keepCpuData = keep;
                         return true;
                     }
                 }
@@ -776,6 +803,242 @@ TEST_F(ModelCpuDataGpu, ManyInstancesOfAReleasedModelDrawTheirOwnBytes){
     visitFileTable() = kCircuitFiles;
 }
 
+namespace ModelCpuDataViewLoss {
+
+    // Android drops the EGL context in the background (HOME, then back): the platform's calls
+    void loseTheView(){
+        Engine::systemViewDestroyed();
+        Engine::systemViewLoaded();
+        Engine::systemViewChanged();
+    }
+
+    // no mesh of `scene` holds a shared GPU buffer of a lost render context (its handle names
+    // nothing, or another buffer, in the current one)
+    void expectNoLostContextBuffers(Scene& scene, const std::string& when){
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        size_t lost = 0;
+        for (int i = 0; i < (int)meshes->size(); i++){
+            MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int b = 0; b < mesh.numExternalBuffers; b++){
+                const BufferRender& render = *mesh.eBuffers[b].getRender();
+                if (render.shared && render.shared->context != SystemRender::getContextId())
+                    lost++;
+            }
+        }
+        EXPECT_EQ(lost, 0u) << when << ": mesh buffers still bound to a GPU buffer of the lost context";
+    }
+
+}
+
+// #900: a visit whose models' CPU copies were released, the view lost and back with no load in
+// between: every mesh reads its file again (once per file, whatever the Models sharing it), and
+// draws its own bytes through one GPU buffer per range again; a second loss in a row too
+TEST_F(ModelCpuDataGpu, ReleasedModelsDrawAgainAfterAViewLoss){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+    const size_t gpuBuffers = MeshBufferPool::getBufferCount();
+    const size_t reads = ModelCpuData::getRereadCount();
+
+    ModelCpuDataViewLoss::loseTheView();
+    ModelCpuDataViewLoss::expectNoLostContextBuffers(shown->scene, "as the view comes back");
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    expectOwnSources(*shown, files, "after the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "after the view loss";
+    EXPECT_EQ(ModelCpuData::getRereadCount() - reads, (size_t)kCircuitFiles.size()) << "each file read again once";
+    EXPECT_EQ(MeshBufferPool::getBufferCount(), gpuBuffers) << "one GPU buffer per range, shared by every Model of the file";
+
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    expectOwnSources(*shown, files, "after a second view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "after a second view loss";
+    EXPECT_EQ(MeshBufferPool::getBufferCount(), gpuBuffers);
+
+    leaveVisit(shown);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// #900: Models made after the view came back, over parses still released, and a visit loading as
+// the view goes
+TEST_F(ModelCpuDataGpu, ModelsMadeAroundAViewLossDrawTheirOwnBytes){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+
+    // made before any frame of the new view, over copies already shown
+    ModelCpuDataViewLoss::loseTheView();
+    for (int f = 0; f < (int)visitFileTable().size(); f++)
+        ASSERT_TRUE(shown->add(f, 0));
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    expectOwnSources(*shown, files, "Models made after the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "Models made after the view loss";
+
+    // the next visit loads, and the view goes before it uploaded
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    auto next = std::make_unique<VisitScene>();
+    ASSERT_TRUE(next->load(1));
+    Engine::setScene(&next->scene);
+    leaveVisit(shown);
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(next->settle()) << log.describeErrors();
+    expectOwnSources(*next, files, "a visit loaded across the view loss");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "a visit loaded across the view loss";
+
+    leaveVisit(next);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// #900: a released model's file gone when the view comes back: said once, its meshes not drawn and
+// not tried every frame, the other files' drawn; loaded again once the file is back
+TEST_F(ModelCpuDataGpu, AFileGoneAfterAViewLossIsSaidOnceAndLoadsAgainLater){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+
+    const std::string turn = files.paths[1];
+    std::string bytes;
+    {
+        std::ifstream in(turn, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    ASSERT_FALSE(bytes.empty());
+    std::remove(turn.c_str());
+
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(shown->settle()) << "a mesh whose file is gone keeps the scene loading";
+    const size_t said = log.errors().size();
+    EXPECT_GT(said, 0u);
+    for (const TestSystem::LogEntry& entry : log.errors())
+        EXPECT_NE(entry.message.find("visit_turn"), std::string::npos) << entry.message;
+    GpuEnvironment::drawFrames(20);
+    EXPECT_EQ(log.errors().size(), said) << "said again every frame:\n" << log.describeErrors();
+    EXPECT_GT(differingPixels(reference, frame()), 0u) << "the turn pieces are not drawn";
+
+    // the file back and its Models loaded again (a scene entered again)
+    std::ofstream(turn, std::ios::binary) << bytes;
+    ModelPool::invalidate(MeshSystem::getModelFilenameKey(visitAsset(1)));
+    for (size_t m = 0; m < shown->models.size(); m++){
+        if (shown->models[m].file == 1){
+            ASSERT_TRUE(shown->remake(m));
+        }
+    }
+    ASSERT_TRUE(shown->settle());
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "loaded again";
+    EXPECT_EQ(log.errors().size(), said);
+    leaveVisit(shown);
+}
+
+// #900 opt-in measurement (--gtest_also_run_disabled_tests): what a view loss costs 2000 Models of
+// one file to draw again, with the CPU copies kept and released ([bench] lines)
+TEST_F(ModelCpuDataGpu, DISABLED_ViewLossRestoreCost){
+    JASPER_REQUIRE_GPU();
+    for (bool release : {false, true}){
+        visitFileTable() = {{"straight", 1, 16, 2000}};
+        VisitFiles files;
+        ASSERT_TRUE(files.write());
+        Engine::removeScene(&scene);
+        auto shown = std::make_unique<VisitScene>();
+        auto start = std::chrono::steady_clock::now();
+        ASSERT_TRUE(shown->load(0));
+        Engine::setScene(&shown->scene);
+        ASSERT_TRUE(shown->settle());
+        const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (release)
+            ModelCpuData::update(Engine::getSceneLayers(), true);
+        const size_t reads = ModelCpuData::getRereadCount();
+        start = std::chrono::steady_clock::now();
+        ModelCpuDataViewLoss::loseTheView();
+        ASSERT_TRUE(shown->settle());
+        const double restoreMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        std::printf("[bench] 2000 Models of one file, copies %s: first load %.0f ms, view loss to drawn %.0f ms (%.3f ms a Model), "
+                    "%zu shared GPU buffers, %zu file(s) read again\n", release ? "released" : "kept", loadMs, restoreMs, restoreMs / 2000.0,
+                    MeshBufferPool::getBufferCount(), ModelCpuData::getRereadCount() - reads);
+        leaveVisit(shown);
+        ModelCpuData::clear();
+    }
+    visitFileTable() = kCircuitFiles;
+}
+
+// #900, #347: a scene off the engine when the view goes (a script or a transition keeps it), and
+// added back after: with the CPU copies kept and released, it holds no GPU object of the lost
+// context and draws its own bytes
+class ModelCpuDataDetachedGpu : public ModelCpuDataGpu, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(ModelCpuDataDetachedGpu, ASceneOffTheEngineAcrossAViewLossDrawsItsOwnBytes){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    const bool keep = GetParam();
+    visitFileTable() = kCircuitFiles;
+    VisitFiles files;
+    files.keepCpuData = keep;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto kept = std::make_unique<VisitScene>();
+    ASSERT_TRUE(kept->load(1));
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle());
+    const std::vector<uint8_t> reference = frame();
+    ModelCpuData::update(Engine::getSceneLayers(), true);
+    if (keep){
+        EXPECT_EQ(ModelCpuData::getReleasedBytes(), 0u);
+    }else{
+        ASSERT_GT(ModelCpuData::getReleasedBytes(), 0u);
+    }
+    // off the engine, alive; another scene shown
+    Engine::removeScene(&kept->scene);
+    VisitScene other;
+    Engine::setScene(&other.scene);
+    GpuEnvironment::drawFrames(2);
+
+    ModelCpuDataViewLoss::loseTheView();
+    GpuEnvironment::drawFrames(2);
+    Engine::removeScene(&other.scene);
+    Engine::setScene(&kept->scene);
+    ASSERT_TRUE(kept->settle()) << log.describeErrors();
+    ModelCpuDataViewLoss::expectNoLostContextBuffers(kept->scene, "added back after the view loss");
+    expectOwnSources(*kept, files, keep ? "copies kept, added back" : "copies released, added back");
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << (keep ? "copies kept" : "copies released");
+    leaveVisit(kept);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+INSTANTIATE_TEST_SUITE_P(CpuCopies, ModelCpuDataDetachedGpu, ::testing::Values(true, false),
+                         [](const ::testing::TestParamInfo<bool>& info){ return info.param ? std::string("Kept") : std::string("Released"); });
+
 // #347 lead (2): a scene of released models kept off the screen across a view loss (Android drops
 // the EGL context) draws its own bytes, not a handle of the lost context that names another
 // buffer in the new one
@@ -817,6 +1080,34 @@ TEST_F(ModelCpuDataGpu, AVisitKeptOffTheScreenDrawsItsOwnBytesAfterAViewLoss){
     leaveVisit(kept);
     leaveVisit(shown);
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// A glTF image's pooled pixels go once its GPU texture is made (TextureDataPool's generator makes
+// them again from the model). A view loss drops the GPU texture and the pooled entry: the Texture
+// made again after it needs the generator, or the plates draw white. The meshes' CPU copies are
+// kept, so only the image's way back is under test
+TEST_F(ModelCpuDataGpu, AModelsImageDrawsAgainAfterAViewLoss){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    visitFileTable() = {{"painted", 2, 16, 6, true}};
+    VisitFiles files;
+    files.keepCpuData = true;
+    ASSERT_TRUE(files.write());
+    Engine::removeScene(&scene);
+
+    auto shown = std::make_unique<VisitScene>();
+    ASSERT_TRUE(shown->load(0));
+    Engine::setScene(&shown->scene);
+    ASSERT_TRUE(shown->settle());
+    const std::vector<uint8_t> reference = frame();
+
+    ModelCpuDataViewLoss::loseTheView();
+    ASSERT_TRUE(shown->settle()) << log.describeErrors();
+    EXPECT_EQ(differingPixels(reference, frame()), 0u) << "the model's image after the view loss";
+
+    leaveVisit(shown);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+    visitFileTable() = kCircuitFiles;
 }
 
 // AC7: a golden of the cook at Medium, which its source's image matches within the golden's limits

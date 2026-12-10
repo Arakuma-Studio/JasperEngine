@@ -11,6 +11,9 @@
 // which reads the file again and keeps the bytes from then on (a parse is released at most once, so
 // no buffer ever points at freed bytes), as does a later load of the file.
 // The editor never releases, and a project with no released model pays one flag per frame.
+// What was released is CPU state: a view loss (Engine::clearPools) keeps it, so the meshes it
+// makes again read the files back; a file that can no longer give them is said once and its meshes
+// are not drawn (RenderSystem) until it loads again.
 
 #ifndef MODELCPUDATA_H
 #define MODELCPUDATA_H
@@ -49,6 +52,8 @@ namespace jasperengine {
         static uint64_t getReleasedBytes();
         // parses waiting for their meshes to upload
         static size_t getPendingCount();
+        // files read again for released bytes (each one once, whatever the meshes sharing it)
+        static size_t getRereadCount();
 
         // why update last kept a parse's bytes (for a test or a debugger), empty when it did not
         static std::string describeHeld();
