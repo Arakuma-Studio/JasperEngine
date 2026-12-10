@@ -6,7 +6,7 @@
 #include "Scene.h"
 #include "component/AmbienceZoneComponent.h"
 #include "component/AudioReverbZoneComponent.h"
-#include "component/Transform.h"
+#include "audio/Ambience.h"
 #include "math/Ray.h"
 
 #include <algorithm>
@@ -88,22 +88,23 @@ void ZoneGizmos::gather(Scene* scene, const std::vector<Entity>& selected, bool 
     out.clear();
     if (!scene) return;
     for (Entity entity : selected) {
-        if (!scene->isEntityCreated(entity)) continue;
-        const Transform* transform = scene->findComponent<Transform>(entity);
-        if (!transform) continue;
-        const Vector3 scale(std::fabs(transform->worldScale.x), std::fabs(transform->worldScale.y), std::fabs(transform->worldScale.z));
+        // the frame the runtime tests the listener in (Ambience::worldFrame)
+        Vector3 worldPosition, worldScale;
+        Quaternion worldRotation;
+        if (!Ambience::worldFrame(scene, entity, worldPosition, worldRotation, worldScale)) continue;
+        const Vector3 scale(std::fabs(worldScale.x), std::fabs(worldScale.y), std::fabs(worldScale.z));
         if (const AmbienceZoneComponent* zone = scene->findComponent<AmbienceZoneComponent>(entity)) {
             if (zone->shape == AmbienceZoneShape::SPHERE) {
                 // the runtime's test: the radius times the largest scale (in XY in a 2D scene)
                 const float largest = flat ? std::max(scale.x, scale.y) : std::max(scale.x, std::max(scale.y, scale.z));
                 const float radius = std::max(0.0f, zoneFinite(zone->radius)) * largest;
-                zoneSphere(out, entity, ZoneGizmoKind::AmbienceSphere, transform->worldPosition, radius, largest, flat, ZONE_AMBIENCE_COLOR);
+                zoneSphere(out, entity, ZoneGizmoKind::AmbienceSphere, worldPosition, radius, largest, flat, ZONE_AMBIENCE_COLOR);
             } else {
                 ZoneGizmoShape shape;
                 shape.entity = entity;
                 shape.kind = ZoneGizmoKind::AmbienceBox;
-                shape.center = transform->worldPosition;
-                shape.rotation = transform->worldRotation;
+                shape.center = worldPosition;
+                shape.rotation = worldRotation;
                 shape.half = Vector3(std::fabs(zoneFinite(zone->size.x)) * scale.x, std::fabs(zoneFinite(zone->size.y)) * scale.y,
                                      std::fabs(zoneFinite(zone->size.z)) * scale.z) * 0.5f;
                 shape.color = ZONE_AMBIENCE_COLOR;
@@ -129,8 +130,8 @@ void ZoneGizmos::gather(Scene* scene, const std::vector<Entity>& selected, bool 
             // world distances from the GameObject, as S104 measures them (no scale)
             const float inner = std::max(0.0f, zoneFinite(reverb->minDistance));
             const float outer = std::max(inner, zoneFinite(reverb->maxDistance));
-            zoneSphere(out, entity, ZoneGizmoKind::ReverbMin, transform->worldPosition, inner, 1.0f, flat, ZONE_REVERB_MIN_COLOR);
-            zoneSphere(out, entity, ZoneGizmoKind::ReverbMax, transform->worldPosition, outer, 1.0f, flat, ZONE_REVERB_MAX_COLOR);
+            zoneSphere(out, entity, ZoneGizmoKind::ReverbMin, worldPosition, inner, 1.0f, flat, ZONE_REVERB_MIN_COLOR);
+            zoneSphere(out, entity, ZoneGizmoKind::ReverbMax, worldPosition, outer, 1.0f, flat, ZONE_REVERB_MAX_COLOR);
         }
     }
 }

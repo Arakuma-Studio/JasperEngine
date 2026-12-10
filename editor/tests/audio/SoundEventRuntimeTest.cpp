@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "../ScriptDataTestSupport.h"
+#include "support/EditorTestSupport.h"
 
 #include "Scene.h"
 #include "component/CameraComponent.h"
@@ -36,6 +37,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <string>
@@ -2106,6 +2109,34 @@ TEST_F(AmbienceZoneTest, AnOverridesSnapshotMissingEventAndInstantHandBack) {
     status = Ambience::status();
     EXPECT_EQ(eventStatus(status, b3), nullptr) << "a fade of 0 stops it at once";
     EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Default") << "the snapshot from before comes back";
+}
+
+
+namespace {
+
+    class AmbienceBench : public AmbienceZoneTest {};
+
+}
+
+// R15, AC12: the pass over 16 zones holding the listener, 4 of them needing line of sight, the best playing
+// two looping beds: its cost a frame once they play (enforced under JASPER_TEST_PERF_SLACK, printed otherwise)
+TEST_F(AmbienceBench, SixteenZonesPerFrame) {
+    const std::string b1 = bed("b1.soundevent"), b2 = bed("b2.soundevent");
+    for (int i = 0; i < 16; i++) {
+        const Entity entity = zone(Vector3((float)i, 0.0f, 0.0f), 100.0f, i, {b1, b2}, 0.5f);
+        scene->getComponent<AmbienceZoneComponent>(entity).requireLineOfSight = i % 4 == 0;
+    }
+    run(0.6);
+    ASSERT_EQ(Ambience::status().events.size(), 2u) << "the best zone's two beds play";
+    using Clock = std::chrono::steady_clock;
+    const int frames = 2000;
+    const auto start = Clock::now();
+    for (int i = 0; i < frames; i++) Ambience::update(scene, 0.0001);
+    const double perFrame = std::chrono::duration<double>(Clock::now() - start).count() / frames * 1e6;
+    std::printf("[bench] Ambience pass, 16 zones: %.2f us a frame\n", perFrame);
+    if (const double slack = editor::test::perfSlack(); slack > 0.0) {
+        EXPECT_LE(perFrame, 20.0 * slack);
+    }
 }
 
 }  // namespace SoundEventRuntimeTest_cpp

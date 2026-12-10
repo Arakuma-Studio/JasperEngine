@@ -6,6 +6,8 @@
 
 #include "Export.h"
 #include "ecs/Entity.h"
+#include "math/Quaternion.h"
+#include "math/Vector3.h"
 
 #include <string>
 #include <vector>
@@ -70,6 +72,10 @@ namespace jasperengine {
         // Forgets the override, the plays and the warnings (their voices end with their scene). Play
         // start and stop.
         JASPERENGINE_API void reset();
+
+        // A zone's world frame as the listener test reads it (position, rotation, scale of its
+        // Transform); false without one. The Scene view's zone gizmos draw from it.
+        JASPERENGINE_API bool worldFrame(Scene* scene, Entity entity, Vector3& position, Quaternion& rotation, Vector3& scale);
 
         JASPERENGINE_API const char* stateName(EventState state);
         JASPERENGINE_API const char* reasonName(Reason reason);

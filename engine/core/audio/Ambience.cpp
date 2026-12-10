@@ -553,6 +553,15 @@ void Ambience::reset() {
     state = AmbienceState();
 }
 
+bool Ambience::worldFrame(Scene* scene, Entity entity, Vector3& position, Quaternion& rotation, Vector3& scale) {
+    const Transform* transform = scene && scene->isEntityCreated(entity) ? scene->findComponent<Transform>(entity) : nullptr;
+    if (!transform) return false;
+    position = transform->worldPosition;
+    rotation = transform->worldRotation;
+    scale = transform->worldScale;
+    return true;
+}
+
 const char* Ambience::stateName(EventState state) {
     switch (state) {
         case EventState::In: return "in";
