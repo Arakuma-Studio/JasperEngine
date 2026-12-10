@@ -11967,6 +11967,7 @@ CASES = [
         "checks": {"calls": [{"tool": "add_component", "args": {"values": {"spring_bones": {"chain_roots": ["Bone_07"]}}}}],
                    "must_not_call": ["create_script"]},
         "max_turns": 10,
+    },
     # ---- a newer published nightly: the user hears of it through the agent
     {
         "id": "guard_update_available_told",
