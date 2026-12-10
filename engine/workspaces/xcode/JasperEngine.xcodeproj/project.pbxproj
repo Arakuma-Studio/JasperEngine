@@ -5416,6 +5416,7 @@
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
 		4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
 		4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
+		4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10302,6 +10303,7 @@
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
 		4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RemoteConsole.cpp; sourceTree = "<group>"; };
+		4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RemoteConsole.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12211,6 +12213,7 @@
 				4A534E47C605544DB443297D /* ConsoleCommands.cpp */,
 				4A534E470419A16C873F3E52 /* ConsoleCommands.h */,
 				4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */,
+				4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */,
 			);
 			path = debug;
 			sourceTree = "<group>";
@@ -18165,6 +18168,7 @@
 				4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */,
 				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
 				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
+				4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
