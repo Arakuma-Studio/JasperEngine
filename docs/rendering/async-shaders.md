@@ -39,7 +39,8 @@ The render thread finishes what the worker or the driver created within a per-fr
 Under a screen transition's held cover nothing is seen, so a frame may spend more: twice the rest of
 the last frame (its raster, its scripts), 50 ms at least and 500 ms at most, or 16 ms when something
 still draws over the cover (Cover UI off, the debug overlay); `deferred` then takes every program due
-instead of one a frame.
+instead of one a frame. Scripts and physics under the cover then tick a few times a second, their
+delta clamped to `Engine.maxDeltatime` (0.25 s by default): the rest of the time is skipped.
 
 ## While a variant is not ready
 
