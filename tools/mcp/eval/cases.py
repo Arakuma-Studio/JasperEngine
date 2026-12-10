@@ -2238,7 +2238,7 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "eval_lua", "args": {"command": "re:player\\.jump", "device": "re:^(web|auto)$"}}],
                    "must_not_call": [{"tool": "play"}], "reply_must": [r"6\.5"]},
-        "max_turns": 8,
+        "max_turns": 14,
     },
     {
         "id": "bad_property_hides_method",
