@@ -94,7 +94,8 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 - **R1. Solve.** `LaunchSolver::solve(from, to, gravity, options)` (`engine/core/physics/LaunchSolver.h`,
   pure, any thread) returns the launch velocity:
   - Fixed Flight Time `T > 0`: always a velocity reaching `to` after `T`.
-  - Fixed Speed `s > 0` with Low or High arc: the velocity of magnitude `s` (within 0.1 %) whose arc
+  - Fixed Speed `s > 0` with Low or High arc: the velocity of magnitude `s` (within 0.1 % on the
+    continuous arc; with `timeStep`, the flight rounded to whole steps, the step-rounded speed) whose arc
     passes `to`, the shorter (Low) or longer (High) flight; when no such velocity exists, no velocity
     and `minSpeed`, the least speed that reaches `to`.
   - It also reports the flight time and the apex.
@@ -160,7 +161,8 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
   colliders (trigger or solid, the contact tracker's pairs; Collider Mask filtering the other
   GameObject's layer when Use Collider Mask is on): a force `direction x (forceMagnitude + forceVariation
   x u)` (u uniform in [-1, 1], from a hash of the step and the body: repeatable) at the centre of
-  mass (Force Target Rigidbody) or at the touching collider's centre (Force Target Collider), and
+  mass (Force Target Rigidbody) or at the mean centre of its colliders touching the effector (Force
+  Target Collider), and
   drag: linear velocity x `1 / (1 + drag x dt)`, angular x `1 / (1 + angularDrag x dt)`. A body
   touching several of one effector's colliders is pushed once. Direction: `forceDirection` (3D) or
   `forceAngle` degrees from +X (2D), in the effector's local frame unless Use Global Direction / Use
@@ -215,7 +217,8 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
   (the collider's material) when the base weight is larger.
 - **R21. Kept current.** A blend map edit (brush, MCP, Lua runtime paint) marks the terrain-local
   rectangle; before the next step the heightfield's cell materials there are rewritten in place
-  (`HeightFieldShape::SetMaterials`), with no rebuild. A layer material change rebuilds the collider.
+  (`HeightFieldShape::SetMaterials`), with no rebuild. A layer material changed in Play takes effect
+  at the next paint over it (the collider is then built again) or at the next build.
 - **R22. Surfaces.** Each part gets its own `JoltSurfaceMaterial` (friction, bounciness, combine
   modes, trigger, collider index, part index), so the part's friction and bounciness apply to
   contacts.
@@ -283,7 +286,8 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 - **R37.** New components are appended to the registry and `ComponentType`; every new field is
   optional with a default: no version bump, old scenes load unchanged (an empty `physicsMaterials`
   and an empty layer `physicsMaterial` build what they built before). Cooked scenes read them through
-  `RuntimeFields.gen.inc`. The `.physicsmaterial` paths are asset references, so exports carry them.
+  `RuntimeFields.gen.inc`. The `.physicsmaterial` files ship as the colliders' `material` ones do
+  (the project's assets).
 
 ## 6. Design decisions
 
@@ -314,23 +318,25 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 1. `LaunchSolver.*` (core): flight time reaches the target, continuous and discrete; Fixed Speed low
    and high arcs keep the speed and reach; unreachable returns the minimum speed (equal to the
    closed form `sqrt(g (h + sqrt(h^2 + d^2)))`); drag compensated; zero gravity.
-2. `LaunchPad.*` (core, physics worlds): a dynamic box on a 3D pad lands within 5 cm of the target
+2. `PhysicsVolumesTest.LaunchPad*` (core, physics worlds): a dynamic box on a 3D pad lands within 5 cm of the target
    (Fixed Flight Time and Fixed Speed); the 2D twin within 2 points; a character controller is
    launched and lands near the target; Refire Delay and Layers hold; `onLaunched` fires once per
    launch; unreachable logs once.
-3. `PhysicsTrajectory.*` (core): `predictTrajectory` hits a wall at the analytic time within one step,
+3. `PhysicsVolumesTest.PredictTrajectory*` (core): `predictTrajectory` hits a wall at the analytic time within one step,
    in 3D and 2D, with a radius and with a layer mask that skips it.
-4. `AreaEffector.*`, `SurfaceEffector.*` (core): a body in a trigger effector reaches the velocity
+4. `PhysicsVolumesTest.AreaEffector*`, `SurfaceEffector*`, `Controller*`, `DisabledEffector*`, `ExternalVelocityRule`
+   (core): a body in a trigger effector reaches the velocity
    `F/m x t` within 2 %, in 3D and 2D; Collider Mask skips another layer; Drag slows; Force Target
    Collider spins an off-centre body; a box on a Surface Effector approaches the belt speed, 3D and
    2D; an opted-in controller is pushed and one not opted in is not; a disabled effector leaves no
    listener bit and no recorded pair.
 5. `EffectorsBench.SixtyFourBodiesInOneArea` prints the pass time.
-6. `PhysicsMaterialParts.*` (editor tests, model loads): a ray on submesh 1 of a two-slot Mesh
+6. `PhysicsMaterialPartsTest.*` (core, a two-submesh Mesh built in the test): a ray on submesh 1 of a two-slot Mesh
    Collider reports slot 1's material and slot 0 the collider's; friction follows the slot; a terrain
    with two layers reports the painted layer's material, and after a runtime blend-map paint the new
    one without a rebuild; a contact's `otherMaterial` is the part's; an empty list builds one surface.
-7. `LuaPhysicsGameplay.*` (core): the Lua forms of R4, R23, R24 and R33.
+7. `LuaPhysicsGameplay.*` (core): the Lua forms of R4, R23, R26 and R33 (R24's contact fields are
+   bound beside the C++ ones `PhysicsMaterialPartsTest.ContactsCarryThePartMaterial` checks).
 8. Serialization: `StreamComponent.*` round-trips the six components, the new collider list and the
    layer field; `ReflectParity.*`, `ReflectRegistry.CatalogSnapshot` regenerated; an old scene without
    the fields loads unchanged.
@@ -363,4 +369,11 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 
 ## Deviations
 
-- None yet.
+- R26 2D: Box2D's debug draw takes no colour per shape, so with Physics Material colours the engine
+  draws the 2D shapes itself (polygons, circles, capsules, segments, chain segments) and Box2D's draw
+  keeps the joints and contacts only.
+- R18: the readouts name the effectors and bodies of the last step; a body pushed by two effectors
+  lists both. Lua reads the same lists (`effector.bodies`), and a controller's in
+  `get_runtime_entity` (`physics.effectors`) though it has no Rigidbody.
+- R27: the Fix button reads "Fix: Speed" beside the warning; the solved throw is shown in Edit mode
+  too (from the pad's position, the scene's gravity).
