@@ -1865,6 +1865,7 @@ void LuaBinding::registerClasses(lua_State *L){
     registerTilemapClasses(L);
     registerLevelClasses(L);
     registerCrashClasses(L);
+    registerBundleClasses(L);
     registerDataAssetClasses(L);
     registerInputRecordingClasses(L);
     registerLocalizationClasses(L);
@@ -1909,7 +1910,20 @@ static int luaPrint(lua_State* L){
     return 0;
 }
 
+namespace {
+    void (*luaScriptErrorObserver)() = nullptr;
+}
+
+void LuaBinding::setScriptErrorObserver(void (*observer)()){
+    luaScriptErrorObserver = observer;
+}
+
+void LuaBinding::notifyScriptError(){
+    if (luaScriptErrorObserver) luaScriptErrorObserver();
+}
+
 void LuaBinding::logLuaError(const char* format, ...){
+    notifyScriptError();
     LogCategory& category = logCategoryLua();
     if (!Logger::shouldLog(LogLevel::Error, category)) return;
     char buffer[2048];

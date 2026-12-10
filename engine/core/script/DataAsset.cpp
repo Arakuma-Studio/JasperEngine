@@ -510,12 +510,23 @@ const DataAsset::Index& DataAsset::index() {
         state.index = state.provider();
         return state.index;
     }
+    // one copy per mounted bundle, oldest first (content bundles R26): a class takes the newest
+    // copy's module and every copy's assets; an enum the newest copy's file
     ContentFiles::readIndex(INDEX_FILE, [&state](const std::string& text) {
         std::string error;
-        if (!decodeIndex(text, state.index, &error)) {
-            Log::warn("Data Assets: %s does not read (%s): no data class is known", INDEX_FILE, error.c_str());
-            state.index = Index();
+        Index copy;
+        if (!decodeIndex(text, copy, &error)) {
+            Log::warn("Data Assets: a copy of %s does not read (%s): its data classes are not known", INDEX_FILE, error.c_str());
+            return;
         }
+        for (auto& [name, info] : copy.classes) {
+            ClassInfo& merged = state.index.classes[name];
+            merged.module = info.module;
+            merged.assets.insert(merged.assets.end(), info.assets.begin(), info.assets.end());
+            std::sort(merged.assets.begin(), merged.assets.end());
+            merged.assets.erase(std::unique(merged.assets.begin(), merged.assets.end()), merged.assets.end());
+        }
+        for (auto& [name, file] : copy.enums) state.index.enums[name] = file;
     });
     return state.index;
 }

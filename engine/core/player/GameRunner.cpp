@@ -8,10 +8,12 @@
 #include "Scene.h"
 #include "Screen.h"
 #include "System.h"
+#include "bundle/BundleRuntime.h"
 #include "debug/ConsoleCommands.h"
 #include "debug/DebugOverlay.h"
 #include "device/Device.h"
 #include "input/InputActions.h"
+#include "io/ContentFiles.h"
 #include "io/Data.h"
 #include "io/StrippedAssets.h"
 #include "localization/Localization.h"
@@ -148,11 +150,17 @@ namespace {
         }
     }
 
-    // a prefab's cooked bytes, read once
+    // a prefab's cooked bytes, read once per content generation: a mounted bundle may serve a
+    // newer copy of the file (content bundles R26)
     std::shared_ptr<const std::vector<uint8_t>> prefabBytes(const std::string& path) {
         static std::mutex mutex;
         static std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>> cache;
+        static uint64_t cacheGeneration = 0;
         std::lock_guard<std::mutex> lock(mutex);
+        if (cacheGeneration != ContentFiles::generation()) {
+            cache.clear();
+            cacheGeneration = ContentFiles::generation();
+        }
         auto it = cache.find(path);
         if (it != cache.end()) return it->second;
         Data data;
@@ -185,6 +193,71 @@ namespace {
 
     bool resolveBuildMode(PlayerConfig::BuildMode mode) {
         return mode == PlayerConfig::BuildMode::Always || (mode == PlayerConfig::BuildMode::Development && Engine::isDevelopmentBuild());
+    }
+
+    void registerSceneStack(const GameScene& scene, const std::string& contentUrl) {
+        const GameScene stack = scene;
+        SceneManager::registerScene(stack.id, stack.name, [stack]() { loadStack(stack); }, [stack]() { setupStack(stack); }, stack.active,
+                                    [path = contentUrl + stack.file]() { return CookedSceneLoader::sceneResources(path); });
+    }
+
+    void registerPrefabEntry(const GamePrefab& prefab, const std::string& contentUrl) {
+        const std::string path = contentUrl + prefab.file;
+        PrefabManager::registerPrefab(prefab.guid, prefab.name, [path](Scene* scene, Entity root) {
+            const auto bytes = prefabBytes(path);
+            std::string error;
+            if (bytes->empty() || !CookedSceneLoader::instantiatePrefab(scene, root, *bytes, nullptr, &error)) {
+                Log::error("Prefab %s: %s", path.c_str(), bytes->empty() ? "cannot be read" : error.c_str());
+                return false;
+            }
+            return true;
+        });
+    }
+
+    // a scene or prefab of a bundle file, in place of game.json's of that id or GUID
+    void mergeBundleContent(PlayerConfig& game, const std::vector<GameScene>& scenes, const std::vector<GamePrefab>& prefabs) {
+        for (const GameScene& scene : scenes) {
+            auto it = std::find_if(game.scenes.begin(), game.scenes.end(), [&](const GameScene& other) { return other.id == scene.id; });
+            if (it != game.scenes.end()) *it = scene;
+            else game.scenes.push_back(scene);
+        }
+        for (const GamePrefab& prefab : prefabs) {
+            auto it = std::find_if(game.prefabs.begin(), game.prefabs.end(), [&](const GamePrefab& other) { return other.guid == prefab.guid; });
+            if (it != game.prefabs.end()) *it = prefab;
+            else game.prefabs.push_back(prefab);
+        }
+    }
+
+    // Content bundles (docs/specs/content-bundles.md R15 to R18, R34): mounted before anything
+    // reads the game's content; the settings of the newest active bundle, its scenes and prefabs,
+    // and the active base's start scene go into the running game's config
+    void startBundles(RunningGame& state) {
+        bundle::BundleStartOptions options;
+#if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
+        options.allowUnsigned = RunControl::options().allowUnsignedBundles;
+#endif
+        if (bool (*has)(const char*) = state.hooks.hasScriptClass) options.hasScriptClass = [has](const std::string& name) { return has(name.c_str()); };
+        options.registerContent = &registerContent;
+        options.applyUpdates = state.game.applyUpdates;
+        options.localization = state.game.localization;
+        const bundle::BundleStart started = bundle::BundleRuntime::start(options);
+        if (!started.active) return;
+        if (!started.settings.is_null()) {
+            // R18: game.json's fields but the scene and prefab lists and the start scene, which
+            // only the build and its base carry
+            nlohmann::json merged = started.settings;
+            const nlohmann::json own = state.game.toJson();
+            for (const char* key : {"scenes", "prefabs", "startScene"}) {
+                if (own.contains(key)) merged[key] = own[key];
+                else merged.erase(key);
+            }
+            PlayerConfig newest;
+            std::string error;
+            if (PlayerConfig::fromJson(merged, newest, error)) state.game = std::move(newest);
+            else Log::error("Bundles: the settings of the newest bundle do not read (%s): game.json's apply", error.c_str());
+        }
+        mergeBundleContent(state.game, started.scenes, started.prefabs);
+        if (started.startScene != 0) state.game.startScene = started.startScene;
     }
 
 }
@@ -351,39 +424,37 @@ void runGame(const PlayerConfig& game, const ProjectHooks& hooks, const std::str
     state.game = game;
     state.hooks = hooks;
     state.contentUrl = contentUrl;
+    // a build's own content only: a project's build reads the editor's cooked folder
+    if (contentUrl == "content://") startBundles(state);
+    const PlayerConfig& config = state.game;
 
-    applySettings(game);
+    applySettings(config);
+    // R48: the String Tables of every active bundle (nothing without a bundle file)
+    bundle::BundleRuntime::applyLocalization(config.localization);
 
-    for (const GameScene& scene : game.scenes) {
-        const GameScene stack = scene;
-        SceneManager::registerScene(stack.id, stack.name, [stack]() { loadStack(stack); }, [stack]() { setupStack(stack); }, stack.active,
-                                    [path = contentUrl + stack.file]() { return CookedSceneLoader::sceneResources(path); });
-    }
-    for (const GamePrefab& prefab : game.prefabs) {
-        const std::string path = contentUrl + prefab.file;
-        PrefabManager::registerPrefab(prefab.guid, prefab.name, [path](Scene* scene, Entity root) {
-            const auto bytes = prefabBytes(path);
-            std::string error;
-            if (bytes->empty() || !CookedSceneLoader::instantiatePrefab(scene, root, *bytes, nullptr, &error)) {
-                Log::error("Prefab %s: %s", path.c_str(), bytes->empty() ? "cannot be read" : error.c_str());
-                return false;
-            }
-            return true;
-        });
-    }
+    for (const GameScene& scene : config.scenes) registerSceneStack(scene, contentUrl);
+    for (const GamePrefab& prefab : config.prefabs) registerPrefabEntry(prefab, contentUrl);
     // the C++ scripts of the GameObjects scripts instantiate, destroy and move to another scene
     if (hooks.initEntityScripts || hooks.cleanupEntityScripts) ObjectManager::setCppScriptHooks(hooks.initEntityScripts, hooks.cleanupEntityScripts);
     if (hooks.moveEntityScripts) ObjectManager::setCppScriptMoveHook(hooks.moveEntityScripts);
 
-    if (game.asyncLoading) Engine::setAsyncLoading(true);
-    if (game.loadingScene != 0 && game.findScene(game.loadingScene)) SceneManager::setLoadingScene(game.loadingScene);
-    if (game.loadingDelay != 0.0f) SceneManager::setLoadingDelay(game.loadingDelay);
-    if (game.loadingTimeout != 5.0f) SceneManager::setLoadingTimeout(game.loadingTimeout);
+    if (config.asyncLoading) Engine::setAsyncLoading(true);
+    if (config.loadingScene != 0 && config.findScene(config.loadingScene)) SceneManager::setLoadingScene(config.loadingScene);
+    if (config.loadingDelay != 0.0f) SceneManager::setLoadingDelay(config.loadingDelay);
+    if (config.loadingTimeout != 5.0f) SceneManager::setLoadingTimeout(config.loadingTimeout);
 
     const std::string& requested = RunControl::options().scene;
-    const GameScene* start = requested.empty() ? game.findScene(game.startScene) : game.findScene(requested);
-    if (!start && !game.scenes.empty()) start = &game.scenes.front();
+    const GameScene* start = requested.empty() ? config.findScene(config.startScene) : config.findScene(requested);
+    if (!start && !config.scenes.empty()) start = &config.scenes.front();
     if (start) SceneManager::loadScene(start->id);
+}
+
+void registerContent(const std::vector<GameScene>& scenes, const std::vector<GamePrefab>& prefabs) {
+    RunningGame& state = running();
+    // setupStack and loadStack find them in the running game's list, as game.json's
+    mergeBundleContent(state.game, scenes, prefabs);
+    for (const GameScene& scene : scenes) registerSceneStack(scene, state.contentUrl);
+    for (const GamePrefab& prefab : prefabs) registerPrefabEntry(prefab, state.contentUrl);
 }
 
 void endGame() {
@@ -401,6 +472,8 @@ void endGame() {
     PrefabManager::clearAll();
     ObjectManager::clearAll();
     state = RunningGame();
+    // the mounted bundles go with the game (a relaunch in the same process mounts them again)
+    bundle::BundleRuntime::end();
 }
 
 }  // namespace jasperengine::player

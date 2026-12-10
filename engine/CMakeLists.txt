@@ -1528,7 +1528,12 @@ set(JASPERENGINE_SRCS
     core/PlatformConfig.cpp
     core/bundle/BundleCatalog.cpp
     core/bundle/BundleCatalogFile.cpp
+    core/bundle/BundleContentCipher.cpp
+    core/bundle/BundleContentLayer.cpp
     core/bundle/BundleManifest.cpp
+    core/bundle/BundleRuntime.cpp
+    core/bundle/Bundles.cpp
+    core/bundle/BundleSources.cpp
     core/bundle/BundleState.cpp
     core/bundle/BundleTable.cpp
     core/player/ContentManifest.cpp
@@ -2030,6 +2035,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/ActionClassesLua.cpp
     core/script/binding/CoreClassesLua.cpp
     core/script/binding/PhysicsQueryLua.cpp
+    core/script/binding/BundleClassesLua.cpp
     core/script/binding/CrashClassesLua.cpp
     core/script/binding/DataAssetClassesLua.cpp
     core/script/binding/LocalizationClassesLua.cpp

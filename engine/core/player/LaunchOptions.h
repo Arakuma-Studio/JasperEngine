@@ -29,6 +29,9 @@ namespace jasperengine::player {
         bool silentAudio = false;
         bool failOnError = false;
         bool verifyContent = false;
+        // content bundles R28: a Development Build mounts unsigned bundle files (a release player
+        // ignores it)
+        bool allowUnsignedBundles = false;
         // 0: run until the game quits
         uint64_t quitAfter = 0;
         // 0: the last frame before quitting

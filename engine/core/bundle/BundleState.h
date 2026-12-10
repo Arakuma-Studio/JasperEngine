@@ -46,7 +46,7 @@ namespace jasperengine::bundle {
     };
 
     // A file of data://bundles/ whose envelope was read
-    struct BundleFile {
+    struct BundleStateFile {
         BundleFileId id;
         std::string file;   // its file name in the bundles folder
     };
@@ -78,8 +78,8 @@ namespace jasperengine::bundle {
     };
 
     struct StartCheck {
-        std::vector<BundleFile> usable;
-        std::vector<BundleFile> disabled;
+        std::vector<BundleStateFile> usable;
+        std::vector<BundleStateFile> disabled;
         // the previous start ended uncleanly with these on probation: each counted a failed start
         std::vector<BundleFileId> failedInPreviousStart;
         // of those, the ones that reached kFailedStartsToDisable now
@@ -134,10 +134,10 @@ namespace jasperengine::bundle {
         // whose envelope was read. Resolves the previous start (it counts as failed when it is
         // still written down), forgets records of files that are gone, and splits `present`
         // into the usable files and the disabled ones.
-        StartCheck checkStart(const std::vector<BundleFile>& present);
+        StartCheck checkStart(const std::vector<BundleStateFile>& present);
         // Before mounting: `active` are the usable files the player mounts now. Those not seen
         // healthy are on probation for this start, which is written down before it returns.
-        StartBegin beginStart(const std::vector<BundleFile>& active);
+        StartBegin beginStart(const std::vector<BundleStateFile>& active);
 
         // The start scene finished loading: the healthy window starts
         void onStartSceneLoaded(double now);
@@ -196,7 +196,7 @@ namespace jasperengine::bundle {
         bool dirty = false;
 
         // this session
-        std::vector<BundleFile> present;
+        std::vector<BundleStateFile> present;
         std::vector<BundleFileId> probation;
         Phase phase = Phase::Idle;
         std::optional<double> sceneLoadedAt;

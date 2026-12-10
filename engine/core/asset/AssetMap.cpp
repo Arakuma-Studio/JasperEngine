@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 using namespace jasperengine;
@@ -95,14 +96,40 @@ namespace {
         mapContentGeneration = ContentFiles::generation();
         loaded = LoadedMap();
         const std::string path = std::string("asset://") + AssetMap::fileName;
-        const size_t copies = ContentFiles::readIndex(path, [](const std::string& text) {
-            if (!parse(std::vector<uint8_t>(text.begin(), text.end()), loaded)) {
+        // one copy per mounted bundle, oldest first (content bundles R26): a GUID takes the newest
+        // copy's record. One copy (every game without bundles) is used as it is
+        std::vector<std::string> copies;
+        ContentFiles::readIndex(path, [&copies](const std::string& text) { copies.push_back(text); });
+        if (copies.empty()) {
+            Log::warn("No %s in this build: Asset GUID queries find nothing", AssetMap::fileName);
+            return;
+        }
+        if (copies.size() == 1) {
+            if (!parse(std::vector<uint8_t>(copies[0].begin(), copies[0].end()), loaded)) {
                 Log::error("%s is malformed: Asset GUID queries find nothing", AssetMap::fileName);
             }
-        });
-        if (copies == 0) {
-            Log::warn("No %s in this build: Asset GUID queries find nothing", AssetMap::fileName);
+            return;
         }
+        std::map<Guid, AssetMap::Entry> merged;
+        for (const std::string& text : copies) {
+            LoadedMap copy;
+            if (!parse(std::vector<uint8_t>(text.begin(), text.end()), copy)) {
+                Log::error("A copy of %s is malformed: its assets' GUIDs are not known", AssetMap::fileName);
+                continue;
+            }
+            for (uint32_t i = 0; i < copy.count; i++) {
+                AssetMap::Entry entry;
+                entry.guid = copy.guidAt(i);
+                entry.type = static_cast<AssetType>(copy.flagsAt(i) & ~formerFlag);
+                entry.former = (copy.flagsAt(i) & formerFlag) != 0;
+                entry.path = copy.pathAt(i);
+                merged[entry.guid] = std::move(entry);
+            }
+        }
+        std::vector<AssetMap::Entry> entries;
+        entries.reserve(merged.size());
+        for (auto& [guid, entry] : merged) entries.push_back(std::move(entry));
+        parse(AssetMap::encode(std::move(entries)), loaded);
     }
 
     void ensurePathIndex() {
