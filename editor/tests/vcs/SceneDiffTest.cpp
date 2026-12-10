@@ -34,7 +34,7 @@ namespace {
                        const std::string& indent = "  ") {
         return indent + "- type: Entity\n" + indent + "  entity: " + std::to_string(id) + "\n" + indent + "  name: " + name + "\n" +
                indent + "  components:\n" + indent + "    transform:\n" + indent + "      position: " + position + "\n" + indent +
-               "      rotation: [1, 0, 0, 0]\n" + indent + "      scale: [1, 1, 1]\n" + extra;
+               "      rotation: {x: 0, y: 0, z: 0, w: 1}\n" + indent + "      scale: [1, 1, 1]\n" + extra;
     }
 
     std::string scene(const std::string& entities, const std::string& settings = "scene:\n  backgroundColor: [0, 0, 0, 1]\n") {
