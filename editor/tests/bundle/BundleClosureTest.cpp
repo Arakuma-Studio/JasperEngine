@@ -89,14 +89,14 @@ namespace {
 
     std::vector<std::string> paths(const BundleContents& contents) {
         std::vector<std::string> out;
-        for (const BundleFile& file : contents.files) out.push_back(file.path);
+        for (const BundleContentFile& file : contents.files) out.push_back(file.path);
         return out;
     }
 
     // a file the bundle must hold; a failure, not a crash, when it does not
-    const BundleFile& fileOf(const BundleContents& contents, const std::string& path) {
-        static const BundleFile none;
-        const BundleFile* file = contents.findFile(path);
+    const BundleContentFile& fileOf(const BundleContents& contents, const std::string& path) {
+        static const BundleContentFile none;
+        const BundleContentFile* file = contents.findFile(path);
         if (!file) ADD_FAILURE() << path << " is not in bundle " << contents.name;
         return file ? *file : none;
     }
@@ -277,7 +277,7 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
         "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
 
     // R3: shared files are in both bundles, each naming the other
-    const BundleFile* shared = a->findFile("assets/textures/shared.png");
+    const BundleContentFile* shared = a->findFile("assets/textures/shared.png");
     ASSERT_NE(shared, nullptr);
     EXPECT_EQ(shared->alsoIn, std::vector<std::string>{"minigame-b"});
     // the dependency index's: a texture a script names from the assets root
@@ -289,7 +289,7 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
     // the settings' files travel in every bundle (R9)
     const BundleContents* base = closure.find("base");
     ASSERT_NE(base, nullptr);
-    const BundleFile* actions = base->findFile("assets/input/game.inputactions");
+    const BundleContentFile* actions = base->findFile("assets/input/game.inputactions");
     ASSERT_NE(actions, nullptr);
     EXPECT_EQ(actions->alsoIn, (std::vector<std::string>{"minigame-a", "minigame-b"}));
     EXPECT_EQ(actions->reason.kind, BundleReasonKind::ProjectSetting);
@@ -356,7 +356,7 @@ TEST_F(BundleClosureTest, ChildScenesPrefabsAndScriptProperties) {
     const BundleContents& a = *closure.find("minigame-a");
     EXPECT_EQ(a.scenes, std::vector<uint32_t>{GAME_A});
     EXPECT_EQ(a.involvedScenes, (std::vector<uint32_t>{GAME_A, GAME_A_HUD}));
-    const BundleFile* hud = a.findFile("GameAHud.scene");
+    const BundleContentFile* hud = a.findFile("GameAHud.scene");
     ASSERT_NE(hud, nullptr);
     EXPECT_EQ(hud->reason.kind, "child_scene");
     EXPECT_EQ(hud->reason.via, "GameA.scene");
@@ -373,7 +373,7 @@ TEST_F(BundleClosureTest, RequireChainsLiteralsAndPatterns) {
     const BundleContents& a = *closure.find("minigame-a");
     const BundleContents& b = *closure.find("minigame-b");
     EXPECT_EQ(a.luaFiles, (std::vector<std::string>{"scripts/games/a/GameA.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
-    const BundleFile* deep = a.findFile("scripts/lua/shared/deep.lua");
+    const BundleContentFile* deep = a.findFile("scripts/lua/shared/deep.lua");
     ASSERT_NE(deep, nullptr);
     EXPECT_EQ(deep->reason.kind, "lua_require");
     EXPECT_EQ(deep->reason.via, "scripts/shared/util.lua");
@@ -382,7 +382,7 @@ TEST_F(BundleClosureTest, RequireChainsLiteralsAndPatterns) {
     EXPECT_EQ(fileOf(a, "assets/ui/a_hud.html").reason.field, "asset://ui/a_hud.html");
     EXPECT_EQ(fileOf(a, "assets/textures/hud.png").reason.kind, "ui_image");
     EXPECT_EQ(fileOf(a, "assets/textures/from_json.png").reason.via, "assets/data/a_levels.json");
-    const BundleFile* hat = a.findFile("assets/Sprites/Hats/red.png");
+    const BundleContentFile* hat = a.findFile("assets/Sprites/Hats/red.png");
     ASSERT_NE(hat, nullptr);
     EXPECT_EQ(hat->reason.kind, BundleReasonKind::Pattern);
     EXPECT_EQ(hat->reason.field, "Sprites/Hats/*.png");

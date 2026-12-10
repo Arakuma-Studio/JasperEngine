@@ -142,7 +142,7 @@ namespace {
     // What one file names, read once and shared by every bundle
     struct BundleFileRefs {
         std::vector<BundleRef> refs;
-        std::vector<LuaPathPattern> unresolved;
+        std::vector<LuaNamedPattern> unresolved;
     };
 
     using BundleScriptMap = std::map<std::string, std::map<std::string, std::string>>;
@@ -343,7 +343,7 @@ namespace {
                 std::string target = literalTarget(literal);
                 if (!target.empty()) out.refs.push_back({std::move(target), {path, literal, BundleReasonKind::Literal, std::string(), 0}, BundleNeed::Optional});
             }
-            for (const LuaPathPattern& pattern : named.patterns) {
+            for (const LuaNamedPattern& pattern : named.patterns) {
                 if (!bundlePatternBounded(pattern.pattern)) {
                     out.unresolved.push_back(pattern);
                     continue;
@@ -427,7 +427,7 @@ namespace {
             const std::string path = walk.queue[i];
             const BundleFileRefs& found = refs(path);
             for (const BundleRef& ref : found.refs) add(walk, ref.target, ref.reason, ref.need);
-            for (const LuaPathPattern& place : found.unresolved) {
+            for (const LuaNamedPattern& place : found.unresolved) {
                 if (!walk.reported.insert("unresolved:" + path + ":" + std::to_string(place.line)).second) continue;
                 walk.contents->warnings.push_back({"W-BUNDLE-PATH-UNRESOLVED",
                     path + ":" + std::to_string(place.line) + ": the path " + place.pattern + " is built from values known only at run time: bundle '" +
@@ -785,7 +785,7 @@ namespace {
             std::sort(paths.begin(), paths.end());
             std::set<Guid> owners;
             for (const std::string& path : paths) {
-                BundleFile file;
+                BundleContentFile file;
                 file.path = path;
                 file.reason = walk.held.at(path);
                 for (const std::string& other : holders.at(path)) if (other != contents.name) file.alsoIn.push_back(other);
@@ -858,8 +858,8 @@ LuaPaths editor::defaultLuaPaths(const std::string& luaSource) {
     return paths;
 }
 
-const BundleFile* editor::BundleContents::findFile(const std::string& path) const {
-    const auto found = std::lower_bound(files.begin(), files.end(), path, [](const BundleFile& file, const std::string& wanted) { return file.path < wanted; });
+const BundleContentFile* editor::BundleContents::findFile(const std::string& path) const {
+    const auto found = std::lower_bound(files.begin(), files.end(), path, [](const BundleContentFile& file, const std::string& wanted) { return file.path < wanted; });
     return found != files.end() && found->path == path ? &*found : nullptr;
 }
 

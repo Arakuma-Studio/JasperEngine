@@ -42,16 +42,16 @@ namespace jasperengine::editor {
     class BuildContentFilter;
 
     // What a Lua file names as paths (R5), as the Lua analyser reads it
-    struct LuaPathPattern {
+    struct LuaNamedPattern {
         std::string pattern;    // '*' for each part known only at run time: "Models/Hats/*.glb"
         uint32_t line = 1;      // 1-based
 
-        bool operator==(const LuaPathPattern&) const = default;
+        bool operator==(const LuaNamedPattern&) const = default;
     };
     struct LuaPaths {
         std::vector<std::string> literals;          // fixed strings: a file is held when one names it
-        std::vector<LuaPathPattern> patterns;       // every existing file a pattern matches is held
-        std::vector<LuaPathPattern> unresolved;     // a path built in code no pattern bounds (W-BUNDLE-PATH-UNRESOLVED)
+        std::vector<LuaNamedPattern> patterns;       // every existing file a pattern matches is held
+        std::vector<LuaNamedPattern> unresolved;     // a path built in code no pattern bounds (W-BUNDLE-PATH-UNRESOLVED)
     };
     using LuaPathProvider = std::function<LuaPaths(const std::string& luaSource)>;
     // Built on TextReferences: every string literal, every `..` chain with its fixed parts joined
@@ -103,12 +103,12 @@ namespace jasperengine::editor {
         inline constexpr const char* NotStrippable = "not_strippable";  // no bundle reaches it, never stripped
     }
 
-    struct BundleFile {
+    struct BundleContentFile {
         std::string path;                       // project-relative
         BundleReason reason;                    // the first that reached it
         std::vector<std::string> alsoIn;        // the other bundles that hold it, `base` first
 
-        bool operator==(const BundleFile&) const = default;
+        bool operator==(const BundleContentFile&) const = default;
     };
 
     struct BundlePrefab {
@@ -156,7 +156,7 @@ namespace jasperengine::editor {
         std::vector<uint32_t> involvedScenes;   // those and their child scenes, each stack in order
         std::vector<uint32_t> leftOutScenes;    // named, but not in the build's scenes (a profile's list)
         std::vector<BundlePrefab> prefabs;      // by path
-        std::vector<BundleFile> files;          // by path
+        std::vector<BundleContentFile> files;   // by path
         std::vector<std::string> luaFiles;      // by path
         std::vector<BundleScript> scripts;      // by path
         std::vector<BundleStringTable> stringTables;    // by namespace
@@ -164,7 +164,7 @@ namespace jasperengine::editor {
         std::vector<BundleDiagnostic> warnings;
         std::vector<BundleDiagnostic> errors;
 
-        const BundleFile* findFile(const std::string& path) const;
+        const BundleContentFile* findFile(const std::string& path) const;
         bool operator==(const BundleContents&) const = default;
     };
 
