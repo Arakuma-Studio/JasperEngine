@@ -934,6 +934,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/AndroidSdkTemplate.cpp
     ${EDITOR_DIR}/platform/AndroidIcons.cpp
     ${EDITOR_DIR}/platform/WindowsResources.cpp
+    ${EDITOR_DIR}/platform/WindowsSigning.cpp
     ${EDITOR_DIR}/platform/MacBundle.cpp
     ${EDITOR_DIR}/platform/IosProject.cpp
     ${EDITOR_DIR}/platform/DeviceList.cpp

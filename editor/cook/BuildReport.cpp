@@ -738,6 +738,26 @@ std::string BuildReport::toText() const{
             w.close(1, '}');
         }
     }
+    // absent when the build was not signed, so an unsigned build's report is as it was
+    if (!signing.empty()){
+        w.key("signed", 1, first);
+        bool member = true;
+        auto list = [&w](const std::vector<std::string>& names){
+            w.out += '[';
+            for (size_t i = 0; i < names.size(); i++){
+                if (i) w.out += ',';
+                w.string(names[i]);
+            }
+            w.out += ']';
+        };
+        w.out += '{';
+        w.member("files", member); list(signing.files);
+        w.member("kept", member); list(signing.kept);
+        w.member("method", member); w.string(signing.method);
+        w.member("timestamp", member); w.string(signing.timestamp);
+        w.member("tool", member); w.string(signing.tool);
+        w.out += '}';
+    }
     // S98 REQ-10: absent when nothing was stripped, so an old project's report is as it was
     if (!stripped.empty()){
         w.key("stripped", 1, first);

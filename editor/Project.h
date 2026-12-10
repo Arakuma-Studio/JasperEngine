@@ -52,6 +52,7 @@
 #include "vcs/VcsTypes.h"
 #include "util/PlatformRules.h"
 #include "util/ApplePrivacy.h"
+#include "platform/WindowsCodeSigning.h"
 #include "window/SpriteNormalsWindowSettings.h"
 #include "input/InputActions.h"
 #include "shader/ShaderGlobals.h"
@@ -854,6 +855,7 @@ namespace jasperengine::editor{
         std::string companyName;
         std::string fileVersion;
         std::string productVersion;
+        WindowsCodeSigning signing;
     };
 
     struct MacOSProjectSettings {

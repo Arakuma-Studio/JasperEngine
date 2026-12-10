@@ -26,6 +26,9 @@ as a job. `mode: desktop` is this computer's platform and `mode: web` the web (t
   Signing: Project Settings > Android keystore with
   `JASPER_ANDROID_KS_PASS` / `JASPER_ANDROID_KEY_PASS` in the editor's environment; without a
   keystore the debug key signs it (warning `W-ANDROID-DEBUG-KEY`).
+- **Windows code signing** (off by default): set_project_settings `windows.signing.*` (enabled, certificate: a .pfx
+  outside the project, password_env: the variable's name). Never pass a password as a value: the editor
+  reads it from that variable in its own environment. The result's `signed` lists the signed files.
 - iOS needs a Mac with Xcode; elsewhere the result is the Xcode project and a note.
 - **Native plugins**: a prebuilt build carries what it can and lists it in `carried` (also
   `get_build_info` `platforms[*].carried`); the rest is a `compile_reasons` entry naming the files.

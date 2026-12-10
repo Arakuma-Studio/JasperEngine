@@ -25,6 +25,7 @@
 #include "platform/MacBundle.h"
 #include "platform/WebServe.h"
 #include "platform/WindowsResources.h"
+#include "platform/WindowsSigning.h"
 #include "player/ContentManifest.h"
 #include "player/PlayerConfig.h"
 #include "player/PlayerModules.h"
@@ -513,6 +514,13 @@ bool editor::Exporter::runPrebuilt() {
         return false;
     }
     config.destinationDir = fs::absolute(config.destinationDir).lexically_normal();
+    // Code Signing's tools and password, before anything is cooked (nothing when it is off)
+    if (config.platform == BuildPlatform::Windows && !config.contentOnly) {
+        if (const std::string blocker = windowsSigningBlocker(); !blocker.empty()) {
+            setError(blocker);
+            return false;
+        }
+    }
     // the content steps write into the build cache (its project/ is rewritten every build)
     config.targetDir = project->getProjectInternalPath() / "export" / ("player-" + std::string(buildPlatformName(config.platform)));
     std::error_code ec;
@@ -638,6 +646,8 @@ bool editor::Exporter::runPrebuilt() {
     }
     if (!finalized) return false;
     if (cancelled()) return false;
+    // after the last change of its executables (finalizeWindows' resources)
+    if (config.platform == BuildPlatform::Windows && !signWindowsBuild(stagingDir, true)) return false;
 
     // R30: what the build made is what a release may hold
     setProgressRaw("Checking the build...", 0.97f);
@@ -1068,6 +1078,76 @@ bool editor::Exporter::finalizeWindows() {
     std::lock_guard<std::mutex> lock(progressMutex);
     result.executable = stagingDir / app;
     result.artifacts = {stagingDir / app};
+    return true;
+}
+
+std::string editor::Exporter::windowsSigningBlocker() const {
+    const WindowsCodeSigning& signing = settings->getWindowsProjectSettings().signing;
+    if (!signing.enabled) return "";
+    platform::SigningRequest request;
+    request.settings = signing;
+    request.projectDir = project->getProjectPath();
+    request.passwordGiven = config.signingPasswordGiven;
+    request.password = config.signingPassword;
+    const std::string blocker = platform::signingBlocker(request);
+    return blocker.empty() ? "" : "Code Signing: " + blocker;
+}
+
+bool editor::Exporter::signWindowsBuild(const fs::path& root, bool prebuilt) {
+    const WindowsCodeSigning& signing = settings->getWindowsProjectSettings().signing;
+    if (!signing.enabled) return true;
+    setProgressRaw("Signing the Windows build...", 0.95f);
+    platform::SigningRequest request;
+    request.settings = signing;
+    request.projectDir = project->getProjectPath();
+    request.workDir = project->getProjectInternalPath() / "export" / "signing";
+    request.passwordGiven = config.signingPasswordGiven;
+    request.password = config.signingPassword;
+    platform::SigningOutcome outcome;
+    std::string error;
+    const bool ok = platform::signWindowsFiles(request, root, platform::signTargets(root), outcome, error);
+    // the password lives no longer than the signing
+    std::fill(config.signingPassword.begin(), config.signingPassword.end(), '\0');
+    config.signingPassword.clear();
+    if (!ok) {
+        setError("Code Signing: " + error);
+        return false;
+    }
+    Out::info("Code Signing: %zu file(s) signed with %s%s", outcome.files.size(), outcome.tool.c_str(),
+              outcome.kept.empty() ? "" : (", " + std::to_string(outcome.kept.size()) + " signed already").c_str());
+    buildReport.signing = {signing.method, outcome.tool, platform::timestampUrlOf(signing), outcome.files, outcome.kept};
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.signingTool = outcome.tool;
+        result.signedFiles = outcome.files;
+        result.signingKept = outcome.kept;
+    }
+    // a prebuilt build's manifest was written before its executables were final: the signed files'
+    // entries take their new hashes (a compiled build writes its manifest after this)
+    const fs::path manifestFile = contentDir / "content-manifest.json";
+    std::error_code ec;
+    if (!prebuilt || outcome.files.empty() || !fs::is_regular_file(manifestFile, ec)) return true;
+    std::ifstream in(manifestFile, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    nlohmann::json manifest = nlohmann::json::parse(text, nullptr, false);
+    if (!manifest.is_object() || !manifest.contains("files") || !manifest["files"].is_object()) return true;
+    bool changed = false;
+    // (a Windows build's content root is the build's: the manifest names the files as the build does)
+    for (const std::string& key : outcome.files) {
+        if (!manifest["files"].contains(key)) continue;
+        std::string sha256;
+        uint64_t size = 0;
+        if (!sha256File(root / FileUtils::pathFromUtf8(key), sha256, &error, &size)) {
+            setError("Code Signing: " + error);
+            return false;
+        }
+        manifest["files"][key] = {{"sha256", sha256}, {"size", size}};
+        changed = true;
+    }
+    if (changed && !writeText(manifestFile, manifest.dump(2) + "\n", error)) {
+        setError("content-manifest.json: " + error);
+        return false;
+    }
     return true;
 }
 
