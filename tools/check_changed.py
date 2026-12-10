@@ -164,9 +164,9 @@ GPU_VENDOR_LINT = "tools/check_gpu_vendor_branches.py"
 GPU_VENDOR_TRIGGERS = ("engine/renders/*", "engine/core/render/*", "engine/shaderlib/*", "engine/core/device/gpu_tiers.json",
                        GPU_VENDOR_LINT, "tools/gpu_vendor_branches_allowlist.txt")
 # the area lints (AGENTS.md, Test), each run when a path it reads changes, before the builds: the
-# paths it scans (its own skips: tests, libraries), its allow-list. lint -> (the paths it reads, the
-# fixtures of its --self-test, None when it has none): a change of the lint or of those fixtures also
-# runs its --self-test
+# paths it scans (its own skips: tests, libraries; None: a check of build output, never run on the tree),
+# its allow-list. lint -> (the paths it reads, the fixtures of its --self-test, None when it has none): a
+# change of the lint or of those fixtures also runs its --self-test
 LINT_SKIPPED_DIRS = {"tests", "libs", "external"}
 
 
@@ -186,6 +186,10 @@ AREA_LINTS = {
     "tools/ci/check-hardcoded-shortcuts.py": (
         lambda f: f.startswith("editor/") and f.endswith((".cpp", ".h", ".mm")) and not f.startswith("editor/tests/"),
         ("tools/ci/fixtures/hardcoded-shortcuts/",)),
+    # (no paths: it checks built binaries, in the lanes that make them; its --self-test reads the export
+    # list, the Android version script it must agree with and the fixtures BinarySymbolsTest shares)
+    "tools/ci/check_stripped.py": (None, ("engine/platform/release-exports.txt", "engine/platform/android/exports.map",
+                                          "editor/tests/fixtures/binary-symbols/")),
 }
 # the engine with every optional module off: a header's include can reach a source only through a
 # module's code, and the editor's engine, which has them all, never shows it
@@ -428,7 +432,7 @@ def plan_builds(files: list[str], plan: Plan) -> None:
         if match(f, GPU_VENDOR_TRIGGERS) and GPU_VENDOR_LINT not in plan.self_tests:
             plan.self_tests.append(GPU_VENDOR_LINT)
     for lint, (reads, fixtures) in AREA_LINTS.items():
-        if any(reads(f) or f == lint for f in files):
+        if reads is not None and any(reads(f) or f == lint for f in files):
             plan.lints.append(lint)
         if fixtures is not None and any(f == lint or f.startswith(fixtures) for f in files):
             plan.lints.append(f"{lint} --self-test")

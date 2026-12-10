@@ -66,6 +66,9 @@ check python3 tools/check_stream_keys.py
 # editor keys live in the command catalog
 check python3 tools/ci/check-hardcoded-shortcuts.py --self-test
 check python3 tools/ci/check-hardcoded-shortcuts.py
+# release binaries have no symbols (docs/specs/content-bundles.md R60): the check the player and package
+# lanes run on what they build, against its fixtures and the Android version script
+check python3 -I tools/ci/check_stripped.py --self-test
 # contributor docs, notices, the MCP CI suite's classification, the Xcode project's sources
 check python3 tools/check_agent_docs.py
 check python3 tools/ci/check-notices.py
