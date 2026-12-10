@@ -102,13 +102,13 @@ Json vec2(const std::string& description) { return fixedVector(2, description); 
 Json vec3(const std::string& description) { return fixedVector(3, description); }
 Json vec4(const std::string& description) { return fixedVector(4, description); }
 
-// The two shapes in words (McpValues validates them): an anyOf of both costs ~200 characters more
+// [x,y,z,w] or an object: {euler}, the named {x,y,z,w} of a scene file or a read {quat, euler}
+// (McpValues validates them; one branch per object form costs ~100 characters a use)
 Json quat(const std::string& description) {
     return described({
         {"anyOf", Json::array({
             fixedVector(4, ""),
-            {{"type", "object"}, {"properties", {{"euler", fixedVector(3, "")}}}, {"required", {"euler"}},
-             {"additionalProperties", false}}
+            {{"type", "object"}, {"properties", {{"euler", fixedVector(3, "")}}}, {"additionalProperties", true}}
         })}
     }, description);
 }
