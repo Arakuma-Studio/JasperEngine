@@ -190,6 +190,33 @@ name `"profile"`: `publish_prepare` refuses a build of another profile, another 
 or flavour, or a store title over its limit. A Build Profile is not a Device Profile
 (`deviceProfile`, S56).
 
+## Content bundles (group `shipping`)
+
+A bundle is one or more scenes of Scenes In Build and everything they use, exported as one signed
+`.jbundle` file per platform that an installed game downloads and mounts (a minigame, DLC, an
+update of the menu). `base` is implicit: the start and loading scenes and every scene no bundle
+names. Never take a scene out of the build to make it a download: put it in a bundle.
+
+1. `edit_bundle {action: create, name, values: {scenes, extra_paths?, include_in_build?, data?,
+   key?}}` defines one (each change one undo step; a refused edit names its fix).
+2. `get_build_info` lists every bundle once the project has one: `scenes`, `file_count`,
+   `bytes_estimate` (source sizes, not the cooked download), `also_in_bytes`, `top_files`,
+   `warnings` (`W-BUNDLE-PATH-UNRESOLVED`: a path a script builds at run time, with `file` and
+   `line`; add the files to `extra_paths` or write a fixed folder into the path) and `errors`
+   (what stops its export). `get_build_info {bundle}` lists one bundle's files with the reason
+   each is there, 100 at a time from `files_from`. `bundle_signing.key` false: nothing can be
+   exported until the user creates a key (Build Settings > Bundles > Signing > Create Key); no tool
+   creates one.
+3. `build_project {bundle: "<name>" | "all", platform}` exports into a folder beside the game's
+   (`<output>-bundles`) and returns `bundles[]`: `file`, `download_bytes`, `unpacked_bytes`,
+   `also_in_bytes`, `warnings`, `catalog`.
+4. `run_build {path, bundles: [".jbundle paths"]}` runs a prebuilt build with exactly those files in
+   its `data://bundles/` (the earlier run's are removed); read the log for the mount.
+
+A game build's result names `protection` (`none`, `basic` for a prebuilt player, `stronger` for
+Compile) from `player.protect_content`. Protection makes taking the content need reverse
+engineering instead of an unzip; it does not make it impossible: never tell the user otherwise.
+
 ## Releases (group `shipping`)
 
 `publishing.json` (project root, committed) lists the targets: `{platform, arch, backend,

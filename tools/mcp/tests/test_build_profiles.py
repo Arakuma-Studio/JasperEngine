@@ -1,7 +1,9 @@
 """Build Profiles (docs/specs/build-profiles.md): edit_build_profile and its undo steps, the active
 profile in Play, edit_bundle (docs/specs/content-bundles.md R44) beside it, build_project profile and the CLI's --profile, what a build of a profile writes
 (identity, defines, Scene List, content exclusions) and that a build without a profile writes the keys
-it wrote before, and the Build Settings pane through EditorModal.
+it wrote before, and the Build Settings pane through EditorModal. Content bundles (AC13): what
+get_build_info computes of each bundle, build_project bundle's checks, run_build bundles, and Build
+Settings > Bundles.
 
 The builds use the stand-in Linux runtime test_build_method.py installs (/bin/true as the player: the
 content is real, nothing runs). test_profile_runs_in_a_real_player runs the run's prebuilt glcore
@@ -436,3 +438,163 @@ async def test_profile_runs_in_a_real_player(ed: Editor):
         real.check((out / coin[0]["file"]).is_file() or (out / "content.jpak").is_file(), f"{coin[0]['file']} ships")
         real.check_in(f"prefab guid={coin[0]['guid']} made=Coin", log)
         real.check_in("Scene 'Bonus' is not in this build (Build Profile 'Demo')", log)
+
+
+BUNDLES = Path("EditorSettings") / "Bundles"
+
+
+async def bundle_setup(ed: Editor) -> dict:
+    """setup(), no bundle left by an earlier test, and on a GameObject of Bonus a script that builds a path at run
+    time (line 3: W-BUNDLE-PATH-UNRESOLVED)"""
+    scenes = await setup(ed)
+    for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
+        if not entry.get("implicit"):
+            await ed.call("edit_bundle", action="delete", name=entry["name"])
+    if not list(ed.project.rglob("BonusIcons.lua")):
+        await ed.call("open_scene", scene="scenes/Bonus.scene")
+        await ed.call("select_scene", scene="Bonus")
+        await ed.call("create_entity", name="Icons", type="empty")
+        await ed.call("create_script", kind="lua", name="BonusIcons", scene="Bonus", entity="Icons", content=(
+            "local BonusIcons = {}\nfunction BonusIcons:start()\n    self.icon = self.name .. \".png\"\nend\nreturn BonusIcons\n"))
+        await ed.call("save_project")
+    return scenes
+
+
+def bundle_named(ed: Editor, info: dict, name: str) -> dict:
+    found = [b for b in info.get("bundles", []) if b["name"] == name]
+    ed.check(len(found) == 1, f"get_build_info lists bundle {name}: {[b['name'] for b in info.get('bundles', [])]}")
+    return found[0] if found else {}
+
+
+async def test_bundles_in_build_info(ed: Editor):
+    """AC13, R13, R14, R44: get_build_info lists base first and each bundle with its computed contents (files with their
+    reason, source sizes, what another bundle also holds), its warnings with script and line, and the findings that stop
+    its export; bundle pages one bundle's files; an edit and its undo show at once. A project without bundles gets no
+    bundles key (R7)."""
+    await bundle_setup(ed)
+    ed.check("bundles" not in await ed.call("get_build_info"), "no bundle defined: get_build_info says nothing of bundles")
+
+    r = await ed.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
+    ed.check_in("get_build_info", r.get("next", ""), "edit_bundle says where its contents are read")
+    info = await ed.call("get_build_info")
+    ed.check_eq(info["bundles"][0]["name"], "base")
+    ed.check("scenes/Bonus.scene" not in info["bundles"][0]["scenes"], f"base no longer holds Bonus: {info['bundles'][0]}")
+    bonus = bundle_named(ed, info, "bonus")
+    ed.check_eq(bonus["scenes"], ["scenes/Bonus.scene"])
+    ed.check_eq(bonus["include_in_build"], False)
+    ed.check_eq(bonus["errors"], [])
+    ed.check(bonus["file_count"] >= 2 and bonus["bytes_estimate"] > 0, f"the scene and its script: {bonus}")
+    ed.check(len(bonus["top_files"]) <= 5, "bounded")
+    unresolved = [w for w in bonus["warnings"] if w["code"] == "W-BUNDLE-PATH-UNRESOLVED"]
+    ed.check(len(unresolved) == 1 and unresolved[0]["file"].endswith("BonusIcons.lua") and unresolved[0]["line"] == 3,
+             f"the path built at run time, with its script and line: {bonus['warnings']}")
+    ed.check_eq(bonus["warning_count"], len(bonus["warnings"]))
+    ed.check_eq(info["bundle_signing"]["key"], False)
+
+    # bundle: one bundle's whole file list, each file with why it is there; files_from pages it
+    page = (await ed.call("get_build_info", bundle="bonus"))["bundle_files"]
+    ed.check_eq(page["bundle"], "bonus")
+    ed.check_eq(page["total"], bonus["file_count"])
+    scene = [f for f in page["files"] if f["path"] == "scenes/Bonus.scene"]
+    ed.check(len(scene) == 1 and scene[0]["reason"] == "a scene of the bundle" and scene[0]["bytes"] > 0, f"{page['files']}")
+    rest = (await ed.call("get_build_info", bundle="bonus", files_from=1))["bundle_files"]
+    ed.check_eq((rest["from"], len(rest["files"])), (1, page["total"] - 1))
+    await ed.check_error("get_build_info", bundle="nope", contains="No bundle 'nope'")
+
+    # an edit is computed again at once, and so is its undo
+    await ed.call("edit_bundle", action="set", name="bonus", values={"include_in_build": True})
+    ed.check_eq(bundle_named(ed, await ed.call("get_build_info"), "bonus")["include_in_build"], True)
+    await ed.call("undo", scope="project")
+    ed.check_eq(bundle_named(ed, await ed.call("get_build_info"), "bonus")["include_in_build"], False)
+
+    # R14: what stops an export names its fix
+    await ed.call("edit_bundle", action="create", name="empty")
+    empty = bundle_named(ed, await ed.call("get_build_info"), "empty")
+    ed.check(any(e["code"] == "E-BUNDLE-DEFINITION" and "it has no scenes" in e["message"] for e in empty["errors"]), f"{empty}")
+    await ed.call("edit_bundle", action="delete", name="empty")
+    await ed.call("edit_bundle", action="delete", name="bonus")
+
+
+async def test_build_project_bundle(ed: Editor):
+    """R14, R43, R44: build_project bundle refuses, naming the fix, an unknown bundle, a source export, a run on a device, a
+    bundle that cannot export, and a project without a signing key. Until the export lands no key exists (the integrator
+    turns that last check into the export's own assertion: file, download_bytes, unpacked_bytes, catalog)."""
+    await bundle_setup(ed)
+    await ed.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
+    await ed.call("edit_bundle", action="create", name="empty")
+    out = ed.scratch.root / "bundles-out"
+    await ed.check_error("build_project", bundle="nope", output_dir=str(out), contains="No bundle 'nope': the project has base, bonus, empty")
+    await ed.check_error("build_project", bundle="bonus", mode="source", output_dir=str(out), contains="drop mode source")
+    await ed.check_error("build_project", bundle="bonus", run_device="auto", contains="A bundle is not a game")
+    await ed.check_error("build_project", bundle="empty", output_dir=str(out), contains="Cannot export: bundle empty: it has no scenes")
+    await ed.check_error("build_project", bundle="bonus", output_dir=str(out),
+                         contains="No signing key: bundles cannot be exported. Only a person can make one")
+    await ed.check_error("build_project", bundle="all", output_dir=str(out), contains="Cannot export: bundle empty")
+    ed.check(not out.exists(), "a refused export writes nothing")
+    await ed.call("edit_bundle", action="delete", name="empty")
+    await ed.call("edit_bundle", action="delete", name="bonus")
+
+
+async def test_run_build_places_bundles(ed: Editor):
+    """R44: run_build bundles copies .jbundle files into the run's data://bundles/ (a prebuilt player's: the build's
+    folder), in place of what an earlier run left; a game build names its protection level (R44, R58)"""
+    await bundle_setup(ed)
+    out = ed.scratch.root / "bundles-player"
+    built = await build(ed, out)
+    ed.check_eq(built.get("protection"), "none", "Protect Content is off")
+    first = ed.scratch.root / "bonus-linux.jbundle"
+    first.write_bytes(b"not a real bundle: the run only needs the file in place")
+    r = await ed.call("run_build", path=str(out), bundles=[str(first)], seconds=2)
+    ed.check_eq(r.get("bundles"), [(out / "bundles" / "bonus-linux.jbundle").as_posix()])
+    ed.check_eq((out / "bundles" / "bonus-linux.jbundle").read_bytes(), first.read_bytes())
+    r = await ed.call("run_build", path=str(out), bundles=[], seconds=2)
+    ed.check_eq(r.get("bundles"), [])
+    ed.check_eq(sorted(p.name for p in (out / "bundles").iterdir()), [], "the earlier run's file is gone")
+    (ed.scratch.root / "notes.txt").write_text("x")
+    await ed.check_error("run_build", path=str(out), bundles=[str(ed.scratch.root / "notes.txt")], contains="is not a .jbundle file")
+    await ed.check_error("run_build", device="auto", bundles=[str(first)], contains="drop device")
+
+
+async def test_build_settings_bundles_pane(ed: Editor):
+    """R38, R39: Build Settings > Bundles through EditorModal: Add Bundle writes its file, a scene picked from Scenes In
+    Build and Include In Build are saved (one undo step each), Build Bundle is greyed out without a signing key and says
+    so, and Create Key refuses a secret key file inside the project"""
+    await bundle_setup(ed)
+    await ed.call("run_command", id="file.buildSettings")
+    d = None
+    for _ in range(40):
+        d = (await ed.call("editor_status")).get("dialog")
+        if d and d.get("title") == "Build Settings":
+            break
+        await asyncio.sleep(0.25)
+    ed.check(d and d.get("title") == "Build Settings", f"Build Settings opens: {d}")
+    file = ed.project / BUNDLES / "pane-bonus.bundle"
+    try:
+        # selecting a bundle opens the Bundles tab, where Add Bundle is
+        await ed.call("respond_dialog", values={"bundle": "base"})
+        await ed.call("respond_dialog", values={"new_bundle_name": "pane-bonus"})
+        await ed.call("respond_dialog", choice="add_bundle")
+        ed.check(file.is_file(), "Add Bundle wrote the file")
+        await ed.call("respond_dialog", values={"bundle": "pane-bonus"})
+        await ed.call("respond_dialog", values={"bundle_add_scene": "scenes/Bonus.scene"})
+        ed.check_in("scenes/Bonus.scene", file.read_text(), "the scene is saved")
+        await ed.call("respond_dialog", values={"bundle_include_in_build": True})
+        ed.check_in("includeInBuild: true", file.read_text())
+        await ed.check_error("respond_dialog", choice="ok", contains="No signing key: bundles cannot be exported")
+        await ed.call("respond_dialog", choice="create_key")
+        d = None
+        for _ in range(20):
+            d = (await ed.call("editor_status")).get("dialog")
+            if d and d.get("title") == "Create Bundle Signing Key":
+                break
+            await asyncio.sleep(0.25)
+        ed.check(d and d.get("title") == "Create Bundle Signing Key", f"Create Key asks where to save: {d}")
+        ed.check_in("never accept another bundle", json.dumps(d), "the warning of R27")
+        await ed.check_error("respond_dialog", values={"secret_key_file": str(ed.project / "bundle.jbundlekey")}, choice="ok",
+                             contains="outside the project")
+        await ed.call("respond_dialog", choice="cancel")
+    finally:
+        await ed.call("respond_dialog", choice="cancel")
+    await ed.call("undo", scope="project")
+    ed.check("includeInBuild" not in file.read_text(), "undo takes Include In Build back")
+    await ed.call("edit_bundle", action="delete", name="pane-bonus")

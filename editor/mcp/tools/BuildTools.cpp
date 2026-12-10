@@ -49,6 +49,9 @@
 #include "toolchains/Toolchains.h"
 #include "util/BuiltPlayers.h"
 #include "BuildDevices.h"
+#include "bundle/BundleDefinition.h"
+#include "bundle/BundlePanelData.h"
+#include "bundle/ContentProtection.h"
 #include "pool/ShaderPool.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
@@ -415,8 +418,9 @@ fs::path buildDefaultDir(Project* project, ExportMode mode, BuildPlatform platfo
 // export folder for the build, the default export location (or anything below one of them), or a
 // folder inside the project's trusted roots. Both outside folders are the user's: an agent can't set
 // either (MCP never persists an output folder, and preferences.default_export_dir is read-only over MCP).
-// "" when allowed, else the refusal (the agent can't make the editor write a build anywhere else)
-std::string outputDirRefusal(Project* project, const fs::path& outputDir, ExportMode mode, BuildPlatform platform) {
+// "" when allowed, else the refusal (the agent can't make the editor write a build anywhere else).
+// `bundles`: an export of content bundles, whose own default sits beside the player's (bundlepanel::outputDirFor)
+std::string outputDirRefusal(Project* project, const fs::path& outputDir, ExportMode mode, BuildPlatform platform, bool bundles = false) {
     const fs::path where = safewrite::resolvedPath(outputDir);
     auto below = [&](const fs::path& dir) {
         if (dir.empty()) return false;
@@ -437,7 +441,7 @@ std::string outputDirRefusal(Project* project, const fs::path& outputDir, Export
         return false;
     };
     // the build's own default is the editor's choice, also when it is the project's .jasperengine/builds
-    const fs::path ownDefault = buildDefaultDir(project, mode, platform);
+    const fs::path ownDefault = bundles ? bundlepanel::outputDirFor(buildDefaultDir(project, mode, platform)) : buildDefaultDir(project, mode, platform);
     if (below(ownDefault) && !hiddenUnder(ownDefault)) return std::string();
     const fs::path file = project->getProjectPath() / "project.yaml";
     const std::string key = mode == ExportMode::Player ? playerSettingsKey(platform) : settingsModeKey(mode);
@@ -531,6 +535,9 @@ struct BuildRun {
     std::shared_ptr<builddevice::BuildDeploy> deploy;
     uint64_t workFiles = 0;               // S99: what the estimate's model counted (the Assets folder)
     uint64_t workBytes = 0;
+    // content-bundles R44: what the build's protection level is computed from
+    bool protectContent = false;
+    bool developmentBuild = false;
 };
 
 // Never destroyed: a build still running at exit must not be joined from a static destructor
@@ -733,6 +740,21 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                     break;
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
+        // content-bundles R44, R58: what Protect Content gave the game's build
+        if (r.config.bundle.empty() && report.methodUsed != BuildMethod::Auto)
+            result["protection"] = protectionLevelName(protectionLevel(r.protectContent, r.developmentBuild, report.methodUsed));
+        // R13, R44: each bundle the export wrote
+        if (!r.config.bundle.empty()) {
+            Json written = Json::array();
+            for (const ExportBundleResult& bundle : report.bundles) {
+                Json warnings = Json::array();
+                for (const BuildWarning& warning : bundle.warnings) warnings.push_back({{"code", warning.code}, {"message", warning.message}});
+                written.push_back({{"name", bundle.name}, {"file", FileUtils::pathToGenericUtf8(bundle.file)}, {"download_bytes", bundle.downloadBytes},
+                                   {"unpacked_bytes", bundle.unpackedBytes}, {"also_in_bytes", bundle.alsoInBytes}, {"warnings", warnings},
+                                   {"catalog", FileUtils::pathToGenericUtf8(bundle.catalog)}});
+            }
+            result["bundles"] = written;
+        }
     }
     // S102 R12: a compiled build's engine library, why it is not the prebuilt one, and its fix
     if (!r.result.engineLibrary.empty()) {
@@ -762,7 +784,15 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                                  "player.always_include (set_project_settings)";
         }
         std::string message;
-        if (r.mode == ExportMode::Player) {
+        if (!r.config.bundle.empty()) {
+            std::string names;
+            for (const ExportBundleResult& bundle : r.result.bundles)
+                names += (names.empty() ? "" : ", ") + bundle.name + " (" + BuildReport::formatBytes(bundle.downloadBytes) + ")";
+            message = "Exported bundle(s) " + (names.empty() ? r.config.bundle : names) + " for " + buildPlatformName(r.config.platform) + " to " +
+                      FileUtils::pathToGenericUtf8(outputDir) + ".";
+            r.next = (r.next.empty() ? std::string() : r.next + "; ") +
+                     "run_build {bundles: [file]} puts a file in a built player's data://bundles/ to test the mount";
+        } else if (r.mode == ExportMode::Player) {
             const ExportResult& report = r.result;
             if (!report.executable.empty()) result["executable"] = FileUtils::pathToGenericUtf8(report.executable);
             message = std::string("Built ") + buildPlatformName(r.config.platform) + " (" +
@@ -1055,6 +1085,49 @@ void buildProjectTool(const CallPtr& call) {
         return;
     }
 
+    // ---- content bundles (R14, R43, R44): bundle exports bundles for the platform instead of a game
+    const std::string bundleArg = args.contains("bundle") && args["bundle"].is_string() ? args["bundle"].get<std::string>() : std::string();
+    std::string bundleName;
+    if (!bundleArg.empty()) {
+        if (mode != ExportMode::Player) {
+            call->fail("bundle exports .jbundle files for a platform: drop mode source (use platform, or no mode for the default platform).");
+            return;
+        }
+        if (!runDevice.empty()) {
+            call->fail("A bundle is not a game: drop run_device. Build the game, then run_build bundles puts the .jbundle files in its data://bundles/.");
+            return;
+        }
+        // the files as they are now: an edit outside the editor counts
+        bundles::touch();
+        const BundleRegistry registry(*project);
+        if (lowerText(bundleArg) == "all") {
+            bundleName = "all";
+        } else if (bundleArg == BundleDefinition::BASE) {
+            bundleName = BundleDefinition::BASE;
+        } else if (const BundleEntry* entry = bundles::find(registry.entries(), bundleArg)) {
+            bundleName = entry->name;
+        } else {
+            std::string names;
+            for (const std::string& name : registry.names()) names += (names.empty() ? "" : ", ") + name;
+            call->fail("No bundle '" + bundleArg + "': the project has " + names + " (edit_bundle create makes one; all exports every one).");
+            return;
+        }
+        // what stops the export, each naming its fix (the closure's own checks run in the export)
+        const std::vector<BundleFinding> findings = bundleName == "all" ? registry.validate() : registry.validate(bundleName);
+        if (!findings.empty()) {
+            std::string text;
+            for (const BundleFinding& finding : findings) text += (text.empty() ? "" : "; ") + finding.message;
+            call->fail("Cannot export: " + text + ".");
+            return;
+        }
+        if (!bundlepanel::signing(*project).hasKey) {
+            call->fail("No signing key: bundles cannot be exported. Only a person can make one: Build Settings > Bundles > Signing > Create "
+                       "Key (the secret key file stays outside the project), or start the editor with JASPER_BUNDLE_SIGNING_KEY naming an "
+                       "existing secret key file. Ask the user.");
+            return;
+        }
+    }
+
     // ---- scenes
     bool hasSavedScene = false;
     for (const SceneProject& scene : project->getScenes()) hasSavedScene = hasSavedScene || (!scene.filepath.empty() && scene.inBuild);
@@ -1120,10 +1193,12 @@ void buildProjectTool(const CallPtr& call) {
         if (outputDir.is_relative()) outputDir = project->getProjectPath() / outputDir;
     } else {
         outputDir = buildDefaultDir(project, mode, platform);
+        // beside the game's folder, which a build of the game replaces whole
+        if (!bundleName.empty()) outputDir = bundlepanel::outputDirFor(outputDir);
     }
     outputDir = outputDir.lexically_normal();
     if (outputDir.filename().empty()) outputDir = outputDir.parent_path();
-    if (const std::string refusal = outputDirRefusal(project, outputDir, mode, platform); !refusal.empty()) {
+    if (const std::string refusal = outputDirRefusal(project, outputDir, mode, platform, !bundleName.empty()); !refusal.empty()) {
         call->fail(refusal);
         return;
     }
@@ -1213,6 +1288,7 @@ void buildProjectTool(const CallPtr& call) {
             return;
         }
         config.iosSimulator = args.value("ios_simulator", false);
+        config.bundle = bundleName;
     } else {
         ShaderBackend backend = ShaderBackend::GLES3;
         if (mode == ExportMode::Desktop) {
@@ -1332,7 +1408,8 @@ void buildProjectTool(const CallPtr& call) {
     auto startBuild = [call, project, mode, platform, outputDir](ExportConfig config, std::shared_ptr<builddevice::BuildDeploy> deploy) {
         const Json& args = call->args();
         if (busy(call)) return;
-        const std::string playerLabel = std::string(config.contentOnly ? "Patch " : "Build ") + buildPlatformName(platform);
+        const std::string playerLabel = !config.bundle.empty() ? "Export bundle " + config.bundle + " for " + buildPlatformName(platform)
+                                                               : std::string(config.contentOnly ? "Patch " : "Build ") + buildPlatformName(platform);
         const char* modeLabel = mode == ExportMode::SourceCode ? "Export source" : mode == ExportMode::Desktop ? "Build Desktop player"
                               : mode == ExportMode::Player ? playerLabel.c_str() : "Build Web player";
         auto run = std::make_shared<BuildRun>();
@@ -1342,6 +1419,17 @@ void buildProjectTool(const CallPtr& call) {
         run->config = config;
         run->deploy = deploy;
         run->projectPath = project->getProjectPath();
+        run->protectContent = project->isProtectContent();
+        if (!config.buildProfile.empty()) {
+            // a Build Profile may override Protect Content as it does any player.* key
+            BuildProfile overriding;
+            std::string ignored;
+            if (buildprofiles::load(project->getProjectPath(), config.buildProfile, overriding, ignored)) {
+                const auto found = overriding.overrides.find("player.protect_content");
+                if (found != overriding.overrides.end() && found->second.is_boolean()) run->protectContent = found->second.get<bool>();
+            }
+        }
+        run->developmentBuild = config.developmentBuild || project->isDevelopmentBuild();
         if (mode == ExportMode::Player && !project->isTargetPlatform(platform)) {
             std::string targets;
             for (const std::string& name : targetPlatformNames(project)) targets += (targets.empty() ? "" : ", ") + name;
@@ -1911,6 +1999,71 @@ void getBuildInfoTool(const CallPtr& call) {
     data["profiles"] = profiles;
     data["active_profile"] = activeProfile.empty() ? Json(nullptr) : Json(activeProfile);
 
+    // content bundles (R13, R44): what each holds, computed; bounded (counts, the largest files, the
+    // first warnings), `bundle` pages one bundle's whole file list. A project without bundles gets none.
+    const std::string bundleArg = args.contains("bundle") && args["bundle"].is_string() ? args["bundle"].get<std::string>() : std::string();
+    std::string bundleText;
+    std::string bundleNext;
+    if (!bundles::list(project->getProjectPath()).empty() || !bundleArg.empty()) {
+        bundles::touch();
+        const std::vector<BundlePanelInfo> infos = bundlepanel::describe(*project, project->defaultBuildPlatform());
+        Json list = Json::array();
+        size_t errors = 0;
+        for (const BundlePanelInfo& info : infos) {
+            std::vector<const BundlePanelFile*> largest;
+            for (const BundlePanelFile& file : info.files) largest.push_back(&file);
+            const size_t shown = std::min<size_t>(largest.size(), 5);
+            std::partial_sort(largest.begin(), largest.begin() + static_cast<std::ptrdiff_t>(shown), largest.end(),
+                              [](const BundlePanelFile* a, const BundlePanelFile* b) { return a->bytes != b->bytes ? a->bytes > b->bytes : a->path < b->path; });
+            Json top = Json::array();
+            for (size_t i = 0; i < shown; i++) top.push_back({{"path", largest[i]->path}, {"bytes", largest[i]->bytes}, {"reason", largest[i]->reason}});
+            Json warnings = Json::array();
+            for (size_t i = 0; i < info.warnings.size() && i < 20; i++) {
+                const BundleDiagnostic& warning = info.warnings[i];
+                warnings.push_back({{"code", warning.code}, {"message", warning.message}, {"file", warning.file}, {"line", warning.line}});
+            }
+            Json errorList = Json::array();
+            for (const BundleDiagnostic& error : info.errors) errorList.push_back({{"code", error.code}, {"message", error.message}});
+            errors += info.errors.size();
+            list.push_back({{"name", info.name}, {"scenes", info.scenes}, {"extra_paths", info.extraPaths}, {"include_in_build", info.includeInBuild},
+                            {"key", bundles::keyName(info.key)}, {"file_count", info.files.size()}, {"bytes_estimate", info.bytes},
+                            {"also_in_bytes", info.alsoInBytes}, {"top_files", top}, {"warning_count", info.warnings.size()},
+                            {"warnings", warnings}, {"errors", errorList}});
+            bundleText += (bundleText.empty() ? "" : "; ") + info.name + " " + std::to_string(info.files.size()) + " file(s) ~" +
+                          BuildReport::formatBytes(info.bytes) + (info.includeInBuild ? " in build" : " download only") +
+                          (info.errors.empty() ? std::string() : ", " + std::to_string(info.errors.size()) + " error(s): " + info.errors.front().message);
+        }
+        data["bundles"] = list;
+        const BundleSigningInfo signing = bundlepanel::signing(*project);
+        data["bundle_signing"] = {{"key", signing.hasKey}, {"fingerprint", signing.fingerprint}, {"secret_key_from", signing.secretKeyFrom}};
+        bundleText = " Bundles (sizes are source estimates): " + bundleText + "." +
+                     (signing.hasKey ? std::string() : " No signing key: bundles cannot be exported until the user creates one (Build Settings > Bundles).");
+        if (errors) bundleNext = "each bundle error names its fix (edit_bundle edits bundles)";
+        if (!bundleArg.empty()) {
+            const BundlePanelInfo* chosen = nullptr;
+            for (const BundlePanelInfo& info : infos)
+                if (lowerText(info.name) == lowerText(bundleArg)) chosen = &info;
+            if (!chosen) {
+                std::string names;
+                for (const BundlePanelInfo& info : infos) names += (names.empty() ? "" : ", ") + info.name;
+                call->fail("No bundle '" + bundleArg + "': the project has " + names + ".");
+                return;
+            }
+            const size_t total = chosen->files.size();
+            const long long asked = args.contains("files_from") && args["files_from"].is_number_integer() ? args["files_from"].get<long long>() : 0;
+            const size_t from = static_cast<size_t>(std::clamp<long long>(asked, 0, static_cast<long long>(total)));
+            const size_t end = std::min(total, from + 100);
+            Json files = Json::array();
+            for (size_t i = from; i < end; i++) {
+                const BundlePanelFile& file = chosen->files[i];
+                files.push_back({{"path", file.path}, {"bytes", file.bytes}, {"reason", file.reason}, {"also_in", file.alsoIn}});
+            }
+            data["bundle_files"] = {{"bundle", chosen->name}, {"from", from}, {"total", total}, {"files", files}};
+            if (end < total)
+                bundleNext = (bundleNext.empty() ? std::string() : bundleNext + "; ") + "files_from: " + std::to_string(end) + " lists the next files of " + chosen->name;
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(manager().mutex);
         data["running_job"] = manager().active ? Json(manager().active->job->id()) : Json(nullptr);
@@ -1930,6 +2083,8 @@ void getBuildInfoTool(const CallPtr& call) {
                 data["shaders_job_id"].get<std::string>() + " until it ends, then get_build_info again.";
     }
     for (const UnreadableScene& scene : list.unreadableScenes) text += " Cannot read scene " + scene.path + ": " + scene.error + ".";
+    text += bundleText;
+    if (!bundleNext.empty()) data["next"] = data.contains("next") ? data["next"].get<std::string>() + "; " + bundleNext : bundleNext;
     // S103 R25: the drop-in native plugins' conflicts and missing values fail builds; each names its fix
     {
         const NativePluginMerge::Effective native = NativePluginMerge::compute(*project);
@@ -2271,6 +2426,8 @@ struct PlayerRun {
     std::string inputError;
     // input_script: the folder its shot steps write into (--input-shots); empty without one
     fs::path inputShots;
+    // bundles: the files put in its data://bundles/ (null when the call named none)
+    Json bundles;
 };
 
 constexpr size_t MAX_PLAYER_OUTPUT = 4 * 1024 * 1024;
@@ -2449,6 +2606,7 @@ void finishPlayerRun(const CallPtr& call, const std::shared_ptr<PlayerRun>& run)
         {"fatal_lines", fatal},
         {"log_file", FileUtils::pathToGenericUtf8(run->logPath)}
     };
+    if (!run->bundles.is_null()) data["bundles"] = run->bundles;
     if (!crashReport.empty()) {
         // an older engine printed the folder relative to the player's working directory (its own)
         fs::path report(crashReport);
@@ -2630,6 +2788,68 @@ void runBuildResolutions(const CallPtr& call, std::vector<std::string> sizes) {
     (*step)(0);
 }
 
+// run_build bundles (content-bundles R44): copies the .jbundle files into the run's data://bundles/,
+// in place of the ones an earlier run left there, so the run sees exactly these. A prebuilt player's
+// data:// is its working directory, the build's folder (run_build starts it there); a compiled game's
+// is a per-user folder named after it, which this does not write.
+bool placeRunBundles(Project* project, const fs::path& exe, const Json& files, Json& placed, std::string& error) {
+    if (!files.is_array()) {
+        error = "bundles must be a list of .jbundle paths (absolute or project-relative).";
+        return false;
+    }
+    const fs::path dataDir = exe.parent_path();
+    std::string method;
+    {
+        std::ifstream in(dataDir / "content-manifest.json", std::ios::binary);
+        const Json manifest = in ? Json::parse(in, nullptr, false) : Json();
+        if (manifest.is_object() && manifest.contains("method") && manifest["method"].is_string()) method = manifest["method"].get<std::string>();
+    }
+    if (method != "prebuilt") {
+        error = "bundles needs a prebuilt player, whose data:// is the build's folder: a compiled game keeps data:// in its per-user "
+                "folder (~/.local/share/<identifier>). Build it with method prebuilt, or copy the files into that folder's bundles/.";
+        return false;
+    }
+    std::error_code ec;
+    std::vector<fs::path> sources;
+    for (const Json& item : files) {
+        if (!item.is_string()) {
+            error = "bundles must be a list of .jbundle paths (absolute or project-relative).";
+            return false;
+        }
+        fs::path file = FileUtils::pathFromUtf8(item.get<std::string>());
+        if (file.is_relative()) file = project->getProjectPath() / file;
+        if (file.extension() != ".jbundle" || !fs::is_regular_file(file, ec)) {
+            error = "bundles: " + FileUtils::pathToGenericUtf8(file) + " is not a .jbundle file (build_project bundle exports them).";
+            return false;
+        }
+        sources.push_back(file);
+    }
+    const fs::path folder = dataDir / "bundles";
+    if (!safewrite::createDirectoriesResolvedBeneath(dataDir, folder, error)) {
+        error = "bundles: " + error + ".";
+        return false;
+    }
+    std::vector<fs::path> earlier;
+    for (const auto& entry : fs::directory_iterator(folder, ec))
+        if (entry.path().extension() == ".jbundle") earlier.push_back(entry.path());
+    for (const fs::path& file : earlier) {
+        if (!safewrite::removeFileResolvedBeneath(dataDir, file, error)) {
+            error = "bundles: " + error + ".";
+            return false;
+        }
+    }
+    placed = Json::array();
+    for (const fs::path& source : sources) {
+        const fs::path target = folder / source.filename();
+        if (!safewrite::copyResolvedBeneath(dataDir, source, target, true, error)) {
+            error = "bundles: " + error + ".";
+            return false;
+        }
+        placed.push_back(FileUtils::pathToGenericUtf8(target));
+    }
+    return true;
+}
+
 void runBuildTool(const CallPtr& call) {
     McpContext& ctx = call->ctx();
     Project* project = ctx.project();
@@ -2654,6 +2874,10 @@ void runBuildTool(const CallPtr& call) {
     }
     // R23: a device's run (Android, the iOS Simulator, the browser)
     if (args.contains("device") && args["device"].is_string()) {
+        if (args.contains("bundles")) {
+            call->fail("bundles places files beside this computer's player: drop device (a device's game downloads its bundles itself).");
+            return;
+        }
         builddevice::runBuildOnDevice(call);
         return;
     }
@@ -2716,6 +2940,14 @@ void runBuildTool(const CallPtr& call) {
     auto run = std::make_shared<PlayerRun>();
     run->exe = exe;
     run->maxWidth = std::max(64, std::min(4096, args.value("max_width", 1280)));
+    // content-bundles R44: the .jbundle files this run's data://bundles/ holds
+    if (args.contains("bundles") && !args["bundles"].is_null()) {
+        std::string error;
+        if (!placeRunBundles(project, exe, args["bundles"], run->bundles, error)) {
+            call->fail(error);
+            return;
+        }
+    }
 
     // input script
     double inputEnd = 0.0;
@@ -3026,12 +3258,13 @@ void registerBuildTools(McpRegistry& registry) {
         tool.name = "get_build_info";
         tool.title = "Get Build Info";
         tool.description =
-            "Build Settings state: toolchains (missing ones listed), graphics APIs and last "
-            "output dir per mode, jobs, scenes in build, shader count (include_shaders: keys for edit_build_shaders), "
-            "running job, last result (sizes: get_build_report). Call before build_project.";
+            "Build Settings state before build_project: toolchains, scenes in build, shader count (include_shaders: keys for "
+            "edit_build_shaders), bundles (bundle: one's files), running job, last result (sizes: get_build_report).";
         tool.inputSchema = object({
             {"include_shaders", withDefault(boolean(""), false)},
-            {"devices", withDefault(boolean(""), false)}
+            {"devices", withDefault(boolean(""), false)},
+            {"bundle", string("")},
+            {"files_from", integer("")}
         });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -3069,23 +3302,24 @@ void registerBuildTools(McpRegistry& registry) {
         tool.description =
             "Build Settings > Build, as a job. player: a game per platform; desktop/web: this "
             "computer/web; source: a CMake project; omitted: get_build_info's default platform. profile: a Build Profile sets "
-            "platform, API, flavour, folder. run_device: Build And Run.";
+            "platform, API, flavour, folder. bundle: a name or all, as .jbundle files. run_device: Build And Run.";
         tool.inputSchema = object({
             {"mode", stringEnum("", {"player", "desktop", "web", "source"})},
             {"output_dir", string("Absolute, outside project.")},
             {"overwrite", withDefault(boolean("source: into a non-empty dir."), false)},
             {"start_scene", sceneRef("Also set as start scene.")},
             {"allow_missing_assets", withDefault(boolean(""), false)},
-            {"graphics_api", string("opengl/vulkan/d3d11/metal-macos/opengles. Remembered.")},
+            {"graphics_api", string("opengl/vulkan/d3d11/metal-macos/opengles.")},
             {"platform", stringEnum("player/source.", {"windows", "macos", "linux", "android", "ios", "web"})},
             {"profile", string("")},
+            {"bundle", string("")},
             {"method", withDefault(stringEnum("", {"auto", "prebuilt", "compile"}), "auto")},
             {"development", withDefault(boolean(""), false)},
             {"android_format", stringEnum("Default: project.", {"aab", "apk-per-abi", "apk"})},
             {"ios_simulator", withDefault(boolean("Unsigned simulator .app."), false)},
             {"run_device", string("")},
             {"patch", boolean("")},
-            {"backends", array(stringItem, "source: opengl/opengles/d3d11/metal-macos/metal-ios/vulkan/all. Remembered.")},
+            {"backends", array(stringItem, "source: opengl/opengles/d3d11/metal-macos/metal-ios/vulkan/all.")},
             {"build_type", withDefault(stringEnum("", {"Release", "Debug", "RelWithDebInfo", "MinSizeRel"}), "Release")},
             {"build_jobs", integer("0 = auto.")},
             {"shaders", object({
@@ -3149,7 +3383,8 @@ void registerBuildTools(McpRegistry& registry) {
         tool.title = "Run Build";
         tool.description =
             "Run the last build `seconds` here or on a device (get_build_info devices), screenshot it, stop it. input: "
-            "send_input events (Linux/X11); input_script: a .input.json, any desktop, headless.";
+            "send_input events (Linux/X11); input_script: a .input.json, any desktop, headless. bundles: .jbundle files for its "
+            "data://bundles/.";
         tool.inputSchema = object({
             {"path", string("")},
             {"device", string("")},
@@ -3171,7 +3406,8 @@ void registerBuildTools(McpRegistry& registry) {
             {"fixed_fps", number("", 1, 1000)},
             {"after_ready", boolean("")},
             {"screenshot_frame", integer("", 1, 1000000)},
-            {"log_lines", withDefault(integer("", 0, 2000), 80)}
+            {"log_lines", withDefault(integer("", 0, 2000), 80)},
+            {"bundles", array(stringItem, "")}
         });
         tool.annotations.openWorld = true;
         tool.handler = runBuildTool;
