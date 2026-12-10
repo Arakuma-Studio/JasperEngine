@@ -12,6 +12,7 @@
 #include "component/ForceFieldComponent.h"
 #include "component/ParticleSystemComponent.h"
 #include "particles/ParticleEffectCodec.h"
+#include "vfx/VisualEffectReflect.h"
 
 namespace jasperengine::editor::reflect {
 
@@ -51,6 +52,12 @@ namespace {
         JE_FIELD(ParticleSystemComponent, exposedValues, .ops = &ops::Opaque<std::vector<ParticleExposedValue>>, .updateFlags = kParticles),
         // GameObjects whose transforms are more collision planes (their up axis is the normal)
         JE_FIELD(ParticleSystemComponent, collisionPlanes, .flags = NoDefault | ListWhole, .elementOps = &ops::Entity),
+        // the Visual Effect binding as the system's Path, and the Skinned Mesh Renderer shape's
+        // GameObject (docs/specs/particle-limits-paths-skinned-shape.md R6, R12); a change rebinds
+        JE_FIELD(ParticleSystemComponent, path, .flags = OmitIfDefault, .label = "Path",
+                 .tooltip = "What the Path shape, Follow Path and Distance to Path End read: the effect's own, two points or GameObjects, or a Spline."),
+        JE_FIELD(ParticleSystemComponent, skinnedMeshRenderer, .ops = &ops::Entity, .flags = OmitIfDefault, .label = "Skinned Mesh Renderer",
+                 .tooltip = "The Skinned Mesh Renderer shape emits from this GameObject's skinned Mesh (or the first in its children); none: this GameObject."),
         // the old system's GameObject a migrated one came from (S94 F2): old scripts' wrappers
         // resolve through it; the migration writes it, nothing edits it
         JE_FIELD(ParticleSystemComponent, legacyFrom, .ops = &ops::Entity, .flags = Hidden | OmitIfDefault),
@@ -60,7 +67,8 @@ namespace {
 
     // the keys its codec reads
     constexpr const char* kParticleSystemKnownKeys[] = {"collisionPlanes", "effect", "effectGuid", "enabled", "exposedValues", "inlineEffect",
-                                                        "legacyFrom", "playOnAwake", "playbackSpeed", "seed", "sortingLayer", "sortingOrder", "useUnscaledTime"};
+                                                        "legacyFrom", "path", "playOnAwake", "playbackSpeed", "seed", "skinnedMeshRenderer",
+                                                        "sortingLayer", "sortingOrder", "useUnscaledTime"};
 
     // ---------------------------------------------------------------- Force Field
 

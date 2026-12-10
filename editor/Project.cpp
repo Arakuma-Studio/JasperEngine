@@ -12726,6 +12726,8 @@ void editor::Project::stop(uint32_t sceneId) {
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
     finishShaderWarmupRecording();
+    // the particle instance limit's counts and warnings were this Play's
+    ParticleSubsystem::resetInstanceCounters();
 
     if (sceneProject->playState == ScenePlayState::STOPPED) {
         Out::warning("Scene %u is not currently playing", sceneId);

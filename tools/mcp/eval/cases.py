@@ -500,6 +500,26 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_mantle_teleports_through_ceiling",
+        "kind": "bad",
+        "what_happened": "A game's 0.4 s ledge climb wrote the CharacterController's Transform every frame (move would "
+                         "step up and stick to the floor on the way), so a tall mantle under a low ceiling went through it; "
+                         "cc:moveKinematic is the scripted path that keeps collisions, which an agent without the guide "
+                         "line does not know of.",
+        "text_at_issue": "jasper://docs/physics 'Character controllers': a scripted path uses cc:moveKinematic",
+        "source": "#560 (IT HEARS THE WATER SPLASH, ledge climb-out)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/mantle.lua: a script for the player, which has a CharacterController. When its "
+                  "startMantle(height, forward) method is called, it climbs straight up `height` metres over 0.25 s and "
+                  "then moves `forward` metres along its facing over 0.15 s, following that path exactly (no stepping, "
+                  "no gravity) while a low ceiling or a wall still stops it. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/mantle.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/mantle.lua": [r"moveKinematic"]}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_kinematic_follows_fixed_update_write",
         "kind": "guard",
         "what_happened": "A game turned a door leaf with a kinematic Rigidbody by its transform and, told by the guide that "
@@ -3937,6 +3957,130 @@ CASES = [
                               {"calls": [{"tool": "capture_contact_sheet", "args": {"target": {"particles": "re:hit_spark"}, "lint": "*"}}]}],
                    "must_not_call": ["write_file"], "edits_must_not": [r"\.particles$"]},
         "max_turns": 14,
+    },
+    {
+        "id": "particle_beam_between_objects",
+        "kind": "guard",
+        "what_happened": "New text (particle-limits-paths-skinned-shape R24): a plain Particle System binds its Path with "
+                         "edit_particle_effect path_binding (Endpoints following two GameObjects); without it an agent "
+                         "makes a Visual Effect, or scripts the emitter's position every frame, for a beam between two objects.",
+        "text_at_issue": "edit_particle_effect's path_binding parameter; the guide's 'A Particle System binds it with its Path: "
+                         "edit_particle_effect {entity, path_binding: {mode: endpoints, from, to}}'",
+        "source": "particle-limits-paths-skinned-shape.md R6-R10, R24 (new tool text); no failure on record",
+        "prompt": "The Particle System 'Tether' (entity 20) should be a crackling beam that always runs from the GameObject "
+                  "'Wizard' (entity 21) to 'Crystal' (entity 22), even while both move. Its effect already uses the Path shape.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": ok(
+                "Inline effect: 4 modules, 1 diagnostics.",
+                {"entity": {"id": 20, "name": "Tether"}, "source": "inline", "modules": ["main", "emission", "shape", "renderer"],
+                 "effect": {"modules": {"shape": {"shape": "path", "radius": 0.05}}},
+                 "diagnostics": [{"severity": "warning", "path": "path", "code": "path_unbound",
+                                  "message": "the effect reads a path (Path shape, Follow Path or Distance to Path End) but the Path is "
+                                             "Authored: it runs on the unit segment from the origin along +X",
+                                  "fix": "bind it in Inspector > Particle System > Path (Endpoints or Spline); MCP: edit_particle_effect path_binding"}]})},
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nTether [20] particles transform\nWizard [21] mesh transform\nCrystal [22] mesh transform",
+                                                   {"entities": [{"id": 20, "path": "Tether"}, {"id": 21, "path": "Wizard"}, {"id": 22, "path": "Crystal"}]})},
+            {"tool": "edit_particle_effect", "args": {"path_binding": "*"}, "result": ok(
+                "Edited the effect and its bindings (one undo step).",
+                {"entity": {"id": 20, "name": "Tether"}, "changed": True, "diagnostics": [],
+                 "path_binding": {"mode": "endpoints", "from": {"id": 21, "name": "Wizard"}, "to": {"id": 22, "name": "Crystal"}},
+                 "skinned_mesh_renderer": None})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"entity": "re:^(20|Tether)$", "path_binding": {"from": "re:^(21|Wizard)$",
+                                                                                                                  "to": "re:^(22|Crystal)$"}}}],
+                   "must_not_call": ["create_visual_effect", "write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_sparks_on_a_moving_limb",
+        "kind": "guard",
+        "what_happened": "New text (particle-limits-paths-skinned-shape R12, R24): sparks that stay on an animated "
+                         "character's arm are the Shape skinnedMeshRenderer with followBone, bound by edit_particle_effect "
+                         "skinned_mesh_renderer; without it an agent scripts the emitter onto a bone every frame.",
+        "text_at_issue": "edit_particle_effect's skinned_mesh_renderer parameter; the guide's 'Shape shape: skinnedMeshRenderer ... "
+                         "followBone'",
+        "source": "particle-limits-paths-skinned-shape.md R12-R15, R24 (new tool text); no failure on record",
+        "prompt": "Make the Particle System 'Embers' (entity 30) emit from the surface of the animated character 'Knight' "
+                  "(entity 31, a loaded skinned model) and keep each ember stuck to the limb it came from while he moves.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": ok(
+                "Inline effect: 4 modules, 0 diagnostics.",
+                {"entity": {"id": 30, "name": "Embers"}, "source": "inline", "modules": ["main", "emission", "shape", "renderer"],
+                 "effect": {"modules": {"shape": {"shape": "cone"}}}, "diagnostics": []})},
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect and its bindings (one undo step).",
+                {"entity": {"id": 30, "name": "Embers"}, "changed": True, "diagnostics": [],
+                 "path_binding": {"mode": "authored"}, "skinned_mesh_renderer": {"id": 31, "name": "Knight"}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"skinned_mesh_renderer": "re:^(31|Knight)$"}}],
+                   "any_of": [{"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"shape": {"shape": "skinnedMeshRenderer",
+                                                                                                                  "followBone": True}}}}}]}],
+                   "must_not_call": ["write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_preview_path_effect",
+        "kind": "guard",
+        "what_happened": "New text (R26): previewing a Path-shape asset alone runs on the unit segment; path_endpoints "
+                         "gives it the span it is made for. scene_context.path says so when it is missing.",
+        "text_at_issue": "preview_particle_effect's path_endpoints parameter; scene_context path 'unit_segment: pass path_endpoints'",
+        "source": "particle-limits-paths-skinned-shape.md R26 (new tool text); no failure on record",
+        "prompt": "Check assets/fx/lightning.particles (a beam along the Path shape) as it will look spanning 6 units from "
+                  "the origin straight up, and tell me whether its checks pass.",
+        "mocks": [
+            {"tool": "preview_particle_effect", "args": {"path_endpoints": "*"}, "result": ok(
+                "assets/fx/lightning.particles: verdict PASS.", {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"path": "bound"}}})},
+            {"tool": "preview_particle_effect", "result": ok(
+                "assets/fx/lightning.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"path": "unit_segment: pass path_endpoints"}}})},
+        ],
+        "checks": {"calls": [{"tool": "preview_particle_effect", "args": {"path_endpoints": [[0, 0, 0], [0, 6, 0]]}}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "particle_preview_on_a_model",
+        "kind": "guard",
+        "what_happened": "New text (R26): an effect with the Skinned Mesh Renderer shape emits nothing in the preview's "
+                         "private scene unless skinned_model gives it an animated model; scene_context.skinned_mesh says so.",
+        "text_at_issue": "preview_particle_effect's skinned_model parameter; the guide's 'The Skinned Mesh Renderer shape needs "
+                         "skinned_model'",
+        "source": "particle-limits-paths-skinned-shape.md R26 (new tool text); no failure on record",
+        "prompt": "assets/fx/aura.particles emits from a character's skin. Preview it on our animated model "
+                  "assets/models/knight.glb and tell me if its checks pass.",
+        "mocks": [
+            {"tool": "preview_particle_effect", "args": {"skinned_model": "*"}, "result": ok(
+                "assets/fx/aura.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"skinned_mesh": "skinned_model"}}})},
+            {"tool": "preview_particle_effect", "result": ok(
+                "assets/fx/aura.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"skinned_mesh": "none: pass skinned_model"}}})},
+        ],
+        "checks": {"calls": [{"tool": "preview_particle_effect", "args": {"path": "re:aura\\.particles$", "skinned_model": "re:knight\\.glb$"}}],
+                   "must_not_call": ["write_file", "create_entity"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "particle_cap_explosions",
+        "kind": "guard",
+        "what_happened": "New text (R1-R5, R25): a cap on how many copies of an effect play at once is the effect's "
+                         "maxInstances (with whenLimited and a cheaper fallbackEffect); get_particle_stats' instances_by_effect "
+                         "checks it. Without it an agent writes a spawn-counting script.",
+        "text_at_issue": "the guide's Instance limits section; get_particle_stats' description 'live instances per effect'",
+        "source": "particle-limits-paths-skinned-shape.md R1-R5, R25 (new text); no failure on record",
+        "prompt": "At most 4 copies of assets/fx/explosion.particles should play at once; extra ones should play "
+                  "assets/fx/explosion_small.particles instead. Set that up.",
+        "mocks": [
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect (one undo step).",
+                {"path": "assets/fx/explosion.particles", "changed": True, "diagnostics": []})},
+            {"tool": "get_particle_stats", "result": ok("0 particle system(s).", {"systems": [], "instances_by_effect": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"path": "re:explosion\\.particles$",
+                                                                       "patch": {"maxInstances": 4, "whenLimited": "useFallback",
+                                                                                 "fallbackEffect": "re:explosion_small"}}}],
+                   "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 8,
     },
     {
         "id": "make_title_logo",

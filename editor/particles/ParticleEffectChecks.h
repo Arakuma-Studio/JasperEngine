@@ -27,6 +27,11 @@ namespace jasperengine::editor {
         bool additive = false;         // an emitter of the tree draws additively
         uint32_t emitters = 0;         // the systems and their sub-emitter children
         bool noise = false;            // an emitter runs the Noise module (the bench's dearer row)
+        // what the private scene bound (docs/specs/particle-limits-paths-skinned-shape.md R26): a
+        // system reading a path ("bound", "unit_segment"), one with the Skinned Mesh Renderer shape
+        // ("model", "none"); empty when no system needs it
+        std::string path;
+        std::string skinnedMesh;
         double ticksPerSecond = 30.0;  // the fastest emitter's
 
         // count
