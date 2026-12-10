@@ -9547,7 +9547,7 @@ CASES = [
         "what_happened": "New text (content-bundles R44): build_project bundle exports a bundle as a .jbundle file for a "
                          "platform; asked to ship a finished minigame as an update, an agent exports its bundle instead of "
                          "building the whole game or taking the other scenes out of the build.",
-        "text_at_issue": "build_project: '... bundle: a name or all, as .jbundle files. ...' and its bundle parameter",
+        "text_at_issue": "build_project: '... bundle: a name or all: .jbundle files. ...' and its bundle parameter",
         "source": "docs/specs/content-bundles.md R8, R43, R44 (new tool text); no failure on record",
         "prompt": "The Racing minigame is finished. Players already have the game installed on Android, so make the file I "
                   "upload to my server for them to download it. Don't touch the scenes.",
@@ -9584,7 +9584,8 @@ CASES = [
         "what_happened": "New text (content-bundles R13, R44): get_build_info lists each bundle with counts and its largest "
                          "files, and bundle (with files_from) pages one bundle's files with why each is there; asked why a "
                          "bundle is large, an agent reads that list instead of searching the project's assets by hand.",
-        "text_at_issue": "get_build_info: '... bundles (bundle: one's files) ...' and its bundle and files_from parameters",
+        "text_at_issue": "get_build_info: '... bundles, ...' and its bundle and files_from parameters; edit_bundle's next "
+                         "'get_build_info {\"bundle\": ...} lists the files it holds and why'",
         "source": "docs/specs/content-bundles.md R13, R38, R44 (new tool text); no failure on record",
         "prompt": "Why is the racing bundle so big? Tell me which files it carries that it shares with the base game.",
         "mocks": [
@@ -9616,7 +9617,7 @@ CASES = [
         "what_happened": "New text (content-bundles R44): run_build bundles puts .jbundle files in the run's data://bundles/; "
                          "asked to check that a built game mounts an exported bundle, an agent passes the file to run_build "
                          "instead of copying it into the build with shell commands.",
-        "text_at_issue": "run_build: '... bundles: .jbundle files for its data://bundles/.' and its bundles parameter",
+        "text_at_issue": "run_build: '... bundles: into data://bundles/.' and its bundles parameter",
         "source": "docs/specs/content-bundles.md R19, R44 (new tool text); no failure on record",
         "prompt": "I exported /home/me/Box-linux-bundles/racing-linux.jbundle. Run the Linux build of the game with that bundle "
                   "installed and tell me whether the game mounts it.",

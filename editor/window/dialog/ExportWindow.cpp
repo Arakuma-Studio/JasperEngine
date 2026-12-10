@@ -36,6 +36,7 @@
 
 #include <cstdlib>
 #include <iterator>
+#include <map>
 
 #include <vector>
 
@@ -561,6 +562,27 @@ void ExportWindow::drawScenesInBuild(float height) {
     const bool showBundles = !bundleRegistry.entries().empty();
     float bundleWidth = ImGui::CalcTextSize("Bundle").x;
     for (const std::string& name : bundleRegistry.names()) bundleWidth = std::max(bundleWidth, ImGui::CalcTextSize(name.c_str()).x);
+    // a scene a bundle names, and the child scenes of its stack, which come with it (the closure's rule)
+    std::map<uint32_t, std::string> sceneBundle;
+    if (showBundles) {
+        std::map<std::string, uint32_t> idOfGuid;
+        for (const SceneProject& scene : m_project->getScenes()) {
+            if (scene.filepath.empty()) continue;
+            const Guid guid = m_project->getAssetDatabase().getAssetGuid(scene.filepath);
+            if (!guid.isNull()) idOfGuid[guid.str()] = scene.id;
+        }
+        for (const BundleEntry& entry : bundleRegistry.entries()) {
+            if (!entry.readable) continue;
+            for (const BundleScene& named : entry.definition.scenes) {
+                const auto found = idOfGuid.find(Guid::parse(named.guid).str());
+                if (found == idOfGuid.end()) continue;
+                std::vector<uint32_t> involved;
+                m_project->collectInvolvedScenesForExport(found->second, involved);
+                for (uint32_t id : involved) sceneBundle.emplace(id, entry.name);
+                sceneBundle[found->second] = entry.name;
+            }
+        }
+    }
 
     const float buttonsHeight = ImGui::GetFrameHeightWithSpacing();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
@@ -608,8 +630,8 @@ void ExportWindow::drawScenesInBuild(float height) {
                 }
                 if (showBundles) {
                     ImGui::TableNextColumn();
-                    const Guid guid = m_project->getAssetDatabase().getAssetGuid(scene->filepath);
-                    ImGui::TextDisabled("%s", bundleRegistry.bundleOfScene(guid.isNull() ? std::string() : guid.str()).c_str());
+                    const auto bundle = sceneBundle.find(scene->id);
+                    ImGui::TextDisabled("%s", bundle == sceneBundle.end() ? BundleDefinition::BASE : bundle->second.c_str());
                     ImGui::SetItemTooltip("The bundle that holds it (Bundles, under the Platform list)");
                 }
 
@@ -1386,7 +1408,8 @@ void ExportWindow::drawBuildTab() {
     ImGui::BeginGroup();
     settingsui::boldText("Platform");
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
-    const float platformsHeight = std::max(1.0f, (bottomHeight - ImGui::GetTextLineHeightWithSpacing() * 2.0f) * 0.55f);
+    // the platforms scroll; the lists under them (Build Profiles, Bundles) need room for a few rows
+    const float platformsHeight = std::max(1.0f, (bottomHeight - ImGui::GetTextLineHeightWithSpacing() * 2.0f) * 0.42f);
     if (ImGui::BeginChild("##PlatformList", ImVec2(listWidth, platformsHeight), ImGuiChildFlags_Borders)) {
         drawPlatformList();
     }
@@ -1492,8 +1515,9 @@ void ExportWindow::drawBuildTab() {
 
     ImGui::BeginDisabled(!canExport || (m_download && m_download->running.load()));
     if (bundleSelected) {
-        EditorModal::message("Build Settings > Bundles: ok (Build Bundle) exports bundle " + m_bundles.selectedName() + " for the selected platform.");
-        if (!canExport) EditorModal::error(m_bundleWhy);
+        // why it cannot is part of the message: an error would refuse every other answer of the window too
+        EditorModal::message("Build Settings > Bundles: ok (Build Bundle) exports bundle " + m_bundles.selectedName() + " for the selected platform." +
+                             (canExport ? std::string() : " Not now: " + m_bundleWhy));
     } else {
         EditorModal::message("Build the project: the Build tab's fields, then ok (Build) or build_and_run" +
                              std::string(offerPatch ? " (patch_and_run: push only the changed content)" : "") + ". A target that is not empty asks first." +

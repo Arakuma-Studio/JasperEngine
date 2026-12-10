@@ -580,7 +580,8 @@ async def test_build_settings_bundles_pane(ed: Editor):
         ed.check_in("scenes/Bonus.scene", file.read_text(), "the scene is saved")
         await ed.call("respond_dialog", values={"bundle_include_in_build": True})
         ed.check_in("includeInBuild: true", file.read_text())
-        await ed.check_error("respond_dialog", choice="ok", contains="No signing key: bundles cannot be exported")
+        ed.check_in("No signing key: bundles cannot be exported", (await ed.call("editor_status"))["dialog"]["message"])
+        await ed.check_error("respond_dialog", choice="ok", contains="Build Bundle is greyed out")
         await ed.call("respond_dialog", choice="create_key")
         d = None
         for _ in range(20):

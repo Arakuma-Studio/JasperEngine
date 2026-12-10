@@ -628,13 +628,15 @@ void BundlesPane::drawWarnings(const BundlePanelInfo* info) {
     for (size_t i = 0; i < info->warnings.size(); i++) {
         const BundleDiagnostic& warning = info->warnings[i];
         ImGui::PushID(3000 + static_cast<int>(i));
-        const std::string place = warning.file.empty() ? std::string() : warning.file + (warning.line ? ":" + std::to_string(warning.line) : std::string()) + "  ";
+        // the closure's messages start with their place already
+        std::string place = warning.file.empty() ? std::string() : warning.file + (warning.line ? ":" + std::to_string(warning.line) : std::string()) + "  ";
+        if (!place.empty() && warning.message.rfind(warning.file, 0) == 0) place.clear();
         ImGui::TextColored(kBundleWarningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s%s", place.c_str(), warning.message.c_str());
         if (!warning.file.empty()) {
             // a link: the script at the line, as the Console opens it
             if (ImGui::IsItemHovered()) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                ImGui::SetTooltip("%s: open %s", warning.code.c_str(), place.c_str());
+                ImGui::SetTooltip("%s: open %s at line %u", warning.code.c_str(), warning.file.c_str(), static_cast<unsigned>(warning.line));
             }
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
                 SourceLocation location;

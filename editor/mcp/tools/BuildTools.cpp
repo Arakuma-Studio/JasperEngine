@@ -3258,8 +3258,8 @@ void registerBuildTools(McpRegistry& registry) {
         tool.name = "get_build_info";
         tool.title = "Get Build Info";
         tool.description =
-            "Build Settings state before build_project: toolchains, scenes in build, shader count (include_shaders: keys for "
-            "edit_build_shaders), bundles (bundle: one's files), running job, last result (sizes: get_build_report).";
+            "Build Settings before build_project: toolchains, scenes in build, shader count (include_shaders: keys "
+            "for edit_build_shaders), bundles, last result (sizes: get_build_report).";
         tool.inputSchema = object({
             {"include_shaders", withDefault(boolean(""), false)},
             {"devices", withDefault(boolean(""), false)},
@@ -3302,7 +3302,7 @@ void registerBuildTools(McpRegistry& registry) {
         tool.description =
             "Build Settings > Build, as a job. player: a game per platform; desktop/web: this "
             "computer/web; source: a CMake project; omitted: get_build_info's default platform. profile: a Build Profile sets "
-            "platform, API, flavour, folder. bundle: a name or all, as .jbundle files. run_device: Build And Run.";
+            "platform, API, flavour, folder. bundle: a name or all: .jbundle files. run_device: Build And Run.";
         tool.inputSchema = object({
             {"mode", stringEnum("", {"player", "desktop", "web", "source"})},
             {"output_dir", string("Absolute, outside project.")},
@@ -3321,7 +3321,7 @@ void registerBuildTools(McpRegistry& registry) {
             {"patch", boolean("")},
             {"backends", array(stringItem, "source: opengl/opengles/d3d11/metal-macos/metal-ios/vulkan/all.")},
             {"build_type", withDefault(stringEnum("", {"Release", "Debug", "RelWithDebInfo", "MinSizeRel"}), "Release")},
-            {"build_jobs", integer("0 = auto.")},
+            {"build_jobs", integer("")},
             {"shaders", object({
                 {"add", array(stringItem, "Keys.")},
                 {"exclude", array(stringItem, "")},
@@ -3383,24 +3383,24 @@ void registerBuildTools(McpRegistry& registry) {
         tool.title = "Run Build";
         tool.description =
             "Run the last build `seconds` here or on a device (get_build_info devices), screenshot it, stop it. input: "
-            "send_input events (Linux/X11); input_script: a .input.json, any desktop, headless. bundles: .jbundle files for its "
+            "send_input events (Linux/X11); input_script: a .input.json, any desktop, headless. bundles: into "
             "data://bundles/.";
         tool.inputSchema = object({
             {"path", string("")},
             {"device", string("")},
             {"keep_running", withDefault(boolean(""), false)},
-            {"seconds", number("Default 5.", 0.5, 300)},
+            {"seconds", number("", 0.5, 300)},
             {"input", Json{{"type", "array"}, {"maxItems", 500}, {"items", anyObject("")}}},
             {"input_delay_seconds", withDefault(number("", 0, 120), 1)},
             {"input_script", string("")},
             {"resolutions", array(stringItem, "")},
             {"space", withDefault(stringEnum("", {"window", "normalized"}), "window")},
             {"gap_ms", withDefault(number("", 0, 10000), 50)},
-            {"screenshots_at", array(number(""), "Seconds since launch.")},
+            {"screenshots_at", array(number(""), "")},
             {"screenshot", boolean("")},
             {"screenshot_after_seconds", number("")},
             {"max_width", withDefault(integer("", 64, 4096), 1280)},
-            {"args", array(stringItem, "Player arguments.")},
+            {"args", array(stringItem, "")},
             {"headless", boolean("")},
             {"quit_after", integer("Frames.", 1, 1000000)},
             {"fixed_fps", number("", 1, 1000)},
