@@ -4,6 +4,8 @@ import math
 import os
 from pathlib import Path
 
+import yaml
+
 from harness import Editor
 
 EDITOR = {"create": True, "name": "Scene contracts"}
@@ -353,3 +355,82 @@ async def test_rotations_are_unit_quaternions(ed: Editor):
     quat = (await value(ed, sid, cube, "transform", "rotation"))["quat"]
     ed.check(abs(math.sqrt(sum(c * c for c in quat)) - 1) < 1e-5, f"stored normalized: {quat}")
     ed.check(abs(quat[2] - math.sqrt(0.5)) < 1e-4, f"the same rotation: {quat}")
+
+
+TURN_STORED = [0.4823573, 0.1215465, -0.8648481, -0.0677909]   # [w, x, y, z]: a scene file before format 13
+TURN = [0.1215465, -0.8648481, -0.0677909, 0.4823573]          # [x, y, z, w]: the tools' order
+TURN_NAMED = dict(zip("xyzw", TURN))
+OLD_TURN_SCENE = f"""formatVersion: 12
+id: 57901
+name: OldTurn
+scene:
+  backgroundColor: [0.2, 0.2, 0.2, 1]
+sceneType: scene_3d
+mainCamera: 0
+entities:
+  - type: Entity
+    entity: 1001
+    name: Turned
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: {TURN_STORED}
+        scale: [1, 1, 1]
+      rigidbody:
+        type: static
+        colliders:
+          - type: box
+            rotation: {TURN_STORED}
+"""
+
+
+def near(got, want, at=1e-5):
+    if isinstance(want, dict):
+        return isinstance(got, dict) and got.keys() == want.keys() and all(abs(got[k] - want[k]) < at for k in want)
+    return isinstance(got, list) and len(got) == len(want) and all(abs(a - b) < at for a, b in zip(got, want))
+
+
+async def test_rotation_one_convention(ed: Editor):
+    """#579 (owner decision 2026-12-08): one rotation through every text boundary. A scene of format 12
+    reads its [w, x, y, z] as written; the tools return [x, y, z, w], their scene-encoding views
+    (detail="yaml", a whole collider list) and the saved file name the components {x, y, z, w}, which
+    the tools take back as they are; Lua keeps Quaternion(w, x, y, z). Red on main: the views and the
+    file held [w, x, y, z], and four numbers in a collider list were read in that order."""
+    await scene(ed, "Turns")   # the project exists once the editor made a scene (a lone run of this test)
+    (ed.project / "scenes").mkdir(exist_ok=True)
+    (ed.project / "scenes/OldTurn.scene").write_text(OLD_TURN_SCENE, encoding="utf-8")
+    sid = (await ed.call("open_scene", scene="scenes/OldTurn.scene"))["scene"]["id"]
+
+    got = (await value(ed, sid, "Turned", "transform", "rotation"))["quat"]
+    ed.check(near(got, TURN), f"the file's [w, x, y, z] read in that order: {got}")
+    yaml_view = (await ed.call("get_entity", scene=sid, entity="Turned", detail="yaml", components=["transform"]))
+    named = yaml_view["components"]["transform"]["rotation"]
+    ed.check(near(named, TURN_NAMED), f"detail=yaml names the components: {named}")
+    colliders = await value(ed, sid, "Turned", "rigidbody", "colliders")
+    ed.check(near(colliders[0]["rotation"], TURN_NAMED), f"a whole collider list names them: {colliders}")
+
+    # the named form goes back into the tools as it is
+    await ed.call("set_transform", scene=sid, entity="Turned", rotation={"euler": [0, 0, 0]})
+    await ed.call("set_transform", scene=sid, entity="Turned", rotation=named)
+    got = (await value(ed, sid, "Turned", "transform", "rotation"))["quat"]
+    ed.check(near(got, TURN), f"set_transform took the named form: {got}")
+    await ed.check_error("set_properties", scene=sid, entity="Turned",
+                         values={"rigidbody": {"colliders": [{"type": "box", "rotation": TURN}]}}, contains="by name")
+    colliders = await value(ed, sid, "Turned", "rigidbody", "colliders")
+    ed.check(near(colliders[0]["rotation"], TURN_NAMED), f"the refused list changed nothing: {colliders}")
+
+    # Lua: Quaternion(w, x, y, z) and the w, x, y, z fields, as game scripts call them
+    lua = (await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
+                         code="local r = GameObject(scene, scene:findEntity('Turned')).rotation return r.w, r.x, r.y, r.z"))["values"]
+    ed.check(near(lua, TURN_STORED), f"Lua reads w, x, y, z by name: {lua}")
+    made = (await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
+                          code="local q = Quaternion(0.4823573, 0.1215465, -0.8648481, -0.0677909) return q.x, q.y, q.z, q.w"))["values"]
+    ed.check(near(made, TURN), f"Quaternion(w, x, y, z) stays the constructor's order: {made}")
+
+    await ed.call("save_scene", scene=sid)
+    text = (ed.project / "scenes/OldTurn.scene").read_text(encoding="utf-8")
+    ed.check(text.startswith("formatVersion: 13\n"), f"saved in format 13: {text[:40]}")
+    saved = yaml.safe_load(text)["entities"][0]["components"]
+    ed.check(near(saved["transform"]["rotation"], TURN_NAMED), f"saved by name: {saved['transform']}")
+    ed.check("            rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}\n" in text,
+             f"the untouched collider's exact text, by name:\n{text}")

@@ -1661,7 +1661,6 @@ void TextureDataPool::clear(){
     {
 		std::lock_guard<std::mutex> lock(cacheMutex);
 		quiescePending(false);
-		generators.clear();
 	}
     texturesdata_t entries;
     {
@@ -1675,6 +1674,11 @@ void TextureDataPool::clear(){
     }
     poolPlannedReloads.clear();
     poolBudgetDirty = false;
+}
+
+void TextureDataPool::clearGenerators(){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    generators.clear();
 }
 
 void TextureDataPool::clearUnused(){

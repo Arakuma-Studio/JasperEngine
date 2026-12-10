@@ -144,7 +144,8 @@ namespace {
         return 1;
     }
 
-    // InputRecording.stop([path]) -> path | nil, err; the file is written on a job
+    // InputRecording.stop([path]) -> path | nil, err; the file is written before it returns (a
+    // recording is small), so a script may read it at once
     int luaStop(lua_State* L){
         std::string error;
         std::string path;
@@ -168,17 +169,14 @@ namespace {
                 error = "no recording runs (InputRecording.start first)";
                 return false;
             }
-            const std::string systemPath = FileData::getSystemPath(path);
-            jobs::submit([recorded, systemPath, path]() {
-                std::string text, why;
-                if (!input::writeScript(*recorded->toScript(), text, why)) {
-                    Log::error("InputRecording.stop: %s not written: %s", path.c_str(), why.c_str());
-                    return;
-                }
-                const io::WriteResult result = io::writeFileAtomic(watch::pathFromUtf8(systemPath), text);
-                if (!result.written())
-                    Log::error("InputRecording.stop: %s not written: %s", path.c_str(), result.message.c_str());
-            }, {jobs::Lane::Background, jobs::GateClass::Default, "input-recording-write"});
+            std::string text, why;
+            if (!input::writeScript(*recorded->toScript(), text, why)) {
+                Log::error("InputRecording.stop: %s not written: %s", path.c_str(), why.c_str());
+                return true;
+            }
+            const io::WriteResult result = io::writeFileAtomic(watch::pathFromUtf8(FileData::getSystemPath(path)), text);
+            if (!result.written())
+                Log::error("InputRecording.stop: %s not written: %s", path.c_str(), result.message.c_str());
             return true;
         }();
         if (!ok) return pushNilError(L, "InputRecording.stop: " + error);

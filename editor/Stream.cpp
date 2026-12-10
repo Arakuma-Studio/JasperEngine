@@ -1388,22 +1388,43 @@ jasperengine::pixelart::ShaderPalettes editor::Stream::decodeShaderPalettes(cons
     return palettes;
 }
 
+const char* const editor::Stream::QUATERNION_EXPECTED =
+        "a rotation {x: , y: , z: , w: } (four numbers alone were [w, x, y, z] before scene format 13 and prefab version 12)";
+
 YAML::Node editor::Stream::encodeQuaternion(const Quaternion& quat) {
-    YAML::Node node;
+    YAML::Node node(YAML::NodeType::Map);
     node.SetStyle(YAML::EmitterStyle::Flow);
-    node[0] = YamlNumbers::text(finiteOr(quat.w, 1.0f));
-    node[1] = YamlNumbers::text(finiteOr(quat.x));
-    node[2] = YamlNumbers::text(finiteOr(quat.y));
-    node[3] = YamlNumbers::text(finiteOr(quat.z));
+    node["x"] = YamlNumbers::text(finiteOr(quat.x));
+    node["y"] = YamlNumbers::text(finiteOr(quat.y));
+    node["z"] = YamlNumbers::text(finiteOr(quat.z));
+    node["w"] = YamlNumbers::text(finiteOr(quat.w, 1.0f));
     return node;
 }
 
-Quaternion editor::Stream::decodeQuaternion(const YAML::Node& node) {
-    if (!numberSequence(node, 4)) {
-        return Quaternion::IDENTITY;
+Quaternion editor::Stream::decodeQuaternion(const YAML::Node& node, const Quaternion& fallback) {
+    if (!node || node.IsNull()) {
+        return fallback;
     }
+    bool named = node.IsMap() && node.size() == 4;
+    for (const char* key : {"x", "y", "z", "w"}) {
+        named = named && isNumber(node[key]);
+    }
+    if (!named) {
+        StreamLoad::invalidValue(node, QUATERNION_EXPECTED);
+        return fallback;
+    }
+    return Quaternion(decodeFinite(node["w"], 1.0f), decodeFinite(node["x"], 0.0f), decodeFinite(node["y"], 0.0f), decodeFinite(node["z"], 0.0f));
+}
 
-    return Quaternion(decodeFinite(node[0], 1.0f), decodeFinite(node[1], 0.0f), decodeFinite(node[2], 0.0f), decodeFinite(node[3], 0.0f));
+bool editor::Stream::decodeQuaternionWXYZ(const YAML::Node& node, Quaternion& out) {
+    if (!node || !node.IsSequence() || node.size() != 4) {
+        return false;
+    }
+    for (size_t i = 0; i < 4; i++) {
+        if (!isNumber(node[i])) return false;
+    }
+    out = Quaternion(decodeFinite(node[0], 1.0f), decodeFinite(node[1], 0.0f), decodeFinite(node[2], 0.0f), decodeFinite(node[3], 0.0f));
+    return true;
 }
 
 YAML::Node editor::Stream::encodeRect(const Rect& rect) {

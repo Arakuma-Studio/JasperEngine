@@ -3925,7 +3925,7 @@ Remove clip keys a skeleton does not need, keeping the error measured at skin_di
 
 Group: `animation` (listed once `tool_groups` enables it, callable either way)
 
-parameters {name: value}, triggers, play {state, duration > 0 crossfades}, montage {path, rate, section}, stop_montage, montage_section {jump | from, next}, ik {name: {target: [x,y,z] | null, weight, soften, twist, hinge_axis, aim_offset}}, layer_weights. Play mode: the game; edit mode: preview start (advance: s) / stop restores.
+parameters {name: value}, triggers (trigger_max_age s; 0: next update only), play (duration > 0 crossfades), montage, stop_montage, montage_section {jump | from, next}, ik {name: {target: [x,y,z] | null, weight, soften, twist, hinge_axis, aim_offset}}, layer_weights. Play mode: the game; edit mode: preview start (advance: s) / stop restores.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -3941,6 +3941,7 @@ parameters {name: value}, triggers, play {state, duration > 0 crossfades}, monta
 | `reset_triggers` | array of string |  |  |
 | `scene` | integer or string |  |  |
 | `stop_montage` | boolean |  |  |
+| `trigger_max_age` | number |  |  |
 | `triggers` | array of string |  |  |
 
 

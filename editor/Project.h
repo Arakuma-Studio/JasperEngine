@@ -1652,7 +1652,8 @@ namespace jasperengine::editor{
         void clearPlayPrefabTemplates();
 
         // edit mode (pause) or Play (!pause); playHold: a running Play's pause, which keeps the Text
-        // Effects' pose instead of showing the plain text
+        // Effects' pose instead of showing the plain text and leaves the Splines, Voxel Volumes and
+        // Visual Effects in Play (Engine::setGameTimeHeld holds them)
         void pauseEngineScene(Scene* scene, bool pause, bool playHold = false) const;
         // a running Play's pause, resume and step: pauseEngineScene and the Animators
         void holdPlayScene(Scene* scene, bool hold) const;
