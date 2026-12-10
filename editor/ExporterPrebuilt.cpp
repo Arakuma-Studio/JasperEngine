@@ -40,6 +40,7 @@
 #include "util/Sha256.h"
 #include "EditorVersion.h"
 #include "asset/ExcludedFolders.h"
+#include "export/BinarySymbols.h"
 
 #include <algorithm>
 #include <fstream>
@@ -371,6 +372,11 @@ void editor::Exporter::runPlayerBuild() {
         // the executable shipped stripped; its symbols (the build tree's symbols/) kept per build
         const fs::path executable = config.destinationDir / (getAppName() + (config.platform == BuildPlatform::Windows ? ".exe" : ""));
         if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) return;
+        if (config.mode == ExportMode::Desktop &&
+            !checkReleaseSymbols(releaseBinariesUnder(config.destinationDir), true,
+                                 "the link did not split its symbols off into .jasperengine/symbols (JASPERENGINE_SPLIT_SYMBOLS needs objcopy and "
+                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build"))
+            return;
         if (!writeContentManifest(false)) return;
         {
             std::lock_guard<std::mutex> lock(progressMutex);
@@ -641,6 +647,12 @@ bool editor::Exporter::runPrebuilt() {
 
     // R30: what the build made is what a release may hold
     setProgressRaw("Checking the build...", 0.97f);
+    // (an Android package's libraries were checked before it was made, finalizeAndroid)
+    if (isDesktopPlatform(config.platform) &&
+        !checkReleaseSymbols(releaseBinariesUnder(stagingDir), true,
+                             "the player runtime " + player->id + " carries them: install the release's runtime again (players install), "
+                             "or make a Development Build"))
+        return false;
     publish::ValidationTarget target;
     target.platform = config.platform;
     target.arch = platformArch(config.platform);
@@ -873,6 +885,32 @@ bool editor::Exporter::keepBuildSymbols(const fs::path& executable) {
     for (size_t i = 5; i < kept.size(); i++)
         if (kept[i].second != dir) fs::remove_all(kept[i].second, ec);
     buildSymbolsDir = fs::absolute(dir, ec);
+    return true;
+}
+
+bool editor::Exporter::checkReleaseSymbols(const std::vector<fs::path>& binaries, bool executablesOnly, const std::string& fix) {
+    if (config.developmentBuild || config.buildType == "Debug") {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.symbolCheck = "not checked: Development Build";
+        return true;
+    }
+    size_t checked = 0;
+    for (const fs::path& binary : binaries) {
+        const BinarySymbolReport report = checkReleaseBinary(binary);
+        if (executablesOnly && !report.format.empty() && !report.executable) continue;
+        checked++;
+        if (report.problems.empty()) continue;
+        std::string found;
+        for (const std::string& problem : report.problems) found += (found.empty() ? "" : "; ") + problem;
+        setError("A release build ships without symbols (R60), and " + editor::FileUtils::pathToGenericUtf8(binary.filename()) + " " + found +
+                 ": " + fix);
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(progressMutex);
+    // (an Android Compile build checks each ABI's libraries in turn)
+    result.symbolCheckedBinaries += checked;
+    result.symbolCheck = std::to_string(result.symbolCheckedBinaries) + (result.symbolCheckedBinaries == 1 ? " binary" : " binaries") +
+                         " without symbols";
     return true;
 }
 
@@ -1243,6 +1281,19 @@ bool editor::Exporter::finalizeWeb() {
 // ---------------------------------------------------------------- Android (R13), iOS (R14)
 
 bool editor::Exporter::finalizeAndroid() {
+    // R60: every library the package takes from the runtime, before it is made (an Android Compile
+    // build's own were checked as its native build stripped them)
+    if (androidLibraries.empty()) {
+        std::vector<fs::path> libraries;
+        std::error_code ec;
+        for (const auto& abi : fs::directory_iterator(player->dir / "android" / "lib", ec))
+            for (const auto& library : fs::directory_iterator(abi.path(), ec))
+                if (library.path().extension() == ".so") libraries.push_back(library.path());
+        std::sort(libraries.begin(), libraries.end());
+        if (!checkReleaseSymbols(libraries, false, "the player runtime " + player->id +
+                                                       " carries them: install the release's runtime again (players install), or make a Development Build"))
+            return false;
+    }
     setProgressRaw("Packaging for Android...", 0.9f);
     platform::AndroidPackage package;
     const AndroidProjectSettings& android = settings->getAndroidProjectSettings();

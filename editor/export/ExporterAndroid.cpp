@@ -300,6 +300,10 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
         }
         androidLibraries[abi].push_back(output);
     }
+    if (!checkReleaseSymbols(androidLibraries[abi], false,
+                             "llvm-strip --strip-unneeded left them, or the link exported more than platform/android/exports.map keeps; "
+                             "or make a Development Build"))
+        return false;
     const fs::path symbols = config.targetDir / "build" / "symbols" / abi;
     fs::create_directories(symbols, ec);
     fs::copy_file(library, symbols / library.filename(), fs::copy_options::overwrite_existing, ec);

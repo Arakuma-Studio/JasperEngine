@@ -411,6 +411,17 @@ string(APPEND mcp_docs_header "static const McpEmbeddedDoc mcp_embedded_docs[] =
 file(WRITE "${GENERATED_DIR}/mcp_docs.h.in" "${mcp_docs_header}")
 configure_file("${GENERATED_DIR}/mcp_docs.h.in" "${GENERATED_DIR}/mcp_docs.h" COPYONLY)
 
+# The exports a release binary may have (engine/platform/release-exports.txt, docs/specs/content-bundles.md
+# R60) embedded for the build's symbol check (editor/export/BinarySymbols.cpp, the only includer);
+# tools/ci/check_stripped.py reads the same file
+set(RELEASE_EXPORTS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/release-exports.txt")
+file(READ "${RELEASE_EXPORTS_FILE}" release_exports_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," release_exports_bytes "${release_exports_hex}")
+file(WRITE "${GENERATED_DIR}/release_exports.h.in" "// Generated from engine/platform/release-exports.txt by CMakeLists.txt. Do not edit.\n#pragma once\n\n"
+    "static const unsigned char release_exports_text[] = {${release_exports_bytes}0x00};\n")
+configure_file("${GENERATED_DIR}/release_exports.h.in" "${GENERATED_DIR}/release_exports.h" COPYONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RELEASE_EXPORTS_FILE}")
+
 # Built-in pose animation templates (editor/resources/pose-templates/*.poseanim) embedded in the
 # editor (editor/pose/PoseTemplatesBuiltin.cpp, the only includer)
 file(GLOB POSE_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/resources/pose-templates/*.poseanim")
@@ -1043,6 +1054,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/export/BinarySymbols.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp
     ${EDITOR_DIR}/asset/ExcludedFolders.cpp
     ${EDITOR_DIR}/export/EngineLibrary.cpp

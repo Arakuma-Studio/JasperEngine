@@ -3058,8 +3058,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                     ${JASPERENGINE_ROOT}/platform/linux/LinuxInputRouter.cpp ${JASPERENGINE_ROOT}/platform/linux/SystemLinux.cpp
                     ${JASPERENGINE_ROOT}/platform/linux/HostServicesLinux.cpp)
     endif()
-    # the shipped binary stripped, its debug information in symbols/ (JASPERENGINE_SPLIT_SYMBOLS)
     get_target_property(jasperengineAppType ${APP_NAME} TYPE)
+    # docs/specs/content-bundles.md R60: ld64 exports every default-visibility symbol of an executable (a
+    # vendored API's visibility attribute, the type information of a std template), where an ELF
+    # executable exports only what a library it links looks up and a Windows one nothing without
+    # dllexport: a release game exports the Mach header alone, which dyld looks up
+    if(APPLE AND JASPERENGINE_RELEASE_LINK AND jasperengineAppType STREQUAL "EXECUTABLE")
+        target_link_options(${APP_NAME} PRIVATE "LINKER:-exported_symbol,__mh_execute_header")
+    endif()
+    # the shipped binary stripped, its debug information in symbols/ (JASPERENGINE_SPLIT_SYMBOLS)
     if(JASPERENGINE_SPLIT_SYMBOLS AND NOT ANDROID AND jasperengineAppType STREQUAL "EXECUTABLE")
         set(jasperengineSymbols "${CMAKE_BINARY_DIR}/symbols")
         if(MSVC)

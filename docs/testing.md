@@ -535,7 +535,9 @@ also holds `journal.txt` with it (`native-crash-journal` checks the same on the 
   `tools/check_stream_keys.py` (file writes, decoders), `tools/check_event_clears.py` (engine events),
   `tools/check_text_encoding.py` (code-page conversions, Win32 `-A` calls, Apple string encodings, vswhere)
   and `tools/ci/check-hardcoded-shortcuts.py` (editor keys). `tools/ci/check-notices.py` (vendored
-  libraries and `NOTICE.md`) runs in the lint lane.
+  libraries and `NOTICE.md`) runs in the lint lane. `tools/ci/check_stripped.py` checks built binaries,
+  so only its `--self-test` runs here, when it, `engine/platform/release-exports.txt`, the Android
+  `exports.map` or `editor/tests/fixtures/binary-symbols/` change (and in the lint lane).
 
 ### `tools/check-changed`
 
@@ -1787,7 +1789,9 @@ it; the next run's `changes` reads it.
 - Both build through `build-release.yml`: every player variant of `engine/player/variants.json`, each with
   its engine library archives (`ENGINELIB=1`, S102 R1, R2: Android one per ABI, Windows a second compile
   without `/Z7`), checked in its job (`tools/ci/enginelib_check.sh`, AC2) and uploaded apart
-  (`enginelib-archives-*`); `player-hashes` checks that every release player has its archive
+  (`enginelib-archives-*`); each job also checks that its release runtimes' binaries have no symbols
+  (`tools/ci/check_stripped.py`, content-bundles R60; macOS, not the iOS static libraries), as do the
+  smoke lane for its Linux player and AC7 for the Android packages; `player-hashes` checks that every release player has its archive
   (`tools/ci/check_enginelib.py`) and hashes both kinds; then the editors embedding their hashes, launch checks,
   `SHA256SUMS`, and a draft release that is published once every asset is attached.
 - **Signing**: `tools/ci/macos.sh package` signs the macOS editor's `.app` (in the zip and the dmg)
