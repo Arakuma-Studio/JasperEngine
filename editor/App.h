@@ -532,6 +532,8 @@ namespace jasperengine::editor{
         // "JasperEngine closed unexpectedly last time" under the menu bar, after the S03
         // recovery modal (Preferences > Diagnostics > Show Crash Notice On Startup)
         void showCrashNotice();
+        // "JasperEngine nightly-YYYYMMDD is available" under the menu bar (util/UpdateCheck.h)
+        void showUpdateNotice();
         // "The editor was not responding for 7.4 s (...)" above the footer for 8 s
         void showHangToast();
         void buildDockspace(bool resetLayout = false);
