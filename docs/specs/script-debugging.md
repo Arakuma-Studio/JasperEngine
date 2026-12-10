@@ -161,7 +161,7 @@ section 3.
 - **R9** Text is drawn with a built-in stroke font (printable ASCII; other bytes as `?`; lowercase as
   small capitals), facing the scene's camera, about 2.5 % of the view's height tall, at most 63 bytes.
 - **R10** C++: `DebugDraw::line/ray/wireBox/wireSphere/text(Scene* scene, ..., const Style&)`,
-  `DebugDraw::clear()`, `DebugDraw::isActive()`, `DebugDraw::shapes(scene)`; `scene == nullptr` is
+  `DebugDraw::clear()`, `DebugDraw::isActive()`, `DebugDraw::forEachShape(scene, visit)`; `scene == nullptr` is
   the main scene.
 
 ### Functional: events log
@@ -253,8 +253,8 @@ section 3.
   counting test).
 - **R32** Recording a shape allocates nothing after the ring exists. Filling 2,048 live shapes
   (spheres, boxes and lines mixed) into the line buffers takes under 2 ms on the build server
-  (`DebugDrawBench`, enforced with `perfSlack()`); the ring is at most 256 KB per scene (mobile and
-  web budget: 2,048 shapes, 65,536 lines).
+  (`DebugDrawBench`, enforced with `perfSlack()`); the ring is at most 320 KB per scene (2,048 shapes
+  of 152 bytes, a `static_assert`; mobile and web budget: 2,048 shapes, 65,536 lines).
 - **R33** With one breakpoint set in another file, a Lua loop of 10^6 lines runs at most 4x slower
   than with none (`LuaBreakpointsBench`, printed with `perfSlack()`); with none it is unchanged.
 
@@ -269,8 +269,8 @@ section 3.
   running scene that has it.
 - **R37** Code Editor: clicking the gutter left of the line numbers of a `.lua` file toggles a
   breakpoint (a red dot; a hollow dot when disabled; a diamond for a logpoint; grey when unverified);
-  right-click on a dot: **Condition...**, **Log Message...**, **Hit Count...**, **Disable/Enable**,
-  **Remove**. Refused lines show the R26 message in the editor's status. The gutter edits are per-user
+  right-click on a dot opens its settings: **Enabled**, **Condition**, **Log Message**, **Hit Count**,
+  **Apply** and **Remove**. Refused lines show the R26 message in the editor's status. The gutter edits are per-user
   state with no undo, as Unity's and Visual Studio's breakpoints are.
 - **R38** A hit's Console line carries the snapshot in its detail pane and opens the file at the line
   on click (S23 click-to-source).
@@ -341,8 +341,9 @@ section 3.
   formatting uses a fixed 1 KB buffer per line. The sender's field name is found by a raw walk of
   the sender instance's own fields (only with tracing on). `LuaValueSummary` formats values without
   calling metamethods (Lua is built as C: an error there would longjmp over C++ frames).
-- **D7 Opt-in categories.** `Logger::registerCategory(name, level, LogCategoryFlags::OptIn)`; opt-in
-  categories keep their level under `setDefaultLevel` and `applyLevelSpec`'s default item.
+- **D7 Opt-in categories.** `Logger::registerCategory(name, level, optIn = true)`; opt-in
+  categories keep their level under `setDefaultLevel` and `applyLevelSpec`'s default item
+  (`Logger::isOptIn`).
 - **D8 Hook multiplexer.**
 
   ```cpp
@@ -353,6 +354,9 @@ section 3.
       void disarm(Client client);                                         // main thread, also from a callback
       bool armed(Client client);
       void armAsync(Client client, Callback callback);                    // the watchdog thread: count 1, once
+      void sync(lua_State* thread);   // the main thread's hook into a thread run with lua_pcall
+      void stateCreated();            // LuaBinding: the armed clients go on a new state
+      void stateClosing();
   }
   ```
 
@@ -384,44 +388,48 @@ section 3.
 
 ## 7. Acceptance criteria
 
-- **AC1** (R1-R4, R7) `DebugDraw.*` (`engine/tests/core/debug/DebugDrawTest.cpp`): inactive calls
+- **AC1** (R1-R4, R7) `DebugDrawTest.*` (`engine/tests/core/debug/DebugDrawTest.cpp`): inactive calls
   record nothing and leave the scene without a ring; active, a 0-duration shape lives until the next
   fixed step starts, a 0.5 s shape until 0.5 unscaled seconds pass, a -1 shape until `clear`; Lua
-  argument errors name the argument (`LuaDebugDrawTest` in `engine/tests/core/script/`).
+  argument errors name the argument (`DebugDrawTest.LuaArgumentErrorsNameTheArgument`,
+  `DebugDrawTest.LuaShapesKeepTheirSourceLineAndScene`).
 - **AC2** (R5, R6) ring overflow replaces the oldest and counts it; the shape's source is the Lua
   file and line of the call; the ring is freed after 10 s idle.
-- **AC3** (R31, R32) `DebugDraw.InactiveCallAllocatesNothing` and `EventTrace.OffDispatchAllocatesNothing`
-  count allocations (`AllocationCounter.h`, Linux); `DebugDrawBench` prints and enforces 2 ms.
-- **AC4** (R3, R9, R28) `DebugDrawGpu.*` (`engine/tests/core/render/DebugDrawGpuTest.cpp`): a red
+- **AC3** (R31, R32) `DebugDrawTest.InactiveCallsAllocateNothing`,
+  `DebugDrawTest.RecordingAllocatesNothingOnceTheRingExists` and `EventTraceTest.OffDispatchAllocatesNothing`
+  count allocations (`AllocationCounter.h`, Linux); `DebugDrawBench.*` prints and enforces 2 ms.
+- **AC4** (R3, R8, R9, R28) `DebugDrawGpu.*` (`engine/tests/core/render/DebugDrawGpuTest.cpp`): a red
   depth-tested line behind a quad is hidden, a green on-top one is drawn; a wire sphere and a text
   label draw pixels where projected; a golden `debug_draw.png` (glcore, matched on Vulkan).
-- **AC5** (R8, R34, R39) MCP `test_script_debugging.py::test_debug_draw`: play a script that draws;
+- **AC5** (R8, R34, R39, R40) MCP `test_script_debugging.py::test_debug_draw` (and `::test_groups`: hidden until
+  `tool_groups` enables scripting): play a script that draws;
   `list_debug_draws` returns the shapes with `source.file` and `line`; `configure_game_view
   {debug_draw: false}` hides them (the Game view screenshot loses the line's colour) and they are
   still listed; the empty-list `next` says to enable Debug Draw when `debug.draw` is never.
-- **AC6** (R16, R35, R45) `DebugSettings` unit tests: the new rows round-trip, default projects save
-  no `debug` node, undo restores; `GameConfig`/`PlayerConfig` carry `draw` and `logEvents`;
-  `ReflectParity` golden gains the keys.
+- **AC6** (R16, R35, R45) `DebugReflect.DebugDrawAndLogEventsRoundTrip`: the new rows round-trip,
+  defaults write nothing, each row is one undo step; `GameConfig.CarriesDebugDrawAndLogEvents`:
+  `game.json` carries `draw` and `logEvents` away from their defaults only.
 - **AC7** (R29) `ModuleUsage.DebugDrawNeedsRuntimeShaders`: `Debug.drawLine` needs runtimeshaders when
   debug draw is in builds, not otherwise; `Debug.breakPlay()` never.
-- **AC8** (R11, R12, R14) `EventTrace.*` (`engine/tests/core/debug/EventTraceTest.cpp`): with `events`
+- **AC8** (R11, R12, R14) `EventTraceTest.*` (`engine/tests/core/debug/EventTraceTest.cpp`): with `events`
   at Info, one invoke logs one line naming sender, field, listeners, arguments and the canceller;
   a global `setDefaultLevel(Info)` does not turn it on; a failing listener logs an `events` Error with
   the category at Warn; a released owner logs a Warn.
 - **AC9** (R13) the RegisterEvent closure logs an `engine event` line for a component event and none
-  for `Engine.onUpdate` (`EventTrace.EngineEventsOfScripts`).
+  for `Engine.onUpdate` (`EventTraceTest.EngineEventsOfScripts`).
 - **AC10** (R15, R36, R43) MCP `test_script_debugging.py::test_events`: `set_log_level` events info,
   play, `read_console {categories: ["events"]}` returns the dispatch line; `configure_game_view
   {event_lines: true}` makes `list_debug_draws` list a line from sender to listener.
 - **AC11** (R17) MCP `test_script_debugging.py::test_pending_timers`: `self:invoke` and `Timer.after`
   appear in `get_play_state.pending_timers` with their callbacks.
-- **AC12** (R18) `EventTrace.ReleaseBuildNeverTraces`: development flag off, category at Info: no line.
-- **AC13** (R19, R20) `LuaHooks.*` (`engine/tests/core/script/LuaHooksTest.cpp`): two count clients at
+- **AC12** (R18) `EventTraceTest.ReleaseBuildNeverTraces`: development flag off, category at Info: no line.
+- **AC13** (R19, R20) `LuaHooksTest.*` (`engine/tests/core/script/LuaHooksTest.cpp`): two count clients at
   10,000 and 1 both fire at their rates; disarming one keeps the other; an async arm during a main-
   thread re-arm is not lost; a coroutine created before a client was armed hits it when resumed; the
   eval timeout's hook does not run in a coroutine after its scope (#513). The existing
-  `ScriptSchedulerTest`, `HangWatchdog*`, `TestRunner*` and `test_eval_lua*` keep passing.
-- **AC14** (R22-R26) `LuaBreakpoints.*` (`engine/tests/core/script/LuaBreakpointsTest.cpp`): a hit
+  `CoroutineTest.OnlyTheFirstSegmentRunsUnderTheCallersHook`, `TestRunnerCore.*` and `test_play.py`'s
+  eval timeout keep passing.
+- **AC14** (R22-R26) `LuaBreakpointsTest.*` (`engine/tests/core/script/LuaBreakpointsTest.cpp`): a hit
   records locals, upvalues, self fields and traceback; a false condition skips; hit count 3 acts on
   the third; a logpoint logs `{x}` evaluated; a breakpoint in a coroutine resumed later hits; the
   nearest-code-line message; `Debug.breakPlay()` requests a pause with its file:line.
@@ -429,9 +437,11 @@ section 3.
   set on a line without code fails naming the nearest line; set a valid one, play: Play pauses after
   the frame, `get_play_state.breakpoint_hits[-1]` has the locals and `next` names resume; a logpoint
   logs without pausing; `list` reports hits; clear all.
-- **AC16** (R27, R37) `Workspace.BreakpointsRoundTrip` (`editor/tests/WorkspaceBreakpointsTest.cpp`):
-  saved and loaded per user; a project with none writes no key; `CodeEditorBreakpoints.*` toggles a
-  breakpoint by gutter click on a line with code and refuses one without.
+- **AC16** (R26, R27, R37) `ScriptBreakpoints.*` (`editor/tests/util/ScriptBreakpointsTest.cpp`): set on
+  a line with code, refused on one without naming the nearest, toggled, unverified when the file
+  changed, chunk names under the Lua root, read back from `workspace.yaml`;
+  `CustomTextEditor.BreakpointGutterClicksCallBackWithTheLine`: a gutter click calls back with its
+  line (left toggles, right opens the settings) and leaves the caret.
 - **AC17** (R33) `LuaBreakpointsBench` prints the slowdown ratio; with no breakpoint no hook is set.
 - **AC18** (R40-R44) `test_tool_conventions.py`, `test_tool_budget.py`, `test_docs.py` (TOOLS.md
   regenerated), the eval case in `tools/mcp/eval/cases.py`, `tools/lua_api/tests/test_lua_api.py`.

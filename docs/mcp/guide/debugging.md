@@ -275,3 +275,90 @@ does not wait, and only no new call starts. Do not hold a lock the listener take
 | Enabled, nothing shown | the same; the overlay Scene stays loaded but is neither updated nor drawn |
 | Console open | rows appended as lines come (a full rebuild only when a filter, the search or collapse changes); stats text at 4 Hz and the graph at 10 Hz |
 | Memory | the buffer's slots, reserved at start so a line never allocates: about 250 KB for 500 lines and the 1,000 waiting for the main thread (longer lines grow their slot once), plus the overlay document while shown |
+
+## 10. Debug Draw: shapes in the world from scripts
+
+`Debug.drawLine`, `drawRay`, `drawWireBox`, `drawWireSphere` and `drawText` (Unity's
+`Debug.DrawLine` and Gizmos names) draw a shape for a while, in Play and in development players:
+
+```lua
+Debug.drawLine(Vector3(0, 0, 0), Vector3(0, 2, 0))                 -- white, one fixed step
+Debug.drawRay(Vector3(0, 1, 0), Vector3(3, 0, 0), Vector4(1, 0, 0, 1), 2.0)  -- red, 2 s
+Debug.drawWireBox(Vector3(0, 0, 0), Vector3(1, 2, 1), Quaternion(), Vector3(0, 1, 0))
+Debug.drawWireSphere(Vector3(0, 1, 0), 0.5, nil, -1)               -- until the scene unloads
+Debug.drawText(Vector3(0, 2, 0), "hp 10")                          -- on top of the scene
+if Debug.drawEnabled then Debug.clear() end
+```
+
+- Arguments after the shape: `color` (a `Vector4`, or a `Vector3` with alpha 1; white by default),
+  `duration`, `depthTest` (default true; text false: drawn on top). `drawWireBox` takes an optional
+  `Quaternion` before the colour.
+- Duration `0` (the default) lasts until the next fixed step starts, so a shape drawn every
+  `update` or `fixedUpdate` stays while the game is paused; a positive one is unscaled seconds;
+  `-1` lasts until the scene unloads or `Debug.clear()`.
+- A shape goes to the scene of the script that drew it (its `self`), else the main scene.
+- Project Settings > Debug > **Debug Draw** (`debug.draw`): `development` (default: the editor's
+  Play and Debug-type exports), `always`, `never`. Off, a call is one test and draws nothing; never
+  in Edit mode. The Game view's **Gizmos** button (and `configure_game_view {debug_draw}`) shows or
+  hides them; hidden, they are still recorded.
+- Each scene keeps at most 2,048 shapes (a full ring replaces the oldest) and draws at most 65,536
+  lines a frame. Text is a stroke font: ASCII, at most 63 characters, about 2.5 % of the view tall.
+- An export needs the runtime shader module for the lines when a script calls `Debug.draw*` and
+  Debug Draw is on in that build (as `Physics.debugDraw`).
+- C++: `DebugDraw::line(scene, from, to, style)`, `ray`, `wireBox`, `wireSphere`, `text`, `clear`
+  (`engine/core/debug/DebugDraw.h`; `scene` null is the main scene).
+
+Agents: `list_debug_draws {scene, max_items}` (group scripting) lists the live shapes, newest first,
+with their points, colour, time left and the Lua file and line that drew each, so a script's maths
+can be checked without a screenshot.
+
+## 11. The events log
+
+The log category `events` traces every Lua `Event` and `CancellableEvent` dispatch, and the
+component events a script registered for with `RegisterEvent`: one line each with the game time,
+the sender (the invoking script and its GameObject, else the call site), the event's field, each
+listener and its GameObject, the arguments (shallow) and who cancelled:
+
+```
+t=12.340 Door (Door #12).opened(true, 3) -> Light (Lamp #15):setOn, function door.lua:40
+t=12.400 Door (Door #12).tryOpen() -> Guard (Guard #9):check; cancelled by Guard:check
+```
+
+- It is off by default (one test per dispatch) and opt-in: a level for every category never turns
+  it on. Turn it on with Project Settings > Debug > **Log Events** (`debug.log_events`, from the
+  start of Play), `set_log_level {category: "events", level: "info"}`, or the Console's **Events**
+  button (which also shows only these lines; clicking one selects the GameObject it names).
+- Failures are logged in the category whatever its level: a listener that raises (error), one
+  skipped because its script was released or its method is gone (warning).
+- **Event Lines** in the Game view's Gizmos menu (`configure_game_view {event_lines: true}`) draws a
+  1 s line from the sender to each listener (green ran, yellow cancelled, red failed) through Debug
+  Draw.
+- Release players never trace. `Engine.on*` lifecycle callbacks (`onUpdate`...) are not traced.
+- Agents read it with `read_console {categories: ["events"]}`; `get_play_state` lists the pending
+  timers and delayed calls (`self:invoke`, `Timer.after`) in `pending_timers`.
+
+## 12. Breakpoints, logpoints and Debug.breakPlay
+
+`Debug.breakPlay()` (Unity's `Debug.Break`) pauses the editor's Play at the end of the frame and
+logs the line it was called from; in exported games it does nothing.
+
+Breakpoints are set in the Code Editor's gutter (click left of the line numbers; right-click a dot
+for **Condition**, **Log Message**, **Hit Count**, **Enabled**, **Remove**) or with
+`edit_breakpoints` (group scripting). They are kept per user in `.jasperengine/user/workspace.yaml`,
+never in the project.
+
+- A breakpoint hit snapshots the frame (locals, upvalues, `self`'s fields, the traceback), logs it
+  with its file and line, and pauses Play when the frame ends: the snapshot is the state at the line,
+  the rest of the frame still runs. `play {action: "resume"}` goes on.
+- `condition`: a Lua expression with the frame's locals and upvalues in scope; false skips the hit.
+  `hit_count` N: acts from the Nth hit on.
+- A **logpoint** (`log_message`) logs its message with each `{expression}` evaluated (`{{` and `}}`
+  are braces) and does not pause.
+- A line without code is refused with the nearest line that has code. A file that changed under a
+  breakpoint leaves it `verified: false`.
+- Agents: `edit_breakpoints {action: "set", file, line, condition?, log_message?, hit_count?}`,
+  `{action: "clear"}`, `{action: "list"}`; after a hit, `get_play_state` has `breakpoint_hits`
+  (the newest 10) with the snapshot.
+- Cost: with no breakpoint no Lua hook is set; with one, each Lua line costs a bitset test.
+- One Lua debug hook is shared by the hang watchdog, `eval_lua`'s timeout, `render_ui_frames`, the
+  test runner and breakpoints (`engine/core/script/LuaHooks.h`): none replaces another's.
