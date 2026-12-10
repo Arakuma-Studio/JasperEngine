@@ -1986,7 +1986,9 @@ namespace jasperengine::editor{
         // What the scenes need, normalized: each one's keys, and what an open one has loaded and
         // needs now. Any thread an export runs on. Keys of project forks whose sources are gone
         // are left out (the build could only fail on them), their names added to deadForks.
-        void collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks = nullptr) const;
+        // `onlyScenes`: those scenes alone (a content bundle's, content-bundles.md R4)
+        void collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks = nullptr,
+                                    const std::set<uint32_t>* onlyScenes = nullptr) const;
         // The list of a build from what the scenes need: what every build ships, the additions and
         // the warm-up list in (a deleted fork's left out, named in deadForks), the exclusions out
         std::set<ShaderKey> finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,

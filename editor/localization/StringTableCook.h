@@ -48,6 +48,9 @@ namespace jasperengine::editor {
         // namespace, anything else through the Default Table); knownKeys holds "ns.key"
         bool keyResolves(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
                          const std::string& defaultTable);
+        // the namespace whose entry the key reaches that way, "" when none
+        std::string keyNamespace(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
+                                 const std::string& defaultTable);
 
         // `jasperengine-editor check`'s tool "strings" (R21a), without the engine: tables that do not
         // read, a key twice in a table, a namespace two owners claim, messages that do not parse and a

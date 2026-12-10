@@ -571,28 +571,32 @@ bool applyOps(StringTableSet& set, const l10ndoc::Json& ops, std::string& error,
 
 // ---- references
 
+void forEachKeyReference(const std::string& text, const std::string& kind, const std::function<void(const std::string& key, int line)>& visit) {
+    // "ns.key", or a key alone for the Default Table (D-15)
+    static const std::regex html(R"re(data-l10n-(?:id|attr-[a-z-]+)\s*=\s*["']([a-z0-9_][a-z0-9_.-]*)["'])re");
+    static const std::regex scene(R"re(localizationKey:\s*["']?([a-z0-9_][a-z0-9_.-]*))re");
+    static const std::regex script(R"re(["']([a-z0-9_]+\.[a-z0-9_.-]+)["'])re");
+    // the Lua calls that take a key: Localization.get/has, setLocalized, localizationKey =
+    static const std::regex scriptCall(
+        R"re((?:Localization\s*\.\s*(?:get|has)\s*\(|:\s*setLocalized\s*\(|\.\s*localizationKey\s*=)\s*["']([a-z0-9_][a-z0-9_.-]*)["'])re");
+    const std::regex& pattern = kind == "html" ? html : kind == "scene" ? scene : kind == "script-call" ? scriptCall : script;
+    int line = 1;
+    size_t lineStart = 0;
+    for (std::sregex_iterator it(text.begin(), text.end(), pattern), end; it != end; ++it) {
+        const size_t at = static_cast<size_t>(it->position(0));
+        line += static_cast<int>(std::count(text.begin() + static_cast<long>(lineStart), text.begin() + static_cast<long>(at), '\n'));
+        lineStart = at;
+        visit((*it)[1].str(), line);
+    }
+}
+
 namespace {
 
     void scanFile(const fs::path& projectPath, const fs::path& path, const std::string& kind,
                   const std::function<void(const std::string& key, int line)>& visit) {
         std::string text;
         if (!ProjectChecks::readFile(path, text)) return;
-        // "ns.key", or a key alone for the Default Table (D-15)
-        static const std::regex html(R"re(data-l10n-(?:id|attr-[a-z-]+)\s*=\s*["']([a-z0-9_][a-z0-9_.-]*)["'])re");
-        static const std::regex scene(R"re(localizationKey:\s*["']?([a-z0-9_][a-z0-9_.-]*))re");
-        static const std::regex script(R"re(["']([a-z0-9_]+\.[a-z0-9_.-]+)["'])re");
-        // the Lua calls that take a key: Localization.get/has, setLocalized, localizationKey =
-        static const std::regex scriptCall(
-            R"re((?:Localization\s*\.\s*(?:get|has)\s*\(|:\s*setLocalized\s*\(|\.\s*localizationKey\s*=)\s*["']([a-z0-9_][a-z0-9_.-]*)["'])re");
-        const std::regex& pattern = kind == "html" ? html : kind == "scene" ? scene : kind == "script-call" ? scriptCall : script;
-        int line = 1;
-        size_t lineStart = 0;
-        for (std::sregex_iterator it(text.begin(), text.end(), pattern), end; it != end; ++it) {
-            const size_t at = static_cast<size_t>(it->position(0));
-            line += static_cast<int>(std::count(text.begin() + static_cast<long>(lineStart), text.begin() + static_cast<long>(at), '\n'));
-            lineStart = at;
-            visit((*it)[1].str(), line);
-        }
+        forEachKeyReference(text, kind, visit);
         (void)projectPath;
     }
 
