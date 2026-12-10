@@ -135,7 +135,6 @@ async def test_bundles_in_a_real_player(ed: Editor):
 
         # the project: a menu, a download-only minigame and a bonus bundle, sharing a module and a file
         await real.call("tool_groups", enable=["shipping"])
-        write("scripts/shared/Economy.lua", ECONOMY % "base")
         write("data/shared.txt", "shared-base")
         write("data/menu.txt", "menu-embedded")
         write("data/mini.txt", "mini-only")
@@ -155,6 +154,13 @@ async def test_bundles_in_a_real_player(ed: Editor):
         await real.call("select_scene", scene="Bonus")
         await real.call("create_entity", name="BonusProbe", type="empty")
         await real.call("create_script", kind="lua", name="Bonus", entity="BonusProbe", content=BONUS)
+        # the project's Lua folder: where create_script put the menu (the harness keeps new projects flat)
+        menus = list(project.rglob("Menu.lua"))
+        real.check_eq(len(menus), 1, f"one Menu.lua: {menus}")
+        lua = menus[0].parent.relative_to(project).as_posix()
+        lua = "" if lua == "." else lua + "/"
+        write(lua + "shared/Economy.lua", ECONOMY % "base")
+        await real.call("sync_files")
         await real.call("save_project")
         await real.call("edit_bundle", action="create", name="minigame", values={"scenes": ["scenes/Mini.scene"]})
         await real.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
@@ -170,21 +176,21 @@ async def test_bundles_in_a_real_player(ed: Editor):
 
         # the bundles, each a later build of the project
         write("data/shared.txt", "shared-2000")
-        write("scripts/shared/Economy.lua", ECONOMY_OLD % ("2000", "2000"))
+        write(lua + "shared/Economy.lua", ECONOMY_OLD % ("2000", "2000"))
         mini = await export("minigame", 2000)
         write("data/shared.txt", "shared-3000")
-        write("scripts/shared/Economy.lua", ECONOMY % "3000")
+        write(lua + "shared/Economy.lua", ECONOMY % "3000")
         bonus = await export("bonus", 3000)
         write("data/menu.txt", "menu-500")
         older_base = await export("base", 500)
         write("data/menu.txt", "menu-4000")
         newer_base = await export("base", 4000)
-        write("scripts/Menu.lua", BROKEN_MENU)
+        write(lua + "Menu.lua", BROKEN_MENU)
         broken_base = await export("base", 5000)
-        write("scripts/Menu.lua", MENU)
-        write("scripts/shared/Economy.lua", "---@single_copy\n" + ECONOMY % "3000")
+        write(lua + "Menu.lua", MENU)
+        write(lua + "shared/Economy.lua", "---@single_copy\n" + ECONOMY % "3000")
         single_bonus = await export("bonus", 3100)
-        write("scripts/shared/Economy.lua", ECONOMY % "3000")
+        write(lua + "shared/Economy.lua", ECONOMY % "3000")
 
         async def play(*args: str, frames: int = 600) -> str:
             run = await real.call("run_build", path=str(out), headless=True, quit_after=frames, log_lines=800,

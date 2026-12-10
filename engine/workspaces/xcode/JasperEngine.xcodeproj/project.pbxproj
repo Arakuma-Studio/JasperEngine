@@ -5451,14 +5451,12 @@
 		4A534E536D533F596F7BAF4C /* BundleRuntime.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536320326CB6DA8EB2 /* BundleRuntime.cpp */; };
 		4A534E53C3C1761E7DE054B5 /* BundleSources.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5359880F63A21DADA2 /* BundleSources.cpp */; };
 		4A534E534B492B2499037EC4 /* Bundles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E534523B5DEA687AA0C /* Bundles.cpp */; };
-		4A534E53D3446D2E76BE04E6 /* LuaContentViewsHolder.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53BB9319CA99E953B7 /* LuaContentViewsHolder.cpp */; };
 		4A534E53B0214DB26BCF9CCC /* BundleClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E8E8053CE41C7745 /* BundleClassesLua.cpp */; };
 		4A534E53537D2605B010BD74 /* BundleContentCipher.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F448D8AB73CA26B2 /* BundleContentCipher.cpp */; };
 		4A534E5387EAD18F5F684659 /* BundleContentLayer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53385A853455A66A7D /* BundleContentLayer.cpp */; };
 		4A534E53DC3B3F646860492C /* BundleRuntime.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536320326CB6DA8EB2 /* BundleRuntime.cpp */; };
 		4A534E53A5E346722FB7FF74 /* BundleSources.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5359880F63A21DADA2 /* BundleSources.cpp */; };
 		4A534E53A3CB269751110BFC /* Bundles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E534523B5DEA687AA0C /* Bundles.cpp */; };
-		4A534E53C7C06F816B0491EE /* LuaContentViewsHolder.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53BB9319CA99E953B7 /* LuaContentViewsHolder.cpp */; };
 		4A534E53B7448E02F29533DC /* BundleClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E8E8053CE41C7745 /* BundleClassesLua.cpp */; };
 		4A534E47D4C4C9EE5D6C47E7 /* BundleContentCipher.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47BE037BE6C81B407A /* BundleContentCipher.h */; };
 		4A534E47A79B1B4704412681 /* BundleContentLayer.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47E0933BCE2D828E56 /* BundleContentLayer.h */; };
@@ -21191,7 +21189,6 @@
 				4A534E53DC3B3F646860492C /* BundleRuntime.cpp in Sources */,
 				4A534E53A5E346722FB7FF74 /* BundleSources.cpp in Sources */,
 				4A534E53A3CB269751110BFC /* Bundles.cpp in Sources */,
-				4A534E53C7C06F816B0491EE /* LuaContentViewsHolder.cpp in Sources */,
 				4A534E53B7448E02F29533DC /* BundleClassesLua.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -22358,7 +22355,6 @@
 				4A534E536D533F596F7BAF4C /* BundleRuntime.cpp in Sources */,
 				4A534E53C3C1761E7DE054B5 /* BundleSources.cpp in Sources */,
 				4A534E534B492B2499037EC4 /* Bundles.cpp in Sources */,
-				4A534E53D3446D2E76BE04E6 /* LuaContentViewsHolder.cpp in Sources */,
 				4A534E53B0214DB26BCF9CCC /* BundleClassesLua.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
