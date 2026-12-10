@@ -160,8 +160,9 @@ async def test_fbx_edit_reloads_the_model(ed: Editor):
     await ed.call("rename_entity", scene=S["scene"], entity=S["box"], name="Crate")
     await ed.call("undo", scene=S["scene"])
     fbx = ed.project / S["fbx"]
-    fbx.write_text(fbx.read_text().replace("SubDeformer::Bulge", "SubDeformer::Swell"))
+    # read before the edit: the watcher can reimport it before the next line runs
     before = S["glb"].stat().st_mtime_ns
+    fbx.write_text(fbx.read_text().replace("SubDeformer::Bulge", "SubDeformer::Swell"))
 
     async def renamed():
         info = await ed.call("get_model_info", scene=S["scene"], entity=S["rig"])
