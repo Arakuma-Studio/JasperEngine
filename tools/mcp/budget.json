@@ -68,9 +68,9 @@
             "spec": "S18 (within 6,000 characters); 3000 chars: 2761 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "scripting": {
-            "chars": 8000,
+            "chars": 7500,
             "tools": 13,
-            "spec": "S23's 12 (hot reload, script status and settings, editor menus, expressions, the graph tools), upstream's user_settings (PlayerPrefs, the scripts' saved data: no group fits it better; SYNC#4) and S95's edit_data_asset (Data Assets, the scripts' data classes); 6500 chars: 6400 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); script-debugging adds list_debug_draws and edit_breakpoints (7585 measured): 8000, up to the next 500"
+            "spec": "S23's 12 (hot reload, script status and settings, editor menus, expressions, the graph tools), upstream's user_settings (PlayerPrefs, the scripts' saved data: no group fits it better; SYNC#4) and S95's edit_data_asset (Data Assets, the scripts' data classes); 6500 chars: 6400 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); script-debugging adds list_debug_draws (eval cases guard_debug_draw_list, guard_debug_draw_off) and edit_breakpoints (guard_breakpoint_nearest_line), their text cut first (7585 to 7412 measured): 7500, up to the next 500"
         },
         "animation": {
             "chars": 15500,
@@ -106,7 +106,7 @@
         },
         "configure_game_view": {
             "limit": 1682,
-            "reason": "script-debugging R39: debug_draw and event_lines (the Game view's Gizmos toggle and its Event Lines), 1682 measured; before: input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "reason": "script-debugging R39: debug_draw and event_lines (the Game view's Gizmos toggle and its Event Lines; eval cases guard_debug_draw_gizmos_hidden and guard_events_trace), two bare booleans with no description, 1682 measured; before: input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "check_animation": {
             "limit": 1579,

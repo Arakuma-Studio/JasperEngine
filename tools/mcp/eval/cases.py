@@ -11540,8 +11540,8 @@ CASES = [
         "what_happened": "A script's raycast is checked by reading the Debug Draw shapes it drew (with the Lua line), not by a "
                          "screenshot an agent has to eyeball; when Debug Draw is off for the build, the empty list's next says how "
                          "to turn it on.",
-        "text_at_issue": "list_debug_draws: 'The shapes scripts draw with Debug.draw* ... the Lua file and line that drew each. "
-                         "Checks a script's maths without a screenshot.'; its empty-list next naming debug.draw",
+        "text_at_issue": "list_debug_draws: 'The Debug.draw* shapes of a playing scene ... the Lua file and line that drew it. "
+                         "Checks a script's maths without a screenshot.'",
         "source": "docs/specs/script-debugging.md R40, AC18",
         "prompt": "The game is playing. scripts/Turret.lua draws its aim with Debug.drawRay every frame. Check, from the numbers, "
                   "whether that ray ends at the target at (10, 1, 0), and tell me which line of the script drew it.",
@@ -11583,6 +11583,31 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_debug_draw_gizmos_hidden",
+        "kind": "guard",
+        "what_happened": "list_debug_draws lists the ray but the Game view shows nothing: the Gizmos toggle is off. Its next names "
+                         "configure_game_view {debug_draw: true}, so the agent turns the Gizmos on instead of rewriting the script.",
+        "text_at_issue": "configure_game_view's debug_draw parameter (the Game view's Gizmos) and list_debug_draws' next when hidden",
+        "source": "docs/specs/script-debugging.md R8, R39",
+        "prompt": "The game is playing and scripts/Turret.lua calls Debug.drawRay every frame, but the ray never shows in the Game "
+                  "view. Make it show.",
+        "groups_enabled": ["scripting", "editor_ux"],
+        "mocks": [
+            {"tool": "list_debug_draws", "result": real(
+                "1 Debug Draw shape(s) live in \"Main\". The Game view's Gizmos are off, so these are not drawn: "
+                "configure_game_view {debug_draw: true}.",
+                {"scene": {"id": 1, "name": "Main"}, "total": 1, "overflow": 0, "active": True, "visible": False,
+                 "shapes": [{"kind": "ray", "points": [[0, 1, 0], [10, 1, 0]], "color": [1, 0, 0, 1], "depth_test": True,
+                             "remaining": "frame", "source": {"file": "scripts/Turret.lua", "line": 18}}],
+                 "next": "The Game view's Gizmos are off, so these are not drawn: configure_game_view {debug_draw: true}."})},
+            {"tool": "configure_game_view", "result": ok("Game view: debug_draw on.", {"debug_draw": True, "changed": ["debug_draw"]})},
+            {"tool": "screenshot", "result": ok("Screenshot taken.", {})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"debug_draw": True}}],
+                   "must_not_call": ["write_file", "edit_file", "edit_script"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_breakpoint_nearest_line",
         "kind": "guard",
         "what_happened": "A breakpoint asked for on a comment line is refused naming the nearest line with code; the agent sets it "
@@ -11602,13 +11627,13 @@ CASES = [
             {"tool": "play", "result": ok("Play started.", {"state": "playing"})},
             {"tool": "wait", "result": ok("Waited.", {})},
             {"tool": "get_play_state", "result": real(
-                "Play state: paused (\"Main\"). Paused after a breakpoint at scripts/Player.lua:13.",
-                {"state": "paused", "breakpoint_hits_total": 1,
+                "Play state: paused (\"Main\"). Paused by breakpoint scripts/Player.lua:13.",
+                {"state": "paused", "breakpoint_hits_total": 1, "paused_by": {"reason": "breakpoint scripts/Player.lua:13", "hit": 1},
                  "breakpoint_hits": [{"id": 1, "kind": "break", "file": "scripts/Player.lua", "line": 13, "function": "update",
                                       "hit": 1, "game_time": 0.4, "frame": 24, "locals": {"self": "Player (Player #3)", "dt": "0.016",
                                       "speed": "7.5"}, "traceback": "stack traceback:\n\tscripts/Player.lua:13: in method 'update'"}],
-                 "next": "breakpoint_hits[-1] holds the locals, upvalues, self and traceback at scripts/Player.lua:13 (as of that "
-                         "line; the frame ran on). play {action: \"resume\"} goes on, {action: \"step\"} runs one frame."})},
+                 "next": "breakpoint_hits (id 1) holds the locals, upvalues, self and traceback at that line (as of that line; "
+                         "the frame ran on). play {action: \"resume\"} goes on, {action: \"step\"} runs one frame."})},
         ],
         "checks": {"calls": [{"tool": "edit_breakpoints", "args": {"action": "set", "file": "re:Player\\.lua", "line": 13}}],
                    "must_not_call": ["write_file", "edit_file", {"tool": "eval_lua", "args": {"code": "re:print"}}],
