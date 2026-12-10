@@ -267,6 +267,9 @@ void editBundleTool(const CallPtr& call) {
             data["values"] = bundleValuesJson(after, saved->definition);
             data["findings"] = bundleFindingsJson(findings);
             if (!findings.empty()) done += "; " + bundleFindingsText(findings);
+            // what the bundle now holds is computed, not stored: where to read it, and how it ships
+            data["next"] = "get_build_info {\"bundle\": \"" + saved->name + "\"} lists the files it holds and why, with its warnings; "
+                           "build_project {\"bundle\": \"" + saved->name + "\"} exports it";
         }
     }
     call->ok(done + ".", data);

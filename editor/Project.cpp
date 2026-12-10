@@ -8717,6 +8717,11 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         if (projectNode["assetsDir"]) {
             setAssetsDir(projectNode["assetsDir"].as<std::string>());
         }
+        // the Lua directory is the base of the Lua-relative references the dependency index reads
+        // (a scene's Lua script entries): applied before the index opens, as the assets directory
+        if (projectNode["luaDir"]) {
+            setLuaDir(projectNode["luaDir"].as<std::string>());
+        }
         // and Excluded Folders which folders it never enters (before its first walk)
         // (said once, by decodeProject below)
         excludedFolders = Stream::decodeExcludedFolders(projectNode, false);

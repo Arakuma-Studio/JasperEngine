@@ -7,6 +7,7 @@
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
+#include "bundle/ContentProtection.h"
 #include "localization/StringTableDocument.h"
 #include "window/ProjectWindow.h"
 #include "io/watch/LinkedFolders.h"
@@ -2197,11 +2198,9 @@ void ProjectSettingsWindow::drawAssetStrippingSettings() {
         ImGui::Checkbox("##ProtectContent", &protect);
         if (protect != m_project->isProtectContent())
             applySizeBudgetValue(m_project, "player.protect_content", protect, protect ? "Turn On Protect Content" : "Turn Off Protect Content");
-        endSettingsRow("Release builds and exported bundles ship their content encrypted, and Lua as bytecode without comments or "
-                       "local names. Taking the content then needs reverse engineering instead of an unzip. It does not make it "
-                       "impossible: the key ships inside the game, so someone able to analyse the binary or copy the game's memory "
-                       "can still take it. A Compile build hides the key better than a prebuilt one, and a bundle with its own key "
-                       "from your server better than both. Development Builds are never protected. A Build Profile can override it.");
+        // R58's text, the one Build Settings shows beside the level (bundle/ContentProtection.h)
+        static const std::string protectHelp = std::string(PROTECT_CONTENT_TEXT) + " Development Builds are never protected. A Build Profile can override it.";
+        endSettingsRow(protectHelp.c_str());
     }
     if (settingsui::beginRow("player.strip_lua_line_numbers")) {
         bool strip = m_project->isStripLuaLineNumbers();
