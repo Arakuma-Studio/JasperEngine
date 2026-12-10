@@ -8,6 +8,8 @@
 #include "render/TextureRender.h"
 #include "math/Vector3.h"
 #include <array>
+#include <cstdint>
+#include <vector>
 #include <string>
 
 namespace jasperengine{
@@ -33,6 +35,17 @@ namespace jasperengine{
         static bool canGenerate(std::array<TextureData,6>& faces);
         static bool generate(const std::string& label, std::array<TextureData,6>& faces, TextureRender& irradianceMap, TextureRender& prefilteredMap,
                              HorizonRing* horizonRing = nullptr);
+
+        // docs/specs/baked-probes-and-indirect.md R27: the GGX-prefiltered chain generate makes, of any
+        // base size and level count (the texture cook's Convolution Type Specular): `levels` levels from
+        // `baseSize` halving, level k at roughness k / (levels - 1), sRGB RGBA8, the six faces of a
+        // level one after the other; false when the faces cannot be read
+        static bool prefilterSpecular(std::array<TextureData,6>& faces, int baseSize, int levels, std::vector<std::vector<uint8_t>>& out);
+        // the six faces resampled to size^2 texels each in linear float RGB (the bake's sky,
+        // docs/specs/baked-probes-and-indirect.md R4), face after face, rows top to bottom
+        static bool linearFaces(std::array<TextureData,6>& faces, int size, std::vector<float>& out);
+        // the direction of a face's texel, u and v in [-1, 1] (face 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z)
+        static Vector3 faceDirection(int face, float u, float v);
     };
 
 }
