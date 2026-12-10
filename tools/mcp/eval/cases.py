@@ -9850,6 +9850,38 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "shared_script_modules_singleton",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A save-data singleton (`local instance` at the top of an attached script, `M.get()` returning it) "
+                         "gave require() callers another, empty copy; edits were lost. The team stashed the state in _G; "
+                         "the project setting scripting.shared_script_modules = true makes the attached script and "
+                         "require() of its file one module (#565).",
+        "text_at_issue": "get_project_settings row scripting.shared_script_modules (its description); lua-api.md 1.1.1",
+        "source": "IT HEARS THE WATER SPLASH ledger WS11 (issue #565), paraphrased",
+        "prompt": "My SaveManager.lua is attached to a GameObject and other scripts do require(\"scripts.core.SaveManager\").get(). "
+                  "They get a different, empty instance than the attached one. I want one shared instance, like a static in "
+                  "Unity, without a _G hack. Fix it for this project.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "scripting.shared_script_modules", "page": "Scripting",
+                              "label": "Shared Script Modules", "scope": "project", "value": False}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "scripting.shared_script_modules = true", {"settings": {"scripting.shared_script_modules": True}})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false (On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself.)",
+                {"settings": {"scripting.shared_script_modules": False},
+                 "schema": {"scripting.shared_script_modules": {"type": "bool", "description": "On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself."}}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"scripting.shared_script_modules": True}}}],
+                   "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "changed_property_defaults_keep",
         "kind": "bad",
         "files": GAME_FILES,
