@@ -22,6 +22,8 @@ namespace jasperengine {
     // and every write, is the file system's file. Data::open reads in the same order.
     class JASPERENGINE_API File: public FileData {
         friend class Data;
+        // its readBuild: the build's own copy, the bundles' layer passed by
+        friend class ResourcePack;
     protected:
         FILE *fileHandle;
         // the pack's entry, when it is one (shared by copies, as the FILE is)
