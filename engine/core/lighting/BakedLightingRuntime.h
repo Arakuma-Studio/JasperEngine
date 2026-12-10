@@ -58,6 +58,7 @@ namespace jasperengine {
             // docs/specs/baked-probes-and-indirect.md R7, R8: its page's indirect layer; -1: none
             int indirectLayer = -1;
             float indirectScale = 0.0f;
+            int bounceColourLayer = -1;     // docs/specs/baked-probes-and-indirect.md R63, -1: grey bounce
             // lightmap UV to the page's normalised texture coordinate: uv * xy + zw
             Vector4 scaleOffset;
         };
@@ -112,6 +113,10 @@ namespace jasperengine {
         bool samplesIndirect(Entity mesh) const { return hasIndirect() && isSamplingReceiver(mesh); }
         // R17: the probes' blend at a point; false (out the zero SH) when no probe is in reach
         bool sampleProbes(const Vector3& at, lightprobes::Blend& out) const;
+        // how far a probe reaches (0: no probes)
+        float getProbeReach() const { return probeIndex.getReach(); }
+        // counts setData calls: what every mesh's ambient was picked from changed
+        uint64_t getDataGeneration() const { return dataGeneration; }
         // the probe blends run (tests: a still mesh blends none)
         uint64_t getProbeBlends() const { return probeBlends; }
         // R23, R32: on a mesh that samples, a light's mean coverage (0..1, weighted by its
@@ -161,6 +166,7 @@ namespace jasperengine {
         uint64_t stateRevision = 0;
         uint64_t guardChecks = 0;
         lightprobes::Index probeIndex;
+        uint64_t dataGeneration = 0;
         mutable uint64_t probeBlends = 0;
 
         void resolve();

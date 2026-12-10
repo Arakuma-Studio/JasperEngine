@@ -170,6 +170,8 @@ namespace {
             return refuseLightBake(error, "bounce layers per page " + std::to_string(data.bounceLayersPerPage) + " is outside 0.." + std::to_string(LIGHTBAKE_MAX_BOUNCE_LAYERS));
         if (data.indirectLayersPerPage < 0 || data.indirectLayersPerPage > 1)
             return refuseLightBake(error, "indirect layers per page " + std::to_string(data.indirectLayersPerPage) + " is outside 0..1");
+        if (data.bounceColourLayersPerPage < 0 || data.bounceColourLayersPerPage > 1 || (data.bounceColourLayersPerPage > 0 && data.bounceLayersPerPage == 0))
+            return refuseLightBake(error, "bounce colour layers per page " + std::to_string(data.bounceColourLayersPerPage) + " is outside 0..1 or without bounce layers");
         if (!std::isfinite(data.indirectScale) || data.indirectScale < 0.0f)
             return refuseLightBake(error, "the indirect scale is not a finite number of 0 or more");
         if (static_cast<uint8_t>(data.settings.lightProbes) > static_cast<uint8_t>(LightProbeBakeMode::AUTO))
@@ -368,6 +370,7 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
     w.i32(settings.reflectionBounces);
     w.i32(data.indirectLayersPerPage);
     w.f32(data.indirectScale);
+    w.i32(data.bounceColourLayersPerPage);
 
     w.u32(static_cast<uint32_t>(data.lights.size()));
     for (const BakedLight& light : data.lights) writeBakedLight(w, light);
@@ -493,6 +496,7 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
         data.settings.reflectionBounces = r.i32();
         data.indirectLayersPerPage = r.i32();
         data.indirectScale = r.f32();
+        data.bounceColourLayersPerPage = r.i32();
     }
     if (r.failed) return refuseLightBake(error, "the file is truncated");
     if (!validateLightBakeAtlas(data, error)) return false;

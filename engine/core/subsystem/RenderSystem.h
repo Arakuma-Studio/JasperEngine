@@ -2131,6 +2131,7 @@ namespace jasperengine{
 		// bumped when every mesh has to pick its lights again: lights added, removed or
 		// reordered, the scene ambient or the cap changed
 		uint64_t lightListEpoch;
+		uint64_t lightListBakeGeneration = 0;	// the bake's data generation the picks were made with
 		// the SH every object's ambient starts from (sceneAmbient), before its folded lights
 		Vector4 lightListAmbientSH[3];
 		// Environment Lighting Source Gradient as the meshes loaded: the sky's irradiance map is
@@ -2793,7 +2794,7 @@ namespace jasperengine{
 		// lights then vertex lights, as scene light indices
 		void orderObjectLights(const MeshComponent& mesh, uint64_t properties, int order[MAX_LIGHTS_PER_OBJECT], int& pixelCount, int& vertexCount) const;
 		// the per-object lights block of a submesh variant for the camera pass being drawn
-		void buildObjectLights(const MeshComponent& mesh, uint64_t properties, object_lights_t& block) const;
+		void buildObjectLights(const MeshComponent& mesh, uint64_t properties, object_lights_t& block, bool indirectHere = false) const;
 		// the scene's ambient as the lit shaders take it (SceneSettings::AmbientMode): the SH every
 		// object starts from, its average over every facing (flat consumers: particles, clouds), and
 		// the part Lit treats as uniform (litFrame ambient; the rest of the SH it adds as overflow)
@@ -2840,9 +2841,20 @@ namespace jasperengine{
 		void objectAmbient(Entity entity, const MeshComponent& mesh, MeshLights& picked) const;
 	public:
 		// The same for a scene's bake (null: none) and ambient: picked's ambientSh, environmentFromSh
-		// and specularScale (tests read it without a device)
+		// and receiverIndirect (tests read it without a device)
 		static void bakedObjectAmbient(const BakedLightingRuntime* baked, Entity entity, const MeshComponent& mesh, const Vector4 sceneAmbient[3],
 		                               MeshLights& picked);
+		// Whether a draw of a mesh's submesh with these variant properties adds the bake's indirect light
+		// itself (the built-in Lit's receiver variant): only then is the scene ambient left out of its SH
+		// docs/specs/baked-probes-and-indirect.md R28: whether the scene's bake captured this Baked probe
+		// (true without a bake's probe list)
+		bool bakedProbeHasCapture(Entity probe) const;
+		static bool drawsBakedIndirect(const MeshComponent& mesh, uint64_t properties, unsigned int submesh);
+		// What a draw's lights block holds of the object's ambient (R8, R20): its SH (the picked SH, less
+		// the scene ambient where the draw adds the indirect light), counts.z (1: the SH is its whole
+		// environment) and counts.w (the share of the SH that is the lights folded over the cap)
+		static void composeObjectAmbient(const MeshLights& picked, bool indirectHere, const Vector4 fallback[3], Vector4 sh[3], float& wholeEnvironment,
+		                                 float& foldedShare);
 	private:
 		// a baked receiver variant's members of its lights' block for a draw (the placement, the
 		// layers, the per-light vectors and the Draw Mode view)
@@ -2875,7 +2887,7 @@ namespace jasperengine{
 	private:
 		// the records form's block (includes/lights.glsl, LIGHTS_FS_RECORDS): the object's pixel
 		// lights as rows of u_lightRecords
-		void buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block) const;
+		void buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block, bool indirectHere = false) const;
 		// a pixel light's spot_shadow.w in the pass being drawn: its shadow slot, cascades, mask
 		// tile and occlusions (vertex lights: none)
 		float packObjectLightShadow(int sceneLight, bool perPixel) const;

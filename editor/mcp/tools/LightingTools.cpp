@@ -435,6 +435,7 @@ bool sampleProbeJson(SceneProject* scene, const BakedLightingData* data, const J
     out["sh"] = shJson(blend.sh);
     out["light"] = shAxesJson(blend.sh);
     out["sky_visibility"] = roundLighting(blend.skyVisibility);
+    out["coverage"] = roundLighting(blend.coverage);
     Json probes = Json::array();
     for (int k = 0; k < blend.count; k++) {
         const BakedLightProbe& probe = data->probes[blend.probes[k]];

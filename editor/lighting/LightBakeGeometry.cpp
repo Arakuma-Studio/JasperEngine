@@ -102,6 +102,9 @@ namespace jasperengine::editor::lightbake {
                     surface.roughness = submesh.roughness;
                     surface.colorTexture = submesh.colorTexture.get();
                     if (submesh.colorTexture) colorTextures.push_back(submesh.colorTexture);
+                    surface.emissionTexture = submesh.emissionTexture.get();
+                    if (submesh.emissionTexture) colorTextures.push_back(submesh.emissionTexture);
+                    surface.emitsFromBack = submesh.emitsFromBack;
                     surface.uvScale[0] = submesh.uvScale.x;
                     surface.uvScale[1] = submesh.uvScale.y;
                     surface.uvOffset[0] = submesh.uvOffset.x;
@@ -275,13 +278,12 @@ namespace jasperengine::editor::lightbake {
         return unit;
     }
 
-    Vector3 Occluders::albedoAt(const Hit& hit) const{
+    Vector3 Occluders::textureAt(const Hit& hit, const LightBakeColorTexture* texture, const Vector3& fallback) const{
         const Surface& s = surfaces[hit.group];
-        const LightBakeColorTexture* texture = s.colorTexture;
         const size_t corner = (size_t)hit.triangle * 3;
         if (!texture || texture->width <= 0 || texture->height <= 0 || texture->rgb.size() < (size_t)texture->width * (size_t)texture->height ||
                 corner + 2 >= triangleCorners.size()){
-            return s.albedo;
+            return fallback;
         }
         const Vector2& a = vertexUvs[triangleCorners[corner]];
         const Vector2& b = vertexUvs[triangleCorners[corner + 1]];
@@ -294,6 +296,23 @@ namespace jasperengine::editor::lightbake {
         const int px = std::min((int)(x * (float)texture->width), texture->width - 1);
         const int py = std::min((int)(y * (float)texture->height), texture->height - 1);
         return texture->rgb[(size_t)py * (size_t)texture->width + (size_t)px];
+    }
+
+    Vector3 Occluders::albedoAt(const Hit& hit) const{
+        const Surface& s = surfaces[hit.group];
+        return textureAt(hit, s.colorTexture, s.albedo);
+    }
+
+    Vector3 Occluders::diffuseAt(const Hit& hit) const{
+        const Surface& s = surfaces[hit.group];
+        return albedoAt(hit) * (1.0f - std::clamp(s.metallic, 0.0f, 1.0f));
+    }
+
+    Vector3 Occluders::emissionAt(const Hit& hit) const{
+        const Surface& s = surfaces[hit.group];
+        // (docs/specs/baked-probes-and-indirect.md R5: one side, as the GPU culls the other)
+        if (hit.backFace != s.emitsFromBack) return Vector3(0.0f, 0.0f, 0.0f);
+        return textureAt(hit, s.emissionTexture, s.emission);
     }
 
     bool Occluders::lightmapUv(const Hit& hit, Vector2& uv) const{

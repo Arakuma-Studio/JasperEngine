@@ -157,7 +157,10 @@ namespace jasperengine::editor {
             }
             const uint64_t ambient = LightBakeCollector::ambientHash(scene);
             if (out.indirectWanted){
-                if (!data || data->quality != LightBakeQuality::FINAL){
+                // R36: not_baked when the bake has none of what is on (a final bake made with them off)
+                const bool lacks = data && ((settings.indirect && !data->hasIndirect()) ||
+                                            (settings.lightProbes != LightProbeBakeMode::OFF && data->settings.lightProbes == LightProbeBakeMode::OFF));
+                if (!data || data->quality != LightBakeQuality::FINAL || lacks){
                     out.indirectReasons = INDIRECT_STALE_NOT_BAKED;
                 }else{
                     uint32_t reasons = contributorBits;

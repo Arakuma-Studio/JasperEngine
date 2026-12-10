@@ -430,13 +430,16 @@ namespace {
         Vector4 sh[3];
         lightprobes::Blend blend;
         const BakedLightingRuntime* baked = s->findBakedLightingRuntime();
-        if (baked && baked->sampleProbes(*position, blend)){
-            for (int c = 0; c < 3; c++) sh[c] = blend.sh[c];
-        }else if (s->getAmbientMode() == AmbientMode::GRADIENT){
+        // the scene ambient, and over it the probes as a moving mesh takes them (faded at their edge)
+        if (s->getAmbientMode() == AmbientMode::GRADIENT){
             AmbientGradient::project(s->getAmbientSkyColorLinear(), s->getAmbientEquatorColorLinear(), s->getAmbientGroundColorLinear(), sh);
         }else{
             const Vector3 flat = s->getGlobalIlluminationColorLinear() * s->getGlobalIlluminationIntensity();
             for (int c = 0; c < 3; c++) sh[c] = Vector4(0.0f, 0.0f, 0.0f, flat[c]);
+        }
+        if (baked && baked->sampleProbes(*position, blend)){
+            const Vector4 ambient[3] = {sh[0], sh[1], sh[2]};
+            lightprobes::fade(blend, ambient, sh);
         }
         if (!luabridge::push(L, bakedlighting::evaluateSh(sh, normal)))
             lua_pushnil(L);

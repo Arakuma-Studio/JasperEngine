@@ -206,10 +206,17 @@ namespace jasperengine::editor {
         void setData(SceneState& state, std::shared_ptr<const BakedLightingData> data, const std::string& path);
         bool clear(Project* project, SceneProject& sceneProject, SceneState& state, LightBakeOutcome& outcome);
         void land(Project* project, SceneState& state);
-        // R26: the run's reflection captures written as cube textures with their import settings, and
-        // their paths into the data
-        bool writeReflectionCaptures(Project* project, SceneProject& sceneProject, LightBakeResult& result, LightBakeOutcome& outcome,
-                                     std::string& error);
+        // R26: the run's reflection captures written to hidden temporaries beside their files (one per
+        // capture, in order), and their paths into the data; on a failure none is left
+        bool stageReflectionCaptures(Project* project, SceneProject& sceneProject, LightBakeResult& result, LightBakeOutcome& outcome,
+                                     std::vector<std::filesystem::path>& temporaries, std::string& error);
+        // ... once the .lightbake naming them is written: moved onto their files, imported, given
+        // their import settings; the temporaries left are removed
+        bool publishReflectionCaptures(Project* project, SceneProject& sceneProject, const LightBakeResult& result,
+                                       std::vector<std::filesystem::path>& temporaries, std::string& error);
+        // docs/specs/baked-probes-and-indirect.md R26: after a full bake, the captures of probes that
+        // are gone (named by entity, so a deleted probe's would stay), with their metas
+        void removeOrphanedReflectionCaptures(Project* project, SceneProject& sceneProject, const BakedLightingData& data);
         // the snapshot and the job of a start whose contributors are ready; `deferred`: after a wait
         // (a refusal then reaches the callbacks)
         bool begin(Project* project, SceneProject* sceneProject, SceneState* state, const StartOptions& options,

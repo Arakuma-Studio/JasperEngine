@@ -19,7 +19,9 @@
 // (page * maskLayersPerPage + channel / 4), then the bounce layers of every page
 // (pageCount * maskLayersPerPage + page * bounceLayersPerPage + channel / 4), then the indirect
 // layers of every page (docs/specs/baked-probes-and-indirect.md R7: pageCount * (maskLayersPerPage +
-// bounceLayersPerPage) + page * indirectLayersPerPage); a channel's component is channel % 4 (R, G, B, A).
+// bounceLayersPerPage) + page * indirectLayersPerPage), then the bounce colour layers of every page
+// (R63: after the indirect layers, bounceColourLayersPerPage each); a channel's component is channel % 4
+// (R, G, B, A).
 //   - a mask component is the coverage (R21): 0 no ray reached the light, 255 every ray did;
 //   - a bounce component is round(255 * sqrt(factor / the light's bounceScale)) (R47).
 //     The factor is the bounce irradiance per unit light intensity divided by pi, so a receiver's
@@ -27,6 +29,10 @@
 //   - an indirect texel's RGB is round(255 * sqrt(I / indirectScale)) per channel, I the indirect
 //     light (irradiance from the sky, emission and their bounces, divided by pi: light to multiply
 //     by albedo); its A is round(255 * V), V the sky visibility (encodeIndirect, decodeIndirect).
+//   - a bounce colour texel's RGB is round(255 * sqrt(c)), c the colour the surfaces gave the bounce
+//     light (the bounce lights' summed RGB over their summed largest components, each in 0..1); a
+//     bounce channel then holds its light's largest component, so the drawn bounce is channel * c.
+//     Without the layer (a version 1 file) the bounce is grey, as S105 baked it.
 //
 // A light probe's SH (R14, the per-object SH of includes/lights.glsl): sh[c] holds xyz and w of
 // colour channel c, and dot(sh[c].xyz, n) + sh[c].w is the light it gives a surface of normal n.
@@ -169,6 +175,7 @@ namespace jasperengine {
         int maskLayersPerPage = 0;      // maskChannels / 4 in use
         int bounceLayersPerPage = 0;    // bounceChannels / 4 in use (0: no bounce light baked)
         int indirectLayersPerPage = 0;  // 1 with Baked Indirect, else 0
+        int bounceColourLayersPerPage = 0;  // 1 when a bounce light's bounce is baked, else 0 (R63)
         float indirectScale = 0.0f;     // the largest indirect component of any texel (the 8-bit scale)
 
         std::vector<BakedLight> lights;
@@ -196,13 +203,16 @@ namespace jasperengine {
         uint32_t probesDropped = 0;     // candidates found inside geometry (R13)
         uint32_t probesPruned = 0;      // probes their neighbours reproduced (R15)
 
-        int layerCount() const { return pageCount * (maskLayersPerPage + bounceLayersPerPage + indirectLayersPerPage); }
+        int layerCount() const { return pageCount * (maskLayersPerPage + bounceLayersPerPage + indirectLayersPerPage + bounceColourLayersPerPage); }
         int maskLayer(int page, int channel) const { return page * maskLayersPerPage + channel / 4; }
         int bounceLayer(int page, int channel) const {
             return pageCount * maskLayersPerPage + page * bounceLayersPerPage + channel / 4;
         }
         int indirectLayer(int page) const {
             return pageCount * (maskLayersPerPage + bounceLayersPerPage) + page * indirectLayersPerPage;
+        }
+        int bounceColourLayer(int page) const {
+            return pageCount * (maskLayersPerPage + bounceLayersPerPage + indirectLayersPerPage) + page * bounceColourLayersPerPage;
         }
         int depthTilesPerRow() const { return depthTileSize > 0 ? depthAtlasSize / (depthTileSize + 2) : 0; }
         bool empty() const { return lights.empty() && receivers.empty() && probes.empty() && reflectionProbes.empty(); }

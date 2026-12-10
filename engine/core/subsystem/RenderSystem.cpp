@@ -2272,7 +2272,13 @@ void RenderSystem::updateSceneLights(){
     sceneAmbient(ambient, flatAmbient, litFlatAmbient);
     const bool ambientChanged = ambient[0] != lightListAmbientSH[0] || ambient[1] != lightListAmbientSH[1] || ambient[2] != lightListAmbientSH[2];
     const int cap = std::clamp(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()), 1, MAX_LIGHTS_PER_OBJECT);
-    if (restructured || ambientChanged || cap != lightListCap){
+    // docs/specs/baked-probes-and-indirect.md R8, R16: a new bake changes which meshes take its indirect
+    // light or its probes: every mesh picks its ambient again
+    const BakedLightingRuntime* bakedForAmbient = scene->findBakedLightingRuntime();
+    const uint64_t bakeGeneration = bakedForAmbient ? bakedForAmbient->getDataGeneration() : 0;
+    const bool bakeChanged = bakeGeneration != lightListBakeGeneration;
+    lightListBakeGeneration = bakeGeneration;
+    if (restructured || ambientChanged || cap != lightListCap || bakeChanged){
         lightListEpoch++;
         for (int c = 0; c < 3; c++)
             lightListAmbientSH[c] = ambient[c];
@@ -2408,10 +2414,11 @@ void RenderSystem::updateObjectLights(){
     }
 }
 
-// The ambient a mesh's SH starts from (docs/specs/baked-probes-and-indirect.md R8, R16-R20): none on
-// a receiver that samples the bake's indirect light (the shader adds that light), the light probes'
-// blend at its bounds' centre on a mesh that uses probes, else the scene ambient. Run where its
-// lights are picked: when it moves, the light list or the ambient changes, or the bake does.
+// The ambient a mesh's SH starts from (docs/specs/baked-probes-and-indirect.md R8, R16-R20): the light
+// probes' blend at its bounds' centre on a mesh that uses probes (faded into the scene ambient at the
+// probes' edge), else the scene ambient; a receiver that samples the bake's indirect light keeps the
+// scene ambient here and is marked, so each draw decides (composeObjectAmbient). Run where its lights
+// are picked: when it moves, the light list or the ambient changes, or the bake does.
 void RenderSystem::objectAmbient(Entity entity, const MeshComponent& mesh, MeshLights& picked) const{
     bakedObjectAmbient(scene->findBakedLightingRuntime(), entity, mesh, lightListAmbientSH, picked);
 }
@@ -2419,26 +2426,67 @@ void RenderSystem::objectAmbient(Entity entity, const MeshComponent& mesh, MeshL
 void RenderSystem::bakedObjectAmbient(const BakedLightingRuntime* baked, Entity entity, const MeshComponent& mesh, const Vector4 sceneAmbient[3],
                                       MeshLights& picked){
     picked.environmentFromSh = false;
-    picked.specularScale = 1.0f;
+    picked.receiverIndirect = false;
     for (int c = 0; c < 3; c++)
         picked.ambientSh[c] = sceneAmbient[c];
     if (!baked || !baked->hasData())
         return;
     if (baked->samplesIndirect(entity)){
-        for (int c = 0; c < 3; c++)
-            picked.ambientSh[c] = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
-        picked.environmentFromSh = true;
+        picked.receiverIndirect = true;
         return;
     }
     if (!baked->hasProbes() || mesh.lightProbeUsage != LightProbeUsage::BLEND_PROBES)
         return;
+    // R19: a mesh larger than the probes' reach (a terrain, a foliage or instanced batch) would take
+    // one place's light for all of it: it keeps the scene ambient
+    const Vector3 extent = mesh.worldAABB.getMaximum() - mesh.worldAABB.getMinimum();
+    if (extent.length() > 2.0f * baked->getProbeReach())
+        return;
     lightprobes::Blend blend;
     if (!baked->sampleProbes(mesh.worldAABB.getCenter(), blend))
         return;
-    for (int c = 0; c < 3; c++)
-        picked.ambientSh[c] = blend.sh[c];
+    lightprobes::fade(blend, sceneAmbient, picked.ambientSh);
     picked.environmentFromSh = true;
-    picked.specularScale = std::clamp(blend.skyVisibility, 0.0f, 1.0f);
+}
+
+bool RenderSystem::drawsBakedIndirect(const MeshComponent& mesh, uint64_t properties, unsigned int submesh){
+    if (!mesh.lights.receiverIndirect || mesh.lights.epoch == 0 || submesh >= mesh.numSubmeshes)
+        return false;
+    // the built-in Lit's receiver variant reads bakedIndirect(); a library shader, a fork or a variant
+    // that dropped its baked lighting (S105's GLES3 fallbacks) does not
+    const ShaderPool::BakedLighting field = ShaderPool::getBakedLighting(properties);
+    if (field != ShaderPool::BakedLighting::MASKS && field != ShaderPool::BakedLighting::MASKS_AND_BOUNCE)
+        return false;
+    // (the built-in Lit with lobes or quality defines is registered as "builtin:lit#...")
+    const uint16_t customId = mesh.submeshes[submesh].customShaderId;
+    if (customId == 0)
+        return true;
+    const std::string name = ShaderPool::getCustomShaderName(customId);
+    return !name.empty() && isBuiltinLit(name);
+}
+
+void RenderSystem::composeObjectAmbient(const MeshLights& picked, bool indirectHere, const Vector4 fallback[3], Vector4 sh[3], float& wholeEnvironment,
+                                        float& foldedShare){
+    wholeEnvironment = 0.0f;
+    foldedShare = 0.0f;
+    if (picked.epoch == 0){
+        for (int c = 0; c < 3; c++)
+            sh[c] = fallback[c];
+        return;
+    }
+    const bool dropAmbient = indirectHere && picked.receiverIndirect;
+    for (int c = 0; c < 3; c++)
+        sh[c] = dropAmbient ? picked.sh[c] - picked.ambientSh[c] : picked.sh[c];
+    if (!dropAmbient && !picked.environmentFromSh)
+        return;
+    wholeEnvironment = 1.0f;
+    // the lights folded over the cap: the SH less its ambient, their share of its constant term
+    const float total = 0.2126f * picked.sh[0].w + 0.7152f * picked.sh[1].w + 0.0722f * picked.sh[2].w;
+    const float ambient = 0.2126f * picked.ambientSh[0].w + 0.7152f * picked.ambientSh[1].w + 0.0722f * picked.ambientSh[2].w;
+    if (dropAmbient)
+        foldedShare = 1.0f;
+    else if (total > 1e-6f)
+        foldedShare = std::clamp((total - ambient) / total, 0.0f, 1.0f);
 }
 
 // The lights reaching a mesh: directional ones always; point and spot ones whose range
@@ -2627,7 +2675,7 @@ int RenderSystem::passLightCascades(const SceneLight& light) const{
 // The per-object lights block of a submesh variant (layout in includes/lights.glsl), at the
 // variant's capacity C: counts, then position_type[C], direction_inner[C], color_outer[C]
 // (all the vertex stage reads), the SH ambient, spot_shadow[C].
-void RenderSystem::buildObjectLights(const MeshComponent& mesh, uint64_t properties, object_lights_t& block) const{
+void RenderSystem::buildObjectLights(const MeshComponent& mesh, uint64_t properties, object_lights_t& block, bool indirectHere) const{
     const int capacity = (properties & (1u << 29)) ? 4 : ((properties & (1u << 30)) ? 16 : 8);
     const MeshLights& picked = mesh.lights;
 
@@ -2642,13 +2690,10 @@ void RenderSystem::buildObjectLights(const MeshComponent& mesh, uint64_t propert
     Vector4* sh = colorOuter + capacity;
     Vector4* spotShadow = sh + 3;
 
-    // R20: z 1 when the SH is the object's whole environment, w its environment specular's occlusion
-    const bool shEnvironment = picked.epoch != 0 && picked.environmentFromSh;
-    block.data[0] = Vector4((float)pixelCount, (float)vertexCount, shEnvironment ? 1.0f : 0.0f,
-                            shEnvironment ? 1.0f - picked.specularScale : 0.0f);
-    for (int c = 0; c < 3; c++){
-        sh[c] = (picked.epoch != 0) ? picked.sh[c] : lightListAmbientSH[c];
-    }
+    // R8, R20: z 1 when the SH is the object's whole environment, w the share of it the folded lights are
+    float wholeEnvironment = 0.0f, foldedShare = 0.0f;
+    composeObjectAmbient(picked, indirectHere, lightListAmbientSH, sh, wholeEnvironment, foldedShare);
+    block.data[0] = Vector4((float)pixelCount, (float)vertexCount, wholeEnvironment, foldedShare);
 
     for (int n = 0; n < pixelCount + vertexCount; n++){
         const SceneLight& light = sceneLights[order[n]];
@@ -2679,19 +2724,16 @@ float RenderSystem::packObjectLightShadow(int sceneLight, bool perPixel) const{
 // The records form of the block: the counts and the SH as the block form has them, then each
 // pixel light's scene light (its row of u_lightRecords, which holds the block form's
 // position_type, direction_inner, color_outer and spot_shadow.xyz) and its spot_shadow.w
-void RenderSystem::buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block) const{
+void RenderSystem::buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block, bool indirectHere) const{
     const MeshLights& picked = mesh.lights;
     int order[MAX_LIGHTS_PER_OBJECT];
     int pixelCount = 0;
     int vertexCount = 0;
     orderObjectLights(mesh, properties, order, pixelCount, vertexCount);
 
-    const bool shEnvironment = picked.epoch != 0 && picked.environmentFromSh;
-    block.counts = Vector4((float)pixelCount, (float)vertexCount, shEnvironment ? 1.0f : 0.0f,
-                           shEnvironment ? 1.0f - picked.specularScale : 0.0f);
-    for (int c = 0; c < 3; c++){
-        block.sh[c] = (picked.epoch != 0) ? picked.sh[c] : lightListAmbientSH[c];
-    }
+    float wholeEnvironment = 0.0f, foldedShare = 0.0f;
+    composeObjectAmbient(picked, indirectHere, lightListAmbientSH, block.sh, wholeEnvironment, foldedShare);
+    block.counts = Vector4((float)pixelCount, (float)vertexCount, wholeEnvironment, foldedShare);
     for (int n = 0; n < pixelCount; n++){
         Vector4& pair = block.records[n >> 1];
         const size_t lane = (size_t)(n & 1) * 2;
@@ -2859,7 +2901,8 @@ void RenderSystem::buildLegacyLighting(const MeshComponent& mesh, uint64_t prope
         leftOut = true;
     }
     if (picked.epoch != 0 && picked.environmentFromSh){
-        // R19: the light probes' (or no) ambient replaces the scene's: the SH's constant term as it is
+        // R19: the light probes' ambient replaces the scene's: the SH's constant term as it is (a
+        // receiver of baked indirect light keeps the scene ambient in a fork: it adds no indirect light)
         block.globalIllum = Vector4(std::max(sh[0].w, 0.0f), std::max(sh[1].w, 0.0f), std::max(sh[2].w, 0.0f), 1.0f);
     }else if (leftOut){
         // the SH at no particular normal (its constant term); its light part is already
@@ -3277,6 +3320,10 @@ void RenderSystem::updateReflectionProbes(double dt){
             const bool bakedProbe = probe.mode == ReflectionProbeMode::BAKED;
             Texture& source = bakedProbe ? probe.bakedTexture : probe.texture;
             bool hasAuthoredCubemap = !source.empty() && source.getNumFaces() == 6;
+            // a Baked probe the scene's bake has no capture of (a duplicate holding its original's
+            // texture) is not baked: it shows nothing rather than another place's reflection
+            if (bakedProbe && hasAuthoredCubemap && !bakedProbeHasCapture(entity))
+                hasAuthoredCubemap = false;
             if (hasAuthoredCubemap && runtime.ready)
                 runtime.capturedPosition = transform->worldPosition;
 
@@ -3433,6 +3480,19 @@ void RenderSystem::updateReflectionProbes(double dt){
         if (probe.needUpdate)
             scheduleCapture();
     }
+}
+
+bool RenderSystem::bakedProbeHasCapture(Entity probe) const{
+    const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
+    const BakedLightingData* data = baked ? baked->getData() : nullptr;
+    // without a bake loaded the texture is all there is (an authored scene, a test)
+    if (!data || data->reflectionProbes.empty())
+        return true;
+    for (const BakedReflectionProbe& entry : data->reflectionProbes){
+        if (entry.entity == probe)
+            return true;
+    }
+    return false;
 }
 
 bool RenderSystem::isReflectionProbeReady(Entity probe) const{

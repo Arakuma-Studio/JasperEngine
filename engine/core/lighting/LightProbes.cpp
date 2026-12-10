@@ -42,15 +42,20 @@ bool Index::blend(const std::vector<BakedLightProbe>& probes, const Vector3& at,
     out = Blend();
     if (cells.empty())
         return false;
-    // the nearest within reach, nearest first (ties by index, so the result is the same everywhere)
-    struct Near {
-        float distance2;
+    // every probe in reach, weighted so a probe's weight falls to zero at the edge of reach: a point
+    // moving through the grid sees each probe enter and leave the blend smoothly (no nearest-N set)
+    const float reach2 = reach * reach;
+    const double softening = (double)(0.1f * spacing) * (double)(0.1f * spacing);
+    const int cx = cellOf(at.x), cy = cellOf(at.y), cz = cellOf(at.z);
+    double total = 0.0, windows = 0.0;
+    double sh[3][4] = {};
+    double sky = 0.0;
+    struct Top {
+        double weight;
         uint32_t probe;
     };
-    Near nearest[bakedlighting::PROBE_BLEND_COUNT];
-    int count = 0;
-    const float reach2 = reach * reach;
-    const int cx = cellOf(at.x), cy = cellOf(at.y), cz = cellOf(at.z);
+    Top top[bakedlighting::PROBE_BLEND_COUNT];
+    int topCount = 0;
     for (int dz = -1; dz <= 1; dz++){
         for (int dy = -1; dy <= 1; dy++){
             for (int dx = -1; dx <= 1; dx++){
@@ -64,51 +69,52 @@ bool Index::blend(const std::vector<BakedLightProbe>& probes, const Vector3& at,
                     const float distance2 = d.x * d.x + d.y * d.y + d.z * d.z;
                     if (distance2 >= reach2)
                         continue;
-                    const Near candidate{distance2, index};
-                    auto better = [](const Near& a, const Near& b){
-                        return a.distance2 != b.distance2 ? a.distance2 < b.distance2 : a.probe < b.probe;
-                    };
+                    const double fall = 1.0 - (double)distance2 / (double)reach2;
+                    const double window = fall * fall;
+                    const double w = window / ((double)distance2 + softening);
+                    windows += window;
+                    total += w;
+                    const BakedLightProbe& probe = probes[index];
+                    for (int c = 0; c < 3; c++){
+                        sh[c][0] += w * probe.sh[c].x;
+                        sh[c][1] += w * probe.sh[c].y;
+                        sh[c][2] += w * probe.sh[c].z;
+                        sh[c][3] += w * probe.sh[c].w;
+                    }
+                    sky += w * probe.skyVisibility;
+                    // the heaviest few, for the report (ties by index: the same everywhere)
+                    const Top candidate{w, index};
                     constexpr int last = bakedlighting::PROBE_BLEND_COUNT - 1;
-                    if (count > last && !better(candidate, nearest[last]))
+                    auto heavier = [](const Top& a, const Top& b){ return a.weight != b.weight ? a.weight > b.weight : a.probe < b.probe; };
+                    if (topCount > last && !heavier(candidate, top[last]))
                         continue;
-                    // insertion into the sorted list, the farthest dropped when it is full
-                    int slot = count > last ? last : count++;
-                    while (slot > 0 && slot <= last && better(candidate, nearest[slot - 1])){
-                        nearest[slot] = nearest[slot - 1];
+                    int slot = topCount > last ? last : topCount++;
+                    while (slot > 0 && slot <= last && heavier(candidate, top[slot - 1])){
+                        top[slot] = top[slot - 1];
                         slot--;
                     }
-                    nearest[slot] = candidate;
+                    top[slot] = candidate;
                 }
             }
         }
     }
-    if (count == 0)
+    if (!(total > 0.0))
         return false;
-    const float softening = (0.1f * spacing) * (0.1f * spacing);
-    double total = 0.0;
-    double weights[bakedlighting::PROBE_BLEND_COUNT];
-    for (int k = 0; k < count; k++){
-        weights[k] = 1.0 / ((double)nearest[k].distance2 + (double)softening);
-        total += weights[k];
-    }
-    double sh[3][4] = {};
-    double sky = 0.0;
-    for (int k = 0; k < count; k++){
-        const double w = weights[k] / total;
-        const BakedLightProbe& probe = probes[nearest[k].probe];
-        for (int c = 0; c < 3; c++){
-            sh[c][0] += w * probe.sh[c].x;
-            sh[c][1] += w * probe.sh[c].y;
-            sh[c][2] += w * probe.sh[c].z;
-            sh[c][3] += w * probe.sh[c].w;
-        }
-        sky += w * probe.skyVisibility;
-        out.probes[k] = nearest[k].probe;
-        out.weights[k] = (float)w;
-    }
     for (int c = 0; c < 3; c++)
-        out.sh[c] = Vector4((float)sh[c][0], (float)sh[c][1], (float)sh[c][2], (float)sh[c][3]);
-    out.skyVisibility = (float)sky;
-    out.count = count;
+        out.sh[c] = Vector4((float)(sh[c][0] / total), (float)(sh[c][1] / total), (float)(sh[c][2] / total), (float)(sh[c][3] / total));
+    out.skyVisibility = (float)(sky / total);
+    // the blend fades to the caller's fallback as the last probes leave reach (a group's edge)
+    out.coverage = (float)std::min(1.0, windows / COVERAGE_FULL);
+    out.count = topCount;
+    for (int k = 0; k < topCount; k++){
+        out.probes[k] = top[k].probe;
+        out.weights[k] = (float)(top[k].weight / total);
+    }
     return true;
+}
+
+void lightprobes::fade(const Blend& blend, const Vector4 fallback[3], Vector4 out[3]){
+    const float a = std::clamp(blend.coverage, 0.0f, 1.0f);
+    for (int c = 0; c < 3; c++)
+        out[c] = blend.sh[c] * a + fallback[c] * (1.0f - a);
 }

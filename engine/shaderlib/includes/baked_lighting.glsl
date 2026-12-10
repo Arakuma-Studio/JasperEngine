@@ -15,7 +15,8 @@
 //                   its baked transform and samples nothing), z the first bounce layer, w the bounce
 //                   layers; depth tiles: x a tile's inner side, y tiles a row, z taps (1 or 4)
 //   bakedIndirect   docs/specs/baked-probes-and-indirect.md R7, R8: x the page's indirect layer + 1 (0: none,
-//                   or the receiver moved), y the bake's indirect scale
+//                   or the receiver moved), y the bake's indirect scale, z the page's bounce colour layer + 1
+//                   (0: none; the bounce is grey, as S105 baked it)
 //   bakedParams     x where the per-light vectors are (1: the block's own, or a Tiled view's rows; the
 //                   records' base record + 1; 0: none this frame); masks: y the Draw Mode view (0
 //                   shaded, 1 shadow mask, 2 texel density, 3 bounce) + 4 * (the selected light's mask
@@ -227,6 +228,13 @@ vec3 bakedBounceLight(){
         // (BakedLightingData.h: the stored square root, its scale in data.z)
         float s = bakedComponent(stored[channel >> 2], channel & 3);
         bounce += light.color * light.intensity * (s * s * data.z) * bakedTint(data.w);
+    }
+    // docs/specs/baked-probes-and-indirect.md R63: the colour the surfaces gave the bounce (each light's
+    // channel holds its largest component; the colour layer, square-root encoded, the rest)
+    float colourLayer = objectLights.bakedIndirect.z - 1.0;
+    if (colourLayer > -0.5){
+        vec3 colour = textureLod(sampler2DArray(u_bakedLighting, u_bakedLighting_smp), vec3(coord, colourLayer), 0.0).rgb;
+        bounce *= colour * colour;
     }
     return bounce;
 }

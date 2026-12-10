@@ -55,6 +55,12 @@
 
 using namespace jasperengine;
 
+Vector4 editor::lightProbeMarkerColor(const BakedLightProbe& probe, int axis){
+    const Vector3 n(axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f);
+    const Vector3 c = bakedlighting::evaluateSh(probe.sh, n);
+    return Vector4(c.x / (1.0f + c.x), c.y / (1.0f + c.y), c.z / (1.0f + c.z), 1.0f);
+}
+
 editor::SceneRender3D::SceneRender3D(Scene* scene): SceneRender(scene, false, true, 40.0, 0.01){
     ScopedDefaultEntityPool sys(*scene, EntityPool::System);
 
@@ -1482,7 +1488,7 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
         batch->begin();
     }
     // docs/specs/baked-probes-and-indirect.md R52: the Light Probes Draw Mode draws each baked probe
-    // as a small sphere of three circles in the light its SH gives (its constant term, tone mapped)
+    // as a small sphere of three circles, each in the light its SH gives toward the circle's axis
     const bool lightProbesDrawn = !isPlaying && displaySettings.drawMode == ViewDrawMode::LIGHT_PROBES;
     if (lightProbesDrawn){
         const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
@@ -1491,10 +1497,8 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             const float radius = std::clamp(0.08f * data->probeSpacing, 0.04f, 0.25f);
             constexpr int SEGMENTS = 10;
             for (const BakedLightProbe& probe : data->probes){
-                Vector3 c(probe.sh[0].w, probe.sh[1].w, probe.sh[2].w);
-                c = Vector3(c.x / (1.0f + c.x), c.y / (1.0f + c.y), c.z / (1.0f + c.z));
-                const Vector4 color(std::sqrt(std::max(c.x, 0.0f)), std::sqrt(std::max(c.y, 0.0f)), std::sqrt(std::max(c.z, 0.0f)), 1.0f);
                 for (int axis = 0; axis < 3; axis++){
+                    const Vector4 color = editor::lightProbeMarkerColor(probe, axis);
                     for (int k = 0; k < SEGMENTS; k++){
                         const float a0 = 6.2831853f * (float)k / SEGMENTS, a1 = 6.2831853f * (float)(k + 1) / SEGMENTS;
                         auto at = [&](float a){

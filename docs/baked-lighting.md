@@ -147,8 +147,11 @@ Inspector > Light > **Bounce** (Mixed lights): **Bake Bounce** stores one diffus
 off the contributors. At run time it is scaled by the light's current colour, intensity and effect,
 and by **Indirect Multiplier** and **Bounce Tint**, so a flickering candle also flickers the glow on
 the ceiling, and a light turned red bounces red. Bounce has no specular part, ignores the cone, mask,
-IES profile and pattern, and lights only baked receivers. It is grey: the bounce takes each surface's
-brightness, not its colour (tint it per light with Bounce Tint). Preview bakes skip it.
+IES profile and pattern, and lights only baked receivers. It takes the colour of the surfaces it
+bounces off (a lamp beside a red wall bounces red onto the floor), and with Baked Indirect on it bounces
+Indirect Bounces more times; Bounce Tint still tints it per light. The colour of the lights reaching one
+texel is shared: it costs one more texture layer a page (4 bytes a texel), and each bounce light its byte
+a texel as before. Preview bakes skip it.
 
 ## Baked Indirect
 
@@ -161,14 +164,15 @@ take the colour of the surfaces they hit, and how much of the sky the texel sees
   room's floor takes only the part of the sky its window shows, so interiors darken.
 - **Emissive materials** light the bake when their Material > Emission > **Global Illumination** is
   **Baked** (the default; **None** keeps a material glowing without lighting anything). Their emission is
-  the Emissive Factor times Emission Intensity times the emissive texture's average colour.
-- **Bounces** take each surface's base colour (its factor times its texture's average): a red wall beside
-  a white floor tints the floor red.
+  the Emissive Factor times Emission Intensity times the emissive texture, on the side the mesh draws.
+- **Lamps and the sun**: the light every enabled light reflects off the contributors, at its colour and
+  intensity when baked (a bounce light's own bounce stays live, above).
+- **Bounces** take each surface's base colour (its factor times its texture; metals reflect none
+  diffusely): a red wall beside a white floor tints the floor red.
 
-On a receiver the baked indirect light replaces the scene ambient (and the skybox's irradiance), and the
-sky visibility dims its environment reflections, so a floor indoors stops reflecting the open sky.
-Mixed lights keep their own bounce (above): it follows their colour at run time. The sun's and the Mixed
-lights' light is not in Baked Indirect.
+On a receiver drawn by the built-in Lit the baked indirect light replaces the scene ambient (and the
+skybox's irradiance), and the sky visibility dims its environment reflections, so a floor indoors stops
+reflecting the open sky. A receiver drawn by a library or custom shader keeps the scene ambient.
 
 | Setting | Range | Default | What it does |
 |---|---|---|---|
@@ -178,15 +182,18 @@ lights' light is not in Baked Indirect.
 | Indirect Resolution | 0.5 to 32 | 4 | gather points a metre; smoothed between them, never across a UV chart |
 
 The indirect light lives in one more layer per atlas page of the same texture array: no texture unit is
-added, and a scene without it pays nothing. A preview bake skips it.
+added, and a scene without it pays nothing. A preview bake traces none: it keeps the last bake's when
+nothing it depends on changed.
 
 ## Light Probes
 
 Moving objects (characters, props, anything that is not a baked receiver) take their ambient from
 **light probes**: points where the bake stores the light arriving from every direction (the sky, emissive
-materials and their bounces, as Baked Indirect has them) in the same spherical-harmonics form the lit
-shader already receives per object. A mesh blends the up to eight probes nearest the centre of its bounds
-when it moves; a still mesh costs nothing.
+materials, the lights' bounce, as Baked Indirect has them) in the same spherical-harmonics form the lit
+shader already receives per object. A mesh blends the probes within reach of the centre of its bounds when
+it moves, each fading out at the edge of reach, so the light never jumps; leaving the probes it fades to the
+scene ambient. A still mesh costs nothing. A mesh larger than twice the probes' reach (a terrain, a foliage
+batch) keeps the scene ambient. Probes do not dim reflections.
 
 - Lighting window > **Light Probes**: **Off**, **Groups** (only in Light Probe Groups) or **Auto** (a
   sparse grid over every contributor, **Probe Spacing** metres apart, plus the groups). **Max Light
@@ -297,8 +304,8 @@ do not receive draw in a flat slate.
   as a Realtime light and the finding says where.
 - **Point and spot lights only.** No Mixed Directional or Area lights; no fully baked lights or colour
   lightmaps of lights.
-- **A Mixed light's bounce is grey and single**, on baked receivers only. Colour and more bounces come
-  from Baked Indirect, for the sky's and emissive light; moving objects take it from the light probes.
+- **A Mixed light's live bounce is on baked receivers only**; moving objects take the lights' bounce from
+  the light probes at its bake-time colour.
 - **Receivers are not auto-instanced** (no vertex attribute is free for their place in the atlas), so
   many small baked meshes cost a draw call each; Merge Static Meshes on a model cuts the count.
 - **Identity is the entity number** the scene file stores, as for NavMesh bakes. A deleted and

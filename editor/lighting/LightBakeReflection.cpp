@@ -264,7 +264,7 @@ namespace jasperengine::editor::lightbake {
                         const Vector3 albedo = occluders.albedoAt(hit);
                         const float metallic = std::clamp(surface.metallic, 0.0f, 1.0f);
                         const Vector3 diffuseColor = albedo * (1.0f - metallic);
-                        color = surface.emission + diffuseColor * context.diffuseLight(hit, p, n, count);
+                        color = occluders.emissionAt(hit) + diffuseColor * context.diffuseLight(hit, p, n, count);
                         if (!previous.empty()){
                             // the previous pass's probe whose box holds the hit (the nearest centre)
                             int source = -1;

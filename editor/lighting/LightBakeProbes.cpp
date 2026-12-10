@@ -164,7 +164,10 @@ namespace jasperengine::editor::lightbake {
         // R14: the light over the sphere, projected to the SH every lit shader takes
         const int count = std::max(input.settings.skySamples, bakedlighting::MIN_SKY_SAMPLES) * 2;
         const int bounces = std::clamp(input.settings.indirectBounces, 0, bakedlighting::MAX_INDIRECT_BOUNCES);
-        const PathTracer tracer(input.sky, occluders);
+        // every light's bounce too (R14, R63), at its bake-time colour and intensity: a probe has no
+        // per-light channel. Not its direct light: a mesh the probes light is lit by the lights itself
+        const std::vector<TracerLight> lights = tracerLightsOf(input, nullptr);
+        const PathTracer tracer(input.sky, occluders, &lights);
         if (!parallel(kept.size(), [&](size_t p){
                 BakedLightProbe& probe = kept[p];
                 const uint64_t seed = mixBakeSeed(0x53484C31ull, (uint64_t)p);
@@ -200,7 +203,8 @@ namespace jasperengine::editor::lightbake {
         const Vector3 axes[6] = {Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)};
         auto keepsItsLight = [&](size_t q){
             lightprobes::Blend blend;
-            if (!index.blend(kept, kept[q].position, blend, &removed)) return false;
+            // (in full: a place the blend fades out at would take the scene ambient)
+            if (!index.blend(kept, kept[q].position, blend, &removed) || blend.coverage < 1.0f) return false;
             for (const Vector3& n : axes){
                 if (!probeLightClose(bakedlighting::evaluateSh(blend.sh, n), bakedlighting::evaluateSh(kept[q].sh, n))) return false;
             }

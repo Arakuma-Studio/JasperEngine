@@ -48,7 +48,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -1411,6 +1413,38 @@ TEST_F(BakedIndirectGpu, ProbeDarkensRoom){
     inside.setPosition(-2.1f, 1.0f, 0.0f);
     ASSERT_TRUE(render());
     EXPECT_GT(scene.getBakedLightingRuntime().getProbeBlends(), blends) << "it moved: it blends again";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R45, measured: the receiver's indirect read, the frame time of a floor filling most of the view drawn
+// as a receiver of masks alone and as one with an indirect layer (and of its bounce colour), the same
+// frames each, a readback after each batch so the device has finished. On the test device (a software
+// rasteriser in CI's image) the difference is an upper bound of a GPU's; printed with "R45 receiver:"
+TEST_F(BakedIndirectGpu, DISABLED_ReceiverFragmentCost){
+    JASPER_REQUIRE_GPU();
+    camera.setPosition(0.0f, 3.0f, 0.5f);
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 30.0f, 0.0f, 0.0f);
+    auto framesMs = [&](){
+        EXPECT_TRUE(render());
+        shot();
+        const auto start = std::chrono::steady_clock::now();
+        GpuEnvironment::drawFrames(60);
+        shot();
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 60.0;
+    };
+    auto masksOnly = [&](){
+        HandBake bake(ROOM_PAGE, 1, 0);
+        bake.receiver(floor, 0, 0, ROOM_SIZE);
+        return bake.data;
+    };
+    double plain = 0.0, indirect = 0.0;
+    scene.getBakedLightingRuntime().setData(masksOnly());
+    plain = framesMs();
+    scene.getBakedLightingRuntime().setData(indirectFloorBake(floor, [](float, float){ return Vector3(0.2f, 0.2f, 0.2f); },
+                                                              [](float, float){ return 1.0f; }));
+    indirect = framesMs();
+    std::printf("R45 receiver: %.3f ms a frame with masks alone, %.3f ms with the indirect layer: %+.3f ms\n", plain, indirect, indirect - plain);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -55,16 +55,14 @@ or GPU feature.
 
 - "More than one bounce, coloured bounce from the hit surface's texture, and bounce on moving objects. A
   moving object keeps the scene's ambient light." Baked Indirect bounces up to four times in colour, and
-  Light Probes carry it to moving objects. S105's per-light grey bounce (R45-R49) stays as it is.
+  Light Probes carry it to moving objects. S105's per-light grey bounce (R45-R49) becomes coloured and, with
+  Baked Indirect on, multi-bounce (R63), keeping its live colour and intensity.
 - "Light probes for moving objects." Light Probes are in.
 
 **Out of scope**
 
 - Probe volumes, DDGI and any run-time GI (do-not-copy list, `docs/specs/README.md`). These probes are static
   CPU-baked points blended on the CPU; nothing is traced or updated at run time.
-- The sun's and the Mixed lights' light in Baked Indirect. The sun stays S10's realtime light, and a Mixed
-  light keeps S105's per-light bounce, which follows its run-time colour. Their indirect light in colour is a
-  later spec.
 - Directional lightmaps (a dominant direction for normal maps), and baked specular.
 - Light probes for particles, sprites and 2D lights: they read the frame's ambient, not a per-object one
   (R33). Probe occlusion (shadowing Mixed lights on moving objects): S105's depth tiles already do it.
@@ -150,20 +148,23 @@ Public concepts, by their Unity manual page names; no other engine's source was 
 - **R3** With Baked Indirect on, a final bake computes for each receiver texel:
   - **sky visibility** `V`: the cosine-weighted fraction of the hemisphere whose rays leave the scene's
     geometry (0..1);
-  - **indirect light** `I` (RGB, light to multiply by albedo, i.e. irradiance divided by pi) from three
-    sources: the **sky**, the **emission** of contributors whose material is `BAKED`, and the **bounces** of
-    both off the contributors.
+  - **indirect light** `I` (RGB, light to multiply by albedo, i.e. irradiance divided by pi) from four
+    sources: the **sky**, the **emission** of contributors whose material is `BAKED`, the light every enabled
+    lamp and the sun reflect off the contributors (their colour and intensity at bake time; R63 keeps a
+    bounce light's apart), and the **bounces** of all of it off the contributors.
 - **R4** The sky's radiance in a direction is the scene's ambient as Lit shows it at bake time: Color mode the
   Global Illumination colour times its intensity in every direction; Gradient mode the sky, equator and ground
   colours as `AmbientGradient` evaluates them; with a skybox that lights the scene (IBL), the skybox cube's
   colour in that direction times the environment colour.
-- **R5** A surface's **albedo** is its base colour factor times its base colour texture's average colour,
-  linear RGB, per submesh. Its **emission** is `emissiveFactor x emissiveStrength x` the emissive texture's
-  average colour, linear RGB, for `BAKED` materials, else 0. Blended materials neither occlude nor bounce;
-  alpha-tested ones do by their cutoff, as S105 R19.
+- **R5** A surface's **albedo** is its base colour factor times its base colour texture at the hit's UV0
+  (a copy of at most 256 texels a side), linear RGB; what it reflects diffusely is the albedo times
+  `1 - metallic`, as Lit's diffuse. Its **emission** is `emissiveFactor x emissiveStrength x` the emissive
+  texture at the hit, linear RGB, for `BAKED` materials, else 0, on the side the GPU draws (Culling Mode Front:
+  the back). Blended materials neither occlude nor bounce; alpha-tested ones do by their cutoff, as S105 R19.
 - **R6** `I` is gathered by path tracing from sample points on each receiver: `bakeSkySamples` cosine-weighted
-  paths a point. A path that leaves the geometry adds the sky; a hit adds the surface's emission and, while
-  bounces remain, continues from the hit with its throughput times the albedo. `bakeIndirectBounces` 0 keeps
+  paths a point. A path that leaves the geometry adds the sky; a hit adds the surface's emission and the light
+  it reflects of every light (one shadow ray each) and, while bounces remain, continues from the hit with its
+  throughput times its diffuse colour. `bakeIndirectBounces` 0 keeps
   only the sky and the emission seen directly.
   - Sample points are spaced `1 / bakeIndirectResolution` metres, chosen per UV chart as S105's bounce does,
     and upsampled to every texel by the same chart-bounded plane fit (S105 R48).
@@ -172,13 +173,17 @@ Public concepts, by their Unity manual page names; no other engine's source was 
 - **R7** Storage: one more RGBA8 layer per atlas page, after the bounce layers: RGB the square root of `I`
   over the bake's `indirectScale` (the largest `I` component of any texel), A `V` in 8 bits. The layers are in
   S105's one array texture: no texture unit is added.
-- **R8** At run time a receiver that samples (S105 R35) and whose bake has indirect layers:
+- **R8** At run time a receiver that samples (S105 R35) and whose bake has indirect layers, in each draw whose
+  variant reads the indirect layer (the built-in Lit's receiver variant):
   - takes `I` as its diffuse environment light, in place of the scene ambient (and in place of the sky's
-    irradiance map with IBL); the lights folded into its SH still add;
+    irradiance map with IBL); the lights folded into its SH still add, specular included;
   - multiplies its environment specular (the sky's or a reflection probe's prefiltered light with IBL) by `V`;
-  - draws exactly as today where it does not sample (a receiver that moved).
-- **R9** A preview bake skips Baked Indirect, as it skips bounce, and keeps the previous bake's indirect
-  layers and probes only when nothing they depend on changed (R26).
+  - draws exactly as today where it does not sample (a receiver that moved), and in every other draw (a
+    library shader, a legacy fork, a submesh without the receiver variant, a GLES3 fallback variant that
+    dropped its baked lighting): those keep the scene ambient in their SH, exactly what they had before.
+- **R9** A preview bake traces no indirect light or probes, as it skips bounce: it keeps the previous bake's
+  indirect layers (when the layout is kept) and probes when nothing they depend on changed (R32), else it has
+  none.
 
 ### Functional: Light Probes
 
@@ -200,7 +205,9 @@ Public concepts, by their Unity manual page names; no other engine's source was 
   (S105's hits are double sided; this test looks at the face's winding). Such candidates are dropped.
 - **R14** Each kept probe stores an L1 SH of the light arriving at its position: the same paths as R6 over the
   whole sphere, `bakeSkySamples` x 2 of them, projected so that `dot(sh.xyz, n) + sh.w` is the light to
-  multiply by albedo for a surface of normal `n` (§6.4). It also stores its sky visibility over the sphere.
+  multiply by albedo for a surface of normal `n` (§6.4). The paths sample every light at their hits (R3), at
+  its bake-time colour and intensity: a probe holds the lights' bounce, not their direct light, which a lit
+  moving object takes itself. It also stores its sky visibility over the sphere (reported, not drawn).
 - **R15** Pruning: in a fixed order, a probe is removed when the blend of its remaining neighbours (R17) at its
   position gives, for the six axis normals, a light within 5 % of its own (or within 0.002 absolute). A probe
   of a Light Probe Group is never pruned.
@@ -208,19 +215,24 @@ Public concepts, by their Unity manual page names; no other engine's source was 
   `BLEND_PROBES`; omitted when default; the Inspector's **Light Probes** in the Lighting group). A mesh **uses
   probes** when the scene's bake has probes, its usage is Blend Probes, and it is not a sampling receiver of a
   bake with indirect layers.
-- **R17** Blending: the up to 8 probes nearest the mesh's world bounds centre within `2 x` the bake's grid
-  spacing, weighted `1 / (d^2 + (0.1 s)^2)` and normalised. With none in reach the mesh keeps the scene
-  ambient (and R44 names it).
+- **R17** Blending: every probe within reach `R = 2 x` the bake's grid spacing of the mesh's world bounds
+  centre, weighted `(1 - d^2/R^2)^2 / (d^2 + (0.1 s)^2)` and normalised, so a probe's weight falls to zero at
+  the edge of reach and the blend is continuous as the mesh moves. Its coverage, the summed `(1 - d^2/R^2)^2`
+  over 0.5 capped at 1, mixes it with the scene ambient, so a mesh leaving the probes fades to the scene
+  ambient. With none in reach the mesh keeps the scene ambient (and R38 names it).
 - **R18** A mesh that uses probes takes the blended SH as its ambient, in place of the scene's, and the
   lights over its cap fold in on top as today. The blend runs on the CPU in the existing light selection, which
   runs only when the mesh's world bounds, the light list or the ambient change: a still mesh costs nothing.
-  Its environment specular is scaled by the blended sky visibility, as R8's.
+  Its environment specular is not scaled: a probe's sky visibility is over the whole sphere (half the rays of
+  a probe over open ground meet the ground), so only R8's hemisphere visibility occludes specular, on receivers.
 - **R19** The SH reaches every per-object consumer the engine already has: Lit and every library shader
-  through `ambientLight` (`includes/lights.glsl`), terrain and instanced meshes (Mesh components), and the
-  legacy `u_fs_lighting` forks through their per-object `globalIllum` (the SH's constant term). The vertex
-  stage of a material with Lighting Vertex takes it too.
+  through `ambientLight` (`includes/lights.glsl`), and the legacy `u_fs_lighting` forks through their
+  per-object `globalIllum` (the SH's constant term). The vertex stage of a material with Lighting Vertex takes
+  it too. A mesh whose bounds' diagonal exceeds twice the probes' reach (a terrain, a foliage or instanced batch,
+  a large static mesh) keeps the scene ambient: one sample at its centre would light all of it with one place.
 - **R20** Lit stops clamping such a mesh's ambient at the flat ambient: `counts.z` of its lights block says the
-  SH is its whole environment, `counts.w` carries the specular scale. No uniform, block member or variant is
+  SH is its whole environment, `counts.w` the share of the SH's constant term that is lights folded over the
+  cap (their specular, which Lit draws from that share of the SH). No uniform, block member or variant is
   added.
 - **R21** A scene whose bake has indirect layers or probes counts as lit (Light State Auto with no light draws
   the Lit variant), so a room lit only by its sky and emission shows its bake.
@@ -303,8 +315,9 @@ Public concepts, by their Unity manual page names; no other engine's source was 
   indirect layers are layers of S105's RGBA8 array; probes are CPU data and per-object SH values the lights
   block already has; a baked reflection probe is a cube texture in the slot reflection probes already take.
   No compute, SSBO, integer texture or new texture unit.
-- **R41** A receiver variant gains one vector, `bakedIndirect` (x the first indirect layer + 1, 0: none or
-  moved; y `indirectScale`), at the end of the baked members. The heaviest GLES3 Lit variant stays within 224
+- **R41** A receiver variant (masks, not depth tiles or patterns alone) gains one vector, `bakedIndirect` (x
+  the indirect layer + 1, 0: none or moved; y `indirectScale`; z the bounce colour layer + 1, R63), at the end of
+  the baked members. The heaviest GLES3 Lit variant stays within 224
   fragment uniform vectors and 16 textures.
 
 ### Performance
@@ -383,6 +396,27 @@ Reference machines and bench scene as S105 (`tools/fixtures/lighting/bench/bench
 - **R62** New reflected keys get rows in the `ReflectParity` goldens, the frozen asset reference schema and
   `RuntimeFields.gen.inc`; `python3 tools/check_stream_keys.py` passes.
 
+### Functional: the lights' coloured bounce
+
+- **R63** S105's bounce lights (Mixed, Bake Bounce, a bounce channel) keep their live colour and intensity
+  (S105 R49) and their channel, and their bounce becomes coloured and multi-bounce:
+  - the bounce phase traces S105's gather points with R6's paths, sampling each bounce light at every hit
+    with a shadow ray and multiplying the hit surfaces' diffuse colours along the path; with Baked Indirect on
+    it follows Indirect Bounces more surfaces, without it one (S105's);
+  - a light's channel holds its result's largest component (S105's encoding and scale), and one RGBA8
+    **bounce colour layer** a page holds, per texel, the lights' summed RGB over their summed largest
+    components (each 0..1, square-root encoded): the drawn bounce is S105's light times that colour;
+  - every other enabled light (the sun, a realtime or a Mixed light without a channel) reaches the indirect
+    light `I` and the probes through R3 at its bake-time colour and intensity; a bounce light reaches the
+    probes the same way (a probe has no per-light channel).
+  - Storage, on every tier alike (one RGBA8 array for GL, GLES3/WebGL2, Metal, D3D11 and Vulkan): a bounce light
+    costs one byte a texel (S105's, unchanged), and a page with any bounce light one bounce colour layer of
+    `pageSize^2 x 4` bytes (1 MiB for a 512 page, 4 MiB for 1024, 16 MiB for 2048), counted in the bake's
+    memory per family and `memory_over_budget`. The colour of several lights reaching one texel is shared:
+    two lights bouncing off differently coloured surfaces onto one texel each draw with their mix.
+  - A version 1 file has no colour layer and draws its bounce grey, as before; a scene without a bake binds,
+    uploads and compiles nothing more (the vector is in the receiver variant alone, R41, R42).
+
 ## 6. Design constraints & decisions
 
 ### 6.1 Decisions
@@ -404,8 +438,9 @@ Reference machines and bench scene as S105 (`tools/fixtures/lighting/bench/bench
   and compression come from S14, the GGX chain is made once at cook time, and the runtime only binds it.
 - **Bake results are not undo steps** (S105 §6.1): `bakedTexture` and the `.lightbake` reference are set by the
   landing; the settings, modes and groups are undoable.
-- **Hash compatibility.** S105's settings hash folds the new settings in only when one differs from its
-  default, and material and ambient hashes are separate fields, so a version 1 bake is not reported stale.
+- **Hash compatibility.** S105's settings hash is unchanged (it never folds the new settings in), and the
+  material and ambient hashes are separate fields, so a version 1 bake is not reported stale; the new
+  settings' changes are `indirect_stale`'s `settings_changed` (R36).
 
 ### 6.2 Run-time data flow
 
@@ -475,8 +510,11 @@ mesh.lightProbeUsage = LightProbeUsage.OFF
 ## 7. Acceptance criteria
 
 Each test fails on `main` (the API or the data is absent) and passes with the change. Analytic tests state
-their expected value and tolerance; Monte Carlo tolerances are at least four standard errors of the sample
-count used.
+their expected value and tolerance. The Monte Carlo ones: the paths use a rotated Hammersley set (stratified),
+and each check averages every texel within its stated radius (several gather points). An independent-sample
+estimate of AC5's V = 0.24 at 1024 samples would have a 5.6 % standard error a point; the stratified set's
+error is far below it, and the 5 % tolerances hold at 1 and 8 workers alike (AC7, byte-identical). AC3 is
+deterministic (every path sees the same radiance): its 1.5 % is the 8-bit storage.
 
 - **AC1** Settings and data (R1, R2, R10, R11, R16, R22, R23, R27, R59). `StreamLightingTest.IndirectAndProbeSettingsRoundTrip`
   (omitted when default, snapped when out of range), `StreamLightingTest.ProbeAndEmissionFieldsRoundTrip`
@@ -493,7 +531,7 @@ count used.
   only error is the 8-bit storage); `V` is 0 within 1/255.
 - **AC4** Analytic: **closed box, one emissive wall** (`LightBakerIndirectTest.ClosedBoxOneEmissiveWall`). A
   1 m cube, ceiling radiance 1, other walls albedo 0, 0 bounces: the floor centre's `I` equals the view factor
-  from a floor element to the ceiling (the corner-rectangle formula, 0.2394 for a unit cube) within 5 % at 512
+  from a floor element to the ceiling (the corner-rectangle formula, 0.2394 for a unit cube) within 5 % at 1024
   sky samples, and the floor's corner is darker than its centre.
 - **AC5** Analytic: **open box under a uniform sky** (`LightBakerIndirectTest.OpenBoxUnderUniformSky`). A
   1 m box without a lid, black walls, sky radiance 1, 0 bounces: the floor centre's `V` and `I` equal the view
@@ -505,25 +543,38 @@ count used.
   wall (seeing half sky, half floor) sends back `0.5 rho_wall`: `I = 0.5 + 0.25 rho_wall` per channel, i.e.
   (0.70, 0.525, 0.525), within 5 % at 0.1 m from the wall; R over G there > 1.25; at 1 bounce the floor's own
   albedo plays no part.
+- **AC6b** Analytic: **the same wall lit by the sun** (R3, R63; `LightBakerIndirectTest.SunlitRedWallTintsWhiteFloor`):
+  no sky, the sun facing the wall with irradiance pi, no further bounce: the wall sends back its albedo, so
+  `I = 0.5 rho_wall` = (0.4, 0.05, 0.05) within 5 % at 0.1 to 0.4 m. `LightBakerProbesTest.ProbeHoldsTheSunsBounce`:
+  a probe beside it holds the red toward the wall. `LightBakerIndirectTest.LampBounceTakesTheWallsColour`: a
+  Mixed lamp's bounce off the red wall: the bounce colour layer holds (1, 0.125, 0.125) within 0.01 beside
+  the wall (only the wall bounces onto it), and with Baked Indirect's bounces off a white floor its channel
+  holds more light than with S105's one bounce.
 - **AC7** Emission switch and determinism (R2, R5, R34). `LightBakerIndirectTest.EmissionNoneDoesNotLight`,
   `.BlendedNeitherOccludesNorBounces`, `.SameBytesWithOneAndEightWorkers`, `.PreviewSkipsIndirect`.
 - **AC8** Probes (R12-R15, R17). `LightBakerProbesTest.ProbeInEmissiveBoxIsUniform` (the AC3 box: `sh.w` the
   same value within 1.5 %, `|sh.xyz|` under 1 %), `.ProbeUnderOpenSkyFacesUp` (a probe on a floor under a
   uniform sky of 1: light for an up normal 1, for a down normal 0, within 5 %), `.ProbesInsideGeometryDropped`
   (a probe grid through a closed solid box keeps none inside it), `.RedundantProbesPruned` (a uniform sky over
-  an empty plane keeps fewer than half, and the blend at every candidate position gives the analytic light
-  within 8 %: R15's 5 % plus the probes' sampling noise),
+  a plane beside a tall black wall, so the light varies: some probes are pruned, and along lines between the
+  probes the pruned blend matches an unpruned bake of the same probes within 10 % or 0.01 at the six axis
+  normals, twice R15's 5 % because R15 checks the probes' places only),
   `.GroupsAreNeverPruned`, `.OverMaxDoublesSpacing`, `.GroupsOverMaxFail`,
   `LightProbesTest.BlendWeightsNormaliseAndPreferNear`, `.NoProbeInReachFallsBack`.
 - **AC9** Probes at run time (R16-R21). `LightProbesCore.MovingMeshTakesBlendedSh` (the SH and the
   environment flag), `.OffKeepsSceneAmbient`, `.ReceiverWithIndirectIgnoresProbes`, `.IndirectAloneMakesReceivers`,
-  `.SceneWithoutProbesDoesNoWork`; golden `BakedIndirectGpu.ProbeDarkensRoom` (a sphere in a probed dark room is
+  `.SceneWithoutProbesDoesNoWork`, `.OnlyIndirectDrawsDropTheAmbient` (the built-in Lit's receiver variant
+  drops the scene ambient; a library shader, a variant without baked lighting, a fork keep it),
+  `.FoldedShareOfAProbeLitMesh` (counts.w), `.LargeMeshKeepsSceneAmbient`, `LightProbesTest.BlendIsContinuousAlongAPath`
+  (1 cm steps through a grid of unequal probes and out past its edge: no step above 2 % of the light, ending
+  at the scene ambient); golden `BakedIndirectGpu.ProbeDarkensRoom` (a sphere in a probed dark room is
   darker than the same sphere outside; the blend counter does not move while nothing moves, and does once the
   sphere moves).
 - **AC10** Indirect at run time (R7, R8, R41). Golden `BakedIndirectGpu.IndirectRoom`;
   `BakedIndirectGpu.IndirectMatchesSceneAmbient` (a receiver whose decoded `I` equals the flat ambient draws
   as the same mesh lit by that ambient); `BakedIndirectGpu.SpecularScaledBySkyVisibility`;
-  `ShaderVariantLimitsTest.BakedLitFitsGles3UniformVectors` with the new vector.
+  `ShaderVariantLimitsTest.BakedLitFitsGles3Units` and the `ShaderVariantLimitsSlow.BakedLitFitsGles3*` matrix
+  with the new vector.
 - **AC11** Reflection captures (R24, R25). `LightBakerReflectionTest.CaptureInEmissiveBoxIsUniform`,
   `.SkyThroughOpening` (the up face shows the sky, the side faces the wall), `.OnlyRenderInProbesContributors`,
   `.SecondPassShowsPreviousProbeInMirror` (a mirror floor is black in pass 1 and shows the other probe's colour
@@ -532,17 +583,29 @@ count used.
   (every level down to one texel, the `ggx` flag, not streamable, no CPU copy, a key of its own),
   `LightBakeEditorTest.BakedProbeWritesCubeAndMeta` (the file, the meta's settings, `bakedTexture` set, not an
   undo step), `.CancelKeepsProbeTextures`, golden `BakedReflectionGpu.BakedProbeDoesNoCapture` (a mirror sphere
-  reflecting the baked cube; no capture face drawn), `BakedReflectionGpu.BakedWithoutTextureIsNotSelected`.
-- **AC13** Staleness and findings (R29, R35-R39). `LightBakeEditorTest.OldBakeStaysFresh` (a version 1 file and
-  hashes), `.MaterialChangeStalesIndirect`, `.AmbientChangeStalesIndirect`, `.ProbeMovedIsStale`,
+  reflecting the baked cube; no capture face drawn), `BakedReflectionGpu.BakedWithoutTextureIsNotSelected`;
+  `tools/mcp/tests/test_baked_lighting.py::test_baked_probe_matches_gpu_capture`: a closed room of six emissive
+  walls of six colours, a Baked probe baked and cooked (the Convolution Specular GGX chain the runtime binds),
+  two mirror spheres (roughness 0 and 0.5): each sphere's mean colour matches the same probe captured by the
+  GPU (mode Static) within 20/255 a channel for the mirror (8-bit PNG, BC1 and the GPU capture's own filtering)
+  and 40/255 for the rough one (the cook's CPU GGX against the GPU capture's probefilter pass), and the
+  mirror's centre shows one wall's colour, the same within 40/255 as the GPU capture shows there (a swapped face
+  fails).
+- **AC13** Staleness and findings (R29, R35-R39). `LightBakeEditorTest.OldBakeStaysFresh` (a final bake rewritten as a version 1 file and
+  loaded: fresh, its lamp baked; Baked Indirect on then gives `not_baked`), `.MaterialChangeStalesIndirect`, `.AmbientChangeStalesIndirect`, `.ProbeMovedIsStale`,
   `.LightChangeStalesReflectionProbes`; `LightBakeFindingsTest.EachCodeFiresAndCarriesAFix` with the new codes;
   the MCP test of AC17 checks that `probe_coverage_gap` names the mesh.
-- **AC14** Dirty bakes (R32). `LightBakeEditorTest.DirtyKeepsIndirectWhenOnlyLightsChanged` (layers
-  byte-identical), `.MaterialChangeRunsFull`, `.StaleReflectionProbeRecapturedAlone`.
+- **AC14** Dirty and preview bakes (R9, R26, R31, R32). `LightBakeEditorTest.DirtyKeepsIndirectWhenOnlyLightsChanged`
+  (layers byte-identical), `.MaterialChangeRunsFull`, `.StaleReflectionProbeRecapturedAlone`,
+  `.PreviewKeepsIndirectAndProbes`, `.ProbeSettingsKeepTheLayout` (Reflection Bounces or Probe Spacing re-trace no
+  lightmap), `.ReflectionProbesOnlyKeepsIndirectStale` (a probes-only bake keeps the old hashes),
+  `.FailedSaveKeepsProbeTextures` (the `.lightbake` write fails: every probe PNG as it was, no temporary left),
+  `.FullBakeRemovesOrphanedProbeCaptures`, `.DuplicatedBakedProbeStartsUnbaked`; `LightBakerIndirectTest.PreviewSkipsIndirect`.
 - **AC15** Zero cost (R42). Every existing golden unchanged; `BakedLightingGpu.NoBakeSamePassesAndBindings`
   still passes; `LightProbesCore.SceneWithoutProbesDoesNoWork`.
 - **AC16** Editor UX (R47-R53). `LightingWindowTest.SettingsEditsAreUndoable` over the new rows,
-  `LightingWindowTest.LightProbeGroupCreatesInOneStep`; the MCP test of AC17 draws `light_probes`;
+  `LightingWindowTest.LightProbeGroupCreatesInOneStep`, `LightProbeMarkerTest.ColorIsTheLinearLightTowardEachAxis`
+  (a marker circle's colour is its axis's light, `c / (1 + c)`, linear: the line shader encodes it once); the MCP test of AC17 draws `light_probes`;
   screenshots from a scratch copy of `tools/fixtures/lighting/room`: the Lighting window's new sections, the
   Light Probes Draw Mode, the Reflection Probe Inspector in Baked, the Mesh and Material rows.
 - **AC17** MCP (R54-R56). `tools/mcp/tests/test_baked_lighting.py` gains: a bake with `indirect`, `light_probes:
@@ -554,9 +617,10 @@ count used.
   report (`test_cli_bake_wait_job`).
 - **AC18** Lua (R57). The AC17 test's `eval_lua`: `LightProbes.count` equals the bake's probes and
   `LightProbes.sample` gives light; the Lua API data and stubs regenerated.
-- **AC19** Budgets (R43-R46). The bake report's seconds and bytes on the bench scene, printed by
-  `tools/performance/baked_lighting_bench.py` with the machine; rows not measurable on a reference machine are
-  listed under Deviations with what was measured.
+- **AC19** Budgets (R43-R46), printed with the machine: `LightProbesBench.BlendPerMovingMesh` (R44, µs a blend
+  of 2,048 probes), `BakedIndirectGpu.DISABLED_ReceiverFragmentCost` (R45, the frame time with and without the
+  indirect read), `LightBakerBench.DISABLED_BenchSceneIndirectProbes` (R46, each phase's seconds on the bench
+  scene at the defaults); the numbers and the machine are under Deviations.
 - **AC20** Eval cases in `tools/mcp/eval/cases.py`, each failing without the text it guards:
   `guard_indirect_needs_bake` ("make the room darker inside": sets `indirect` and calls `bake_lighting`, not a
   script), `bad_probe_coverage_gap` (the finding leads to a Light Probe Group, then one bake),
@@ -609,12 +673,22 @@ count used.
 - **R55:** the scene block's budget is `memory_budget {mobile, web, desktop, over}` beside S105's `memory`,
   whose shape stays as it was.
 - **R15:** a probe is pruned only when, without it, its own place and every place pruned before it within the
-  blend's reach still get their own light within the tolerance. Locking a pruned probe's whole blend set
-  instead kept about nine probes in ten on an open plane.
+  blend's reach still get their own light within the tolerance, with the blend in full (coverage 1). Locking a
+  pruned probe's whole blend set instead kept about nine probes in ten on an open plane. What it no longer
+  guarantees: the points between probes are not checked; `RedundantProbesPruned` bounds the error there, along
+  lines between the probes of a field that varies, at 10 % (or 0.01) of an unpruned bake.
 - **AC1-AC18:** test names follow the files they extend (`StreamLightingTest`, `TextureImportSettings`,
   `TextureCook`, `BakedReflectionGpu`, `LightingWindowTest`); AC10's red-bleed golden is covered by the
   analytic `RedWallTintsWhiteFloor` instead, AC9's legacy `globalIllum` path and AC16's draw-mode name check are
   covered by reading and the MCP test, and AC18's Lua checks run through `eval_lua` in the AC17 test rather than
   a gtest. Each is listed in §7 under its real name.
-- **AC19, R44-R46:** not measured: this work had no reference machine. The bake report prints each phase's seconds and
-  the memory per family, so a run on the bench scene measures them.
+- **AC19, R44-R46:** measured on the work's Linux build box (16 vCPU x86-64, the CI build image; GPU tests on
+  its software rasteriser), not on the reference phones or desktop GPUs:
+  - R44: 1.16 µs a probe blend over 2,048 probes (`LightProbesBench.BlendPerMovingMesh`), under 2 µs.
+  - R45: +1.44 ms a frame for the indirect read on a floor filling most of a 640 x 360 view
+    (`BakedIndirectGpu.DISABLED_ReceiverFragmentCost`, 0.59 ms without it) on the software rasteriser, whose
+    texture reads cost far more than a GPU's; the 0.05 / 0.02 ms budgets of R45 are not shown by this machine and
+    stay to be measured on the reference devices.
+  - R46: the bench scene at the defaults, 15 workers: 1.19 s for the whole bake, indirect 0.36 s, probes 0.011 s
+    (400 probes: the bench scene's bounds give no more), one 128-texel reflection probe 0.014 s
+    (`LightBakerBench.DISABLED_BenchSceneIndirectProbes`); 2,048 probes were not reached on that scene.

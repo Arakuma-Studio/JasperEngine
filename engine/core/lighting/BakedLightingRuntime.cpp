@@ -43,6 +43,7 @@ void BakedLightingRuntime::setData(std::shared_ptr<const BakedLightingData> newD
         std::lock_guard<std::mutex> lock(structureMutex);
         data = std::move(newData);
     }
+    dataGeneration++;
     if (data)
         probeIndex.build(data->probes, data->probeSpacing);
     else
@@ -134,6 +135,7 @@ bool BakedLightingRuntime::getReceiver(Entity mesh, uint32_t submesh, ReceiverPl
         placement.firstBounceLayer = data->bounceLayersPerPage > 0 ? data->bounceLayer(receiver.page, 0) : -1;
         placement.indirectLayer = data->hasIndirect() ? data->indirectLayer(receiver.page) : -1;
         placement.indirectScale = data->indirectScale;
+        placement.bounceColourLayer = data->bounceColourLayersPerPage > 0 ? data->bounceColourLayer(receiver.page) : -1;
         // the UV's continuous texel position (BakedLightingData.h), in the page's [0,1]
         placement.scaleOffset = Vector4((float)receiver.size / pageSize, (float)receiver.size / pageSize,
                                         (float)(receiver.x + bakedlighting::RECEIVER_PADDING) / pageSize,

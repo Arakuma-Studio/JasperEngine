@@ -644,7 +644,7 @@ namespace jasperengine::editor {
             SkyboxComponent& skybox = const_cast<SkyboxComponent&>(skies->getComponentFromIndex(0));
             if (!skybox.texture.empty() && skybox.texture.getNumFaces() == 6){
                 TextureLoadResult load = skybox.texture.load();
-                constexpr int CUBE_SIZE = 32;
+                constexpr int CUBE_SIZE = 128;   // (review: a 128 to 512 texel probe shows no 32-texel blocks)
                 if (load.state == ResourceLoadState::Finished && load.data && IBLEnvironment::linearFaces(*load.data, CUBE_SIZE, sky.cube)){
                     sky.kind = LightBakeSky::Kind::CUBE;
                     sky.cubeSize = CUBE_SIZE;
@@ -779,13 +779,18 @@ namespace jasperengine::editor {
             capture.inputsHash = reflectionInputsHash(capture.resolution, probe.nearClip, probe.farClip, probe.includeSky, probe.cullingMask);
             input->reflectionProbes.push_back(capture);
         }
-        if (!input->reflectionProbes.empty()){
+        // every light, for the captures and the paths of the indirect light, the probes and the bounce
+        // lights' colour (docs/specs/baked-probes-and-indirect.md R3, R14, R24, R63)
+        const bool indirectInputs = input->settings.indirect || input->settings.lightProbes != LightProbeBakeMode::OFF;
+        const bool captures = !input->reflectionProbes.empty();
+        if (captures || indirectInputs){
             auto lights = scene.getComponentArray<LightComponent>();
             for (size_t i = 0; i < lights->size(); i++){
                 const LightComponent& light = lights->getComponentFromIndex(i);
                 const Entity entity = lights->getEntity(i);
                 if (!light.enabled || light.resolvedIntensity <= 0.0f) continue;
                 LightBakeCaptureLight capture;
+                capture.entity = entity;
                 capture.type = light.type == LightType::DIRECTIONAL ? LightBakeCaptureLight::Type::DIRECTIONAL
                              : light.type == LightType::SPOT ? LightBakeCaptureLight::Type::SPOT : LightBakeCaptureLight::Type::POINT;
                 lightingtransform::worldPosition(scene, entity, capture.position);
@@ -800,12 +805,10 @@ namespace jasperengine::editor {
                 capture.range = light.range;
                 capture.innerConeCos = light.type == LightType::SPOT ? light.innerConeCos : -2.0f;
                 capture.outerConeCos = light.type == LightType::SPOT ? light.outerConeCos : -2.0f;
-                capture.shadows = true;
+                capture.shadows = light.shadows;
                 input->captureLights.push_back(capture);
             }
         }
-        const bool indirectInputs = input->settings.indirect || input->settings.lightProbes != LightProbeBakeMode::OFF;
-        const bool captures = !input->reflectionProbes.empty();
 
         // albedo only matters to a bounce (R46) and to the indirect light, probes and captures: no
         // texture is decoded for a bake without them
@@ -859,7 +862,8 @@ namespace jasperengine::editor {
                 submesh.albedo = Vector3(std::clamp(albedo.x, 0.0f, 1.0f), std::clamp(albedo.y, 0.0f, 1.0f), std::clamp(albedo.z, 0.0f, 1.0f));
                 submesh.metallic = std::clamp(material.metallicFactor, 0.0f, 1.0f);
                 submesh.roughness = std::clamp(material.roughnessFactor, 0.0f, 1.0f);
-                if (captures && texture){
+                // the paths and the captures see the texture (R5, R24); the bounce of S105 alone its average
+                if ((captures || indirectInputs) && texture){
                     const LbcTextureInfo& info = textureInfo(material.baseColorTexture);
                     if (info.color){
                         // the factor in the copy, so a hit's colour is the copy's texel
@@ -870,11 +874,19 @@ namespace jasperengine::editor {
                 }
                 if ((indirectInputs || captures) && material.emissionGI == MaterialEmissionGI::BAKED){
                     Vector3 emissive = material.emissiveFactor * std::max(material.emissiveStrength, 0.0f);
+                    emissive = Vector3(std::max(emissive.x, 0.0f), std::max(emissive.y, 0.0f), std::max(emissive.z, 0.0f));
                     if (!material.emissiveTexture.empty() && !material.emissiveTexture.isFramebuffer()){
                         const LbcTextureInfo& info = textureInfo(material.emissiveTexture);
+                        if (info.color){
+                            // per texel at the hit, as the albedo (review: a sign is not a flat patch)
+                            auto tinted = std::make_shared<LightBakeColorTexture>(*info.color);
+                            for (Vector3& rgb : tinted->rgb) rgb = Vector3(rgb.x * emissive.x, rgb.y * emissive.y, rgb.z * emissive.z);
+                            submesh.emissionTexture = tinted;
+                        }
                         if (info.read) emissive = Vector3(emissive.x * info.average.x, emissive.y * info.average.y, emissive.z * info.average.z);
                     }
-                    submesh.emission = Vector3(std::max(emissive.x, 0.0f), std::max(emissive.y, 0.0f), std::max(emissive.z, 0.0f));
+                    submesh.emission = emissive;
+                    submesh.emitsFromBack = mesh.cullingMode == CullingMode::FRONT;
                 }
                 contributor.submeshes.push_back(std::move(submesh));
             }

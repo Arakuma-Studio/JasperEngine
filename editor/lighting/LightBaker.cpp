@@ -92,24 +92,6 @@ namespace jasperengine::editor::lightbake {
             y = r * std::sin(phi);
         }
 
-        float radicalInverse(uint32_t bits){
-            bits = (bits << 16u) | (bits >> 16u);
-            bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-            bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-            bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-            bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
-            return (float)((double)bits * 2.3283064365386963e-10);
-        }
-
-        // engine/shaderlib/includes/punctual.glsl getRangeAttenuation for a range above 0, the
-        // distance kept off 0 so a surface touching the light stays finite
-        float rangeAttenuation(float range, float distance){
-            const float ratio = distance / range;
-            const float r2 = ratio * ratio;
-            const float window = std::clamp(1.0f - r2 * r2, 0.0f, 1.0f);
-            return window / std::max(distance * distance, 1e-4f);
-        }
-
         // one Mixed light of the run, in BakedLightingData's order (by entity)
         struct RunLight {
             LightBakeLight input;
@@ -132,6 +114,7 @@ namespace jasperengine::editor::lightbake {
             std::vector<uint32_t> lights;           // RunLight indices, ascending
             std::vector<uint8_t> coverage;          // texels x lights
             std::vector<float> bounce;              // texels x lights, when a bounce light is among them
+            std::vector<float> bounceColour;        // texels x 3, with it (docs/specs/baked-probes-and-indirect.md R63)
             std::vector<float> indirect;            // texels x 4 (the indirect light's RGB, the sky visibility)
             // the distinct sets of lights over its texels (bit k: lights[k]), with a texel of each
             int words = 0;
@@ -248,6 +231,40 @@ namespace jasperengine::editor::lightbake {
                 return [this](size_t count, const std::function<void(size_t)>& body){ return parallel(count, 1, body); };
             }
         };
+
+        // ---- what a dirty bake may keep (R25, docs/specs/baked-probes-and-indirect.md R9, R32)
+
+        // the settings the atlas layout, the masks, the bounce and the depth tiles depend on (S105's
+        // settings hash, and the bounce's path length, R63): the probes' and the reflection captures'
+        // settings leave them as they are
+        bool layoutSettingsEqual(const BakedLightingSettings& a, const BakedLightingSettings& b){
+            auto bounceDepth = [](const BakedLightingSettings& s){ return s.indirect ? s.indirectBounces : 0; };
+            return a.texelsPerMeter == b.texelsPerMeter && a.maxAtlasSize == b.maxAtlasSize && a.maskChannels == b.maskChannels &&
+                   a.bounceChannels == b.bounceChannels && a.bounceSamples == b.bounceSamples && a.depthTileSize == b.depthTileSize &&
+                   (a.bounceChannels == 0 || bounceDepth(a) == bounceDepth(b));
+        }
+
+        // ... and the settings the indirect layers depend on besides those (R6)
+        bool indirectSettingsEqual(const BakedLightingSettings& a, const BakedLightingSettings& b){
+            return a.indirect == b.indirect && a.indirectBounces == b.indirectBounces && a.skySamples == b.skySamples &&
+                   a.indirectResolution == b.indirectResolution;
+        }
+
+        bool sameHashes(const std::vector<BakedContributorHash>& a, const std::vector<BakedContributorHash>& b){
+            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const BakedContributorHash& x, const BakedContributorHash& y){
+                       return x.entity == y.entity && x.hash == y.hash;
+                   });
+        }
+
+        // The previous bake's indirect layers hold what this bake would trace. The caller's
+        // keepIndirect also counts the probes' settings, so the layers' own inputs (contributors,
+        // materials, ambient) are compared too: a probe setting alone keeps the layers
+        bool indirectLayersMatch(const LightBakeInput& input){
+            const BakedLightingData& previous = *input.previous;
+            if (previous.indirectLayersPerPage != 1 || !indirectSettingsEqual(previous.settings, input.settings)) return false;
+            return input.keepIndirect || (sameHashes(previous.contributors, input.contributorHashes) &&
+                                          sameHashes(previous.materials, input.materialHashes) && previous.ambientHash == input.ambientHash);
+        }
 
         // ---- set-up
 
@@ -729,6 +746,7 @@ namespace jasperengine::editor::lightbake {
             struct ReceiverPoints {
                 GatherPoints gather;
                 std::vector<float> values;          // points x the receiver's lights
+                std::vector<float> colour;          // points x 3: the bounce's colour (R63)
             };
             std::vector<ReceiverPoints> points(receivers.size());
             std::vector<uint8_t> active(receivers.size(), 0);
@@ -747,7 +765,13 @@ namespace jasperengine::editor::lightbake {
                 return failCancelled();
             }
 
-            // the gather: cosine-weighted rays from each point, one shadow ray per hit and light
+            // the gather: cosine-weighted paths from each point, each hit sampling every bounce light with
+            // a shadow ray (docs/specs/baked-probes-and-indirect.md R63): the light in colour, the surfaces'
+            // colours multiplied along the path, through Indirect Bounces more surfaces with Baked
+            // Indirect on (one, S105's, without). Per light its largest component goes to its channel;
+            // the colour the surfaces gave it, summed over the lights, to the page's bounce colour layer
+            const int depth = input.settings.indirect ? std::clamp(input.settings.indirectBounces, 0, bakedlighting::MAX_INDIRECT_BOUNCES) : 0;
+            const LightBakeSky noSky;
             constexpr size_t CHUNK = 16;
             struct Unit {
                 uint32_t receiver;
@@ -755,6 +779,7 @@ namespace jasperengine::editor::lightbake {
             };
             std::vector<Unit> units;
             for (size_t r = 0; r < receivers.size(); r++){
+                points[r].colour.assign(points[r].gather.points.size() * 3, 1.0f);
                 for (size_t p = 0; p < points[r].gather.points.size(); p += CHUNK) units.push_back({(uint32_t)r, (uint32_t)p});
             }
             const bool gathered = parallel(units.size(), 1, [&](size_t u){
@@ -762,62 +787,50 @@ namespace jasperengine::editor::lightbake {
                 const ReceiverWork& w = work[units[u].receiver];
                 ReceiverPoints& rp = points[units[u].receiver];
                 const size_t end = std::min(rp.gather.points.size(), (size_t)units[u].begin + CHUNK);
-                std::vector<size_t> reaching;
-                std::vector<double> sums;
+                std::vector<TracerLight> tracerLights;
+                std::vector<Vector3> channels(w.lights.size());
                 uint64_t rayCount = 0;
                 for (size_t p = units[u].begin; p < end; p++){
                     const Texel& texel = receiver.texels[rp.gather.points[p].texel];
                     const ReceiverTriangle& triangle = receiver.triangles[texel.triangle];
-                    reaching.clear();
-                    float reach = 0.0f;
+                    tracerLights.clear();
                     for (size_t k = 0; k < w.lights.size(); k++){
                         const RunLight& light = lights[w.lights[k]];
                         if (!light.trace || light.bounceChannel < 0) continue;
                         const Vector3 d = texel.position - light.input.position;
                         if (dot(d, d) >= light.range2) continue;
-                        reaching.push_back(k);
-                        reach = std::max(reach, length(d) + light.input.range);
+                        TracerLight t;
+                        t.type = light.input.spot ? LightBakeCaptureLight::Type::SPOT : LightBakeCaptureLight::Type::POINT;
+                        t.position = light.input.position;
+                        t.direction = light.input.direction;
+                        t.range = light.input.range;
+                        t.innerConeCos = light.input.outerConeCos;      // S105's bounce: the outer cone, hard
+                        t.outerConeCos = light.input.outerConeCos;
+                        t.channel = (int)k;
+                        tracerLights.push_back(t);
                     }
-                    if (reaching.empty()) continue;
-                    sums.assign(reaching.size(), 0.0);
+                    if (tracerLights.empty()) continue;
                     // a tenth of the direct path's offset: the gather is not a visibility test, and half a
                     // texel off a wall moves the point visibly away from a corner's bounce
                     const Vector3 origin = texel.position + triangle.normal * surfaceOffset(0.2f * triangle.texelSize, texel.position);
-                    Vector3 b1, b2;
-                    basis(triangle.normal, b1, b2);
                     const uint64_t seed = mixSeed(mixSeed(receiver.entity, receiver.submesh ^ 0xB0u), ((uint64_t)texel.j << 16) | texel.i);
-                    const float rotateA = unit(seed, 0), rotateB = unit(seed, 1);
-                    for (int s = 0; s < raysPerPoint; s++){
-                        // a Hammersley set, rotated per point (Cranley-Patterson), on the cosine lobe
-                        float a = ((float)s + 0.5f) / (float)raysPerPoint + rotateA;
-                        float b = radicalInverse((uint32_t)s) + rotateB;
-                        a -= std::floor(a);
-                        b -= std::floor(b);
-                        float dx, dy;
-                        concentricDisc(a, b, dx, dy);
-                        const float dz = std::sqrt(std::max(0.0f, 1.0f - dx * dx - dy * dy));
-                        const Vector3 direction = b1 * dx + b2 * dy + triangle.normal * dz;
-                        Occluders::Hit hit;
-                        rayCount++;
-                        if (!occluders.closest(origin, direction, reach, hit) || hit.albedo <= 0.0f) continue;
-                        const Vector3 y = origin + direction * hit.t;
-                        const Vector3 lifted = y + hit.normal * surfaceOffset(triangle.texelSize, y);
-                        for (size_t q = 0; q < reaching.size(); q++){
-                            const RunLight& light = lights[w.lights[reaching[q]]];
-                            const Vector3 toLight = light.input.position - y;
-                            const float d2 = dot(toLight, toLight);
-                            if (d2 >= light.range2) continue;
-                            const float d = std::sqrt(d2);
-                            const float cosine = d > 0.0f ? dot(hit.normal, toLight) / d : 0.0f;
-                            if (cosine <= 0.0f) continue;
-                            if (light.input.spot && d > 0.0f && dot(light.input.direction, toLight * (-1.0f / d)) <= light.input.outerConeCos) continue;
-                            rayCount++;
-                            if (occluders.occluded(lifted, light.input.position - lifted)) continue;
-                            sums[q] += (double)(hit.albedo * rangeAttenuation(light.input.range, d) * cosine);
-                        }
+                    const PathTracer tracer(noSky, occluders, &tracerLights);
+                    Vector3 ignored;
+                    float visibility = 0.0f;
+                    tracer.gather(origin, triangle.normal, raysPerPoint, depth, seed, ignored, visibility, rayCount, channels.data(), (int)channels.size());
+                    Vector3 colourSum(0.0f, 0.0f, 0.0f);
+                    float largestSum = 0.0f;
+                    for (size_t k = 0; k < w.lights.size(); k++){
+                        const Vector3& c = channels[k];
+                        const float largest = std::max({c.x, c.y, c.z, 0.0f});
+                        rp.values[p * w.lights.size() + k] = largest;
+                        colourSum = colourSum + c;
+                        largestSum += largest;
                     }
-                    for (size_t q = 0; q < reaching.size(); q++){
-                        rp.values[p * w.lights.size() + reaching[q]] = (float)(sums[q] / ((double)raysPerPoint * (double)BAKER_PI));
+                    if (largestSum > 0.0f){
+                        rp.colour[p * 3] = std::clamp(colourSum.x / largestSum, 0.0f, 1.0f);
+                        rp.colour[p * 3 + 1] = std::clamp(colourSum.y / largestSum, 0.0f, 1.0f);
+                        rp.colour[p * 3 + 2] = std::clamp(colourSum.z / largestSum, 0.0f, 1.0f);
                     }
                 }
                 rays.fetch_add(rayCount, std::memory_order_relaxed);
@@ -837,6 +850,7 @@ namespace jasperengine::editor::lightbake {
                         const Vector3 d = receiver.texels[t].position - light.input.position;
                         return dot(d, d) < light.range2;
                     }, w.bounce);
+                    upsampleGather(receiver, points[r].gather, points[r].colour, 3, [](size_t, size_t){ return true; }, w.bounceColour);
                 })){
                 return failCancelled();
             }
@@ -854,11 +868,24 @@ namespace jasperengine::editor::lightbake {
         // ---- indirect (docs/specs/baked-probes-and-indirect.md R3-R7)
 
         bool Run::traceIndirect(int pageCount){
-            indirect = input.settings.indirect && input.quality == LightBakeQuality::FINAL && pageCount > 0 && !receivers.empty();
+            // R32: a bake whose contributors, materials, ambient and indirect settings are the previous
+            // bake's keeps its layers byte for byte (write() copies them) where its receivers sit as
+            // before: a dirty bake's kept layout, or a preview that packed every receiver the same way
+            // (it fell back from dirty on the quality alone). R9: a preview traces none of its own
+            const bool finalQuality = input.quality == LightBakeQuality::FINAL;
+            bool keepable = input.previous && pageCount > 0 && (dirty || !finalQuality) && indirectLayersMatch(input);
+            if (keepable && !dirty){
+                const BakedLightingData& previous = *input.previous;
+                keepable = previous.pageCount == pageCount && previous.receivers.size() == receivers.size();
+                for (size_t r = 0; keepable && r < receivers.size(); r++){
+                    const BakedReceiver& old = previous.receivers[r];
+                    keepable = old.entity == receivers[r].entity && old.submesh == receivers[r].submesh && old.page == receivers[r].page &&
+                               old.x == receivers[r].x && old.y == receivers[r].y && old.size == receivers[r].size;
+                }
+            }
+            indirect = input.settings.indirect && (finalQuality || keepable) && pageCount > 0 && !receivers.empty();
             if (!indirect) return true;
-            // R32: a dirty bake whose contributors, materials, ambient and settings are the previous
-            // bake's keeps its layers byte for byte (write() copies the previous layers)
-            if (dirty && input.keepIndirect && input.previous->indirectLayersPerPage == 1){
+            if (keepable){
                 keepIndirect = true;
                 return true;
             }
@@ -886,7 +913,14 @@ namespace jasperengine::editor::lightbake {
             for (size_t r = 0; r < receivers.size(); r++){
                 for (size_t p = 0; p < points[r].points.size(); p += CHUNK) units.push_back({(uint32_t)r, (uint32_t)p});
             }
-            const PathTracer tracer(input.sky, occluders);
+            // R3, R63: the lights' bounce at their bake-time colour, except the bounce lights whose
+            // channel carries it (live colour and intensity, S105 R49)
+            std::set<Entity> channelLights;
+            for (const RunLight& light : lights){
+                if (bounce && light.trace && light.bounceChannel >= 0) channelLights.insert(light.input.entity);
+            }
+            const std::vector<TracerLight> folded = tracerLightsOf(input, [&](Entity entity){ return channelLights.count(entity) > 0; });
+            const PathTracer tracer(input.sky, occluders, &folded);
             if (!parallel(units.size(), 1, [&](size_t u){
                     const Receiver& receiver = receivers[units[u].receiver];
                     const GatherPoints& gather = points[units[u].receiver];
@@ -931,14 +965,18 @@ namespace jasperengine::editor::lightbake {
             BakedLightingData& data = result.data;
             data.probes.clear();
             data.probeSpacing = 0.0f;
-            if (input.settings.lightProbes == LightProbeBakeMode::OFF || input.quality != LightBakeQuality::FINAL) return true;
-            if (dirty && input.keepIndirect && !input.previous->probes.empty()){
+            if (input.settings.lightProbes == LightProbeBakeMode::OFF) return true;
+            const bool finalQuality = input.quality == LightBakeQuality::FINAL;
+            // R9, R32: the probes do not depend on the layout, so a preview keeps them whenever nothing
+            // they depend on changed (it traces none of its own); a final bake keeps them when dirty
+            if (input.previous && input.keepIndirect && (dirty || !finalQuality) && !input.previous->probes.empty()){
                 data.probes = input.previous->probes;
                 data.probeSpacing = input.previous->probeSpacing;
                 data.probesDropped = input.previous->probesDropped;
                 data.probesPruned = input.previous->probesPruned;
                 return true;
             }
+            if (!finalQuality) return true;
             ProbeBake bake;
             std::vector<Entity> overMax;
             if (!bakeLightProbes(input, occluders, parallelFn(), bake, overMax, rays)) return failCancelled();
@@ -1010,8 +1048,12 @@ namespace jasperengine::editor::lightbake {
                 data.maskLayersPerPage = input.previous->maskLayersPerPage;
                 data.bounceLayersPerPage = input.previous->bounceLayersPerPage;
                 data.indirectLayersPerPage = indirect ? input.previous->indirectLayersPerPage : 0;
-                if (keepIndirect) data.indirectScale = input.previous->indirectScale;
+                // R63: the layout's bounce colour layer stays (a version 1 bake has none: its bounce stays grey)
+                data.bounceColourLayersPerPage = data.bounceLayersPerPage > 0 ? input.previous->bounceColourLayersPerPage : 0;
             }else{
+                // a preview keeps the previous layers only on pages of their size (traceIndirect
+                // compared the receivers' squares, which the page size follows)
+                if (keepIndirect && input.previous->pageSize != pageSize) indirect = keepIndirect = false;
                 data.indirectLayersPerPage = indirect ? 1 : 0;
                 int channelsUsed = 0, bounceUsed = 0;
                 for (const RunLight& light : lights){
@@ -1020,15 +1062,34 @@ namespace jasperengine::editor::lightbake {
                 }
                 data.maskLayersPerPage = pageCount > 0 ? (channelsUsed + 3) / 4 : 0;
                 data.bounceLayersPerPage = pageCount > 0 ? (bounceUsed + 3) / 4 : 0;
+                data.bounceColourLayersPerPage = bounce && data.bounceLayersPerPage > 0 ? 1 : 0;
             }
             const size_t layerBytes = (size_t)pageSize * (size_t)pageSize * 4;
             if (dirty){
                 data.layers = input.previous->layers;
                 // (a previous bake with indirect layers this one does not keep: they go)
                 data.layers.resize((size_t)data.layerCount() * layerBytes, 0);
+                // the bounce colour layers follow the indirect ones: where those went, they move up
+                const BakedLightingData& previous = *input.previous;
+                if (data.bounceColourLayersPerPage > 0 && previous.bounceColourLayersPerPage == data.bounceColourLayersPerPage &&
+                        previous.bounceColourLayer(0) != data.bounceColourLayer(0)){
+                    const size_t bytes = (size_t)pageCount * (size_t)data.bounceColourLayersPerPage * layerBytes;
+                    const size_t from = (size_t)previous.bounceColourLayer(0) * layerBytes, to = (size_t)data.bounceColourLayer(0) * layerBytes;
+                    if (from + bytes <= previous.layers.size() && to + bytes <= data.layers.size())
+                        std::memcpy(data.layers.data() + to, previous.layers.data() + from, bytes);
+                }
             }else{
                 data.layers.assign((size_t)data.layerCount() * layerBytes, 0);
+                if (keepIndirect){
+                    // R9: the indirect layers of both, one a page, side by side
+                    const BakedLightingData& previous = *input.previous;
+                    const size_t bytes = (size_t)pageCount * layerBytes;
+                    const size_t from = (size_t)previous.indirectLayer(0) * layerBytes, to = (size_t)data.indirectLayer(0) * layerBytes;
+                    if (from + bytes <= previous.layers.size() && to + bytes <= data.layers.size())
+                        std::memcpy(data.layers.data() + to, previous.layers.data() + from, bytes);
+                }
             }
+            if (keepIndirect) data.indirectScale = input.previous->indirectScale;
             auto byteAt = [&](const Receiver& receiver, int layer, int bx, int by, int channel) -> uint8_t& {
                 const size_t X = (size_t)(receiver.x + bx), Y = (size_t)(receiver.y + by);
                 return data.layers[(size_t)layer * layerBytes + (Y * (size_t)pageSize + X) * 4 + (size_t)(channel % 4)];
@@ -1084,6 +1145,14 @@ namespace jasperengine::editor::lightbake {
                                 const int layer = data.indirectLayer(receiver.page);
                                 for (int c = 0; c < 3; c++) byteAt(receiver, layer, bx, by, c) = bakedlighting::encodeIndirect(value[c], data.indirectScale);
                                 byteAt(receiver, layer, bx, by, 3) = bakedlighting::encodeVisibility(value[3]);
+                            }
+                            if (!w.bounceColour.empty() && data.bounceColourLayersPerPage > 0){
+                                // R63: the colour the surfaces gave the bounce, square-root encoded
+                                const float* colour = &w.bounceColour[(size_t)source * 3];
+                                const int layer = data.bounceColourLayer(receiver.page);
+                                for (int c = 0; c < 3; c++)
+                                    byteAt(receiver, layer, bx, by, c) = (uint8_t)std::lround(std::sqrt(std::clamp(colour[c], 0.0f, 1.0f)) * 255.0f);
+                                byteAt(receiver, layer, bx, by, 3) = 255;
                             }
                             const Vector3& p = receiver.texels[(size_t)source].position;
                             for (size_t k = 0; k < lightCount; k++){
@@ -1198,11 +1267,12 @@ namespace jasperengine::editor::lightbake {
 
         bool Run::tryDirtyLayout(){
             const BakedLightingData& previous = *input.previous;
-            if (previous.settings != input.settings) return fallBackToFull("the bake settings changed");
-            if ((input.settings.indirect || input.settings.lightProbes != LightProbeBakeMode::OFF) && input.quality == LightBakeQuality::FINAL &&
-                    !input.keepIndirect){
-                return fallBackToFull("the indirect light or the light probes no longer match");
-            }
+            // docs/specs/baked-probes-and-indirect.md R32: the probes' and the reflection captures'
+            // settings leave the layout and its layers as they are (traceProbes traces the probes again)
+            if (!layoutSettingsEqual(previous.settings, input.settings)) return fallBackToFull("the bake settings changed");
+            // indirect layers traced again in a kept layout would differ from a full bake's
+            if (input.settings.indirect && input.quality == LightBakeQuality::FINAL && !indirectLayersMatch(input))
+                return fallBackToFull("the indirect light no longer matches");
             if (previous.quality != input.quality) return fallBackToFull("the quality differs from the previous bake's");
             if (previous.receivers.size() != receivers.size()) return fallBackToFull("the receivers changed");
             for (size_t r = 0; r < receivers.size(); r++){
@@ -1268,9 +1338,9 @@ namespace jasperengine::editor::lightbake {
                 result.data = *input.previous;
                 result.data.settings.reflectionBounces = input.settings.reflectionBounces;
                 beginPhase(LightBakePhase::REFLECTION_PROBES);
+                // (the contributors' and materials' hashes stay the previous bake's: they describe the
+                // masks, bounce, indirect layers and probes kept with them, so a change since stays stale)
                 if (!captureReflectionProbes()) return;
-                result.data.contributors = input.contributorHashes;
-                result.data.materials = input.materialHashes;
                 result.report.ranDirty = true;
                 result.report.reason = "the reflection probes alone";
                 result.report.indirectKept = result.data.hasIndirect();

@@ -494,20 +494,22 @@ void main() {
         #endif
 
         // docs/specs/baked-probes-and-indirect.md R8, R18, R20: an object whose SH is its whole
-        // environment (the baked light probes, or a receiver of baked indirect light, which adds that
-        // light) takes its diffuse from it instead of the scene ambient or the sky's irradiance map,
-        // and scales its environment specular by its sky visibility. Uniform per draw
+        // environment (the baked light probes, or a receiver of baked indirect light, whose SH holds only
+        // the lights over its cap and which adds that light) takes its diffuse from it instead of the
+        // scene ambient or the sky's irradiance map. A receiver's environment specular is scaled by its
+        // texel's sky visibility (over its hemisphere); a probe-lit object's is not. Uniform per draw
         bool envFromSh = false;
         float envSpecular = 1.0;
+        float foldedLights = 0.0;
         vec3 bakedEnvLight = vec3(0.0);
         #ifdef USE_PUNCTUAL
             vec2 objectEnv = objectEnvironment();
             envFromSh = objectEnv.x > 0.5;
-            envSpecular = 1.0 - objectEnv.y;
+            foldedLights = objectEnv.y;
             #ifdef LIGHTS_BAKED
                 vec4 indirectLight = bakedIndirect();
                 bakedEnvLight = indirectLight.rgb;
-                envSpecular *= indirectLight.a;
+                envSpecular = indirectLight.a;
             #endif
         #endif
 
@@ -515,18 +517,31 @@ void main() {
             {
                 vec3 iblDiffuse = vec3(0.0);
                 vec3 iblSpecular = vec3(0.0);
+                #ifdef PBR_SHEEN
+                    vec3 sheenBefore = pbrExtSheenLight;
+                #endif
+                #ifdef PBR_CLEARCOAT
+                    vec3 coatBefore = pbrExtClearcoatLight;
+                #endif
                 pbrExtEnvironment(materialInfo, n, v, vec3(0.0), iblDiffuse, iblSpecular);
                 f_specular += iblSpecular * envSpecular;
+                #ifdef PBR_SHEEN
+                    pbrExtSheenLight = sheenBefore + (pbrExtSheenLight - sheenBefore) * envSpecular;
+                #endif
+                #ifdef PBR_CLEARCOAT
+                    pbrExtClearcoatLight = coatBefore + (pbrExtClearcoatLight - coatBefore) * envSpecular;
+                #endif
                 if (!envFromSh){
                     f_diffuse += iblDiffuse;
                 }
             }
             #ifdef USE_PUNCTUAL
+                // with envFromSh, foldedLights is the share of the SH that is the lights over the cap:
+                // their highlight, as without probes
                 vec3 overflowLight = envFromSh ? ambientLight(n) + bakedEnvLight : max(ambientLight(n) - litFrame.ambient_fogType.rgb, vec3(0.0));
+                vec3 overflowSpecular = envFromSh ? ambientLight(n) * foldedLights : overflowLight;
                 float overflowNdotV = clampedDot(n, v);
-                if (!envFromSh){
-                    f_specular += envRadianceGGX(overflowLight, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
-                }
+                f_specular += envRadianceGGX(overflowSpecular, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
                 f_diffuse += envRadianceLambertian(overflowLight, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
             #endif
         #elif defined(USE_IBL)
@@ -539,10 +554,9 @@ void main() {
                 // the lights over the object's cap, folded into its SH ambient (zero without any;
                 // already divided by PI, see includes/lights.glsl); with envFromSh, all of its SH
                 vec3 overflowLight = envFromSh ? ambientLight(n) + bakedEnvLight : max(ambientLight(n) - litFrame.ambient_fogType.rgb, vec3(0.0));
+                vec3 overflowSpecular = envFromSh ? ambientLight(n) * foldedLights : overflowLight;
                 float overflowNdotV = clampedDot(n, v);
-                if (!envFromSh){
-                    f_specular += envRadianceGGX(overflowLight, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
-                }
+                f_specular += envRadianceGGX(overflowSpecular, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
                 f_diffuse += envRadianceLambertian(overflowLight, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
             #endif
         #else

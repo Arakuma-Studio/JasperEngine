@@ -12,6 +12,7 @@
 #include "Engine.h"
 #include "command/CommandHandle.h"
 #include "command/type/CreateEntityCmd.h"
+#include "command/type/DuplicateEntityCmd.h"
 #include "command/type/ModelLoadCmd.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
@@ -21,11 +22,13 @@
 #include "texture/TextureImportSettings.h"
 #include "component/Transform.h"
 #include "cook/LightBakeCook.h"
+#include "lighting/BakedLightingData.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "lighting/LightBakeCollector.h"
 #include "lighting/LightBakeEditor.h"
 #include "lighting/LightBakeFindings.h"
 #include "lighting/LightBakeStaleness.h"
+#include "render/SceneRender3D.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "support/TestTempDir.h"
@@ -751,6 +754,23 @@ namespace {
 
 }
 
+// R14, R63, through the collector: a scene's lamp lights the floor, and the probes above the floor hold the
+// floor's bounce of it (from below), not only the sky
+TEST_F(LightBakeEditorTest, ProbesHoldTheLampsBounce){
+    const Entity floor = addFloor(*scene, 8.0f, 8.0f);
+    // (a dielectric: a metal reflects no diffuse light, in the bake as in Lit)
+    scene->getComponent<MeshComponent>(floor).submeshes[0].material.metallicFactor = 0.0f;
+    addLight(*scene, "Lamp", Vector3(0.0f, 1.5f, 0.0f), 6.0f);
+    scene->setGlobalIllumination(0.0f);
+    scene->setBakeLightProbes((int)LightProbeBakeMode::AUTO);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    ASSERT_TRUE(data());
+    ASSERT_FALSE(data()->probes.empty());
+    float below = 0.0f;
+    for (const BakedLightProbe& probe : data()->probes) below = std::max(below, bakedlighting::evaluateSh(probe.sh, Vector3(0, -1, 0)).x);
+    EXPECT_GT(below, 0.01f) << "the lit floor's light, from below";
+}
+
 // AC12, R26: a Baked probe's capture is written as a cube texture with its import settings (Cube,
 // Specular, its size, half of it off desktop), named in the .lightbake and set as the probe's texture
 TEST_F(LightBakeEditorTest, BakedProbeWritesCubeAndMeta){
@@ -800,21 +820,92 @@ TEST_F(LightBakeEditorTest, CancelKeepsProbeTextures){
     EXPECT_FALSE(scene->getComponent<ReflectionProbeComponent>(probe).bakedTexture.empty());
 }
 
-// AC13, R35: a bake of Mixed lights alone is not reported stale by the indirect light's or the
-// probes' checks; turning Baked Indirect on stales the indirect light, never the lights
+namespace {
+
+    // The same bake as a version 1 file wrote it: this build's editor form without what version 2
+    // added (the layout in BakedLightingData.h), the payload raw. Cut from the encoded bytes, so the
+    // editor reads the file an old editor left, not data this decoder filled in
+    std::vector<uint8_t> versionOneBytes(BakedLightingData data){
+        data.probes.clear();
+        data.reflectionProbes.clear();
+        data.materials.clear();
+        // version 1 has no bounce colour layer (its bounce is grey): the layers that come last
+        data.bounceColourLayersPerPage = 0;
+        data.layers.resize((size_t)data.layerCount() * (size_t)data.pageSize * (size_t)data.pageSize * 4);
+        std::vector<uint8_t> v2;
+        std::string error;
+        EXPECT_TRUE(bakedlighting::encode(data, bakedlighting::FileForm::Editor, nullptr, v2, error)) << error;
+        // magic, version, flags; the settings, quality and bake time; the atlas
+        constexpr size_t ATLAS_END = 4 * 3 + 4 + 4 * 5 + 1 + 8 + 4 * 6;
+        // the new settings and the indirect layers' count, scale and bounce colour layers
+        constexpr size_t V2_SETTINGS = 1 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4 + 4;
+        // no probe, the spacing, no reflection probe, the capture hash
+        constexpr size_t V2_PROBES = 4 + 4 + 4 + 8;
+        // no material hash, the ambient hash, the seconds, the probes dropped and pruned
+        constexpr size_t V2_EDITOR = 4 + 8 + 8 + 4 + 4;
+        const size_t payload = 8 + 8 + data.layers.size() + data.depth.size() * 2;
+        const size_t editorV1 = 8 + 4 + data.contributors.size() * 12 + data.lights.size() * 12;
+        const size_t editorTail = v2.size() - payload - V2_EDITOR;
+        const size_t probesAt = editorTail - editorV1 - V2_PROBES;
+        std::vector<uint8_t> v1(v2.begin(), v2.begin() + ATLAS_END);
+        v1.insert(v1.end(), v2.begin() + (std::ptrdiff_t)(ATLAS_END + V2_SETTINGS), v2.begin() + (std::ptrdiff_t)probesAt);
+        v1.insert(v1.end(), v2.begin() + (std::ptrdiff_t)(probesAt + V2_PROBES), v2.begin() + (std::ptrdiff_t)editorTail);
+        v1.insert(v1.end(), v2.end() - (std::ptrdiff_t)payload, v2.end());
+        v1[4] = 1;
+        v1[5] = v1[6] = v1[7] = 0;
+        return v1;
+    }
+
+}
+
+// AC13, R35: a version 1 file of Mixed lights alone, read back into the editor, is not reported
+// stale by the indirect light's or the probes' checks and its lights stay BAKED; turning Baked
+// Indirect on stales the indirect light as not_baked (R36: the bake has none), never the lights
 TEST_F(LightBakeEditorTest, OldBakeStaysFresh){
     addFloor(*scene, 16.0f, 4.0f);
     const Entity lamp = addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
-    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    // final: a preview bake is not_baked for the indirect light whatever its version
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    const std::shared_ptr<const BakedLightingData> baked = data();
+    ASSERT_TRUE(baked);
+    ASSERT_EQ(baked->indirectLayersPerPage, 0) << "version 1 has no indirect layer";
+    ASSERT_TRUE(baked->probes.empty());
+
+    const std::vector<uint8_t> v1 = versionOneBytes(*baked);
+    BakedLightingData check;
+    std::string error;
+    ASSERT_TRUE(bakedlighting::decode(v1, check, error)) << error;
+    ASSERT_EQ(check.lights.size(), baked->lights.size());
+    ASSERT_EQ(check.contributors.size(), baked->contributors.size());
+    ASSERT_EQ(check.settingsHash, baked->settingsHash);
+    ASSERT_TRUE(check.materials.empty());
+    ASSERT_EQ(check.ambientHash, 0u) << "read as version 1";
+
+    // a reference to another file: the editor reads the data again from it
+    const fs::path reference = fs::path(scene->getBakedLighting().path).parent_path() / "LightBake-v1.lightbake";
+    {
+        std::ofstream out(project->getAssetsPath() / reference, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(v1.data()), (std::streamsize)v1.size());
+        ASSERT_TRUE(out.good());
+    }
+    scene->setBakedLighting(AssetRef(reference.generic_string()));
+    ASSERT_TRUE(data());
+    ASSERT_NE(data().get(), baked.get()) << "read from the version 1 file";
+    EXPECT_TRUE(data()->materials.empty());
+
     const LightBakeStaleness* stale = editor().staleness(project.get(), sceneProject->id, true);
     ASSERT_NE(stale, nullptr);
     EXPECT_FALSE(stale->indirectWanted);
     EXPECT_EQ(stale->indirectReasons, 0u);
+    ASSERT_NE(status(lamp), nullptr);
+    EXPECT_EQ(status(lamp)->state, LightBakeState::BAKED) << "the version 1 hashes still match";
     EXPECT_FALSE(hasCode(*editor().findings(project.get(), sceneProject->id, true), "indirect_stale"));
+
     scene->setBakeIndirect(true);
     stale = editor().staleness(project.get(), sceneProject->id, true);
     EXPECT_TRUE(stale->indirectWanted);
-    EXPECT_NE(stale->indirectReasons, 0u);
+    EXPECT_EQ(stale->indirectReasons, (uint32_t)INDIRECT_STALE_NOT_BAKED) <<"the file has no indirect light to be stale";
+    EXPECT_TRUE(hasCode(*editor().findings(project.get(), sceneProject->id, true), "indirect_stale"));
     ASSERT_NE(status(lamp), nullptr);
     EXPECT_EQ(status(lamp)->state, LightBakeState::BAKED) << "the new settings never stale a light";
 }
@@ -909,6 +1000,174 @@ TEST_F(LightBakeEditorTest, StaleReflectionProbeRecapturedAlone){
     EXPECT_EQ(outcome.report.reflectionProbesKept, 1u);
     ASSERT_EQ(data()->reflectionProbes.size(), 2u);
     for (const BakedReflectionProbe& baked : data()->reflectionProbes) EXPECT_FALSE(baked.texture.empty()) << baked.entity;
+}
+
+// AC14, R31: a bake of the reflection probes alone keeps the masks, indirect layers and probes as they
+// were, and with them the hashes they were baked from: a material changed since stays indirect_stale
+TEST_F(LightBakeEditorTest, ReflectionProbesOnlyKeepsIndirectStale){
+    const Entity floor = addFloor(*scene, 16.0f, 4.0f);
+    addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    scene->setBakeIndirect(true);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    scene->getComponent<MeshComponent>(floor).submeshes[0].material.baseColorFactor = Vector4(1, 0, 0, 1);
+    ASSERT_NE(editor().staleness(project.get(), sceneProject->id, true)->indirectReasons & INDIRECT_STALE_MATERIAL_CHANGED, 0u);
+
+    LightBakeOutcome landed;
+    bool done = false;
+    LightBakeEditor::StartOptions options;
+    options.reflectionProbesOnly = true;
+    options.onDone = [&](const LightBakeOutcome& outcome){
+        landed = outcome;
+        done = true;
+    };
+    ASSERT_TRUE(editor().start(project.get(), sceneProject->id, options));
+    if (!done) editor().wait(project.get(), sceneProject->id);
+    ASSERT_TRUE(done);
+    ASSERT_TRUE(landed.ok) << landed.error;
+    EXPECT_EQ(landed.ran, "reflection_probes");
+    EXPECT_NE(editor().staleness(project.get(), sceneProject->id, true)->indirectReasons & INDIRECT_STALE_MATERIAL_CHANGED, 0u)
+        << "the indirect layers were not baked again";
+    EXPECT_TRUE(hasCode(*editor().findings(project.get(), sceneProject->id, true), "indirect_stale"));
+}
+
+// AC12, R26: a bake whose .lightbake cannot be written leaves every probe texture as it was, and no
+// temporary file behind
+TEST_F(LightBakeEditorTest, FailedSaveKeepsProbeTextures){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity probe = addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    const fs::path file = LightBakeEditor::reflectionFileOf(project.get(), *sceneProject, probe);
+    const std::vector<uint8_t> bytes = fileBytes(file);
+    ASSERT_FALSE(bytes.empty());
+    fs::path meta = file;
+    meta += ".meta";
+    const std::vector<uint8_t> metaBytes = fileBytes(meta);
+    // a folder where the .lightbake was: its write fails
+    const fs::path lightbake = bakeFile();
+    ASSERT_TRUE(fs::remove(lightbake));
+    ASSERT_TRUE(fs::create_directories(lightbake / "blocker"));
+
+    moveTo(*scene, probe, Vector3(5, 2, 0));
+    const LightBakeOutcome failed = bake(LightBakeRunMode::FULL);
+    EXPECT_FALSE(failed.ok);
+    EXPECT_EQ(failed.errorCode, "save_failed") << failed.error;
+    EXPECT_EQ(fileBytes(file), bytes) << "the previous capture stays";
+    EXPECT_EQ(fileBytes(meta), metaBytes);
+    for (const fs::directory_entry& entry : fs::directory_iterator(file.parent_path())){
+        const std::string name = entry.path().filename().string();
+        EXPECT_NE(name.front(), '.') << "a temporary was left: " << name;
+        EXPECT_EQ(name.find("je-tmp"), std::string::npos) << name;
+    }
+}
+
+// R9: a preview over a final bake keeps its indirect layers and probes when only a light changed
+TEST_F(LightBakeEditorTest, PreviewKeepsIndirectAndProbes){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity lamp = addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    scene->setBakeIndirect(true);
+    scene->setBakeSkySamples(16);   // quick: the bytes are compared, not their values
+    scene->setBakeLightProbes((int)LightProbeBakeMode::AUTO);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    const std::shared_ptr<const BakedLightingData> before = data();
+    ASSERT_TRUE(before);
+    const std::vector<uint8_t> indirect = indirectBytes(*before);
+    ASSERT_FALSE(indirect.empty());
+    ASSERT_FALSE(before->probes.empty());
+
+    moveTo(*scene, lamp, Vector3(-1.5f, 1.5f, 0));
+    const LightBakeOutcome preview = bake(LightBakeRunMode::DIRTY, LightBakeQuality::PREVIEW);
+    ASSERT_TRUE(preview.ok) << preview.error;
+    const std::shared_ptr<const BakedLightingData> after = data();
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->quality, LightBakeQuality::PREVIEW);
+    EXPECT_TRUE(preview.report.indirectKept);
+    EXPECT_EQ(indirectBytes(*after), indirect);
+    EXPECT_EQ(after->indirectScale, before->indirectScale);
+    ASSERT_EQ(after->probes.size(), before->probes.size());
+    for (size_t p = 0; p < after->probes.size(); p++){
+        EXPECT_EQ(after->probes[p].position, before->probes[p].position);
+        for (int c = 0; c < 3; c++) EXPECT_EQ(after->probes[p].sh[c], before->probes[p].sh[c]);
+    }
+}
+
+// R32: Reflection Bounces and the probes' settings leave the layout and the indirect layers as they
+// are: a dirty bake keeps them (the probes are placed again)
+TEST_F(LightBakeEditorTest, ProbeSettingsKeepTheLayout){
+    addFloor(*scene, 16.0f, 4.0f);
+    addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    scene->setBakeIndirect(true);
+    scene->setBakeSkySamples(16);   // quick: the bytes are compared, not their values
+    scene->setBakeLightProbes((int)LightProbeBakeMode::AUTO);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    const std::vector<uint8_t> indirect = indirectBytes(*data());
+    ASSERT_FALSE(indirect.empty());
+
+    scene->setBakeReflectionBounces(2);
+    const LightBakeOutcome bounces = bake(LightBakeRunMode::DIRTY, LightBakeQuality::FINAL);
+    ASSERT_TRUE(bounces.ok) << bounces.error;
+    EXPECT_EQ(bounces.ran, "dirty") << bounces.reason;
+    EXPECT_EQ(bounces.report.lightsRetraced, 0u);
+    EXPECT_TRUE(bounces.report.indirectKept);
+    EXPECT_EQ(bounces.report.reflectionProbesCaptured, 1u);
+    EXPECT_EQ(indirectBytes(*data()), indirect);
+
+    scene->setBakeProbeSpacing(4.0f);
+    const LightBakeOutcome spacing = bake(LightBakeRunMode::DIRTY, LightBakeQuality::FINAL);
+    ASSERT_TRUE(spacing.ok) << spacing.error;
+    EXPECT_EQ(spacing.ran, "dirty") << spacing.reason;
+    EXPECT_TRUE(spacing.report.indirectKept);
+    EXPECT_EQ(indirectBytes(*data()), indirect);
+    EXPECT_EQ(data()->probeSpacing, 4.0f) << "the probes were placed again";
+}
+
+// R26: a full bake removes the capture of a Baked probe that is gone, and keeps one a probe still shows
+TEST_F(LightBakeEditorTest, FullBakeRemovesOrphanedProbeCaptures){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity kept = addBakedProbe(*scene, "Kept", Vector3(-4, 1, 0));
+    const Entity deleted = addBakedProbe(*scene, "Deleted", Vector3(0, 1, 0));
+    const Entity unbaked = addBakedProbe(*scene, "Unbaked", Vector3(4, 1, 0));
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    const fs::path keptFile = LightBakeEditor::reflectionFileOf(project.get(), *sceneProject, kept);
+    const fs::path deletedFile = LightBakeEditor::reflectionFileOf(project.get(), *sceneProject, deleted);
+    const fs::path unbakedFile = LightBakeEditor::reflectionFileOf(project.get(), *sceneProject, unbaked);
+    ASSERT_TRUE(fs::exists(deletedFile));
+    ASSERT_FALSE(project->getAssetDatabase().getAssetGuid(deletedFile).isNull());
+
+    scene->destroyEntity(deleted);
+    // switched away from Baked, it still shows its capture
+    scene->getComponent<ReflectionProbeComponent>(unbaked).mode = ReflectionProbeMode::STATIC;
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    EXPECT_FALSE(fs::exists(deletedFile));
+    fs::path deletedMeta = deletedFile;
+    deletedMeta += ".meta";
+    EXPECT_FALSE(fs::exists(deletedMeta));
+    EXPECT_TRUE(project->getAssetDatabase().getAssetGuid(deletedFile).isNull()) << "gone from the asset database";
+    EXPECT_TRUE(fs::exists(keptFile));
+    EXPECT_TRUE(fs::exists(unbakedFile));
+}
+
+// R26: a copy of a Baked probe does not borrow its source's capture
+TEST_F(LightBakeEditorTest, DuplicatedBakedProbeStartsUnbaked){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity probe = addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    ASSERT_FALSE(scene->getComponent<ReflectionProbeComponent>(probe).bakedTexture.empty());
+    // (the scene's tracked entities are what the copy encodes, as an entity the Hierarchy shows)
+    sceneProject->entities.push_back(probe);
+    DuplicateEntityCmd duplicate(project.get(), sceneProject->id, {probe});
+    ASSERT_TRUE(duplicate.execute());
+    Entity copy = NULL_ENTITY;
+    for (Entity entity : duplicate.getCreatedEntities()){
+        if (entity != probe && scene->findComponent<ReflectionProbeComponent>(entity)) copy = entity;
+    }
+    ASSERT_NE(copy, NULL_ENTITY);
+    EXPECT_EQ(scene->getComponent<ReflectionProbeComponent>(copy).mode, ReflectionProbeMode::BAKED);
+    EXPECT_TRUE(scene->getComponent<ReflectionProbeComponent>(copy).bakedTexture.empty());
+    EXPECT_FALSE(scene->getComponent<ReflectionProbeComponent>(probe).bakedTexture.empty()) << "the source keeps its capture";
+    const LightBakeStaleness* stale = editor().staleness(project.get(), sceneProject->id, true);
+    ASSERT_NE(stale->findReflectionProbe(copy), nullptr);
+    EXPECT_NE(stale->findReflectionProbe(copy)->reasons & REFLECTION_STALE_NOT_BAKED, 0u);
 }
 
 TEST(LightBakeFindingsTest, EachCodeFiresAndCarriesAFix){
@@ -1099,6 +1358,29 @@ TEST(LightBakeFindingsTest, NoneWhenClean){
     input.staleness = &staleness;
     const std::vector<LightBakeFinding> findings = LightBakeFindings::compute(input);
     for (const LightBakeFinding& finding : findings) ADD_FAILURE() << finding.code << ": " << finding.message;
+}
+
+// R52: each circle of a probe's marker is the light its SH gives toward the circle's axis, tone
+// mapped and linear (the line shader encodes it to sRGB once); a red light from +y shows on the y
+// circle brighter than on the others
+TEST(LightProbeMarkerTest, ColorIsTheLinearLightTowardEachAxis){
+    BakedLightProbe probe;
+    probe.sh[0] = Vector4(0.0f, 1.0f, 0.0f, 1.0f);
+    probe.sh[1] = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+    probe.sh[2] = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (int axis = 0; axis < 3; axis++){
+        const Vector3 n(axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f);
+        const Vector3 c = bakedlighting::evaluateSh(probe.sh, n);
+        const Vector4 color = lightProbeMarkerColor(probe, axis);
+        EXPECT_FLOAT_EQ(color.x, c.x / (1.0f + c.x)) << axis;
+        EXPECT_FLOAT_EQ(color.y, 0.0f) << axis;
+        EXPECT_FLOAT_EQ(color.z, 0.0f) << axis;
+        EXPECT_FLOAT_EQ(color.w, 1.0f) << axis;
+    }
+    // +y: 2 / 3 linear, not its square root (0.816)
+    EXPECT_FLOAT_EQ(lightProbeMarkerColor(probe, 1).x, 2.0f / 3.0f);
+    EXPECT_FLOAT_EQ(lightProbeMarkerColor(probe, 0).x, 0.5f);
+    EXPECT_FLOAT_EQ(lightProbeMarkerColor(probe, 2).x, 0.5f);
 }
 
 }

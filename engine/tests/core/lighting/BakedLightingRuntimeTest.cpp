@@ -20,10 +20,14 @@
 #include "subsystem/RenderSystem.h"
 #include "LogCapture.h"
 
+#include "AllocationCounter.h"
 #include "TempDir.h"
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -538,7 +542,7 @@ namespace {
 }
 
 // R16, R18, R20: a mesh that takes probes starts its SH from their blend, flagged as its whole
-// environment with the probes' sky visibility as its specular's scale
+// environment; the probes' sky visibility (over the whole sphere) does not reach its block
 TEST(LightProbesCore, MovingMeshTakesBlendedSh){
     ProbedRoom room;
     room.runtime().setData(room.data);
@@ -547,7 +551,13 @@ TEST(LightProbesCore, MovingMeshTakesBlendedSh){
     EXPECT_TRUE(picked.environmentFromSh);
     EXPECT_NEAR(picked.ambientSh[0].w, 0.05f, 1e-5f);
     EXPECT_NEAR(picked.ambientSh[0].y, 0.02f, 1e-5f);
-    EXPECT_NEAR(picked.specularScale, 0.25f, 1e-5f);
+    picked.epoch = 1;
+    for (int c = 0; c < 3; c++) picked.sh[c] = picked.ambientSh[c];
+    Vector4 sh[3];
+    float whole = 0.0f, folded = 0.0f;
+    RenderSystem::composeObjectAmbient(picked, false, room.ambient, sh, whole, folded);
+    EXPECT_EQ(whole, 1.0f);
+    EXPECT_EQ(folded, 0.0f) << "a probe of sky visibility 0.25 leaves the environment specular whole (R18)";
     // out of every probe's reach: the scene ambient, not flagged
     room.mover.getComponent<MeshComponent>().worldAABB = AABB(Vector3(40, 0, 40), Vector3(41, 1, 41));
     RenderSystem::bakedObjectAmbient(&room.runtime(), room.mover.getEntity(), room.mover.getComponent<MeshComponent>(), room.ambient, picked);
@@ -563,11 +573,11 @@ TEST(LightProbesCore, OffKeepsSceneAmbient){
     RenderSystem::bakedObjectAmbient(&room.runtime(), room.mover.getEntity(), room.mover.getComponent<MeshComponent>(), room.ambient, picked);
     EXPECT_FALSE(picked.environmentFromSh);
     EXPECT_EQ(picked.ambientSh[0].w, 0.2f);
-    EXPECT_EQ(picked.specularScale, 1.0f);
 }
 
-// R8, R16: a receiver that samples a bake with indirect layers takes no ambient (the shader adds its
-// baked indirect light) and no probe; one that moved off its place takes the probes again
+// R8, R16: a receiver that samples a bake with indirect layers takes no probe and keeps the scene
+// ambient, marked for the draws that add the indirect light; one that moved off its place takes the
+// probes again
 TEST(LightProbesCore, ReceiverWithIndirectIgnoresProbes){
     ProbedRoom room;
     room.data->indirectLayersPerPage = 1;
@@ -581,8 +591,9 @@ TEST(LightProbesCore, ReceiverWithIndirectIgnoresProbes){
     ASSERT_TRUE(room.runtime().samplesIndirect(floor));
     MeshLights picked;
     RenderSystem::bakedObjectAmbient(&room.runtime(), floor, mesh, room.ambient, picked);
-    EXPECT_TRUE(picked.environmentFromSh);
-    EXPECT_EQ(picked.ambientSh[0].w, 0.0f);
+    EXPECT_FALSE(picked.environmentFromSh);
+    EXPECT_TRUE(picked.receiverIndirect);
+    EXPECT_EQ(picked.ambientSh[0].w, 0.2f);
     BakedLightingRuntime::ReceiverPlacement placement;
     ASSERT_TRUE(room.runtime().getReceiver(floor, 0, placement));
     EXPECT_EQ(placement.indirectLayer, room.data->indirectLayer(0));
@@ -591,6 +602,114 @@ TEST(LightProbesCore, ReceiverWithIndirectIgnoresProbes){
     room.runtime().update();
     RenderSystem::bakedObjectAmbient(&room.runtime(), floor, mesh, room.ambient, picked);
     EXPECT_NEAR(picked.ambientSh[0].w, 0.05f, 1e-5f) << "moved: the probes light it";
+    EXPECT_FALSE(picked.receiverIndirect);
+}
+
+// R8 (review: receivers not drawn by the built-in Lit): only a draw whose variant adds the bake's
+// indirect light drops the scene ambient from its SH; a library shader, a variant that dropped its
+// baked lighting (S105's GLES3 fallbacks, a submesh without the baked variant) and a fork keep exactly
+// the SH they had before
+TEST(LightProbesCore, OnlyIndirectDrawsDropTheAmbient){
+    MeshComponent mesh;
+    mesh.numSubmeshes = 2;
+    mesh.lights.epoch = 1;
+    mesh.lights.receiverIndirect = true;
+    const Vector4 ambient[3] = {Vector4(0, 0, 0, 0.2f), Vector4(0, 0, 0, 0.3f), Vector4(0, 0, 0, 0.4f)};
+    for (int c = 0; c < 3; c++){
+        mesh.lights.ambientSh[c] = ambient[c];
+        mesh.lights.sh[c] = ambient[c] + Vector4(0.1f, 0.0f, 0.0f, 0.1f);   // a light folded over the cap
+    }
+    const uint64_t masks = ShaderPool::getBakedLightingProperty(ShaderPool::BakedLighting::MASKS);
+    const uint64_t bounce = ShaderPool::getBakedLightingProperty(ShaderPool::BakedLighting::MASKS_AND_BOUNCE);
+    const uint64_t depth = ShaderPool::getBakedLightingProperty(ShaderPool::BakedLighting::DEPTH_TILES);
+    EXPECT_TRUE(RenderSystem::drawsBakedIndirect(mesh, masks, 0));
+    EXPECT_TRUE(RenderSystem::drawsBakedIndirect(mesh, bounce, 1));
+    EXPECT_FALSE(RenderSystem::drawsBakedIndirect(mesh, 0, 0)) << "a fallback variant without baked lighting";
+    EXPECT_FALSE(RenderSystem::drawsBakedIndirect(mesh, depth, 0)) << "a submesh with depth tiles only";
+    EXPECT_FALSE(RenderSystem::drawsBakedIndirect(mesh, masks, 2)) << "past the submeshes";
+    mesh.submeshes[1].customShaderId = ShaderPool::registerCustomShader("builtin:lit#PBR_CLEARCOAT");
+    EXPECT_TRUE(RenderSystem::drawsBakedIndirect(mesh, masks, 1)) << "the built-in Lit with a lobe";
+    mesh.submeshes[1].customShaderId = ShaderPool::registerCustomShader("library:simple_lit");
+    EXPECT_FALSE(RenderSystem::drawsBakedIndirect(mesh, masks, 1)) << "a library shader";
+    mesh.submeshes[1].customShaderId = ShaderPool::registerCustomShader("shaders/myToonFork");
+    EXPECT_FALSE(RenderSystem::drawsBakedIndirect(mesh, masks, 1)) << "a project fork";
+
+    Vector4 sh[3];
+    float whole = 0.0f, folded = 0.0f;
+    RenderSystem::composeObjectAmbient(mesh.lights, true, ambient, sh, whole, folded);
+    EXPECT_EQ(whole, 1.0f);
+    EXPECT_EQ(folded, 1.0f);
+    EXPECT_NEAR(sh[0].w, 0.1f, 1e-6f) << "the folded light alone";
+    EXPECT_NEAR(sh[0].x, 0.1f, 1e-6f);
+    RenderSystem::composeObjectAmbient(mesh.lights, false, ambient, sh, whole, folded);
+    EXPECT_EQ(whole, 0.0f);
+    EXPECT_NEAR(sh[1].w, 0.4f, 1e-6f) << "the scene ambient and the folded light, as before the bake";
+    mesh.lights.receiverIndirect = false;
+    EXPECT_FALSE(RenderSystem::drawsBakedIndirect(mesh, masks, 0)) << "not a receiver of indirect light";
+}
+
+// R18 (review: folded lights' highlight): a probe-lit mesh's block says what share of its SH the lights
+// over its cap are, so their specular survives
+TEST(LightProbesCore, FoldedShareOfAProbeLitMesh){
+    MeshLights picked;
+    picked.epoch = 1;
+    picked.environmentFromSh = true;
+    const Vector4 fallback[3];
+    for (int c = 0; c < 3; c++){
+        picked.ambientSh[c] = Vector4(0, 0, 0, 0.05f);
+        picked.sh[c] = Vector4(0, 0, 0, 0.15f);
+    }
+    Vector4 sh[3];
+    float whole = 0.0f, folded = 0.0f;
+    RenderSystem::composeObjectAmbient(picked, false, fallback, sh, whole, folded);
+    EXPECT_EQ(whole, 1.0f);
+    EXPECT_NEAR(folded, 2.0f / 3.0f, 1e-5f);
+    EXPECT_NEAR(sh[2].w, 0.15f, 1e-6f);
+}
+
+// R17 (review: pops): the blend is continuous as a point sweeps through a grid of unequal probes and out
+// past its edge, where it fades to the scene ambient instead of switching
+TEST(LightProbesTest, BlendIsContinuousAlongAPath){
+    std::vector<BakedLightProbe> probes;
+    for (int x = 0; x < 6; x++)
+        for (int z = 0; z < 3; z++){
+            const float value = 0.5f + 0.5f * std::sin(1.7f * (float)x + 2.3f * (float)z);
+            probes.push_back(probeAt(Vector3(2.0f * (float)x, 0.0f, 2.0f * (float)z), value));
+        }
+    lightprobes::Index index;
+    index.build(probes, 2.0f);
+    const Vector4 ambient[3] = {Vector4(0, 0, 0, 0.8f), Vector4(0, 0, 0, 0.8f), Vector4(0, 0, 0, 0.8f)};
+    auto lightAt = [&](const Vector3& at){
+        lightprobes::Blend blend;
+        if (!index.blend(probes, at, blend)) return ambient[0].w;
+        Vector4 sh[3];
+        lightprobes::fade(blend, ambient, sh);
+        return sh[0].w;
+    };
+    // a step of 1 cm against a spacing of 2 m, from inside the grid out past its reach
+    const float step = 0.01f;
+    float previous = lightAt(Vector3(0.3f, 0.2f, 2.1f));
+    float largest = 0.0f;
+    for (int i = 1; i <= 2500; i++){
+        const float t = (float)i * step;
+        const float value = lightAt(Vector3(0.3f + t, 0.2f, 2.1f + 0.3f * t));
+        largest = std::max(largest, std::fabs(value - previous));
+        previous = value;
+    }
+    EXPECT_NEAR(previous, 0.8f, 1e-6f) << "past every probe: the scene ambient";
+    EXPECT_LT(largest, 0.02f) << "no step between 1 cm samples above 2 % of the light";
+}
+
+// R19 (review: one sample for a whole terrain): a mesh larger than the probes' reach keeps the scene ambient
+TEST(LightProbesCore, LargeMeshKeepsSceneAmbient){
+    ProbedRoom room;
+    room.runtime().setData(room.data);
+    MeshComponent& mesh = room.mover.getComponent<MeshComponent>();
+    mesh.worldAABB = AABB(Vector3(-200.0f, 0.0f, -200.0f), Vector3(210.0f, 1.0f, 210.0f));
+    MeshLights picked;
+    RenderSystem::bakedObjectAmbient(&room.runtime(), room.mover.getEntity(), mesh, room.ambient, picked);
+    EXPECT_FALSE(picked.environmentFromSh);
+    EXPECT_EQ(picked.ambientSh[0].w, 0.2f);
 }
 
 // R59: a bake with indirect layers and no Mixed light still makes receivers (their variant reads it)
@@ -619,6 +738,42 @@ TEST(LightProbesCore, SceneWithoutProbesDoesNoWork){
     EXPECT_EQ(room.runtime().getProbeBlends(), 0u);
     RenderSystem::bakedObjectAmbient(nullptr, room.other.getEntity(), room.other.getComponent<MeshComponent>(), ambient, picked);
     EXPECT_FALSE(picked.environmentFromSh);
+}
+
+// R44, measured: one moving mesh's probe blend against 2,048 probes (16 x 8 x 16, spacing 2), at a
+// new position each call so no cell stays hot. The budget (2 us desktop) is enforced with the
+// benchmark server's perfSlack(), printed always; the "R44 probe blend:" line is for grepping logs
+TEST(LightProbesBench, BlendPerMovingMesh){
+    std::vector<BakedLightProbe> probes;
+    for (int x = 0; x < 16; x++)
+        for (int y = 0; y < 8; y++)
+            for (int z = 0; z < 16; z++)
+                probes.push_back(probeAt(Vector3(2.0f * (float)x, 2.0f * (float)y, 2.0f * (float)z), 0.1f + 0.001f * (float)probes.size()));
+    ASSERT_EQ(probes.size(), 2048u);
+    lightprobes::Index index;
+    index.build(probes, 2.0f);
+    lightprobes::Blend blend;
+    const int blends = 100000;
+    int found = 0;
+    float sink = 0.0f;   // keeps the blends from being optimised away
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < blends; i++){
+        // a path that wanders the whole grid (30 x 14 x 30 m), off the probes' positions
+        const float t = (float)i * 0.0137f;
+        const Vector3 at(15.0f + 14.0f * std::sin(t), 7.0f + 6.0f * std::sin(t * 1.31f + 0.5f), 15.0f + 14.0f * std::cos(t * 0.73f));
+        if (index.blend(probes, at, blend)){
+            found++;
+            sink += blend.sh[0].w;
+        }
+    }
+    const double micros = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / blends;
+    std::printf("[bench] R44 probe blend: %.3f us per blend over %zu probes (budget 2 us desktop), %d of %d in reach\n",
+                micros, probes.size(), found, blends);
+    EXPECT_EQ(found, blends) << "every point of the path is inside the grid";
+    EXPECT_GT(sink, 0.0f);
+    if (testsupport::perfSlack() > 0.0){
+        EXPECT_LT(micros, 2.0 * testsupport::perfSlack());
+    }
 }
 
 }  // namespace BakedLightingRuntimeTest_cpp

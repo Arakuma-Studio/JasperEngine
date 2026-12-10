@@ -82,6 +82,7 @@ namespace jasperengine::editor {
     // resolved intensity and its effect at time 0
     struct LightBakeCaptureLight {
         enum class Type : uint8_t { DIRECTIONAL, POINT, SPOT };
+        Entity entity = 0;
         Type type = Type::POINT;
         Vector3 position;
         Vector3 direction = Vector3(0.0f, 0.0f, -1.0f);  // where it points, unit
@@ -89,7 +90,7 @@ namespace jasperengine::editor {
         float range = 0.0f;             // 0: unlimited
         float innerConeCos = -2.0f;
         float outerConeCos = -2.0f;
-        bool shadows = true;
+        bool shadows = true;            // the light's own Shadows (a capture honours it; the bake's paths always trace)
     };
 
     // A Baked Reflection Probe to capture (R22-R25)
@@ -139,6 +140,10 @@ namespace jasperengine::editor {
         float metallic = 0.0f;
         float roughness = 1.0f;
         std::shared_ptr<const LightBakeColorTexture> colorTexture;   // null: albedo alone
+        // the emissive texture times the emission (null: `emission` alone), sampled at UV0 as the colour
+        std::shared_ptr<const LightBakeColorTexture> emissionTexture;
+        // the side it emits from, as the GPU draws it (Culling Mode Front shows the back faces)
+        bool emitsFromBack = false;
     };
 
     // One mesh with Contribute Baked Lighting on. Each submesh that receives becomes one

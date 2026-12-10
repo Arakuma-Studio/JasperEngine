@@ -359,8 +359,8 @@ TEST(BakedLightingDataTest, CorruptFileRefused) {
     refused(file, "mask layers");
 
     // a count far past the bytes left is refused before anything is allocated (version 2: the light
-    // count follows the atlas's 24 bytes and the 34 of the probes' and indirect settings and layers)
-    const size_t lightCount = atlas + 24 + 34;
+    // count follows the atlas's 24 bytes and the 38 of the probes' and indirect settings and layers)
+    const size_t lightCount = atlas + 24 + 38;
     file = bytes;
     file[lightCount + 3] = 0x7F;
     refused(file, "light count");
@@ -492,6 +492,7 @@ namespace baked_lighting_data_test {
         data.settings.maxProbes = 512;
         data.settings.reflectionBounces = 2;
         data.indirectLayersPerPage = 1;
+        data.bounceColourLayersPerPage = 1;
         data.indirectScale = 1.75f;
         data.layers.resize(static_cast<size_t>(data.layerCount()) * 16 * 16 * 4);
         for (size_t i = 0; i < data.layers.size(); i++) data.layers[i] = static_cast<uint8_t>((i * 13) & 255);
@@ -518,6 +519,7 @@ namespace baked_lighting_data_test {
     void expectSameVersion2(const BakedLightingData& a, const BakedLightingData& b, bool editorParts) {
         expectSame(a, b, editorParts);
         EXPECT_EQ(a.indirectLayersPerPage, b.indirectLayersPerPage);
+        EXPECT_EQ(a.bounceColourLayersPerPage, b.bounceColourLayersPerPage);
         EXPECT_EQ(a.indirectScale, b.indirectScale);
         ASSERT_EQ(a.probes.size(), b.probes.size());
         for (size_t i = 0; i < a.probes.size(); i++) {
@@ -562,8 +564,9 @@ namespace baked_lighting_data_test {
 // R60: everything version 2 adds reads back, and a page's indirect layer follows its bounce layers
 TEST(BakedLightingDataTest, Version2RoundTrip) {
     const BakedLightingData data = sampleVersion2();
-    EXPECT_EQ(data.layerCount(), 3) << "a mask, a bounce and an indirect layer";
+    EXPECT_EQ(data.layerCount(), 4) << "a mask, a bounce, an indirect and a bounce colour layer";
     EXPECT_EQ(data.indirectLayer(0), 2);
+    EXPECT_EQ(data.bounceColourLayer(0), 3);
     EXPECT_TRUE(data.hasIndirect());
     const std::vector<uint8_t> bytes = encoded(data, bakedlighting::FileForm::Editor, &testZstd);
     EXPECT_EQ(bytes[4], 2u) << "the version is 2";

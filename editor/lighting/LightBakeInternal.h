@@ -64,6 +64,8 @@ namespace jasperengine::editor::lightbake {
             float metallic = 0.0f;
             float roughness = 1.0f;
             const LightBakeColorTexture* colorTexture = nullptr;
+            const LightBakeColorTexture* emissionTexture = nullptr;
+            bool emitsFromBack = false;
             float uvScale[2] = {1.0f, 1.0f};
             float uvOffset[2] = {0.0f, 0.0f};
             bool renderInProbes = true;
@@ -90,6 +92,12 @@ namespace jasperengine::editor::lightbake {
         Vector3 shadingNormal(const Hit& hit) const;
         // a hit's base colour: the texture at its UV0 times the factor, else the surface's albedo
         Vector3 albedoAt(const Hit& hit) const;
+        // the light a hit's surface sends back of the light falling on it (what Lit's diffuse is):
+        // its base colour with the metal part taken out (review: a gold floor bleeds no yellow light)
+        Vector3 diffuseAt(const Hit& hit) const;
+        // a hit's emitted radiance on the side it emits from (the emissive texture at its UV0 times the
+        // emission, else the surface's emission), 0 on the other side
+        Vector3 emissionAt(const Hit& hit) const;
         // a hit's lightmap UV; false when its contributor has no second UV set
         bool lightmapUv(const Hit& hit, Vector2& uv) const;
 
@@ -124,6 +132,8 @@ namespace jasperengine::editor::lightbake {
 
         static bool acceptHit(const void* context, uint32_t triangle, float u, float v);
         bool accepts(uint32_t triangle, float u, float v) const;
+        // a texture at a hit's UV0 (with the surface's UV transform), nearest; `fallback` without one
+        Vector3 textureAt(const Hit& hit, const LightBakeColorTexture* texture, const Vector3& fallback) const;
         void fillHit(const MeshBvhHit& found, const Vector3& direction, Hit& hit) const;
     };
 
@@ -225,21 +235,40 @@ namespace jasperengine::editor::lightbake {
     // the ray offset of a point on a surface: enough above its float precision
     float pathOffset(const Vector3& p);
 
+    // A light the paths sample at every hit (docs/specs/baked-probes-and-indirect.md R3, R14, R63)
+    struct TracerLight {
+        LightBakeCaptureLight::Type type = LightBakeCaptureLight::Type::POINT;
+        Vector3 position;
+        Vector3 direction = Vector3(0.0f, 0.0f, -1.0f);    // where it points, unit
+        Vector3 color = Vector3(1.0f, 1.0f, 1.0f);         // linear colour * intensity (1: a bounce light's unit)
+        float range = 0.0f;                                 // 0: unlimited
+        float innerConeCos = -2.0f;
+        float outerConeCos = -2.0f;
+        int channel = -1;               // >= 0: summed apart in `channels` (an S105 bounce light), else into the radiance
+    };
+
+    // The capture lights (`input.captureLights`) as the paths' lights, except those `skip` names
+    std::vector<TracerLight> tracerLightsOf(const LightBakeInput& input, const std::function<bool(Entity)>& skip);
+
     class PathTracer {
     public:
-        PathTracer(const LightBakeSky& sky, const Occluders& occluders): sky(sky), occluders(occluders) {}
+        PathTracer(const LightBakeSky& sky, const Occluders& occluders, const std::vector<TracerLight>* lights = nullptr):
+            sky(sky), occluders(occluders), lights(lights) {}
         // The radiance arriving at `origin` from `direction`: the sky when the ray leaves the
-        // geometry, else the hit's emission plus, while bounces remain, its albedo times the light a
-        // cosine-weighted continuation brings it. `escaped` (optional): the first ray left the
-        // geometry. `rays` counts the rays cast
-        Vector3 radiance(const Vector3& origin, const Vector3& direction, int bounces, uint64_t seed, bool* escaped, uint64_t& rays) const;
+        // geometry, else the hit's emission and the light it reflects of every light (a shadow ray
+        // each) plus, while bounces remain, its diffuse colour times the light a cosine-weighted
+        // continuation brings it. A light with a channel adds to channels[channel] instead.
+        // `escaped` (optional): the first ray left the geometry. `rays` counts the rays cast
+        Vector3 radiance(const Vector3& origin, const Vector3& direction, int bounces, uint64_t seed, bool* escaped, uint64_t& rays,
+                         Vector3* channels = nullptr) const;
         // R6: the indirect light (irradiance / pi) and the sky visibility at a surface point, from
-        // `samples` cosine-weighted paths
+        // `samples` cosine-weighted paths; channels (channelCount, optional) the same per channel light
         void gather(const Vector3& origin, const Vector3& normal, int samples, int bounces, uint64_t seed,
-                    Vector3& light, float& visibility, uint64_t& rays) const;
+                    Vector3& light, float& visibility, uint64_t& rays, Vector3* channels = nullptr, int channelCount = 0) const;
     private:
         const LightBakeSky& sky;
         const Occluders& occluders;
+        const std::vector<TracerLight>* lights;
     };
 
     // R14: an L1 SH (light for a normal) of `count` radiance samples taken along sphereDirection

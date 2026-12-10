@@ -144,7 +144,12 @@ uniform u_vs_objectLights {
 #endif
 #if defined(LIGHTS_BAKED_SHADOW) || defined(LIGHTS_PATTERNS)
     #define LIGHTS_BAKED_DATA
-    #define LIGHT_DATA_BAKED vec4 bakedPlacement; vec4 bakedLayers; vec4 bakedParams; vec4 bakedIndirect;
+    #ifdef LIGHTS_BAKED
+        // (bakedIndirect: a receiver's alone, docs/specs/baked-probes-and-indirect.md R41)
+        #define LIGHT_DATA_BAKED vec4 bakedPlacement; vec4 bakedLayers; vec4 bakedParams; vec4 bakedIndirect;
+    #else
+        #define LIGHT_DATA_BAKED vec4 bakedPlacement; vec4 bakedLayers; vec4 bakedParams;
+    #endif
 #else
     #define LIGHT_DATA_BAKED
 #endif
@@ -459,7 +464,7 @@ const float LIGHT_INV_PI = 0.31830988618;
 #ifdef LIGHTS_FS_DECLARED
 // docs/specs/baked-probes-and-indirect.md R20: x 1 when ambientLight is the object's whole environment
 // (the scene's baked light probes, or none on a receiver of baked indirect light: the scene ambient is
-// not added), y how much its environment specular is occluded (1 - the probes' sky visibility).
+// not added), y the share of that SH that is the lights folded over the cap (their highlight).
 // Engine-internal: counts.zw, which the Tiled form keeps in tileCount.zw
 vec2 objectEnvironment(){
     #ifdef LIGHTS_TILED

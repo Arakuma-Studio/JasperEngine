@@ -315,16 +315,21 @@ void RenderSystem::writeBakedLightingTail(const LightDataTail& tail, Entity enti
         layers = Vector4((float)data->depthTileSize, (float)data->depthTilesPerRow(),
                          LightingTiers::getTier() == LightingTier::LOW ? 1.0f : 4.0f, 0.0f);
     }
-    // docs/specs/baked-probes-and-indirect.md R7, R8, R41: the page's indirect layer + 1 (0: none, or
-    // the receiver moved) and the bake's indirect scale
-    const bool indirect = sampling && placement.indirectLayer >= 0;
-    const Vector4 members[4] = {
+    const Vector4 members[3] = {
         sampling ? placement.scaleOffset : Vector4(0.0f, 0.0f, 0.0f, 0.0f),
         layers,
-        Vector4(rows, (float)view, viewValue, data ? (float)data->pageSize : 0.0f),
-        Vector4(indirect ? (float)(placement.indirectLayer + 1) : 0.0f, indirect ? placement.indirectScale : 0.0f, 0.0f, 0.0f)
+        Vector4(rows, (float)view, viewValue, data ? (float)data->pageSize : 0.0f)
     };
-    put(tail.baked, members, 4);
+    put(tail.baked, members, 3);
+    if (tail.bakedIndirect >= 0){
+        // docs/specs/baked-probes-and-indirect.md R7, R8, R41, R63: the page's indirect layer + 1 (0: none,
+        // or the receiver moved), the bake's indirect scale and the page's bounce colour layer + 1
+        const bool indirect = sampling && placement.indirectLayer >= 0;
+        const bool colour = sampling && placement.bounceColourLayer >= 0;
+        const Vector4 bakedIndirect(indirect ? (float)(placement.indirectLayer + 1) : 0.0f, indirect ? placement.indirectScale : 0.0f,
+                                    colour ? (float)(placement.bounceColourLayer + 1) : 0.0f, 0.0f);
+        put(tail.bakedIndirect, &bakedIndirect, 1);
+    }
 
     if (tail.bakedLights >= 0){
         // the block form: a vector a pixel light, in the order the block lists them

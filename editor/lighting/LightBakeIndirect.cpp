@@ -105,10 +105,18 @@ namespace jasperengine::editor::lightbake {
                 int face = 0;
                 float u = 0.0f, v = 0.0f;
                 indirectFaceOf(d, face, u, v);
-                const int x = std::clamp((int)((u * 0.5f + 0.5f) * (float)size), 0, size - 1);
-                const int y = std::clamp((int)((v * 0.5f + 0.5f) * (float)size), 0, size - 1);
-                const float* texel = &sky.cube[(((size_t)face * (size_t)size + (size_t)y) * (size_t)size + (size_t)x) * 3];
-                return Vector3(texel[0] * sky.tint.x, texel[1] * sky.tint.y, texel[2] * sky.tint.z);
+                // bilinear within the face (review: a mirror shows no texel blocks)
+                const float fx = std::clamp((u * 0.5f + 0.5f) * (float)size - 0.5f, 0.0f, (float)(size - 1));
+                const float fy = std::clamp((v * 0.5f + 0.5f) * (float)size - 0.5f, 0.0f, (float)(size - 1));
+                const int x0 = (int)fx, y0 = (int)fy;
+                const int x1 = std::min(x0 + 1, size - 1), y1 = std::min(y0 + 1, size - 1);
+                const float tx = fx - (float)x0, ty = fy - (float)y0;
+                auto at = [&](int x, int y){
+                    const float* t = &sky.cube[(((size_t)face * (size_t)size + (size_t)y) * (size_t)size + (size_t)x) * 3];
+                    return Vector3(t[0], t[1], t[2]);
+                };
+                const Vector3 value = (at(x0, y0) * (1.0f - tx) + at(x1, y0) * tx) * (1.0f - ty) + (at(x0, y1) * (1.0f - tx) + at(x1, y1) * tx) * ty;
+                return Vector3(value.x * sky.tint.x, value.y * sky.tint.y, value.z * sky.tint.z);
             }
         }
         return sky.color;
@@ -155,7 +163,73 @@ namespace jasperengine::editor::lightbake {
 
     // ---- the path tracer
 
-    Vector3 PathTracer::radiance(const Vector3& origin, const Vector3& direction, int bounces, uint64_t seed, bool* escaped, uint64_t& rays) const{
+    std::vector<TracerLight> tracerLightsOf(const LightBakeInput& input, const std::function<bool(Entity)>& skip){
+        std::vector<TracerLight> out;
+        for (const LightBakeCaptureLight& light : input.captureLights){
+            if (skip && skip(light.entity)) continue;
+            TracerLight t;
+            t.type = light.type;
+            t.position = light.position;
+            t.direction = normalizeOr(light.direction, Vector3(0.0f, 0.0f, -1.0f));
+            t.color = light.color;
+            t.range = light.range;
+            t.innerConeCos = light.innerConeCos;
+            t.outerConeCos = light.outerConeCos;
+            out.push_back(t);
+        }
+        return out;
+    }
+
+    namespace {
+
+        // Lit's light falling on a surface point, divided by pi (light to multiply by the diffuse
+        // colour), through the bake's shadow rays; 0 out of range, behind the surface or shadowed
+        Vector3 tracerLightAt(const TracerLight& light, const Occluders& occluders, const Vector3& p, const Vector3& n, uint64_t& rays){
+            constexpr float INV_PI = 0.31830988618f;
+            constexpr float SUN_FAR = 1.0e5f;
+            Vector3 towards;
+            float attenuation = 1.0f;
+            Vector3 delta;
+            const Vector3 origin = p + n * pathOffset(p);
+            if (light.type == LightBakeCaptureLight::Type::DIRECTIONAL){
+                towards = light.direction * -1.0f;
+                delta = towards * SUN_FAR;
+            }else{
+                const Vector3 toLight = light.position - p;
+                const float d2 = dot(toLight, toLight);
+                if (light.range > 0.0f && d2 >= light.range * light.range) return Vector3(0.0f, 0.0f, 0.0f);
+                const float d = std::sqrt(d2);
+                if (d <= 0.0f) return Vector3(0.0f, 0.0f, 0.0f);
+                towards = toLight * (1.0f / d);
+                // S105's range window times the inverse square, as the GPU's punctual lights
+                float window = 1.0f;
+                if (light.range > 0.0f){
+                    const float ratio = d / light.range;
+                    const float r2 = ratio * ratio;
+                    window = std::clamp(1.0f - r2 * r2, 0.0f, 1.0f);
+                }
+                attenuation = window / std::max(d2, 1e-4f);
+                if (light.type == LightBakeCaptureLight::Type::SPOT){
+                    const float actual = dot(light.direction, towards * -1.0f);
+                    if (actual <= light.outerConeCos) return Vector3(0.0f, 0.0f, 0.0f);
+                    if (actual < light.innerConeCos){
+                        const float t = std::clamp((actual - light.outerConeCos) / std::max(light.innerConeCos - light.outerConeCos, 1e-6f), 0.0f, 1.0f);
+                        attenuation *= t * t * (3.0f - 2.0f * t);
+                    }
+                }
+                delta = light.position - origin;
+            }
+            const float NdotL = dot(n, towards);
+            if (NdotL <= 0.0f || attenuation <= 0.0f) return Vector3(0.0f, 0.0f, 0.0f);
+            rays++;
+            if (occluders.occluded(origin, delta)) return Vector3(0.0f, 0.0f, 0.0f);
+            return light.color * (attenuation * NdotL * INV_PI);
+        }
+
+    }
+
+    Vector3 PathTracer::radiance(const Vector3& origin, const Vector3& direction, int bounces, uint64_t seed, bool* escaped, uint64_t& rays,
+                                 Vector3* channels) const{
         Vector3 result(0.0f, 0.0f, 0.0f);
         Vector3 throughput(1.0f, 1.0f, 1.0f);
         Vector3 o = origin;
@@ -169,13 +243,25 @@ namespace jasperengine::editor::lightbake {
                 result = result + throughput * skyRadiance(sky, d);
                 break;
             }
-            // a surface emits from both sides, as hits are double sided (S105 R19)
-            const Occluders::Surface& surface = occluders.surface(hit.group);
-            result = result + throughput * surface.emission;
-            if (depth >= bounces) break;
-            throughput = throughput * surface.albedo;
-            if (std::max({throughput.x, throughput.y, throughput.z}) < 1e-5f) break;
+            result = result + throughput * occluders.emissionAt(hit);
+            const Vector3 diffuse = occluders.diffuseAt(hit);
             const Vector3 p = o + d * hit.t;
+            // R3, R63: the light the hit reflects of every light, one shadow ray each
+            if (lights && std::max({diffuse.x, diffuse.y, diffuse.z}) > 0.0f){
+                const Vector3 reflected = throughput * diffuse;
+                for (const TracerLight& light : *lights){
+                    const Vector3 e = tracerLightAt(light, occluders, p, hit.normal, rays);
+                    if (e.x <= 0.0f && e.y <= 0.0f && e.z <= 0.0f) continue;
+                    if (light.channel >= 0){
+                        if (channels) channels[light.channel] = channels[light.channel] + reflected * e;
+                    }else{
+                        result = result + reflected * e;
+                    }
+                }
+            }
+            if (depth >= bounces) break;
+            throughput = throughput * diffuse;
+            if (std::max({throughput.x, throughput.y, throughput.z}) < 1e-5f) break;
             o = p + hit.normal * pathOffset(p);
             d = cosineDirection(hit.normal, hashUnit01(seed, 2 * depth), hashUnit01(seed, 2 * depth + 1));
         }
@@ -183,18 +269,20 @@ namespace jasperengine::editor::lightbake {
     }
 
     void PathTracer::gather(const Vector3& origin, const Vector3& normal, int samples, int bounces, uint64_t seed,
-                            Vector3& light, float& visibility, uint64_t& rays) const{
+                            Vector3& light, float& visibility, uint64_t& rays, Vector3* channels, int channelCount) const{
         // a Hammersley set on the cosine lobe, rotated per point (Cranley-Patterson); the estimate of
         // the irradiance over pi is the mean radiance of cosine-weighted paths
         const float rotateA = hashUnit01(seed, 0), rotateB = hashUnit01(seed, 1);
         double sum[3] = {0.0, 0.0, 0.0};
         int open = 0;
+        for (int k = 0; k < channelCount; k++) channels[k] = Vector3(0.0f, 0.0f, 0.0f);
         for (int s = 0; s < samples; s++){
             const float a = fraction(((float)s + 0.5f) / (float)samples + rotateA);
             const float b = fraction(radicalInverseBits((uint32_t)s) + rotateB);
             const Vector3 direction = cosineDirection(normal, a, b);
             bool escaped = false;
-            const Vector3 value = radiance(origin, direction, bounces, mixBakeSeed(seed, (uint64_t)s + 7u), &escaped, rays);
+            const Vector3 value = radiance(origin, direction, bounces, mixBakeSeed(seed, (uint64_t)s + 7u), &escaped, rays,
+                                           channelCount > 0 ? channels : nullptr);
             sum[0] += value.x;
             sum[1] += value.y;
             sum[2] += value.z;
@@ -202,6 +290,7 @@ namespace jasperengine::editor::lightbake {
         }
         const double inv = samples > 0 ? 1.0 / (double)samples : 0.0;
         light = Vector3((float)(sum[0] * inv), (float)(sum[1] * inv), (float)(sum[2] * inv));
+        for (int k = 0; k < channelCount; k++) channels[k] = channels[k] * (float)inv;
         visibility = samples > 0 ? (float)open / (float)samples : 0.0f;
     }
 

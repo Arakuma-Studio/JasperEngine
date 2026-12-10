@@ -133,11 +133,13 @@ namespace jasperengine{
         bool foldedDirectional = false;
         // picked for a directional-only ('Dlo') variant: its point and spot lights went into the SH
         bool directionalOnly = false;
-        // docs/specs/baked-probes-and-indirect.md R18, R20: the SH replaces the scene ambient (the
-        // light probes' blend, or none on a receiver of baked indirect light), and the environment
-        // specular's scale (the probes' sky visibility); what lights.glsl's counts.zw carry
+        // docs/specs/baked-probes-and-indirect.md R18, R20: the light probes' blend replaces the scene
+        // ambient (ambientSh); what lights.glsl's counts.z carries
         bool environmentFromSh = false;
-        float specularScale = 1.0f;
+        // R8: a receiver that samples the bake's indirect light. ambientSh stays the scene's: each draw
+        // whose variant adds that light drops it (RenderSystem::composeObjectAmbient), every other draw
+        // of the mesh (a library shader, a fork, a submesh without the baked variant) keeps it
+        bool receiverIndirect = false;
         // the mesh's Light Probes when picked: an edit (Inspector, MCP, Lua) picks again
         LightProbeUsage probeUsage = LightProbeUsage::BLEND_PROBES;
         // the ambient its SH starts from, before the lights over the cap fold in (the Tiled form's,
@@ -175,6 +177,7 @@ namespace jasperengine{
         int16_t baked = -1;
         int16_t bakedLights = -1;
         int16_t bakedLights2 = -1;
+        int16_t bakedIndirect = -1;   // docs/specs/baked-probes-and-indirect.md R41: a receiver variant's alone
         uint16_t size = 0;
     };
 

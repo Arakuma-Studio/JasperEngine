@@ -17,6 +17,7 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "component/ReflectionProbeComponent.h"
 #include "texture/TextureImportSettings.h"
+#include "io/AtomicFile.h"
 #include "util/FileUtils.h"
 #include "util/PngWriter.h"
 #include "jobs/JobSystem.h"
@@ -688,21 +689,62 @@ namespace jasperengine::editor {
         return pixels;
     }
 
-    bool LightBakeEditor::writeReflectionCaptures(Project* project, SceneProject& sceneProject, LightBakeResult& result, LightBakeOutcome& outcome,
-                                                  std::string& error){
-        AssetDatabase& database = project->getAssetDatabase();
+    namespace {
+
+        void lbeRemoveTemporaries(std::vector<fs::path>& temporaries){
+            for (const fs::path& temporary : temporaries){
+                std::error_code ec;
+                if (!temporary.empty()) fs::remove(temporary, ec);
+            }
+            temporaries.clear();
+        }
+
+    }
+
+    bool LightBakeEditor::stageReflectionCaptures(Project* project, SceneProject& sceneProject, LightBakeResult& result, LightBakeOutcome& outcome,
+                                                  std::vector<fs::path>& temporaries, std::string& error){
+        temporaries.clear();
         for (const LightBakeReflectionCapture& capture : result.reflectionCaptures){
             const fs::path file = reflectionFileOf(project, sceneProject, capture.entity);
             if (!lbeInside(file, project->getAssetsPath())){
                 error = "'" + file.generic_string() + "' is outside the assets folder";
+                lbeRemoveTemporaries(temporaries);
                 return false;
             }
             int width = 0, height = 0;
             const std::vector<uint8_t> pixels = reflectionCross(capture, width, height);
-            std::error_code ec;
-            fs::create_directories(file.parent_path(), ec);
-            if (!writePng(file, width, height, 4, pixels.data(), width * 4)){
+            // a hidden sibling (the asset database and the watchers skip it): the previous texture
+            // stays until the .lightbake is written (R26: a failed bake leaves every file as it was)
+            const fs::path temporary = io::makeTemporarySiblingPath(file);
+            if (!writePng(temporary, width, height, 4, pixels.data(), width * 4)){
                 error = "cannot write '" + file.generic_string() + "'";
+                lbeRemoveTemporaries(temporaries);
+                return false;
+            }
+            temporaries.push_back(temporary);
+            const std::string assetPath = file.lexically_normal().lexically_relative(project->getAssetsPath().lexically_normal()).generic_string();
+            for (BakedReflectionProbe& entry : result.data.reflectionProbes){
+                if (entry.entity == capture.entity) entry.texture = assetPath;
+            }
+            std::error_code ec;
+            const uintmax_t bytes = fs::file_size(temporary, ec);
+            outcome.reflectionFiles.push_back({capture.entity, capture.resolution, assetPath, ec ? 0 : (uint64_t)bytes});
+        }
+        return true;
+    }
+
+    bool LightBakeEditor::publishReflectionCaptures(Project* project, SceneProject& sceneProject, const LightBakeResult& result,
+                                                    std::vector<fs::path>& temporaries, std::string& error){
+        AssetDatabase& database = project->getAssetDatabase();
+        for (size_t i = 0; i < result.reflectionCaptures.size() && i < temporaries.size(); i++){
+            const LightBakeReflectionCapture& capture = result.reflectionCaptures[i];
+            const fs::path file = reflectionFileOf(project, sceneProject, capture.entity);
+            const io::WriteResult moved = io::publishFile(temporaries[i], file);
+            // (publishFile removes the temporary when it fails)
+            temporaries[i].clear();
+            if (!moved.ok()){
+                error = "cannot write '" + file.generic_string() + "': " + io::describeWriteError(moved);
+                lbeRemoveTemporaries(temporaries);
                 return false;
             }
             // imported first: its meta gets the GUID the import settings are written beside
@@ -731,17 +773,54 @@ namespace jasperengine::editor {
                 SetAssetMetaCmd meta(project, relative, TextureImportSettings::metaKey, settings.serialize());
                 if (!meta.execute()){
                     error = "cannot write the import settings of '" + file.generic_string() + "'";
+                    lbeRemoveTemporaries(temporaries);
                     return false;
                 }
             }
-            const std::string assetPath = file.lexically_normal().lexically_relative(project->getAssetsPath().lexically_normal()).generic_string();
-            for (BakedReflectionProbe& entry : result.data.reflectionProbes){
-                if (entry.entity == capture.entity) entry.texture = assetPath;
-            }
-            const uintmax_t bytes = fs::file_size(file, ec);
-            outcome.reflectionFiles.push_back({capture.entity, capture.resolution, assetPath, ec ? 0 : (uint64_t)bytes});
         }
+        lbeRemoveTemporaries(temporaries);
         return true;
+    }
+
+    void LightBakeEditor::removeOrphanedReflectionCaptures(Project* project, SceneProject& sceneProject, const BakedLightingData& data){
+        const fs::path folder = bakeFileOf(project, sceneProject).parent_path();
+        std::error_code ec;
+        if (!lbeInside(folder, project->getAssetsPath()) || !fs::is_directory(folder, ec)) return;
+        std::set<Entity> baked;
+        for (const BakedReflectionProbe& probe : data.reflectionProbes) baked.insert(probe.entity);
+        // a texture a probe still names stays (a probe switched from Baked keeps showing it)
+        std::set<std::string> referenced;
+        auto probes = sceneProject.scene->getComponentArray<ReflectionProbeComponent>();
+        for (size_t i = 0; i < probes->size(); i++){
+            const ReflectionProbeComponent& probe = probes->getComponentFromIndex(i);
+            if (!probe.bakedTexture.empty()) referenced.insert(probe.bakedTexture.getPath(0));
+        }
+        const std::string prefix = "ReflectionProbe-", suffix = ".png";
+        std::vector<fs::path> orphans;
+        for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)){
+            const fs::directory_entry& entry = *it;
+            const std::string name = entry.path().filename().string();
+            if (name.size() <= prefix.size() + suffix.size() || name.compare(0, prefix.size(), prefix) != 0 ||
+                    name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0){
+                continue;
+            }
+            const std::string digits = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+            if (digits.size() > 10 || !std::all_of(digits.begin(), digits.end(), [](char c){ return std::isdigit((unsigned char)c) != 0; })) continue;
+            const Entity entity = (Entity)std::stoull(digits);
+            const fs::path file = entry.path();
+            std::error_code typeError;
+            if (baked.count(entity) || !entry.is_regular_file(typeError)) continue;
+            const std::string assetPath = file.lexically_normal().lexically_relative(project->getAssetsPath().lexically_normal()).generic_string();
+            if (!referenced.count(assetPath)) orphans.push_back(file);
+        }
+        for (const fs::path& file : orphans){
+            ec.clear();
+            if (!fs::remove(file, ec) || ec) continue;
+            fs::path meta = file;
+            meta += ".meta";
+            fs::remove(meta, ec);
+            project->onAssetFilesChanged(project->getAssetDatabase().removeAssets(file));
+        }
     }
 
     void LightBakeEditor::land(Project* project, SceneState& state){
@@ -772,10 +851,11 @@ namespace jasperengine::editor {
             outcome.errorCode = "playing";
             outcome.error = "the scene entered Play mode during the bake: nothing was written; bake again in edit mode";
         }else{
-            // docs/specs/baked-probes-and-indirect.md R26: each capture as a cube texture, before the
-            // .lightbake that names it
+            // docs/specs/baked-probes-and-indirect.md R26: each capture as a cube texture, beside its
+            // file until the .lightbake that names it is written
             std::string error;
-            if (!writeReflectionCaptures(project, *sceneProject, result, outcome, error)){
+            std::vector<fs::path> temporaries;
+            if (!stageReflectionCaptures(project, *sceneProject, result, outcome, temporaries, error)){
                 outcome.errorCode = "save_failed";
                 outcome.error = "the lighting was baked but a reflection probe's texture was not saved: " + error +
                                 "; the scene keeps its previous bake";
@@ -801,9 +881,16 @@ namespace jasperengine::editor {
                 error.clear();
             }
             if (ref.path.empty()){
+                lbeRemoveTemporaries(temporaries);
                 outcome.errorCode = "save_failed";
                 outcome.error = "the lighting was baked but not saved: " + error + "; the scene keeps its previous bake";
             }else{
+                // the .lightbake names them now, so the bake lands either way: a texture that cannot
+                // take its place keeps its previous file (or none) until a bake again
+                std::string captureError;
+                if (!publishReflectionCaptures(project, *sceneProject, result, temporaries, captureError))
+                    Out::error("Baked lighting of '%s': a reflection probe's texture was not saved: %s; bake again", run->sceneName.c_str(),
+                               captureError.c_str());
                 Scene& scene = *sceneProject->scene;
                 if (scene.getBakedLighting() != ref){
                     scene.setBakedLighting(ref);
@@ -834,6 +921,8 @@ namespace jasperengine::editor {
                     probe->needUpdate = true;
                     probe->captureRevision++;
                 }
+                // a full bake lists every Baked probe: a capture it does not name belongs to none
+                if (outcome.ran == "full") removeOrphanedReflectionCaptures(project, *sceneProject, result.data);
                 setData(state, std::make_shared<const BakedLightingData>(std::move(result.data)), ref.path);
                 state.bakedBounds = std::move(run->inputBounds);
                 refreshStaleness(*sceneProject, state);

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 namespace LightBakerIndirectTest_cpp {
@@ -264,6 +265,130 @@ TEST(LightBakerIndirectTest, RedWallTintsWhiteFloor){
     EXPECT_GT(near.x / near.y, 1.25f) << "the floor beside the red wall is red";
 }
 
+namespace {
+
+    // the AC6 scene without a sky: the red wall in the plane x = 0 facing +x (40 m long, 20 m high), a
+    // large black floor (an occluder) and the white receiving patch from x = 0.05 to 2.05
+    LightBakeInput redWallScene(int samples, int bounces, const Vector3& floorAlbedo){
+        LightBakeInput input = indirectInput(16.0f, samples, bounces);
+        LightBakeContributor wall;
+        wall.entity = 1;
+        LightBakeSubmesh red = material(false, Vector3(0.8f, 0.1f, 0.1f));
+        addQuad(wall, red, Vector3(0, 0, 20), Vector3(0, 0, -40), Vector3(0, 20, 0), 0, 0, 1, 1, 4);
+        wall.submeshes.push_back(red);
+        input.contributors.push_back(wall);
+        input.contributors.push_back(floorAt(2, 0.0f, 0.0f, 0.0f, 400.0f, 400.0f, material(false, floorAlbedo), 8));
+        input.contributors.push_back(floorAt(3, 1.05f, 0.0f, 0.0f, 2.0f, 2.0f, material(true, Vector3(0.8f, 0.8f, 0.8f))));
+        return input;
+    }
+
+    // a texel's bounce colour (decoded), at the receiver's lightmap UV
+    Vector3 bounceColourNear(const BakedLightingData& data, const BakedReceiver& receiver, float u, float v){
+        const int i = std::clamp((int)(u * (float)receiver.size), 0, receiver.size - 1);
+        const int j = std::clamp((int)(v * (float)receiver.size), 0, receiver.size - 1);
+        const size_t X = (size_t)(receiver.x + bakedlighting::RECEIVER_PADDING + i), Y = (size_t)(receiver.y + bakedlighting::RECEIVER_PADDING + j);
+        const uint8_t* t = &data.layers[((size_t)data.bounceColourLayer(receiver.page) * (size_t)data.pageSize * (size_t)data.pageSize +
+                                         Y * (size_t)data.pageSize + X) * 4];
+        auto decode = [](uint8_t b){ const float s = (float)b / 255.0f; return s * s; };
+        return Vector3(decode(t[0]), decode(t[1]), decode(t[2]));
+    }
+
+    // a light's bounce factor at a receiver's lightmap UV (decoded)
+    float bounceNear(const BakedLightingData& data, const BakedReceiver& receiver, Entity light, float u, float v){
+        for (const BakedLight& baked : data.lights){
+            if (baked.entity != light || baked.bounceChannel < 0) continue;
+            const int i = std::clamp((int)(u * (float)receiver.size), 0, receiver.size - 1);
+            const int j = std::clamp((int)(v * (float)receiver.size), 0, receiver.size - 1);
+            const size_t X = (size_t)(receiver.x + bakedlighting::RECEIVER_PADDING + i), Y = (size_t)(receiver.y + bakedlighting::RECEIVER_PADDING + j);
+            const uint8_t* t = &data.layers[((size_t)data.bounceLayer(receiver.page, baked.bounceChannel) * (size_t)data.pageSize * (size_t)data.pageSize +
+                                             Y * (size_t)data.pageSize + X) * 4];
+            return bakedlighting::decodeBounce(t[baked.bounceChannel % 4], baked.bounceScale);
+        }
+        return -1.0f;
+    }
+
+}
+
+// R3, R63 (review: lights' coloured bounce): the sun lighting the red wall face-on with an irradiance of
+// pi, no sky and no further bounce: the wall sends its albedo back, so a floor point at the wall's foot,
+// which sees the wall over half its cosine-weighted hemisphere, takes I = 0.5 * albedo = (0.4, 0.05,
+// 0.05), within 5 % at 0.1 to 0.4 m from the wall (the view factor there is 0.49 to 0.5)
+TEST(LightBakerIndirectTest, SunlitRedWallTintsWhiteFloor){
+    LightBakeInput input = redWallScene(1024, 0, Vector3(0, 0, 0));
+    LightBakeCaptureLight sun;
+    sun.entity = 50;
+    sun.type = LightBakeCaptureLight::Type::DIRECTIONAL;
+    sun.direction = Vector3(-1.0f, 0.0f, 0.0f);
+    sun.color = Vector3(3.14159265f, 3.14159265f, 3.14159265f);
+    input.captureLights.push_back(sun);
+    const LightBakeResult result = bakeOk(input);
+    const BakedLightingData& data = result.data;
+    const int patch = receiverOf(data, 3, 0);
+    ASSERT_GE(patch, 0);
+    const Vector4 near = indirectNear(data, data.receivers[(size_t)patch], 0.1f, 0.5f, 0.075f);
+    expectNear(near.x, 0.4, 0.05, "red: half the hemisphere is the wall sending 0.8");
+    expectNear(near.y, 0.05, 0.05, "green: the wall sends 0.1");
+    EXPECT_NEAR(near.w, 0.5f, 0.05f) << "no sky light, but the open half still counts as visible sky";
+}
+
+// R14, R63: a probe beside the sunlit red wall holds the wall's red bounce, toward the wall
+TEST(LightBakerProbesTest, ProbeHoldsTheSunsBounce){
+    LightBakeInput input = redWallScene(256, 0, Vector3(0, 0, 0));
+    input.settings.indirect = false;
+    input.settings.lightProbes = LightProbeBakeMode::GROUPS;
+    input.probeGroups.push_back({7, Vector3(0.5f, 0.5f, -0.5f), Vector3(1.5f, 1.5f, 0.5f), 1.0f});
+    LightBakeCaptureLight sun;
+    sun.entity = 50;
+    sun.type = LightBakeCaptureLight::Type::DIRECTIONAL;
+    sun.direction = Vector3(-1.0f, 0.0f, 0.0f);
+    sun.color = Vector3(3.14159265f, 3.14159265f, 3.14159265f);
+    input.captureLights.push_back(sun);
+    const LightBakeResult result = bakeOk(input);
+    ASSERT_FALSE(result.data.probes.empty());
+    for (const BakedLightProbe& probe : result.data.probes){
+        const Vector3 towardWall = bakedlighting::evaluateSh(probe.sh, Vector3(-1, 0, 0));
+        EXPECT_GT(towardWall.x, 0.2f) << "the wall's red, from the sun";
+        EXPECT_GT(towardWall.x, 4.0f * towardWall.y);
+    }
+}
+
+// R63 (review: S105's bounce was one grey bounce): a Mixed lamp's bounce off the red wall is red on the
+// white floor: the page's bounce colour is the wall's albedo over its largest component, (1, 0.125,
+// 0.125), and the light's channel holds the bounce; with Baked Indirect's two more bounces off a white
+// floor the channel holds more light than with S105's one
+TEST(LightBakerIndirectTest, LampBounceTakesTheWallsColour){
+    auto bakeWith = [](bool indirect, const Vector3& floorAlbedo){
+        LightBakeInput input = redWallScene(256, 2, floorAlbedo);
+        input.settings.indirect = indirect;
+        input.settings.bounceChannels = 4;
+        LightBakeLight lamp;
+        lamp.entity = 60;
+        lamp.position = Vector3(1.5f, 2.0f, 0.0f);
+        lamp.range = 12.0f;
+        lamp.bakeBounce = true;
+        input.lights.push_back(lamp);
+        return bakeOk(input);
+    };
+    const LightBakeResult result = bakeWith(false, Vector3(0, 0, 0));
+    const BakedLightingData& data = result.data;
+    const int patch = receiverOf(data, 3, 0);
+    ASSERT_GE(patch, 0);
+    ASSERT_EQ(data.bounceColourLayersPerPage, 1);
+    const BakedReceiver& receiver = data.receivers[(size_t)patch];
+    const Vector3 colour = bounceColourNear(data, receiver, 0.1f, 0.5f);
+    EXPECT_NEAR(colour.x, 1.0f, 0.01f);
+    EXPECT_NEAR(colour.y, 0.125f, 0.01f) << "the wall's green over its red";
+    EXPECT_NEAR(colour.z, 0.125f, 0.01f);
+    const float single = bounceNear(data, receiver, 60, 0.1f, 0.5f);
+    EXPECT_GT(single, 0.0f);
+
+    const LightBakeResult white = bakeWith(false, Vector3(0.8f, 0.8f, 0.8f));
+    const LightBakeResult multi = bakeWith(true, Vector3(0.8f, 0.8f, 0.8f));
+    const float one = bounceNear(white.data, white.data.receivers[(size_t)receiverOf(white.data, 3, 0)], 60, 0.1f, 0.5f);
+    const float three = bounceNear(multi.data, multi.data.receivers[(size_t)receiverOf(multi.data, 3, 0)], 60, 0.1f, 0.5f);
+    EXPECT_GT(three, one * 1.1f) << "Indirect Bounces add the light the white floor and the wall send each other";
+}
+
 // AC7: a material whose emission does not light the bake (its collector leaves the emission 0) adds
 // nothing; a blended surface neither occludes nor bounces; the bytes do not depend on the workers
 TEST(LightBakerIndirectTest, EmissionNoneDoesNotLight){
@@ -314,14 +439,49 @@ TEST(LightBakerIndirectTest, SameBytesWithOneAndEightWorkers){
     }
 }
 
+// R9: a first preview traces neither the indirect light nor the probes; over a final bake whose
+// layout it packs again it keeps that bake's when nothing they depend on changed, else drops them
 TEST(LightBakerIndirectTest, PreviewSkipsIndirect){
     LightBakeInput input = indirectInput(8.0f, 32, 1);
-    input.quality = LightBakeQuality::PREVIEW;
+    input.sky.color = Vector3(1, 1, 1);
     input.settings.lightProbes = LightProbeBakeMode::AUTO;
     input.contributors.push_back(floorAt(1, 0, 0, 0, 2, 2, material(true, Vector3(0.5f, 0.5f, 0.5f))));
-    const LightBakeResult result = bakeOk(input);
-    EXPECT_FALSE(result.data.hasIndirect());
-    EXPECT_TRUE(result.data.probes.empty());
+    input.contributorHashes.push_back({1, 11});
+    const LightBakeResult finalBake = bakeOk(input);
+    ASSERT_TRUE(finalBake.data.hasIndirect());
+    ASSERT_FALSE(finalBake.data.probes.empty());
+
+    input.quality = LightBakeQuality::PREVIEW;
+    const LightBakeResult first = bakeOk(input);
+    EXPECT_FALSE(first.data.hasIndirect());
+    EXPECT_TRUE(first.data.probes.empty());
+
+    input.previous = std::make_shared<const BakedLightingData>(finalBake.data);
+    input.keepIndirect = true;
+    const LightBakeResult kept = bakeOk(input);
+    ASSERT_TRUE(kept.data.hasIndirect());
+    EXPECT_TRUE(kept.report.indirectKept);
+    EXPECT_FALSE(kept.report.indirectBaked);
+    EXPECT_EQ(kept.data.indirectScale, finalBake.data.indirectScale);
+    ASSERT_EQ(kept.data.pageSize, finalBake.data.pageSize);
+    ASSERT_EQ(kept.data.pageCount, finalBake.data.pageCount);
+    auto indirectLayers = [](const BakedLightingData& data){
+        const size_t layerBytes = (size_t)data.pageSize * (size_t)data.pageSize * 4;
+        const auto begin = data.layers.begin() + (std::ptrdiff_t)((size_t)data.indirectLayer(0) * layerBytes);
+        return std::vector<uint8_t>(begin, begin + (std::ptrdiff_t)((size_t)data.pageCount * layerBytes));
+    };
+    EXPECT_EQ(indirectLayers(kept.data), indirectLayers(finalBake.data)) << "the final bake's indirect layers, byte for byte";
+    ASSERT_EQ(kept.data.probes.size(), finalBake.data.probes.size());
+    for (size_t p = 0; p < kept.data.probes.size(); p++){
+        for (int c = 0; c < 3; c++) EXPECT_EQ(kept.data.probes[p].sh[c], finalBake.data.probes[p].sh[c]);
+    }
+
+    // a material changed since the final bake: the preview has neither
+    input.keepIndirect = false;
+    input.materialHashes.push_back({1, 22});
+    const LightBakeResult dropped = bakeOk(input);
+    EXPECT_FALSE(dropped.data.hasIndirect());
+    EXPECT_TRUE(dropped.data.probes.empty());
 }
 
 // ---- light probes (AC8)
@@ -390,31 +550,101 @@ TEST(LightBakerProbesTest, ProbesInsideGeometryDropped){
     }
 }
 
-// an empty plane under a uniform sky: every probe gives the same light, so the automatic grid is
-// pruned to a few, and the blend at every place keeps its light; a group's probes stay
+// R15 on a field that varies: a black floor under a uniform sky of 1 with a 4 m tall, 16 m long black
+// wall along its -x side, so the light falls off toward the wall and is nearly constant far from it.
+// The same grid baked as a Light Probe Group (never pruned) is the reference: its probes are the
+// automatic candidates with the same positions and seeds, so they carry the same SH, and any
+// difference between the two blends comes from the pruning alone. Points between the probes, not
+// the places R15 checks, must keep the reference's light.
 TEST(LightBakerProbesTest, RedundantProbesPruned){
+    // LightBakeProbes.cpp's PROBE_GRID_LIFT: the automatic grid reaches this far above the contributors
+    constexpr float GRID_LIFT = 0.5f;
+    const LightBakeSubmesh black = material(false, Vector3(0, 0, 0));
+    const LightBakeSubmesh faces[6] = {black, black, black, black, black, black};
     LightBakeInput input = indirectInput(1.0f, 512, 0);
     input.settings.indirect = false;
     input.sky.color = Vector3(1, 1, 1);
     input.settings.lightProbes = LightProbeBakeMode::AUTO;
     input.settings.probeSpacing = 2.0f;
-    input.contributors.push_back(floorAt(1, 0, 0, 0, 60, 60, material(false, Vector3(0, 0, 0))));
+    // the wall a solid box from x = -1 to 1 (the candidates inside it are dropped in both bakes), the
+    // floor from x = -1 to 23: a 24 x 4.5 x 16 m grid of 12 x 3 x 8 candidates
+    input.contributors.push_back(box(1, Vector3(0, 2, 0), Vector3(1, 2, 8), faces, false));
+    input.contributors.push_back(floorAt(2, 11, 0, 0, 24, 16, black));
     std::vector<BakedLightProbe> candidates;
     float spacing = 0.0f;
     std::vector<Entity> overMax;
     ASSERT_TRUE(lightbake::placeProbes(input, candidates, spacing, overMax));
-    const LightBakeResult result = bakeOk(input);
-    EXPECT_GT(result.data.probesPruned, 0u);
-    EXPECT_LT(result.data.probes.size(), candidates.size() / 2);
-    lightprobes::Index index;
-    index.build(result.data.probes, result.data.probeSpacing);
-    for (const BakedLightProbe& candidate : candidates){
-        lightprobes::Blend blend;
-        ASSERT_TRUE(index.blend(result.data.probes, candidate.position, blend)) << "every place keeps a probe in reach";
-        // R15's 5 % of a pruned probe's own light, which is 1 within the sampling noise (about 3 %)
-        const Vector3 up = bakedlighting::evaluateSh(blend.sh, Vector3(0, 1, 0));
-        EXPECT_NEAR(up.x, 1.0f, 0.08f);
+    ASSERT_EQ(spacing, 2.0f);
+    const LightBakeResult pruned = bakeOk(input);
+
+    LightBakeInput groupInput = input;
+    groupInput.settings.lightProbes = LightProbeBakeMode::GROUPS;
+    Vector3 lo, hi;
+    ASSERT_TRUE(lightbake::contributorBounds(input, lo, hi));
+    groupInput.probeGroups.push_back({7, lo, Vector3(hi.x, hi.y + GRID_LIFT, hi.z), spacing});
+    const LightBakeResult reference = bakeOk(groupInput);
+    EXPECT_EQ(reference.data.probesPruned, 0u);
+    ASSERT_EQ(reference.data.probes.size() + reference.data.probesDropped, candidates.size());
+    ASSERT_EQ(pruned.data.probesDropped, reference.data.probesDropped);
+    EXPECT_GT(pruned.data.probesDropped, 0u) << "the wall's column of candidates";
+
+    // the pruned bake keeps a subset of the reference's probes, each unchanged
+    std::vector<uint8_t> kept(reference.data.probes.size(), 0);
+    size_t next = 0;
+    for (const BakedLightProbe& probe : pruned.data.probes){
+        while (next < reference.data.probes.size() && reference.data.probes[next].position != probe.position) next++;
+        ASSERT_LT(next, reference.data.probes.size()) << "a pruned bake's probe is one of the reference's, in order";
+        for (int c = 0; c < 3; c++) EXPECT_EQ(probe.sh[c], reference.data.probes[next].sh[c]);
+        kept[next++] = 1;
     }
+    EXPECT_GT(pruned.data.probesPruned, 0u);
+    EXPECT_EQ(pruned.data.probes.size() + pruned.data.probesPruned, reference.data.probes.size());
+
+    lightprobes::Index prunedIndex, referenceIndex;
+    prunedIndex.build(pruned.data.probes, pruned.data.probeSpacing);
+    referenceIndex.build(reference.data.probes, reference.data.probeSpacing);
+    const float reach = referenceIndex.getReach();
+    const Vector3 axes[6] = {Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)};
+    // two lines across the grid from the wall's face to the far edge, between the probe layers
+    // (y 0.75, 2.25, 3.75) and rows (z -7, -5, ..., 7), at quarter steps between the columns (x 2, 4, ...)
+    struct Line { float y, z; };
+    const Line lines[2] = {{1.5f, 0.0f}, {3.0f, 4.0f}};
+    size_t prunedInReach = 0;
+    std::vector<uint8_t> counted(reference.data.probes.size(), 0);
+    float nearWallUp = 0.0f, farUp = 0.0f;
+    for (const Line& line : lines){
+        for (float x = 1.25f; x <= 22.5f; x += 0.25f){
+            const Vector3 at(x, line.y, line.z);
+            lightprobes::Blend expected, actual;
+            ASSERT_TRUE(referenceIndex.blend(reference.data.probes, at, expected));
+            ASSERT_TRUE(prunedIndex.blend(pruned.data.probes, at, actual)) << "x " << x << ": a probe stays in reach";
+            // R15 holds a pruned place's light within 5 % (0.002 absolute) at the six axis normals;
+            // it checks the places only, so between them allow twice that for the field's curvature,
+            // and 0.01 absolute for the dark downward light. Sampling noise does not enter: both
+            // blends read the same probes' SH
+            for (const Vector3& n : axes){
+                const Vector3 e = bakedlighting::evaluateSh(expected.sh, n);
+                const Vector3 a = bakedlighting::evaluateSh(actual.sh, n);
+                const float ev[3] = {e.x, e.y, e.z}, av[3] = {a.x, a.y, a.z};
+                for (int c = 0; c < 3; c++){
+                    const float tolerance = std::max(0.10f * std::max(std::fabs(ev[c]), std::fabs(av[c])), 0.01f);
+                    EXPECT_NEAR(av[c], ev[c], tolerance) << "at (" << x << ", " << line.y << ", " << line.z << ") normal (" << n.x << ", " << n.y
+                                                         << ", " << n.z << ")";
+                }
+            }
+            if (line.z == 0.0f && x == 1.25f) nearWallUp = bakedlighting::evaluateSh(expected.sh, Vector3(0, 1, 0)).x;
+            if (line.z == 0.0f && x == 22.5f) farUp = bakedlighting::evaluateSh(expected.sh, Vector3(0, 1, 0)).x;
+            for (size_t p = 0; p < reference.data.probes.size(); p++){
+                const Vector3 d = reference.data.probes[p].position - at;
+                if (kept[p] || counted[p] || d.x * d.x + d.y * d.y + d.z * d.z >= reach * reach) continue;
+                counted[p] = 1;
+                prunedInReach++;
+            }
+        }
+    }
+    // the comparison means something only if the light varies and the lines pass pruned probes
+    EXPECT_LT(nearWallUp, 0.85f * farUp) << "the wall darkens the floor beside it";
+    EXPECT_GT(prunedInReach, 0u) << "some pruned probes lie within reach of the lines";
 }
 
 TEST(LightBakerProbesTest, GroupsAreNeverPruned){
