@@ -142,6 +142,11 @@ namespace jasperengine::editor {
         // (the build's libraries, content and per-build values) instead of the repack (build
         // --android-full-gradle)
         bool androidFullGradle = false;
+        // content bundles (docs/specs/content-bundles.md R8, R43): "" a normal build; a bundle's name,
+        // or "all", exports those bundles for `platform` instead of a player
+        std::string bundle;
+        // R10: the build stamp every exported bundle gets; 0 the export's UTC time
+        uint64_t bundleStamp = 0;
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
@@ -161,6 +166,17 @@ namespace jasperengine::editor {
         // reasons that send it to the template route (a subset of `reasons`)
         AndroidRoute androidRoute = AndroidRoute::None;
         std::vector<std::string> androidTemplateReasons;
+    };
+
+    // One bundle an export with ExportConfig::bundle wrote (content-bundles R13, R49, R65)
+    struct ExportBundleResult {
+        std::string name;
+        fs::path file;                    // the .jbundle
+        uint64_t downloadBytes = 0;       // the file's size
+        uint64_t unpackedBytes = 0;       // what the game reads once it is mounted
+        uint64_t alsoInBytes = 0;         // of those, what base or another bundle holds too
+        std::vector<BuildWarning> warnings;
+        fs::path catalog;                 // the .jcatalog its entry went into
     };
 
     // What a Player build produced (the CLI's, MCP's and UI's report)
@@ -219,6 +235,8 @@ namespace jasperengine::editor {
         std::string engineLibraryId;
         std::vector<std::string> engineLibraryReasons;
         std::string engineLibraryNext;
+        // an export of ExportConfig::bundle: each bundle it wrote
+        std::vector<ExportBundleResult> bundles;
     };
 
     struct ExportProgress {
