@@ -203,7 +203,7 @@ std::string PlayContentCheck::fastKeyOf(Project& project) {
 }
 
 bool PlayContentCheck::begin(Project& project, const std::string& sceneName) {
-    frameTask.cancel();
+    editor::scheduler().cancel(frameTask);
     frameTask = TimerHandle();
     prep.reset();
     checker.reset();
@@ -242,7 +242,7 @@ bool PlayContentCheck::begin(Project& project, const std::string& sceneName) {
     checker = std::make_shared<Checker>(this, project.getAssetRoots().assetsDir, project.getProjectPath());
     StrippedAssets::setCheck(checker);
     frameTask = editor::scheduler().every(1.0, [this]() {
-        if (step(kSliceMs)) frameTask.cancel();
+        if (step(kSliceMs)) editor::scheduler().cancel(frameTask);
     }, TimeDomain::Frames, TimerOpts{0, false, 0, "Check Build Content in Play"});
     return true;
 }
@@ -319,7 +319,7 @@ bool PlayContentCheck::ready() const {
 
 void PlayContentCheck::end() {
     if (prep) step(std::numeric_limits<double>::infinity());
-    frameTask.cancel();
+    editor::scheduler().cancel(frameTask);
     frameTask = TimerHandle();
     checker.reset();
     StrippedAssets::setCheck(nullptr);
