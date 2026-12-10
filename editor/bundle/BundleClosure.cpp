@@ -4,7 +4,7 @@
 #include "bundle/BundleClosure.h"
 
 #include "Scene.h"
-#include "Stream.h"
+#include "StreamSchema.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetRefSchema.h"
@@ -554,7 +554,7 @@ namespace {
                         if (entry.type != ScriptType::LUA || entry.path.path.empty()) continue;
                         std::map<std::string, std::string>& properties = scripts[bundleJoin(roots.luaDir, entry.path.path)];
                         for (const ScriptProperty& property : entry.properties) {
-                            properties.emplace(property.name, Stream::scriptPropertyTypeToString(property.type));
+                            properties.emplace(property.name, StreamSchema::scriptPropertyType().toString(property.type));
                         }
                     }
                 }
