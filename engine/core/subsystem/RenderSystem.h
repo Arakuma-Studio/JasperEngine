@@ -1255,9 +1255,13 @@ namespace jasperengine{
 			// the image the authored maps were made of, and its TextureDataPool::generation
 			std::string environmentId;
 			uint32_t environmentGeneration = 0;
+			// the prefiltered map's last level (the shader's maximum level): a cook prefiltered by its
+			// import (docs/specs/baked-probes-and-indirect.md R28) has its own count
+			int prefilteredLods = 7;   // IBLEnvironment::SPECULAR_MIPS - 1
 		};
 
 		std::unordered_map<Entity, std::unique_ptr<ReflectionProbeRuntime>> reflectionProbeRuntimes;
+		uint64_t reflectionProbeCaptureFaces = 0;
 		uint32_t probeImagesEpochSeen = 0;
 
 		// the prefilter of finished runtime captures (probe_filter.frag), shared by the probes
@@ -2138,6 +2142,9 @@ namespace jasperengine{
 		// every Light component is Directional (checkLightsAndShadow), and as the meshes loaded
 		bool directionalLightsOnly = false;
 		bool loadedDirectionalLightsOnly = false;
+		// docs/specs/baked-probes-and-indirect.md R21: the scene's bake has indirect light or probes
+		bool bakeLights = false;
+		bool loadedBakeLights = false;
 		bool directionalLightsOnlyKnown = false;
 		// a point or spot Light was in the scene since load(): the general Lit stays until the
 		// next load, so lights that come and go never reload every mesh again
@@ -2829,6 +2836,14 @@ namespace jasperengine{
 		void releaseBakedLighting();
 		// the variant field a submesh asks for (SubmeshShaderInputs::bakedLighting)
 		uint8_t bakedLightingInput(Entity entity, unsigned int submesh) const;
+		// docs/specs/baked-probes-and-indirect.md R8, R16-R20: the ambient a mesh's SH starts from
+		void objectAmbient(Entity entity, const MeshComponent& mesh, MeshLights& picked) const;
+	public:
+		// The same for a scene's bake (null: none) and ambient: picked's ambientSh, environmentFromSh
+		// and specularScale (tests read it without a device)
+		static void bakedObjectAmbient(const BakedLightingRuntime* baked, Entity entity, const MeshComponent& mesh, const Vector4 sceneAmbient[3],
+		                               MeshLights& picked);
+	private:
 		// a baked receiver variant's members of its lights' block for a draw (the placement, the
 		// layers, the per-light vectors and the Draw Mode view)
 		void writeBakedLightingTail(const LightDataTail& tail, Entity entity, unsigned int submesh, const MeshComponent& mesh,
@@ -2842,6 +2857,10 @@ namespace jasperengine{
 		// light that samples its depth tile
 		static Vector4 packBakedLight2(const BakedLightingRuntime* baked, Entity entity, const LightComponent& light, double seconds);
 		const TextureRender& getBakedDepthTexture() const { return bakedDepthTexture; }
+		// docs/specs/baked-probes-and-indirect.md R28 (tests): the faces reflection probes captured at run
+		// time, and whether a probe has maps a mesh can select
+		uint64_t getReflectionProbeCaptureFaces() const { return reflectionProbeCaptureFaces; }
+		bool isReflectionProbeReady(Entity probe) const;
 		// R39: whether the light's slot draws only the casters that are not contributors
 		bool isBakedShadowSlot(Entity light) const { return bakedSlotLights.count(light) > 0; }
 		// R55: the submeshes whose variant was built without the baked lighting (past the bind

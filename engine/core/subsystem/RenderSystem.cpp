@@ -1638,6 +1638,12 @@ int RenderSystem::checkLightsAndShadow(){
     }else if (scene->getLightState() == LightState::ON){
         hasLights = true;
     }
+    // docs/specs/baked-probes-and-indirect.md R21: a bake's indirect light or probes light the scene
+    // through the lights block, so Light State Auto draws it lit without a light
+    const BakedLightingRuntime* bakedLighting = scene->findBakedLightingRuntime();
+    bakeLights = bakedLighting && (bakedLighting->hasIndirect() || bakedLighting->hasProbes());
+    if (!hasLights && bakeLights && scene->getLightState() == LightState::AUTO)
+        hasLights = true;
     lightsWithoutLight = hasLights && numLights == 0;
     
     for (int i = 0; i < numLights; i++){
@@ -2364,7 +2370,7 @@ void RenderSystem::updateObjectLights(){
         const uint32_t layerBit = 1u << scene->getEntityLayer(entity);
         // (a mesh that left the 'Dlo' variant picks again: its point and spot lights were in the SH)
         bool repick = picked.epoch != lightListEpoch || picked.layerBit != layerBit || picked.bounds != mesh.worldAABB ||
-                      picked.directionalOnly != drawsDirectionalOnly(mesh);
+                      picked.directionalOnly != drawsDirectionalOnly(mesh) || picked.probeUsage != mesh.lightProbeUsage;
 
         if (!repick && !changedLights.empty()){
             // a light that reached it changed, or a changed light reaches it now
@@ -2402,6 +2408,39 @@ void RenderSystem::updateObjectLights(){
     }
 }
 
+// The ambient a mesh's SH starts from (docs/specs/baked-probes-and-indirect.md R8, R16-R20): none on
+// a receiver that samples the bake's indirect light (the shader adds that light), the light probes'
+// blend at its bounds' centre on a mesh that uses probes, else the scene ambient. Run where its
+// lights are picked: when it moves, the light list or the ambient changes, or the bake does.
+void RenderSystem::objectAmbient(Entity entity, const MeshComponent& mesh, MeshLights& picked) const{
+    bakedObjectAmbient(scene->findBakedLightingRuntime(), entity, mesh, lightListAmbientSH, picked);
+}
+
+void RenderSystem::bakedObjectAmbient(const BakedLightingRuntime* baked, Entity entity, const MeshComponent& mesh, const Vector4 sceneAmbient[3],
+                                      MeshLights& picked){
+    picked.environmentFromSh = false;
+    picked.specularScale = 1.0f;
+    for (int c = 0; c < 3; c++)
+        picked.ambientSh[c] = sceneAmbient[c];
+    if (!baked || !baked->hasData())
+        return;
+    if (baked->samplesIndirect(entity)){
+        for (int c = 0; c < 3; c++)
+            picked.ambientSh[c] = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        picked.environmentFromSh = true;
+        return;
+    }
+    if (!baked->hasProbes() || mesh.lightProbeUsage != LightProbeUsage::BLEND_PROBES)
+        return;
+    lightprobes::Blend blend;
+    if (!baked->sampleProbes(mesh.worldAABB.getCenter(), blend))
+        return;
+    for (int c = 0; c < 3; c++)
+        picked.ambientSh[c] = blend.sh[c];
+    picked.environmentFromSh = true;
+    picked.specularScale = std::clamp(blend.skyVisibility, 0.0f, 1.0f);
+}
+
 // The lights reaching a mesh: directional ones always; point and spot ones whose range
 // sphere touches its bounds; none whose culling mask leaves out its layer. Ranked by what
 // they give at the bounds' center (directional first, then luminance * attenuation; a light
@@ -2426,8 +2465,9 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
         std::copy(picked.lights, picked.lights + previousCount, previous);
     }
 
+    objectAmbient(entity, mesh, picked);
     for (int c = 0; c < 3; c++){
-        picked.sh[c] = lightListAmbientSH[c];
+        picked.sh[c] = picked.ambientSh[c];
     }
 
     picked.foldedDirectional = false;
@@ -2536,6 +2576,7 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
     picked.bounds = mesh.worldAABB;
     picked.layerBit = layerBit;
     picked.reachMask = reachMask;
+    picked.probeUsage = mesh.lightProbeUsage;
     picked.epoch = lightListEpoch;
 }
 
@@ -2601,7 +2642,10 @@ void RenderSystem::buildObjectLights(const MeshComponent& mesh, uint64_t propert
     Vector4* sh = colorOuter + capacity;
     Vector4* spotShadow = sh + 3;
 
-    block.data[0] = Vector4((float)pixelCount, (float)vertexCount, 0.0f, 0.0f);
+    // R20: z 1 when the SH is the object's whole environment, w its environment specular's occlusion
+    const bool shEnvironment = picked.epoch != 0 && picked.environmentFromSh;
+    block.data[0] = Vector4((float)pixelCount, (float)vertexCount, shEnvironment ? 1.0f : 0.0f,
+                            shEnvironment ? 1.0f - picked.specularScale : 0.0f);
     for (int c = 0; c < 3; c++){
         sh[c] = (picked.epoch != 0) ? picked.sh[c] : lightListAmbientSH[c];
     }
@@ -2642,7 +2686,9 @@ void RenderSystem::buildObjectLightRecords(const MeshComponent& mesh, uint64_t p
     int vertexCount = 0;
     orderObjectLights(mesh, properties, order, pixelCount, vertexCount);
 
-    block.counts = Vector4((float)pixelCount, (float)vertexCount, 0.0f, 0.0f);
+    const bool shEnvironment = picked.epoch != 0 && picked.environmentFromSh;
+    block.counts = Vector4((float)pixelCount, (float)vertexCount, shEnvironment ? 1.0f : 0.0f,
+                           shEnvironment ? 1.0f - picked.specularScale : 0.0f);
     for (int c = 0; c < 3; c++){
         block.sh[c] = (picked.epoch != 0) ? picked.sh[c] : lightListAmbientSH[c];
     }
@@ -2812,7 +2858,10 @@ void RenderSystem::buildLegacyLighting(const MeshComponent& mesh, uint64_t prope
         }
         leftOut = true;
     }
-    if (leftOut){
+    if (picked.epoch != 0 && picked.environmentFromSh){
+        // R19: the light probes' (or no) ambient replaces the scene's: the SH's constant term as it is
+        block.globalIllum = Vector4(std::max(sh[0].w, 0.0f), std::max(sh[1].w, 0.0f), std::max(sh[2].w, 0.0f), 1.0f);
+    }else if (leftOut){
         // the SH at no particular normal (its constant term); its light part is already
         // divided by PI (foldLight), as Lit-like forks divide their direct light
         Vector3 flat;
@@ -3222,14 +3271,18 @@ void RenderSystem::updateReflectionProbes(double dt){
             activeReflectionProbe = entity;
         };
 
-        if (probe.mode == ReflectionProbeMode::STATIC){
-            bool hasAuthoredCubemap = !probe.texture.empty() && probe.texture.getNumFaces() == 6;
+        if (probe.mode == ReflectionProbeMode::STATIC || probe.mode == ReflectionProbeMode::BAKED){
+            // docs/specs/baked-probes-and-indirect.md R28: a Baked probe takes the cube its bake wrote as a
+            // Static probe takes an authored one, and never captures
+            const bool bakedProbe = probe.mode == ReflectionProbeMode::BAKED;
+            Texture& source = bakedProbe ? probe.bakedTexture : probe.texture;
+            bool hasAuthoredCubemap = !source.empty() && source.getNumFaces() == 6;
             if (hasAuthoredCubemap && runtime.ready)
                 runtime.capturedPosition = transform->worldPosition;
 
             // its image has new pixels (a hot reload, a cook swapped in, the rest of a progressive
             // load): nothing but its maps draws of the image, so no GPU texture of it goes stale
-            if (imagesReplaced && hasAuthoredCubemap && runtime.ready && runtime.environmentId == probe.texture.getId() &&
+            if (imagesReplaced && hasAuthoredCubemap && runtime.ready && runtime.environmentId == source.getId() &&
                     runtime.environmentGeneration != TextureDataPool::generation(runtime.environmentId))
                 probe.needUpdate = true;
 
@@ -3242,6 +3295,16 @@ void RenderSystem::updateReflectionProbes(double dt){
             // An authored cubemap is the preferred static path because it can be
             // GGX-prefiltered once and cached. With no cubemap, capture the scene
             // once on load (or when Refresh is pressed) and then keep that result.
+            if (!hasAuthoredCubemap && bakedProbe){
+                // not baked yet: selected by no mesh until the bake gives it its texture
+                if (activeReflectionProbe == entity)
+                    activeReflectionProbe = NULL_ENTITY;
+                runtime.captureInProgress = false;
+                runtime.ready = false;
+                releaseReflectionProbeMaps(runtime);
+                probe.needUpdate = false;
+                continue;
+            }
             if (!hasAuthoredCubemap){
                 runtime.retryDelay = 0.0f;
                 releaseReflectionProbeMaps(runtime);
@@ -3260,7 +3323,7 @@ void RenderSystem::updateReflectionProbes(double dt){
 
             // the maps of the image's pixels as they are, as a sky's (updateSkyEnvironment). Those
             // of its pixels before keep lighting the scene until these are made.
-            const std::string textureId = probe.texture.getId();
+            const std::string textureId = source.getId();
             const uint32_t imageGeneration = TextureDataPool::generation(textureId);
             const auto environmentId = [&textureId](uint32_t generation, const char* map){
                 return textureId + "|probe|" + map + (generation > 0 ? "|" + std::to_string(generation) : std::string());
@@ -3295,6 +3358,7 @@ void RenderSystem::updateReflectionProbes(double dt){
                 std::shared_ptr<TextureRender> prefiltered = TexturePool::get(prefilteredId);
                 if (irradiance && prefiltered){
                     takeMaps(std::move(irradiance), std::move(prefiltered));
+                    runtime.prefilteredLods = IBLEnvironment::SPECULAR_MIPS - 1;
                     continue;
                 }
             }
@@ -3303,11 +3367,25 @@ void RenderSystem::updateReflectionProbes(double dt){
             if (runtime.retryDelay > 0.0f)
                 continue;
 
-            TextureLoadResult loadResult = probe.texture.load();
+            TextureLoadResult loadResult = source.load();
             if (loadResult.state == ResourceLoadState::Loading)
                 continue;
 
             if (loadResult.state == ResourceLoadState::Finished && loadResult.data){
+                // R28: a cube its import prefiltered (Convolution Type Specular) is the probe's map as
+                // it loads: its levels are the GGX chain
+                if ((*loadResult.data)[0].getFlags() & TEXTURE_FLAG_GGX){
+                    source.getRender();
+                    std::shared_ptr<TextureRender> prefiltered = TexturePool::get(source.getRenderId());
+                    if (prefiltered && prefiltered->isCreated()){
+                        const int levels = std::max((int)(*loadResult.data)[0].getLevels().size(), 1);
+                        takeMaps(nullptr, std::move(prefiltered));
+                        runtime.prefilteredLods = levels - 1;
+                        continue;
+                    }
+                    runtime.retryDelay = 0.25f;
+                    continue;
+                }
                 // a cook of six files swapped in: nothing the CPU can read (a cube's cook has its
                 // copy), and the same image as the source the maps were made of
                 if (hasMapsOfImage && !IBLEnvironment::canGenerate(*loadResult.data)){
@@ -3324,6 +3402,7 @@ void RenderSystem::updateReflectionProbes(double dt){
                         TexturePool::add(prefilteredId, prefiltered);
                     }
                     takeMaps(irradiance, prefiltered);
+                    runtime.prefilteredLods = IBLEnvironment::SPECULAR_MIPS - 1;
                     continue;
                 }
             }
@@ -3332,7 +3411,7 @@ void RenderSystem::updateReflectionProbes(double dt){
             // it and back off so a transient authored-bake failure is recoverable
             // without logging/retrying on every frame.
             if (loadResult.state == ResourceLoadState::Failed)
-                probe.texture.retryLoad();
+                source.retryLoad();
             runtime.retryDelay = 1.0f;
             continue;
         }
@@ -3354,6 +3433,11 @@ void RenderSystem::updateReflectionProbes(double dt){
         if (probe.needUpdate)
             scheduleCapture();
     }
+}
+
+bool RenderSystem::isReflectionProbeReady(Entity probe) const{
+    auto it = reflectionProbeRuntimes.find(probe);
+    return it != reflectionProbeRuntimes.end() && it->second->ready;
 }
 
 bool RenderSystem::selectReflectionProbe(const Vector3& worldPosition, fs_reflection_probe_t& params, TextureRender*& texture, Entity* selectedProbe){
@@ -3437,7 +3521,7 @@ bool RenderSystem::selectReflectionProbe(const Vector3& worldPosition, fs_reflec
                                      selectedRuntime->capturedPosition.z, weight);
     params.boxMin_intensity = Vector4(selectedMin.x, selectedMin.y, selectedMin.z, std::max(selected->intensity, 0.0f));
     params.boxMax_lod = Vector4(selectedMax.x, selectedMax.y, selectedMax.z,
-        hasPrefilteredMap ? (float)(IBLEnvironment::SPECULAR_MIPS - 1) : 0.0f);
+        hasPrefilteredMap ? (float)(selectedRuntime->prefilteredMap ? selectedRuntime->prefilteredLods : IBLEnvironment::SPECULAR_MIPS - 1) : 0.0f);
     if (selectedProbe)
         *selectedProbe = selectedEntity;
     return true;
@@ -3456,6 +3540,7 @@ void RenderSystem::renderReflectionProbeCapture(){
     ReflectionProbeRuntime& runtime = *runtimeIt->second;
     if (!runtime.captureInProgress || !probe->needUpdate)
         return;
+    reflectionProbeCaptureFaces++;
     // A first capture is kept (a static probe's until it is refreshed; a dynamic one's is
     // sampled while the next is drawn): a face drawn while the scene still loads leaves out for
     // good what is not loaded yet (a mesh, a texture's stand-in), and how much of it depends on
@@ -20126,6 +20211,11 @@ void RenderSystem::update(double dt){
     // so is whether every light is directional ('Dlo': the loaded variant draws until the other is
     // built); the first update takes the scene's as it is (no mesh loaded before it: they load
     // below with it), so a scene does not load its meshes twice
+    // (R21: a bake's indirect light or probes coming or going turns the scene's lights on or off)
+    if (bakeLights != loadedBakeLights){
+        loadedBakeLights = bakeLights;
+        needReloadMeshVariants();
+    }
     if (!directionalLightsOnlyKnown){
         directionalLightsOnlyKnown = true;
         loadedDirectionalLightsOnly = directionalLightsOnly;

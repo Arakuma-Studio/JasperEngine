@@ -4,7 +4,8 @@
 #ifndef LIGHTBAKEINPUT_H
 #define LIGHTBAKEINPUT_H
 
-// What the light baker reads (docs/specs/S105-baked-dynamic-lighting.md R18): a plain, immutable
+// What the light baker reads (docs/specs/S105-baked-dynamic-lighting.md R18, and
+// docs/specs/baked-probes-and-indirect.md R3-R6, R12, R24): a plain, immutable
 // snapshot the main thread fills from the scene before the bake runs on the Background lane. It
 // holds no ECS, GPU or editor type, so LightBaker::bake is a pure function of it and a unit test
 // can build one by hand. Everything is in world space unless a field says otherwise; entity
@@ -51,6 +52,68 @@ namespace jasperengine::editor {
         std::vector<uint8_t> alpha;     // width * height
     };
 
+    // A material's base colour on the CPU for a reflection capture (R24): linear RGB, at most 256
+    // texels a side, rows top to bottom, sampled at the hit's UV0 like the alpha texture
+    struct LightBakeColorTexture {
+        int width = 0;
+        int height = 0;
+        std::vector<Vector3> rgb;       // width * height, linear
+    };
+
+    // The sky of a bake (R4): the radiance of a direction that leaves the scene's geometry
+    struct LightBakeSky {
+        enum class Kind : uint8_t {
+            COLOR,      // Environment Lighting Color: `color` everywhere
+            GRADIENT,   // sky above, equator at the horizon, ground below (AmbientGradient's radiance)
+            CUBE        // a skybox that lights the scene (IBL): its cube, times `tint`
+        };
+        Kind kind = Kind::COLOR;
+        Vector3 color;                  // linear
+        Vector3 sky, equator, ground;   // linear
+        // faces +X -X +Y -Y +Z -Z (IBLEnvironment's convention), each cubeSize^2 texels row after row,
+        // linear RGB
+        int cubeSize = 0;
+        std::vector<float> cube;
+        Vector3 tint = Vector3(1.0f, 1.0f, 1.0f);
+        float rotation = 0.0f;          // radians about +Y (includes/ibl.glsl rotateEnv)
+    };
+
+    // A light as a reflection capture sees it (R24): every enabled light, at its colour times its
+    // resolved intensity and its effect at time 0
+    struct LightBakeCaptureLight {
+        enum class Type : uint8_t { DIRECTIONAL, POINT, SPOT };
+        Type type = Type::POINT;
+        Vector3 position;
+        Vector3 direction = Vector3(0.0f, 0.0f, -1.0f);  // where it points, unit
+        Vector3 color;                  // linear colour * intensity
+        float range = 0.0f;             // 0: unlimited
+        float innerConeCos = -2.0f;
+        float outerConeCos = -2.0f;
+        bool shadows = true;
+    };
+
+    // A Baked Reflection Probe to capture (R22-R25)
+    struct LightBakeReflectionProbe {
+        Entity entity = 0;
+        Vector3 position;               // world, the capture point
+        int resolution = 128;           // texels a face, a power of two
+        float nearClip = 0.1f;
+        float farClip = 100.0f;
+        bool includeSky = true;
+        uint32_t cullingMask = 0xFFFFFFFFu;
+        Vector3 boxMin;                 // its world influence box (which probe a reflective hit shows)
+        Vector3 boxMax;
+        uint64_t inputsHash = 0;        // stored with its capture (R29)
+    };
+
+    // A Light Probe Group's box (R11)
+    struct LightBakeProbeGroup {
+        Entity entity = 0;
+        Vector3 boxMin;                 // world
+        Vector3 boxMax;
+        float spacing = 1.0f;
+    };
+
     // One submesh of a contributor: its triangles and what its material and flags say
     struct LightBakeSubmesh {
         std::vector<uint32_t> indices;  // 3 a triangle, into the contributor's vertex arrays
@@ -68,6 +131,14 @@ namespace jasperengine::editor {
         // the luminance of the base colour (the factor times the texture's average colour), 0..1:
         // what this surface reflects of a bounce light (R46)
         float albedoLuminance = 0.5f;
+
+        // docs/specs/baked-probes-and-indirect.md R5, R24: the base colour in colour, the emission of a
+        // material whose Emission Global Illumination is Baked (else 0), and the specular inputs
+        Vector3 albedo = Vector3(0.5f, 0.5f, 0.5f);     // linear, 0..1
+        Vector3 emission;                               // linear radiance
+        float metallic = 0.0f;
+        float roughness = 1.0f;
+        std::shared_ptr<const LightBakeColorTexture> colorTexture;   // null: albedo alone
     };
 
     // One mesh with Contribute Baked Lighting on. Each submesh that receives becomes one
@@ -87,6 +158,10 @@ namespace jasperengine::editor {
         // (2^bits of the cook's rule, R17); 0: not quantised (a generated set is 16-bit: 65536).
         // A receiver's square is capped at a quarter of it.
         uint32_t lightmapUvLevels = 0;
+
+        // R24: what a reflection capture sees of it
+        bool renderInProbes = true;
+        uint32_t layerBit = 1u;             // 1 << its layer
 
         std::vector<LightBakeSubmesh> submeshes;
     };
@@ -110,6 +185,22 @@ namespace jasperengine::editor {
         // fit the kept layout.
         std::shared_ptr<const BakedLightingData> previous;
         std::vector<Entity> staleLights;
+
+        // docs/specs/baked-probes-and-indirect.md: the sky, the Light Probe Groups, what reflection
+        // captures see, and what a dirty bake may keep
+        LightBakeSky sky;
+        std::vector<LightBakeProbeGroup> probeGroups;
+        std::vector<LightBakeCaptureLight> captureLights;
+        std::vector<LightBakeReflectionProbe> reflectionProbes;     // the scene's Baked probes, by entity
+        bool captureReflectionProbes = true;    // false: every probe keeps its previous entry (R31)
+        bool reflectionProbesOnly = false;      // R31: the rest of `previous` is kept as it is
+        // R32: the previous indirect layers and probes still match (no contributor, material, ambient
+        // or setting changed), and the probes whose captures still match (by entity)
+        bool keepIndirect = false;
+        std::vector<Entity> freshReflectionProbes;
+        std::vector<BakedContributorHash> materialHashes;   // passed through (R35)
+        uint64_t ambientHash = 0;
+        uint64_t captureHash = 0;
     };
 
 }

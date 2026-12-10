@@ -14,6 +14,11 @@
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "cook/LightBakeCook.h"
+#include "command/type/SetAssetMetaCmd.h"
+#include "component/ReflectionProbeComponent.h"
+#include "texture/TextureImportSettings.h"
+#include "util/FileUtils.h"
+#include "util/PngWriter.h"
 #include "jobs/JobSystem.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "subsystem/RenderSystem.h"
@@ -24,6 +29,8 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <cstring>
+#include <thread>
 
 namespace jasperengine::editor {
 
@@ -75,7 +82,8 @@ namespace jasperengine::editor {
             return !relative.empty() && *relative.begin() != "..";
         }
 
-        // the share of the whole bake each phase takes (R28's fraction); preview bakes no bounce
+        // the share of the whole bake each phase takes (R28's fraction); preview bakes no bounce,
+        // indirect light or probes
         float lbePhaseWeight(LightBakePhase phase, LightBakeQuality quality){
             switch (phase){
                 case LightBakePhase::COLLECT: return 0.05f;
@@ -84,9 +92,17 @@ namespace jasperengine::editor {
                 case LightBakePhase::DEPTH_TILES: return 0.08f;
                 case LightBakePhase::BOUNCE: return quality == LightBakeQuality::FINAL ? 0.25f : 0.0f;
                 case LightBakePhase::WRITE: return 0.05f;
+                case LightBakePhase::INDIRECT: return quality == LightBakeQuality::FINAL ? 0.25f : 0.0f;
+                case LightBakePhase::PROBES: return quality == LightBakeQuality::FINAL ? 0.05f : 0.0f;
+                case LightBakePhase::REFLECTION_PROBES: return 0.1f;
             }
             return 0.0f;
         }
+
+        // the phases in the order a bake runs them (docs/specs/baked-probes-and-indirect.md R30)
+        constexpr LightBakePhase kLbePhaseOrder[LIGHT_BAKE_PHASE_COUNT] = {
+            LightBakePhase::COLLECT, LightBakePhase::PACK, LightBakePhase::DIRECT, LightBakePhase::DEPTH_TILES, LightBakePhase::BOUNCE,
+            LightBakePhase::INDIRECT, LightBakePhase::PROBES, LightBakePhase::WRITE, LightBakePhase::REFLECTION_PROBES};
 
         std::string lbeMegabytes(uint64_t bytes){
             char text[32];
@@ -352,11 +368,15 @@ namespace jasperengine::editor {
         out.phase = run.job ? (LightBakePhase)run.job->phase.load(std::memory_order_relaxed) : LightBakePhase::COLLECT;
         out.phaseFraction = run.job ? std::clamp(run.job->phaseFraction.load(std::memory_order_relaxed), 0.0f, 1.0f) : 0.0f;
         float total = 0.0f, done = 0.0f;
-        for (int p = 0; p < LIGHT_BAKE_PHASE_COUNT; p++){
-            const float weight = lbePhaseWeight((LightBakePhase)p, quality);
+        int current = 0;
+        for (int k = 0; k < LIGHT_BAKE_PHASE_COUNT; k++){
+            if (kLbePhaseOrder[k] == out.phase) current = k;
+        }
+        for (int k = 0; k < LIGHT_BAKE_PHASE_COUNT; k++){
+            const float weight = lbePhaseWeight(kLbePhaseOrder[k], quality);
             total += weight;
-            if (p < (int)out.phase) done += weight;
-            else if (p == (int)out.phase) done += weight * out.phaseFraction;
+            if (k < current) done += weight;
+            else if (k == current) done += weight * out.phaseFraction;
         }
         out.fraction = total > 0.0f ? std::clamp(done / total, 0.0f, 1.0f) : 0.0f;
         out.elapsed = lbeSeconds(run.started);
@@ -461,7 +481,8 @@ namespace jasperengine::editor {
         lightingtransform::updateWorldValues(scene);
         readData(project, *sceneProject, *state);
         const std::vector<Entity> lights = LightBakeCollector::bakedLights(scene);
-        if (LightBakeCollector::contributors(scene).empty()){
+        // (Baked Reflection Probes capture without contributors: they see the sky)
+        if (LightBakeCollector::contributors(scene).empty() && LightBakeCollector::bakedReflectionProbes(scene).empty()){
             return refuse("no_contributors",
                           "no_contributors: no mesh has Contribute Baked Lighting on, so there is nothing to bake. Turn it on for the "
                           "static meshes (Mesh > Lighting > Contribute Baked Lighting; set_properties {entity, values: {\"Mesh\": "
@@ -480,7 +501,10 @@ namespace jasperengine::editor {
         refreshStaleness(*sceneProject, *state);
         const LightBakeStaleness& stale = state->staleness;
         bool dirty = false;
-        if (options.mode == LightBakeRunMode::FULL){
+        if (options.reflectionProbesOnly && state->data){
+            outcome.reason = "the reflection probes alone";
+            dirty = true;
+        }else if (options.mode == LightBakeRunMode::FULL){
             outcome.reason = "a full bake was asked for";
         }else if (!state->data){
             outcome.reason = "the scene has no bake yet";
@@ -501,9 +525,15 @@ namespace jasperengine::editor {
         collectOptions.bakedAt = (int64_t)std::time(nullptr);
         collectOptions.project = project;
         std::shared_ptr<LightBakeInput> input = LightBakeCollector::collect(scene, collectOptions);
+        // docs/specs/baked-probes-and-indirect.md R31, R32: what a dirty bake may keep of the indirect
+        // light, the probes and the reflection captures
+        input->captureReflectionProbes = options.reflectionProbes;
+        input->keepIndirect = stale.indirectReasons == 0;
+        input->freshReflectionProbes = stale.freshReflectionProbes();
         if (dirty){
             input->previous = state->data;
             input->staleLights = stale.retrace();
+            input->reflectionProbesOnly = options.reflectionProbesOnly;
         }
 
         // R20: the receivers' squares, packed before any work (a dirty bake keeps the baked layout)
@@ -544,9 +574,26 @@ namespace jasperengine::editor {
         run->modelSeconds = modelSeconds(texels, traced, finalQuality && input->settings.bounceChannels > 0 ? std::min(bounceLights, traced) : 0,
                                          finalQuality ? bakedlighting::FINAL_SAMPLES : bakedlighting::PREVIEW_SAMPLES, input->settings.bounceSamples,
                                          triangles);
-        run->historyKind = std::string("bake_lighting:") + (dirty ? "dirty" : finalQuality ? "final" : "preview");
+        // docs/specs/baked-probes-and-indirect.md R30: the paths of the indirect light, the probes and
+        // the captures (a typical machine traces about 4 million rays a second a core)
+        {
+            double extra = 0.0;
+            const bool indirect = finalQuality && input->settings.indirect && !(dirty && input->keepIndirect);
+            const double paths = (double)input->settings.skySamples * (double)(1 + input->settings.indirectBounces);
+            if (indirect){
+                const double points = (double)texels / std::max(1.0, std::pow((double)input->settings.texelsPerMeter / (double)input->settings.indirectResolution, 2.0));
+                extra += points * paths / 4.0e6;
+            }
+            if (finalQuality && input->settings.lightProbes != LightProbeBakeMode::OFF && !(dirty && input->keepIndirect))
+                extra += (double)input->settings.maxProbes * 0.25 * paths * 2.0 / 4.0e6;
+            for (const LightBakeReflectionProbe& probe : input->reflectionProbes)
+                extra += 6.0 * (double)probe.resolution * (double)probe.resolution * (1.0 + (double)input->captureLights.size()) *
+                         (double)input->settings.reflectionBounces / 4.0e6;
+            run->modelSeconds += extra / (double)std::max(1u, std::thread::hardware_concurrency());
+        }
+        run->historyKind = std::string("bake_lighting:") + (options.reflectionProbesOnly ? "reflection" : dirty ? "dirty" : finalQuality ? "final" : "preview");
         outcome.estimate = mcp::JobHistory::load(mcp::JobHistory::fileFor(project->getProjectPath())).estimate(run->historyKind, run->modelSeconds, 0);
-        outcome.ran = dirty ? "dirty" : "full";
+        outcome.ran = options.reflectionProbesOnly && dirty ? "reflection_probes" : (dirty ? "dirty" : "full");
         if (estimate) *estimate = outcome.estimate;
 
         run->inputBounds = lbeInputBounds(*input);
@@ -618,6 +665,85 @@ namespace jasperengine::editor {
         return true;
     }
 
+    fs::path LightBakeEditor::reflectionFileOf(Project* project, const SceneProject& sceneProject, Entity probe){
+        // beside the .lightbake: assets/<scene dir>/<SceneName>/ReflectionProbe-<entity>.png
+        return bakeFileOf(project, sceneProject).parent_path() / ("ReflectionProbe-" + std::to_string(probe) + ".png");
+    }
+
+    std::vector<uint8_t> LightBakeEditor::reflectionCross(const LightBakeReflectionCapture& capture, int& width, int& height){
+        // TextureData::splitCubeMapCross's horizontal cross: +X at (2, 1), -X (0, 1), +Y (1, 0), -Y (1, 2),
+        // +Z (1, 1), -Z (3, 1), each face's rows as they are
+        const int size = capture.resolution;
+        width = 4 * size;
+        height = 3 * size;
+        std::vector<uint8_t> pixels((size_t)width * (size_t)height * 4, 0);
+        const int tiles[6][2] = {{2, 1}, {0, 1}, {1, 0}, {1, 2}, {1, 1}, {3, 1}};
+        for (int f = 0; f < 6; f++){
+            if (capture.faces[f].size() != (size_t)size * (size_t)size * 4) continue;
+            for (int y = 0; y < size; y++){
+                std::memcpy(&pixels[((size_t)(tiles[f][1] * size + y) * (size_t)width + (size_t)(tiles[f][0] * size)) * 4],
+                            &capture.faces[f][(size_t)y * (size_t)size * 4], (size_t)size * 4);
+            }
+        }
+        return pixels;
+    }
+
+    bool LightBakeEditor::writeReflectionCaptures(Project* project, SceneProject& sceneProject, LightBakeResult& result, LightBakeOutcome& outcome,
+                                                  std::string& error){
+        AssetDatabase& database = project->getAssetDatabase();
+        for (const LightBakeReflectionCapture& capture : result.reflectionCaptures){
+            const fs::path file = reflectionFileOf(project, sceneProject, capture.entity);
+            if (!lbeInside(file, project->getAssetsPath())){
+                error = "'" + file.generic_string() + "' is outside the assets folder";
+                return false;
+            }
+            int width = 0, height = 0;
+            const std::vector<uint8_t> pixels = reflectionCross(capture, width, height);
+            std::error_code ec;
+            fs::create_directories(file.parent_path(), ec);
+            if (!writePng(file, width, height, 4, pixels.data(), width * 4)){
+                error = "cannot write '" + file.generic_string() + "'";
+                return false;
+            }
+            // imported first: its meta gets the GUID the import settings are written beside
+            if (database.getAssetGuid(file).isNull()) project->onAssetFilesChanged(database.importAssets(file));
+            // its import settings: a cube prefiltered by the cook, its size, half of it off desktop.
+            // Settings a user changed since stay (only the shape and the convolution are required)
+            const fs::path relative = project->normalizeToProjectRelative(file);
+            TextureImportSettings settings;
+            const bool had = TextureImportSettings::load(file.string(), settings);
+            bool write = !had;
+            if (!had){
+                // (the importer's Max Size starts at 32; a smaller capture stays its own size)
+                settings.maxSize = std::max(32, capture.resolution);
+                for (TextureFamily family : {TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}){
+                    TexturePlatformSettings& platform = settings.platforms[(size_t)family];
+                    platform.override = true;
+                    platform.maxSize = std::max(32, capture.resolution / 2);
+                }
+            }
+            if (settings.shape != TextureShape::Cube || settings.convolution != TextureConvolution::Specular){
+                settings.shape = TextureShape::Cube;
+                settings.convolution = TextureConvolution::Specular;
+                write = true;
+            }
+            if (write){
+                SetAssetMetaCmd meta(project, relative, TextureImportSettings::metaKey, settings.serialize());
+                if (!meta.execute()){
+                    error = "cannot write the import settings of '" + file.generic_string() + "'";
+                    return false;
+                }
+            }
+            const std::string assetPath = file.lexically_normal().lexically_relative(project->getAssetsPath().lexically_normal()).generic_string();
+            for (BakedReflectionProbe& entry : result.data.reflectionProbes){
+                if (entry.entity == capture.entity) entry.texture = assetPath;
+            }
+            const uintmax_t bytes = fs::file_size(file, ec);
+            outcome.reflectionFiles.push_back({capture.entity, capture.resolution, assetPath, ec ? 0 : (uint64_t)bytes});
+        }
+        return true;
+    }
+
     void LightBakeEditor::land(Project* project, SceneState& state){
         std::shared_ptr<Run> run = std::move(state.run);
         LightBakeOutcome outcome = run->outcome;
@@ -626,7 +752,7 @@ namespace jasperengine::editor {
         outcome.findings = result.findings;
         // a dirty attempt: the baker says whether it kept the layout, or why it ran in full
         if (outcome.ran == "dirty" && !result.report.reason.empty()) outcome.reason = result.report.reason;
-        if (result.ok()) outcome.ran = result.report.ranDirty ? "dirty" : "full";
+        if (result.ok() && outcome.ran != "reflection_probes") outcome.ran = result.report.ranDirty ? "dirty" : "full";
         SceneProject* sceneProject = project->getScene(state.sceneId);
         const bool open = sceneProject && sceneProject->scene == run->scene && state.scene == run->scene;
 
@@ -636,7 +762,8 @@ namespace jasperengine::editor {
             outcome.error = "the bake was cancelled; nothing changed";
         }else if (!result.ok()){
             outcome.errorCode = result.error == LightBakeError::ATLAS_FULL ? "atlas_full"
-                              : result.error == LightBakeError::INVALID_INPUT ? "invalid_input" : "bake_failed";
+                              : result.error == LightBakeError::INVALID_INPUT ? "invalid_input"
+                              : result.error == LightBakeError::PROBES_OVER_MAX ? "probes_over_max" : "bake_failed";
             outcome.error = result.message;
         }else if (!open){
             outcome.errorCode = "scene_closed";
@@ -645,9 +772,21 @@ namespace jasperengine::editor {
             outcome.errorCode = "playing";
             outcome.error = "the scene entered Play mode during the bake: nothing was written; bake again in edit mode";
         }else{
+            // docs/specs/baked-probes-and-indirect.md R26: each capture as a cube texture, before the
+            // .lightbake that names it
+            std::string error;
+            if (!writeReflectionCaptures(project, *sceneProject, result, outcome, error)){
+                outcome.errorCode = "save_failed";
+                outcome.error = "the lighting was baked but a reflection probe's texture was not saved: " + error +
+                                "; the scene keeps its previous bake";
+                outcome.seconds = lbeSeconds(run->started);
+                keep(state, run->sceneName, outcome);
+                for (DoneFn& callback : run->callbacks) callback(outcome);
+                return;
+            }
+            result.data.bakeSeconds = lbeSeconds(run->started);
             // R29: write, import for the GUID, point the scene at it
             const fs::path file = bakeFileOf(project, *sceneProject);
-            std::string error;
             AssetRef ref;
             if (!lbeInside(file, project->getAssetsPath())){
                 error = "'" + file.generic_string() + "' is outside the assets folder";
@@ -677,6 +816,24 @@ namespace jasperengine::editor {
                 outcome.memory = LightBakeMemory{memory, memory, memory};
                 outcome.file = ref.path;
                 outcome.ok = true;
+                // R26: the probes take their cubes (not an undo step, as the .lightbake reference)
+                for (const BakedReflectionProbe& baked : result.data.reflectionProbes){
+                    ReflectionProbeComponent* probe = scene.findComponent<ReflectionProbeComponent>(baked.entity);
+                    if (!probe || baked.texture.empty()) continue;
+                    const Guid guid = project->getAssetDatabase().getAssetGuid(project->getAssetsPath() / FileUtils::pathFromUtf8(baked.texture));
+                    if (probe->bakedTexture.getPath(0) == baked.texture && probe->bakedTexture.getPathGuid(0) == guid){
+                        // the same file with new pixels: its maps are made again
+                        probe->bakedTexture.invalidateRender();
+                    }else{
+                        Texture texture;
+                        texture.setCubeMap(baked.texture);
+                        texture.setPathGuid(0, guid);
+                        probe->bakedTexture = texture;
+                        sceneProject->isModified = true;
+                    }
+                    probe->needUpdate = true;
+                    probe->captureRevision++;
+                }
                 setData(state, std::make_shared<const BakedLightingData>(std::move(result.data)), ref.path);
                 state.bakedBounds = std::move(run->inputBounds);
                 refreshStaleness(*sceneProject, state);
@@ -726,7 +883,10 @@ namespace jasperengine::editor {
             for (SceneProject& sceneProject : project->getScenes()){
                 if (!sceneProject.scene || sceneProject.playState != ScenePlayState::STOPPED) continue;
                 const bool known = scenes.count(sceneProject.id) > 0;
-                if (!known && sceneProject.scene->getBakedLighting().empty() && LightBakeCollector::bakedLights(*sceneProject.scene).empty()) continue;
+                const Scene& scene = *sceneProject.scene;
+                const bool wanted = !scene.getBakedLighting().empty() || !LightBakeCollector::bakedLights(scene).empty() || scene.getBakeIndirect() ||
+                                    scene.getBakeLightProbes() != 0 || !LightBakeCollector::bakedReflectionProbes(scene).empty();
+                if (!known && !wanted) continue;
                 SceneState* state = stateOf(project, sceneProject.id);
                 readData(project, sceneProject, *state);
                 if (!state->checked || lbeSeconds(state->checkedAt) >= kLightBakeCheckSeconds) refreshStaleness(sceneProject, *state);

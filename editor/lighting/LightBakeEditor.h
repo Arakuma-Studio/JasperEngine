@@ -82,6 +82,14 @@ namespace jasperengine::editor {
         double seconds = 0.0;           // from start to landing
         std::string file;               // the .lightbake, assets-relative
         mcp::JobEstimate estimate;      // given at start
+        // docs/specs/baked-probes-and-indirect.md R54: each reflection probe captured, its cube texture
+        struct ReflectionFile {
+            Entity entity = NULL_ENTITY;
+            int resolution = 0;
+            std::string file;           // assets-relative
+            uint64_t bytes = 0;
+        };
+        std::vector<ReflectionFile> reflectionFiles;
     };
 
     struct LightBakeProgress {
@@ -102,6 +110,10 @@ namespace jasperengine::editor {
             LightBakeRunMode mode = LightBakeRunMode::DIRTY;
             LightBakeQuality quality = LightBakeQuality::FINAL;
             DoneFn onDone;              // on the main thread, once it ended (landed, failed or cancelled)
+            // docs/specs/baked-probes-and-indirect.md R31: capture the Baked Reflection Probes (false
+            // keeps each one's previous capture), or capture them alone keeping the rest of the bake
+            bool reflectionProbes = true;
+            bool reflectionProbesOnly = false;
             // R18: how long a start waits for its contributors to finish loading before it fails
             double readyTimeoutSeconds = 120.0;
         };
@@ -150,6 +162,10 @@ namespace jasperengine::editor {
 
         // The file a bake of the scene writes (absolute)
         static std::filesystem::path bakeFileOf(Project* project, const SceneProject& sceneProject);
+        // The cube texture a Baked Reflection Probe's capture is written to (absolute, R26)
+        static std::filesystem::path reflectionFileOf(Project* project, const SceneProject& sceneProject, Entity probe);
+        // R26: the capture as a 4:3 cross of its six faces (RGBA8 rows), what reflectionFileOf holds
+        static std::vector<uint8_t> reflectionCross(const LightBakeReflectionCapture& capture, int& width, int& height);
         // The cost model of S99 R13 (seconds of a typical machine): the texels times the lights each
         // traces, the bounce gather at a quarter resolution, and the occluder tree
         static double modelSeconds(uint64_t texels, size_t lights, size_t bounceLights, int samples, int bounceSamples, uint64_t triangles);
@@ -190,6 +206,10 @@ namespace jasperengine::editor {
         void setData(SceneState& state, std::shared_ptr<const BakedLightingData> data, const std::string& path);
         bool clear(Project* project, SceneProject& sceneProject, SceneState& state, LightBakeOutcome& outcome);
         void land(Project* project, SceneState& state);
+        // R26: the run's reflection captures written as cube textures with their import settings, and
+        // their paths into the data
+        bool writeReflectionCaptures(Project* project, SceneProject& sceneProject, LightBakeResult& result, LightBakeOutcome& outcome,
+                                     std::string& error);
         // the snapshot and the job of a start whose contributors are ready; `deferred`: after a wait
         // (a refusal then reaches the callbacks)
         bool begin(Project* project, SceneProject* sceneProject, SceneState* state, const StartOptions& options,

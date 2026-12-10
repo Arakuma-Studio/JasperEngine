@@ -17,6 +17,8 @@
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/PositionTweenComponent.h"
+#include "component/ReflectionProbeComponent.h"
+#include "texture/TextureImportSettings.h"
 #include "component/Transform.h"
 #include "cook/LightBakeCook.h"
 #include "lighting/BakedLightingRuntime.h"
@@ -716,6 +718,199 @@ TEST_F(LightBakeEditorTest, BuildShipsStaleLightWithoutBakedData){
 
 // AC17, R50-R52: each code fires on a scene made for it, with its severity, a message and a fix
 // naming a control and a tool call
+// ---- docs/specs/baked-probes-and-indirect.md AC12-AC14: the editor's side of Baked Indirect, light
+// probes and Baked Reflection Probes
+
+namespace {
+
+    Entity addBakedProbe(Scene& scene, const char* name, const Vector3& position){
+        const Entity entity = scene.createEntity();
+        scene.setEntityName(entity, name);
+        Transform transform;
+        transform.position = position;
+        scene.addComponent<Transform>(entity, transform);
+        ReflectionProbeComponent probe;
+        probe.mode = ReflectionProbeMode::BAKED;
+        probe.resolution = 16;
+        probe.boxSize = Vector3(4, 4, 4);
+        scene.addComponent<ReflectionProbeComponent>(entity, probe);
+        return entity;
+    }
+
+    // the indirect layer of every page, as bytes
+    std::vector<uint8_t> indirectBytes(const BakedLightingData& data){
+        std::vector<uint8_t> out;
+        if (!data.hasIndirect()) return out;
+        const size_t layerBytes = (size_t)data.pageSize * (size_t)data.pageSize * 4;
+        for (int page = 0; page < data.pageCount; page++){
+            const auto begin = data.layers.begin() + (std::ptrdiff_t)((size_t)data.indirectLayer(page) * layerBytes);
+            out.insert(out.end(), begin, begin + (std::ptrdiff_t)layerBytes);
+        }
+        return out;
+    }
+
+}
+
+// AC12, R26: a Baked probe's capture is written as a cube texture with its import settings (Cube,
+// Specular, its size, half of it off desktop), named in the .lightbake and set as the probe's texture
+TEST_F(LightBakeEditorTest, BakedProbeWritesCubeAndMeta){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity probe = addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    const LightBakeOutcome outcome = bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL);
+    ASSERT_TRUE(outcome.ok) << outcome.error;
+    ASSERT_EQ(outcome.reflectionFiles.size(), 1u);
+    const fs::path file = LightBakeEditor::reflectionFileOf(project.get(), *sceneProject, probe);
+    ASSERT_TRUE(fs::exists(file));
+    TextureImportSettings settings;
+    fs::path meta = file;
+    meta += ".meta";
+    const std::vector<uint8_t> metaBytes = fileBytes(meta);
+    ASSERT_TRUE(TextureImportSettings::load(file.string(), settings)) << std::string(metaBytes.begin(), metaBytes.end());
+    EXPECT_EQ(settings.shape, TextureShape::Cube);
+    EXPECT_EQ(settings.convolution, TextureConvolution::Specular);
+    EXPECT_EQ(settings.maxSize, 32) << "the probe's 16, at least the importer's 32";
+    EXPECT_TRUE(settings.platforms[(size_t)TextureFamily::Web].override);
+    EXPECT_EQ(settings.platforms[(size_t)TextureFamily::Web].maxSize, 32) << "half of it, at least 32";
+    const std::string assetPath = file.lexically_normal().lexically_relative(project->getAssetsPath().lexically_normal()).generic_string();
+    ASSERT_TRUE(data());
+    ASSERT_EQ(data()->reflectionProbes.size(), 1u);
+    EXPECT_EQ(data()->reflectionProbes[0].texture, assetPath);
+    EXPECT_EQ(scene->getComponent<ReflectionProbeComponent>(probe).bakedTexture.getPath(0), assetPath);
+    const LightBakeStaleness* stale = editor().staleness(project.get(), sceneProject->id, true);
+    ASSERT_NE(stale, nullptr);
+    ASSERT_NE(stale->findReflectionProbe(probe), nullptr);
+    EXPECT_EQ(stale->findReflectionProbe(probe)->reasons, 0u) << "baked";
+}
+
+// AC12, R27: a cancelled bake leaves a probe's texture and its reference as they were
+TEST_F(LightBakeEditorTest, CancelKeepsProbeTextures){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity probe = addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    const fs::path file = LightBakeEditor::reflectionFileOf(project.get(), *sceneProject, probe);
+    const std::vector<uint8_t> bytes = fileBytes(file);
+    ASSERT_FALSE(bytes.empty());
+    moveTo(*scene, probe, Vector3(1, 1, 0));
+    LightBakeEditor::StartOptions options;
+    options.mode = LightBakeRunMode::FULL;
+    ASSERT_TRUE(editor().start(project.get(), sceneProject->id, options));
+    EXPECT_TRUE(editor().cancel(sceneProject->id));
+    editor().wait(project.get(), sceneProject->id);
+    EXPECT_EQ(fileBytes(file), bytes);
+    EXPECT_FALSE(scene->getComponent<ReflectionProbeComponent>(probe).bakedTexture.empty());
+}
+
+// AC13, R35: a bake of Mixed lights alone is not reported stale by the indirect light's or the
+// probes' checks; turning Baked Indirect on stales the indirect light, never the lights
+TEST_F(LightBakeEditorTest, OldBakeStaysFresh){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity lamp = addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    const LightBakeStaleness* stale = editor().staleness(project.get(), sceneProject->id, true);
+    ASSERT_NE(stale, nullptr);
+    EXPECT_FALSE(stale->indirectWanted);
+    EXPECT_EQ(stale->indirectReasons, 0u);
+    EXPECT_FALSE(hasCode(*editor().findings(project.get(), sceneProject->id, true), "indirect_stale"));
+    scene->setBakeIndirect(true);
+    stale = editor().staleness(project.get(), sceneProject->id, true);
+    EXPECT_TRUE(stale->indirectWanted);
+    EXPECT_NE(stale->indirectReasons, 0u);
+    ASSERT_NE(status(lamp), nullptr);
+    EXPECT_EQ(status(lamp)->state, LightBakeState::BAKED) << "the new settings never stale a light";
+}
+
+// AC13, R35, R36: a material's colour or the ambient changing stales the indirect light, not the lights
+TEST_F(LightBakeEditorTest, MaterialChangeStalesIndirect){
+    const Entity floor = addFloor(*scene, 16.0f, 4.0f);
+    const Entity lamp = addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    scene->setBakeIndirect(true);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    EXPECT_EQ(editor().staleness(project.get(), sceneProject->id, true)->indirectReasons, 0u);
+    scene->getComponent<MeshComponent>(floor).submeshes[0].material.baseColorFactor = Vector4(1, 0, 0, 1);
+    const LightBakeStaleness* stale = editor().staleness(project.get(), sceneProject->id, true);
+    EXPECT_NE(stale->indirectReasons & INDIRECT_STALE_MATERIAL_CHANGED, 0u);
+    EXPECT_EQ(status(lamp)->state, LightBakeState::BAKED);
+    EXPECT_TRUE(hasCode(*editor().findings(project.get(), sceneProject->id, true), "indirect_stale"));
+}
+
+TEST_F(LightBakeEditorTest, AmbientChangeStalesIndirect){
+    addFloor(*scene, 16.0f, 4.0f);
+    scene->setBakeIndirect(true);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    EXPECT_EQ(editor().staleness(project.get(), sceneProject->id, true)->indirectReasons, 0u);
+    scene->setGlobalIllumination(scene->getGlobalIlluminationIntensity() * 2.0f + 0.5f);
+    EXPECT_NE(editor().staleness(project.get(), sceneProject->id, true)->indirectReasons & INDIRECT_STALE_AMBIENT_CHANGED, 0u);
+}
+
+// AC13, R29: a Baked probe moved since its capture, and one whose lights changed, are stale
+TEST_F(LightBakeEditorTest, ProbeMovedIsStale){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity probe = addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    moveTo(*scene, probe, Vector3(0.5f, 1, 0));
+    const LightBakeStaleness* stale = editor().staleness(project.get(), sceneProject->id, true);
+    ASSERT_NE(stale->findReflectionProbe(probe), nullptr);
+    EXPECT_NE(stale->findReflectionProbe(probe)->reasons & REFLECTION_STALE_PROBE_MOVED, 0u);
+    EXPECT_TRUE(hasCode(*editor().findings(project.get(), sceneProject->id, true), "reflection_probe_stale"));
+}
+
+TEST_F(LightBakeEditorTest, LightChangeStalesReflectionProbes){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity lamp = addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    const Entity probe = addBakedProbe(*scene, "Probe", Vector3(0, 1, 0));
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    scene->getComponent<LightComponent>(lamp).resolvedColor = Vector3(1, 0, 0);
+    const LightBakeStaleness* stale = editor().staleness(project.get(), sceneProject->id, true);
+    EXPECT_NE(stale->findReflectionProbe(probe)->reasons & REFLECTION_STALE_LIGHTING_CHANGED, 0u);
+    EXPECT_EQ(status(lamp)->state, LightBakeState::BAKED) << "a colour is free for the light's own bake";
+}
+
+// AC14, R32: a dirty bake after moving a light keeps the indirect layers byte for byte; a material
+// change makes it a full bake
+TEST_F(LightBakeEditorTest, DirtyKeepsIndirectWhenOnlyLightsChanged){
+    addFloor(*scene, 16.0f, 4.0f);
+    const Entity lamp = addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    scene->setBakeIndirect(true);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    const std::vector<uint8_t> before = indirectBytes(*data());
+    ASSERT_FALSE(before.empty());
+    moveTo(*scene, lamp, Vector3(-1.5f, 1.5f, 0));
+    const LightBakeOutcome dirty = bake(LightBakeRunMode::DIRTY, LightBakeQuality::FINAL);
+    ASSERT_TRUE(dirty.ok) << dirty.error;
+    EXPECT_EQ(dirty.ran, "dirty") << dirty.reason;
+    EXPECT_TRUE(dirty.report.indirectKept);
+    EXPECT_EQ(indirectBytes(*data()), before);
+}
+
+TEST_F(LightBakeEditorTest, MaterialChangeRunsFull){
+    const Entity floor = addFloor(*scene, 16.0f, 4.0f);
+    addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    scene->setBakeIndirect(true);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL, LightBakeQuality::FINAL).ok);
+    scene->getComponent<MeshComponent>(floor).submeshes[0].material.baseColorFactor = Vector4(0.2f, 0.9f, 0.2f, 1);
+    const LightBakeOutcome outcome = bake(LightBakeRunMode::DIRTY, LightBakeQuality::FINAL);
+    ASSERT_TRUE(outcome.ok) << outcome.error;
+    EXPECT_EQ(outcome.ran, "full");
+    EXPECT_NE(outcome.reason.find("indirect"), std::string::npos) << outcome.reason;
+    EXPECT_TRUE(outcome.report.indirectBaked);
+}
+
+// AC14, R32: with one reflection pass, a dirty bake captures the stale probe alone
+TEST_F(LightBakeEditorTest, StaleReflectionProbeRecapturedAlone){
+    addFloor(*scene, 16.0f, 4.0f);
+    addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    const Entity a = addBakedProbe(*scene, "Probe A", Vector3(-4, 1, 0));
+    addBakedProbe(*scene, "Probe B", Vector3(4, 1, 0));
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    moveTo(*scene, a, Vector3(-3, 1, 0));
+    const LightBakeOutcome outcome = bake(LightBakeRunMode::DIRTY);
+    ASSERT_TRUE(outcome.ok) << outcome.error;
+    EXPECT_EQ(outcome.report.reflectionProbesCaptured, 1u);
+    EXPECT_EQ(outcome.report.reflectionProbesKept, 1u);
+    ASSERT_EQ(data()->reflectionProbes.size(), 2u);
+    for (const BakedReflectionProbe& baked : data()->reflectionProbes) EXPECT_FALSE(baked.texture.empty()) << baked.entity;
+}
+
 TEST(LightBakeFindingsTest, EachCodeFiresAndCarriesAFix){
     struct Case {
         Scene scene;
@@ -811,6 +1006,29 @@ TEST(LightBakeFindingsTest, EachCodeFiresAndCarriesAFix){
             light.bakeMode = LightBakeMode::REALTIME;
             light.effect = LightEffect::STROBE;
         }},
+        // docs/specs/baked-probes-and-indirect.md R36-R39 (AC13)
+        {"indirect_stale", Severity::Warning, [&](Case& c){
+            baked(c);
+            c.staleness.indirectWanted = true;
+            c.staleness.indirectReasons = INDIRECT_STALE_AMBIENT_CHANGED;
+        }},
+        {"reflection_probe_stale", Severity::Warning, [](Case& c){
+            const Entity probe = c.scene.createEntity();
+            c.scene.setEntityName(probe, "Probe");
+            LightBakeReflectionStatus status;
+            status.entity = probe;
+            status.reasons = REFLECTION_STALE_PROBE_MOVED;
+            status.movedBy = 0.5f;
+            c.staleness.reflectionProbes.push_back(status);
+        }},
+        {"probe_coverage_gap", Severity::Warning, [&](Case& c){
+            baked(c);
+            BakedLightProbe far;
+            far.position = Vector3(100, 0, 100);
+            c.data.probes.push_back(far);
+            c.data.probeSpacing = 1.0f;
+        }},
+        {"probes_over_max", Severity::Error, [](Case& c){ c.last.probeGroupsOverMax.push_back(5); }},
     };
     ASSERT_EQ(rows.size(), std::size(LIGHT_BAKE_FINDING_CODES)) << "a row for every code of R52";
     for (size_t i = 0; i < rows.size(); i++){

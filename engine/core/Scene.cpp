@@ -551,6 +551,70 @@ int Scene::getBakeDepthTileSize() const{
     return settings.bakeDepthTileSize;
 }
 
+void Scene::setBakeIndirect(bool indirect){
+    settings.bakeIndirect = indirect;
+}
+
+bool Scene::getBakeIndirect() const{
+    return settings.bakeIndirect;
+}
+
+void Scene::setBakeIndirectBounces(int bounces){
+    settings.bakeIndirectBounces = bakedlighting::snapIndirectBounces(bounces);
+}
+
+int Scene::getBakeIndirectBounces() const{
+    return settings.bakeIndirectBounces;
+}
+
+void Scene::setBakeSkySamples(int samples){
+    settings.bakeSkySamples = bakedlighting::snapSkySamples(samples);
+}
+
+int Scene::getBakeSkySamples() const{
+    return settings.bakeSkySamples;
+}
+
+void Scene::setBakeIndirectResolution(float pointsPerMeter){
+    settings.bakeIndirectResolution = bakedlighting::snapIndirectResolution(pointsPerMeter);
+}
+
+float Scene::getBakeIndirectResolution() const{
+    return settings.bakeIndirectResolution;
+}
+
+void Scene::setBakeLightProbes(int mode){
+    settings.bakeLightProbes = std::clamp(mode, (int)LightProbeBakeMode::OFF, (int)LightProbeBakeMode::AUTO);
+}
+
+int Scene::getBakeLightProbes() const{
+    return settings.bakeLightProbes;
+}
+
+void Scene::setBakeProbeSpacing(float meters){
+    settings.bakeProbeSpacing = bakedlighting::snapProbeSpacing(meters);
+}
+
+float Scene::getBakeProbeSpacing() const{
+    return settings.bakeProbeSpacing;
+}
+
+void Scene::setBakeMaxProbes(int probes){
+    settings.bakeMaxProbes = bakedlighting::snapMaxProbes(probes);
+}
+
+int Scene::getBakeMaxProbes() const{
+    return settings.bakeMaxProbes;
+}
+
+void Scene::setBakeReflectionBounces(int bounces){
+    settings.bakeReflectionBounces = bakedlighting::snapReflectionBounces(bounces);
+}
+
+int Scene::getBakeReflectionBounces() const{
+    return settings.bakeReflectionBounces;
+}
+
 double Scene::getSceneTime() const{
     return Engine::hasPinnedShaderTime() ? Engine::getPinnedShaderTime() : sceneTime;
 }

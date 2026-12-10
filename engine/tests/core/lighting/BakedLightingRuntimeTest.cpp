@@ -12,6 +12,7 @@
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
 #include "lighting/BakedLightingRuntime.h"
+#include "lighting/LightProbes.h"
 #include "object/Light.h"
 #include "object/Mesh.h"
 #include "pool/ShaderPool.h"
@@ -469,6 +470,155 @@ TEST(BakedLightingCore, EngineLoadSkippedWhenTheRuntimeHasData){
     room.scene.getSystem<RenderSystem>()->getShaderVariants(room.floor.getEntity(), keys);
     EXPECT_EQ(room.runtime().getSharedData(), handed);
     EXPECT_EQ(room.runtime().getData()->lights.size(), 2u) << "the file (one light) replaced the editor's data";
+}
+
+// ---- light probes at run time (docs/specs/baked-probes-and-indirect.md R16-R20: AC8, AC9)
+
+namespace {
+
+    BakedLightProbe probeAt(const Vector3& position, float constant, float up = 0.0f, float sky = 1.0f){
+        BakedLightProbe probe;
+        probe.position = position;
+        for (int c = 0; c < 3; c++) probe.sh[c] = Vector4(0.0f, up, 0.0f, constant);
+        probe.skyVisibility = sky;
+        return probe;
+    }
+
+}
+
+// R17: the weights are normalised, a nearer probe weighs more, and the blend is exact at a probe
+TEST(LightProbesTest, BlendWeightsNormaliseAndPreferNear){
+    std::vector<BakedLightProbe> probes = {probeAt(Vector3(0, 0, 0), 1.0f), probeAt(Vector3(2, 0, 0), 3.0f)};
+    lightprobes::Index index;
+    index.build(probes, 2.0f);
+    EXPECT_EQ(index.getReach(), 4.0f);
+    lightprobes::Blend blend;
+    ASSERT_TRUE(index.blend(probes, Vector3(0.5f, 0, 0), blend));
+    ASSERT_EQ(blend.count, 2);
+    EXPECT_NEAR(blend.weights[0] + blend.weights[1], 1.0f, 1e-6f);
+    EXPECT_EQ(blend.probes[0], 0u) << "nearest first";
+    EXPECT_GT(blend.weights[0], blend.weights[1]);
+    EXPECT_GT(blend.sh[0].w, 1.0f);
+    EXPECT_LT(blend.sh[0].w, 2.0f);
+    ASSERT_TRUE(index.blend(probes, Vector3(2, 0, 0), blend));
+    EXPECT_NEAR(blend.sh[0].w, 3.0f, 0.05f) << "at a probe the blend is that probe's, to the softening";
+    // at most PROBE_BLEND_COUNT, the nearest
+    std::vector<BakedLightProbe> many;
+    for (int i = 0; i < 20; i++) many.push_back(probeAt(Vector3(0.1f * (float)i, 0, 0), (float)i));
+    index.build(many, 1.0f);
+    ASSERT_TRUE(index.blend(many, Vector3(0, 0, 0), blend));
+    EXPECT_EQ(blend.count, bakedlighting::PROBE_BLEND_COUNT);
+    for (int k = 0; k < blend.count; k++) EXPECT_EQ(blend.probes[k], (uint32_t)k);
+}
+
+TEST(LightProbesTest, NoProbeInReachFallsBack){
+    std::vector<BakedLightProbe> probes = {probeAt(Vector3(0, 0, 0), 1.0f)};
+    lightprobes::Index index;
+    index.build(probes, 1.0f);
+    lightprobes::Blend blend;
+    EXPECT_FALSE(index.blend(probes, Vector3(2.5f, 0, 0), blend));
+    EXPECT_EQ(blend.count, 0);
+    EXPECT_EQ(blend.sh[0].w, 0.0f);
+}
+
+namespace {
+
+    // the BakedRoom's bake with a probe at (5, 0.5, 5), probes only, and its scene ambient of 0.2
+    struct ProbedRoom : BakedRoom {
+        Mesh mover{&scene};
+        Vector4 ambient[3] = {Vector4(0, 0, 0, 0.2f), Vector4(0, 0, 0, 0.2f), Vector4(0, 0, 0, 0.2f)};
+        ProbedRoom(){
+            data->probes = {probeAt(Vector3(5.0f, 0.5f, 5.0f), 0.05f, 0.02f, 0.25f)};
+            data->probeSpacing = 2.0f;
+            MeshComponent& mesh = mover.getComponent<MeshComponent>();
+            mesh.worldAABB = AABB(Vector3(4.5f, 0.0f, 4.5f), Vector3(5.5f, 1.0f, 5.5f));
+        }
+    };
+
+}
+
+// R16, R18, R20: a mesh that takes probes starts its SH from their blend, flagged as its whole
+// environment with the probes' sky visibility as its specular's scale
+TEST(LightProbesCore, MovingMeshTakesBlendedSh){
+    ProbedRoom room;
+    room.runtime().setData(room.data);
+    MeshLights picked;
+    RenderSystem::bakedObjectAmbient(&room.runtime(), room.mover.getEntity(), room.mover.getComponent<MeshComponent>(), room.ambient, picked);
+    EXPECT_TRUE(picked.environmentFromSh);
+    EXPECT_NEAR(picked.ambientSh[0].w, 0.05f, 1e-5f);
+    EXPECT_NEAR(picked.ambientSh[0].y, 0.02f, 1e-5f);
+    EXPECT_NEAR(picked.specularScale, 0.25f, 1e-5f);
+    // out of every probe's reach: the scene ambient, not flagged
+    room.mover.getComponent<MeshComponent>().worldAABB = AABB(Vector3(40, 0, 40), Vector3(41, 1, 41));
+    RenderSystem::bakedObjectAmbient(&room.runtime(), room.mover.getEntity(), room.mover.getComponent<MeshComponent>(), room.ambient, picked);
+    EXPECT_FALSE(picked.environmentFromSh);
+    EXPECT_EQ(picked.ambientSh[0].w, 0.2f);
+}
+
+TEST(LightProbesCore, OffKeepsSceneAmbient){
+    ProbedRoom room;
+    room.runtime().setData(room.data);
+    room.mover.setLightProbeUsage(LightProbeUsage::OFF);
+    MeshLights picked;
+    RenderSystem::bakedObjectAmbient(&room.runtime(), room.mover.getEntity(), room.mover.getComponent<MeshComponent>(), room.ambient, picked);
+    EXPECT_FALSE(picked.environmentFromSh);
+    EXPECT_EQ(picked.ambientSh[0].w, 0.2f);
+    EXPECT_EQ(picked.specularScale, 1.0f);
+}
+
+// R8, R16: a receiver that samples a bake with indirect layers takes no ambient (the shader adds its
+// baked indirect light) and no probe; one that moved off its place takes the probes again
+TEST(LightProbesCore, ReceiverWithIndirectIgnoresProbes){
+    ProbedRoom room;
+    room.data->indirectLayersPerPage = 1;
+    room.data->indirectScale = 1.0f;
+    room.data->layers.assign((size_t)room.data->layerCount() * 32 * 32 * 4, 255);
+    room.data->probes[0].position = Vector3(0.0f, 0.5f, 0.0f);
+    room.runtime().setData(room.data);
+    const Entity floor = room.floor.getEntity();
+    MeshComponent& mesh = room.floor.getComponent<MeshComponent>();
+    mesh.worldAABB = AABB(Vector3(-1, 0, -1), Vector3(1, 1, 1));
+    ASSERT_TRUE(room.runtime().samplesIndirect(floor));
+    MeshLights picked;
+    RenderSystem::bakedObjectAmbient(&room.runtime(), floor, mesh, room.ambient, picked);
+    EXPECT_TRUE(picked.environmentFromSh);
+    EXPECT_EQ(picked.ambientSh[0].w, 0.0f);
+    BakedLightingRuntime::ReceiverPlacement placement;
+    ASSERT_TRUE(room.runtime().getReceiver(floor, 0, placement));
+    EXPECT_EQ(placement.indirectLayer, room.data->indirectLayer(0));
+    room.floor.getComponent<Transform>().modelMatrix = Matrix4::translateMatrix(3.0f, 0.0f, 0.0f);
+    room.runtime().transformChanged(floor);
+    room.runtime().update();
+    RenderSystem::bakedObjectAmbient(&room.runtime(), floor, mesh, room.ambient, picked);
+    EXPECT_NEAR(picked.ambientSh[0].w, 0.05f, 1e-5f) << "moved: the probes light it";
+}
+
+// R59: a bake with indirect layers and no Mixed light still makes receivers (their variant reads it)
+TEST(LightProbesCore, IndirectAloneMakesReceivers){
+    BakedRoom room;
+    room.data->lights.clear();
+    for (BakedReceiver& receiver : room.data->receivers) receiver.lights.clear();
+    room.data->maskLayersPerPage = 0;
+    room.data->bounceLayersPerPage = 0;
+    room.data->indirectLayersPerPage = 1;
+    room.data->indirectScale = 0.5f;
+    room.data->layers.assign((size_t)room.data->layerCount() * 32 * 32 * 4, 128);
+    room.runtime().setData(room.data);
+    EXPECT_TRUE(room.runtime().isReceiver(room.floor.getEntity(), 0));
+    EXPECT_EQ(room.runtime().receiverField(room.floor.getEntity(), 0), (uint8_t)ShaderPool::BakedLighting::MASKS);
+}
+
+// R42: without probes nothing blends
+TEST(LightProbesCore, SceneWithoutProbesDoesNoWork){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    MeshLights picked;
+    Vector4 ambient[3] = {Vector4(0, 0, 0, 0.2f), Vector4(0, 0, 0, 0.2f), Vector4(0, 0, 0, 0.2f)};
+    RenderSystem::bakedObjectAmbient(&room.runtime(), room.other.getEntity(), room.other.getComponent<MeshComponent>(), ambient, picked);
+    EXPECT_FALSE(picked.environmentFromSh);
+    EXPECT_EQ(room.runtime().getProbeBlends(), 0u);
+    RenderSystem::bakedObjectAmbient(nullptr, room.other.getEntity(), room.other.getComponent<MeshComponent>(), ambient, picked);
+    EXPECT_FALSE(picked.environmentFromSh);
 }
 
 }  // namespace BakedLightingRuntimeTest_cpp

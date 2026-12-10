@@ -29,6 +29,7 @@ namespace jasperengine {
     class Scene;
     struct LightComponent;
     struct MeshComponent;
+    struct ReflectionProbeComponent;
 }
 
 namespace jasperengine::editor {
@@ -79,7 +80,30 @@ namespace jasperengine::editor {
         static LightBakeLight lightInputs(const Scene& scene, Entity entity, const LightComponent& light);
 
         static BakedLightingSettings settingsOf(const Scene& scene);
+        // R30: S105's settings alone (the settings of docs/specs/baked-probes-and-indirect.md stale its
+        // indirect light, probes and reflection probes, never a light: R35)
         static uint64_t settingsHash(const BakedLightingSettings& settings);
+
+        // docs/specs/baked-probes-and-indirect.md R4, R11, R24, R29, R35
+        // A contributor's material inputs (each submesh's base colour, emission and Emission Global
+        // Illumination, metallic and roughness): a change stales the indirect light and the probes
+        static uint64_t materialHash(const MeshComponent& mesh);
+        // The scene's ambient as the bake's sky (mode, colours, intensity, a lighting skybox's image,
+        // colour and rotation)
+        static uint64_t ambientHash(const Scene& scene);
+        // What every reflection capture sees beside the contributors: the lights and the ambient
+        static uint64_t captureHash(const Scene& scene);
+        // A Baked probe's capture inputs (resolution, near and far clip, include sky, culling mask)
+        static uint64_t reflectionInputsHash(int resolution, float nearClip, float farClip, bool includeSky, uint32_t cullingMask);
+        // The scene's Baked Reflection Probes (with a Transform), by entity
+        static std::vector<Entity> bakedReflectionProbes(const Scene& scene);
+        // a probe's resolution as the bake captures it: a power of two from 16 to 512
+        static int captureResolution(unsigned int resolution);
+        // R4: the scene's ambient as the sky's radiance
+        static LightBakeSky skyOf(const Scene& scene);
+        // R55 (get_lighting_info sample_lightmap): the submesh and lightmap UV of the mesh's surface
+        // nearest a world point; false when the mesh has no triangle with a second UV set
+        static bool lightmapUvAt(const Scene& scene, Entity entity, const Vector3& world, uint32_t& submesh, Vector2& uv, float* distance = nullptr);
         // R30, in the two halves the header describes
         static uint64_t contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh);
         // Scale In Lightmap as it applies to a contributor (its switch owner's)

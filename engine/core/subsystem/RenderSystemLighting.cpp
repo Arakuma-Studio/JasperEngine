@@ -506,9 +506,11 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
             tiledObjectLightsBlock.counts.z = (float)layer;
             const TiledLightsView* tiles = ps().tiledLights.get();
             tiledObjectLightsBlock.counts.w = (tiles && tiles->masks) ? 1.0f : 0.0f;
-            // the lights over the cap are the tiles' now: the scene ambient alone
+            // the lights over the cap are the tiles' now: the object's ambient alone (the scene's, or
+            // docs/specs/baked-probes-and-indirect.md R18's light probes or none)
+            const bool shEnvironment = mesh.lights.epoch != 0 && mesh.lights.environmentFromSh;
             for (int c = 0; c < 3; c++)
-                tiledObjectLightsBlock.sh[c] = lightListAmbientSH[c];
+                tiledObjectLightsBlock.sh[c] = shEnvironment ? mesh.lights.ambientSh[c] : lightListAmbientSH[c];
             if (tiles && tiles->uploaded){
                 tiledObjectLightsBlock.tileGrid = tiles->tileGrid;
                 tiledObjectLightsBlock.tileCount = tiles->tileCount;
@@ -517,6 +519,9 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
                 tiledObjectLightsBlock.tileGrid = Vector4(0.0f, 0.0f, 65536.0f, 65536.0f);
                 tiledObjectLightsBlock.tileCount = Vector4(1.0f, 1.0f, 0.0f, 0.0f);
             }
+            // R20: tileCount.zw are the Tiled form's counts.zw (includes/lights.glsl objectEnvironment)
+            tiledObjectLightsBlock.tileCount.z = shEnvironment ? 1.0f : 0.0f;
+            tiledObjectLightsBlock.tileCount.w = shEnvironment ? 1.0f - mesh.lights.specularScale : 0.0f;
         }else{
             buildObjectLights(mesh, properties, objectLightsBlock);
         }

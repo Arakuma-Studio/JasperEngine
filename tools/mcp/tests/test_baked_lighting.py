@@ -4,7 +4,8 @@ until the patterns land), creates a preset's light on the surface under the Scen
 and applies one to a light, each one undo step, and an unknown id lists the ids; get_lighting_info's
 sample_effect gives min < max for a candle and min == max without an effect, without Play, and a 30 Hz
 strobe gets the effect_flash_rate finding with its fix; GameObject > Light > Presets runs the same
-command. The bake tools join this file with M2.
+command. The bake tools join this file with M2; baked indirect light, light probes and Baked Reflection Probes
+(docs/specs/baked-probes-and-indirect.md) join the room's tests.
 """
 
 from __future__ import annotations
@@ -273,6 +274,70 @@ async def test_play_demotes_a_moved_baked_light(ed: Editor):
         ed.check(demoted, f"a light_demoted finding: {info['findings']}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_indirect_probes_and_baked_reflection_probe(ed: Editor):
+    """docs/specs/baked-probes-and-indirect.md AC17, AC18: the open room bakes the sky's indirect light, light
+    probes and a Baked Reflection Probe in one bake; get_lighting_info samples them; a moved probe is stale
+    and mode reflection_probes recaptures it alone; a mesh far from every probe is a coverage gap"""
+    r = await room(ed)
+    probe = (await ed.call("create_entity", scene=r["scene"], type="reflection_probe", name="Room Probe", position=[0, 1.5, 0]))["entity_id"]
+    await ed.call("set_properties", scene=r["scene"], entity=probe, values={"reflectionprobe": {"mode": "baked"}})
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    stale = [f for f in info["findings"] if f["code"] == "reflection_probe_stale"]
+    ed.check(stale and "not_baked" in stale[0]["details"]["reasons"], f"an unbaked Baked probe: {info['findings']}")
+    ed.check("bake_lighting" in info.get("next", ""), f"next names the bake: {info.get('next')}")
+
+    baked = await ed.call("bake_lighting", scene=r["scene"], mode="full",
+                          settings={"indirect": True, "light_probes": "auto", "probe_spacing": 2, "sky_samples": 64}, timeout_seconds=600)
+    ed.check_eq(baked["status"], "succeeded")
+    ed.check(baked["indirect"]["baked"] and baked["indirect"]["layers"] >= 1, f"the indirect layers: {baked['indirect']}")
+    ed.check(baked["probes"]["kept"] > 0, f"probes kept: {baked['probes']}")
+    ed.check_eq(baked["reflection_probes"]["captured"], 1, f"the probe captured: {baked['reflection_probes']}")
+    ed.check_eq(len(baked["reflection_probes"]["files"]), 1)
+
+    info = await ed.call("get_lighting_info", scene=r["scene"], sample_probe={"position": [0, 1, 0]},
+                         sample_lightmap={"entity": r["meshes"][0], "position": [0, 0, 0]})
+    block = info["scene"]
+    ed.check(block["indirect"]["baked"] and block["probes"]["count"] > 0, f"the scene block: {block}")
+    ed.check(block["bake_seconds"] >= 0 and "memory_budget" in block, f"time and budget: {block}")
+    ed.check([p["baked"] for p in block["reflection_probes"]] == [True], f"the probe is baked: {block['reflection_probes']}")
+    probe_sample = info["probe_sample"]
+    ed.check(probe_sample["in_reach"] and 0.0 < probe_sample["sky_visibility"] <= 1.0, f"the probes' blend: {probe_sample}")
+    lightmap = info["lightmap_sample"]
+    ed.check(lightmap["indirect"] is not None and max(lightmap["indirect"]) > 0.0, f"the floor's indirect texel: {lightmap}")
+    ed.check(0.0 < lightmap["sky_visibility"] < 1.0, f"the walls hide part of the sky: {lightmap}")
+    ed.check(not [f for f in info["findings"] if f["code"] in ("indirect_stale", "reflection_probe_stale")], f"fresh: {info['findings']}")
+    lua = await ed.call("eval_lua", scene=r["scene"], allow_edit_mode=True,
+                        code="local v = LightProbes.sample(scene, Vector3(0, 1, 0)) return LightProbes.count(scene), v.x + v.y + v.z")
+    ed.check(lua["values"][0] == block["probes"]["count"] and lua["values"][1] > 0.0, f"Lua samples the same probes: {lua['values']}")
+
+    await ed.call("set_properties", scene=r["scene"], entity=probe, values={"transform": {"position": [2, 1.5, 0]}})
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    stale = [f for f in info["findings"] if f["code"] == "reflection_probe_stale"]
+    ed.check(stale and "probe_moved" in stale[0]["details"]["reasons"], f"a moved probe is stale: {info['findings']}")
+    again = await ed.call("bake_lighting", scene=r["scene"], mode="reflection_probes", timeout_seconds=300)
+    ed.check_eq(again["ran"], "reflection_probes", f"the probe alone: {again}")
+    ed.check_eq(again["reflection_probes"]["captured"], 1)
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    ed.check(info["scene"]["indirect"]["baked"], "the indirect light stays")
+    ed.check(not [f for f in info["findings"] if f["code"] == "reflection_probe_stale"], f"fresh again: {info['findings']}")
+
+    far = (await ed.call("create_entity", scene=r["scene"], type="cube", name="Far Crate", position=[60, 0.5, 0]))["entity_id"]
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    gap = [f for f in info["findings"] if f["code"] == "probe_coverage_gap"]
+    ed.check(gap and far in [m["entity"] for m in gap[0]["details"]["meshes"]], f"the far crate has no probe: {info['findings']}")
+    ed.check_eq(gap[0]["fix"]["tool"], "create_entity")
+    await ed.call("delete_entities", scene=r["scene"], entities=[far])
+
+    # R50's draw mode, with probes baked: it draws something else than Shaded
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "shaded"})
+    shaded = await ed.screenshot("scene", max_width=320)
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "light_probes"})
+    shot = await ed.screenshot("scene", max_width=320)
+    # (thin circles: every pixel compared)
+    ed.check(image_difference(shaded, shot, step=1) > 0.2, "light_probes differs from Shaded")
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "shaded"})
 
 
 async def test_cli_bake_wait_job(ed: Editor):

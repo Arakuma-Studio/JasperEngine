@@ -6,7 +6,9 @@
 // conventions: what the baker writes), with and without shadow-casting lights, eight at once, two
 // receivers of one mesh, a receiver at LOD 1, the bounce light, and a scene without a bake drawing
 // what it drew. Goldens in engine/tests/core/golden/ (JASPER_TEST_UPDATE_GOLDEN=1 rewrites them
-// on glcore; Vulkan matches the same images).
+// on glcore; Vulkan matches the same images). And docs/specs/baked-probes-and-indirect.md AC9, AC10,
+// AC12: a receiver's baked indirect light and sky visibility, light probes lighting moving meshes,
+// and a Baked Reflection Probe bound from its texture with no capture.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -27,6 +29,11 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/AtmosphereRenderer.h"
 #include "object/environment/Fog.h"
+#include "object/environment/ReflectionProbe.h"
+#include "component/ReflectionProbeComponent.h"
+#include "lighting/LightProbes.h"
+#include "TempDir.h"
+#include "stb_image_write.h"
 #include "texture/TexturePrepare.h"
 
 #include "sokol_gfx.h"
@@ -181,6 +188,26 @@ namespace {
                     data->depth[(size_t)j * (size_t)(size + 2) + (size_t)i] = floatToHalf(value);
                 }
             }
+        }
+
+        // docs/specs/baked-probes-and-indirect.md R7: an indirect layer of the page (made on the first
+        // call), its light and sky visibility at each texel of the receiver
+        void indirect(int index, float scale, const std::function<Vector3(float u, float v)>& light,
+                      const std::function<float(float u, float v)>& visibility){
+            if (data->indirectLayersPerPage == 0){
+                data->indirectLayersPerPage = 1;
+                data->layers.resize((size_t)data->layerCount() * data->pageSize * data->pageSize * 4, 0);
+            }
+            data->indirectScale = scale;
+            const size_t layer = (size_t)data->indirectLayer(data->receivers[(size_t)index].page) * data->pageSize * data->pageSize;
+            each(index, [&](float u, float v, size_t texel){
+                const Vector3 rgb = light(u, v);
+                uint8_t* t = &data->layers[(layer + texel) * 4];
+                t[0] = bakedlighting::encodeIndirect(rgb.x, scale);
+                t[1] = bakedlighting::encodeIndirect(rgb.y, scale);
+                t[2] = bakedlighting::encodeIndirect(rgb.z, scale);
+                t[3] = bakedlighting::encodeVisibility(visibility(u, v));
+            });
         }
 
         void bounce(int index, int channel, float scale, const std::function<float(float u, float v)>& factor){
@@ -1219,6 +1246,224 @@ TEST_F(LightPatternsGpu, EachPatternDraws){
         EXPECT_GOLDEN(std::string("light_pattern_") + names[pattern]);
         EXPECT_GT(darkerPixels(shot(), plain, 10), 1000u) << names[pattern] << " draws the plain light";
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// ---- docs/specs/baked-probes-and-indirect.md AC9, AC10, AC12
+
+class BakedIndirectGpu : public BakedLightingGpu {};
+
+namespace {
+
+    // the floor of the room as a receiver of an indirect bake alone (no Mixed light, no light at all)
+    std::shared_ptr<BakedLightingData> indirectFloorBake(Mesh& floor, const std::function<Vector3(float, float)>& light,
+                                                         const std::function<float(float, float)>& visibility){
+        HandBake bake(ROOM_PAGE, 0, 0);
+        const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
+        bake.indirect(receiver, 1.0f, light, visibility);
+        return bake.data;
+    }
+
+    // the mean of the largest channel difference over the pixels whose luma differs from the
+    // background's (the floor), out of 255
+    double floorDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, const std::vector<uint8_t>& background){
+        double sum = 0.0;
+        size_t count = 0;
+        for (size_t p = 0; p * 4 < a.size(); p++){
+            bool floor = false;
+            for (int c = 0; c < 3; c++) floor = floor || std::abs((int)background[p * 4 + c] - (int)a[p * 4 + c]) > 2;
+            if (!floor) continue;
+            int largest = 0;
+            for (int c = 0; c < 3; c++) largest = std::max(largest, std::abs((int)a[p * 4 + c] - (int)b[p * 4 + c]));
+            sum += largest;
+            count++;
+        }
+        return count ? sum / (double)count : 255.0;
+    }
+
+    void writeFacePng(const std::string& path, uint8_t r, uint8_t g, uint8_t b){
+        std::vector<uint8_t> pixels(16 * 16 * 4);
+        for (size_t i = 0; i < pixels.size(); i += 4){
+            pixels[i] = r;
+            pixels[i + 1] = g;
+            pixels[i + 2] = b;
+            pixels[i + 3] = 255;
+        }
+        ASSERT_TRUE(stbi_write_png(path.c_str(), 16, 16, 4, pixels.data(), 16 * 4)) << path;
+    }
+
+}
+
+// R7, R8, R21: a receiver lit by its baked indirect light alone, in a scene with no light: red on its
+// -x half, near black on its +x half, where the scene ambient would light it grey
+TEST_F(BakedIndirectGpu, IndirectRoom){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    floor.setColor(1.0f, 1.0f, 1.0f);
+    // the red control: the scene ambient alone (no bake; lit with no light, as the bake draws it)
+    scene.setLightState(LightState::ON);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> ambient = shot();
+    scene.getBakedLightingRuntime().setData(indirectFloorBake(floor,
+        [](float u, float){ return u < 0.5f ? Vector3(0.6f, 0.08f, 0.08f) : Vector3(0.01f, 0.01f, 0.02f); },
+        [](float, float){ return 1.0f; }));
+    ASSERT_TRUE(render());
+    EXPECT_EQ(ShaderPool::getBakedLighting(meshOf(floor).submeshes[0].shaderProperties), ShaderPool::BakedLighting::MASKS);
+    EXPECT_GOLDEN("baked_indirect_room");
+    const std::vector<uint8_t> image = shot();
+    const size_t left = pixelAt(200, 220), right = pixelAt(440, 220);
+    EXPECT_GT(image[left * 4], image[left * 4 + 2] + 40) << "the -x half takes the red indirect light";
+    EXPECT_LT(luma(image, right) + 10, luma(ambient, right)) << "the +x half is darker than the scene ambient made it";
+    EXPECT_LE(std::abs((int)ambient[left * 4] - (int)ambient[left * 4 + 2]), 4) << "without the bake the floor is grey";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R8: a baked indirect light equal to the scene ambient draws the floor as the scene ambient does
+TEST_F(BakedIndirectGpu, IndirectMatchesSceneAmbient){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    // lit with no light: the control shows the scene ambient (Auto would draw a scene without lights unlit)
+    scene.setLightState(LightState::ON);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> ambient = shot();
+    const Vector3 sceneAmbient = scene.getGlobalIlluminationColorLinear() * scene.getGlobalIlluminationIntensity();
+    scene.getBakedLightingRuntime().setData(indirectFloorBake(floor, [sceneAmbient](float, float){ return sceneAmbient; },
+                                                              [](float, float){ return 1.0f; }));
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> baked = shot();
+    // the background: the floor moved out of view
+    floor.setPosition(0.0f, -100.0f, 0.0f);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> background = shot();
+    EXPECT_LT(floorDifference(baked, ambient, background), 2.0) << "the same light, the same pixels (8-bit storage aside)";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R8: the environment specular (here a Static probe's reflection) is scaled by the sky visibility: a
+// metal floor whose -x half sees no sky reflects nothing there
+TEST_F(BakedIndirectGpu, SpecularScaledBySkyVisibility){
+    JASPER_REQUIRE_GPU();
+    test::TempDir dir;
+    const std::string face = dir.file("white.png").generic_string();
+    writeFacePng(face, 240, 240, 240);
+    ReflectionProbe probe(&scene);
+    probe.setMode(ReflectionProbeMode::STATIC);
+    probe.setBoxSize(40.0f, 40.0f, 40.0f);
+    probe.setTextures(face, face, face, face, face, face);
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    Material material = floor.getMaterial();
+    material.metallicFactor = 1.0f;
+    material.roughnessFactor = 0.2f;
+    floor.setMaterial(material);
+    floor.getComponent<MeshComponent>().receiveIBL = true;
+    scene.getBakedLightingRuntime().setData(indirectFloorBake(floor, [](float, float){ return Vector3(0.0f, 0.0f, 0.0f); },
+                                                              [](float u, float){ return u < 0.5f ? 0.0f : 1.0f; }));
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> image = shot();
+    const size_t left = pixelAt(200, 220), right = pixelAt(440, 220);
+    EXPECT_GT(luma(image, right), luma(image, left) + 40) << "the half that sees the sky reflects the probe";
+    // the red control: every texel sees the sky
+    scene.getBakedLightingRuntime().setData(indirectFloorBake(floor, [](float, float){ return Vector3(0.0f, 0.0f, 0.0f); },
+                                                              [](float, float){ return 1.0f; }));
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> open = shot();
+    EXPECT_LE(std::abs(luma(open, right) - luma(open, left)), 12);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R16-R18, R20: a sphere near a dark probe takes its dark ambient; one out of every probe's reach
+// keeps the scene ambient; still, neither blends again; moved, the one in reach does
+TEST_F(BakedIndirectGpu, ProbeDarkensRoom){
+    JASPER_REQUIRE_GPU();
+    Primitive inside(&scene);
+    inside.createSphere(0.8f);
+    inside.setPosition(-2.0f, 1.0f, 0.0f);
+    inside.setColor(0.9f, 0.9f, 0.9f);
+    Primitive outside(&scene);
+    outside.createSphere(0.8f);
+    outside.setPosition(2.0f, 1.0f, 0.0f);
+    outside.setColor(0.9f, 0.9f, 0.9f);
+    auto data = std::make_shared<BakedLightingData>();
+    BakedLightProbe probe;
+    probe.position = Vector3(-2.0f, 1.0f, 0.0f);
+    for (int c = 0; c < 3; c++) probe.sh[c] = Vector4(0.0f, 0.0f, 0.0f, 0.01f);
+    probe.skyVisibility = 0.0f;
+    data->probes.push_back(probe);
+    data->probeSpacing = 1.0f;
+    scene.getBakedLightingRuntime().setData(data);
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_probe_darkens");
+    const std::vector<uint8_t> image = shot();
+    // the spheres' centres in the 640 x 360 frame
+    const int dark = luma(image, pixelAt(220, 145)), lit = luma(image, pixelAt(420, 145));
+    EXPECT_LT(dark + 30, lit) << "the probed sphere is darker than the one in the scene ambient";
+    EXPECT_TRUE(meshOf(inside).lights.environmentFromSh);
+    EXPECT_FALSE(meshOf(outside).lights.environmentFromSh);
+
+    // AC9: a still mesh does not blend again
+    const uint64_t blends = scene.getBakedLightingRuntime().getProbeBlends();
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(render());
+    EXPECT_EQ(scene.getBakedLightingRuntime().getProbeBlends(), blends) << "nothing moved: no blend";
+    inside.setPosition(-2.1f, 1.0f, 0.0f);
+    ASSERT_TRUE(render());
+    EXPECT_GT(scene.getBakedLightingRuntime().getProbeBlends(), blends) << "it moved: it blends again";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+class BakedReflectionGpu : public BakedLightingGpu {};
+
+// R28: a Baked probe with its texture is bound as its maps with no capture; a metal plane in its box
+// reflects it. The red control: a Static probe without a texture captures at load
+TEST_F(BakedReflectionGpu, BakedProbeDoesNoCapture){
+    JASPER_REQUIRE_GPU();
+    test::TempDir dir;
+    const std::string face = dir.file("red.png").generic_string();
+    writeFacePng(face, 230, 30, 30);
+    ReflectionProbe probe(&scene);
+    probe.setMode(ReflectionProbeMode::BAKED);
+    probe.setBoxSize(40.0f, 40.0f, 40.0f);
+    probe.getComponent<ReflectionProbeComponent>().bakedTexture.setCubePaths(face, face, face, face, face, face);
+    Primitive plane(&scene);
+    plane.createPlane(6.0f, 6.0f);
+    Material material;
+    material.baseColorFactor = Vector4(0.9f, 0.9f, 0.9f, 1.0f);
+    material.metallicFactor = 1.0f;
+    material.roughnessFactor = 0.25f;
+    plane.setMaterial(material);
+    plane.getComponent<MeshComponent>().receiveIBL = true;
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(renderSystem().isReflectionProbeReady(probe.getEntity()));
+    EXPECT_EQ(renderSystem().getReflectionProbeCaptureFaces(), 0u) << "no capture at load";
+    EXPECT_GOLDEN("baked_reflection_probe");
+    const std::vector<uint8_t> image = shot();
+    const size_t centre = pixelAt(320, 220);
+    EXPECT_GT(image[centre * 4], image[centre * 4 + 1] + 30) << "the plane reflects the red cube";
+
+    probe.setMode(ReflectionProbeMode::STATIC);
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(render());
+    EXPECT_GT(renderSystem().getReflectionProbeCaptureFaces(), 0u) << "a Static probe without a cube captures";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R28: a Baked probe without its texture is never selected and never captures
+TEST_F(BakedReflectionGpu, BakedWithoutTextureIsNotSelected){
+    JASPER_REQUIRE_GPU();
+    ReflectionProbe probe(&scene);
+    probe.setMode(ReflectionProbeMode::BAKED);
+    probe.setBoxSize(40.0f, 40.0f, 40.0f);
+    Primitive plane(&scene);
+    plane.createPlane(6.0f, 6.0f);
+    plane.getComponent<MeshComponent>().receiveIBL = true;
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(render());
+    EXPECT_FALSE(renderSystem().isReflectionProbeReady(probe.getEntity()));
+    EXPECT_EQ(renderSystem().getReflectionProbeCaptureFaces(), 0u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -619,6 +619,8 @@ Json materialToJson(Project* project, const Material& material) {
     McpValues::materialShaderLibraryToJson(project, nullptr, material, data, true);
     // the built-in Lit's emission intensity and extended lobes (those set)
     data["emissiveStrength"] = McpValues::number(material.emissiveStrength);
+    // docs/specs/baked-probes-and-indirect.md R2
+    data["emissionGI"] = material.emissionGI == MaterialEmissionGI::NONE ? "none" : "baked";
     if (material.pbr != MaterialPbrExtensions()) data["pbr"] = McpValues::materialPbrToJson(project, nullptr, material.pbr);
     return data;
 }
@@ -673,6 +675,13 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
                 return false;
             }
             material.emissiveStrength = value.get<float>();
+        } else if (key == "emissionGI") {
+            const std::string gi = value.is_string() ? value.get<std::string>() : std::string();
+            if (gi != "baked" && gi != "none") {
+                error = "emissionGI must be \"baked\" (its emission lights the bake) or \"none\".";
+                return false;
+            }
+            material.emissionGI = gi == "none" ? MaterialEmissionGI::NONE : MaterialEmissionGI::BAKED;
         } else if (key == "uvTransform") {
             if (!McpValues::materialUvTransformFromJson(value, material, error)) return false;
         } else if (key == "pbr") {
@@ -730,7 +739,7 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
         }
         if (!handled) {
             error = "Unknown material field \"" + key + "\". Fields: baseColorFactor, metallicFactor, roughnessFactor, alphaCutoff, "
-                    "alphaMode, emissiveFactor, emissiveStrength, pbr, foliageTransmission, baseColorTexture, emissiveTexture, metallicRoughnessTexture, "
+                    "alphaMode, emissiveFactor, emissiveStrength, emissionGI, pbr, foliageTransmission, baseColorTexture, emissiveTexture, metallicRoughnessTexture, "
                     "occlusionTexture, normalTexture, the *TexCoord indices, uvTransform {scale, offset}, stochasticTiling and its stochasticCellSize, "
                     "stochasticBlendSharpness, stochasticContrast, stochasticRotation, and the shader library's shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
@@ -5010,7 +5019,9 @@ const std::vector<std::pair<std::string, std::string>>& textureSettingFields() {
         // S94 F48: a PSD/PSB's layers as sprites
         {"import_mode", "importMode"}, {"character_rig", "characterRig"},
         // S99 R29
-        {"remove_sun_disc", "removeSunDisc"}};
+        {"remove_sun_disc", "removeSunDisc"},
+        // docs/specs/baked-probes-and-indirect.md R27
+        {"convolution", "convolution"}};
     return fields;
 }
 

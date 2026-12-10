@@ -1084,6 +1084,8 @@ namespace jasperengine::editor{
         // contributor's lightmap UV help box with its Fix (R67)
         void drawLightBakeStatus(SceneProject* sceneProject, Entity entity);
         void drawMeshLightmapHelp(SceneProject* sceneProject, Entity entity);
+        // docs/specs/baked-probes-and-indirect.md R50: a Baked Reflection Probe's status and its Bake
+        void drawBakedReflectionProbeStatus(SceneProject* sceneProject, Entity entity);
         void drawShadowSplitBar(SceneProject* sceneProject, std::vector<Entity> entities, const LightComponent& light);
         // the scene's Shadows settings (Quality, distance, fade, blend, the effective tier)
         void drawSceneShadows(SceneProject* sceneProject);

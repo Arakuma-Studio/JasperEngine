@@ -12,8 +12,10 @@
 #include "lighting/LightBaker.h"
 #include "picking/MeshBvh.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace jasperengine::editor::lightbake {
@@ -44,6 +46,28 @@ namespace jasperengine::editor::lightbake {
             float t = 0.0f;
             Vector3 normal;             // the triangle's, facing the ray's origin
             float albedo = 0.0f;        // its submesh's albedoLuminance
+            // docs/specs/baked-probes-and-indirect.md: what the indirect light and the captures read
+            bool backFace = false;      // the ray met the triangle's back (its winding faces away)
+            uint32_t group = 0;         // its occluding submesh (surface())
+            uint32_t triangle = 0;      // in the tree
+            float u = 0.0f;             // barycentrics of the second and third corners
+            float v = 0.0f;
+        };
+
+        // An occluding submesh as the indirect light and the reflection captures see it
+        struct Surface {
+            uint32_t contributor = 0;   // index into the input's contributors
+            uint32_t submesh = 0;
+            uint32_t firstTriangle = 0; // its first triangle in the tree
+            Vector3 albedo;
+            Vector3 emission;
+            float metallic = 0.0f;
+            float roughness = 1.0f;
+            const LightBakeColorTexture* colorTexture = nullptr;
+            float uvScale[2] = {1.0f, 1.0f};
+            float uvOffset[2] = {0.0f, 0.0f};
+            bool renderInProbes = true;
+            uint32_t layerBit = 1u;
         };
 
         void build(const LightBakeInput& input);
@@ -52,9 +76,22 @@ namespace jasperengine::editor::lightbake {
         bool occluded(const Vector3& origin, const Vector3& delta) const;
         // the nearest accepted hit in (0, tMax] along origin + t * direction
         bool closest(const Vector3& origin, const Vector3& direction, float tMax, Hit& hit) const;
+        // the same, among the surfaces `accept` takes (a reflection capture's Render In Probes and
+        // culling mask)
+        bool closestOf(const Vector3& origin, const Vector3& direction, float tMax, Hit& hit,
+                       bool (*accept)(const Surface& surface, const void* context), const void* context) const;
 
         uint32_t triangleCount() const { return bvh.getTriangleCount(); }
         bool hasAlphaTested() const { return firstAlphaTriangle < bvh.getTriangleCount(); }
+
+        const Surface& surface(uint32_t group) const { return surfaces[group]; }
+        bool hasEmission() const { return anyEmission; }
+        // a hit's interpolated vertex normal (the face's without normals), facing the ray's origin
+        Vector3 shadingNormal(const Hit& hit) const;
+        // a hit's base colour: the texture at its UV0 times the factor, else the surface's albedo
+        Vector3 albedoAt(const Hit& hit) const;
+        // a hit's lightmap UV; false when its contributor has no second UV set
+        bool lightmapUv(const Hit& hit, Vector2& uv) const;
 
     private:
         struct AlphaGroup {
@@ -71,13 +108,23 @@ namespace jasperengine::editor::lightbake {
 
         MeshBvh bvh;
         std::vector<float> groupAlbedo;             // per occluding submesh, in the tree's submesh order
+        std::vector<Surface> surfaces;              // the same order
+        bool anyEmission = false;
+        // per tree vertex: world normal (zero without normals), UV0 and lightmap UV
+        std::vector<Vector3> vertexNormals;
+        std::vector<Vector2> vertexUvs;
+        std::vector<Vector2> vertexLightmapUvs;
+        std::vector<uint8_t> vertexHasLightmapUv;
+        std::vector<uint32_t> triangleCorners;      // 3 tree vertices a triangle
         uint32_t firstAlphaTriangle = 0;
         std::vector<AlphaGroup> alphaGroups;
         std::vector<AlphaTriangle> alphaTriangles;  // triangle - firstAlphaTriangle
         std::vector<std::shared_ptr<const LightBakeAlphaTexture>> textures;   // kept alive
+        std::vector<std::shared_ptr<const LightBakeColorTexture>> colorTextures;
 
         static bool acceptHit(const void* context, uint32_t triangle, float u, float v);
         bool accepts(uint32_t triangle, float u, float v) const;
+        void fillHit(const MeshBvhHit& found, const Vector3& direction, Hit& hit) const;
     };
 
     // One triangle of a receiver, in world space
@@ -138,6 +185,94 @@ namespace jasperengine::editor::lightbake {
     bool packReceivers(std::vector<Receiver>& receivers, int maxAtlasSize, int& pageSize, int& pageCount);
     // The largest texels per metre (to 0.1) at which the receivers fit, 0 when none does
     float largestFittingDensity(const LightBakeInput& input, const std::vector<Receiver>& receivers);
+
+    // ---- gather points (S105 R46, docs/specs/baked-probes-and-indirect.md R6)
+
+    // One sample point per step x step block of a receiver's square and UV chart: the chart's texel
+    // nearest the block's centre
+    struct GatherPoints {
+        struct Point {
+            uint32_t texel = 0;
+            uint32_t chart = 0;
+        };
+        int step = 1;
+        int blocksPerRow = 0;
+        std::vector<uint32_t> blockStart;   // per block, into points (blocks + 1)
+        std::vector<Point> points;
+    };
+    void chooseGatherPoints(const Receiver& receiver, int step, GatherPoints& out);
+    // Every texel's value of `channels` values from the points' (`values`: points x channels): a
+    // plane fitted by weighted least squares to the neighbouring blocks' points of the same chart and
+    // facing (never across charts, S105 R48), else their weighted mean, else the texel's own block's
+    // point. `wanted(texel, channel)` false leaves 0. `out`: texels x channels
+    void upsampleGather(const Receiver& receiver, const GatherPoints& points, const std::vector<float>& values, size_t channels,
+                        const std::function<bool(size_t texel, size_t channel)>& wanted, std::vector<float>& out);
+
+    // ---- the indirect light's path tracer (docs/specs/baked-probes-and-indirect.md R3-R6, R14)
+
+    // The radiance the sky sends along a direction (R4)
+    Vector3 skyRadiance(const LightBakeSky& sky, const Vector3& direction);
+    // The sky as the L1 SH ambient Lit gives a surface with no bake (what a reflection capture lights
+    // a hit outside the bake with): dot(sh[c].xyz, n) + sh[c].w
+    void skyAmbientSh(const LightBakeSky& sky, Vector4 sh[3]);
+    // A cosine-weighted direction about the unit normal n, from two numbers in [0, 1)
+    Vector3 cosineDirection(const Vector3& n, float a, float b);
+    // The i-th of `count` directions spread over the sphere (a Fibonacci spiral), turned by `turn` (0..1)
+    Vector3 sphereDirection(int i, int count, float turn);
+    // a deterministic number in [0, 1) of a seed and an index
+    float hashUnit01(uint64_t seed, int64_t index);
+    uint64_t mixBakeSeed(uint64_t a, uint64_t b);
+    // the ray offset of a point on a surface: enough above its float precision
+    float pathOffset(const Vector3& p);
+
+    class PathTracer {
+    public:
+        PathTracer(const LightBakeSky& sky, const Occluders& occluders): sky(sky), occluders(occluders) {}
+        // The radiance arriving at `origin` from `direction`: the sky when the ray leaves the
+        // geometry, else the hit's emission plus, while bounces remain, its albedo times the light a
+        // cosine-weighted continuation brings it. `escaped` (optional): the first ray left the
+        // geometry. `rays` counts the rays cast
+        Vector3 radiance(const Vector3& origin, const Vector3& direction, int bounces, uint64_t seed, bool* escaped, uint64_t& rays) const;
+        // R6: the indirect light (irradiance / pi) and the sky visibility at a surface point, from
+        // `samples` cosine-weighted paths
+        void gather(const Vector3& origin, const Vector3& normal, int samples, int bounces, uint64_t seed,
+                    Vector3& light, float& visibility, uint64_t& rays) const;
+    private:
+        const LightBakeSky& sky;
+        const Occluders& occluders;
+    };
+
+    // R14: an L1 SH (light for a normal) of `count` radiance samples taken along sphereDirection
+    void projectSh(const std::vector<Vector3>& radiance, const std::vector<Vector3>& directions, Vector4 sh[3]);
+
+    // Runs body(i) over [0, count) on the bake's workers; false when cancelled
+    using ParallelFn = std::function<bool(size_t count, const std::function<void(size_t)>& body)>;
+
+    // ---- light probes (LightBakeProbes.cpp, docs/specs/baked-probes-and-indirect.md R12-R15)
+
+    struct ProbeBake {
+        std::vector<BakedLightProbe> probes;
+        float spacing = 0.0f;           // the automatic grid's (the groups' largest without one)
+        uint32_t dropped = 0;
+        uint32_t pruned = 0;
+    };
+    // The bounds the automatic grid covers: every contributor's world triangles; false without any
+    bool contributorBounds(const LightBakeInput& input, Vector3& boxMin, Vector3& boxMax);
+    // The candidates of R12, the groups' flagged; false when the groups alone exceed maxProbes
+    // (`overMax` gets them, sorted). `spacing` gets the grid's spacing after doubling
+    bool placeProbes(const LightBakeInput& input, std::vector<BakedLightProbe>& candidates, float& spacing, std::vector<Entity>& overMax);
+    // Places, drops (R13), traces (R14) and prunes (R15); false when cancelled
+    bool bakeLightProbes(const LightBakeInput& input, const Occluders& occluders, const ParallelFn& parallel, ProbeBake& out,
+                         std::vector<Entity>& overMax, std::atomic<uint64_t>& rays);
+
+    // ---- reflection captures (LightBakeReflection.cpp, R24, R25)
+
+    // Captures `probes` (indices into input.reflectionProbes) in input.settings.reflectionBounces
+    // passes; `lighting` gives a hit its baked indirect light and the probes (the data being baked);
+    // false when cancelled
+    bool captureReflections(const LightBakeInput& input, const Occluders& occluders, const BakedLightingData& lighting,
+                            const std::vector<size_t>& probes, const ParallelFn& parallel,
+                            std::vector<LightBakeReflectionCapture>& captures, std::atomic<uint64_t>& rays);
 
 }
 

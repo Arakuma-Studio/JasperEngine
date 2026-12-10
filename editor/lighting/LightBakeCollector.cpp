@@ -10,6 +10,14 @@
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
+#include "component/LightProbeGroupComponent.h"
+#include "component/ReflectionProbeComponent.h"
+#include "component/SkyboxComponent.h"
+#include "component/Transform.h"
+#include "lighting/LightEffects.h"
+#include "texture/IBLEnvironment.h"
+#include "util/Angle.h"
+#include "util/Color.h"
 #include "io/Data.h"
 #include "lighting/LightModeRules.h"
 #include "lighting/LightmapUvCheck.h"
@@ -155,6 +163,8 @@ namespace jasperengine::editor {
             bool read = false;
             Vector3 average = Vector3(1.0f, 1.0f, 1.0f);
             std::shared_ptr<const LightBakeAlphaTexture> alpha;
+            // docs/specs/baked-probes-and-indirect.md R24: linear colour at most 256 texels a side
+            std::shared_ptr<const LightBakeColorTexture> color;
         };
 
         // The texture's pixels: its CPU copy when it has one, else its file (a missing file reads
@@ -198,6 +208,22 @@ namespace jasperengine::editor {
                 alpha->alpha[i] = rgba[i * 4 + 3];
             }
             info.average = Vector3((float)(sum[0] / (double)count), (float)(sum[1] / (double)count), (float)(sum[2] / (double)count));
+            // a point-sampled copy of at most 256 texels a side (what a reflection capture shows)
+            {
+                const int step = std::max(1, std::max(width, height) / 256);
+                auto color = std::make_shared<LightBakeColorTexture>();
+                color->width = std::max(1, width / step);
+                color->height = std::max(1, height / step);
+                color->rgb.resize((size_t)color->width * (size_t)color->height);
+                for (int y = 0; y < color->height; y++){
+                    for (int x = 0; x < color->width; x++){
+                        const size_t i = ((size_t)std::min(y * step, height - 1) * (size_t)width + (size_t)std::min(x * step, width - 1)) * 4;
+                        color->rgb[(size_t)y * (size_t)color->width + (size_t)x] =
+                            Vector3(lbcSrgbToLinear(rgba[i]), lbcSrgbToLinear(rgba[i + 1]), lbcSrgbToLinear(rgba[i + 2]));
+                    }
+                }
+                info.color = color;
+            }
             info.alpha = std::move(alpha);
             return info;
         }
@@ -445,7 +471,189 @@ namespace jasperengine::editor {
         settings.bounceChannels = scene.getBakeBounceChannels();
         settings.bounceSamples = scene.getBakeBounceSamples();
         settings.depthTileSize = scene.getBakeDepthTileSize();
+        // docs/specs/baked-probes-and-indirect.md R1, R10, R23
+        settings.indirect = scene.getBakeIndirect();
+        settings.indirectBounces = scene.getBakeIndirectBounces();
+        settings.skySamples = scene.getBakeSkySamples();
+        settings.indirectResolution = scene.getBakeIndirectResolution();
+        settings.lightProbes = (LightProbeBakeMode)scene.getBakeLightProbes();
+        settings.probeSpacing = scene.getBakeProbeSpacing();
+        settings.maxProbes = scene.getBakeMaxProbes();
+        settings.reflectionBounces = scene.getBakeReflectionBounces();
         return settings;
+    }
+
+    uint64_t LightBakeCollector::materialHash(const MeshComponent& mesh){
+        LbcHash hash(0x4D41544Cu);
+        hash.put(mesh.numSubmeshes);
+        for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+            const Material& material = mesh.submeshes[s].material;
+            for (int c = 0; c < 4; c++) hash.put(material.baseColorFactor[c]);
+            const std::string base = material.baseColorTexture.getId().empty() ? material.baseColorTexture.getPath(0) : material.baseColorTexture.getId();
+            hash.bytes(base.data(), base.size());
+            for (int c = 0; c < 3; c++) hash.put(material.emissiveFactor[c]);
+            hash.put(material.emissiveStrength);
+            const std::string emissive = material.emissiveTexture.getId().empty() ? material.emissiveTexture.getPath(0) : material.emissiveTexture.getId();
+            hash.bytes(emissive.data(), emissive.size());
+            hash.put((int)material.emissionGI);
+            hash.put(material.metallicFactor);
+            hash.put(material.roughnessFactor);
+        }
+        return hash.h;
+    }
+
+    uint64_t LightBakeCollector::ambientHash(const Scene& scene){
+        const LightBakeSky sky = skyOf(scene);
+        LbcHash hash(0x414D4249u);
+        hash.put((int)sky.kind);
+        for (const Vector3* v : {&sky.color, &sky.sky, &sky.equator, &sky.ground, &sky.tint}){
+            hash.put(v->x);
+            hash.put(v->y);
+            hash.put(v->z);
+        }
+        hash.put(sky.rotation);
+        hash.put(sky.cubeSize);
+        if (!sky.cube.empty()) hash.bytes(sky.cube.data(), sky.cube.size() * sizeof(float));
+        return hash.h;
+    }
+
+    uint64_t LightBakeCollector::captureHash(const Scene& scene){
+        LbcHash hash(0x43415054u);
+        hash.put(ambientHash(scene));
+        auto lights = scene.getComponentArray<LightComponent>();
+        for (size_t i = 0; i < lights->size(); i++){
+            const LightComponent& light = lights->getComponentFromIndex(i);
+            const Entity entity = lights->getEntity(i);
+            if (!light.enabled || light.resolvedIntensity <= 0.0f) continue;
+            Vector3 position;
+            Quaternion rotation;
+            lightingtransform::worldPosition(scene, entity, position);
+            lightingtransform::worldRotation(scene, entity, rotation);
+            const Vector3 direction = rotation * light.direction;
+            hash.put(entity);
+            hash.put((int)light.type);
+            for (float v : {position.x, position.y, position.z, direction.x, direction.y, direction.z, light.resolvedColor.x,
+                            light.resolvedColor.y, light.resolvedColor.z, light.resolvedIntensity, light.range, light.innerConeCos,
+                            light.outerConeCos})
+                hash.put(v);
+            hash.put((int)light.effect);
+            hash.put(light.shadows);
+        }
+        return hash.h;
+    }
+
+    uint64_t LightBakeCollector::reflectionInputsHash(int resolution, float nearClip, float farClip, bool includeSky, uint32_t cullingMask){
+        LbcHash hash(0x5245464Cu);
+        hash.put(resolution);
+        hash.put(nearClip);
+        hash.put(farClip);
+        hash.put(includeSky);
+        hash.put(cullingMask);
+        return hash.h;
+    }
+
+    std::vector<Entity> LightBakeCollector::bakedReflectionProbes(const Scene& scene){
+        std::vector<Entity> out;
+        auto probes = scene.getComponentArray<ReflectionProbeComponent>();
+        for (size_t i = 0; i < probes->size(); i++){
+            const Entity entity = probes->getEntity(i);
+            if (probes->getComponentFromIndex(i).mode == ReflectionProbeMode::BAKED && lbcFind<Transform>(scene, entity))
+                out.push_back(entity);
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    int LightBakeCollector::captureResolution(unsigned int resolution){
+        int size = 16;
+        while (size < 512 && size < (int)resolution) size *= 2;
+        return size;
+    }
+
+    bool LightBakeCollector::lightmapUvAt(const Scene& scene, Entity entity, const Vector3& world, uint32_t& submesh, Vector2& uv, float* distance){
+        const MeshComponent* mesh = lbcFind<MeshComponent>(scene, entity);
+        if (!mesh) return false;
+        ModelCpuData::ensure(*mesh, "light bake");
+        LightBakeContributor scratch;
+        LbcVertexReader reader{scratch};
+        float m[16];
+        lbcMatrix(scene, entity, m);
+        auto toWorld = [&](const Vector3& p){
+            return Vector3(m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+                           m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]);
+        };
+        // the nearest point of each triangle (Ericson's closest point on a triangle), in barycentrics
+        float best = -1.0f;
+        for (unsigned int s = 0; s < mesh->numSubmeshes; s++){
+            std::vector<uint32_t> indices;
+            if (!reader.read(*mesh, mesh->submeshes[s], indices)) continue;
+            if (!reader.lightmapUvs || scratch.lightmapUVs.size() != scratch.positions.size()) continue;
+            for (size_t k = 0; k + 2 < indices.size(); k += 3){
+                const Vector3 a = toWorld(scratch.positions[indices[k]]), b = toWorld(scratch.positions[indices[k + 1]]),
+                              c = toWorld(scratch.positions[indices[k + 2]]);
+                const Vector3 ab = b - a, ac = c - a, ap = world - a;
+                const float d1 = ab.dotProduct(ap), d2 = ac.dotProduct(ap);
+                float v = 0.0f, w = 0.0f;
+                if (d1 <= 0.0f && d2 <= 0.0f){
+                    v = 0.0f; w = 0.0f;
+                }else{
+                    const Vector3 bp = world - b;
+                    const float d3 = ab.dotProduct(bp), d4 = ac.dotProduct(bp);
+                    const Vector3 cp = world - c;
+                    const float d5 = ab.dotProduct(cp), d6 = ac.dotProduct(cp);
+                    const float vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+                    if (d3 >= 0.0f && d4 <= d3){ v = 1.0f; w = 0.0f; }
+                    else if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f){ v = d1 / (d1 - d3); w = 0.0f; }
+                    else if (d6 >= 0.0f && d5 <= d6){ v = 0.0f; w = 1.0f; }
+                    else if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f){ v = 0.0f; w = d2 / (d2 - d6); }
+                    else if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f){ w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); v = 1.0f - w; }
+                    else{
+                        const float denominator = 1.0f / (va + vb + vc);
+                        v = vb * denominator;
+                        w = vc * denominator;
+                    }
+                }
+                const Vector3 closest = a + ab * v + ac * w;
+                const float d = (closest - world).length();
+                if (best >= 0.0f && d >= best) continue;
+                best = d;
+                submesh = s;
+                uv = scratch.lightmapUVs[indices[k]] * (1.0f - v - w) + scratch.lightmapUVs[indices[k + 1]] * v + scratch.lightmapUVs[indices[k + 2]] * w;
+            }
+        }
+        reader.finish();
+        if (distance) *distance = best;
+        return best >= 0.0f;
+    }
+
+    LightBakeSky LightBakeCollector::skyOf(const Scene& scene){
+        LightBakeSky sky;
+        if (scene.getAmbientMode() == AmbientMode::GRADIENT){
+            sky.kind = LightBakeSky::Kind::GRADIENT;
+            sky.sky = scene.getAmbientSkyColorLinear();
+            sky.equator = scene.getAmbientEquatorColorLinear();
+            sky.ground = scene.getAmbientGroundColorLinear();
+            return sky;
+        }
+        sky.kind = LightBakeSky::Kind::COLOR;
+        sky.color = scene.getGlobalIlluminationColorLinear() * scene.getGlobalIlluminationIntensity();
+        // a skybox that lights the scene (IBL) is the sky its image shows, as Lit's irradiance map
+        // has it (RenderSystem::environmentInfo: the sky's colour and rotation)
+        auto skies = scene.getComponentArray<SkyboxComponent>();
+        if (skies->size() > 0){
+            SkyboxComponent& skybox = const_cast<SkyboxComponent&>(skies->getComponentFromIndex(0));
+            if (!skybox.texture.empty() && skybox.texture.getNumFaces() == 6){
+                TextureLoadResult load = skybox.texture.load();
+                constexpr int CUBE_SIZE = 32;
+                if (load.state == ResourceLoadState::Finished && load.data && IBLEnvironment::linearFaces(*load.data, CUBE_SIZE, sky.cube)){
+                    sky.kind = LightBakeSky::Kind::CUBE;
+                    sky.cubeSize = CUBE_SIZE;
+                    sky.tint = Color::sRGBToLinear(Vector3(skybox.color.x, skybox.color.y, skybox.color.z));
+                    sky.rotation = Angle::defaultToRad(skybox.rotation);
+                }
+            }
+        }
+        return sky;
     }
 
     uint64_t LightBakeCollector::settingsHash(const BakedLightingSettings& settings){
@@ -527,8 +735,82 @@ namespace jasperengine::editor {
             input->lights.push_back(lightInputs(scene, entity, *light));
             anyBounce = anyBounce || light->bakeBounce;
         }
-        // albedo only matters to a bounce (R46): no texture is decoded for a bake without one
-        const bool needAlbedo = anyBounce && options.quality == LightBakeQuality::FINAL && input->settings.bounceChannels > 0;
+
+        // docs/specs/baked-probes-and-indirect.md R4, R11, R24, R29: the sky, the Light Probe Groups,
+        // what the reflection captures see, and the hashes of their staleness
+        input->sky = skyOf(scene);
+        input->ambientHash = ambientHash(scene);
+        input->captureHash = captureHash(scene);
+        {
+            auto groups = scene.getComponentArray<LightProbeGroupComponent>();
+            for (size_t i = 0; i < groups->size(); i++){
+                const Entity entity = groups->getEntity(i);
+                const Transform* transform = lbcFind<Transform>(scene, entity);
+                if (!transform) continue;
+                const LightProbeGroupComponent& group = groups->getComponentFromIndex(i);
+                const Vector3 half(std::fabs(group.size.x * transform->worldScale.x) * 0.5f, std::fabs(group.size.y * transform->worldScale.y) * 0.5f,
+                                   std::fabs(group.size.z * transform->worldScale.z) * 0.5f);
+                LightBakeProbeGroup box;
+                box.entity = entity;
+                box.boxMin = transform->worldPosition - half;
+                box.boxMax = transform->worldPosition + half;
+                box.spacing = std::clamp(group.spacing, 0.25f, 16.0f);
+                input->probeGroups.push_back(box);
+            }
+            std::sort(input->probeGroups.begin(), input->probeGroups.end(), [](const LightBakeProbeGroup& a, const LightBakeProbeGroup& b){ return a.entity < b.entity; });
+        }
+        for (Entity entity : bakedReflectionProbes(scene)){
+            const ReflectionProbeComponent& probe = *lbcFind<ReflectionProbeComponent>(scene, entity);
+            const Transform& transform = *lbcFind<Transform>(scene, entity);
+            LightBakeReflectionProbe capture;
+            capture.entity = entity;
+            capture.position = transform.worldPosition;
+            capture.resolution = captureResolution(probe.resolution);
+            capture.nearClip = probe.nearClip;
+            capture.farClip = probe.farClip;
+            capture.includeSky = probe.includeSky;
+            capture.cullingMask = probe.cullingMask;
+            // its influence box as RenderSystem::selectReflectionProbe makes it
+            const Vector3 center = transform.modelMatrix * probe.boxOffset;
+            const Vector3 half(std::fabs(probe.boxSize.x * transform.worldScale.x) * 0.5f, std::fabs(probe.boxSize.y * transform.worldScale.y) * 0.5f,
+                               std::fabs(probe.boxSize.z * transform.worldScale.z) * 0.5f);
+            capture.boxMin = center - half;
+            capture.boxMax = center + half;
+            capture.inputsHash = reflectionInputsHash(capture.resolution, probe.nearClip, probe.farClip, probe.includeSky, probe.cullingMask);
+            input->reflectionProbes.push_back(capture);
+        }
+        if (!input->reflectionProbes.empty()){
+            auto lights = scene.getComponentArray<LightComponent>();
+            for (size_t i = 0; i < lights->size(); i++){
+                const LightComponent& light = lights->getComponentFromIndex(i);
+                const Entity entity = lights->getEntity(i);
+                if (!light.enabled || light.resolvedIntensity <= 0.0f) continue;
+                LightBakeCaptureLight capture;
+                capture.type = light.type == LightType::DIRECTIONAL ? LightBakeCaptureLight::Type::DIRECTIONAL
+                             : light.type == LightType::SPOT ? LightBakeCaptureLight::Type::SPOT : LightBakeCaptureLight::Type::POINT;
+                lightingtransform::worldPosition(scene, entity, capture.position);
+                Quaternion rotation;
+                lightingtransform::worldRotation(scene, entity, rotation);
+                capture.direction = (rotation * light.direction);
+                if (capture.direction.length() > 0.0f) capture.direction.normalize();
+                // its effect at time 0 (R24), as the editor shows it without Preview Effects
+                const float effect = light.effect == LightEffect::NONE ? 1.0f :
+                    LightEffects::evaluate(light.effect, LightEffects::paramsOf(light), LightEffects::resolveSeed(light.effectSeed, entity), 0.0);
+                capture.color = light.resolvedColor * (light.resolvedIntensity * effect);
+                capture.range = light.range;
+                capture.innerConeCos = light.type == LightType::SPOT ? light.innerConeCos : -2.0f;
+                capture.outerConeCos = light.type == LightType::SPOT ? light.outerConeCos : -2.0f;
+                capture.shadows = true;
+                input->captureLights.push_back(capture);
+            }
+        }
+        const bool indirectInputs = input->settings.indirect || input->settings.lightProbes != LightProbeBakeMode::OFF;
+        const bool captures = !input->reflectionProbes.empty();
+
+        // albedo only matters to a bounce (R46) and to the indirect light, probes and captures: no
+        // texture is decoded for a bake without them
+        const bool needAlbedo = (anyBounce && options.quality == LightBakeQuality::FINAL && input->settings.bounceChannels > 0) ||
+                                indirectInputs || captures;
 
         std::map<std::string, LbcTextureInfo> textures;
         auto textureInfo = [&](const Texture& texture) -> const LbcTextureInfo& {
@@ -573,10 +855,34 @@ namespace jasperengine::editor {
                 const Vector3 albedo(material.baseColorFactor.x * average.x, material.baseColorFactor.y * average.y,
                                      material.baseColorFactor.z * average.z);
                 submesh.albedoLuminance = std::clamp(0.2126f * albedo.x + 0.7152f * albedo.y + 0.0722f * albedo.z, 0.0f, 1.0f);
+                // docs/specs/baked-probes-and-indirect.md R5, R24
+                submesh.albedo = Vector3(std::clamp(albedo.x, 0.0f, 1.0f), std::clamp(albedo.y, 0.0f, 1.0f), std::clamp(albedo.z, 0.0f, 1.0f));
+                submesh.metallic = std::clamp(material.metallicFactor, 0.0f, 1.0f);
+                submesh.roughness = std::clamp(material.roughnessFactor, 0.0f, 1.0f);
+                if (captures && texture){
+                    const LbcTextureInfo& info = textureInfo(material.baseColorTexture);
+                    if (info.color){
+                        // the factor in the copy, so a hit's colour is the copy's texel
+                        auto tinted = std::make_shared<LightBakeColorTexture>(*info.color);
+                        for (Vector3& rgb : tinted->rgb) rgb = Vector3(rgb.x * material.baseColorFactor.x, rgb.y * material.baseColorFactor.y, rgb.z * material.baseColorFactor.z);
+                        submesh.colorTexture = tinted;
+                    }
+                }
+                if ((indirectInputs || captures) && material.emissionGI == MaterialEmissionGI::BAKED){
+                    Vector3 emissive = material.emissiveFactor * std::max(material.emissiveStrength, 0.0f);
+                    if (!material.emissiveTexture.empty() && !material.emissiveTexture.isFramebuffer()){
+                        const LbcTextureInfo& info = textureInfo(material.emissiveTexture);
+                        if (info.read) emissive = Vector3(emissive.x * info.average.x, emissive.y * info.average.y, emissive.z * info.average.z);
+                    }
+                    submesh.emission = Vector3(std::max(emissive.x, 0.0f), std::max(emissive.y, 0.0f), std::max(emissive.z, 0.0f));
+                }
                 contributor.submeshes.push_back(std::move(submesh));
             }
             reader.finish();
+            contributor.renderInProbes = mesh.renderInReflectionProbes;
+            contributor.layerBit = 1u << (scene.getEntityLayer(entity) & 31);
             input->contributorHashes.push_back({entity, contributorHash(scene, entity, mesh)});
+            input->materialHashes.push_back({entity, materialHash(mesh)});
             input->contributors.push_back(std::move(contributor));
         }
         return input;

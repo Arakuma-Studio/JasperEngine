@@ -98,6 +98,7 @@ bool editor::addMaterialChangeCommands(MultiPropertyCmd& multi, Project* project
     field("colorWrite", from.colorWrite, to.colorWrite);
     field("extraPass", *from.extraPass, *to.extraPass);
     field("emissiveStrength", from.emissiveStrength, to.emissiveStrength);
+    field("emissionGI", from.emissionGI, to.emissionGI);
     // the extended lobes field by field (pbr.<lobe>.<field>), each enabled flag before the
     // values of its lobe
     const MaterialPbrExtensions& fromPbr = from.pbr;

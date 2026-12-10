@@ -1,7 +1,7 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest f25eff992ce36084
+digest bde0cfe48683dc82
 --- 0
-mode: static
+mode: dynamic
 updateMode: on_move
 boxOffset: [8178.6064, 3874.789, 0.37715614]
 boxSize: [-23, 68, 87.57143]
@@ -15,6 +15,15 @@ updateInterval: 3e+38
 includeSky: true
 cullingMask: 453337251
 texture: ~
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: a b/c.png
+  minFilter: nearest_mipmap_nearest
+  magFilter: linear
+  wrapU: clamp_to_edge
+  wrapV: clamp_to_border
+  releaseDataAfterLoad: true
 --- 1
 mode: static
 updateMode: interval
@@ -38,8 +47,17 @@ texture:
   wrapU: mirrored_repeat
   wrapV: clamp_to_edge
   releaseDataAfterLoad: true
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: a b/c.png
+  minFilter: linear_mipmap_linear
+  magFilter: linear
+  wrapU: mirrored_repeat
+  wrapV: clamp_to_edge
+  releaseDataAfterLoad: true
 --- 2
-mode: dynamic
+mode: static
 updateMode: on_load
 boxOffset: [0.96199423, -46, 0.1338765]
 boxSize: [-0.6826285, 5326.198, 0]
@@ -62,7 +80,7 @@ texture:
   wrapV: mirrored_repeat
   releaseDataAfterLoad: true
 --- 3
-mode: static
+mode: dynamic
 updateMode: interval
 boxOffset: [3987.1194, 0, 0]
 boxSize: [-0.85714287, 0.1753583, 84]
@@ -77,7 +95,7 @@ includeSky: true
 cullingMask: 4294967295
 texture: ~
 --- 4
-mode: static
+mode: dynamic
 updateMode: manual
 boxOffset: [9064.455, 0, 0]
 boxSize: [3e+38, 71, 54]
@@ -92,7 +110,7 @@ includeSky: false
 cullingMask: 4294967295
 texture: ~
 --- 5
-mode: dynamic
+mode: static
 updateMode: interval
 boxOffset: [6564.178, 26.142857, -0.23863153]
 boxSize: [0, 100, 0]
@@ -107,7 +125,7 @@ includeSky: false
 cullingMask: 1176032898
 texture: ~
 --- 6
-mode: static
+mode: baked
 updateMode: interval
 boxOffset: [22, 4709.4175, -64.57143]
 boxSize: [0, 3e+38, 0.13277395]
@@ -130,7 +148,7 @@ texture:
   wrapV: clamp_to_border
   releaseDataAfterLoad: true
 --- 7
-mode: dynamic
+mode: static
 updateMode: interval
 boxOffset: [-17.714285, 9696.056, -0]
 boxSize: [33, -0.39205414, -21]
@@ -144,3 +162,12 @@ updateInterval: -33
 includeSky: true
 cullingMask: 4294967295
 texture: ~
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: sounds/hit.wav
+  minFilter: nearest
+  magFilter: nearest
+  wrapU: mirrored_repeat
+  wrapV: mirrored_repeat
+  releaseDataAfterLoad: true

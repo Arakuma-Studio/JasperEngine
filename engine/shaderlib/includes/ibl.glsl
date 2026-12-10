@@ -79,7 +79,11 @@ vec2 envBRDFApprox(float NdotV, float roughness){
         float weight = clamp(reflectionProbe.position_weight.w, 0.0, 1.0);
         if (weight <= 0.0) return sky;
         vec3 localDirection = boxProjectReflection(reflection, worldPosition);
-        vec3 local = sampleLocalProbe(localDirection, lod, reflectionProbe.boxMax_lod.w);
+        // the probe's own chain: lod is the sky's (roughness * ENV_GGX_LODS), a probe prefiltered by its
+        // import has boxMax_lod.w levels past its first (docs/specs/baked-probes-and-indirect.md R28)
+        float maxLod = reflectionProbe.boxMax_lod.w;
+        float localLod = (maxLod > 0.0) ? lod * (maxLod / ENV_GGX_LODS) : lod;
+        vec3 local = sampleLocalProbe(localDirection, localLod, maxLod);
         local *= reflectionProbe.boxMin_intensity.w;
         return mix(sky, local, weight);
     }

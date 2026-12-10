@@ -144,7 +144,7 @@ uniform u_vs_objectLights {
 #endif
 #if defined(LIGHTS_BAKED_SHADOW) || defined(LIGHTS_PATTERNS)
     #define LIGHTS_BAKED_DATA
-    #define LIGHT_DATA_BAKED vec4 bakedPlacement; vec4 bakedLayers; vec4 bakedParams;
+    #define LIGHT_DATA_BAKED vec4 bakedPlacement; vec4 bakedLayers; vec4 bakedParams; vec4 bakedIndirect;
 #else
     #define LIGHT_DATA_BAKED
 #endif
@@ -455,6 +455,20 @@ LightSample getLight(int index, vec3 worldPosition){
 
 // 1/PI: Lambert's normalisation, inside every helper below
 const float LIGHT_INV_PI = 0.31830988618;
+
+#ifdef LIGHTS_FS_DECLARED
+// docs/specs/baked-probes-and-indirect.md R20: x 1 when ambientLight is the object's whole environment
+// (the scene's baked light probes, or none on a receiver of baked indirect light: the scene ambient is
+// not added), y how much its environment specular is occluded (1 - the probes' sky visibility).
+// Engine-internal: counts.zw, which the Tiled form keeps in tileCount.zw
+vec2 objectEnvironment(){
+    #ifdef LIGHTS_TILED
+        return objectLights.tileCount.zw;
+    #else
+        return objectLights.counts.zw;
+    #endif
+}
+#endif
 
 #if defined(LIGHTS_FS_DECLARED) || !defined(USE_PUNCTUAL)
 // scene ambient plus the lights over the cap, for a world normal; light to multiply by

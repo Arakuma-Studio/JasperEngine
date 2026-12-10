@@ -1,7 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The light baker (docs/specs/S105-baked-dynamic-lighting.md R19-R26, R28, R37, R46-R48). Every
+// The light baker (docs/specs/S105-baked-dynamic-lighting.md R19-R26, R28, R37, R46-R48, and
+// docs/specs/baked-probes-and-indirect.md R6-R9, R12-R15, R24-R25, R30-R34). Every
 // value written is a function of its texel, light and the input alone: samples come from hashes
 // seeded by the receiver's entity, submesh, texel and the light's entity, sums are of integers or
 // run in a fixed order inside one unit of work, so the bytes do not depend on the worker count.
@@ -32,6 +33,9 @@ namespace jasperengine::editor {
             case LightBakePhase::DEPTH_TILES: return "depth tiles";
             case LightBakePhase::BOUNCE: return "bounce";
             case LightBakePhase::WRITE: return "write";
+            case LightBakePhase::INDIRECT: return "indirect";
+            case LightBakePhase::PROBES: return "probes";
+            case LightBakePhase::REFLECTION_PROBES: return "reflection probes";
         }
         return "";
     }
@@ -128,6 +132,7 @@ namespace jasperengine::editor::lightbake {
             std::vector<uint32_t> lights;           // RunLight indices, ascending
             std::vector<uint8_t> coverage;          // texels x lights
             std::vector<float> bounce;              // texels x lights, when a bounce light is among them
+            std::vector<float> indirect;            // texels x 4 (the indirect light's RGB, the sky visibility)
             // the distinct sets of lights over its texels (bit k: lights[k]), with a texel of each
             int words = 0;
             std::vector<uint64_t> sets;             // words a set
@@ -157,6 +162,8 @@ namespace jasperengine::editor::lightbake {
             bool dirty = false;
             int samples = bakedlighting::FINAL_SAMPLES;
             bool bounce = false;
+            bool indirect = false;                  // this run writes indirect layers
+            bool keepIndirect = false;              // ... the previous bake's, as they are
 
             bool cancelled() const {
                 return options.cancel && options.cancel->load(std::memory_order_relaxed);
@@ -232,8 +239,14 @@ namespace jasperengine::editor::lightbake {
             void footprint(const Receiver& receiver, const Texel& texel, float extents[4], uint64_t& rayCount) const;
             bool traceDepthTiles(int atlasSize);
             bool traceBounce();
+            bool traceIndirect(int pageCount);
+            bool traceProbes();
             bool write(int pageSize, int pageCount);
+            bool captureReflectionProbes();
             bool fallBackToFull(const std::string& reason);
+            ParallelFn parallelFn(){
+                return [this](size_t count, const std::function<void(size_t)>& body){ return parallel(count, 1, body); };
+            }
         };
 
         // ---- set-up
@@ -255,6 +268,19 @@ namespace jasperengine::editor::lightbake {
                 return fail(LightBakeError::INVALID_INPUT, "bounce_samples must be between 16 and 256");
             if (!oneOf(s.depthTileSize, {32, 64, 128}))
                 return fail(LightBakeError::INVALID_INPUT, "depth_tile_size must be 32, 64 or 128");
+            // docs/specs/baked-probes-and-indirect.md R1, R10, R23
+            for (const char* name : {"indirect_bounces", "sky_samples", "indirect_resolution", "probe_spacing", "max_probes", "reflection_bounces"}){
+                const std::string key = name;
+                const double value = key == "indirect_bounces" ? s.indirectBounces : key == "sky_samples" ? s.skySamples :
+                                     key == "indirect_resolution" ? s.indirectResolution : key == "probe_spacing" ? s.probeSpacing :
+                                     key == "max_probes" ? s.maxProbes : s.reflectionBounces;
+                const std::string problem = bakedlighting::settingProblem(key, value);
+                if (!problem.empty()) return fail(LightBakeError::INVALID_INPUT, key + " must be " + problem);
+            }
+            for (const LightBakeReflectionProbe& probe : input.reflectionProbes){
+                if (probe.resolution < 16 || probe.resolution > 512 || (probe.resolution & (probe.resolution - 1)) != 0)
+                    return fail(LightBakeError::INVALID_INPUT, "reflection probe " + std::to_string(probe.entity) + " has a resolution that is not a power of two from 16 to 512");
+            }
             std::set<Entity> seen;
             for (const LightBakeLight& light : input.lights){
                 if (!(light.range > 0.0f) || !std::isfinite(light.range))
@@ -700,14 +726,8 @@ namespace jasperengine::editor::lightbake {
         bool Run::traceBounce(){
             if (!bounce) return true;
             const int raysPerPoint = input.settings.bounceSamples;
-            struct Point {
-                uint32_t texel;
-                uint32_t chart;
-            };
             struct ReceiverPoints {
-                int blocksPerRow = 0;
-                std::vector<uint32_t> blockStart;   // per block, into points (blocks + 1)
-                std::vector<Point> points;
+                GatherPoints gather;
                 std::vector<float> values;          // points x the receiver's lights
             };
             std::vector<ReceiverPoints> points(receivers.size());
@@ -721,44 +741,8 @@ namespace jasperengine::editor::lightbake {
             // one sample point per 4x4 block and chart: the chart's texel nearest the block centre
             if (!parallel(receivers.size(), 1, [&](size_t r){
                     if (!active[r]) return;
-                    const Receiver& receiver = receivers[r];
-                    ReceiverPoints& rp = points[r];
-                    const int size = receiver.size;
-                    const int blocks = (size + BOUNCE_STEP - 1) / BOUNCE_STEP;
-                    rp.blocksPerRow = blocks;
-                    std::vector<int32_t> texelAt((size_t)size * (size_t)size, -1);
-                    for (size_t t = 0; t < receiver.texels.size(); t++){
-                        texelAt[(size_t)receiver.texels[t].j * (size_t)size + receiver.texels[t].i] = (int32_t)t;
-                    }
-                    rp.blockStart.push_back(0);
-                    std::vector<Point> candidates;
-                    std::vector<float> distance;
-                    for (int by = 0; by < blocks; by++){
-                        for (int bx = 0; bx < blocks; bx++){
-                            const size_t first = rp.points.size();
-                            const float cx = (float)(bx * BOUNCE_STEP) + BOUNCE_STEP * 0.5f, cy = (float)(by * BOUNCE_STEP) + BOUNCE_STEP * 0.5f;
-                            distance.clear();
-                            for (int j = by * BOUNCE_STEP; j < std::min(size, (by + 1) * BOUNCE_STEP); j++){
-                                for (int i = bx * BOUNCE_STEP; i < std::min(size, (bx + 1) * BOUNCE_STEP); i++){
-                                    const int32_t t = texelAt[(size_t)j * (size_t)size + (size_t)i];
-                                    if (t < 0) continue;
-                                    const uint32_t chart = receiver.triangles[receiver.texels[(size_t)t].triangle].chart;
-                                    const float d = ((float)i + 0.5f - cx) * ((float)i + 0.5f - cx) + ((float)j + 0.5f - cy) * ((float)j + 0.5f - cy);
-                                    size_t k = first;
-                                    while (k < rp.points.size() && rp.points[k].chart != chart) k++;
-                                    if (k == rp.points.size()){
-                                        rp.points.push_back({(uint32_t)t, chart});
-                                        distance.push_back(d);
-                                    }else if (d < distance[k - first]){
-                                        rp.points[k].texel = (uint32_t)t;
-                                        distance[k - first] = d;
-                                    }
-                                }
-                            }
-                            rp.blockStart.push_back((uint32_t)rp.points.size());
-                        }
-                    }
-                    rp.values.assign(rp.points.size() * work[r].lights.size(), 0.0f);
+                    chooseGatherPoints(receivers[r], BOUNCE_STEP, points[r].gather);
+                    points[r].values.assign(points[r].gather.points.size() * work[r].lights.size(), 0.0f);
                 })){
                 return failCancelled();
             }
@@ -771,18 +755,18 @@ namespace jasperengine::editor::lightbake {
             };
             std::vector<Unit> units;
             for (size_t r = 0; r < receivers.size(); r++){
-                for (size_t p = 0; p < points[r].points.size(); p += CHUNK) units.push_back({(uint32_t)r, (uint32_t)p});
+                for (size_t p = 0; p < points[r].gather.points.size(); p += CHUNK) units.push_back({(uint32_t)r, (uint32_t)p});
             }
             const bool gathered = parallel(units.size(), 1, [&](size_t u){
                 const Receiver& receiver = receivers[units[u].receiver];
                 const ReceiverWork& w = work[units[u].receiver];
                 ReceiverPoints& rp = points[units[u].receiver];
-                const size_t end = std::min(rp.points.size(), (size_t)units[u].begin + CHUNK);
+                const size_t end = std::min(rp.gather.points.size(), (size_t)units[u].begin + CHUNK);
                 std::vector<size_t> reaching;
                 std::vector<double> sums;
                 uint64_t rayCount = 0;
                 for (size_t p = units[u].begin; p < end; p++){
-                    const Texel& texel = receiver.texels[rp.points[p].texel];
+                    const Texel& texel = receiver.texels[rp.gather.points[p].texel];
                     const ReceiverTriangle& triangle = receiver.triangles[texel.triangle];
                     reaching.clear();
                     float reach = 0.0f;
@@ -847,62 +831,12 @@ namespace jasperengine::editor::lightbake {
                     if (!active[r]) return;
                     const Receiver& receiver = receivers[r];
                     ReceiverWork& w = work[r];
-                    const ReceiverPoints& rp = points[r];
-                    const size_t lightCount = w.lights.size();
-                    w.bounce.assign(receiver.texels.size() * lightCount, 0.0f);
-                    constexpr float RADIUS = 2.0f * BOUNCE_STEP;
-                    std::vector<double> rhs(lightCount * 3);
-                    for (size_t t = 0; t < receiver.texels.size(); t++){
-                        const Texel& texel = receiver.texels[t];
-                        const ReceiverTriangle& triangle = receiver.triangles[texel.triangle];
-                        const int bx = texel.i / BOUNCE_STEP, by = texel.j / BOUNCE_STEP;
-                        std::fill(rhs.begin(), rhs.end(), 0.0);
-                        double m00 = 0.0, m01 = 0.0, m02 = 0.0, m11 = 0.0, m12 = 0.0, m22 = 0.0;
-                        int own = -1;
-                        for (int ny = std::max(0, by - 1); ny <= std::min(rp.blocksPerRow - 1, by + 1); ny++){
-                            for (int nx = std::max(0, bx - 1); nx <= std::min(rp.blocksPerRow - 1, bx + 1); nx++){
-                                const size_t block = (size_t)ny * (size_t)rp.blocksPerRow + (size_t)nx;
-                                for (uint32_t p = rp.blockStart[block]; p < rp.blockStart[block + 1]; p++){
-                                    if (rp.points[p].chart != triangle.chart) continue;
-                                    if (nx == bx && ny == by) own = (int)p;
-                                    const Texel& other = receiver.texels[rp.points[p].texel];
-                                    const double dx = (double)other.i - (double)texel.i, dy = (double)other.j - (double)texel.j;
-                                    const float wx = 1.0f - (float)std::fabs(dx) / RADIUS;
-                                    const float wy = 1.0f - (float)std::fabs(dy) / RADIUS;
-                                    const float facing = std::max(0.0f, dot(triangle.normal, receiver.triangles[other.triangle].normal));
-                                    const double wt = (double)(std::max(0.0f, wx) * std::max(0.0f, wy) * facing * facing);
-                                    if (wt <= 0.0) continue;
-                                    m00 += wt;
-                                    m01 += wt * dx;
-                                    m02 += wt * dy;
-                                    m11 += wt * dx * dx;
-                                    m12 += wt * dx * dy;
-                                    m22 += wt * dy * dy;
-                                    for (size_t k = 0; k < lightCount; k++){
-                                        const double v = (double)rp.values[p * lightCount + k];
-                                        rhs[k * 3] += wt * v;
-                                        rhs[k * 3 + 1] += wt * v * dx;
-                                        rhs[k * 3 + 2] += wt * v * dy;
-                                    }
-                                }
-                            }
-                        }
-                        // the plane's value at the texel (Cramer's rule), else the weighted mean
-                        const double c00 = m11 * m22 - m12 * m12, c01 = m02 * m12 - m01 * m22, c02 = m01 * m12 - m02 * m11;
-                        const double det = m00 * c00 + m01 * c01 + m02 * c02;
-                        const bool plane = m00 > 0.0 && det > 1e-6 * m00 * m00 * m00;
-                        for (size_t k = 0; k < lightCount; k++){
-                            const RunLight& light = lights[w.lights[k]];
-                            if (!light.trace || light.bounceChannel < 0) continue;
-                            const Vector3 d = texel.position - light.input.position;
-                            if (dot(d, d) >= light.range2) continue;
-                            double value = 0.0;
-                            if (plane) value = (rhs[k * 3] * c00 + rhs[k * 3 + 1] * c01 + rhs[k * 3 + 2] * c02) / det;
-                            else if (m00 > 0.0) value = rhs[k * 3] / m00;
-                            else if (own >= 0) value = (double)rp.values[(size_t)own * lightCount + k];
-                            w.bounce[t * lightCount + k] = (float)std::max(0.0, value);
-                        }
-                    }
+                    upsampleGather(receiver, points[r].gather, points[r].values, w.lights.size(), [&](size_t t, size_t k){
+                        const RunLight& light = lights[w.lights[k]];
+                        if (!light.trace || light.bounceChannel < 0) return false;
+                        const Vector3 d = receiver.texels[t].position - light.input.position;
+                        return dot(d, d) < light.range2;
+                    }, w.bounce);
                 })){
                 return failCancelled();
             }
@@ -917,6 +851,155 @@ namespace jasperengine::editor::lightbake {
             return true;
         }
 
+        // ---- indirect (docs/specs/baked-probes-and-indirect.md R3-R7)
+
+        bool Run::traceIndirect(int pageCount){
+            indirect = input.settings.indirect && input.quality == LightBakeQuality::FINAL && pageCount > 0 && !receivers.empty();
+            if (!indirect) return true;
+            // R32: a dirty bake whose contributors, materials, ambient and settings are the previous
+            // bake's keeps its layers byte for byte (write() copies the previous layers)
+            if (dirty && input.keepIndirect && input.previous->indirectLayersPerPage == 1){
+                keepIndirect = true;
+                return true;
+            }
+            const int skySamples = std::clamp(input.settings.skySamples, bakedlighting::MIN_SKY_SAMPLES, bakedlighting::MAX_SKY_SAMPLES);
+            const int bounces = std::clamp(input.settings.indirectBounces, 0, bakedlighting::MAX_INDIRECT_BOUNCES);
+            std::vector<GatherPoints> points(receivers.size());
+            std::vector<std::vector<float>> values(receivers.size());
+            // R6: points 1 / Indirect Resolution metres apart, in texels of each receiver's square
+            if (!parallel(receivers.size(), 1, [&](size_t r){
+                    const Receiver& receiver = receivers[r];
+                    const double texel = receiver.size > 0 ? std::sqrt(std::max(receiver.area, 0.0)) / (double)receiver.size : 1.0;
+                    const double wanted = 1.0 / (double)std::max(input.settings.indirectResolution, bakedlighting::MIN_INDIRECT_RESOLUTION);
+                    const int step = std::clamp((int)std::lround(texel > 0.0 ? wanted / texel : 1.0), 1, 32);
+                    chooseGatherPoints(receiver, step, points[r]);
+                    values[r].assign(points[r].points.size() * 4, 0.0f);
+                })){
+                return failCancelled();
+            }
+            constexpr size_t CHUNK = 8;
+            struct Unit {
+                uint32_t receiver;
+                uint32_t begin;
+            };
+            std::vector<Unit> units;
+            for (size_t r = 0; r < receivers.size(); r++){
+                for (size_t p = 0; p < points[r].points.size(); p += CHUNK) units.push_back({(uint32_t)r, (uint32_t)p});
+            }
+            const PathTracer tracer(input.sky, occluders);
+            if (!parallel(units.size(), 1, [&](size_t u){
+                    const Receiver& receiver = receivers[units[u].receiver];
+                    const GatherPoints& gather = points[units[u].receiver];
+                    std::vector<float>& out = values[units[u].receiver];
+                    const size_t end = std::min(gather.points.size(), (size_t)units[u].begin + CHUNK);
+                    uint64_t rayCount = 0;
+                    for (size_t p = units[u].begin; p < end; p++){
+                        const Texel& texel = receiver.texels[gather.points[p].texel];
+                        const ReceiverTriangle& triangle = receiver.triangles[texel.triangle];
+                        const Vector3 origin = texel.position + triangle.normal * surfaceOffset(0.2f * triangle.texelSize, texel.position);
+                        const uint64_t seed = mixSeed(mixSeed(receiver.entity, receiver.submesh ^ 0x1D1u), ((uint64_t)texel.j << 16) | texel.i);
+                        Vector3 light;
+                        float visibility = 0.0f;
+                        tracer.gather(origin, triangle.normal, skySamples, bounces, seed, light, visibility, rayCount);
+                        out[p * 4] = light.x;
+                        out[p * 4 + 1] = light.y;
+                        out[p * 4 + 2] = light.z;
+                        out[p * 4 + 3] = visibility;
+                    }
+                    rays.fetch_add(rayCount, std::memory_order_relaxed);
+                })){
+                return failCancelled();
+            }
+            if (!parallel(receivers.size(), 1, [&](size_t r){
+                    upsampleGather(receivers[r], points[r], values[r], 4, [](size_t, size_t){ return true; }, work[r].indirect);
+                })){
+                return failCancelled();
+            }
+            float scale = 0.0f;
+            for (const ReceiverWork& w : work){
+                for (size_t t = 0; t + 3 < w.indirect.size(); t += 4){
+                    scale = std::max({scale, w.indirect[t], w.indirect[t + 1], w.indirect[t + 2]});
+                }
+            }
+            result.data.indirectScale = scale;
+            return true;
+        }
+
+        // ---- light probes (R12-R15)
+
+        bool Run::traceProbes(){
+            BakedLightingData& data = result.data;
+            data.probes.clear();
+            data.probeSpacing = 0.0f;
+            if (input.settings.lightProbes == LightProbeBakeMode::OFF || input.quality != LightBakeQuality::FINAL) return true;
+            if (dirty && input.keepIndirect && !input.previous->probes.empty()){
+                data.probes = input.previous->probes;
+                data.probeSpacing = input.previous->probeSpacing;
+                data.probesDropped = input.previous->probesDropped;
+                data.probesPruned = input.previous->probesPruned;
+                return true;
+            }
+            ProbeBake bake;
+            std::vector<Entity> overMax;
+            if (!bakeLightProbes(input, occluders, parallelFn(), bake, overMax, rays)) return failCancelled();
+            data.probes = std::move(bake.probes);
+            data.probeSpacing = data.probes.empty() ? 0.0f : bake.spacing;
+            data.probesDropped = bake.dropped;
+            data.probesPruned = bake.pruned;
+            return true;
+        }
+
+        // ---- reflection probes (R24-R26, R31, R32)
+
+        bool Run::captureReflectionProbes(){
+            BakedLightingData& data = result.data;
+            const BakedLightingData* previous = input.previous.get();
+            std::map<Entity, const BakedReflectionProbe*> before;
+            if (previous){
+                for (const BakedReflectionProbe& probe : previous->reflectionProbes) before[probe.entity] = &probe;
+            }
+            const std::set<Entity> fresh(input.freshReflectionProbes.begin(), input.freshReflectionProbes.end());
+            const int passes = std::clamp(input.settings.reflectionBounces, bakedlighting::MIN_REFLECTION_BOUNCES, bakedlighting::MAX_REFLECTION_BOUNCES);
+            std::vector<size_t> capture;
+            std::vector<BakedReflectionProbe> entries;
+            for (size_t i = 0; i < input.reflectionProbes.size(); i++){
+                const LightBakeReflectionProbe& probe = input.reflectionProbes[i];
+                const auto old = before.find(probe.entity);
+                // a probe keeps its capture when asked to, or when it still matches and no pass reflects another
+                const bool keep = !input.captureReflectionProbes || (passes == 1 && fresh.count(probe.entity) > 0);
+                if (keep){
+                    if (old != before.end()){
+                        entries.push_back(*old->second);
+                        result.report.reflectionProbesKept++;
+                    }
+                    continue;
+                }
+                capture.push_back(i);
+            }
+            // with bounce passes the probes see each other: one stale probe captures them all again
+            if (input.captureReflectionProbes && passes > 1 && !capture.empty()){
+                capture.clear();
+                entries.clear();
+                result.report.reflectionProbesKept = 0;
+                for (size_t i = 0; i < input.reflectionProbes.size(); i++) capture.push_back(i);
+            }
+            if (!captureReflections(input, occluders, data, capture, parallelFn(), result.reflectionCaptures, rays)) return failCancelled();
+            for (size_t i : capture){
+                const LightBakeReflectionProbe& probe = input.reflectionProbes[i];
+                BakedReflectionProbe entry;
+                entry.entity = probe.entity;
+                entry.position = probe.position;
+                entry.inputsHash = probe.inputsHash;
+                entry.resolution = probe.resolution;
+                entries.push_back(entry);
+            }
+            std::sort(entries.begin(), entries.end(), [](const BakedReflectionProbe& a, const BakedReflectionProbe& b){ return a.entity < b.entity; });
+            data.reflectionProbes = std::move(entries);
+            data.captureHash = input.captureHash;
+            result.report.reflectionProbesCaptured = (uint32_t)capture.size();
+            return true;
+        }
+
         // ---- write
 
         bool Run::write(int pageSize, int pageCount){
@@ -926,7 +1009,10 @@ namespace jasperengine::editor::lightbake {
             if (dirty){
                 data.maskLayersPerPage = input.previous->maskLayersPerPage;
                 data.bounceLayersPerPage = input.previous->bounceLayersPerPage;
+                data.indirectLayersPerPage = indirect ? input.previous->indirectLayersPerPage : 0;
+                if (keepIndirect) data.indirectScale = input.previous->indirectScale;
             }else{
+                data.indirectLayersPerPage = indirect ? 1 : 0;
                 int channelsUsed = 0, bounceUsed = 0;
                 for (const RunLight& light : lights){
                     channelsUsed = std::max(channelsUsed, light.channel + 1);
@@ -938,6 +1024,8 @@ namespace jasperengine::editor::lightbake {
             const size_t layerBytes = (size_t)pageSize * (size_t)pageSize * 4;
             if (dirty){
                 data.layers = input.previous->layers;
+                // (a previous bake with indirect layers this one does not keep: they go)
+                data.layers.resize((size_t)data.layerCount() * layerBytes, 0);
             }else{
                 data.layers.assign((size_t)data.layerCount() * layerBytes, 0);
             }
@@ -990,6 +1078,13 @@ namespace jasperengine::editor::lightbake {
                         for (int bx = 0; bx < side; bx++){
                             const int32_t source = receiver.fill[(size_t)by * (size_t)side + (size_t)bx];
                             if (source < 0) continue;
+                            if (!w.indirect.empty() && data.indirectLayersPerPage > 0){
+                                // docs/specs/baked-probes-and-indirect.md R7
+                                const float* value = &w.indirect[(size_t)source * 4];
+                                const int layer = data.indirectLayer(receiver.page);
+                                for (int c = 0; c < 3; c++) byteAt(receiver, layer, bx, by, c) = bakedlighting::encodeIndirect(value[c], data.indirectScale);
+                                byteAt(receiver, layer, bx, by, 3) = bakedlighting::encodeVisibility(value[3]);
+                            }
                             const Vector3& p = receiver.texels[(size_t)source].position;
                             for (size_t k = 0; k < lightCount; k++){
                                 const RunLight& light = lights[w.lights[k]];
@@ -1104,6 +1199,10 @@ namespace jasperengine::editor::lightbake {
         bool Run::tryDirtyLayout(){
             const BakedLightingData& previous = *input.previous;
             if (previous.settings != input.settings) return fallBackToFull("the bake settings changed");
+            if ((input.settings.indirect || input.settings.lightProbes != LightProbeBakeMode::OFF) && input.quality == LightBakeQuality::FINAL &&
+                    !input.keepIndirect){
+                return fallBackToFull("the indirect light or the light probes no longer match");
+            }
             if (previous.quality != input.quality) return fallBackToFull("the quality differs from the previous bake's");
             if (previous.receivers.size() != receivers.size()) return fallBackToFull("the receivers changed");
             for (size_t r = 0; r < receivers.size(); r++){
@@ -1153,6 +1252,40 @@ namespace jasperengine::editor::lightbake {
             if (!validate()) return;
             samples = input.quality == LightBakeQuality::PREVIEW ? bakedlighting::PREVIEW_SAMPLES : bakedlighting::FINAL_SAMPLES;
             setUpLights();
+            // docs/specs/baked-probes-and-indirect.md R12: Light Probe Groups past the cap fail before any work
+            if (input.settings.lightProbes != LightProbeBakeMode::OFF && input.quality == LightBakeQuality::FINAL){
+                std::vector<BakedLightProbe> candidates;
+                float spacing = 0.0f;
+                if (!placeProbes(input, candidates, spacing, result.findings.probeGroupsOverMax)){
+                    fail(LightBakeError::PROBES_OVER_MAX, "probes_over_max: the Light Probe Groups alone place more than max_probes (" +
+                         std::to_string(input.settings.maxProbes) + ") probes; raise max_probes or a group's spacing");
+                    return;
+                }
+            }
+            // R31: the reflection probes alone, the rest of the previous bake kept as it is
+            if (input.reflectionProbesOnly && input.previous){
+                occluders.build(input);
+                result.data = *input.previous;
+                result.data.settings.reflectionBounces = input.settings.reflectionBounces;
+                beginPhase(LightBakePhase::REFLECTION_PROBES);
+                if (!captureReflectionProbes()) return;
+                result.data.contributors = input.contributorHashes;
+                result.data.materials = input.materialHashes;
+                result.report.ranDirty = true;
+                result.report.reason = "the reflection probes alone";
+                result.report.indirectKept = result.data.hasIndirect();
+                result.report.indirectLayers = result.data.hasIndirect() ? result.data.pageCount : 0;
+                result.report.indirectScale = result.data.indirectScale;
+                result.report.probesKept = (uint32_t)result.data.probes.size();
+                result.report.probeSpacing = result.data.probeSpacing;
+                result.report.pages = result.data.pageCount;
+                result.report.pageSize = result.data.pageSize;
+                result.report.receivers = (uint32_t)result.data.receivers.size();
+                result.report.depthAtlasSize = result.data.depthAtlasSize;
+                result.report.raysCast = rays.load();
+                endPhase();
+                return;
+            }
             if (!collect()) return;
 
             // R20: pack before any ray is cast
@@ -1227,6 +1360,10 @@ namespace jasperengine::editor::lightbake {
             if (!traceDepthTiles(atlasSize)) return;
             beginPhase(LightBakePhase::BOUNCE);
             if (!traceBounce()) return;
+            beginPhase(LightBakePhase::INDIRECT);
+            if (!traceIndirect(pageCount)) return;
+            beginPhase(LightBakePhase::PROBES);
+            if (!traceProbes()) return;
             beginPhase(LightBakePhase::WRITE);
             if (!write(pageSize, pageCount)) return;
 
@@ -1236,6 +1373,11 @@ namespace jasperengine::editor::lightbake {
             data.bakedAt = input.bakedAt;
             data.contributors = input.contributorHashes;
             data.settingsHash = input.settingsHash;
+            data.materials = input.materialHashes;
+            data.ambientHash = input.ambientHash;
+
+            beginPhase(LightBakePhase::REFLECTION_PROBES);
+            if (!captureReflectionProbes()) return;
 
             LightBakeReport& report = result.report;
             report.ranDirty = dirty;
@@ -1256,6 +1398,14 @@ namespace jasperengine::editor::lightbake {
             report.channelsMax = input.settings.maskChannels;
             report.bounceChannelsMax = input.quality == LightBakeQuality::FINAL ? input.settings.bounceChannels : 0;
             report.depthAtlasSize = data.depthAtlasSize;
+            report.indirectBaked = indirect && !keepIndirect;
+            report.indirectKept = keepIndirect;
+            report.indirectLayers = data.indirectLayersPerPage * data.pageCount;
+            report.indirectScale = data.indirectScale;
+            report.probesKept = (uint32_t)data.probes.size();
+            report.probesDropped = data.probesDropped;
+            report.probesPruned = data.probesPruned;
+            report.probeSpacing = data.probeSpacing;
             report.raysCast = rays.load();
             endPhase();
         }
