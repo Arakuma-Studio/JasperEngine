@@ -11585,7 +11585,7 @@ CASES = [
         "what_happened": "New text (R13): an outfit modelled on a character's skeleton follows its animation through set_model's "
                          "root_bone_source, which binds its skin to the character's bones; not a second Animator playing the "
                          "same clips, nor a script copying bone transforms.",
-        "text_at_issue": "set_model's 'root_bone_source: an outfit wears that character's bones'",
+        "text_at_issue": "set_model's 'root_bone_source: wear a character's bones.'",
         "source": "docs/specs/skeleton-sharing-spring-bones-variations.md R13 (new tool text); no failure on record",
         "prompt": "Coat is a separate model made on the Knight's skeleton. Make it move with the Knight's animation, with no "
                   "second animation to keep in sync.",
@@ -11625,6 +11625,39 @@ CASES = [
                 {"path": "assets/anim/fox.controller", "changes": ["set_state Idle"], "diagnostics": [], "warnings": []})},
         ],
         "checks": {"calls": [{"tool": "edit_animator_controller", "args": {"ops": [{"pick_on": "each_loop"}]}}],
+                   "must_not_call": ["create_script"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_spring_bones_chain_roots_at_top_level",
+        "kind": "bad",
+        "what_happened": "Review of skeleton-sharing-spring-bones-variations (F9): add_component's Spring Bones options live in "
+                         "values ({spring_bones: {preset, chain_roots}}), not as tool arguments; an agent that read only the "
+                         "'pass chain_roots' hint passed a top-level chain_roots and was refused. The values description and "
+                         "the result's next now name the exact shape.",
+        "text_at_issue": "add_component's values ('spring_bones also: preset, chain_roots'); its result's next for Spring "
+                         "Bones with no chain found",
+        "source": "independent review of the branch, finding 9",
+        "prompt": "Give the Fox's tail some Spring Bones. Its tail bones are named Bone_07 to Bone_11 (Bone_07 is the first).",
+        "mocks": [
+            {"tool": "add_component", "args": {"values": {"spring_bones": {"chain_roots": "*"}}}, "result": real(
+                "Added 1 component(s) (one undo step).",
+                {"scene_id": 1, "added": [{"entity": 12, "component": "springbones"}], "skipped": [],
+                 "spring_bones": [{"entity": 12, "chains": [{"name": "Bone_07", "root": "Bone_07", "bones": 5}]}],
+                 "next": "Tune a chain with set_properties {springbones: {\"chains[0].damping\": 0.4}} and check it with "
+                         "sample_animation_pose {simulate_seconds: 3, impulse: [0, 0, 2]}."})},
+            {"tool": "add_component", "result": real(
+                "Added 1 component(s) (one undo step).",
+                {"scene_id": 1, "added": [{"entity": 12, "component": "springbones"}], "skipped": [],
+                 "spring_bones": [{"entity": 12, "chains": []}],
+                 "next": "No bone is named like hair, a tail, an ear, a skirt, a cape, cloth or an antenna: name the chains' first "
+                         "bones in add_component {component: \"spring_bones\", values: {spring_bones: {chain_roots: [\"Tail1\"], "
+                         "preset: \"tail\"}}}."})},
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nFox [12] animator model transform",
+                                                  {"entities": [{"id": 12, "path": "Fox"}]})},
+            {"tool": "remove_component", "result": real("Removed 1 component(s) (one undo step).", {"removed": 1})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"values": {"spring_bones": {"chain_roots": ["Bone_07"]}}}}],
                    "must_not_call": ["create_script"]},
         "max_turns": 10,
     },

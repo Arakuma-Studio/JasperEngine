@@ -71,8 +71,10 @@ Character** (the Hierarchy's menu or the Model's): the character is the selected
   (`mixamorig:Hips` is `Hips`), then, when both models have a humanoid map (Avatar), by humanoid slot.
   **Matched Bones 52/54** says how many did; its tooltip lists the others, which keep the outfit's own
   bones.
-- The outfit keeps its own bind poses; its own matched bones are deactivated, not deleted, so clearing
-  the field gives it its skeleton back. When the two rigs were bound in different rest poses the
+- The outfit keeps its own bind poses and its own bones, untouched and saved as they were, so clearing
+  the field gives it its skeleton back. In Play, its own bones the character lacks (a cape, a skirt,
+  hair) follow their matched parent, so Spring Bones on them swing with the character. An outfit can
+  wear another outfit; the chain ends at the character's bones, and a loop is refused. When the two rigs were bound in different rest poses the
   outfit would distort: the row warns (above 1 cm or 5 degrees) and names the bone.
 - One evaluation then moves the character and everything it wears, whatever moves the bones: an
   Animator (Write Bones All or Exposed, the outfit under it or anywhere), an Animation Player, a Pose

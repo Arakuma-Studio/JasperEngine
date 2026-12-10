@@ -82,10 +82,13 @@ dragging the grip, remove them with the cross; every edit is one undo step.
   clip: an exit time of 1 is the end of whichever clip plays. At an Each Loop pick, the time past
   the loop carries over in seconds.
 - The pick is the Sound Events' (weights, Avoid Repeat) from a generator of the Animator's own.
-  Its seed comes from the controller and the GameObject's place in the scene, so a scene plays
-  the same picks in the editor and in a player, and Animators with other names differ.
+  Its seed comes from the controller and the GameObject's place in the scene (its names and its
+  place among its siblings), so a scene plays the same picks in the editor and in a player, and
+  two instances of one prefab pick apart.
   `animator:setRandomSeed(n)` (Lua) or `control_animator {seed}` (MCP) restarts it: the same seed
   and the same frames replay the same picks.
+- `play` on the state that is already playing is a seek: it keeps the clip. Entering the state
+  again (from another state, or `crossFade`) picks again.
 - In Preview and Play the state's node shows the clip in play and its place, "Idle_Look (2/4)".
 - `animator:getCurrentState()` has `variation` (the index, -1 without variations) and
   `variationClip`.

@@ -3195,11 +3195,12 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("loadModel", &Model::loadModel)
         .addProperty("filename", &Model::getFilename)
         .addProperty("preserveHierarchy", &Model::isPreserveHierarchy, &Model::setPreserveHierarchy)
-        // Wear on Skeleton: a GameObject (or its id) whose Model's bones the skins use; nil: its own
+        // Wear on Skeleton: the GameObject whose Model's bones the skins use (set: a GameObject or its id); nil: its own
         .addProperty("rootBoneSource",
             +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
                 const Entity source = self->getRootBoneSource();
-                return source == NULL_ENTITY ? luabridge::LuaRef(L) : luabridge::LuaRef(L, (lua_Integer)source);
+                if (source == NULL_ENTITY || !self->getScene()->isEntityCreated(source)) return luabridge::LuaRef(L);
+                return luabridge::LuaRef(L, GameObject(self->getScene(), source));
             },
             +[](Model* self, luabridge::LuaRef value, lua_State* L) {
                 Entity source = NULL_ENTITY;

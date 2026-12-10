@@ -8,9 +8,9 @@
 //   wearer through the same palette code.
 // - matchWear is pure over the scene (reads it, changes nothing): MeshSystem applies its result,
 //   and the editor, MCP and Lua report it.
-// - rigInputsRevision() increases whenever a wear is applied or removed, or something else that
-//   decides which bones an Animator must write (Spring Bones' chains) changes: AnimatorRig
-//   compares it to rebind.
+// - Scene::getRigInputsRevision() increases whenever a wear is applied or removed, or something
+//   else that decides which bones an Animator must write (Spring Bones' chains) changes:
+//   AnimatorRig compares it to rebind (per scene).
 // - Thread-safety: main thread.
 
 #ifndef MODEL_WEAR_H
@@ -31,6 +31,8 @@ namespace jasperengine::anim{
 
     struct JASPERENGINE_API WearMatch{
         Entity source = NULL_ENTITY;
+        // the source, its source and so on to the model whose bones move (a source that wears another)
+        std::vector<Entity> chain;
         int matched = 0;                    // distinct wearer joints matched
         int total = 0;                      // distinct wearer joints
         int byHumanoid = 0;                 // of matched: by humanoid slot
@@ -51,17 +53,21 @@ namespace jasperengine::anim{
     constexpr float WEAR_BIND_ANGLE_DEG = 5.0f;
 
     // why `source` cannot be `wearer`'s Root Bone Source ("" when it can): not a GameObject, no
-    // Model, the wearer itself, or a source that wears the wearer (a cycle)
+    // Model (on it or on a source down its chain), the wearer itself, or a cycle (named)
+    JASPERENGINE_API std::vector<Entity> wearChain(Scene* scene, Entity wearer, Entity source, std::string* error);
     JASPERENGINE_API std::string wearSourceError(Scene* scene, Entity wearer, Entity source);
 
     // The wearer's own joints matched to the source's bones (both models loaded)
     JASPERENGINE_API WearMatch matchWear(Scene* scene, Entity wearer, Entity source);
 
+    // In Play, before Spring Bones: each worn model's own matched bones that have something else
+    // under them take their source bone's world pose (ModelComponent::wornFollow), chains first,
+    // so an outfit's cape, skirt or a prop under its bones moves with the character
+    JASPERENGINE_API void followWornBones(Scene* scene);
+
     // the name key of the second match: case folded, without a namespace prefix ("mixamorig:Hips")
     JASPERENGINE_API std::string wearNameKey(const std::string& name);
 
-    JASPERENGINE_API uint64_t rigInputsRevision();
-    JASPERENGINE_API void bumpRigInputsRevision();
 
 }
 

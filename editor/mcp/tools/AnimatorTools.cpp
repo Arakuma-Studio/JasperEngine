@@ -2010,7 +2010,7 @@ void registerAnimatorTools(McpRegistry& registry) {
         tool.name = "control_animator";
         tool.title = "Control Animator";
         tool.description =
-            "parameters, triggers, play {state, duration: crossfade}, montage {path, rate, "
+            "parameters, triggers, play {state, duration > 0: crossfade}, montage {path, rate, "
             "section}, stop_montage, montage_section {jump | from, next}, ik {name: {target: [x,y,z] | null, weight, soften, twist, "
             "hinge_axis, aim_offset}}, "
             "layer_weights, seed. Play: live; edit: preview start (advance s), stop restores.";

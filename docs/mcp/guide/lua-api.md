@@ -2592,7 +2592,7 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
-extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: a GameObject or its id whose
+extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
 Model's bones this model's skins use, so an outfit moves with the character; nil: its own skeleton; a GameObject
 without a Model, the model itself or one that wears it logs an error and changes nothing), `getUnmatchedBones()`
 (the skins' joints that found no bone of the source, by name).

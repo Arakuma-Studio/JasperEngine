@@ -120,6 +120,7 @@ namespace jasperengine::anim{
         bool active = false;                // simulated last frame (its bones hold the spring's rotations)
         std::vector<Entity> bones;
         std::vector<int> parents;
+        Entity rootParent = NULL_ENTITY;    // the root bone's parent at bind
         SpringChainSim sim;
         SpringBonePose pose;
         // what the spring wrote last and the rotation the drivers left before it (D6)
@@ -143,12 +144,14 @@ namespace jasperengine::anim{
         std::vector<SpringChainRuntime> chains;
         std::vector<std::string> boundRoots;    // the chains' root names bound
         uint64_t hierarchy = 0;
-        uint64_t wear = 0;                      // rigInputsRevision at bind (outfits' joints)
+        uint64_t names = 0;                     // the scene's nameRevision at bind
+        uint64_t wear = 0;                      // Scene::getRigInputsRevision at bind (outfits' joints)
         std::vector<SpringColliderWorld> colliders;
         std::vector<std::string> boundColliderBones;    // the colliders' bone names bound
         std::vector<Entity> colliderBones;              // and their GameObjects (NULL_ENTITY: not found)
         std::vector<SpringSkinPatch> patches;
         bool active = false;
+        bool writes = true;                     // on (component and tier) when the Animators bound
     };
 
     // the result of an offline simulation of one chain (sample_animation_pose's simulate_seconds)

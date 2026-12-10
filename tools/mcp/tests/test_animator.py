@@ -513,7 +513,7 @@ async def test_wear_on_skeleton(ed: Editor):
 
     await refused(ed, "set_model", {"entity": "Coat", "root_bone_source": "Coat"}, "own skeleton")
     await refused(ed, "set_model", {"entity": "Coat", "root_bone_source": "Directional Light"}, "no Model")
-    await refused(ed, "set_model", {"entity": "Hero", "root_bone_source": "Coat"}, "wears")
+    await refused(ed, "set_model", {"entity": "Hero", "root_bone_source": "Coat"}, "cycle")
 
     # the character duplicated with the outfit under it: the copy of the outfit wears the copy (R9)
     await ed.call("move_entity", entity="Coat", parent="Hero")
@@ -547,6 +547,13 @@ async def test_spring_bones(ed: Editor):
     ed.check(not r.is_error, r.text[:800])
     chains = r.structured["spring_bones"][0]["chains"]
     ed.check_eq([(c["root"], c["bones"]) for c in chains], [(hand, 10)], f"one chain: the hand and its fingers: {chains}")
+    ed.check("sample_animation_pose" in r.structured.get("next", ""), f"next says how to tune it: {r.structured.get('next')}")
+    # no bone named like a chain: the next names the exact shape of the options (review F9)
+    r = await ed.call_raw("add_component", {"entity": "Robot", "component": "spring_bones"})
+    ed.check(not r.is_error, r.text[:600])
+    ed.check_eq(r.structured["spring_bones"][0]["chains"], [], "the robot has no hair, tail or cloth bones")
+    ed.check('values: {spring_bones: {chain_roots: ["Tail1"]' in r.structured.get("next", ""), f"the shape in next: {r.structured.get('next')}")
+    await ed.call("remove_component", entity="Robot", component="spring_bones")
     props = await ed.call("get_entity", entity="Hero", components=["springbones"])
     ed.check(abs(harness.find_key(props, "stiffness") - 0.2) < 1e-6, f"the tail preset's stiffness: {json.dumps(props)[:600]}")
 

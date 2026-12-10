@@ -27,6 +27,8 @@
 #include "LuaBridge.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/TransformPropagation.h"
+#include "subsystem/SpringBonesSystem.h"
+#include "component/SpringBonesComponent.h"
 
 #include <algorithm>
 #include <cmath>
@@ -140,14 +142,14 @@ TEST(ModelWear, RefusesItselfANonModelAndACycle){
     EXPECT_NE(wearSourceError(&s.scene, s.coat.root, s.coat.root).find("own skeleton"), std::string::npos);
     EXPECT_NE(wearSourceError(&s.scene, s.coat.root, s.hero.bones[0]).find("no Model"), std::string::npos);
     s.scene.getComponent<ModelComponent>(s.hero.root).rootBoneSource = s.coat.root;
-    EXPECT_NE(wearSourceError(&s.scene, s.coat.root, s.hero.root).find("wears"), std::string::npos);
+    EXPECT_NE(wearSourceError(&s.scene, s.coat.root, s.hero.root).find("cycle"), std::string::npos);
     EXPECT_EQ(wearSourceError(&s.scene, s.coat.root, NULL_ENTITY), "");
 }
 
 TEST(ModelWear, RemapsJointsAndRestoresOnClear){
     WearScene s;
     const std::vector<Entity> own = s.coatModel().skinBindings[0].joints;
-    const uint64_t revision = rigInputsRevision();
+    const uint64_t revision = s.scene.getRigInputsRevision();
     s.coatModel().rootBoneSource = s.hero.root;
     s.meshes().updateWear();
     const ModelSkinBinding& worn = s.coatModel().skinBindings[0];
@@ -155,23 +157,87 @@ TEST(ModelWear, RemapsJointsAndRestoresOnClear){
     EXPECT_EQ(worn.ownJoints, own);
     EXPECT_EQ(s.coatModel().wornMatched, 3);
     EXPECT_EQ(s.coatModel().wornUnmatched, (std::vector<std::string>{"Tail"}));
-    EXPECT_FALSE(s.scene.isEntityActive(own[0])) << "the coat's matched bones are deactivated";
-    EXPECT_FALSE(s.scene.isEntityActive(own[1]));
-    EXPECT_TRUE(s.scene.isEntityActive(own[3])) << "an unmatched one keeps its flag";
-    EXPECT_TRUE(s.scene.isEntityActive(s.coat.mesh)) << "the mesh stays";
-    EXPECT_GT(rigInputsRevision(), revision) << "the Animators bind again";
+    for (Entity bone : own) EXPECT_TRUE(s.scene.isEntityActive(bone)) << "nothing authored changes (review F1)";
+    // the coat's Hips carry its own Tail: they follow the hero's Hips in Play
+    ASSERT_EQ(s.coatModel().wornFollow.size(), 1u);
+    EXPECT_EQ(s.coatModel().wornFollow[0], std::make_pair(own[0], s.hero.bones[0]));
+    EXPECT_GT(s.scene.getRigInputsRevision(), revision) << "the scene's Animators bind again";
 
-    // nothing changes: nothing is applied again
-    const uint64_t applied = rigInputsRevision();
+    // nothing changes: nothing is applied again, nor on a hierarchy change elsewhere
+    const uint64_t applied = s.scene.getRigInputsRevision();
     s.meshes().updateWear();
-    EXPECT_EQ(rigInputsRevision(), applied);
+    wearNode(s.scene, s.hero.root, "Prop", Vector3(0, 0, 0));
+    s.meshes().updateWear();
+    EXPECT_EQ(s.scene.getRigInputsRevision(), applied);
 
     s.coatModel().rootBoneSource = NULL_ENTITY;
     s.meshes().updateWear();
     EXPECT_EQ(s.coatModel().skinBindings[0].joints, own) << "cleared: its own skeleton again";
     EXPECT_TRUE(s.coatModel().skinBindings[0].ownJoints.empty());
-    for (Entity bone : own) EXPECT_TRUE(s.scene.isEntityActive(bone));
+    EXPECT_TRUE(s.coatModel().wornFollow.empty());
     EXPECT_EQ(s.coatModel().wornSource, NULL_ENTITY);
+}
+
+// review F3: a cape that wears the coat that wears the hero moves with the hero's bones, and with
+// the coat's own extra bones; a cycle is refused, naming it
+TEST(ModelWear, ChainsResolveToTheAnimatedBonesAndCyclesAreNamed){
+    WearScene s;
+    WearModel cape = wearModel(s.scene, NULL_ENTITY, "Cape", {{"Hips", -1}, {"Tail", 0}}, {Vector3(0, 1, 0), Vector3(0, -0.1f, -0.2f)});
+    s.coatModel().rootBoneSource = s.hero.root;
+    s.scene.getComponent<ModelComponent>(cape.root).rootBoneSource = s.coat.root;
+    s.meshes().updateWear();
+    const ModelComponent& worn = s.scene.getComponent<ModelComponent>(cape.root);
+    ASSERT_EQ(worn.wornSource, s.coat.root) << "applied";
+    EXPECT_EQ(worn.skinBindings[0].joints[0], s.hero.bones[0]) << "Hips: the hero's, which move, not the coat's own";
+    EXPECT_EQ(worn.skinBindings[0].joints[1], s.coat.bones[3]) << "Tail: the coat's own extra bone (it follows the coat's Hips)";
+    EXPECT_EQ(worn.wornMatched, 2);
+    EXPECT_EQ(worn.wornDepth, 2);
+
+    // the hero wearing the cape closes a loop
+    const std::string error = wearSourceError(&s.scene, s.hero.root, cape.root);
+    EXPECT_NE(error.find("cycle"), std::string::npos) << error;
+    EXPECT_NE(error.find("\"Hero\" -> \"Cape\" -> \"Coat\" -> \"Hero\""), std::string::npos) << error;
+}
+
+// review F4: in Play, the outfit's own bones that carry an unmatched bone follow the source, so
+// the unmatched bone (and Spring Bones on it) moves with the character
+TEST(ModelWear, UnmatchedBonesFollowTheirMatchedParentInPlay){
+    WearScene s;
+    s.coatModel().rootBoneSource = s.hero.root;
+    s.meshes().updateWear();
+    Transform& heroHips = s.scene.getComponent<Transform>(s.hero.bones[0]);
+    heroHips.position = Vector3(2, 1, 0);
+    heroHips.rotation = aboutY(90.0f);
+    heroHips.needUpdate = true;
+    followWornBones(&s.scene);
+    const TransformPose coatHips = computeWorldPose(s.scene, s.coat.bones[0]);
+    const TransformPose source = computeWorldPose(s.scene, s.hero.bones[0]);
+    EXPECT_LT((coatHips.position - source.position).length(), 1e-5f);
+    EXPECT_LT(angleBetweenRotations(coatHips.rotation, source.rotation), 1e-3f);
+    // the tail, (0, -0.1, -0.2) under the hips, turned 90 degrees with them
+    const Vector3 tail = computeWorldPose(s.scene, s.coat.bones[3]).position;
+    EXPECT_LT((tail - Vector3(2.0f - 0.2f, 0.9f, 0.0f)).length(), 1e-4f) << tail.x << " " << tail.y << " " << tail.z;
+
+    // Spring Bones on the coat's own tail swing as the hero moves (the pass follows the wear first)
+    SpringBonesComponent springs;
+    SpringBoneChain chain;
+    chain.name = "Tail";
+    chain.rootBone = "Tail";
+    chain.gravity = Vector3(0, 0, 0);
+    chain.angleLimit = 180.0f;
+    springs.chains.push_back(chain);
+    s.scene.addComponent<SpringBonesComponent>(s.coat.root, springs);
+    SpringBonesSystem& system = *s.scene.getSystem<SpringBonesSystem>();
+    system.update(1.0 / 60.0);
+    for (int i = 0; i < 20; i++){
+        s.scene.getComponent<Transform>(s.hero.bones[0]).position.z += 0.05f;
+        s.scene.getComponent<Transform>(s.hero.bones[0]).needUpdate = true;
+        system.update(1.0 / 60.0);
+    }
+    const TransformPose hips = computeWorldPose(s.scene, s.hero.bones[0]);
+    EXPECT_LT((computeWorldPose(s.scene, s.coat.bones[0]).position - hips.position).length(), 1e-4f) << "the coat's hips follow";
+    EXPECT_GT(angleBetweenRotations(s.scene.getComponent<Transform>(s.coat.bones[3]).rotation, Quaternion()), 1.0f)
+        << "the tail trails the moving hips";
 }
 
 TEST(ModelWear, OutfitFollowsTheSource){
@@ -270,10 +336,10 @@ TEST(ModelWear, LuaFieldAndUnmatchedBones){
         "local coat = wearCoat\n"
         "local before = tostring(coat.rootBoneSource)\n"
         "coat.rootBoneSource = wearHeroId\n"
-        "local set = coat.rootBoneSource == wearHeroId\n"
+        "local set = coat.rootBoneSource ~= nil and coat.rootBoneSource.entity == wearHeroId\n"
         "local missing = table.concat(coat:getUnmatchedBones(), ',')\n"
         "coat.rootBoneSource = wearCoatId\n"
-        "local kept = coat.rootBoneSource == wearHeroId\n"
+        "local kept = coat.rootBoneSource.entity == wearHeroId\n"
         "coat.rootBoneSource = nil\n"
         "wearResult = before .. '|' .. tostring(set) .. '|' .. missing .. '|' .. tostring(kept) .. '|' .. tostring(coat.rootBoneSource)"), LUA_OK)
         << lua_tostring(L, -1);

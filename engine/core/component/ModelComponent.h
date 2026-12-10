@@ -95,16 +95,22 @@ namespace jasperengine{
         Entity rootBoneSource = NULL_ENTITY;
         // runtime: each load of the model's file (the skins rebuilt) increases it
         uint64_t loadGeneration = 0;
-        // runtime (MeshSystem::updateWear): the source applied, the generations and hierarchy it
-        // was applied for, the own joints it deactivated, and what matched
+        // runtime (MeshSystem::updateWear), never saved: the source applied, what it was applied
+        // for (the load generations along its chain, the names), what matched, and the own matched
+        // bones with something else under them, paired with the source bone each follows in Play
+        // (an outfit's cape or a prop under its bones moves with the character)
         Entity wornSource = NULL_ENTITY;
         uint64_t wornGeneration = 0;
-        uint64_t wornSourceGeneration = 0;
+        uint64_t wornChainKey = 0;
+        uint64_t wornNames = 0;
         uint64_t wornHierarchy = 0;
-        std::vector<Entity> wornDeactivated;
+        int wornDepth = 0;
+        std::vector<std::pair<Entity, Entity>> wornFollow;
         int wornMatched = 0;
         int wornTotal = 0;
+        int wornByHumanoid = 0;
         std::vector<std::string> wornUnmatched;
+        std::vector<std::string> wornWarnings;
         bool wornWarned = false;
     };
 

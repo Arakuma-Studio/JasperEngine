@@ -2046,7 +2046,7 @@ namespace{
                             const StateVariationDef& variation = s.variations[v];
                             const std::string vat = at + ".variations[" + std::to_string(v) + "]";
                             if (variation.clip.empty()){
-                                out.push_back({vat + ".clip", "a variation without a clip: never picked"});
+                                out.push_back({vat + ".clip", "a clip reference without a path plays nothing"});
                                 continue;
                             }
                             total += variation.weight;

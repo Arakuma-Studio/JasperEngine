@@ -7369,8 +7369,7 @@ void registerWorldTools(McpRegistry& registry) {
 
     // ---------------------------------------------------------------- models
     add("get_model_info", "Get Model Info",
-        "What a Model loaded: file, loading, mesh GameObjects, bones, animation clips (tracks, length, loop), "
-        "morph targets, skeleton.",
+        "What a Model loaded: file, loading, mesh GameObjects, bones, animation clips, morph targets, skeleton, wear.",
         object({
             {"scene", sceneRef()},
             {"entity", entityRef()},

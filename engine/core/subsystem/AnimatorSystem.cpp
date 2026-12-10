@@ -209,15 +209,26 @@ bool AnimatorSystem::loadController(Entity entity, AnimatorComponent& component,
     component.needsLoad = false;
     if (compiled != instance.controller || generation != instance.controllerGeneration){
         if (instance.bound) release(entity, instance);
-        // Variations' default seed: the controller and the GameObject's path, so a scene plays the
-        // same picks in the editor and a player while two Animators differ (a script's seed stays)
+        // Variations' default seed: the controller and the GameObject's path (names and places among
+        // siblings; a root by its id), so a scene plays the same picks in the editor and a player
+        // while two Animators differ, same-named ones too (a script's seed stays)
         if (!instance.randomSeedSet && instance.randomState == 0){
             std::string key = path;
             Entity current = entity;
             for (int guard = 0; current != NULL_ENTITY && guard < 256; guard++){
-                key += "/" + scene->getEntityName(current);
                 Transform* transform = scene->findComponent<Transform>(current);
-                current = transform ? transform->parent : NULL_ENTITY;
+                const Entity parent = transform ? transform->parent : NULL_ENTITY;
+                // the place among its parent's children too: prefab instances under one parent
+                // (all named "Goblin") pick apart
+                size_t place = 0;
+                if (parent != NULL_ENTITY){
+                    const std::vector<Entity> siblings = anim::getChildren(scene, parent);
+                    place = (size_t)(std::find(siblings.begin(), siblings.end(), current) - siblings.begin());
+                }else{
+                    place = (size_t)current;
+                }
+                key += "/" + scene->getEntityName(current) + "#" + std::to_string(place);
+                current = parent;
             }
             uint64_t hash = 1469598103934665603ull;
             for (unsigned char c : key){
@@ -296,9 +307,9 @@ bool AnimatorSystem::ensureBound(Entity entity, AnimatorComponent& component, an
     // a first bind waits for the clips on the thread pool: the states' time starts with all of
     // them, as when they load here (a bound Animator plays on, its new clips bind when they come)
     if (!instance.bound && clipsLoading) return false;
-    // an outfit put on or taken off, a Spring Bones chain changed (anim::rigInputsRevision): the
+    // an outfit put on or taken off, a Spring Bones chain changed (Scene::getRigInputsRevision): the
     // skins and the bones written are bound again
-    if (instance.bound && instance.rig.inputsRevision != anim::rigInputsRevision()){
+    if (instance.bound && instance.rig.inputsRevision != scene->getRigInputsRevision()){
         rebind = true;
     }else if (instance.bound && scene->hierarchyRevision() != instance.hierarchyRevision){
         if (!instance.rig.stillValid(scene)){

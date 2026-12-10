@@ -106,6 +106,10 @@ namespace jasperengine::anim{
         double start = 0.0;
         float length = 0.0f;                // seconds of one cycle at speed 1 (the motion's weighted length)
         int variation = -1;                 // the state's Variations: the clip in play, -1 when none
+        // an Each Loop pick in this update: the clip played before it, up to the loop at `tailTo`
+        // (its tail plays out; the new clip starts there)
+        int tailVariation = -1;
+        double tailTo = 0.0;
     };
 
     struct JASPERENGINE_API AnimatorLayerRun{
@@ -602,6 +606,9 @@ namespace jasperengine::anim{
             int state = -1;
             bool next = false;              // a leaf of the layer's next state (else its current)
             double pendingStart = -1.0;     // clip seconds of a start its events did not fire at yet (-1: none)
+            // the new clip's part of a step that an Each Loop pick split: the index of the old
+            // clip's leaf it continues (events with it, root motion added, not averaged)
+            int continues = -1;
         };
         std::vector<LeafRun> leafRuns;
         std::vector<CrossedEvent> crossed;

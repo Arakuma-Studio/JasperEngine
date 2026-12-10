@@ -152,6 +152,51 @@ TEST_F(AnimatorVariations, EachLoopRepicks){
     EXPECT_EQ(instance().currentState(0).variation, kept);
 }
 
+// R44 (review F2): at an Each Loop pick the old clip's tail plays out (its last events fire, its
+// root motion moves) and the new clip starts from 0: no end event or root motion of a part that
+// never played. Clips of 1 s and 3 s, both 1 m/s forward, an event just before each end
+TEST_F(AnimatorVariations, EachLoopPickPlaysTheTailAndStartsTheNewClip){
+    ClipData shortData;
+    shortData.wrap = ClipWrapMode::Loop;
+    shortData.tracks = {track("Hips", ClipChannel::Position, {key(0, {0, 1, 0}), key(1, {0, 1, 1})})};
+    shortData.events = {event(0.999f, "endShort")};
+    ClipData longData;
+    longData.wrap = ClipWrapMode::Loop;
+    longData.tracks = {track("Hips", ClipChannel::Position, {key(0, {0, 1, 0}), key(3, {0, 1, 3})})};
+    longData.events = {event(2.999f, "endLong")};
+    const std::string shortClip = clip("walkShort", shortData);
+    const std::string longClip3 = clip("walkLong", longData);
+    StateDef walk = state("Walk", "");
+    walk.variations = {variation(shortClip), variation(longClip3)};
+    walk.pickOn = VariationPickOn::EachLoop;
+    AnimatorComponent& component = animator(controllerFile("eachloop", controller({}, {walk})));
+    component.applyRootMotion = true;
+    std::vector<std::string> fired;
+    component.onEvent.add("variations", [&fired](const AnimationEvent& e){ fired.push_back(e.functionName); });
+    step(0.0);
+    ASSERT_TRUE(instance().bound);
+    const int first = instance().currentState(0).variation;
+    int completedShort = 0, completedLong = 0;
+    int playing = first;
+    for (int i = 0; i < 60 * 12; i++){
+        step(kVariationsDt);
+        const int now = instance().currentState(0).variation;
+        if (now != playing){
+            (playing == 0 ? completedShort : completedLong)++;
+            playing = now;
+        }
+    }
+    ASSERT_GE(completedShort + completedLong, 4) << "Avoid Repeat alternates the two clips";
+    size_t shortEvents = 0, longEvents = 0;
+    for (const std::string& name : fired){
+        shortEvents += name == "endShort";
+        longEvents += name == "endLong";
+    }
+    EXPECT_EQ(shortEvents, (size_t)completedShort) << "each short cycle's last event fires once, at its own end";
+    EXPECT_EQ(longEvents, (size_t)completedLong) << "each long cycle's last event fires once, never at the pick";
+    EXPECT_NEAR(position(root).z, 12.0f, 0.02f) << "12 s at 1 m/s: no root motion of a part that never played";
+}
+
 TEST_F(AnimatorVariations, ExitTimeUsesTheChosenClip){
     // the Motion lasts 1 s, the only playable variation 3 s: exit time 1 is at 3 s
     StateDef idle = state("Idle", a);
@@ -253,6 +298,23 @@ TEST_F(AnimatorVariations, LuaReadsTheVariationAndSetsTheSeed){
     EXPECT_EQ(result.find("-1"), std::string::npos) << result;
 }
 
+// R45 (review F11): two Animators of one prefab (the same names under one parent) get different
+// default seeds, so a crowd does not pick in lockstep; the same scene gets the same seeds again
+TEST_F(AnimatorVariations, SameNamedSiblingsGetTheirOwnSeed){
+    StateDef idle = state("Idle", "");
+    idle.variations = {variation(a), variation(b), variation(c)};
+    const std::string path = controllerFile("crowd", controller({}, {idle}));
+    const Entity crowd = node(NULL_ENTITY, "Crowd", Vector3(0, 0, 0));
+    const Entity first = node(crowd, "Goblin", Vector3(0, 0, 0));
+    const Entity second = node(crowd, "Goblin", Vector3(1, 0, 0));
+    animator(path, first);
+    animator(path, second);
+    step(0.0);
+    ASSERT_TRUE(instance(first).controller && instance(second).controller);
+    EXPECT_NE(instance(first).randomSeed, instance(second).randomSeed);
+    EXPECT_FALSE(instance(first).randomSeedSet) << "a default seed, not a script's";
+}
+
 TEST(AnimatorVariationsIO, KeysAreWrittenOnlyWhenSet){
     ControllerDef def = controller({parameter("Pick", AnimatorParameterType::Int)}, {state("Idle", "a.anim")});
     const std::string plain = writeController(def);
@@ -334,7 +396,7 @@ TEST(AnimatorVariationsIO, ValidatorFindings){
     };
     const std::string at = "layers[0].state_machine.states";
     EXPECT_TRUE(has(at + "[0].variations", "add up to 0"));
-    EXPECT_TRUE(has(at + "[0].variations[1].clip", "without a clip"));
+    EXPECT_TRUE(has(at + "[0].variations[1].clip", "without a path plays nothing")) << "the Motion clip's message";
     EXPECT_TRUE(has(at + "[0].variation_parameter", "not an Int"));
     EXPECT_TRUE(has(at + "[1].variations", "Blend Tree"));
     EXPECT_TRUE(has(at + "[2].variations[1].clip", "does not load"));

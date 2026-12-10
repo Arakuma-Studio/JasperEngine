@@ -15,6 +15,8 @@
 #include "command/type/PropertyCmd.h"
 #include "command/UndoFakeCommand.h"
 #include "component/AnimatorComponent.h"
+#include "component/MeshComponent.h"
+#include "subsystem/MeshSystem.h"
 #include "component/ModelComponent.h"
 #include "component/SpringBonesComponent.h"
 #include "component/Transform.h"
@@ -187,7 +189,59 @@ TEST_F(SpringBonesWearProject, WearOnSelectedCharacterIsOneUndoStep) {
     // a model that wears the character cannot be its character
     scene->scene->getComponent<ModelComponent>(hero).rootBoneSource = coat;
     EXPECT_FALSE(modelwear::planWear(scene->scene, {coat, hero}, character, wearers, reason));
-    EXPECT_NE(reason.find("wears"), std::string::npos) << reason;
+    EXPECT_NE(reason.find("cycle"), std::string::npos) << reason;
+}
+
+// review F1 (S63): wearing a skeleton changes nothing saved. A scene saved before the wear applies
+// and one saved after it are the same bytes; the outfit's own bones stay active; clearing the field
+// gives the skins their own joints back
+TEST_F(SpringBonesWearProject, WearingChangesNothingSaved) {
+    Scene* sc = scene->scene;
+    auto bone = [&](Entity parent, const std::string& name) {
+        const Entity entity = sc->createUserEntity();
+        sc->setEntityName(entity, name);
+        sc->addComponent<Transform>(entity, {});
+        sc->addEntityChild(parent, entity, false);
+        return entity;
+    };
+    auto skinned = [&](const std::string& name, const std::vector<std::string>& bones, std::vector<Entity>& made) {
+        const Entity root = model(name);
+        Entity parent = root;
+        for (const std::string& b : bones) made.push_back(parent = bone(parent, b));
+        const Entity meshEntity = bone(root, name + "Mesh");
+        MeshComponent mesh;
+        mesh.bonesMatrix.resize(bones.size());
+        sc->addComponent<MeshComponent>(meshEntity, mesh);
+        ModelComponent& component = sc->getComponent<ModelComponent>(root);
+        component.loadGeneration = 1;
+        ModelSkinBinding binding;
+        binding.mesh = meshEntity;
+        for (size_t i = 0; i < made.size(); i++) {
+            component.nodesIdMapping[(int)i] = made[i];
+            binding.joints.push_back(made[i]);
+            binding.inverseBindMatrices.push_back(Matrix4());
+        }
+        component.skinBindings.push_back(binding);
+        return root;
+    };
+    std::vector<Entity> heroBones, coatBones;
+    const Entity hero = skinned("Hero", {"Hips", "Spine"}, heroBones);
+    const Entity coat = skinned("Coat", {"Hips", "Spine", "Tail"}, coatBones);
+    sc->getComponent<ModelComponent>(coat).rootBoneSource = hero;
+    const std::string before = YAML::Dump(Stream::encodeSceneProject(project.get(), scene));
+    sc->getSystem<MeshSystem>()->updateWear();
+    const ModelComponent& worn = sc->getComponent<ModelComponent>(coat);
+    ASSERT_EQ(worn.wornSource, hero) << "the wear applied";
+    EXPECT_EQ(worn.skinBindings[0].joints[0], heroBones[0]);
+    for (Entity own : coatBones) EXPECT_TRUE(sc->isEntityActive(own)) << "nothing authored changes";
+    const std::string after = YAML::Dump(Stream::encodeSceneProject(project.get(), scene));
+    EXPECT_EQ(after, before) << "a scene saved while wearing is the same bytes as one saved before the wear applied";
+    ASSERT_EQ(worn.wornFollow.size(), 1u) << "the coat's Spine carries its own Tail: it follows the hero's in Play";
+    EXPECT_EQ(worn.wornFollow[0].first, coatBones[1]);
+
+    sc->getComponent<ModelComponent>(coat).rootBoneSource = NULL_ENTITY;
+    sc->getSystem<MeshSystem>()->updateWear();
+    EXPECT_EQ(sc->getComponent<ModelComponent>(coat).skinBindings[0].joints, coatBones) << "cleared: its own joints";
 }
 
 } // namespace SpringBonesWearEditTest_cpp

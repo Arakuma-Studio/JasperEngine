@@ -31,6 +31,7 @@
 #include "animation/ModelSubClips.h"
 #include "animation/VertexAnimation.h"
 #include "animation/ModelWear.h"
+#include "animation/ClipBinding.h"
 #include "component/ModelComponent.h"
 #include "component/MeshComponent.h"
 #include "buffer/InterleavedBuffer.h"
@@ -4047,20 +4048,18 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
 }
 
 void MeshSystem::restoreWear(ModelComponent& model){
-    // the own joints back (unless a load rebuilt the skins since) and active again
+    // the own joints back (unless a load rebuilt the skins since); nothing authored was changed
     for (ModelSkinBinding& binding : model.skinBindings){
         if (binding.ownJoints.empty()) continue;
         binding.joints = binding.ownJoints;
         binding.ownJoints.clear();
         markSkinDirty(binding);
     }
-    for (Entity entity : model.wornDeactivated){
-        if (scene->isEntityCreated(entity)) scene->setEntityActive(entity, true);
-    }
-    model.wornDeactivated.clear();
     model.wornSource = NULL_ENTITY;
-    model.wornMatched = model.wornTotal = 0;
+    model.wornFollow.clear();
+    model.wornMatched = model.wornTotal = model.wornByHumanoid = 0;
     model.wornUnmatched.clear();
+    model.wornWarnings.clear();
 }
 
 void MeshSystem::markSkinDirty(const ModelSkinBinding& binding){
@@ -4074,95 +4073,127 @@ void MeshSystem::markSkinDirty(const ModelSkinBinding& binding){
     }
 }
 
+namespace{
+
+    // what a wear was applied for: the chain's models and their load generations
+    uint64_t wearChainKey(Scene* scene, Entity entity, const ModelComponent& model, bool& loading, int& depth){
+        uint64_t key = 1469598103934665603ull;
+        auto mix = [&key](uint64_t value){
+            key ^= value;
+            key *= 1099511628211ull;
+        };
+        mix(model.loadGeneration);
+        loading = model.needUpdateModel;
+        depth = 0;
+        const std::vector<Entity> chain = anim::wearChain(scene, entity, model.rootBoneSource, nullptr);
+        for (Entity link : chain){
+            const ModelComponent& from = scene->getComponent<ModelComponent>(link);
+            mix((uint64_t)link);
+            mix(from.loadGeneration);
+            loading = loading || from.needUpdateModel;
+            depth++;
+        }
+        return key;
+    }
+
+    int wearDepthBelow(Scene* scene, Entity root, Entity entity){
+        int depth = 0;
+        for (Entity current = entity; current != NULL_ENTITY && current != root && depth < 4096; depth++){
+            const Transform* transform = scene->findComponent<Transform>(current);
+            current = transform ? transform->parent : NULL_ENTITY;
+        }
+        return depth;
+    }
+
+}
+
+void MeshSystem::buildWearFollow(Entity entity, ModelComponent& model){
+    // the own matched bones with something else under them (an unmatched bone, a prop, a mesh
+    // node): in Play they follow their source bone so what hangs below moves with the character
+    model.wornFollow.clear();
+    std::map<Entity, Entity> matched;
+    for (const ModelSkinBinding& binding : model.skinBindings){
+        for (size_t j = 0; j < binding.ownJoints.size() && j < binding.joints.size(); j++){
+            if (binding.ownJoints[j] != binding.joints[j]) matched.emplace(binding.ownJoints[j], binding.joints[j]);
+        }
+    }
+    std::vector<std::pair<int, std::pair<Entity, Entity>>> follow;
+    for (const auto& [own, source] : matched){
+        if (!scene->isEntityCreated(own)) continue;
+        bool foreign = false;
+        for (Entity child : anim::getChildren(scene, own)) foreign = foreign || !matched.count(child);
+        if (foreign) follow.push_back({wearDepthBelow(scene, entity, own), {own, source}});
+    }
+    std::sort(follow.begin(), follow.end());
+    for (const auto& item : follow) model.wornFollow.push_back(item.second);
+}
+
 void MeshSystem::updateWear(){
     auto models = scene->getComponentArray<ModelComponent>();
     if (models->size() == 0) return;
     for (size_t i = 0; i < models->size(); i++){
         ModelComponent& model = models->getComponentFromIndex(i);
-        if (model.rootBoneSource == NULL_ENTITY && model.wornSource == NULL_ENTITY && model.wornDeactivated.empty()) continue;
+        if (model.rootBoneSource == NULL_ENTITY && model.wornSource == NULL_ENTITY) continue;
         const Entity entity = models->getEntity(i);
         const Entity source = model.rootBoneSource;
-        ModelComponent* from = source != NULL_ENTITY && scene->isEntityCreated(source) ? scene->findComponent<ModelComponent>(source) : nullptr;
+        bool loading = false;
+        int depth = 0;
+        const uint64_t chainKey = source != NULL_ENTITY ? wearChainKey(scene, entity, model, loading, depth) : model.loadGeneration;
         // a source or wearer still loading waits (its skins are not built yet)
-        if (model.needUpdateModel || (from && from->needUpdateModel)) continue;
-        const bool stale = source != model.wornSource || model.loadGeneration != model.wornGeneration ||
-                           (from && from->loadGeneration != model.wornSourceGeneration) ||
-                           (source != NULL_ENTITY && scene->hierarchyRevision() != model.wornHierarchy);
-        if (!stale) continue;
-        // only the hierarchy changed (anything in the scene): nothing to do while the same bones match
-        if (source == model.wornSource && model.loadGeneration == model.wornGeneration && from &&
-                from->loadGeneration == model.wornSourceGeneration){
-            const anim::WearMatch again = anim::matchWear(scene, entity, source);
-            bool same = again.error.empty() && again.joints.size() == model.skinBindings.size();
-            for (size_t b = 0; same && b < model.skinBindings.size(); b++){
-                const ModelSkinBinding& binding = model.skinBindings[b];
-                same = again.joints[b].size() == binding.joints.size() && binding.ownJoints.size() == binding.joints.size();
-                for (size_t j = 0; same && j < binding.joints.size(); j++){
-                    const Entity wanted = again.joints[b][j] != NULL_ENTITY ? again.joints[b][j] : binding.ownJoints[j];
-                    same = wanted == binding.joints[j];
-                }
-            }
-            if (same){
+        if (loading) continue;
+        // a joint of the source gone (destroyed with its GameObject) binds again
+        bool joints = true;
+        for (const ModelSkinBinding& binding : model.skinBindings){
+            for (Entity joint : binding.joints) joints = joints && (joint == NULL_ENTITY || scene->isEntityCreated(joint));
+        }
+        const bool stale = source != model.wornSource || chainKey != model.wornChainKey || !joints ||
+                           (source != NULL_ENTITY && scene->nameRevision() != model.wornNames);
+        if (!stale){
+            // the hierarchy changed: only what follows the source is listed again (no matching)
+            if (source != NULL_ENTITY && scene->hierarchyRevision() != model.wornHierarchy){
+                buildWearFollow(entity, model);
                 model.wornHierarchy = scene->hierarchyRevision();
-                continue;
             }
-        }
-        if (model.wornSource != NULL_ENTITY || !model.wornDeactivated.empty()){
-            restoreWear(model);
-            anim::bumpRigInputsRevision();
-        }
-        model.wornGeneration = model.loadGeneration;
-        model.wornSourceGeneration = from ? from->loadGeneration : 0;
-        if (source == NULL_ENTITY){
-            model.wornHierarchy = scene->hierarchyRevision();
             continue;
         }
+        if (model.wornSource != NULL_ENTITY){
+            restoreWear(model);
+            scene->bumpRigInputsRevision();
+        }
+        model.wornChainKey = chainKey;
+        model.wornGeneration = model.loadGeneration;
+        model.wornNames = scene->nameRevision();
+        model.wornHierarchy = scene->hierarchyRevision();
+        model.wornDepth = depth;
+        if (source == NULL_ENTITY) continue;
         anim::WearMatch match = anim::matchWear(scene, entity, source);
         if (!match.error.empty()){
             if (!model.wornWarned){
                 Log::warn("Model '%s': Root Bone Source ignored: %s", scene->getEntityName(entity).c_str(), match.error.c_str());
                 model.wornWarned = true;
             }
-            model.wornHierarchy = scene->hierarchyRevision();
             continue;
         }
         model.wornWarned = false;
-        std::set<Entity> matchedOwn;
         for (size_t b = 0; b < model.skinBindings.size() && b < match.joints.size(); b++){
             ModelSkinBinding& binding = model.skinBindings[b];
             binding.ownJoints = binding.joints;
             for (size_t j = 0; j < binding.joints.size() && j < match.joints[b].size(); j++){
-                if (match.joints[b][j] == NULL_ENTITY) continue;
-                matchedOwn.insert(binding.joints[j]);
-                binding.joints[j] = match.joints[b][j];
+                if (match.joints[b][j] != NULL_ENTITY) binding.joints[j] = match.joints[b][j];
             }
             markSkinDirty(binding);
         }
-        // the own matched joints are deactivated, but never one that holds a mesh of the model
-        // or is above one (the outfit would vanish with it)
-        std::set<Entity> keep;
-        for (const ModelSkinBinding& binding : model.skinBindings){
-            Entity current = binding.mesh;
-            for (int guard = 0; current != NULL_ENTITY && guard < 4096; guard++){
-                keep.insert(current);
-                Transform* transform = scene->findComponent<Transform>(current);
-                current = transform ? transform->parent : NULL_ENTITY;
-            }
-        }
-        for (Entity own : matchedOwn){
-            if (keep.count(own) || !scene->isEntityCreated(own)) continue;
-            if (scene->isEntityActive(own)) scene->setEntityActive(own, false);
-            model.wornDeactivated.push_back(own);
-        }
+        buildWearFollow(entity, model);
         model.wornSource = source;
         model.wornMatched = match.matched;
         model.wornTotal = match.total;
+        model.wornByHumanoid = match.byHumanoid;
         model.wornUnmatched = match.unmatched;
+        model.wornWarnings = match.warnings;
         for (const std::string& warning : match.warnings){
             Log::warn("Model '%s' wears '%s': %s", scene->getEntityName(entity).c_str(), scene->getEntityName(source).c_str(), warning.c_str());
         }
-        model.wornHierarchy = scene->hierarchyRevision();
-        anim::bumpRigInputsRevision();
+        scene->bumpRigInputsRevision();
     }
 }
 

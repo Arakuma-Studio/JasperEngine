@@ -91,7 +91,23 @@ void SpringBonesSystem::bind(Entity entity, SpringBonesComponent& springs){
     for (size_t c = 0; c < springs.chains.size() && sameChains; c++) sameChains = runtime.boundRoots[c] == springs.chains[c].rootBone;
     bool sameColliders = runtime.boundColliderBones.size() == springs.colliders.size();
     for (size_t k = 0; k < springs.colliders.size() && sameColliders; k++) sameColliders = runtime.boundColliderBones[k] == springs.colliders[k].bone;
-    if (sameChains && sameColliders && runtime.hierarchy == scene->hierarchyRevision() && runtime.wear == anim::rigInputsRevision()) return;
+    if (sameChains && sameColliders && runtime.wear == scene->getRigInputsRevision() && runtime.names == scene->nameRevision()){
+        if (runtime.hierarchy == scene->hierarchyRevision()) return;
+        // a hierarchy change elsewhere: the chains keep their bones while each still hangs where it did
+        bool kept = true;
+        for (const anim::SpringChainRuntime& chain : runtime.chains){
+            for (size_t b = 0; b < chain.bones.size() && kept; b++){
+                const Transform* transform = scene->isEntityCreated(chain.bones[b]) ? scene->findComponent<Transform>(chain.bones[b]) : nullptr;
+                kept = transform && (b == 0 ? transform->parent == chain.rootParent : transform->parent == chain.bones[(size_t)chain.parents[b]]);
+            }
+        }
+        for (Entity bone : runtime.colliderBones) kept = kept && (bone == NULL_ENTITY || scene->isEntityCreated(bone));
+        if (kept){
+            runtime.hierarchy = scene->hierarchyRevision();
+    runtime.names = scene->nameRevision();
+            return;
+        }
+    }
     // the colliders' bones, found once
     runtime.boundColliderBones.clear();
     runtime.colliderBones.clear();
@@ -128,6 +144,8 @@ void SpringBonesSystem::bind(Entity entity, SpringBonesComponent& springs){
         }
         chain.bones = bones;
         chain.parents = parents;
+        const Transform* rootTransform = bones.empty() ? nullptr : scene->findComponent<Transform>(bones[0]);
+        chain.rootParent = rootTransform ? rootTransform->parent : NULL_ENTITY;
         chain.sim.build(parents);
         chain.pose.localPosition.assign(bones.size(), Vector3(0, 0, 0));
         chain.pose.localRotation.assign(bones.size(), Quaternion());
@@ -153,8 +171,8 @@ void SpringBonesSystem::bind(Entity entity, SpringBonesComponent& springs){
     for (const SpringBoneChain& chain : springs.chains) runtime.boundRoots.push_back(chain.rootBone);
     runtime.hierarchy = scene->hierarchyRevision();
     // the Animators that must write these bones (Write Bones Exposed) bind again
-    if (bonesChanged) anim::bumpRigInputsRevision();
-    runtime.wear = anim::rigInputsRevision();
+    if (bonesChanged) scene->bumpRigInputsRevision();
+    runtime.wear = scene->getRigInputsRevision();
 
     // the skin joints on simulated bones, of every model (an outfit wearing them too)
     runtime.patches.clear();
@@ -282,12 +300,21 @@ void SpringBonesSystem::simulate(Entity entity, SpringBonesComponent& springs, f
 
 void SpringBonesSystem::update(double dt){
     if (paused) return;
+    // worn outfits' own bones that carry something else follow the character first (Wear on
+    // Skeleton R3), so Spring Bones on an outfit's cape see where it hangs
+    anim::followWornBones(scene);
     auto components = scene->getComponentArray<SpringBonesComponent>();
     if (components->size() == 0) return;
     const bool tier = QualityResolver::springBones();
     for (size_t i = 0; i < components->size(); i++){
         SpringBonesComponent& springs = components->getComponentFromIndex(i);
         const Entity entity = components->getEntity(i);
+        // on or off changes what an Animator in Write Bones Exposed writes for the chains
+        if (!springs.runtime) springs.runtime = std::make_shared<anim::SpringBonesRuntime>();
+        if (springs.runtime->writes != (springs.enabled && tier)){
+            springs.runtime->writes = springs.enabled && tier;
+            scene->bumpRigInputsRevision();
+        }
         const bool run = springs.enabled && tier && scene->isEntityActiveInHierarchy(entity) && !ragdollSimulated(entity) &&
                          !animatorCulled(entity);
         if (!run){

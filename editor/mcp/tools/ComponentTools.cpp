@@ -997,27 +997,31 @@ void addComponentTool(const CallPtr& call) {
         if (values.empty()) values = Json();
     }
     std::vector<std::pair<Entity, std::vector<SpringBoneChain>>> springChains;
-    if (!springOptions.empty()) {
-        if (std::find(types.begin(), types.end(), ComponentType::SpringBonesComponent) == types.end()) {
-            call->fail("preset and chain_roots are options of adding \"spring_bones\": pass it in component.");
-            return;
-        }
+    const bool addsSprings = std::find(types.begin(), types.end(), ComponentType::SpringBonesComponent) != types.end();
+    if (!springOptions.empty() && !addsSprings) {
+        call->fail("preset and chain_roots are options of adding Spring Bones: add_component {component: \"spring_bones\", values: "
+                   "{spring_bones: {preset: \"tail\", chain_roots: [\"Tail1\"]}}}.");
+        return;
+    }
+    if (addsSprings) {
         if (springOptions.contains("preset") && !springOptions["preset"].is_string()) {
-            call->fail("spring_bones.preset: hair, tail, cloth or antenna.");
+            call->fail("values.spring_bones.preset: hair, tail, cloth or antenna, as values: {spring_bones: {preset: \"tail\"}}.");
             return;
         }
         if (springOptions.contains("chain_roots") && (!springOptions["chain_roots"].is_array() ||
                 !std::all_of(springOptions["chain_roots"].begin(), springOptions["chain_roots"].end(), [](const Json& j) { return j.is_string(); }))) {
-            call->fail("spring_bones.chain_roots: an array of bone names.");
+            call->fail("values.spring_bones.chain_roots: bone names, as values: {spring_bones: {chain_roots: [\"Tail1\"]}}.");
             return;
         }
         const std::string preset = springOptions.value("preset", std::string());
         const std::vector<std::string>& presets = anim::springPresetNames();
         if (!preset.empty() && std::find(presets.begin(), presets.end(), preset) == presets.end()) {
-            call->fail("preset \"" + preset + "\": hair, tail, cloth or antenna.");
+            call->fail("values.spring_bones.preset \"" + preset + "\": hair, tail, cloth or antenna.");
             return;
         }
         for (Entity entity : entities) {
+            // one that has Spring Bones already changes only when chains are asked for
+            if (springOptions.empty() && scene->scene->findComponent<SpringBonesComponent>(entity)) continue;
             std::vector<SpringBoneChain> chains;
             if (const SpringBonesComponent* existing = scene->scene->findComponent<SpringBonesComponent>(entity)) chains = existing->chains;
             std::vector<std::string> roots;
@@ -1048,7 +1052,7 @@ void addComponentTool(const CallPtr& call) {
                     std::sort(near.begin(), near.end());
                     std::string list;
                     for (size_t k = 0; k < near.size() && k < 5; k++) list += (k ? ", " : "") + near[k].second;
-                    call->fail("chain_roots: no bone named \"" + root + "\" under \"" + scene->scene->getEntityName(entity) + "\"" +
+                    call->fail("values.spring_bones.chain_roots: no bone named \"" + root + "\" under \"" + scene->scene->getEntityName(entity) + "\"" +
                                (list.empty() ? std::string(" (it has no GameObjects under it)") : " (nearest: " + list + ")") + "; nothing was added.");
                     return;
                 }
@@ -1220,7 +1224,11 @@ void addComponentTool(const CallPtr& call) {
             springs.push_back(Json{{"entity", entity}, {"chains", list}});
         }
         result["spring_bones"] = springs;
-        if (none) result["next"] = "No bone is named like hair, a tail, an ear, a skirt, a cape, cloth or an antenna: pass chain_roots (bone names).";
+        result["next"] = none
+            ? "No bone is named like hair, a tail, an ear, a skirt, a cape, cloth or an antenna: name the chains' first bones in "
+              "add_component {component: \"spring_bones\", values: {spring_bones: {chain_roots: [\"Tail1\"], preset: \"tail\"}}}."
+            : "Tune a chain with set_properties {springbones: {\"chains[0].damping\": 0.4}} and check it with "
+              "sample_animation_pose {simulate_seconds: 3, impulse: [0, 0, 2]}.";
     }
     if (!slotAdds->empty()) {
         std::string ids;
@@ -1627,14 +1635,14 @@ void registerComponentTools(McpRegistry& registry) {
         tool.name = "add_component";
         tool.title = "Add Component";
         tool.description =
-            "Add components to GameObjects, optionally with initial values (as set_properties); ones having it are "
-            "skipped, except AudioSource, which adds another. Names: list_component_types. Colliders: edit_colliders.";
+            "Add components to GameObjects, with optional values (as set_properties); ones already there are "
+            "skipped (AudioSource adds another). Names: list_component_types. Colliders: edit_colliders.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
             {"entities", entities()},
             {"component", componentsArgSchema("")},
-            {"values", anyObject("{component: {property: value}}")}
+            {"values", anyObject("{component: {property: value}}; spring_bones also: preset, chain_roots")}
         }, {"component"});
         tool.handler = addComponentTool;
         registry.addTool(std::move(tool));

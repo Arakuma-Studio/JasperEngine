@@ -401,21 +401,41 @@ void editor::InspectorWindow::drawSpringBonesNotes(SceneProject* sceneProject, E
             new PropertyCmd<std::vector<SpringBoneChain>>(project, sceneProject->id, entity, ComponentType::SpringBonesComponent, "chains", chains));
     };
     ImGui::BeginDisabled(springs->chains.empty());
-    if (ImGui::BeginCombo("Apply Preset", "(to every chain)")) {
-        for (const std::string& preset : anim::springPresetNames()) {
-            std::string label = preset;
-            label[0] = (char)std::toupper((unsigned char)label[0]);
-            if (ImGui::Selectable(label.c_str())) {
-                std::vector<SpringBoneChain> chains = springs->chains;
-                for (SpringBoneChain& chain : chains) anim::applySpringPreset(preset, chain);
-                commit(chains);
-            }
-        }
-        ImGui::EndCombo();
-    }
+    if (ImGui::Button("Preset...")) ImGui::OpenPopup("##springbones_preset");
     UIProbe::item("springbones.preset");
-    ImGui::SetItemTooltip("Hair, Tail, Cloth or Antenna settings on every chain (one undo step)");
+    ImGui::SetItemTooltip("Hair, Tail, Cloth or Antenna settings on one chain or on every chain (one undo step)");
+    if (ImGui::BeginPopup("##springbones_preset")) {
+        auto presetItems = [&](int only) {
+            for (const std::string& preset : anim::springPresetNames()) {
+                std::string label = preset;
+                label[0] = (char)std::toupper((unsigned char)label[0]);
+                if (ImGui::MenuItem(label.c_str())) {
+                    std::vector<SpringBoneChain> chains = springs->chains;
+                    for (size_t c = 0; c < chains.size(); c++) {
+                        if (only < 0 || (int)c == only) anim::applySpringPreset(preset, chains[c]);
+                    }
+                    commit(chains);
+                }
+            }
+        };
+        for (size_t c = 0; c < springs->chains.size(); c++) {
+            const std::string name = springs->chains[c].name.empty() ? "Chain " + std::to_string(c) : springs->chains[c].name;
+            ImGui::PushID((int)c);
+            if (ImGui::BeginMenu(name.c_str())) {
+                presetItems((int)c);
+                ImGui::EndMenu();
+            }
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Every Chain")) {
+            presetItems(-1);
+            ImGui::EndMenu();
+        }
+        ImGui::EndPopup();
+    }
     ImGui::EndDisabled();
+    ImGui::SameLine();
     if (ImGui::Button("Find Chains")) {
         // a chain for each hair, tail, ear, skirt, cape, cloth, antenna, braid or tassel bone
         // (not one under another), with the preset its name suggests

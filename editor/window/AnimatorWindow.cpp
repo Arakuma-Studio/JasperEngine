@@ -751,7 +751,7 @@ bool AnimatorWindow::renameParameter(const std::string& from, const std::string&
             for (anim::ConditionDef& c : t.conditions) if (c.parameter == from) c.parameter = to;
         });
         forEachState(l.machine, [&](anim::StateDef& st){
-            for (std::string* sp : {&st.speedParameter, &st.timeParameter, &st.cycleOffsetParameter}) if (*sp == from) *sp = to;
+            for (std::string* sp : {&st.speedParameter, &st.timeParameter, &st.cycleOffsetParameter, &st.variationParameter}) if (*sp == from) *sp = to;
             forEachTree(st.motion, [&](anim::BlendTreeDef& tree){
                 if (tree.parameter == from) tree.parameter = to;
                 if (tree.parameterY == from) tree.parameterY = to;

@@ -77,7 +77,7 @@ int anim::AnimatorRig::findBone(Entity entity) const{
 
 bool anim::AnimatorRig::stillValid(Scene* scene) const{
     // an outfit put on or taken off, a Spring Bones chain changed: what is written changes
-    if (inputsRevision != rigInputsRevision()) return false;
+    if (inputsRevision != scene->getRigInputsRevision()) return false;
     for (size_t i = 0; i < bones.size(); i++){
         const RigBone& bone = bones[i];
         if (!scene->isEntityCreated(bone.entity)) return false;
@@ -180,13 +180,17 @@ void anim::AnimatorRig::build(Scene* scene, Entity root, const std::vector<std::
     // bones written whatever Write Bones says: the joints that outfits outside the root wear
     // (Wear on Skeleton) and the bones Spring Bones move, with their chains' frames
     std::vector<Entity> forced;
-    inputsRevision = rigInputsRevision();
+    inputsRevision = scene->getRigInputsRevision();
     {
         auto allModels = scene->getComponentArray<ModelComponent>();
         for (size_t i = 0; i < allModels->size(); i++){
             const ModelComponent& model = allModels->getComponentFromIndex(i);
             if (model.wornSource == NULL_ENTITY) continue;
             const Entity modelEntity = allModels->getEntity(i);
+            // the source bones an outfit's carrying bones follow (followWornBones reads them)
+            for (const auto& [own, followed] : model.wornFollow){
+                if (followed != root && scene->findComponent<Transform>(followed) && isUnder(scene, root, followed)) forced.push_back(followed);
+            }
             for (size_t b = 0; b < model.skinBindings.size(); b++){
                 const bool rigSkin = std::any_of(pendingSkins.begin(), pendingSkins.end(), [&](const PendingSkin& p){
                     return p.model == modelEntity && p.binding == b;

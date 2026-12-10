@@ -393,6 +393,22 @@ TEST(SpringBonesSystem, OfflineSimulationReportsDeflectionAndSettling){
     EXPECT_FALSE(reports[0].found);
 }
 
+// R38 (review F8): in Play the bones hold the spring's own turn; the offline simulation starts from
+// what the drivers left (lastAnimated), so its end matches the live chain's sag
+TEST(SpringBonesSystem, OfflineSimulationInPlayStartsFromTheAnimatedPose){
+    SpringScene s;
+    SpringBonesComponent& springs = s.springs(0.02f, 0.3f);
+    springs.chains[0].gravity = Vector3(0, -30.0f, 0);
+    s.step(1.0f / 60.0f, 600);
+    const SpringChainSim& live = springs.runtime->chains[0].sim;
+    float sag = 0.0f;
+    for (size_t p = 1; p < live.particleCount(); p++) sag = std::max(sag, live.deflection(p));
+    ASSERT_GT(sag, 20.0f) << "a deep sag";
+    const std::vector<SpringChainReport> reports = simulateSpringBones(&s.scene, s.rig, springs, 10.0f, Vector3(0, 0, 0));
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_NEAR(reports[0].finalDeflection, sag, 1.0f) << "measured from the animated pose, not from the sagged one";
+}
+
 // R22, D5: a skin whose palette an Animator writes shows the spring on its simulated joints
 TEST(SpringBonesSystem, PatchesThePaletteAnAnimatorWrites){
     SpringScene s;

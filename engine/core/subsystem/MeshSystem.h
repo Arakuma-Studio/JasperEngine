@@ -181,6 +181,7 @@ namespace jasperengine{
         void refreshBoneBinds(ModelComponent& model);
         void buildGLTFSkinBindings(Entity entity, ModelComponent& model);
         void restoreWear(ModelComponent& model);
+        void buildWearFollow(Entity entity, ModelComponent& model);
         void markSkinDirty(const ModelSkinBinding& binding);
         Entity generateSketetalStructure(Entity entity, ModelComponent& model, int nodeIndex, int skinIndex);
         TextureFilter convertFilter(int filter, TextureFilter unset);

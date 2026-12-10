@@ -155,10 +155,33 @@ void anim::AnimatorInstance::setController(const std::shared_ptr<const CompiledC
     controllerClipCount = clips.size();
     montages.clear();
 
-    // Variations: each state's last pick (nothing when no state has variations)
+    // Variations: each state's last pick (nothing when no state has variations); a state the new
+    // controller keeps keeps its last pick (Avoid Repeat holds over a reload)
+    std::vector<int16_t> oldLastVariations = std::move(lastVariations);
     lastVariations.clear();
     if (!controller->variations.empty()) lastVariations.assign(controller->states.size(), (int16_t)-1);
     if (randomState == 0) setRandomSeed(randomSeed, randomSeedSet);
+    if (previous && !oldLastVariations.empty()){
+        for (size_t i = 0; i < lastVariations.size(); i++){
+            const int old = previous->findState(controller->states[i].fullPath, controller->states[i].layer);
+            if (old < 0 || (size_t)old >= oldLastVariations.size()) continue;
+            const int16_t last = oldLastVariations[(size_t)old];
+            if (last >= 0 && (uint32_t)last < controller->states[i].variationCount) lastVariations[i] = last;
+        }
+    }
+    // the same clips in the same order, so a kept state's pick still names its clip
+    auto sameVariations = [&](int oldState, int newState){
+        const CompiledState& before = previous->states[(size_t)oldState];
+        const CompiledState& after = controller->states[(size_t)newState];
+        if (before.variationCount != after.variationCount) return false;
+        for (uint32_t v = 0; v < after.variationCount; v++){
+            const int a = previous->variations[before.variationBegin + v].clip;
+            const int b = controller->variations[after.variationBegin + v].clip;
+            if ((a < 0) != (b < 0)) return false;
+            if (a >= 0 && previous->clips[(size_t)a] != controller->clips[(size_t)b]) return false;
+        }
+        return true;
+    };
 
     // layers: a state whose full path still exists keeps its time
     std::vector<AnimatorLayerRun> oldLayers = std::move(layers);
@@ -195,7 +218,8 @@ void anim::AnimatorInstance::setController(const std::shared_ptr<const CompiledC
         if (kept){
             // a kept state whose variations changed picks again
             AnimatorStateRun& current = layers[l].current;
-            if (current.variation >= (int)controller->states[(size_t)current.state].variationCount){
+            const int before = previous ? previous->findState(controller->states[(size_t)current.state].fullPath, (int)l) : -1;
+            if (before < 0 || !sameVariations(before, current.state)){
                 current.variation = -1;
                 pickVariation(current);
             }
@@ -1320,6 +1344,7 @@ void anim::AnimatorInstance::advanceLayer(size_t layer, float dt){
         if (!state || state->state < 0) continue;
         const CompiledState& s = controller->states[(size_t)state->state];
         state->previous = state->time;
+        state->tailVariation = -1;
         state->length = motionLength(runMotion(*state));
         if (s.timeParameter >= 0){
             state->time = parameters[(size_t)s.timeParameter];
@@ -1333,6 +1358,8 @@ void anim::AnimatorInstance::advanceLayer(size_t layer, float dt){
                 const double cycle = std::floor(std::max(state->time, state->previous));
                 const double past = state->time >= state->previous ? state->time - cycle : cycle - state->time;
                 const double seconds = past * (double)length;
+                state->tailVariation = state->variation;
+                state->tailTo = cycle;
                 pickVariation(*state);
                 state->length = motionLength(runMotion(*state));
                 const double newLength = state->length > 0.0f ? (double)state->length : 1.0;
@@ -1398,6 +1425,26 @@ void anim::AnimatorInstance::advanceLayer(size_t layer, float dt){
 
 void anim::AnimatorInstance::collectLeaves(const AnimatorStateRun& run, bool next, float weight, bool leaderOnly, float& leaderWeight, int& leaderIndex){
     if (run.state < 0 || !(weight > 0.0f)) return;
+    if (run.tailVariation >= 0){
+        // an Each Loop pick split the step: the old clip up to the loop, then the new one from it
+        AnimatorStateRun tail = run;
+        tail.variation = run.tailVariation;
+        tail.tailVariation = -1;
+        tail.time = run.tailTo;
+        const size_t first = leafRuns.size();
+        collectLeaves(tail, next, weight, leaderOnly, leaderWeight, leaderIndex);
+        const size_t tails = leafRuns.size();
+        AnimatorStateRun head = run;
+        head.tailVariation = -1;
+        head.previous = run.tailTo;
+        head.entered = true;            // the new clip's start fires
+        head.startPending = false;
+        float headLeader = -1.0f;
+        int headIndex = -1;
+        collectLeaves(head, next, weight, false, headLeader, headIndex);
+        for (size_t i = tails; i < leafRuns.size(); i++) leafRuns[i].continues = tails > first ? (int)first : -1;
+        return;
+    }
     const CompiledState& s = controller->states[(size_t)run.state];
     const size_t count = motionLeaves(*controller, runMotion(run), parameters.data(), weight, leaves.data(), 0, leaves.size());
     float offset = s.cycleOffset;
@@ -1456,7 +1503,7 @@ void anim::AnimatorInstance::collectLayer(size_t layer, const AnimatorComponent&
     const bool additive = controller->layers[layer].blending == AnimatorLayerBlending::Additive && layer > 0;
     for (size_t i = 0; i < leafRuns.size(); i++){
         const LeafRun& leaf = leafRuns[i];
-        if (!leaderOnly || (int)i == leader){
+        if (!leaderOnly || (int)i == leader || (leaf.continues >= 0 && leaf.continues == leader)){
             const ClipWrapMode wrap = leaf.loops ? (leaf.pingPong ? ClipWrapMode::PingPong : ClipWrapMode::Loop) : ClipWrapMode::Once;
             if (leaf.pendingStart >= 0.0) fireEvents(leaf.slot, wrap, leaf.pendingStart, leaf.pendingStart + 1e-6, true, leaf.state, (int)layer);
             fireEvents(leaf.slot, wrap, leaf.from, leaf.to, leaf.includeStart, leaf.state, (int)layer);
@@ -1472,7 +1519,8 @@ void anim::AnimatorInstance::collectLayer(size_t layer, const AnimatorComponent&
                 rootDelta(slot, leaf.from, leaf.to, leaf.loops, leaf.pingPong, delta, yaw);
                 run.rootDelta = run.rootDelta + delta * leaf.weight;
                 run.rootYaw += yaw * leaf.weight;
-                run.rootWeight += leaf.weight;
+                // the new clip's part of a split step adds to the old clip's, not averaged with it
+                if (leaf.continues < 0) run.rootWeight += leaf.weight;
             }
         }
     }

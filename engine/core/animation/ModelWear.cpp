@@ -14,9 +14,9 @@
 #include "pose/HumanBones.h"
 #include "pose/HumanoidMap.h"
 #include "pose/ModelRig.h"
+#include "subsystem/TransformPropagation.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cmath>
@@ -26,8 +26,6 @@
 using namespace jasperengine;
 
 namespace{
-
-    std::atomic<uint64_t> gWearRigInputsRevision{1};
 
     const std::vector<Entity>& wearOwnJoints(const ModelSkinBinding& binding){
         return binding.ownJoints.empty() ? binding.joints : binding.ownJoints;
@@ -55,14 +53,6 @@ namespace{
 
 namespace jasperengine::anim{
 
-uint64_t rigInputsRevision(){
-    return gWearRigInputsRevision.load(std::memory_order_relaxed);
-}
-
-void bumpRigInputsRevision(){
-    gWearRigInputsRevision.fetch_add(1, std::memory_order_relaxed);
-}
-
 std::string wearNameKey(const std::string& name){
     const size_t colon = name.rfind(':');
     std::string key = colon == std::string::npos ? name : name.substr(colon + 1);
@@ -70,24 +60,42 @@ std::string wearNameKey(const std::string& name){
     return key;
 }
 
+std::vector<Entity> wearChain(Scene* scene, Entity wearer, Entity source, std::string* error){
+    std::vector<Entity> chain;
+    std::vector<Entity> seen = {wearer};
+    Entity current = source;
+    for (int guard = 0; current != NULL_ENTITY && guard < 64; guard++){
+        if (!scene->isEntityCreated(current)){
+            if (error) *error = "the Root Bone Source is not a GameObject of this scene";
+            return {};
+        }
+        const ModelComponent* model = scene->findComponent<ModelComponent>(current);
+        if (!model){
+            if (error) *error = "\"" + scene->getEntityName(current) + "\" has no Model: the Root Bone Source is the GameObject holding the character's Model";
+            return {};
+        }
+        if (std::find(seen.begin(), seen.end(), current) != seen.end()){
+            // name the loop: wearer -> ... -> the repeated one
+            std::string names;
+            for (Entity entity : seen) names += "\"" + scene->getEntityName(entity) + "\" -> ";
+            names += "\"" + scene->getEntityName(current) + "\"";
+            if (error) *error = current == wearer && chain.empty() ? std::string("a model cannot wear its own skeleton")
+                                                                     : "a cycle of Root Bone Sources: " + names;
+            return {};
+        }
+        seen.push_back(current);
+        chain.push_back(current);
+        current = model->rootBoneSource;
+    }
+    return chain;
+}
+
 std::string wearSourceError(Scene* scene, Entity wearer, Entity source){
     if (source == NULL_ENTITY) return std::string();
-    if (!scene->isEntityCreated(source)) return "the Root Bone Source is not a GameObject of this scene";
     if (source == wearer) return "a model cannot wear its own skeleton";
-    if (!scene->findComponent<ModelComponent>(source)){
-        return "\"" + scene->getEntityName(source) + "\" has no Model: the Root Bone Source is the GameObject holding the character's Model";
-    }
-    // a cycle: the source wears (through its own sources) the wearer
-    Entity current = source;
-    for (int guard = 0; guard < 64 && current != NULL_ENTITY; guard++){
-        const ModelComponent* model = scene->findComponent<ModelComponent>(current);
-        if (!model) break;
-        current = model->rootBoneSource;
-        if (current == wearer){
-            return "\"" + scene->getEntityName(source) + "\" wears \"" + scene->getEntityName(wearer) + "\": a model cannot wear a model that wears it";
-        }
-    }
-    return std::string();
+    std::string error;
+    wearChain(scene, wearer, source, &error);
+    return error;
 }
 
 WearMatch matchWear(Scene* scene, Entity wearer, Entity source){
@@ -97,11 +105,14 @@ WearMatch matchWear(Scene* scene, Entity wearer, Entity source){
     if (source == NULL_ENTITY && out.error.empty()) out.error = "no Root Bone Source";
     if (!out.error.empty()) return out;
     const ModelComponent* model = scene->findComponent<ModelComponent>(wearer);
-    const ModelComponent* from = scene->findComponent<ModelComponent>(source);
     if (!model){
         out.error = "\"" + scene->getEntityName(wearer) + "\" has no Model";
         return out;
     }
+    // a source that wears another wears it all the way: the bones that move are the chain's end's,
+    // and an intermediate's own extra bones (they follow their matched parents)
+    const std::vector<Entity> chain = wearChain(scene, wearer, source, nullptr);
+    out.chain = chain;
 
     // the source's own nodes (its file's GameObjects), by name and by name key; the first in node
     // order wins a name twice
@@ -112,9 +123,13 @@ WearMatch matchWear(Scene* scene, Entity wearer, Entity source){
         byName.emplace(name, entity);
         byKey.emplace(wearNameKey(name), entity);
     };
-    for (const auto& [node, entity] : from->nodesIdMapping) addCandidate(entity);
-    for (const auto& [name, entity] : from->bonesNameMapping) addCandidate(entity);
-    for (const ModelSkinBinding& binding : from->skinBindings) for (Entity joint : wearOwnJoints(binding)) addCandidate(joint);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it){
+        const ModelComponent* from = scene->findComponent<ModelComponent>(*it);
+        for (const auto& [node, entity] : from->nodesIdMapping) addCandidate(entity);
+        for (const auto& [name, entity] : from->bonesNameMapping) addCandidate(entity);
+        for (const ModelSkinBinding& binding : from->skinBindings) for (Entity joint : wearOwnJoints(binding)) addCandidate(joint);
+    }
+    const Entity end = chain.back();
 
     // the humanoid slot route, only when both have a full map
     pose::HumanoidMap wearerMap, sourceMap;
@@ -143,7 +158,7 @@ WearMatch matchWear(Scene* scene, Entity wearer, Entity source){
                 if (found == NULL_ENTITY){
                     if (!humanoidTried){
                         humanoidTried = true;
-                        humanoid = wearHumanoidOf(scene, wearer, wearerMap) && wearHumanoidOf(scene, source, sourceMap);
+                        humanoid = wearHumanoidOf(scene, wearer, wearerMap) && wearHumanoidOf(scene, end, sourceMap);
                     }
                     if (humanoid){
                         for (int s = 0; s < pose::HUMAN_BONE_COUNT; s++){
@@ -169,10 +184,12 @@ WearMatch matchWear(Scene* scene, Entity wearer, Entity source){
 
     // the bind poses: each matched joint that a source skin binds too
     std::map<Entity, Matrix4> sourceBind;
-    for (const ModelSkinBinding& binding : from->skinBindings){
-        const std::vector<Entity>& joints = wearOwnJoints(binding);
-        for (size_t j = 0; j < joints.size() && j < binding.inverseBindMatrices.size(); j++){
-            sourceBind.emplace(joints[j], binding.inverseBindMatrices[j].inverse());
+    for (Entity link : chain){
+        for (const ModelSkinBinding& binding : scene->getComponent<ModelComponent>(link).skinBindings){
+            const std::vector<Entity>& joints = wearOwnJoints(binding);
+            for (size_t j = 0; j < joints.size() && j < binding.inverseBindMatrices.size(); j++){
+                sourceBind.emplace(joints[j], binding.inverseBindMatrices[j].inverse());
+            }
         }
     }
     for (size_t b = 0; b < model->skinBindings.size(); b++){
@@ -205,13 +222,50 @@ WearMatch matchWear(Scene* scene, Entity wearer, Entity source){
     }
 
     // a source moved only by a Vertex Animator in Bones mode moves no bone
-    if (const VertexAnimatorComponent* vat = scene->findComponent<VertexAnimatorComponent>(source)){
+    if (const VertexAnimatorComponent* vat = scene->findComponent<VertexAnimatorComponent>(end)){
         if (vat->gpuMode == vat::VatMode::Bones){
-            out.warnings.push_back("\"" + scene->getEntityName(source) + "\" plays a Vertex Animation in Bones mode, which moves no bone "
+            out.warnings.push_back("\"" + scene->getEntityName(end) + "\" plays a Vertex Animation in Bones mode, which moves no bone "
                                    "GameObject: the outfit stays in its bind pose there");
         }
     }
     return out;
+}
+
+void followWornBones(Scene* scene){
+    auto models = scene->getComponentArray<ModelComponent>();
+    int deepest = 0;
+    for (size_t i = 0; i < models->size(); i++){
+        const ModelComponent& model = models->getComponentFromIndex(i);
+        if (!model.wornFollow.empty()) deepest = std::max(deepest, model.wornDepth);
+    }
+    // a source that wears another follows first (its own extra bones are the outer outfit's)
+    for (int depth = deepest; depth >= 1; depth--){
+        for (size_t i = 0; i < models->size(); i++){
+            const ModelComponent& model = models->getComponentFromIndex(i);
+            if (model.wornDepth != depth || model.wornSource == NULL_ENTITY) continue;
+            for (const auto& [own, followed] : model.wornFollow){
+                Transform* transform = scene->isEntityCreated(own) ? scene->findComponent<Transform>(own) : nullptr;
+                if (!transform || !scene->isEntityCreated(followed) || !scene->findComponent<Transform>(followed)) continue;
+                const TransformPose world = computeWorldPose(*scene, followed);
+                Vector3 position = world.position;
+                Quaternion rotation = world.rotation;
+                if (transform->parent != NULL_ENTITY && scene->findComponent<Transform>(transform->parent)){
+                    const TransformPose parent = computeWorldPose(*scene, transform->parent);
+                    const Quaternion inverse = parent.rotation.inverse();
+                    const Vector3 offset = inverse * (world.position - parent.position);
+                    position = Vector3(parent.scale.x != 0.0f ? offset.x / parent.scale.x : offset.x,
+                                       parent.scale.y != 0.0f ? offset.y / parent.scale.y : offset.y,
+                                       parent.scale.z != 0.0f ? offset.z / parent.scale.z : offset.z);
+                    rotation = (inverse * world.rotation).normalized();
+                }
+                if (transform->position != position || transform->rotation != rotation){
+                    transform->position = position;
+                    transform->rotation = rotation;
+                    transform->needUpdate = true;
+                }
+            }
+        }
+    }
 }
 
 }

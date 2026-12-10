@@ -188,6 +188,9 @@ namespace jasperengine::editor{
         // Entities hidden from the LocalEntity picker and rejected on drag-drop
         // (e.g. to prevent self-references)
         std::vector<Entity> excludeEntities;
+        // LocalEntity rows: why a GameObject cannot be the value for one of the edited GameObjects
+        // ("" when it can): a refused pick or drop changes nothing and the reason is shown
+        std::function<std::string(Entity edited, Entity value)> entityRefusal = nullptr;
         // Texture rows: one more square button after the row's own (the Normal Texture's
         // Sprite Normal Map wand), drawn with the rows' button size
         std::function<void(const ImVec2&)> extraButton = nullptr;

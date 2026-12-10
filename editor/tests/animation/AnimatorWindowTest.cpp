@@ -1270,6 +1270,15 @@ TEST(AnimatorWindow, VariationsListEditsAreUndoable) {
     ASSERT_TRUE(animatorWindowHistory()->redo());
     EXPECT_EQ(animatorWindowReadAll(file), added);
 
+    // a rename of the Variation Parameter follows into the state (review F6)
+    ASSERT_TRUE(window.addParameter("Pick", AnimatorParameterType::Int));
+    anim::ControllerDef picked = doc->controller();
+    picked.layers[0].machine.states[0].variationParameter = "Pick";
+    std::string error;
+    ASSERT_TRUE(doc->commit(picked, "Edit State Idle", "", &error)) << error;
+    ASSERT_TRUE(window.renameParameter("Pick", "Choice"));
+    EXPECT_EQ(machine(doc).states[0].variationParameter, "Choice");
+
     // preview: the node names the clip in play
     AnimatorScene s = animatorScene("animator/variations.controller");
     window.openController("animator/variations.controller", s.sceneProject->id, s.root);

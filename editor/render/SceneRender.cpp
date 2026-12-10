@@ -4037,8 +4037,9 @@ bool editor::SceneRender::getSpringHandleWorld(Entity entity, int index, Vector3
 }
 
 int editor::SceneRender::hitTestSpringHandle(Entity entity, float x, float y){
+    // the handles exist only while Gizmos > Animation > Spring Bones draws them (R35)
     const SpringBonesComponent* springs = scene->findComponent<SpringBonesComponent>(entity);
-    if (!springs) return -1;
+    if (!springs || !displaySettings.showSpringBones) return -1;
     Ray ray = screenToRay(x, y);
     int bestIndex = -1;
     float bestDistance = FLT_MAX;

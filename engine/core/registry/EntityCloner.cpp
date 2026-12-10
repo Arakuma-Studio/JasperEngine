@@ -713,7 +713,10 @@ void prepare<ModelComponent>(ModelComponent& model, Entity, CloneContext& ctx) {
     // Wear on Skeleton: a character cloned with its outfit is worn by the outfit's copy
     model.rootBoneSource = ctx.remap(model.rootBoneSource);
     model.wornSource = ctx.remap(model.wornSource);
-    for (Entity& entity : model.wornDeactivated) entity = ctx.remap(entity);
+    for (auto& [own, followed] : model.wornFollow){
+        own = ctx.remap(own);
+        followed = ctx.remap(followed);
+    }
 }
 
 template<>

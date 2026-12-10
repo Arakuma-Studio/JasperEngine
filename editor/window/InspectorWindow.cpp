@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "Log.h"
 #include "animation/ModelWear.h"
 #include "animation/ModelWearEdit.h"
 #include "component/AnimatorComponent.h"
@@ -6243,7 +6244,14 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         // Entity picker popup
         auto pickerResult = drawEntityPickerPopup(pickerPopupId, settings.entityFilter, sceneProject, false, newValue, 0, settings.excludeEntities);
-        if (pickerResult.chosen) {
+        std::string pickRefusal;
+        if (pickerResult.chosen && settings.entityRefusal && pickerResult.entity != NULL_ENTITY) {
+            for (Entity entity : entities) {
+                if (pickRefusal.empty()) pickRefusal = settings.entityRefusal(entity, pickerResult.entity);
+            }
+            if (!pickRefusal.empty()) Log::warn("%s: %s", label.c_str(), pickRefusal.c_str());
+        }
+        if (pickerResult.chosen && pickRefusal.empty()) {
             for (Entity& entity : entities) {
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, pickerResult.entity, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -6259,9 +6267,18 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 const std::string otherScene = sameSceneDropProblem(*project, *entityPayload, sceneProject->id);
                 bool excluded = std::find(settings.excludeEntities.begin(), settings.excludeEntities.end(), droppedEntity) != settings.excludeEntities.end();
                 bool valid = otherScene.empty() && sceneProject->scene->isEntityCreated(droppedEntity) && !excluded;
+                std::string refusal;
+                if (valid && settings.entityRefusal) {
+                    for (Entity entity : entities) {
+                        if (refusal.empty()) refusal = settings.entityRefusal(entity, droppedEntity);
+                    }
+                    valid = refusal.empty();
+                }
 
                 if (!otherScene.empty()){
                     ImGui::SetTooltip("%s", otherScene.c_str());
+                }else if (!refusal.empty()){
+                    ImGui::SetTooltip("%s", refusal.c_str());
                 }else if (!valid && ImGui::IsItemHovered()){
                     ImGui::SetTooltip(excluded ? "Cannot reference this GameObject here" : "Invalid GameObject");
                 }
@@ -9002,11 +9019,29 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
 
     // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R11): the character whose bones
     // the skins use, and how many of the skins' joints matched
-    propertyRow(RowPropertyType::LocalEntity, cpType, "rootBoneSource", "Root Bone Source", sceneProject, entities);
+    {
+        // only a GameObject with a Model, never the model itself or one that wears it (R1)
+        RowSettings wearSettings;
+        wearSettings.entityFilter.set(sceneProject->scene->getComponentId<ModelComponent>());
+        wearSettings.excludeEntities = entities;
+        Scene* wearScene = sceneProject->scene;
+        wearSettings.entityRefusal = [wearScene](Entity edited, Entity value) { return anim::wearSourceError(wearScene, edited, value); };
+        propertyRow(RowPropertyType::LocalEntity, cpType, "rootBoneSource", "Root Bone Source", sceneProject, entities, wearSettings);
+    }
     if (entities.size() == 1) {
         const ModelComponent& wearer = sceneProject->scene->getComponent<ModelComponent>(entities[0]);
         if (wearer.rootBoneSource != NULL_ENTITY) {
-            const anim::WearMatch match = anim::matchWear(sceneProject->scene, entities[0], wearer.rootBoneSource);
+            // what the wear applied (MeshSystem::updateWear); matched again only while it is not applied
+            anim::WearMatch match;
+            if (wearer.wornSource == wearer.rootBoneSource) {
+                match.matched = wearer.wornMatched;
+                match.total = wearer.wornTotal;
+                match.byHumanoid = wearer.wornByHumanoid;
+                match.unmatched = wearer.wornUnmatched;
+                match.warnings = wearer.wornWarnings;
+            } else {
+                match = anim::matchWear(sceneProject->scene, entities[0], wearer.rootBoneSource);
+            }
             propertyHeader("Matched Bones");
             if (!match.error.empty()) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", match.error.c_str());

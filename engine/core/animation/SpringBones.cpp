@@ -7,6 +7,7 @@
 #include "animation/ClipBinding.h"
 #include "component/SpringBonesComponent.h"
 #include "component/Transform.h"
+#include "device/QualityResolver.h"
 #include "subsystem/TransformPropagation.h"
 
 #include <algorithm>
@@ -362,7 +363,8 @@ std::vector<SpringChainReport> simulateSpringBones(Scene* scene, Entity owner, c
     const int steps = std::max(1, (int)std::lround(std::max(seconds, 0.0f) / SPRING_STEP));
     const int window = (int)std::lround(0.25f / SPRING_STEP);
     constexpr float kSettled = 0.5f;
-    for (const SpringBoneChain& chain : springs.chains){
+    for (size_t c = 0; c < springs.chains.size(); c++){
+        const SpringBoneChain& chain = springs.chains[c];
         SpringChainReport report;
         report.name = chain.name;
         report.root = chain.rootBone;
@@ -378,18 +380,28 @@ std::vector<SpringChainReport> simulateSpringBones(Scene* scene, Entity owner, c
         sim.build(parents);
         SpringBonePose pose;
         springPoseFromScene(scene, bones, pose);
+        // running (Play): the bones hold the spring's own turn; the pose is what the drivers left
+        if (springs.runtime && c < springs.runtime->chains.size()){
+            const SpringChainRuntime& live = springs.runtime->chains[c];
+            if (live.active && live.bones == bones){
+                for (size_t b = 0; b < bones.size(); b++) if (live.wrote[b]) pose.localRotation[b] = live.lastAnimated[b];
+            }
+        }
         sim.setAnimated(pose);
         sim.reset();
         const SpringSettings settings = springSettingsOf(chain);
         for (size_t p = 1; p < sim.position.size(); p++) sim.previous[p] -= impulse * SPRING_STEP;
         const size_t particles = sim.particleCount();
         std::vector<float> deflections((size_t)steps * particles, 0.0f);
+        // each bone's direction (a bone circling at a constant angle has not settled)
+        std::vector<Vector3> directions((size_t)steps * particles, Vector3(0, 0, 0));
         for (int s = 0; s < steps; s++){
             sim.step(settings, colliders);
             sim.display = sim.position;
             for (size_t p = 1; p < particles; p++){
                 const float d = sim.deflection(p);
                 deflections[(size_t)s * particles + p] = d;
+                directions[(size_t)s * particles + p] = sim.position[p] - sim.position[(size_t)sim.particleParent[p]];
                 report.maxDeflection = std::max(report.maxDeflection, d);
                 if (settings.angleLimit < 180.0f && d >= settings.angleLimit - 0.5f) report.atLimit = true;
             }
@@ -400,7 +412,9 @@ std::vector<SpringChainReport> simulateSpringBones(Scene* scene, Entity owner, c
         int from = steps;
         for (int s = steps - 1; s >= 0; s--){
             bool near = true;
-            for (size_t p = 1; p < particles && near; p++) near = std::fabs(deflections[(size_t)s * particles + p] - last[p]) <= kSettled;
+            for (size_t p = 1; p < particles && near; p++){
+                near = springAngleBetween(directions[(size_t)s * particles + p], directions[(size_t)(steps - 1) * particles + p]) <= kSettled;
+            }
             if (!near) break;
             from = s;
         }
@@ -532,6 +546,8 @@ std::vector<Entity> findSpringChainRoots(Scene* scene, Entity owner){
 }
 
 void springWrittenEntities(Scene* scene, Entity owner, const SpringBonesComponent& springs, std::vector<Entity>& out){
+    // off (the component or the tier): an Animator writes nothing for it
+    if (!springs.enabled || !QualityResolver::springBones()) return;
     std::vector<Entity> bones;
     std::vector<int> parents;
     for (const SpringBoneChain& chain : springs.chains){
