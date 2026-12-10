@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "SokolFramebuffer.h"
+#include "render/RenderContext.h"
+#include "render/SystemRender.h"
 
 #include <algorithm>
 #include "Log.h"
@@ -33,6 +35,10 @@ SokolFramebuffer::SokolFramebuffer(){
 }
 
 SokolFramebuffer::SokolFramebuffer(const SokolFramebuffer& rhs) = default;
+
+bool SokolFramebuffer::isCurrent() const{
+    return isCurrentRenderContext(context);
+}
 
 SokolFramebuffer& SokolFramebuffer::operator=(const SokolFramebuffer& rhs) = default;
 
@@ -184,6 +190,8 @@ int SokolFramebuffer::getMsaaSamples() const{
 
 sg_attachments SokolFramebuffer::getResolved(SokolFramebuffer& target){
     sg_attachments attachments = {};
+    if (!isCurrent() || !target.isCurrent())
+        return attachments;
     attachments.colors[0] = colorAttachmentViews[0][0];
     attachments.depth_stencil = depthAttachmentView;
 
@@ -438,7 +446,10 @@ void SokolFramebuffer::initializeAttachments(size_t faces){
 }
 
 void SokolFramebuffer::destroyFramebuffer(){
-    if (sg_isvalid()){
+    // the views and images of a lost context went with it (their ids may be other objects' now):
+    // only forgotten (its textures forget theirs)
+    const bool current = isCurrent();
+    if (current && sg_isvalid()){
         for (int a = 0; a < MAX_COLOR_ATTACHMENTS; a++){
             for (int i = 0; i < 6; i++){
                 if (colorAttachmentViews[a][i].id == SG_INVALID_ID) {
@@ -471,7 +482,7 @@ void SokolFramebuffer::destroyFramebuffer(){
             destroyAttachmentView(view);
     }
 
-    if (sg_isvalid()){
+    if (current && sg_isvalid()){
         for (ResolveView& entry : resolveViews){
             if (entry.view.id != SG_INVALID_ID){
                 destroyView(entry.view);
@@ -516,10 +527,12 @@ void SokolFramebuffer::destroyFramebuffer(){
     sampleCount = 1;
     ownsDepthAttachment = true;
     ownsColorImage = true;
+    // what is made next is of the current context
+    context = SystemRender::getContextId();
 }
 
 bool SokolFramebuffer::isCreated(){
-    if (!sg_isvalid()) {
+    if (!isCurrent() || !sg_isvalid()) {
         return false;
     }
 
@@ -560,7 +573,7 @@ int SokolFramebuffer::getSampleCount() const{
 }
 
 sg_view SokolFramebuffer::getDepthAttachmentView() const{
-    return depthAttachmentView;
+    return isCurrent() ? depthAttachmentView : sg_view{SG_INVALID_ID};
 }
 
 int SokolFramebuffer::getNumColorAttachments() const{
@@ -583,7 +596,7 @@ TextureRender& SokolFramebuffer::getDepthTexture(){
 }
 
 const void* SokolFramebuffer::getD3D11HandlerColorRTV() const{
-    if (colorAttachmentViews[0][0].id != SG_INVALID_ID && sg_isvalid()){
+    if (colorAttachmentViews[0][0].id != SG_INVALID_ID && isCurrent() && sg_isvalid()){
         sg_d3d11_view_info info = sg_d3d11_query_view_info(colorAttachmentViews[0][0]);
 
         return info.rtv;
@@ -593,7 +606,7 @@ const void* SokolFramebuffer::getD3D11HandlerColorRTV() const{
 }
 
 const void* SokolFramebuffer::getD3D11HandlerDSV() const{
-    if (depthAttachmentView.id != SG_INVALID_ID && sg_isvalid()){
+    if (depthAttachmentView.id != SG_INVALID_ID && isCurrent() && sg_isvalid()){
         sg_d3d11_view_info info = sg_d3d11_query_view_info(depthAttachmentView);
 
         return info.dsv;
@@ -604,6 +617,9 @@ const void* SokolFramebuffer::getD3D11HandlerDSV() const{
 
 sg_attachments SokolFramebuffer::get(size_t face){
     sg_attachments attachments = {};
+    // (none for a target of a lost context: a pass into it is not begun with another's views)
+    if (!isCurrent())
+        return attachments;
 
     if (numColorAttachments > 1){
         // MRT framebuffers are 2D (single face); bind every color attachment (and, under MSAA,
