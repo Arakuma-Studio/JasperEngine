@@ -17,6 +17,7 @@
 #include "Engine.h"
 #include "sokol_gfx.h"
 #include "sokol_gpu_timer.h"
+#include "SokolBuffer.h"
 #include "SokolCmdQueue.h"
 #include "SokolObject.h"
 #include "SokolPassPreview.h"
@@ -973,6 +974,9 @@ void SokolSystem::shutdown(){
     forgetAppliedState();
     deferredFlush = nullptr;
     deferredOwner = nullptr;
+    // what the end of the context takes (a wrapper still holding one only forgets it)
+    SokolBuffer::forgetTracked();
+    SokolTexture::forgetTracked();
     sg_shutdown();
     featuresQueried = false;
     features = RenderFeatures();

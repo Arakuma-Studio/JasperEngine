@@ -29,8 +29,12 @@ namespace jasperengine{
         bool isValid() const;
 
         // Sweeps the capsule by motion (world units, no gravity) and returns CollisionFlags
-        // (SIDES 1, ABOVE 2, BELOW 4)
-        int move(const Vector3& motion);
+        // (SIDES 1, ABOVE 2, BELOW 4); remaining: the part of motion it did not make (blocked)
+        int move(const Vector3& motion, Vector3* remaining = nullptr);
+        // move along a scripted path (a mantle, a ladder, an elevator, a cutscene): no step-up,
+        // floor stick, steep-slope stop, gravity or minMoveDistance; it still collides, slides,
+        // pushes and reports hits like move
+        int moveKinematic(const Vector3& motion, Vector3* remaining = nullptr);
         // Moves at speed (world units per second; y ignored) with gravity of its own;
         // returns isGrounded
         bool simpleMove(const Vector3& speed);

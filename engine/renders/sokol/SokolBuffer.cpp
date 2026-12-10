@@ -11,6 +11,8 @@
 #include "SokolCmdQueue.h"
 #include "SokolSystem.h"
 #include "Engine.h"
+#include "render/RenderContext.h"
+#include "render/SystemRender.h"
 
 using namespace jasperengine;
 
@@ -58,6 +60,10 @@ SokolBuffer::SokolBuffer(){
     view.id = SG_INVALID_ID;
 }
 
+bool SokolBuffer::isCurrent() const{
+    return isCurrentRenderContext(context);
+}
+
 SokolBuffer::SokolBuffer(const SokolBuffer& rhs) = default;
 
 SokolBuffer& SokolBuffer::operator=(const SokolBuffer& rhs) = default;
@@ -90,6 +96,10 @@ bool SokolBuffer::createBuffer(unsigned int size, void* data, BufferType type, B
         vbuf_desc.usage.stream_update = true;
     }
 
+    // (the ids of a lost context are let go: destroyBuffer only forgets them)
+    if (!isCurrent())
+        destroyBuffer();
+    context = SystemRender::getContextId();
     if (Engine::isAsyncThread()){
         buffer = SokolCmdQueue::add_command_make_buffer(vbuf_desc);
     }else{
@@ -115,7 +125,7 @@ bool SokolBuffer::createBuffer(unsigned int size, void* data, BufferType type, B
 // called by draw
 bool SokolBuffer::updateBuffer(unsigned int size, void* data){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
-    if (buffer.id == SG_INVALID_ID || !data || size == 0)
+    if (buffer.id == SG_INVALID_ID || !isCurrent() || !data || size == 0)
         return false;
     if (Engine::isAsyncThread()){
         // budgeted when the render thread runs it (a refused one is counted and logged there)
@@ -128,12 +138,18 @@ bool SokolBuffer::updateBuffer(unsigned int size, void* data){
 // main thread: the offset is needed right away
 int SokolBuffer::appendBuffer(unsigned int size, const void* data){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
-    if (buffer.id == SG_INVALID_ID || !data || size == 0 || Engine::isAsyncThread())
+    if (buffer.id == SG_INVALID_ID || !isCurrent() || !data || size == 0 || Engine::isAsyncThread())
         return -1;
     return SokolSystem::appendBuffer(buffer, {data, (size_t)size});
 }
 
 void SokolBuffer::destroyBuffer(){
+    // one of a lost context went with it (its id may be another buffer's now): only forgotten
+    if (!isCurrent()){
+        buffer.id = SG_INVALID_ID;
+        view.id = SG_INVALID_ID;
+        return;
+    }
     if (view.id != SG_INVALID_ID && sg_isvalid()){
         if (Engine::isAsyncThread()){
             SokolCmdQueue::add_command_destroy_view(view);
@@ -158,7 +174,7 @@ void SokolBuffer::destroyBuffer(){
 }
 
 bool SokolBuffer::isCreated() const{
-    if (buffer.id != SG_INVALID_ID && sg_isvalid()) {
+    if (buffer.id != SG_INVALID_ID && isCurrent() && sg_isvalid()) {
         return sg_query_buffer_state(buffer) == SG_RESOURCESTATE_VALID;
     }
 
@@ -166,21 +182,33 @@ bool SokolBuffer::isCreated() const{
 }
 
 bool SokolBuffer::isPending() const{
-    if (buffer.id != SG_INVALID_ID && sg_isvalid()) {
+    if (buffer.id != SG_INVALID_ID && isCurrent() && sg_isvalid()) {
         return sg_query_buffer_state(buffer) == SG_RESOURCESTATE_ALLOC;
     }
 
     return false;
 }
 
+void SokolBuffer::forgetTracked(){
+    std::lock_guard<std::mutex> lock(trackedBufferMutex());
+    for (const auto& entry : trackedBuffers())
+        bufferBytes().subtract(entry.second);
+    trackedBuffers().clear();
+}
+
 BufferUsage SokolBuffer::getCreatedUsage() const{
     return createdUsage;
 }
 
+// (none for one of a lost context: a draw bound to it is skipped, not drawn with another buffer)
 sg_buffer SokolBuffer::get() const{
-    return buffer;
+    return isCurrent() ? buffer : sg_buffer{SG_INVALID_ID};
+}
+
+bool SokolBuffer::hasId() const{
+    return buffer.id != SG_INVALID_ID;
 }
 
 sg_view SokolBuffer::getView() const{
-    return view;
+    return isCurrent() ? view : sg_view{SG_INVALID_ID};
 }

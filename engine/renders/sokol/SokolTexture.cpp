@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "SokolCmdQueue.h"
 #include "SokolSystem.h"
+#include "render/RenderContext.h"
 #include "render/SystemRender.h"
 #include "Engine.h"
 #include "texture/TextureData.h"
@@ -221,6 +222,16 @@ namespace {
     }
 }
 
+bool SokolTexture::isCurrent() const{
+    return isCurrentRenderContext(context);
+}
+
+void SokolTexture::stampContext(){
+    if (!isCurrent())
+        destroyTexture();
+    context = SystemRender::getContextId();
+}
+
 SokolTexture::SokolTexture(){
     image.id = SG_INVALID_ID;
     sampler.id = SG_INVALID_ID;
@@ -369,6 +380,7 @@ bool SokolTexture::createTexture(
             const std::string& label, int width, int height,
             ColorFormat colorFormat, TextureType type, int numFaces, void* data[], size_t size[], 
             TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
+    stampContext();
 
     sg_pixel_format pixelFormat;
     size_t bytesPerTexel;
@@ -517,6 +529,15 @@ sg_pixel_format SokolTexture::toSokol(GpuTextureFormat format, bool srgb){
     return SG_PIXELFORMAT_RGBA8;
 }
 
+void SokolTexture::forgetTracked(){
+    std::lock_guard<std::mutex> lock(trackedImageMutex());
+    for (const auto& entry : trackedImages()){
+        if (entry.second.record)
+            entry.second.record->subtract(entry.second.bytes);
+    }
+    trackedImages().clear();
+}
+
 bool SokolTexture::isFormatSupported(GpuTextureFormat format){
     if (!sg_isvalid())
         return false;
@@ -528,6 +549,7 @@ bool SokolTexture::createTextureLevels(
             const std::string& label, TextureType type, GpuTextureFormat format,
             int width, int height, int numFaces, std::span<const TextureLevel> levels,
             TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
+    stampContext();
     if (levels.empty() || (int)levels.size() > SG_MAX_MIPMAPS || width <= 0 || height <= 0){
         Log::error("Texture '%s': %zu levels of %i x %i cannot be uploaded", label.c_str(), levels.size(), width, height);
         return false;
@@ -591,6 +613,7 @@ bool SokolTexture::createTextureLevels(
 bool SokolTexture::createTexture3D(
             const std::string& label, int width, int height, int depth, const void* data, size_t size,
             TextureFilter filter, TextureWrap wrap){
+    stampContext();
     if (width <= 0 || height <= 0 || depth <= 0 || !data || size != (size_t)width * (size_t)height * (size_t)depth * 4){
         Log::error("3D texture '%s': invalid size %i x %i x %i (%zu bytes)", label.c_str(), width, height, depth, size);
         return false;
@@ -625,6 +648,7 @@ bool SokolTexture::createTexture3D(
 }
 
 bool SokolTexture::createDynamicTexture(const std::string& label, int width, int height){
+    stampContext();
     sg_image_desc imageDesc = {};
     imageDesc.usage.stream_update = true;
     imageDesc.width = width;
@@ -648,6 +672,7 @@ bool SokolTexture::createDynamicTexture(const std::string& label, int width, int
 
 bool SokolTexture::createDynamicTexture(const std::string& label, int width, int height,
             ColorFormat colorFormat, TextureFilter filter, TextureWrap wrap){
+    stampContext();
     sg_pixel_format pixelFormat = _SG_PIXELFORMAT_DEFAULT;
     size_t bytesPerPixel;
     if (colorFormat == ColorFormat::RGBA){
@@ -693,6 +718,7 @@ bool SokolTexture::createDynamicTexture(const std::string& label, int width, int
 }
 
 bool SokolTexture::createDynamicColorTexture(const std::string& label, int width, int height){
+    stampContext();
     if (width <= 0 || height <= 0){
         Log::error("Dynamic texture '%s': invalid size %i x %i", label.c_str(), width, height);
         return false;
@@ -727,6 +753,7 @@ bool SokolTexture::createDynamicColorTexture(const std::string& label, int width
 
 bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat){
     destroyTexture();
+    stampContext();
     if (width <= 0 || height <= 0){
         Log::error("Dynamic map '%s': invalid size %i x %i", label.c_str(), width, height);
         return false;
@@ -790,7 +817,7 @@ bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, 
 
 bool SokolTexture::updateTexture(const void* data, size_t size){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
-    if (image.id == SG_INVALID_ID || !data || size == 0)
+    if (image.id == SG_INVALID_ID || !isCurrent() || !data || size == 0)
         return false;
     if (dynamicMap){
         // a terrain map already updated this frame: the caller tries again next frame
@@ -819,6 +846,7 @@ bool SokolTexture::createTextureCubeWithMips(
             const std::string& label, int width,
             ColorFormat colorFormat, int numMipmaps, void* data[], size_t size[],
             TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
+    stampContext();
 
     sg_pixel_format pixelFormat = _SG_PIXELFORMAT_DEFAULT;
     if (colorFormat == ColorFormat::RGBA){
@@ -894,6 +922,7 @@ bool SokolTexture::createFramebufferTexture(
             TextureType type, bool depth, bool shadowMap, int width, int height,
             TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV,
             ColorFormat colorFormat, int sampleCount, bool depthStencil, bool resolve, int numMipmaps){
+    stampContext();
     sg_image_desc img_desc = {0};
     if (depth){
         img_desc.usage.depth_stencil_attachment = true;
@@ -986,7 +1015,9 @@ bool SokolTexture::createFramebufferTexture(
 
 bool SokolTexture::createAliasView(const SokolTexture& source, const char* label){
     destroyTexture();
-    if (source.image.id == SG_INVALID_ID)
+    stampContext();
+    // (not the image of a lost context: its id may be another image's now)
+    if (source.image.id == SG_INVALID_ID || !source.isCurrent())
         return false;
 
     sg_sampler_desc samplerDesc = {};
@@ -1010,6 +1041,7 @@ bool SokolTexture::createAliasView(const SokolTexture& source, const char* label
 
 bool SokolTexture::createImageAliasView(uint32_t imageId, int mipLevel, const char* label){
     destroyTexture();
+    stampContext();
     const sg_image source = {imageId};
     if (imageId == SG_INVALID_ID || sg_query_image_state(source) != SG_RESOURCESTATE_VALID)
         return false;
@@ -1036,6 +1068,16 @@ bool SokolTexture::createImageAliasView(uint32_t imageId, int mipLevel, const ch
 }
 
 void SokolTexture::destroyTexture(){
+    // one of a lost context went with it (its ids may be other objects' now): only forgotten
+    if (!isCurrent()){
+        sharedSampler.reset();
+        image.id = SG_INVALID_ID;
+        sampler.id = SG_INVALID_ID;
+        view.id = SG_INVALID_ID;
+        streamBytes = 0;
+        aliasImage = false;
+        return;
+    }
     if (view.id != SG_INVALID_ID && sg_isvalid()){
         if (Engine::isAsyncThread()){
             SokolCmdQueue::add_command_destroy_view(view);
@@ -1074,7 +1116,7 @@ void SokolTexture::destroyTexture(){
 }
 
 uint32_t SokolTexture::getGLHandler() const{
-    if (image.id != SG_INVALID_ID && sg_isvalid()){
+    if (image.id != SG_INVALID_ID && isCurrent() && sg_isvalid()){
         sg_gl_image_info info = sg_gl_query_image_info(image);
 
         return info.tex[info.active_slot];
@@ -1084,7 +1126,7 @@ uint32_t SokolTexture::getGLHandler() const{
 }
 
 const void* SokolTexture::getMetalHandler() const{
-    if (image.id != SG_INVALID_ID && sg_isvalid()){
+    if (image.id != SG_INVALID_ID && isCurrent() && sg_isvalid()){
         sg_mtl_image_info info = sg_mtl_query_image_info(image);
 
         return info.tex[info.active_slot];
@@ -1094,7 +1136,7 @@ const void* SokolTexture::getMetalHandler() const{
 }
 
 const void* SokolTexture::getD3D11Handler() const{
-    if (image.id != SG_INVALID_ID && sg_isvalid()){
+    if (image.id != SG_INVALID_ID && isCurrent() && sg_isvalid()){
         sg_d3d11_image_info info = sg_d3d11_query_image_info(image);
 
         return info.res;
@@ -1104,7 +1146,7 @@ const void* SokolTexture::getD3D11Handler() const{
 }
 
 const void* SokolTexture::getVulkanHandler() const{
-    if (view.id != SG_INVALID_ID && sg_isvalid()){
+    if (view.id != SG_INVALID_ID && isCurrent() && sg_isvalid()){
         return getVulkanView(view);
     }
 
@@ -1112,7 +1154,7 @@ const void* SokolTexture::getVulkanHandler() const{
 }
 
 const void* SokolTexture::getVulkanImageHandler() const{
-    if (image.id != SG_INVALID_ID && sg_isvalid()){
+    if (image.id != SG_INVALID_ID && isCurrent() && sg_isvalid()){
         return getVulkanImage(image);
     }
 
@@ -1120,7 +1162,7 @@ const void* SokolTexture::getVulkanImageHandler() const{
 }
 
 uint32_t SokolTexture::getSamplingKey() const{
-    if (image.id == SG_INVALID_ID || !sg_isvalid())
+    if (image.id == SG_INVALID_ID || !isCurrent() || !sg_isvalid())
         return 0;
     const int width = sg_query_image_width(image), height = sg_query_image_height(image);
     const auto power = [](int side){ return side > 0 && (side & (side - 1)) == 0; };
@@ -1134,19 +1176,19 @@ uint32_t SokolTexture::getSamplingKey() const{
 }
 
 int SokolTexture::getWidth() const{
-    if (image.id == SG_INVALID_ID || !sg_isvalid())
+    if (image.id == SG_INVALID_ID || !isCurrent() || !sg_isvalid())
         return 0;
     return sg_query_image_width(image);
 }
 
 int SokolTexture::getHeight() const{
-    if (image.id == SG_INVALID_ID || !sg_isvalid())
+    if (image.id == SG_INVALID_ID || !isCurrent() || !sg_isvalid())
         return 0;
     return sg_query_image_height(image);
 }
 
 uint32_t SokolTexture::getViewId() const{
-    return view.id;
+    return isCurrent() ? view.id : (uint32_t)SG_INVALID_ID;
 }
 
 bool SokolTexture::isViewValid(uint32_t viewId){
@@ -1155,21 +1197,22 @@ bool SokolTexture::isViewValid(uint32_t viewId){
 }
 
 bool SokolTexture::isCreated(){
-    if (image.id != SG_INVALID_ID && sg_isvalid()) {
+    if (image.id != SG_INVALID_ID && isCurrent() && sg_isvalid()) {
         return sg_query_image_state(image) == SG_RESOURCESTATE_VALID;
     }
 
     return false;
 }
 
+// (none for one of a lost context: a draw bound to it is skipped, not drawn with another object)
 sg_image SokolTexture::get(){
-    return image;
+    return isCurrent() ? image : sg_image{SG_INVALID_ID};
 }
 
 sg_sampler SokolTexture::getSampler(){
-    return sampler;
+    return isCurrent() ? sampler : sg_sampler{SG_INVALID_ID};
 }
 
 sg_view SokolTexture::getView(){
-    return view;
+    return isCurrent() ? view : sg_view{SG_INVALID_ID};
 }
