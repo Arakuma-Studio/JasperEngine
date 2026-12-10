@@ -532,7 +532,8 @@ also holds `journal.txt` with it (`native-crash-journal` checks the same on the 
   a selection and says so in every summary. The MCP files outside the CI suite (`MCP_SUITE=all`)
   run only where someone runs them.
 - **check-changed runs the area lints** by the paths they read (`AREA_LINTS`): `tools/check_raw_writes.py` and
-  `tools/check_stream_keys.py` (file writes, decoders), `tools/check_event_clears.py` (engine events),
+  `tools/check_stream_keys.py` (file writes, decoders), `tools/check_content_reads.py` (content reads
+  around `ContentFiles`, `Data` and `File`), `tools/check_event_clears.py` (engine events),
   `tools/check_text_encoding.py` (code-page conversions, Win32 `-A` calls, Apple string encodings, vswhere)
   and `tools/ci/check-hardcoded-shortcuts.py` (editor keys). `tools/ci/check-notices.py` (vendored
   libraries and `NOTICE.md`) runs in the lint lane. `tools/ci/check_stripped.py` checks built binaries,

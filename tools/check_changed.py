@@ -179,6 +179,9 @@ AREA_LINTS = {
     "tools/check_raw_writes.py": (
         lambda f: _scans(f, ("editor/", "engine/core/"), (".cpp", ".h", ".hpp", ".cc", ".mm"))
         or f == "tools/raw_writes_allowlist.txt", ()),
+    "tools/check_content_reads.py": (
+        lambda f: _scans(f, ("engine/core/",), (".cpp", ".h", ".hpp", ".cc", ".mm"))
+        or f == "tools/content_reads_allowlist.txt", ()),
     "tools/check_stream_keys.py": (lambda f: match(f, ("editor/Stream*.cpp", "editor/reflect/components/*")), None),
     EVENT_CLEARS_LINT: (lambda f: f.startswith("engine/") and f.endswith(CXX) and not f.startswith(EVENT_CLEARS_SKIPPED), ()),
     "tools/check_text_encoding.py": (

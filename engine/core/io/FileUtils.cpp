@@ -4,6 +4,7 @@
 #include "FileUtils.h"
 #include "io/AtomicFile.h"
 
+#include "ContentFiles.h"
 #include "FileData.h"
 #include "Log.h"
 #include "ResourcePack.h"
@@ -413,11 +414,21 @@ bool FileUtils::makeDirs(const std::string& path, std::string& error){
 bool FileUtils::list(const std::string& dir, std::vector<std::string>& names, std::string& error){
     std::string normalized, systemPath;
     if (!resolve(dir, false, normalized, systemPath, error)) return false;
+    names.clear();
+    if (beginsWith(normalized, "asset://") || beginsWith(normalized, "lua://")){
+        // the game's content: what its packs hold and the loose folder, as its reads find them
+        std::vector<ContentFiles::Entry> entries;
+        if (!ContentFiles::list(normalized, entries)){
+            error = (ContentFiles::exists(normalized) ? "not a folder: " : "not found: ") + normalized;
+            return false;
+        }
+        for (const ContentFiles::Entry& entry : entries) names.push_back(entry.name);
+        return true;
+    }
     if (!beginsWith(normalized, "data://")){
-        error = "only data:// folders can be listed: " + normalized;
+        error = "only data://, asset:// and lua:// folders can be listed: " + normalized;
         return false;
     }
-    names.clear();
     const fs::path folder = pathFromUtf8(systemPath);
     std::error_code ec;
     if (!fs::is_directory(folder, ec)){

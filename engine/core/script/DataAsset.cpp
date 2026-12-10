@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "LuaBinding.h"
 #include "asset/AssetMap.h"
+#include "io/ContentFiles.h"
 #include "io/Data.h"
 #include "manager/PrefabAsset.h"
 
@@ -29,6 +30,8 @@ namespace {
         DataAsset::IndexProvider provider;
         DataAsset::Index index;
         bool loaded = false;
+        // the content generation the index file was read at: a mount reads it again
+        uint64_t generation = 0;
     };
 
     IndexState& dataAssetIndexState() {
@@ -499,20 +502,21 @@ void DataAsset::setIndexProvider(IndexProvider provider) {
 
 const DataAsset::Index& DataAsset::index() {
     IndexState& state = dataAssetIndexState();
-    if (state.loaded) return state.index;
+    if (state.loaded && (state.provider || state.generation == ContentFiles::generation())) return state.index;
     state.loaded = true;
+    state.generation = ContentFiles::generation();
     state.index = Index();
     if (state.provider) {
         state.index = state.provider();
         return state.index;
     }
-    Data data;
-    if (data.open(INDEX_FILE) != FileErrors::FILEDATA_OK) return state.index;
-    std::string error;
-    if (!decodeIndex(data.readString(), state.index, &error)) {
-        Log::warn("Data Assets: %s does not read (%s): no data class is known", INDEX_FILE, error.c_str());
-        state.index = Index();
-    }
+    ContentFiles::readIndex(INDEX_FILE, [&state](const std::string& text) {
+        std::string error;
+        if (!decodeIndex(text, state.index, &error)) {
+            Log::warn("Data Assets: %s does not read (%s): no data class is known", INDEX_FILE, error.c_str());
+            state.index = Index();
+        }
+    });
     return state.index;
 }
 

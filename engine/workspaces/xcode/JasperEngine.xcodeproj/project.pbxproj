@@ -5440,6 +5440,9 @@
 		4A534E478954D64F06F714E6 /* BundleSigning.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E470C7974B0E3AAB574 /* BundleSigning.h */; };
 		4A534E47061F8C8D163BCB67 /* BundleState.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47A5FBE9F722E9F555 /* BundleState.h */; };
 		4A534E479FD99019253019A6 /* BundleTable.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473D1C1C41057C9DF0 /* BundleTable.h */; };
+		4A534E535E4B70C485D13753 /* ContentFiles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532EBABEA85C75B02F /* ContentFiles.cpp */; };
+		4A534E534EFFAD88E64F2C93 /* ContentFiles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532EBABEA85C75B02F /* ContentFiles.cpp */; };
+		4A534E47DF9633A5D8164934 /* ContentFiles.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4716347EF730909498 /* ContentFiles.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10342,6 +10345,8 @@
 		4A534E470C7974B0E3AAB574 /* BundleSigning.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleSigning.h; sourceTree = "<group>"; };
 		4A534E47A5FBE9F722E9F555 /* BundleState.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleState.h; sourceTree = "<group>"; };
 		4A534E473D1C1C41057C9DF0 /* BundleTable.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleTable.h; sourceTree = "<group>"; };
+		4A534E532EBABEA85C75B02F /* ContentFiles.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ContentFiles.cpp; sourceTree = "<group>"; };
+		4A534E4716347EF730909498 /* ContentFiles.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentFiles.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12806,6 +12811,8 @@
 				4A534E47A46D102198AF060B /* StrippedAssets.cpp */,
 				4A534E47315BA78BA4D638EE /* StrippedAssets.h */,
 				4A534E47F5FD5DD2D6D5C8E8 /* UserDataOverride.h */,
+				4A534E532EBABEA85C75B02F /* ContentFiles.cpp */,
+				4A534E4716347EF730909498 /* ContentFiles.h */,
 			);
 			path = io;
 			sourceTree = "<group>";
@@ -18245,6 +18252,7 @@
 				4A534E478954D64F06F714E6 /* BundleSigning.h in Headers */,
 				4A534E47061F8C8D163BCB67 /* BundleState.h in Headers */,
 				4A534E479FD99019253019A6 /* BundleTable.h in Headers */,
+				4A534E47DF9633A5D8164934 /* ContentFiles.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21112,6 +21120,7 @@
 				4A534E53DFD75154A389B0DF /* BundlePack.cpp in Sources */,
 				4A534E5384DE4D72DB07ED52 /* BundleState.cpp in Sources */,
 				4A534E53430E6C2E25771604 /* BundleTable.cpp in Sources */,
+				4A534E534EFFAD88E64F2C93 /* ContentFiles.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22270,6 +22279,7 @@
 				4A534E5342C909CCF477FFB3 /* BundlePack.cpp in Sources */,
 				4A534E53955AD468E22BC23A /* BundleState.cpp in Sources */,
 				4A534E535AFD7A203E65367A /* BundleTable.cpp in Sources */,
+				4A534E535E4B70C485D13753 /* ContentFiles.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
