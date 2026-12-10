@@ -13,6 +13,7 @@
 #include "Input.h"
 #include "Log.h"
 #include "input/InputRecorder.h"
+#include "input/InputReplay.h"
 #include "input/InputScriptRunner.h"
 #include "io/UserDataOverride.h"
 #include "player/PlayerTests.h"
@@ -662,6 +663,72 @@ Test.case("a script is refused", {replay = "Input/script.input.json"}, function(
         EXPECT_FALSE(Input::isKeyPressed(D_KEY_B)) << "the replay's keys are released when it ends";
         input::ScriptRunner::stopAll();
     }
+}
+
+// replay-transport-and-benchmark.md AC9: a replay case's fixed budgets over its frames' wall times (the
+// fake host's clock: 10 ms a frame, 50 ms for replay frame 7). An exceeded budget is a perf_budget
+// failure naming the worst frame; a generous one passes; both report the numbers; the case lasts as
+// long as its replay; perf without replay is an option error
+TEST(TestRunnerCore, PerfBudgetsFailAsTheirOwnKind) {
+    const std::string recording = R"({"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
+        "frames": 20, "events": [{"frame": 0, "type": "key", "key": "b", "action": "down"}, {"frame": 5, "type": "key", "key": "b", "action": "up"}]})";
+    const std::string tests = R"(
+Test.case("tight", {replay = "Input/run.input.json", perf = {maxMs = 20, warmupFrames = 2}}, function(t) end)
+Test.case("generous", {replay = "Input/run.input.json", perf = {p95Ms = 1000}}, function(t) end)
+Test.case("no replay", {perf = {p95Ms = 10}}, function(t) end)
+)";
+    FakeHost host;
+    host.files["p.test.lua"] = tests;
+    host.files["Input/run.input.json"] = recording;
+    std::vector<CaseSpec> plan = host.planOf("p.test.lua", {"tight", "generous", "no replay"});
+    plan[0].replay = "Input/run.input.json";
+    plan[1].replay = "Input/run.input.json";
+    TestRunner runner;
+    RunOptions options;
+    runner.start(plan, host, options);
+    for (int i = 0; i < 1000 && runner.frame(); i++) {
+        // the replay frame this game frame runs: frame 7 is slow
+        const std::vector<std::shared_ptr<input::Replay>> replays = input::Replay::running();
+        const int64_t index = replays.empty() ? -1 : replays.front()->frame();
+        input::ScriptRunner::beforeFrame(true);
+        Input::beginFrame();
+        input::ScriptRunner::afterUpdate();
+        host.frames++;
+        host.time += 1.0 / 60.0;
+        host.wall += index == 7 ? 0.050 : 0.010;
+    }
+    EXPECT_FALSE(runner.isRunning());
+    const RunResult& result = runner.result();
+
+    const CaseResult& tight = byName(result, "tight");
+    EXPECT_EQ(tight.status, Status::Failed);
+    ASSERT_EQ(tight.failures.size(), 1u);
+    EXPECT_EQ(tight.failures[0].kind, "perf_budget");
+    EXPECT_EQ(tight.failures[0].frame, 7);
+    EXPECT_NE(tight.failures[0].message.find("frame time max 50.000 ms over the budget 20.000 ms (frames 2-19, worst frame 7: 50.000 ms)"),
+              std::string::npos) << tight.failures[0].message;
+    ASSERT_TRUE(tight.perf.is_object());
+    EXPECT_EQ(tight.perf["frames"], 18) << "the recording's 20 frames minus the 2 of warm-up";
+    EXPECT_EQ(tight.perf["warmup_frames"], 2);
+    EXPECT_EQ(tight.perf["worst_frames"][0]["frame"], 7);
+    EXPECT_EQ(tight.perf["budget"], (Json{{"max_ms", 20.0}}));
+
+    const CaseResult& generous = byName(result, "generous");
+    EXPECT_EQ(generous.status, Status::Passed) << (generous.failures.empty() ? "" : generous.failures[0].message);
+    EXPECT_EQ(generous.perf["frames"], 20);
+    EXPECT_GE(generous.frames, 20) << "a perf case outlives its replay, though its body ended at once";
+    EXPECT_NE(caseJson(generous).dump().find("\"perf\""), std::string::npos) << "the results document carries the numbers";
+    CaseResult readBack;
+    std::string error;
+    ASSERT_TRUE(caseFromJson(caseJson(generous), readBack, error)) << error;
+    EXPECT_EQ(readBack.perf, generous.perf);
+
+    const CaseResult& noReplay = byName(result, "no replay");
+    EXPECT_EQ(noReplay.status, Status::Error);
+    ASSERT_FALSE(noReplay.failures.empty());
+    EXPECT_NE(noReplay.failures[0].message.find("perf budgets need replay"), std::string::npos) << noReplay.failures[0].message;
+    EXPECT_TRUE(noReplay.perf.is_null());
+    input::ScriptRunner::stopAll();
 }
 
 // R24, R25: a player's case starts from a new Lua state in a data:// sandbox of its own; nothing the

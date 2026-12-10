@@ -111,6 +111,8 @@ namespace jasperengine::gametest {
         void finishCase();
         bool loadReplay(CaseRunState& s, std::string& error);
         void reportReplay(CaseRunState& s);
+        // a perf case's numbers and its budgets' verdict (replay-transport-and-benchmark.md R17)
+        void reportPerf(CaseRunState& s);
         void endRun();
 
         Host* host = nullptr;

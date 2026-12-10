@@ -2363,7 +2363,7 @@ if(JASPERENGINE_TEST_RUNNER AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "JASPERENGINE_TEST_RUNNER needs JASPERENGINE_INPUT_SCRIPTS: replay cases run input scripts")
 endif()
 if(JASPERENGINE_TEST_RUNNER)
-    list(APPEND JASPERENGINE_SRCS core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
+    list(APPEND JASPERENGINE_SRCS core/test/ReplayTimings.cpp core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
                                   core/player/PlayerTests.cpp)
 endif()
 # Navigation (S19): navmeshes, crowds, grids, the NavigationSystem and its Lua objects
