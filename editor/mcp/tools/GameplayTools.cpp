@@ -187,6 +187,20 @@ Json actionsStateJson() {
             };
             const std::string consumer = action->getConsumedBy();
             if (!consumer.empty()) item["consumed_by"] = consumer;
+            // the bindings read this frame: the control's value and the value after the binding's
+            // processors (deadzones, response curve, look acceleration, scale, invert)
+            Json bindings = Json::array();
+            for (const InputBinding& binding : action->getBindings()) {
+                Vector2 raw, processed;
+                float multiplier = 1.0f;
+                if (!InputActions::getBindingValues(binding.getId(), raw, processed, multiplier) || (raw.x == 0.0f && raw.y == 0.0f))
+                    continue;
+                Json entry = {{"id", binding.getId()}, {"path", binding.isComposite() ? std::string("composite") : binding.getPath()},
+                              {"raw", vec2Json(raw)}, {"processed", vec2Json(processed)}};
+                if (multiplier > 1.0f) entry["multiplier"] = rounded(multiplier);
+                bindings.push_back(entry);
+            }
+            if (!bindings.empty()) item["bindings"] = bindings;
             actions.push_back(item);
         }
         Json item = {{"name", map.name}, {"priority", map.priority}, {"enabled", map.enabled}, {"actions", actions}};
@@ -540,7 +554,7 @@ void registerGameplayTools(McpRegistry& registry) {
             "What the game reads from Input at the last frame that ran: levels (held), the frame's edges "
             "(down/up: getKeyDown/getKeyUp), mouse delta and scroll delta, pointer lock, touches with "
             "phases, gamepads, and the Input Actions maps (priority, enabled, blocked) with each action's value, "
-            "phase and consumer. auto_pause + "
+            "phase, consumer and its bindings' raw and processed values. auto_pause + "
             "send_input frames_after 0: the frame the input landed in.";
         tool.inputSchema = object({
             {"fields", array(stringEnum("", {"raw", "touches", "gamepads", "actions"}), "Default: all.")}
@@ -575,7 +589,9 @@ void registerGameplayTools(McpRegistry& registry) {
             "name, type BUTTON|AXIS|VECTOR2} | add_binding {action Map/Action, path keyboard/space, gamepad/a, "
             "gamepad/left_stick, mouse/delta, touch/primary/press, virtual/<name>..., groups?, required_mods?} | "
             "add_composite {action, composite axis1d|dpad2d, parts {up: path...}} | add_part {binding, part, path} | "
-            "add_input_manager (Unity's 11 axes) | set {map|action|binding id, values} | remove | rename {map|action, "
+            "add_input_manager (Unity's 11 axes) | set {map|action|binding id, values; a binding's processors deadzone_max, "
+            "response_curve linear|quadratic|cubic|smooth|exponent, look_acceleration {threshold, ramp_time, max_multiplier}} | "
+            "remove | rename {map|action, "
             "name} | move {..., index} | duplicate. A bad op changes nothing.";
         tool.inputSchema = object({
             {"path", string("")},
