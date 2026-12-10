@@ -3,6 +3,8 @@
 
 #include "vcs/VcsTypes.h"
 
+#include "io/AtomicFile.h"
+
 #include <algorithm>
 
 namespace jasperengine::editor::vcs {
@@ -145,6 +147,13 @@ bool VcsChange::deleted() const {
 }
 
 void VcsSnapshot::finalize(const VcsSnapshot* previous) {
+    // the atomic writer's temporaries (io/AtomicFile.h) live for a moment beside their file: in a
+    // project whose ignore rules lack them they would flash by as untracked files
+    std::erase_if(entries, [](const VcsChange& change) {
+        if (change.index != FileState::Untracked && change.worktree != FileState::Untracked) return false;
+        const size_t slash = change.path.find_last_of('/');
+        return io::isTemporarySiblingName(std::string_view(change.path).substr(slash == std::string::npos ? 0 : slash + 1));
+    });
     if (previous) {
         if (!hasLocks) {
             locks = previous->locks;
