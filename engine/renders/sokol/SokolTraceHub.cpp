@@ -37,6 +37,9 @@ namespace {
 
     void commit(void* userData){
         SokolPassRecorder::onCommit();
+#if JASPERENGINE_DRAW_RANGE_CHECK
+        SokolDrawRangeCheck::onCommit();
+#endif
         if (previous.commit) previous.commit(previous.user_data);
     }
 
@@ -73,9 +76,6 @@ namespace {
     void draw(int baseElement, int numElements, int numInstances, void* userData){
 #if JASPERENGINE_PROFILER
         SokolPassRecorder::onDraw(baseElement, numElements, numInstances);
-#endif
-#if JASPERENGINE_DRAW_RANGE_CHECK
-        SokolDrawRangeCheck::onDraw(baseElement, numElements, numInstances);
 #endif
         if (previous.draw) previous.draw(baseElement, numElements, numInstances, previous.user_data);
     }
@@ -311,6 +311,8 @@ void SokolTraceHub::install(bool frameStats){
     hooks.update_image = updateImage;
     SokolDrawRangeCheck::reset();
     Log::print("Draw range check: on (JASPERENGINE_DRAW_RANGE_CHECK): draws reading past their buffers are logged as [DrawRangeCheck]\n");
+    // (says whether a violating draw is skipped: JASPERENGINE_DRAW_RANGE_SKIP)
+    SokolDrawRangeCheck::skipsViolatingDraws();
 #endif
 #if JASPERENGINE_PROFILER
     SokolPassRecorder::setEnabled(true);

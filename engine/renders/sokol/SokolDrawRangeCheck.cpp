@@ -10,12 +10,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 
 using namespace jasperengine;
 
@@ -30,12 +36,22 @@ namespace {
     };
 
     struct RangeCheckImage{
-        uint64_t mip0Bytes = 0;  // 0: a format or type not checked
+        bool checked = false;  // false: a format not checked
+        sg_image_type type = SG_IMAGETYPE_2D;
+        sg_pixel_format format = SG_PIXELFORMAT_NONE;
         int mips = 1;
         int width = 0;
         int height = 0;
-        int pixelBytes = 0;
+        int slices = 1;
         std::string label;
+    };
+
+    // a skinned mesh's palette (RenderSystem, at its load)
+    struct RangeCheckPalette{
+        uint32_t maxJoint = 0;
+        uint32_t rows = 0;
+        std::string name;
+        bool logged = false;
     };
 
     struct RangeCheckSlot{
@@ -52,6 +68,7 @@ namespace {
         int indexBytes = 0;  // 0: not indexed
         std::string label;
         std::string layout;  // every slot's stride and attributes (the log)
+        bool skinned = false;  // its shader reads a_boneIds (a palette's joint indices)
     };
 
     struct RangeCheckState{
@@ -69,7 +86,17 @@ namespace {
         std::string pass;
         uint32_t ownerEntity = 0;
         std::string ownerName;
+        std::unordered_map<uint32_t, RangeCheckPalette> palettes;
         std::atomic<uint64_t> violations{0};
+        std::atomic<uint64_t> draws{0};
+        std::atomic<uint64_t> skipped{0};
+        std::atomic<uint64_t> oneRowPaletteDraws{0};
+        // the heartbeat
+        uint64_t frames = 0;
+        uint64_t drawsAtBeat = 0;
+        std::chrono::steady_clock::time_point lastBeat = std::chrono::steady_clock::now();
+        // -1: not read yet (JASPERENGINE_DRAW_RANGE_SKIP)
+        std::atomic<int> skip{-1};
     };
 
     RangeCheckState& rangeCheckState(){
@@ -92,32 +119,130 @@ namespace {
         }
     }
 
-    // the uncompressed formats an update is checked for (others: 0, not checked)
-    int rangeCheckPixelBytes(sg_pixel_format format){
+    // a format's blocks (1x1 for the uncompressed ones) and their bytes; bytes 0: not checked
+    struct RangeCheckBlock{
+        int width = 1;
+        int height = 1;
+        int bytes = 0;
+    };
+
+    RangeCheckBlock rangeCheckBlock(sg_pixel_format format){
         switch (format){
-        case SG_PIXELFORMAT_R8: return 1;
-        case SG_PIXELFORMAT_RG8: case SG_PIXELFORMAT_R16F: case SG_PIXELFORMAT_R16: return 2;
-        case SG_PIXELFORMAT_RGBA8: case SG_PIXELFORMAT_SRGB8A8: case SG_PIXELFORMAT_BGRA8: case SG_PIXELFORMAT_R32F:
-        case SG_PIXELFORMAT_RG16F: return 4;
-        case SG_PIXELFORMAT_RGBA16F: case SG_PIXELFORMAT_RG32F: return 8;
-        case SG_PIXELFORMAT_RGBA32F: return 16;
-        default: return 0;
+        case SG_PIXELFORMAT_R8: case SG_PIXELFORMAT_R8SN: case SG_PIXELFORMAT_R8UI: case SG_PIXELFORMAT_R8SI: return {1, 1, 1};
+        case SG_PIXELFORMAT_RG8: case SG_PIXELFORMAT_RG8SN: case SG_PIXELFORMAT_RG8UI: case SG_PIXELFORMAT_RG8SI:
+        case SG_PIXELFORMAT_R16F: case SG_PIXELFORMAT_R16: case SG_PIXELFORMAT_R16SN: case SG_PIXELFORMAT_R16UI:
+        case SG_PIXELFORMAT_R16SI: return {1, 1, 2};
+        case SG_PIXELFORMAT_RGBA8: case SG_PIXELFORMAT_SRGB8A8: case SG_PIXELFORMAT_BGRA8: case SG_PIXELFORMAT_RGBA8SN:
+        case SG_PIXELFORMAT_RGBA8UI: case SG_PIXELFORMAT_RGBA8SI: case SG_PIXELFORMAT_R32F: case SG_PIXELFORMAT_R32UI:
+        case SG_PIXELFORMAT_R32SI: case SG_PIXELFORMAT_RG16F: case SG_PIXELFORMAT_RG16: case SG_PIXELFORMAT_RG16SN:
+        case SG_PIXELFORMAT_RG16UI: case SG_PIXELFORMAT_RG16SI: case SG_PIXELFORMAT_RGB10A2: case SG_PIXELFORMAT_RG11B10F:
+        case SG_PIXELFORMAT_RGB9E5: return {1, 1, 4};
+        case SG_PIXELFORMAT_RGBA16F: case SG_PIXELFORMAT_RGBA16: case SG_PIXELFORMAT_RGBA16SN: case SG_PIXELFORMAT_RGBA16UI:
+        case SG_PIXELFORMAT_RGBA16SI: case SG_PIXELFORMAT_RG32F: case SG_PIXELFORMAT_RG32UI: case SG_PIXELFORMAT_RG32SI:
+            return {1, 1, 8};
+        case SG_PIXELFORMAT_RGBA32F: case SG_PIXELFORMAT_RGBA32UI: case SG_PIXELFORMAT_RGBA32SI: return {1, 1, 16};
+        case SG_PIXELFORMAT_BC1_RGBA: case SG_PIXELFORMAT_BC4_R: case SG_PIXELFORMAT_BC4_RSN: case SG_PIXELFORMAT_ETC2_RGB8:
+        case SG_PIXELFORMAT_ETC2_SRGB8: case SG_PIXELFORMAT_ETC2_RGB8A1: case SG_PIXELFORMAT_EAC_R11: case SG_PIXELFORMAT_EAC_R11SN:
+            return {4, 4, 8};
+        case SG_PIXELFORMAT_BC2_RGBA: case SG_PIXELFORMAT_BC3_RGBA: case SG_PIXELFORMAT_BC3_SRGBA: case SG_PIXELFORMAT_BC5_RG:
+        case SG_PIXELFORMAT_BC5_RGSN: case SG_PIXELFORMAT_BC6H_RGBF: case SG_PIXELFORMAT_BC6H_RGBUF: case SG_PIXELFORMAT_BC7_RGBA:
+        case SG_PIXELFORMAT_BC7_SRGBA: case SG_PIXELFORMAT_ETC2_RGBA8: case SG_PIXELFORMAT_ETC2_SRGB8A8: case SG_PIXELFORMAT_EAC_RG11:
+        case SG_PIXELFORMAT_EAC_RG11SN: case SG_PIXELFORMAT_ASTC_4x4_RGBA: case SG_PIXELFORMAT_ASTC_4x4_SRGBA: return {4, 4, 16};
+        case SG_PIXELFORMAT_ASTC_5x5_RGBA: case SG_PIXELFORMAT_ASTC_5x5_SRGBA: return {5, 5, 16};
+        case SG_PIXELFORMAT_ASTC_6x6_RGBA: case SG_PIXELFORMAT_ASTC_6x6_SRGBA: return {6, 6, 16};
+        case SG_PIXELFORMAT_ASTC_8x8_RGBA: case SG_PIXELFORMAT_ASTC_8x8_SRGBA: return {8, 8, 16};
+        case SG_PIXELFORMAT_ASTC_10x10_RGBA: case SG_PIXELFORMAT_ASTC_10x10_SRGBA: return {10, 10, 16};
+        case SG_PIXELFORMAT_ASTC_12x12_RGBA: case SG_PIXELFORMAT_ASTC_12x12_SRGBA: return {12, 12, 16};
+        default: return {};
         }
+    }
+
+    // the bytes the GL backend reads for one mip of an image (sokol's surface pitch, rows packed:
+    // GL_UNPACK_ALIGNMENT 1), every face, layer or depth slice of it
+    uint64_t rangeCheckMipBytes(const RangeCheckImage& image, int mip, int* mipWidth, int* mipHeight){
+        const RangeCheckBlock block = rangeCheckBlock(image.format);
+        const int w = std::max(image.width >> mip, 1);
+        const int h = std::max(image.height >> mip, 1);
+        *mipWidth = w;
+        *mipHeight = h;
+        const uint64_t blocks = (uint64_t)((w + block.width - 1) / block.width) * (uint64_t)((h + block.height - 1) / block.height);
+        uint64_t slices = 1;
+        if (image.type == SG_IMAGETYPE_CUBE)
+            slices = 6;
+        else if (image.type == SG_IMAGETYPE_ARRAY)
+            slices = (uint64_t)std::max(image.slices, 1);
+        else if (image.type == SG_IMAGETYPE_3D)
+            slices = (uint64_t)std::max(image.slices >> mip, 1);
+        return blocks * (uint64_t)block.bytes * slices;
     }
 
     const char* rangeCheckLabel(const std::string& label){
         return label.empty() ? "(no label)" : label.c_str();
     }
 
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 1, 2)))
+#endif
+    std::string rangeCheckText(const char* format, ...){
+        char text[2048];
+        va_list args;
+        va_start(args, format);
+        vsnprintf(text, sizeof(text), format, args);
+        va_end(args);
+        return text;
+    }
+
+    // a line out at once, not through the logger's queue (its drain thread writes later: a process
+    // that dies on the next draw loses it); the log's buffer (tests, the editor) gets it too
+    // where that is not the device's log already
+    void rangeCheckWriteNow(bool error, const std::string& line){
+#if defined(__ANDROID__)
+        __android_log_write(error ? ANDROID_LOG_ERROR : ANDROID_LOG_WARN, "JasperEngine", line.c_str());
+#else
+        std::fputs(line.c_str(), stderr);
+        std::fputc('\n', stderr);
+        std::fflush(stderr);
+        if (error)
+            Log::error("%s", line.c_str());
+        else
+            Log::warn("%s", line.c_str());
+#endif
+    }
+
     // counts one; the first ones are logged in full (the caller holds the mutex)
     void rangeCheckViolation(RangeCheckState& state, const std::string& what){
         const uint64_t count = ++state.violations;
         if (count <= SokolDrawRangeCheck::LOGGED_VIOLATIONS){
-            Log::error("[DrawRangeCheck] #%llu %s; pass '%s', last entity %u '%s'\n", (unsigned long long)count, what.c_str(),
-                       state.pass.c_str(), state.ownerEntity, state.ownerName.c_str());
+            rangeCheckWriteNow(true, rangeCheckText("[DrawRangeCheck] #%llu %s; pass '%s', last entity %u '%s'", (unsigned long long)count,
+                                                    what.c_str(), state.pass.c_str(), state.ownerEntity, state.ownerName.c_str()));
         }else if (count == SokolDrawRangeCheck::LOGGED_VIOLATIONS + 1 || (count & (count - 1)) == 0){
-            Log::error("[DrawRangeCheck] %llu violations so far (only the first %llu are logged in full)\n",
-                       (unsigned long long)count, (unsigned long long)SokolDrawRangeCheck::LOGGED_VIOLATIONS);
+            rangeCheckWriteNow(true, rangeCheckText("[DrawRangeCheck] %llu violations so far (only the first %llu are logged in full)",
+                                                    (unsigned long long)count, (unsigned long long)SokolDrawRangeCheck::LOGGED_VIOLATIONS));
+        }
+    }
+
+    // every mip the data gives, against what the backend reads of it (the first short one counted)
+    void rangeCheckImageData(RangeCheckState& state, uint32_t image, const RangeCheckImage& record, const sg_image_data& data, const char* what,
+                             bool creation){
+        if (!record.checked)
+            return;
+        // (no data at all at creation: a render target, a dynamic image updated later)
+        if (creation && !data.mip_levels[0].ptr)
+            return;
+        for (int mip = 0; mip < std::min(record.mips, (int)SG_MAX_MIPMAPS); mip++){
+            const sg_range& level = data.mip_levels[mip];
+            // a level created without data stays allocated (glTexStorage); an update uploads
+            // every level from its pointer
+            if (creation && !level.ptr)
+                continue;
+            int w = 0, h = 0;
+            const uint64_t expected = rangeCheckMipBytes(record, mip, &w, &h);
+            if (level.size < expected){
+                rangeCheckViolation(state, rangeCheckText("%s of image %u '%s' (format %d, type %d) mip %d with %zu bytes, the %dx%d mip reads %llu",
+                                                          what, image, rangeCheckLabel(record.label), (int)record.format, (int)record.type, mip,
+                                                          level.size, w, h, (unsigned long long)expected));
+                return;
+            }
         }
     }
 
@@ -139,18 +264,6 @@ namespace {
             maxIndex = std::max(maxIndex, value);
         }
         return true;
-    }
-
-#if defined(__GNUC__) || defined(__clang__)
-    __attribute__((format(printf, 1, 2)))
-#endif
-    std::string rangeCheckText(const char* format, ...){
-        char text[2048];
-        va_list args;
-        va_start(args, format);
-        vsnprintf(text, sizeof(text), format, args);
-        va_end(args);
-        return text;
     }
 
 }
@@ -222,14 +335,16 @@ void SokolDrawRangeCheck::onMakeImage(uint32_t image, const sg_image_desc* desc)
     RangeCheckImage& record = state.images[image];
     record = RangeCheckImage();
     record.label = desc->label ? desc->label : "";
-    // 2D images of the plain formats only (an array's, a cube's or a compressed one's size is not checked)
-    if (desc->type != _SG_IMAGETYPE_DEFAULT && desc->type != SG_IMAGETYPE_2D)
-        return;
-    record.pixelBytes = rangeCheckPixelBytes(desc->pixel_format);
+    record.type = desc->type == _SG_IMAGETYPE_DEFAULT ? SG_IMAGETYPE_2D : desc->type;
+    record.format = desc->pixel_format;
     record.width = desc->width;
     record.height = desc->height;
+    record.slices = std::max(desc->num_slices, 1);
     record.mips = std::max(desc->num_mipmaps, 1);
-    record.mip0Bytes = (uint64_t)std::max(desc->width, 0) * (uint64_t)std::max(desc->height, 0) * (uint64_t)record.pixelBytes;
+    // (a multisampled or injected image is given no data)
+    record.checked = rangeCheckBlock(desc->pixel_format).bytes > 0 && desc->width > 0 && desc->height > 0 && desc->sample_count <= 1;
+    // the data it is created with: the backend reads each level's whole size from it
+    rangeCheckImageData(state, image, record, desc->data, "creation", true);
 }
 
 void SokolDrawRangeCheck::onDestroyImage(uint32_t image){
@@ -244,19 +359,10 @@ void SokolDrawRangeCheck::onUpdateImage(uint32_t image, const sg_image_data* dat
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);
     auto it = state.images.find(image);
-    if (it == state.images.end() || it->second.mip0Bytes == 0)
+    if (it == state.images.end())
         return;
-    const RangeCheckImage& record = it->second;
-    // the backend reads width x height texels of each mip whatever the size says
-    for (int mip = 0; mip < std::min(record.mips, (int)SG_MAX_MIPMAPS); mip++){
-        const uint64_t expected = (uint64_t)std::max(record.width >> mip, 1) * (uint64_t)std::max(record.height >> mip, 1) * (uint64_t)record.pixelBytes;
-        if (data->mip_levels[mip].size < expected){
-            rangeCheckViolation(state, rangeCheckText("update of image %u '%s' mip %d with %zu bytes, the %dx%d mip reads %llu", image,
-                                                      rangeCheckLabel(record.label), mip, data->mip_levels[mip].size,
-                                                      std::max(record.width >> mip, 1), std::max(record.height >> mip, 1), (unsigned long long)expected));
-            return;
-        }
-    }
+    // the backend reads each mip's whole size whatever the size says
+    rangeCheckImageData(state, image, it->second, *data, "update", false);
 }
 
 void SokolDrawRangeCheck::onMakeShader(uint32_t shader, const sg_shader_desc* desc){
@@ -298,6 +404,9 @@ void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_de
     RangeCheckPipeline record;
     record.label = desc->label ? desc->label : "";
     record.indexBytes = desc->index_type == SG_INDEXTYPE_UINT16 ? 2 : (desc->index_type == SG_INDEXTYPE_UINT32 ? 4 : 0);
+    auto inputNames = state.shaderInputNames.find(desc->shader.id);
+    if (inputNames != state.shaderInputNames.end())
+        record.skinned = std::find(inputNames->second.begin(), inputNames->second.end(), "a_boneIds") != inputNames->second.end();
     // as sokol resolves the layout (_sg_pipeline_desc_defaults): offsets computed when every one is 0
     bool autoOffsets = true;
     for (int i = 0; i < SG_MAX_VERTEX_ATTRIBUTES; i++){
@@ -373,25 +482,46 @@ void SokolDrawRangeCheck::onApplyBindings(const sg_bindings* bindings){
     state.bindingsKnown = true;
 }
 
-void SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstances){
-    if (numElements <= 0 || numInstances <= 0 || baseElement < 0)
-        return;
+bool SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstances){
     RangeCheckState& state = rangeCheckState();
+    state.draws++;
+    if (numElements <= 0 || numInstances <= 0 || baseElement < 0)
+        return true;
     std::lock_guard<std::mutex> lock(state.mutex);
     if (!state.bindingsKnown)
-        return;
+        return true;
     auto pip = state.pipelines.find(state.pipeline);
     if (pip == state.pipelines.end())
-        return;
+        return true;
     const RangeCheckPipeline& pipeline = pip->second;
     const sg_bindings& bind = state.bindings;
+
+    // a skinned draw: the joint indices its mesh's vertices name against the palette's rows
+    // (texelFetch past a GLES palette texture, or an index past the storage buffer elsewhere)
+    if (pipeline.skinned){
+        auto palette = state.palettes.find(state.ownerEntity);
+        if (palette != state.palettes.end()){
+            RangeCheckPalette& record = palette->second;
+            if (record.rows <= 1)
+                state.oneRowPaletteDraws++;
+            if (record.maxJoint != UNKNOWN_JOINT && record.maxJoint >= record.rows){
+                if (!record.logged){
+                    record.logged = true;
+                    rangeCheckViolation(state, rangeCheckText("skinned draw of entity %u '%s' names joint %u, its palette has %u rows; pipeline %u '%s'",
+                                                              state.ownerEntity, record.name.c_str(), record.maxJoint, record.rows,
+                                                              state.pipeline, rangeCheckLabel(pipeline.label)));
+                }
+                return false;
+            }
+        }
+    }
 
     // the largest vertex the draw reads
     uint64_t lastVertex = (uint64_t)baseElement + (uint64_t)numElements - 1;
     if (pipeline.indexBytes){
         auto ib = state.buffers.find(bind.index_buffer.id);
         if (ib == state.buffers.end())
-            return;
+            return true;
         const uint64_t start = (uint64_t)std::max(bind.index_buffer_offset, 0) + (uint64_t)baseElement * (uint64_t)pipeline.indexBytes;
         const uint64_t end = start + (uint64_t)numElements * (uint64_t)pipeline.indexBytes;
         if (end > ib->second.size){
@@ -399,11 +529,11 @@ void SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstan
                                                       numElements, pipeline.indexBytes * 8, baseElement, (unsigned long long)start,
                                                       (unsigned long long)end, bind.index_buffer.id, rangeCheckLabel(ib->second.label),
                                                       (unsigned long long)ib->second.size, state.pipeline, rangeCheckLabel(pipeline.label)));
-            return;
+            return false;
         }
         uint32_t maxIndex = 0;
         if (!rangeCheckMaxIndex(ib->second, start, (uint64_t)numElements, pipeline.indexBytes, maxIndex))
-            return;
+            return true;
         lastVertex = maxIndex;
     }
 
@@ -424,9 +554,74 @@ void SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstan
                                                       rangeCheckLabel(vb->second.label), (unsigned long long)vb->second.size, b,
                                                       bind.vertex_buffer_offsets[b], slot.stride, slot.perInstance ? "last instance" : "last vertex",
                                                       (unsigned long long)last, slot.attrs.c_str(), state.pipeline, rangeCheckLabel(pipeline.label), pipeline.layout.c_str()));
-            return;
+            return false;
         }
     }
+    return true;
+}
+
+bool SokolDrawRangeCheck::allowDraw(int baseElement, int numElements, int numInstances){
+    if (onDraw(baseElement, numElements, numInstances) || !skipsViolatingDraws())
+        return true;
+    rangeCheckState().skipped++;
+    return false;
+}
+
+void SokolDrawRangeCheck::onCommit(){
+    RangeCheckState& state = rangeCheckState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.frames++;
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if (now - state.lastBeat < std::chrono::seconds(1))
+        return;
+    state.lastBeat = now;
+    const uint64_t draws = state.draws.load();
+    rangeCheckWriteNow(false, rangeCheckText("[DrawRangeCheck] heartbeat: frame %llu, draws %llu (%llu since the last), violations %llu, "
+                                             "skipped %llu, skinned draws of a 1-row palette %llu",
+                                             (unsigned long long)state.frames, (unsigned long long)draws,
+                                             (unsigned long long)(draws - state.drawsAtBeat), (unsigned long long)state.violations.load(),
+                                             (unsigned long long)state.skipped.load(), (unsigned long long)state.oneRowPaletteDraws.load()));
+    state.drawsAtBeat = draws;
+}
+
+void SokolDrawRangeCheck::onSkinPalette(uint32_t entity, const std::string& name, uint32_t maxJoint, uint32_t rows){
+    RangeCheckState& state = rangeCheckState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    RangeCheckPalette& record = state.palettes[entity];
+    // a mesh's skinned submeshes report one by one: the palette is the mesh's, its joints all of theirs
+    if (record.rows == rows && record.name == name && record.maxJoint != UNKNOWN_JOINT && maxJoint != UNKNOWN_JOINT)
+        maxJoint = std::max(maxJoint, record.maxJoint);
+    const bool same = record.maxJoint == maxJoint && record.rows == rows && record.name == name;
+    if (!same)
+        record.logged = false;
+    record.maxJoint = maxJoint;
+    record.rows = rows;
+    record.name = name;
+    // (once per mesh and palette: its joints cannot be read, its draws are not checked)
+    if (maxJoint == UNKNOWN_JOINT && !same){
+        rangeCheckWriteNow(false, rangeCheckText("[DrawRangeCheck] skinned entity %u '%s': palette of %u rows, its joint indices not on the CPU (not checked)",
+                                                 entity, name.c_str(), rows));
+    }
+}
+
+bool SokolDrawRangeCheck::skipsViolatingDraws(){
+    RangeCheckState& state = rangeCheckState();
+    int skip = state.skip.load();
+    if (skip < 0){
+#if JASPERENGINE_DRAW_RANGE_SKIP
+        skip = 1;
+#else
+        const char* value = std::getenv("JASPERENGINE_DRAW_RANGE_SKIP");
+        skip = (value && value[0] == '1') ? 1 : 0;
+#endif
+        state.skip = skip;
+        rangeCheckWriteNow(false, skip ? "[DrawRangeCheck] a violating draw is skipped" : "[DrawRangeCheck] a violating draw is made (logged only)");
+    }
+    return skip == 1;
+}
+
+void SokolDrawRangeCheck::setSkipViolatingDraws(bool skip){
+    rangeCheckState().skip = skip ? 1 : 0;
 }
 
 void SokolDrawRangeCheck::onReadback(uint32_t glTexture, int width, int height, int textureWidth, int textureHeight){
@@ -449,6 +644,18 @@ uint64_t SokolDrawRangeCheck::getViolations(){
     return rangeCheckState().violations.load();
 }
 
+uint64_t SokolDrawRangeCheck::getDraws(){
+    return rangeCheckState().draws.load();
+}
+
+uint64_t SokolDrawRangeCheck::getSkippedDraws(){
+    return rangeCheckState().skipped.load();
+}
+
+uint64_t SokolDrawRangeCheck::getOneRowPaletteDraws(){
+    return rangeCheckState().oneRowPaletteDraws.load();
+}
+
 void SokolDrawRangeCheck::reset(){
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -461,7 +668,11 @@ void SokolDrawRangeCheck::reset(){
     state.pass.clear();
     state.ownerEntity = 0;
     state.ownerName.clear();
+    state.palettes.clear();
     state.violations = 0;
+    state.draws = 0;
+    state.skipped = 0;
+    state.oneRowPaletteDraws = 0;
 }
 
 #endif // JASPERENGINE_DRAW_RANGE_CHECK

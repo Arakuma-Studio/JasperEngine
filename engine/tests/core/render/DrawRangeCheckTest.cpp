@@ -112,7 +112,7 @@ namespace {
 
 TEST_F(DrawRangeCheck, ADrawWithinItsBuffersCountsNothing){
     const uint64_t before = SokolDrawRangeCheck::getViolations();
-    SokolDrawRangeCheck::onDraw(0, 3, 2);
+    EXPECT_TRUE(SokolDrawRangeCheck::onDraw(0, 3, 2));
     EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before);
 }
 
@@ -171,6 +171,106 @@ TEST_F(DrawRangeCheck, AnImageUpdateSmallerThanTheImageIsCounted){
     part.mip_levels[0] = {texels, 48};
     SokolDrawRangeCheck::onUpdateImage(IMAGE, &part);
     EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 1);
+}
+
+// the data an image is created with: each level's whole size, compressed blocks, every face of a
+// cube; an image made without data (a target, a dynamic one) is not counted
+TEST_F(DrawRangeCheck, ImageCreationDataShorterThanItsLevelsIsCounted){
+    const uint8_t bytes[256] = {};
+    const uint64_t before = SokolDrawRangeCheck::getViolations();
+
+    sg_image_desc etc = {};
+    etc.type = SG_IMAGETYPE_2D;
+    etc.width = 8;
+    etc.height = 8;
+    etc.pixel_format = SG_PIXELFORMAT_ETC2_RGB8;
+    etc.label = "test-etc2";
+    // 2 x 2 blocks of 8 bytes
+    etc.data.mip_levels[0] = {bytes, 32};
+    SokolDrawRangeCheck::onMakeImage(IMAGE, &etc);
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before);
+    etc.data.mip_levels[0] = {bytes, 16};
+    SokolDrawRangeCheck::onMakeImage(IMAGE, &etc);
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 1);
+
+    sg_image_desc cube = {};
+    cube.type = SG_IMAGETYPE_CUBE;
+    cube.width = 2;
+    cube.height = 2;
+    cube.pixel_format = SG_PIXELFORMAT_RGBA8;
+    cube.label = "test-cube";
+    cube.data.mip_levels[0] = {bytes, 6 * 16};
+    SokolDrawRangeCheck::onMakeImage(IMAGE, &cube);
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 1);
+    // one face's worth
+    cube.data.mip_levels[0] = {bytes, 16};
+    SokolDrawRangeCheck::onMakeImage(IMAGE, &cube);
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 2);
+
+    sg_image_desc target = {};
+    target.type = SG_IMAGETYPE_2D;
+    target.width = 64;
+    target.height = 64;
+    target.pixel_format = SG_PIXELFORMAT_RGBA8;
+    SokolDrawRangeCheck::onMakeImage(IMAGE, &target);
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 2);
+}
+
+// a skinned draw (its shader reads a_boneIds) of a mesh whose vertices name a joint past its
+// palette's rows: logged once per mesh, every such draw reported (and skipped when asked); the
+// draws of a one-row palette are counted
+TEST_F(DrawRangeCheck, ASkinnedDrawPastItsPaletteIsReported){
+    constexpr uint32_t SKINNED_SHADER = 0x7F000007u;
+    constexpr uint32_t SKINNED_PIPELINE = 0x7F000008u;
+    constexpr uint32_t ENTITY = 4242;
+    sg_shader_desc shaderDesc = {};
+    shaderDesc.attrs[0].glsl_name = "a_position";
+    shaderDesc.attrs[1].glsl_name = "a_boneIds";
+    SokolDrawRangeCheck::onMakeShader(SKINNED_SHADER, &shaderDesc);
+    sg_pipeline_desc pipelineDesc = {};
+    pipelineDesc.shader.id = SKINNED_SHADER;
+    pipelineDesc.layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3;
+    // (the joint ids in a slot of their own, not bound here: only the palette is checked)
+    pipelineDesc.layout.attrs[1].buffer_index = 1;
+    pipelineDesc.layout.attrs[1].format = SG_VERTEXFORMAT_FLOAT;
+    pipelineDesc.layout.buffers[0].stride = 12;
+    pipelineDesc.layout.buffers[1].stride = 4;
+    pipelineDesc.label = "test-skinned";
+    SokolDrawRangeCheck::onMakePipeline(SKINNED_PIPELINE, &pipelineDesc);
+    SokolDrawRangeCheck::onApplyPipeline(SKINNED_PIPELINE);
+    sg_bindings bindings = {};
+    bindings.vertex_buffers[0].id = VERTICES;
+    SokolDrawRangeCheck::onApplyBindings(&bindings);
+    SokolDrawRangeCheck::setOwner(ENTITY, "test-skinned-mesh");
+
+    const LogCapture log;
+    const uint64_t before = SokolDrawRangeCheck::getViolations();
+    const uint64_t oneRow = SokolDrawRangeCheck::getOneRowPaletteDraws();
+    // joint 5 named, one row
+    SokolDrawRangeCheck::onSkinPalette(ENTITY, "test-skinned-mesh", 5, 1);
+    EXPECT_FALSE(SokolDrawRangeCheck::onDraw(0, 3, 1));
+    EXPECT_FALSE(SokolDrawRangeCheck::onDraw(0, 3, 1));
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 1) << "once per mesh";
+    EXPECT_EQ(SokolDrawRangeCheck::getOneRowPaletteDraws(), oneRow + 2);
+    if (before < SokolDrawRangeCheck::LOGGED_VIOLATIONS){
+        EXPECT_EQ(log.count(D_LOG_ERROR, "names joint 5, its palette has 1 rows"), 1u) << log.describeErrors();
+    }
+
+    SokolDrawRangeCheck::setSkipViolatingDraws(true);
+    const uint64_t skipped = SokolDrawRangeCheck::getSkippedDraws();
+    EXPECT_FALSE(SokolDrawRangeCheck::allowDraw(0, 3, 1));
+    EXPECT_EQ(SokolDrawRangeCheck::getSkippedDraws(), skipped + 1);
+    SokolDrawRangeCheck::setSkipViolatingDraws(false);
+    EXPECT_TRUE(SokolDrawRangeCheck::allowDraw(0, 3, 1)) << "reported, made";
+    EXPECT_EQ(SokolDrawRangeCheck::getSkippedDraws(), skipped + 1);
+
+    // the palette as large as the joints: in range
+    SokolDrawRangeCheck::onSkinPalette(ENTITY, "test-skinned-mesh", 5, 6);
+    EXPECT_TRUE(SokolDrawRangeCheck::onDraw(0, 3, 1));
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 1);
+
+    SokolDrawRangeCheck::onDestroyPipeline(SKINNED_PIPELINE);
+    SokolDrawRangeCheck::onDestroyShader(SKINNED_SHADER);
 }
 
 // lit and unlit meshes, an instanced one and a dynamic one drawn on the device for a few frames:

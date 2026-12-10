@@ -12,8 +12,13 @@
 // reach in each per-vertex buffer), every buffer update and append against the buffer's size and
 // every image update against the image's. A draw that would read past is counted
 // (SystemRender::getDrawRangeViolations) and the first ones are logged as errors with the buffer and
-// pipeline labels, the pass and the last entity RenderSystem drew. Nothing is skipped: the draw runs
-// as it would have. Without the option this header declares nothing.
+// pipeline labels, the pass and the last entity RenderSystem drew. A violation is written at once
+// (Android's log, stderr elsewhere), not through the logger's queue: the line must leave a process
+// that dies on that draw. Also checked: each image's data at creation (compressed, cube, array and
+// 3D formats too), and every skinned draw's joint indices against the rows of the palette bound to
+// it (RenderSystem reports each mesh's). A heartbeat line a second says how far the frames got.
+// With JASPERENGINE_DRAW_RANGE_SKIP (CMake option, or that environment variable set to 1 at run
+// time) a violating draw is not made. Without the option this header declares nothing.
 
 #if JASPERENGINE_DRAW_RANGE_CHECK
 
@@ -48,7 +53,22 @@ namespace jasperengine{
         static void onBeginPass(const sg_pass* pass);
         static void onApplyPipeline(uint32_t pipeline);
         static void onApplyBindings(const sg_bindings* bindings);
-        static void onDraw(int baseElement, int numElements, int numInstances);
+        // false: the draw reads past (counted, the first ones logged); the caller skips it when
+        // skipsViolatingDraws() (SokolSystem::draw, the only sg_draw)
+        static bool onDraw(int baseElement, int numElements, int numInstances);
+        // onDraw, and false when that draw is to be skipped (counted)
+        static bool allowDraw(int baseElement, int numElements, int numInstances);
+        // the end of a frame: a heartbeat line a second
+        static void onCommit();
+
+        // a skinned mesh's palette as a load bound it (RenderSystem): the largest joint index its
+        // vertices name (UNKNOWN_JOINT: its bytes were not on the CPU) and the palette's rows; its
+        // draws with a skinned pipeline are checked against it
+        static constexpr uint32_t UNKNOWN_JOINT = 0xFFFFFFFFu;
+        static void onSkinPalette(uint32_t entity, const std::string& name, uint32_t maxJoint, uint32_t rows);
+
+        static bool skipsViolatingDraws();
+        static void setSkipViolatingDraws(bool skip);
 
         // a readback that would write more than its destination holds (FrameReadback, GL core's
         // glGetTexImage writes the whole level whatever size the caller asked for)
@@ -59,6 +79,10 @@ namespace jasperengine{
 
         // the violations since start (or reset), and how many are logged in full
         static uint64_t getViolations();
+        // every draw checked, the ones not made (skipping), the skinned draws of a one-row palette
+        static uint64_t getDraws();
+        static uint64_t getSkippedDraws();
+        static uint64_t getOneRowPaletteDraws();
         static constexpr uint64_t LOGGED_VIOLATIONS = 8;
         // forgets every record and the count (sokol set up again, tests)
         static void reset();
