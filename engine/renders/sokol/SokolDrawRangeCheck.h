@@ -53,6 +53,11 @@ namespace jasperengine{
         static void onBeginPass(const sg_pass* pass);
         static void onApplyPipeline(uint32_t pipeline);
         static void onApplyBindings(const sg_bindings* bindings);
+        // a uniform block applied: shorter than the shader declares it is a violation (sokol's GL
+        // backend reads the declared size from the pointer); a draw is one too when a block its
+        // shader declares was not applied since the pipeline was (the program keeps another
+        // draw's values, or zeros)
+        static void onApplyUniforms(int slot, const sg_range* data);
         // false: the draw reads past (counted, the first ones logged); the caller skips it when
         // skipsViolatingDraws() (SokolSystem::draw, the only sg_draw)
         static bool onDraw(int baseElement, int numElements, int numInstances);
@@ -83,6 +88,9 @@ namespace jasperengine{
         static uint64_t getDraws();
         static uint64_t getSkippedDraws();
         static uint64_t getOneRowPaletteDraws();
+        // short uniform applies, and draws with a declared block not applied since their pipeline
+        static uint64_t getShortUniforms();
+        static uint64_t getUnappliedUniformDraws();
         static constexpr uint64_t LOGGED_VIOLATIONS = 8;
         // forgets every record and the count (sokol set up again, tests)
         static void reset();

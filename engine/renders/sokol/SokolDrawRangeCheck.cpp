@@ -69,6 +69,17 @@ namespace {
         std::string label;
         std::string layout;  // every slot's stride and attributes (the log)
         bool skinned = false;  // its shader reads a_boneIds (a palette's joint indices)
+        uint32_t shader = 0;
+        // the uniform blocks reported unapplied (once per pipeline and slot)
+        uint32_t unappliedLogged = 0;
+    };
+
+    // a shader's uniform blocks (make_shader): the bytes each declares, and which it declares
+    struct RangeCheckShader{
+        uint32_t declared = 0;
+        uint32_t sizes[SG_MAX_UNIFORMBLOCK_BINDSLOTS] = {};
+        std::string label;
+        uint32_t shortLogged = 0;  // the slots reported short (once per shader and slot)
     };
 
     struct RangeCheckState{
@@ -80,7 +91,10 @@ namespace {
         // the GLSL names of each shader's vertex inputs (the log)
         std::unordered_map<uint32_t, std::vector<std::string>> shaderInputNames;
         std::unordered_map<uint32_t, RangeCheckPipeline> pipelines;
+        std::unordered_map<uint32_t, RangeCheckShader> shaders;
         uint32_t pipeline = 0;
+        // the uniform blocks applied since the pipeline was
+        uint32_t appliedUniforms = 0;
         sg_bindings bindings = {};
         bool bindingsKnown = false;
         std::string pass;
@@ -91,6 +105,8 @@ namespace {
         std::atomic<uint64_t> draws{0};
         std::atomic<uint64_t> skipped{0};
         std::atomic<uint64_t> oneRowPaletteDraws{0};
+        std::atomic<uint64_t> shortUniforms{0};
+        std::atomic<uint64_t> unappliedUniformDraws{0};
         // the heartbeat
         uint64_t frames = 0;
         uint64_t drawsAtBeat = 0;
@@ -377,6 +393,15 @@ void SokolDrawRangeCheck::onMakeShader(uint32_t shader, const sg_shader_desc* de
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.shaderInputs[shader] = inputs;
+    RangeCheckShader& blocks = state.shaders[shader];
+    blocks = RangeCheckShader();
+    blocks.label = desc->label ? desc->label : "";
+    for (int i = 0; i < SG_MAX_UNIFORMBLOCK_BINDSLOTS; i++){
+        if (desc->uniform_blocks[i].stage != SG_SHADERSTAGE_NONE && desc->uniform_blocks[i].size > 0){
+            blocks.declared |= 1u << i;
+            blocks.sizes[i] = desc->uniform_blocks[i].size;
+        }
+    }
     std::vector<std::string>& names = state.shaderInputNames[shader];
     names.assign(SG_MAX_VERTEX_ATTRIBUTES, std::string());
     for (int i = 0; i < SG_MAX_VERTEX_ATTRIBUTES; i++){
@@ -390,6 +415,7 @@ void SokolDrawRangeCheck::onDestroyShader(uint32_t shader){
     std::lock_guard<std::mutex> lock(state.mutex);
     state.shaderInputs.erase(shader);
     state.shaderInputNames.erase(shader);
+    state.shaders.erase(shader);
 }
 
 void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_desc* desc){
@@ -403,6 +429,7 @@ void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_de
         inputs = shader->second;
     RangeCheckPipeline record;
     record.label = desc->label ? desc->label : "";
+    record.shader = desc->shader.id;
     record.indexBytes = desc->index_type == SG_INDEXTYPE_UINT16 ? 2 : (desc->index_type == SG_INDEXTYPE_UINT32 ? 4 : 0);
     auto inputNames = state.shaderInputNames.find(desc->shader.id);
     if (inputNames != state.shaderInputNames.end())
@@ -471,6 +498,31 @@ void SokolDrawRangeCheck::onApplyPipeline(uint32_t pipeline){
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.pipeline = pipeline;
+    state.appliedUniforms = 0;
+}
+
+void SokolDrawRangeCheck::onApplyUniforms(int slot, const sg_range* data){
+    if (slot < 0 || slot >= SG_MAX_UNIFORMBLOCK_BINDSLOTS || !data)
+        return;
+    RangeCheckState& state = rangeCheckState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.appliedUniforms |= 1u << slot;
+    auto pip = state.pipelines.find(state.pipeline);
+    if (pip == state.pipelines.end())
+        return;
+    auto shader = state.shaders.find(pip->second.shader);
+    if (shader == state.shaders.end() || !(shader->second.declared & (1u << slot)))
+        return;
+    RangeCheckShader& blocks = shader->second;
+    if (data->size < blocks.sizes[slot]){
+        state.shortUniforms++;
+        if (!(blocks.shortLogged & (1u << slot))){
+            blocks.shortLogged |= 1u << slot;
+            rangeCheckViolation(state, rangeCheckText("uniform block %d applied with %zu bytes, shader %u '%s' declares %u (sokol reads them all); pipeline %u '%s'",
+                                                      slot, data->size, pip->second.shader, rangeCheckLabel(blocks.label), blocks.sizes[slot],
+                                                      state.pipeline, rangeCheckLabel(pip->second.label)));
+        }
+    }
 }
 
 void SokolDrawRangeCheck::onApplyBindings(const sg_bindings* bindings){
@@ -493,8 +545,24 @@ bool SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstan
     auto pip = state.pipelines.find(state.pipeline);
     if (pip == state.pipelines.end())
         return true;
-    const RangeCheckPipeline& pipeline = pip->second;
+    RangeCheckPipeline& pipeline = pip->second;
     const sg_bindings& bind = state.bindings;
+
+    // every uniform block the shader declares written since the pipeline was applied
+    auto shader = state.shaders.find(pipeline.shader);
+    if (shader != state.shaders.end()){
+        const uint32_t unapplied = shader->second.declared & ~state.appliedUniforms;
+        if (unapplied){
+            state.unappliedUniformDraws++;
+            if (unapplied & ~pipeline.unappliedLogged){
+                pipeline.unappliedLogged |= unapplied;
+                rangeCheckViolation(state, rangeCheckText("draw with uniform blocks 0x%x of shader %u '%s' not applied since pipeline %u '%s' was",
+                                                          unapplied, pipeline.shader, rangeCheckLabel(shader->second.label), state.pipeline,
+                                                          rangeCheckLabel(pipeline.label)));
+            }
+            return false;
+        }
+    }
 
     // a skinned draw: the joint indices its mesh's vertices name against the palette's rows
     // (texelFetch past a GLES palette texture, or an index past the storage buffer elsewhere)
@@ -577,10 +645,11 @@ void SokolDrawRangeCheck::onCommit(){
     state.lastBeat = now;
     const uint64_t draws = state.draws.load();
     rangeCheckWriteNow(false, rangeCheckText("[DrawRangeCheck] heartbeat: frame %llu, draws %llu (%llu since the last), violations %llu, "
-                                             "skipped %llu, skinned draws of a 1-row palette %llu",
+                                             "skipped %llu, skinned draws of a 1-row palette %llu, short uniform applies %llu, draws with unapplied uniforms %llu",
                                              (unsigned long long)state.frames, (unsigned long long)draws,
                                              (unsigned long long)(draws - state.drawsAtBeat), (unsigned long long)state.violations.load(),
-                                             (unsigned long long)state.skipped.load(), (unsigned long long)state.oneRowPaletteDraws.load()));
+                                             (unsigned long long)state.skipped.load(), (unsigned long long)state.oneRowPaletteDraws.load(),
+                                             (unsigned long long)state.shortUniforms.load(), (unsigned long long)state.unappliedUniformDraws.load()));
     state.drawsAtBeat = draws;
 }
 
@@ -656,6 +725,14 @@ uint64_t SokolDrawRangeCheck::getOneRowPaletteDraws(){
     return rangeCheckState().oneRowPaletteDraws.load();
 }
 
+uint64_t SokolDrawRangeCheck::getShortUniforms(){
+    return rangeCheckState().shortUniforms.load();
+}
+
+uint64_t SokolDrawRangeCheck::getUnappliedUniformDraws(){
+    return rangeCheckState().unappliedUniformDraws.load();
+}
+
 void SokolDrawRangeCheck::reset(){
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -669,10 +746,14 @@ void SokolDrawRangeCheck::reset(){
     state.ownerEntity = 0;
     state.ownerName.clear();
     state.palettes.clear();
+    state.shaders.clear();
+    state.appliedUniforms = 0;
     state.violations = 0;
     state.draws = 0;
     state.skipped = 0;
     state.oneRowPaletteDraws = 0;
+    state.shortUniforms = 0;
+    state.unappliedUniformDraws = 0;
 }
 
 #endif // JASPERENGINE_DRAW_RANGE_CHECK

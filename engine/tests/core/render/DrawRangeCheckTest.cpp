@@ -273,6 +273,56 @@ TEST_F(DrawRangeCheck, ASkinnedDrawPastItsPaletteIsReported){
     SokolDrawRangeCheck::onDestroyShader(SKINNED_SHADER);
 }
 
+// a uniform block applied shorter than its shader declares it is counted; a draw before a block
+// its shader declares is applied (since the pipeline was) is reported, and not after
+TEST_F(DrawRangeCheck, UniformBlocksShortOrNotAppliedAreReported){
+    constexpr uint32_t UNIFORM_SHADER = 0x7F000009u;
+    constexpr uint32_t UNIFORM_PIPELINE = 0x7F00000Au;
+    sg_shader_desc shaderDesc = {};
+    shaderDesc.attrs[0].glsl_name = "a_position";
+    shaderDesc.uniform_blocks[0].stage = SG_SHADERSTAGE_FRAGMENT;
+    shaderDesc.uniform_blocks[0].size = 32;
+    shaderDesc.label = "test-uniforms";
+    SokolDrawRangeCheck::onMakeShader(UNIFORM_SHADER, &shaderDesc);
+    sg_pipeline_desc pipelineDesc = {};
+    pipelineDesc.shader.id = UNIFORM_SHADER;
+    pipelineDesc.layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3;
+    pipelineDesc.layout.buffers[0].stride = 12;
+    pipelineDesc.label = "test-uniform-pipeline";
+    SokolDrawRangeCheck::onMakePipeline(UNIFORM_PIPELINE, &pipelineDesc);
+    SokolDrawRangeCheck::onApplyPipeline(UNIFORM_PIPELINE);
+    sg_bindings bindings = {};
+    bindings.vertex_buffers[0].id = VERTICES;
+    SokolDrawRangeCheck::onApplyBindings(&bindings);
+
+    const uint64_t before = SokolDrawRangeCheck::getViolations();
+    const uint64_t unapplied = SokolDrawRangeCheck::getUnappliedUniformDraws();
+    const uint64_t shortApplies = SokolDrawRangeCheck::getShortUniforms();
+    EXPECT_FALSE(SokolDrawRangeCheck::onDraw(0, 3, 1)) << "block 0 not applied yet";
+    EXPECT_EQ(SokolDrawRangeCheck::getUnappliedUniformDraws(), unapplied + 1);
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 1);
+
+    const uint8_t bytes[32] = {};
+    const sg_range part = {bytes, 16};
+    SokolDrawRangeCheck::onApplyUniforms(0, &part);
+    EXPECT_EQ(SokolDrawRangeCheck::getShortUniforms(), shortApplies + 1);
+    EXPECT_EQ(SokolDrawRangeCheck::getViolations(), before + 2);
+    const sg_range whole = {bytes, 32};
+    SokolDrawRangeCheck::onApplyUniforms(0, &whole);
+    EXPECT_EQ(SokolDrawRangeCheck::getShortUniforms(), shortApplies + 1);
+    EXPECT_TRUE(SokolDrawRangeCheck::onDraw(0, 3, 1));
+    EXPECT_EQ(SokolDrawRangeCheck::getUnappliedUniformDraws(), unapplied + 1);
+
+    // applying the pipeline again wants the block again
+    SokolDrawRangeCheck::onApplyPipeline(UNIFORM_PIPELINE);
+    SokolDrawRangeCheck::onApplyBindings(&bindings);
+    EXPECT_FALSE(SokolDrawRangeCheck::onDraw(0, 3, 1));
+    EXPECT_EQ(SokolDrawRangeCheck::getUnappliedUniformDraws(), unapplied + 2);
+
+    SokolDrawRangeCheck::onDestroyPipeline(UNIFORM_PIPELINE);
+    SokolDrawRangeCheck::onDestroyShader(UNIFORM_SHADER);
+}
+
 // lit and unlit meshes, an instanced one and a dynamic one drawn on the device for a few frames:
 // none of their draws reads past a buffer
 TEST(DrawRangeCheckGpu, ANormalSceneDrawsWithinItsBuffers){

@@ -70,6 +70,9 @@ namespace {
 #if JASPERENGINE_PROFILER
         SokolPassRecorder::onApplyUniforms(data ? data->size : 0);
 #endif
+#if JASPERENGINE_DRAW_RANGE_CHECK
+        SokolDrawRangeCheck::onApplyUniforms(slot, data);
+#endif
         if (previous.apply_uniforms) previous.apply_uniforms(slot, data, previous.user_data);
     }
 
