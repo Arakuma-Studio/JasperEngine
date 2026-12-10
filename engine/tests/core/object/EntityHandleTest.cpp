@@ -197,6 +197,9 @@ TEST(EntityHandle, AHandleOfAnUnloadedSceneIsStaleWhileTheSceneLives){
     const GameObject cppFresh(&scene, entity);
     EXPECT_TRUE(cppFresh.existsInLoadedScene());
     EXPECT_FALSE(cppKept.existsInLoadedScene());
+    // the new Play's Scene object, as its scripts get it: the one kept from before the unload is
+    // stale too (change 12) and is refused as GameObject's argument
+    luabridge::setGlobal(L, &scene, "handleScene");
     EXPECT_EQ(runHandleLua(R"(
         local fresh = GameObject(handleScene, handleEntity)
         assert(fresh.exists and fresh.name == "Player", "a handle made after the unload")
