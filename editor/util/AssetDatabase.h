@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_set>
 #include <mutex>
@@ -137,7 +138,18 @@ namespace jasperengine::editor {
         // In-file identity with the former GUIDs (`formerGuids:` right after `guid:`); a flow
         // style document is parsed when read and written again in block style, identity first
         static bool readInFileIdentity(const std::filesystem::path& fullPath, Guid& guid, std::vector<Guid>& formerGuids);
-        static bool writeInFileIdentity(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids);
+        // `yieldToFile` (an identity the database chose): nothing is written over a valid GUID the file
+        // holds by now, nor into a file that is empty or does not parse (another program is writing
+        // it, or it is not that asset yet); false and *yielded set, as writeIdentity's metas
+        // `seen`: the file's size and modification time when it was found without its identity;
+        // another stamp now means its writer is still going, and the write yields too
+        // (no member initializers: a default argument of this class names it before the class is complete)
+        struct SeenStamp {
+            uint64_t size;
+            std::filesystem::file_time_type time;
+        };
+        static bool writeInFileIdentity(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
+                                        bool yieldToFile = false, bool* yielded = nullptr, std::optional<SeenStamp> seen = std::nullopt);
 
         // ---- lifecycle
 
@@ -288,7 +300,7 @@ namespace jasperengine::editor {
     private:
         // One read, edit and write; *superseded: the file changed between the read and the write
         static bool writeInFileIdentityOnce(const std::filesystem::path& fullPath, const Guid& guid, const std::vector<Guid>& formerGuids,
-                                            bool* superseded);
+                                            bool* superseded, bool yieldToFile, bool* yielded, std::optional<SeenStamp> seen);
         struct Entry {
             std::string path;                 // project-relative, as on disk
             AssetType type = AssetType::Unknown;
@@ -435,8 +447,13 @@ namespace jasperengine::editor {
         // what changed meanwhile is read again and the identity put into it. `yieldToFile`: the
         // caller decided the identity without a meta (identify, restoreIdentity), so a meta that is
         // there now with another GUID (written by another program meanwhile), or one still being
-        // written, is not written over: false, *yielded set, and adoptFileIdentity reads it
-        bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr) const;
+        // written, is not written over: false, *yielded set, and adoptFileIdentity reads it. The
+        // same for an in-file identity (writeInFileIdentity's `yieldToFile`)
+        bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr,
+                           std::optional<SeenStamp> seen = std::nullopt) const;
+        // The stamp the walk took of an entry's file (writeInFileIdentity's `seen`); none for a folder
+        // asset, whose walk stamp is its folder's and not its manifest's
+        static std::optional<SeenStamp> seenStampOf(const Entry& entry);
         // After a yielded write: the identity the meta on disk gives, under the duplicate rule (a
         // GUID another asset has makes this one a copy: a new GUID, the meta's other sections kept)
         bool adoptFileIdentity(Entry& entry);
@@ -447,6 +464,9 @@ namespace jasperengine::editor {
         // right after the write), the stamp is left unknown so the next refresh reads it again
         // instead of taking that save as identified.
         void stampAfterIdentityWrite(Entry& entry, bool written) const;
+        // `unsettled` (a yielded in-file identity that adoptFileIdentity could not read): the next
+        // refresh reads the file again once it changes, or at once when it parses by now
+        void forgetStampOfUnsettled(Entry& entry, bool unsettled) const;
         // Sub-assets of a model file matched against the ones it had (§6.4)
         bool refreshSubAssets(Entry& entry, const Entry* previous) const;
 
@@ -465,7 +485,9 @@ namespace jasperengine::editor {
         void collectOrphans(const std::vector<std::string>& metas, const std::map<std::string, Entry>& cached,
                             const std::unordered_set<std::string>* presentKeys = nullptr);
         // A new identity for a file that has none (R3), written to disk
-        Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid);
+        // `seen`: the file's stamp when the walk found it without identity (writeInFileIdentity)
+        Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid,
+                       std::optional<SeenStamp> seen = std::nullopt);
 
         void queueHash(const std::string& relative);
         void stopHashing();
