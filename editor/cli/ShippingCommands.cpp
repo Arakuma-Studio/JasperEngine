@@ -430,6 +430,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["compile_reasons"] = result.compileReasons;
         report["carried"] = result.carried;
         report["player_id"] = result.playerId;
+        // R60 of docs/specs/content-bundles.md: the release check of the build's binaries
+        if (!result.symbolCheck.empty()) report["symbol_check"] = result.symbolCheck;
         // S103 R15: an Android Compile build's route, template and ABIs
         if (result.androidRoute != AndroidRoute::None) {
             report["android_route"] = androidRouteName(result.androidRoute);
@@ -500,6 +502,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     } else {
         if (!result.buildProfile.empty()) std::printf("profile: %s\n", result.buildProfile.c_str());
         if (result.methodUsed != BuildMethod::Auto) std::printf("method: %s\n", buildMethodName(result.methodUsed));
+        if (!result.symbolCheck.empty()) std::printf("symbols: %s\n", result.symbolCheck.c_str());
         for (const std::string& reason : result.compileReasons) std::printf("compile_reason: %s\n", reason.c_str());
         if (result.androidRoute != AndroidRoute::None) std::printf("android_route: %s\n", androidRouteName(result.androidRoute));
         if (!result.androidTemplate.empty()) std::printf("android_template: %s\n", result.androidTemplate.c_str());

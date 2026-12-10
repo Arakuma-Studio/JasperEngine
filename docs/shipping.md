@@ -746,6 +746,11 @@ jasperengine-editor publish deck-rollback
   Release builds of either method already ship stripped. A prebuilt player's symbols come from
   its runtime (`symbols/<target>/player`). A compiled build's link splits its own off; the build
   keeps them under `.jasperengine/symbols/` and prepare copies them to `symbols/<target>/game`.
+  A release build fails when a binary it ships has a symbol table, debug sections or exports beyond
+  what its platform's loader looks up (`engine/platform/release-exports.txt`: on Android the JNI
+  entry points), naming the file and what it found; `build` prints `symbols: <n> binaries without
+  symbols`. A Development Build is not checked. CI runs the same check,
+  `tools/ci/check_stripped.py`, on the player archives and packages it builds.
 - **verify** repeats the checks and compares every file with `release.json`.
 - **steam-upload** verifies, writes the SteamPipe scripts and runs
   `steamcmd +login <user> +run_app_build <script> +quit`. SteamCMD keeps its own login session

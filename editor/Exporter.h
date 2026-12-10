@@ -208,6 +208,10 @@ namespace jasperengine::editor {
         // S98 REQ-10: what Asset Stripping (and Exclude From Build) left out
         size_t strippedCount = 0;
         uint64_t strippedBytes = 0;
+        // R60 of docs/specs/content-bundles.md: what the release check of the build's binaries found
+        // ("2 binaries without symbols", "not checked: Development Build"; "" when it did not run)
+        std::string symbolCheck;
+        size_t symbolCheckedBinaries = 0;
         // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
         // "built <fingerprint>", the template route's) and the ABIs it built
         AndroidRoute androidRoute = AndroidRoute::None;
@@ -399,6 +403,10 @@ namespace jasperengine::editor {
         // manifest, the executable a caller reads at once)
         bool holdFinish = false;
         bool keepBuildSymbols(const fs::path& executable);
+        // R60 of docs/specs/content-bundles.md: a release build's binaries carry no symbols (R62: a
+        // Development Build is not checked); a finding fails the build naming the file, what it
+        // carries and `fix`. executablesOnly: a desktop build, whose libraries are SDKs', not the engine's
+        bool checkReleaseSymbols(const std::vector<fs::path>& binaries, bool executablesOnly, const std::string& fix);
         // An Android Compile build (docs/specs/S103-android-compile-in-editor.md R3-R6, export/
         // ExporterAndroid.cpp): runExport's generation into the shared tree, then per ABI the native
         // library (instead of the desktop configure and build), then the player template repacked
