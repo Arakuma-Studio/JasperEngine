@@ -39,12 +39,12 @@ f 8//2 7//2 5//2
 SHAPE = {"type": "rect", "min": [-40, -40], "max": [40, 40]}
 
 
-async def terrain_scene(ed: Editor, name: str) -> tuple[int, int]:
+async def terrain_scene(ed: Editor, name: str, in_build: bool = False) -> tuple[int, int]:
     await ed.call("tool_groups", enable=["terrain"])
     (ed.project / "assets").mkdir(exist_ok=True)
     (ed.project / "assets" / "tree.obj").write_text(CROSS)
     (ed.project / "assets" / "blade.obj").write_text(CROSS)
-    sid = (await ed.call("create_scene", name=name, type="3d", path=f"scenes/{name}"))["scene"]["id"]
+    sid = (await ed.call("create_scene", name=name, type="3d", path=f"scenes/{name}", in_build=in_build))["scene"]["id"]
     terrain = (await ed.call("create_entity", scene=sid, name="Land", type="terrain"))["entity_id"]
     await ed.call("set_terrain_maps", scene=sid, entity=terrain,
                   heightmap={"generate": "fractal_noise", "resolution": 129, "seed": 3, "amplitude": 0.2,
