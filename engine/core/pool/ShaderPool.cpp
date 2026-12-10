@@ -320,7 +320,7 @@ static std::shared_ptr<ShaderRender> findEntry(shaders_t& map, ShaderKey key){
 }
 
 // Custom shader registry: index = customId-1, value = project-relative base path.
-// Bumped whenever the registry is reset (clear/clearUnused): ids held elsewhere are stale.
+// Bumped whenever the registry is reset (clearCustomShaders): ids held elsewhere are stale.
 // read without the lock (UI effects ask for it every draw); changed under customShaderMutex()
 static std::atomic<uint32_t> customShaderGeneration{1};
 static std::function<std::string(const std::string&)>& customShaderNameResolver(){
@@ -2355,7 +2355,9 @@ void ShaderPool::clear(){
     }
     // stops a compile in flight; what it compiled is in the disk cache for next time
     RuntimeShaderCompiler::shutdown();
+}
 
+void ShaderPool::clearCustomShaders(){
     std::lock_guard<std::mutex> lock(customShaderMutex());
     customShaderNames().clear();
     customShaderGeneration++;
@@ -2374,7 +2376,7 @@ void ShaderPool::clearUnused(){
         remove(getShaderTypeFromKey(key), getPropertiesFromKey(key), getCustomIdFromKey(key));
     }
     // Per-project bookkeeping: always reset so the next project does not inherit
-    // missing/failed entries or custom-shader name registrations.
+    // missing/failed entries.
     {
         std::lock_guard<std::mutex> lock(shaderEntriesMutex());
         missingShaderNames().clear();
@@ -2382,9 +2384,9 @@ void ShaderPool::clearUnused(){
         notPrecompiledShaders().clear();
         buildStandInShaders().clear();
     }
-    // its variants are keyed by the custom shader ids reset below
+    // (what it compiled is in the disk cache for next time)
     RuntimeShaderCompiler::shutdown();
-    std::lock_guard<std::mutex> lock(customShaderMutex());
-    customShaderNames().clear();
-    customShaderGeneration++;
+    // The custom shader registry stays: this runs on a low-memory warning too (Device), where the
+    // keys made before (the warm-up's, a component's) must still name their shaders. A project
+    // change resets it (clearCustomShaders)
 }

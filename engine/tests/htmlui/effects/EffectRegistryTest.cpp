@@ -137,9 +137,10 @@ TEST(EffectRegistryTest, ShaderKeysFollowTheCustomShaderGeneration){
     EXPECT_EQ(ShaderPool::getPropertiesFromKey(paint), 0u);
     EXPECT_EQ(ShaderPool::getPropertiesFromKey(filter), 1u);
     EXPECT_EQ(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(paint)), "@effects/stripes");
-    // a reset registry (another project): the id is registered again
+    // a reset registry (another project: Project.cpp, ShaderPool::clearCustomShaders): the id is
+    // registered again
     const uint32_t generation = ShaderPool::getCustomShaderGeneration();
-    ShaderPool::clearUnused();
+    ShaderPool::clearCustomShaders();
     EXPECT_GT(ShaderPool::getCustomShaderGeneration(), generation);
     EXPECT_EQ(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(paint)), "");
     const ShaderKey again = EffectRegistry::get().shaderKey(*m, false);
