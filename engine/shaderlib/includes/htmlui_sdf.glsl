@@ -126,9 +126,10 @@ vec2 htmluiClipPoint(int i){
 // The coverage of the convex polygon at p (S92: clip-path polygon()): the nearest edge's distance
 // in screen px, each edge's from the gradient of its own line (exact along every straight edge)
 float htmluiClipPolygon(vec2 p, vec2 dpdx, vec2 dpdy){
-    int count = int(clip.params.w + 0.5);
+    // at most the 16 points polygon[] holds (an index past a uniform array is undefined on GLES3)
+    int count = clamp(int(clip.params.w + 0.5), 0, 16);
     float sd = 1e9;
-    vec2 a = htmluiClipPoint(count - 1);
+    vec2 a = htmluiClipPoint(max(count - 1, 0));
     for (int i = 0; i < 16; i++){
         if (i >= count)
             break;

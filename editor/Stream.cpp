@@ -3083,6 +3083,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (project->getChangedPropertyDefaults() == ChangedPropertyDefaults::Keep) {
         root["changedPropertyDefaults"] = "keep";
     }
+    // absent = off: written only when a project turns it on
+    if (project->isSharedScriptModules()) {
+        root["sharedScriptModules"] = true;
+    }
     if (project->isPhysics2DEnabled() != Project::defaultPhysics2DEnabled) {
         root["physics2D"] = project->isPhysics2DEnabled();
     }
@@ -4187,6 +4191,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         project->setChangedPropertyDefaults(mode);
     }
+    project->setSharedScriptModules(node["sharedScriptModules"] && node["sharedScriptModules"].IsScalar() &&
+                                    node["sharedScriptModules"].as<bool>(false));
 
     if (node["physics2D"]) {
         project->setPhysics2DEnabled(YamlNumbers::as<bool>(node["physics2D"]));
