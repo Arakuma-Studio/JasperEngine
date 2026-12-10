@@ -2049,8 +2049,8 @@ TEST_F(AudioSourceTest, EndedAndStoppedSourcesHoldNoVoiceAndNoBusInput) {
     step(0.02);
     EXPECT_EQ(AudioSystem::getVoiceCount(), 500u);
     EXPECT_EQ(AudioSystem::getGroupVoices("5fx00001").size(), 500u);
-    // past the 32 real voices SoLoud holds the others still until a real one frees: 500 x 0.1 s
-    // end within 500 / 32 x 0.1 s
+    // past the 32 real voices the others are virtual and keep their time: 500 x 0.1 s end well
+    // within this
     run(2.5);
     EXPECT_EQ(AudioSystem::getVoiceCount(), 0u) << "the one-shots ended";
     EXPECT_TRUE(AudioSystem::getGroupVoices("5fx00001").empty());
@@ -2075,7 +2075,7 @@ TEST_F(AudioSourceTest, ASilentOrDisabledSourceIsNotPlacedNorRouted) {
     audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
     AudioConfig config;
     config.maxVoices = 1000;
-    // (past the real voices SoLoud holds a voice still: all of them play at once)
+    // (all of them mixed, as the bench's table was measured)
     config.maxRealVoices = 255;
     AudioSystem::configure(config);
     loadMusicMixer();
@@ -2118,7 +2118,7 @@ TEST_F(AudioSourceTest, ASilentOrDisabledSourceCastsNoOcclusionRay) {
     audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
     AudioConfig config;
     config.maxVoices = 1000;
-    // (past the real voices SoLoud holds a voice still: all of them play at once)
+    // (all of them mixed, as the bench's table was measured)
     config.maxRealVoices = 255;
     AudioSystem::configure(config);
     camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
@@ -2390,7 +2390,7 @@ TEST_F(AudioIdleSourcesBench, IdleSourcesTable) {
     audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
     AudioConfig config;
     config.maxVoices = 1000;
-    // (past the real voices SoLoud holds a voice still: all of them play at once)
+    // (all of them mixed, as the bench's table was measured)
     config.maxRealVoices = 255;
     AudioSystem::configure(config);
     loadMusicMixer();
@@ -2418,6 +2418,58 @@ TEST_F(AudioIdleSourcesBench, IdleSourcesTable) {
     report("500 2D SFX looping (reference)", measure(n, Idle::Playing, false, "SFX", false));
     report("500 3D SFX looping (reference)", measure(n, Idle::Playing, true, "SFX", false));
     AudioSystem::configure(AudioConfig());
+}
+
+// ---- virtual voices: a voice SoLoud does not mix keeps its time ----------------------------------
+// (the guide's and Project Settings' "virtualised": past Max Real Voices, or 3D-inaudible)
+
+// Past Max Real Voices (32) a one-shot is silent and ends on time, as a natural end: Stopped, onStop,
+// its voice freed. Red before the SoLoud patch: 8 of the 40 waited and started late
+TEST_F(AudioSourceTest, OneShotsPastMaxRealVoicesEndOnTime) {
+    audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
+    std::vector<int> stops(40, 0);
+    std::vector<AudioSource> sources;
+    for (int i = 0; i < 40; i++) {
+        AudioSource sound = source("short.wav");
+        sound.getComponent<AudioSourceComponent>().onStop.add("test", std::function<void()>([&stops, i]() { stops[i]++; }));
+        sources.push_back(std::move(sound));
+    }
+    for (AudioSource& sound : sources) sound.play();
+    step(0.02);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 40u);
+    run(0.14);
+    int playing = 0;
+    int stopped = 0;
+    for (int i = 0; i < 40; i++) {
+        playing += sources[i].isPlaying() ? 1 : 0;
+        stopped += stops[i];
+    }
+    EXPECT_EQ(playing, 0) << "0.1 s one-shots, 0.16 s later";
+    EXPECT_EQ(stopped, 40) << "each one's onStop";
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+}
+
+// A 3D one-shot too far to hear keeps its time and ends on time; red before the patch: it waited
+// where it went silent, playing forever
+TEST_F(AudioSourceTest, AFarAway3DOneShotEndsOnTime) {
+    camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
+    AudioSource sound = source3d();
+    place(sound, Vector3(0, 0, -50));
+    AudioSourceComponent& audio = sound.getComponent<AudioSourceComponent>();
+    audio.attenuationModel = AudioSourceAttenuation::LINEAR_DISTANCE;
+    audio.minDistance = 1.0f;
+    audio.maxDistance = 10.0f;
+    audio.attenuationRolloffFactor = 1.0f;
+    int stops = 0;
+    audio.onStop.add("test", std::function<void()>([&stops]() { stops++; }));
+    sound.play();
+    step(kFrame60);
+    ASSERT_NE(sound.getComponent<AudioSourceComponent>().handle, 0u);
+    // the 0.5 s tone
+    run(0.6, kFrame60);
+    EXPECT_FALSE(sound.isPlaying());
+    EXPECT_EQ(stops, 1);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
 }
 
 }  // namespace AudioMixerTest_cpp

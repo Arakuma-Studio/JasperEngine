@@ -76,6 +76,7 @@
 #include "subsystem/TransformPropagation.h"
 #include "texture/TextureCli.h"
 #include "texture/TextureCookQueue.h"
+#include "model/ModelAudit.h"
 #include "util/EditorScripts.h"
 #include "htmlui/HtmlUiImportCli.h"
 #include "texsynth/SynthesisCli.h"
@@ -2182,6 +2183,7 @@ struct CheckOptions {
     bool particles = false;
     bool vfx = false;
     bool materials = false;
+    bool models = false;
     bool poseTemplates = false;
     std::string failOn = "fail";
     bool sprites = false;
@@ -2248,7 +2250,12 @@ void printCheckUsage(const std::string& commandName) {
         << "                           <project>/pose-templates: a file that does not parse or is no template (errors),\n"
         << "                           parse warnings, joint limits off, angles outside the joint limits, a grounded\n"
         << "                           pose with a leftover lift (warnings).\n"
-        << "      --fail-on <verdict>  fail (default) or warn: --particles and --vfx report WARN rows as errors too.\n"
+        << "      --models             Models (glTF, FBX and OBJ): the Model Audit's issues for Desktop, as inspect_models\n"
+        << "                           and Window > Analysis > Mesh Optimization Audit give them (an open mesh's holes,\n"
+        << "                           a cook that fails, LODs, compression...). Cooks are read from the project's model\n"
+        << "                           cache; a model it lacks is cooked into it first (a line each). Not in --hook.\n"
+        << "      --fail-on <verdict>  fail (default) or warn: --particles and --vfx report WARN rows as errors too, and\n"
+        << "                           --models its warnings.\n"
         << "      --sprites            Sprites: legacy sprites with inline frames (scene or prefab, GameObject, texture,\n"
         << "                           frame count; info) and Sprite Atlas problems (missing members, a frame larger\n"
         << "                           than the max size: errors; a source packed by two atlases: a warning).\n"
@@ -2258,8 +2265,8 @@ void printCheckUsage(const std::string& commandName) {
         << "                           when the project's Pixel Art Mode is on; given files, only the findings of the\n"
         << "                           changed scenes, of the changed images that are pixel art and of project.yaml.\n"
         << "      --all                Lua, shaders, C++, UI, textures, clips, clip quality, vertex animations, normal maps,\n"
-        << "                           videos, sprites, particle effects, Visual Effects, Procedural Materials, pixel art,\n"
-        << "                           titles and pose templates.\n"
+        << "                           videos, sprites, particle effects, Visual Effects, Procedural Materials, models,\n"
+        << "                           pixel art, titles and pose templates.\n"
         << "                           Default: --lua --shaders --ui --textures --anims --vat --normals --videos --titles\n"
         << "                           (and --pixel-art in Pixel Art Mode).\n"
         << "      --files <paths...>   Only these files (absolute, or relative to the current directory or\n"
@@ -2330,6 +2337,8 @@ bool parseCheckArgs(int argc, char** argv, CheckOptions& options, std::string& e
             options.poseTemplates = true;
         } else if (arg == "--materials") {
             options.materials = true;
+        } else if (arg == "--models") {
+            options.models = true;
         } else if (arg == "--fail-on") {
             if (!requireValue(argc, argv, i, options.failOn, error)) return false;
             if (options.failOn != "fail" && options.failOn != "warn") {
@@ -2573,7 +2582,19 @@ fs::path canonicalOr(const fs::path& path) {
 // stdout carries only the findings
 class QuietOutput {
 public:
+    // a line on the terminal's stderr while quiet (check --models' cooks can take minutes)
+    static void say(const std::string& line) {
+        const std::string text = line + "\n";
+        const int fd = active ? active->savedErr : 2;
+#if defined(_WIN32)
+        if (fd >= 0) (void)_write(fd, text.data(), (unsigned)text.size());
+#else
+        if (fd >= 0) (void)!write(fd, text.data(), text.size());
+#endif
+    }
+
     QuietOutput() {
+        active = this;
         // the logger writes the console from its own thread: what came before goes out first
         Logger::flush();
         std::cout.flush();
@@ -2601,6 +2622,7 @@ public:
 #endif
     }
     ~QuietOutput() {
+        if (active == this) active = nullptr;
         // and what was logged while quiet is written while the descriptors still point at null
         Logger::flush();
         std::cout.flush();
@@ -2617,6 +2639,7 @@ public:
     }
 
 private:
+    static inline QuietOutput* active = nullptr;
     int savedOut = -1;
     int savedErr = -1;
 };
@@ -3377,7 +3400,8 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
                    const std::vector<std::string>& textureFiles, bool texturesWanted,
                    const std::vector<fs::path>& vatFiles, bool vatWanted, bool animQualityWanted,
                    const std::vector<fs::path>& particleFiles, bool particlesWanted, const std::vector<fs::path>& vfxFiles, bool vfxWanted,
-                   const std::string& failOn, bool pixelArtWanted, const PixelArtChanged* pixelArtChanged) {
+                   const std::string& failOn, bool pixelArtWanted, const PixelArtChanged* pixelArtChanged,
+                   const std::vector<fs::path>& modelFiles, bool modelsWanted) {
     CheckRun run;
     EditorHostOverrideGuard hostOverride(nullptr);
     Out::setConsoleWindow(nullptr);
@@ -3429,7 +3453,8 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
         run.checked.push_back({"lua", count});
     }
 
-    if (shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted) {
+    if (shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted ||
+            modelsWanted) {
         // checks only read the project: no lock, an open editor is fine, and no file is written
         // (a project from before GUIDs keeps its identities in memory; no GUID upgrade of
         // prefabs or clips)
@@ -3445,6 +3470,37 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
             if (!scenes[i].filepath.empty() && !scenes[i].scene) {
                 project.loadScene(scenes[i].filepath, false, false, true);
             }
+        }
+    }
+
+    if (modelsWanted) {
+        // the Model Audit's rows (#585): the issues inspect_models gives, from the cook cache
+        std::vector<std::string> paths;
+        for (const fs::path& file : modelFiles)
+            if (project.isInsideAssetsPath(file)) paths.push_back(project.normalizeToAssetsRelative(file).generic_string());
+        // (given files none of which is in the assets: nothing to check, not every model)
+        if (modelFiles.empty() || !paths.empty()) {
+            const ModelCheckRun models = ModelAudit::check(project, paths, ModelFamily::Desktop, [](const std::string& line) {
+                QuietOutput::say("models: " + line);
+            });
+            for (const ModelAuditRow& row : models.rows) {
+                const nlohmann::json json = ModelAudit::toJson(row, false);
+                for (const nlohmann::json& issue : json["issues"]) {
+                    ProjectChecks::Finding f;
+                    f.tool = "models";
+                    f.path = row.projectPath;
+                    f.severity = issue.value("severity", std::string());
+                    if (f.severity == "warning" && failOn == "warn") f.severity = "error";
+                    f.code = issue.value("code", std::string());
+                    f.message = issue.value("message", std::string());
+                    if (issue.contains("fix"))
+                        f.suggestion = issue["fix"].value("tool", std::string()) + " " + issue["fix"]["arguments"].dump();
+                    run.findings.push_back(f);
+                }
+            }
+            run.checked.push_back({"models", models.rows.size()});
+            QuietOutput::say("models: " + std::to_string(models.rows.size()) + " checked; cooks: " + std::to_string(models.cached) +
+                             " read from the cache, " + std::to_string(models.cooked) + " cooked now");
         }
     }
 
@@ -3700,11 +3756,14 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     const bool particles = options.particles || options.all;
     const bool vfxChecks = options.vfx || options.all;
     const bool materials = options.materials || options.all;
+    // a whole-project check that may cook: never in --hook
+    const bool models = (options.models || options.all) && !options.hook;
     const bool poseTemplates = (options.poseTemplates || options.all) && !options.hook;
     const bool sprites = options.sprites || options.all;
     bool pixelArt = options.pixelArt || options.all;
     if (!options.lua && !options.shaders && !options.cpp && !options.ui && !options.textures && !options.anims && !options.vat && !options.normals &&
-        !options.videos && !options.animQuality && !options.particles && !options.vfx && !options.materials && !options.sprites && !options.pixelArt &&
+        !options.videos && !options.animQuality && !options.particles && !options.vfx && !options.materials && !options.models && !options.sprites &&
+        !options.pixelArt &&
         !options.titles && !options.poseTemplates && !options.all) {
         lua = shaders = ui = textures = anims = vatAssets = normals = videos = titles = true;
         // S42 R24: in the default set (and so in --hook) while Pixel Art Mode is on
@@ -3747,6 +3806,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     std::vector<fs::path> particleFiles;
     std::vector<fs::path> vfxFiles;
     std::vector<fs::path> materialFiles;    // .procmat files and PNGs (baked ones)
+    std::vector<fs::path> modelFiles;       // .gltf, .glb, .fbx and .obj
     bool cppFiles = false;
     bool stringFiles = false;   // a String Table, a translation, or a file that names keys (R21a)
     std::vector<std::string> checkedNames;   // project-relative, for the hook log
@@ -3787,6 +3847,8 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
                 if (particles) particleFiles.push_back(path);
             } else if (Util::isVfxFile(name)) {
                 if (vfxChecks) vfxFiles.push_back(path);
+            } else if (isModelSource(name) || isObjModel(name)) {
+                if (models) modelFiles.push_back(path);
             }
             {
                 const std::string extension = rel.extension().string();
@@ -3841,6 +3903,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     const bool particlesWanted = fileMode ? !particleFiles.empty() : particles;
     const bool vfxWanted = fileMode ? !vfxFiles.empty() : vfxChecks;
     const bool materialsWanted = fileMode ? !materialFiles.empty() : materials;
+    const bool modelsWanted = fileMode ? !modelFiles.empty() : models;
 
     // The UI check is pure parsing (no engine): first, and the engine starts only for the others
     ProjectChecks::UiCheck uiCheck;
@@ -3851,11 +3914,12 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     CheckRun run;
     // a whole-project check that loads the models (the engine and the project, no scene)
     const bool animQualityWanted = animQuality && !fileMode;
-    if (luaWanted || shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted) {
+    if (luaWanted || shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted ||
+            modelsWanted) {
         QuietOutput quiet;
         run = runChecks(argc, argv, root, luaFiles, luaWanted, !fileMode, shaderFiles, shadersWanted, cppWanted, textureFiles, texturesWanted,
                         vatFiles, vatWanted, animQualityWanted, particleFiles, particlesWanted, vfxFiles, vfxWanted, options.failOn, pixelArtWanted,
-                        fileMode ? &pixelArtChanged : nullptr);
+                        fileMode ? &pixelArtChanged : nullptr, modelFiles, modelsWanted);
     }
     if (!run.fatal.empty()) {
         std::cerr << commandName << " check: " << run.fatal << "\n";
@@ -4034,7 +4098,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
         const std::map<std::string, std::string> units = {{"lua", "file"}, {"shaders", "fork"}, {"cpp", "script"}, {"ui", "file"},
                                                           {"textures", "recipe"}, {"texture_imports", "texture"}, {"anims", "clip"}, {"anim_quality", "clip"},
                                                           {"vat", "file"}, {"navigation", "surface"},
-                                                          {"normals", "map"}, {"videos", "Video Player"}, {"titles", "title"}, {"materials", "file"}, {"sprites", "file"},
+                                                          {"normals", "map"}, {"videos", "Video Player"}, {"titles", "title"}, {"materials", "file"}, {"models", "model"}, {"sprites", "file"},
                                                           {"pose_templates", "template"},
                                                           {"pixel_art", "item"}};
         for (const auto& [category, count] : run.checked) {

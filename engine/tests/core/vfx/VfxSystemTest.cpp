@@ -366,6 +366,38 @@ TEST_F(VfxSystem, PathBindings) {
     EXPECT_EQ(fake->endpoints.count("flight"), 0u) << "back to the authored path";
 }
 
+// docs/specs/particle-limits-paths-skinned-shape.md R7, AC6: an Endpoints end that follows a
+// GameObject is that object's transform applied to From / To, sent again when the object moves
+TEST_F(VfxSystem, PathBindingsFollowObjects) {
+    Scene scene;
+    VfxSys& system = *scene.getSystem<VfxSys>();
+    const Entity hand = scene.createEntity();
+    Transform handTransform;
+    handTransform.modelMatrix = Matrix4::translateMatrix(Vector3(3.0f, 0.0f, 0.0f));
+    scene.addComponent<Transform>(hand, handTransform);
+
+    VisualEffectComponent component = slash();
+    VisualEffectPathBinding endpoints;
+    endpoints.path = "flight";
+    endpoints.mode = VisualEffectPathMode::Endpoints;
+    endpoints.from = Vector3(0.0f, 1.0f, 0.0f);
+    endpoints.fromObject = hand;
+    endpoints.to = Vector3(5.0f, 0.0f, 0.0f);
+    component.paths = {endpoints};
+    const Entity entity = addVisualEffect(scene, component);
+    system.update(kFrame);
+
+    FakeInstance* fake = fakeOf(scene, entity);
+    ASSERT_NE(fake, nullptr);
+    ASSERT_EQ(fake->endpoints.count("flight"), 1u);
+    EXPECT_EQ(fake->endpoints["flight"].first, Vector3(3.0f, 1.0f, 0.0f)) << "From in the object's space";
+    EXPECT_EQ(fake->endpoints["flight"].second, Vector3(5.0f, 0.0f, 0.0f)) << "To without an object: a world point";
+
+    scene.getComponent<Transform>(hand).modelMatrix = Matrix4::translateMatrix(Vector3(-2.0f, 0.0f, 0.0f));
+    system.update(kFrame);
+    EXPECT_EQ(fake->endpoints["flight"].first, Vector3(-2.0f, 1.0f, 0.0f)) << "the moved object moves the end";
+}
+
 // AC18: a marker fires its handler and Sound Event once, at the instance, when crossed going
 // forward, and never on a seek
 TEST_F(VfxSystem, MarkersFireForwardOnly) {

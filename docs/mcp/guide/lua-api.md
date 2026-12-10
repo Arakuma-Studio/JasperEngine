@@ -3611,7 +3611,8 @@ or `CharacterController(scene, entity)`. World units (metres).
 
 | Member | Kind | Notes |
 |---|---|---|
-| `move(motionV3)` | method | sweeps by motion now (no gravity), writes the Transform; returns `CollisionFlags` bits |
+| `move(motionV3)` | method | sweeps by motion now (no gravity), writes the Transform; returns `CollisionFlags` bits and the part of motion it did not make (Vector3) |
+| `moveKinematic(motionV3)` | method | a scripted path (mantle, ladder, elevator, cutscene) instead of `move`: no step-up, floor stick, steep-slope stop, gravity or `minMoveDistance`; still collides, slides, pushes and reports hits; same returns. 3D only |
 | `simpleMove(speedV3)` | method | speed.y ignored, own gravity; returns `isGrounded` |
 | `trySetSize(height, radius, centerV3)` | method | false (old size kept) when it does not fit there |
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
