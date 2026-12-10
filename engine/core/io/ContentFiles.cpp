@@ -37,7 +37,7 @@ namespace {
     void mergeContentEntries(std::vector<ContentFiles::Entry>& found, std::vector<ContentFiles::Entry>& out) {
         std::sort(found.begin(), found.end(), [](const ContentFiles::Entry& a, const ContentFiles::Entry& b) { return a.name < b.name; });
         for (size_t i = 0; i < found.size(); i++) {
-            if (i > 0 && found[i].name == found[i - 1].name) {
+            if (i > 0 && found[i].name == out.back().name) {
                 out.back().folder = out.back().folder || found[i].folder;
                 continue;
             }
