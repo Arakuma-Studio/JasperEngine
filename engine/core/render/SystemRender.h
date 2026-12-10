@@ -83,6 +83,12 @@ namespace jasperengine{
         static uint64_t getStreamBytesLimit();
         static bool hasStreamStagingLimit();
         static uint64_t getStreamSkippedUploads();
+#if JASPERENGINE_DRAW_RANGE_CHECK
+        // (the draw range diagnostic, sokol/SokolDrawRangeCheck.h) the draws and uploads that read past
+        // their buffers so far, and the entity whose draws follow (named in the log)
+        static uint64_t getDrawRangeViolations();
+        static void setDrawRangeOwner(uint32_t entity, const std::string& name);
+#endif
         // the frame's descriptor sets in Vulkan's per-frame descriptor buffer against
         // Engine::GpuResourceLimits::descriptorBytes (0 on the other backends): the last
         // committed frame's bytes, the most a frame needed, the limit, whether the draws past

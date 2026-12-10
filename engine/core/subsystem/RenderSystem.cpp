@@ -103,6 +103,7 @@
 #include "vfx/VfxRender.h"
 #endif
 #include <cstddef>
+#include <cstdio>
 #include <memory>
 #include <algorithm>
 #include <chrono>
@@ -11604,7 +11605,22 @@ void RenderSystem::refreshCustomUniforms(MeshComponent& mesh){
     writeCustomUniforms(scene, mesh);
 }
 
+#if JASPERENGINE_DRAW_RANGE_CHECK
+namespace{
+    // the draw range diagnostic names the entity (and its model file) whose draws follow
+    void noteDrawRangeOwner(Scene* scene, Entity entity){
+        std::string name = scene->getEntityName(entity);
+        if (const ModelComponent* model = scene->findComponent<ModelComponent>(entity))
+            name += " [" + model->loadedFilename + "]";
+        SystemRender::setDrawRangeOwner(entity, name);
+    }
+}
+#endif
+
 bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView){
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    noteDrawRangeOwner(scene, entity);
+#endif
     if (mesh.loaded && !mesh.needReload){
 
         if (terrain && terrain->needUpdateTexture){
@@ -12215,6 +12231,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 }
 
 bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& transform, const float cameraFar, const Plane frustumPlanes[6], vs_depth_t vsDepthParams, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, bool forSSAO, PipelineType pipelineType, int instanceView, const LodView* lodView){
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    noteDrawRangeOwner(scene, entity);
+#endif
     // shadow passes only draw casters; the SSAO depth pre-pass draws every opaque mesh
     if (mesh.loaded && !mesh.needReload && (mesh.castsShadowMaps() || forSSAO)){
 
@@ -18153,6 +18172,28 @@ std::vector<std::string> RenderSystem::describeNotLoaded() const{
     });
     return out;
 }
+
+#if JASPERENGINE_DRAW_RANGE_CHECK
+std::vector<std::string> RenderSystem::describeNotLoadedState(size_t limit) const{
+    std::vector<std::string> out;
+    forEachLoad([&](bool isLoaded, Entity entity, const char* what){
+        if (isLoaded || out.size() >= limit) return;
+        std::string line = (entity == NULL_ENTITY ? std::string("scene") : scene->getEntityName(entity)) + " #" + std::to_string(entity) + " (" + what + ")";
+        if (const MeshComponent* mesh = entity == NULL_ENTITY ? nullptr : scene->findComponent<MeshComponent>(entity)){
+            const ModelComponent* model = scene->findComponent<ModelComponent>(entity);
+            char state[320];
+            snprintf(state, sizeof(state), ": loadCalled %d loaded %d needReload %d needVariantReload %d loadFailed %d missingBuffer %d "
+                     "submeshes %u buffer %zu indices %zu external %u model %s%s",
+                     (int)mesh->loadCalled, (int)mesh->loaded, (int)mesh->needReload, (int)mesh->needVariantReload, (int)mesh->loadFailed,
+                     (int)mesh->loadMissingBuffer, mesh->numSubmeshes, mesh->buffer.getSize(), mesh->indices.getSize(), mesh->numExternalBuffers,
+                     model ? model->loadedFilename.c_str() : "-", (model && model->needUpdateModel) ? " (loading)" : "");
+            line += state;
+        }
+        out.push_back(line);
+    });
+    return out;
+}
+#endif
 
 void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char*)>& visit) const{
 #if JASPERENGINE_VOXEL
