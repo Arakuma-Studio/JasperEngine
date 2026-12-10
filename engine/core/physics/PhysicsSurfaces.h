@@ -33,6 +33,10 @@ namespace jasperengine{
     struct Rigidbody2DComponent;
     struct Collider2D;
     struct TerrainComponent;
+    namespace terraincore{
+        struct WorldTile;
+        struct WorldLattice;
+    }
 
     namespace PhysicsSurfaces{
 
@@ -55,6 +59,13 @@ namespace jasperengine{
         // pixels on the CPU (not loaded yet, or released), every cell the base's
         JASPERENGINE_API bool cellLayers(TerrainComponent& terrain, const Vector3& scale, unsigned int samples,
                                          unsigned int x0, unsigned int y0, unsigned int w, unsigned int h, std::vector<int>& out);
+
+        // A Terrain World chunk's layer per cell: `quads` x `quads` squares from the tile's sample
+        // (firstX, firstZ), row by row along z, from the tile's own blend maps (bilinear at the square's
+        // centre, as cellLayers); -1 where the base is stronger. false: no layer has a weight there
+        // (the tile has no blend map), every cell the base's
+        JASPERENGINE_API bool worldCellLayers(const terraincore::WorldTile& tile, const terraincore::WorldLattice& lattice, int layerCount,
+                                              int firstX, int firstZ, int quads, std::vector<int>& out);
 
         // What a hit or a contact of a 3D body reports: the material of the part (-1: none) of the
         // collider at the body's combined index, else the collider's, else the body's; empty when none

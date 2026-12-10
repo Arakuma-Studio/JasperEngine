@@ -801,8 +801,9 @@ render material) gives each slot's triangles their own `.physicsmaterial`; an em
 the list is the collider's `material`. A terrain layer's `physicsMaterial` (`set_properties`
 `surfaceLayers[i].physicsMaterial`, the Terrain window's layer "Physics Material") is the material of
 the heightfield squares where that layer is the strongest (at the square's centre; the base where the
-layers' sum is weaker); painting changes them in place in Play. A layer's material changed in Play
-takes effect at the next paint over it or when the collider is built again. Their friction and
+layers' sum is weaker); painting changes them in place in Play, and a layer's material changed
+rebuilds the collider. A Terrain World's streamed collision takes the same layers per tile (the
+coarse stand-in under a tile still loading has the World's own material). Their friction and
 bounciness apply to contacts there. 2D tiles have none: put such tiles on another Tilemap Layer with
 its own Tilemap Collider 2D and material.
 

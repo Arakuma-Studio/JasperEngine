@@ -218,7 +218,9 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 - **R20. Terrain Layer.** `TerrainSurfaceLayer::physicsMaterial` (YAML `physicsMaterial`, "" by
   default). A heightfield collider of a terrain with any layer material gives each cell the material
   of its dominant layer at the cell centre: the strongest layer weight (`selectLayers`), or the base
-  (the collider's material) when the base weight is larger.
+  (the collider's material) when the base weight is larger. A Terrain World's paged collision does
+  the same per fine chunk, from the tile's own blend maps, when the chunk is built from the tile
+  (paged in, or a tile edit's rebuild); its base is the World's Rigidbody material.
 - **R21. Kept current.** A blend map edit (brush, MCP, Lua runtime paint) marks the terrain-local
   rectangle; before the next step the heightfield's cell materials there are rewritten in place
   (`HeightFieldShape::SetMaterials`), with no rebuild. A layer material change rebuilds the collider.
@@ -397,6 +399,10 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 - AC7: R24's contact fields in Lua are checked in the editor test
   `PhysicsContactsTest.CollisionsCarryEachSidesPhysicsMaterial` (3D and 2D), where scripts receive
   collisions, rather than in `LuaPhysicsGameplay.*`.
+- R20 on a Terrain World: the coarse stand-in a subject gets over a tile not in memory yet (built
+  from the overview, which keeps heights and a colour, no blend weights) has the World's own
+  material until the tile's fine chunks replace it, a few frames later; the fine chunks carry the
+  layers. Tests: `TerrainWorldPhysicsMaterial.*`.
 - R20/R21: a heightfield built before its blend maps have pixels gives every square the base
   material and asks again each step for up to 600 steps (then logs that the layers' materials do not
   apply); a layer material change marks the terrain (Inspector and Terrain window, through the

@@ -7,10 +7,12 @@
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "physics/AttachedColliders.h"
 #include "pool/PhysicsMaterialPool.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainSurface.h"
+#include "terrain/world/TerrainTileFormat.h"
 #include "texture/TextureData.h"
 
 #include <algorithm>
@@ -200,13 +202,85 @@ bool PhysicsSurfaces::cellLayers(TerrainComponent& terrain, const Vector3& scale
     return true;
 }
 
+bool PhysicsSurfaces::worldCellLayers(const terraincore::WorldTile& tile, const terraincore::WorldLattice& lattice, int layerCount,
+                                      int firstX, int firstZ, int quads, std::vector<int>& out){
+    out.assign((size_t)std::max(0, quads) * (size_t)std::max(0, quads), -1);
+    layerCount = std::min(layerCount, terraincore::TERRAIN_MAX_LAYERS);
+    const int blendQuads = lattice.blendQuadCount();
+    if (quads <= 0 || layerCount <= 0 || blendQuads <= 0 || lattice.tileQuads <= 0){
+        return false;
+    }
+    bool any = false;
+    for (const terraincore::TileMap& map : tile.blend){
+        any = any || !map.empty();
+    }
+    if (!any){
+        return false;
+    }
+    // blend sample b sits at b x tileQuads / blendQuads height quads from the tile's corner
+    const float toBlend = (float)blendQuads / (float)lattice.tileQuads;
+    auto texel = [&](const terraincore::TileMap& map, int x, int z, int channel){
+        x = std::clamp(x, 0, map.width - 1);
+        z = std::clamp(z, 0, map.height - 1);
+        const uint8_t* at = map.texel(x, z);
+        if (map.bitsPerChannel >= 16){
+            return (float)((unsigned int)at[channel * 2] | ((unsigned int)at[channel * 2 + 1] << 8)) / 65535.0f;
+        }
+        return at[channel] / 255.0f;
+    };
+    float weights[terraincore::TERRAIN_MAX_LAYERS];
+    for (int j = 0; j < quads; j++){
+        const float tz = ((float)(firstZ + j) + 0.5f) * toBlend;
+        const int z0 = (int)std::floor(tz);
+        const float fz = tz - (float)z0;
+        for (int i = 0; i < quads; i++){
+            const float tx = ((float)(firstX + i) + 0.5f) * toBlend;
+            const int x0 = (int)std::floor(tx);
+            const float fx = tx - (float)x0;
+            for (int layer = 0; layer < layerCount; layer++){
+                const terraincore::LayerChannel channel = terraincore::terrainLayerChannel(layer);
+                float weight = 0.0f;
+                if (channel.map < (int)tile.blend.size() && !tile.blend[(size_t)channel.map].empty() &&
+                        channel.channel < tile.blend[(size_t)channel.map].channels){
+                    const terraincore::TileMap& map = tile.blend[(size_t)channel.map];
+                    const float top = texel(map, x0, z0, channel.channel) * (1.0f - fx) + texel(map, x0 + 1, z0, channel.channel) * fx;
+                    const float bottom = texel(map, x0, z0 + 1, channel.channel) * (1.0f - fx) + texel(map, x0 + 1, z0 + 1, channel.channel) * fx;
+                    weight = top * (1.0f - fz) + bottom * fz;
+                    if (channel.inverted) weight = 1.0f - weight;
+                }
+                weights[layer] = std::max(0.0f, weight);
+            }
+            const terraincore::LayerSelection selection = terraincore::selectLayers(weights, layerCount, 0);
+            if (selection.count > 0 && selection.weight[0] >= selection.baseWeight){
+                out[(size_t)j * (size_t)quads + (size_t)i] = selection.layer[0];
+            }
+        }
+    }
+    return true;
+}
+
 PhysicsMaterial PhysicsSurfaces::materialOf3D(Scene* scene, Entity body, int collider, int part){
 #ifdef JASPERENGINE_PHYSICS_3D
     if (!scene || !scene->isEntityCreated(body)){
         return PhysicsMaterial();
     }
     const RigidbodyComponent* component = scene->findComponent<RigidbodyComponent>(body);
-    if (!component || collider < 0 || (size_t)collider >= AttachedColliders::colliderCount(*component)){
+    if (!component){
+        return PhysicsMaterial();
+    }
+    // a Terrain World's paged collision: its layers' materials, else the World's own
+    if (scene->findComponent<TerrainWorldComponent>(body)){
+        const TerrainComponent* terrain = scene->findComponent<TerrainComponent>(body);
+        if (part >= 0 && terrain && (size_t)part < terrain->surfaceLayers.size() && !terrain->surfaceLayers[(size_t)part].physicsMaterial.empty()){
+            if (std::shared_ptr<PhysicsMaterialRuntime> material = PhysicsMaterialPool::getOrLoad(terrain->surfaceLayers[(size_t)part].physicsMaterial)){
+                return PhysicsMaterial(material);
+            }
+        }
+        std::shared_ptr<PhysicsMaterialRuntime> own = component->materialInstance;
+        if (!own && !component->material.empty()) own = PhysicsMaterialPool::getOrLoad(component->material);
+        return PhysicsMaterial(own);
+    }
+    if (collider < 0 || (size_t)collider >= AttachedColliders::colliderCount(*component)){
         return PhysicsMaterial();
     }
     const Collider3D& data = AttachedColliders::colliderAt(*component, (size_t)collider);
