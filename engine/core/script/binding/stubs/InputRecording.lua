@@ -27,7 +27,7 @@ InputRecording = {}
 ---@return string? err
 function InputRecording.start(opts) end
 
----Stops the recording and writes it on a job (default data://recordings/<yyyymmdd-hhmmss>.input.json;
+---Stops the recording and writes it before it returns (default data://recordings/<yyyymmdd-hhmmss>.input.json;
 ---lua:// and asset:// are read-only)
 ---@param path? string
 ---@return string|nil path

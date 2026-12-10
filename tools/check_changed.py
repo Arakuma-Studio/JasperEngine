@@ -216,6 +216,14 @@ DEPS_DUMPS = ("core-tests", "editor-tests", "htmlui-tests")
 # vendored libraries, the MCP guide and the HTML UI example library, the Lua API tools
 EDITOR_INPUTS = ("libs/*", "docs/mcp/guide/*", "docs/unity-glossary.md", "tools/lua_api/*")
 HTMLUI_PATHS = ("engine/tests/htmlui/*", "engine/core/htmlui/*", "engine/libs/rmlui/*", "engine/libs/lexbor/*")
+# the Lua API tools/lua_api generates at build time (CMakeLists.txt, "The engine's Lua API"): from
+# the binding sources, their stub fragments, every engine/core header and its own scripts. The
+# headers below embed it as data; the units that include one, or the header of the source that
+# includes one, read it (LuaApiData for the jasper://lua-api JSON, which ModuleUsageTest's
+# ShaderNeutralApi hashes; the code editor's completion), and no include ties them to the bindings.
+# Not engine_lua_stubs.h: only Generator.cpp includes it, to write the stubs into a project, and
+# Generator.h is in half the editor test units, none of which reads them (the MCP tests do)
+LUA_API_DATA_HEADERS = ("lua_api_data.h", "engine_api_suggestions.h")
 WEB_DIRS = ("engine/platform/web/*", "engine/platform/emscripten/*", "tools/web/*")
 ANDROID_DIRS = ("engine/platform/android/*", "engine/project/android/*", "tools/android-*", "tools/ci/android_*")
 # what a JASPERENGINE_NAVIGATION=OFF build compiles differently: tools/check-navigation-off.sh
@@ -245,6 +253,15 @@ TOOL_NAME = re.compile(r"\b\w+\.name\s*=\s*\"([a-z][a-z0-9_]*)\"")
 
 def match(path: str, patterns) -> bool:
     return any(fnmatch.fnmatchcase(path, p) for p in patterns)
+
+
+def lua_api_input(path: str) -> bool:
+    """What tools/lua_api reads (CMakeLists.txt's globs: BINDING_FILES, BINDING_STUB_FRAGMENTS,
+    ENGINE_HEADERS, LUA_API_SCRIPTS)."""
+    parent, _, name = path.rpartition("/")
+    return (parent == "engine/core/script/binding" and name.endswith(".cpp")) or \
+        (parent == "engine/core/script/binding/stubs" and name.endswith(".lua")) or \
+        (parent == "tools/lua_api" and name.endswith(".py")) or (path.startswith("engine/core/") and name.endswith(".h"))
 
 
 def ci_reads_nothing(path: str) -> bool:
@@ -458,8 +475,9 @@ def plan_builds(files: list[str], plan: Plan) -> None:
     # (a test's data: a golden, a fixture; no dependency database sees it)
     test_data = [f for f in files if f.startswith(("engine/tests/", "editor/tests/")) and not f.endswith(CXX)
                  and not f.startswith("engine/tests/htmlui/")]
-    if cxx or shaders or test_data:
-        plan.add_build("unit-tests", f"{(cxx or shaders or test_data)[0]} changed")
+    lua_api = [f for f in files if lua_api_input(f)]
+    if cxx or shaders or test_data or lua_api:
+        plan.add_build("unit-tests", f"{(cxx or shaders or test_data or lua_api)[0]} changed")
     if test_data:
         plan.unit_all = True
         plan.widen(plan.unit_notes, f"{test_data[0]} changed (a unit test's data): every unit test")
@@ -678,6 +696,25 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
                 units += [u for u in near if u not in units]
                 plan.unit_notes.append(f"{name}: no test unit includes {f}: {len(near)} that include its nearest consumers "
                                        f"({steps} include step{'s' if steps > 1 else ''})")
+        # the Lua API data: a data dependency no include shows (below, LUA_API_DATA_HEADERS)
+        inputs = [f for f in changes.files if lua_api_input(f)]
+        for gen in sorted({p for paths in deps.values() for p in paths
+                           if inputs and p.rsplit("/", 1)[-1] in LUA_API_DATA_HEADERS}):
+            data_why: dict[str, str] = {}
+            direct, _ = select_units([gen], deps, why=data_why)
+            near, via, _steps = nearest_consumers(gen, deps)
+            data_why.update({u: v for u, v in via.items() if u not in data_why})
+            for unit in direct + [u for u in near if u not in direct]:
+                found = gtest_suites((ROOT / unit).read_text(errors="replace")) if (ROOT / unit).is_file() else []
+                suites = sorted(set(suites) | set(found))
+                plan.add_suites(name, found, "dependency", f"{unit} includes {data_why[unit]}, which reads the Lua API data "
+                                f"tools/lua_api generates ({gen.rsplit('/', 1)[-1]}) from {inputs[0]}")
+                if unit not in units:
+                    units.append(unit)
+                why.setdefault(unit, data_why[unit])
+            if direct or near:
+                plan.unit_notes.append(f"{name}: {inputs[0]} changes the Lua API data ({gen.rsplit('/', 1)[-1]}): "
+                                       f"{len(set(direct) | set(near))} test unit(s) that read it")
         crash = next((u for u in units if u.startswith(CRASH_TEST_SOURCES)), None) if name == "core" else None
         if crash and not plan.unit_ctest:
             plan.unit_ctest = f"jasperengine-crash-test's {crash} " + ("changed" if why.get(crash) == crash else f"includes {why.get(crash)}")
