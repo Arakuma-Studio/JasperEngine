@@ -177,7 +177,6 @@ async def test_lua_input_recording(ed: Editor):
         await ed.call("send_input", events=[{"type": "key", "key": "space"}, {"type": "wait", "frames": 5}])
         path = await lua(ed, "return InputRecording.stop('data://r.input.json')")
         ed.check_eq(path, "data://r.input.json", "stop returns the path")
-        await ed.call("wait", frames=10)
         recorded = await lua(ed, "return File.readText('data://r.input.json')")
         keys = [e for e in json.loads(recorded or "{}").get("events", []) if e.get("type") == "key"]
         ed.check_eq([(e["key"], e["action"]) for e in keys], [("space", "down"), ("space", "up")], f"the press was recorded: {recorded}")
