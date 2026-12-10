@@ -1823,7 +1823,7 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
     if (node["centerOfMass"]) body.centerOfMass = decodeVector3(node["centerOfMass"]);
     if (node["automaticInertiaTensor"]) body.automaticInertiaTensor = YamlNumbers::as<bool>(node["automaticInertiaTensor"]);
     if (node["inertiaTensor"]) body.inertiaTensor = decodeVector3(node["inertiaTensor"]);
-    if (node["inertiaTensorRotation"]) body.inertiaTensorRotation = decodeQuaternion(node["inertiaTensorRotation"]);
+    if (node["inertiaTensorRotation"]) body.inertiaTensorRotation = decodeQuaternion(node["inertiaTensorRotation"], body.inertiaTensorRotation);
     if (node["allowSleeping"]) body.allowSleeping = YamlNumbers::as<bool>(node["allowSleeping"]);
     if (node["collideKinematicVsNonDynamic"]) body.collideKinematicVsNonDynamic = YamlNumbers::as<bool>(node["collideKinematicVsNonDynamic"]);
     if (node["interpolation"]) body.interpolation = stringToRigidbodyInterpolation(node["interpolation"].as<std::string>());
@@ -1872,7 +1872,7 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
                     Log::warn("Rigidbody shape position after transform scale is too large (%.2f). Physics may be unstable.", physicsOffset);
                 }
             }
-            if (shapeNode["rotation"]) collider.rotation = decodeQuaternion(shapeNode["rotation"]);
+            if (shapeNode["rotation"]) collider.rotation = decodeQuaternion(shapeNode["rotation"], collider.rotation);
             if (shapeNode["width"]) collider.width = YamlNumbers::as<float>(shapeNode["width"]);
             if (shapeNode["height"]) collider.height = YamlNumbers::as<float>(shapeNode["height"]);
             if (shapeNode["depth"]) collider.depth = YamlNumbers::as<float>(shapeNode["depth"]);
@@ -2325,16 +2325,16 @@ LegacyParticleSystem editor::Stream::decodeLegacyParticleSystem(const YAML::Node
     }
     if (node["rotationInitializer"]) {
         const YAML::Node& n = node["rotationInitializer"];
-        if (n["minRotation"]) particles.rotationInitializer.minRotation = decodeQuaternion(n["minRotation"]);
-        if (n["maxRotation"]) particles.rotationInitializer.maxRotation = decodeQuaternion(n["maxRotation"]);
+        decodeQuaternionWXYZ(n["minRotation"], particles.rotationInitializer.minRotation);
+        decodeQuaternionWXYZ(n["maxRotation"], particles.rotationInitializer.maxRotation);
         if (n["shortestPath"]) particles.rotationInitializer.shortestPath = YamlNumbers::as<bool>(n["shortestPath"]);
     }
     if (node["rotationModifier"]) {
         const YAML::Node& n = node["rotationModifier"];
         if (n["fromTime"]) particles.rotationModifier.fromTime = YamlNumbers::as<float>(n["fromTime"]);
         if (n["toTime"]) particles.rotationModifier.toTime = YamlNumbers::as<float>(n["toTime"]);
-        if (n["fromRotation"]) particles.rotationModifier.fromRotation = decodeQuaternion(n["fromRotation"]);
-        if (n["toRotation"]) particles.rotationModifier.toRotation = decodeQuaternion(n["toRotation"]);
+        decodeQuaternionWXYZ(n["fromRotation"], particles.rotationModifier.fromRotation);
+        decodeQuaternionWXYZ(n["toRotation"], particles.rotationModifier.toRotation);
         if (n["function"]) particles.rotationModifier.function = decodeEase(n["function"]);
         if (n["shortestPath"]) particles.rotationModifier.shortestPath = YamlNumbers::as<bool>(n["shortestPath"]);
     }
@@ -2613,7 +2613,7 @@ InstancedMeshComponent editor::Stream::decodeInstancedMeshComponent(const YAML::
         for (const YAML::Node& instNode : node["instances"]) {
             InstanceData inst;
             if (instNode["position"]) inst.position = decodeVector3(instNode["position"]);
-            if (instNode["rotation"]) inst.rotation = decodeQuaternion(instNode["rotation"]);
+            if (instNode["rotation"]) inst.rotation = decodeQuaternion(instNode["rotation"], inst.rotation);
             if (instNode["scale"]) inst.scale = decodeVector3(instNode["scale"]);
             if (instNode["color"]) inst.color = decodeVector4(instNode["color"]);
             if (instNode["textureRect"]) inst.textureRect = decodeRect(instNode["textureRect"]);

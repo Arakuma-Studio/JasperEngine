@@ -3047,6 +3047,28 @@ inline void check_usable_self([[maybe_unused]] lua_State* L, [[maybe_unused]] co
     }
 }
 
+// JasperEngine (change 11): a class may also refuse an object as an argument of a bound call (a
+// property setter's value, a constructor's argument): the application declares
+// `const char* luabridgeRefuseArgument(const C*)` beside the class, found by argument-dependent
+// lookup; it returns the message of a refused object, else null. Checked in LuaBridge's own
+// decodes only, never in an application's explicit get (an engine read of a field, which may run
+// outside a protected call). Every other class keeps this overload: nothing is checked
+struct ArgumentAlwaysUsable
+{
+};
+
+inline ArgumentAlwaysUsable luabridgeRefuseArgument(const void*)
+{
+    return {};
+}
+
+template <class T>
+using argument_class_t = std::remove_cv_t<std::remove_pointer_t<std::remove_cv_t<std::remove_reference_t<T>>>>;
+
+template <class T>
+inline constexpr bool has_argument_check_v = std::is_class_v<argument_class_t<T>> &&
+    ! std::is_same_v<decltype(luabridgeRefuseArgument(std::declval<const argument_class_t<T>*>())), ArgumentAlwaysUsable>;
+
 class Userdata
 {
 private:
@@ -3276,6 +3298,15 @@ public:
     {
         return isInstance(L, index, detail::getClassRegistryKey<T>())
             || isInstance(L, index, detail::getConstRegistryKey<T>());
+    }
+
+    // JasperEngine (change 11): the object at `index` a decode has just confirmed as a T (null for nil)
+    template <class T>
+    static const T* decodedObject(lua_State* L, int index)
+    {
+        if (lua_type(L, index) != LUA_TUSERDATA)
+            return nullptr;
+        return static_cast<const T*>(static_cast<const Userdata*>(lua_touserdata(L, index))->getPointer());
     }
 
 protected:
@@ -6126,6 +6157,19 @@ class LuaRef;
 
 namespace detail {
 
+// JasperEngine (change 11): an in-place decode holds nothing a longjmp would leave behind, so a
+// refused object raises at once, as a bad class does there
+template <class T>
+inline void check_decoded_argument([[maybe_unused]] lua_State* L, [[maybe_unused]] int index)
+{
+    if constexpr (has_argument_check_v<T>)
+    {
+        const auto* object = Userdata::decodedObject<argument_class_t<T>>(L, index);
+        if (const char* refused = object != nullptr ? luabridgeRefuseArgument(object) : nullptr)
+            luaL_argerror(L, index, refused);
+    }
+}
+
 template <class T>
 auto unwrap_argument_or_error(lua_State* L, std::size_t index, std::size_t start)
 {
@@ -6133,6 +6177,7 @@ auto unwrap_argument_or_error(lua_State* L, std::size_t index, std::size_t start
     if (! result)
         raise_argument_error(L, static_cast<int>(index + 1), result.error());
 
+    check_decoded_argument<T>(L, static_cast<int>(index + start));
     return std::move(*result);
 }
 
@@ -6183,6 +6228,7 @@ struct ArgumentDecodeFailure
     int index = 0;
     const char* expected = nullptr;
     const char* got = nullptr;
+    const char* refused = nullptr;  // JasperEngine (change 11): luaL_argerror(index, refused)
 };
 
 template <class T>
@@ -6213,6 +6259,19 @@ std::optional<decoded_argument_t<T>> decode_argument(lua_State* L, std::size_t i
         failure.argument = static_cast<int>(index + 1);
         failure.ec = result.error();
         return std::nullopt;
+    }
+
+    // JasperEngine (change 11)
+    if constexpr (has_argument_check_v<T>)
+    {
+        const auto* object = Userdata::decodedObject<argument_class_t<T>>(L, readIndex);
+        if (const char* refused = object != nullptr ? luabridgeRefuseArgument(object) : nullptr)
+        {
+            failure.failed = true;
+            failure.index = stackIndex;
+            failure.refused = refused;
+            return std::nullopt;
+        }
     }
 
     return std::optional<decoded_argument_t<T>>(std::move(*result));
@@ -6252,6 +6311,9 @@ auto decode_arguments(lua_State* L, ArgumentDecodeFailure& failure)
 // error code's message alone), as each raised before
 [[noreturn]] LUABRIDGE_COLD_NOINLINE inline void raise_argument_decode_failure(lua_State* L, const ArgumentDecodeFailure& failure, bool numbered)
 {
+    if (failure.refused)
+        luaL_argerror(L, failure.index, failure.refused);
+
     if (failure.badClass)
         luaL_argerror(L, failure.index, lua_pushfstring(L, "%s expected, got %s", failure.expected, failure.got));
 
@@ -6299,6 +6361,7 @@ auto decode_property_value(lua_State* L)
         if (! result)
             raise_error_code(L, result.error());
 
+        check_decoded_argument<T>(L, static_cast<int>(Index));
         return std::move(*result);
     }
     else

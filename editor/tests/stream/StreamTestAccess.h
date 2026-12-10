@@ -83,7 +83,8 @@ namespace jasperengine::editor {
         static YAML::Node encodeVector4(const Vector4& value){ return Stream::encodeVector4(value); }
         static Vector4 decodeVector4(const YAML::Node& node){ return Stream::decodeVector4(node); }
         static YAML::Node encodeQuaternion(const Quaternion& value){ return Stream::encodeQuaternion(value); }
-        static Quaternion decodeQuaternion(const YAML::Node& node){ return Stream::decodeQuaternion(node); }
+        static Quaternion decodeQuaternion(const YAML::Node& node, const Quaternion& fallback = Quaternion::IDENTITY){ return Stream::decodeQuaternion(node, fallback); }
+        static bool decodeQuaternionWXYZ(const YAML::Node& node, Quaternion& out){ return Stream::decodeQuaternionWXYZ(node, out); }
         static YAML::Node encodeMatrix4(const Matrix4& value){ return Stream::encodeMatrix4(value); }
         static Matrix4 decodeMatrix4(const YAML::Node& node){ return Stream::decodeMatrix4(node); }
         static YAML::Node encodeRect(const Rect& value){ return Stream::encodeRect(value); }

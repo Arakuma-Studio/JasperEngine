@@ -41,7 +41,9 @@ a controller, load the same way (the player's controller moved to an Animator).
    Inspector (Speed Greater 0.1, a trigger Jump...). A trigger stays set until a transition that
    tests it is taken, however late (Unity's rule): a Jump set while no transition can take it
    fires when one first can. `setTrigger(name, maxAge)` from Lua resets it when no transition took
-   it within `maxAge` seconds; `getBool(name)` is true while it waits.
+   it within `maxAge` seconds; `setTrigger(name, 0)` lets only the Animator's next update take it
+   (a one-frame intent, dropped when nothing could take it then); a negative `maxAge` is the same
+   as none. `getBool(name)` is true while it waits.
 5. Press **Preview** in the Animator window to run the controller in edit mode (the scene comes
    back when it stops), or press Play. While playing, the window shows the active state's
    progress, the transition's on its arrow, and the parameters: edit them there to test.
