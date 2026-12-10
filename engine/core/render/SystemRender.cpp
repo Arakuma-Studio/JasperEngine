@@ -146,6 +146,10 @@ bool SystemRender::isGpuCreationIdle(){
     return SokolAsyncCreate::isIdle();
 }
 
+void SystemRender::setGpuCreationCoveredBudget(double ms){
+    SokolAsyncCreate::setCoveredBudgetMs(ms);
+}
+
 bool SystemRender::waitGpuCreationIdle(double timeoutMs){
     return SokolAsyncCreate::waitIdle(timeoutMs);
 }

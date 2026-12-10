@@ -213,6 +213,9 @@ namespace jasperengine{
         static void updateGpuCreation();
         static GpuCreationStats getGpuCreationStats();
         static bool isGpuCreationIdle();
+        // the frames from now are hidden under a screen transition's cover: shaders and pipelines
+        // are published within this budget (ms; 0: visible, the Main Thread Budget)
+        static void setGpuCreationCoveredBudget(double ms);
         // updates until idle or the timeout (tests, the benchmark): true when idle
         static bool waitGpuCreationIdle(double timeoutMs);
         // the GPU is a software rasterizer (llvmpipe, softpipe, SwiftShader): what is drawn costs

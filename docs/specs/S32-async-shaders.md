@@ -728,6 +728,28 @@ public:
    showed an empty frame per switch (the stand-in rule covers shaders, not pipelines). Released
    interned pipelines live one more frame (`SokolPipelineCache::collect`) so the reload finds
    them.
+8. **Frames under a held screen transition cover** (added; found on an Android emulator whose
+   SwiftShader made a game's 553 programs one a frame for two minutes under `Transition.loadScene`'s
+   cover). Nothing under a fully covered, holding transition is seen, so the creation's budget for
+   those frames is `coveredCreationBudgetMs` (`render/GpuCreation.h`) instead of the Main Thread
+   Budget: twice the rest of the last frame (`COVERED_CREATION_SHARE`: a slow GPU's frame is mostly
+   the covered scene's raster, which would leave the creation a sliver of it), at least
+   `COVERED_CREATION_MIN_MS` (50 ms) and at most `COVERED_CREATION_MAX_MS` (500 ms, well under the
+   hang watchdog and Android's input timeout); `COVERED_CREATION_SHOWN_MS` (16 ms, 60 fps) when
+   something may draw over the cover (Cover UI off: the layer scenes, a spinner or tips; the debug
+   overlay). `deferred` then takes every program due instead of "one program per frame" (Risks).
+   Visible frames keep one program per frame in `deferred`. Not rasterising the covered scene while
+   it loads was measured and dropped: with the adaptive budget it bought nothing, and alone it was
+   slower, the first draws' work piling into the frames between the load's end and the reveal.
+   Tests: `CoveredCreationBudget.IsTwiceTheRestOfTheFrameWithinItsBounds`,
+   `AsyncCreateGpu.ACoveredFrameCreatesSeveralDeferredPrograms`; the numbers:
+   `ScreenTransitionGpu.DISABLED_BenchAHiddenLoadOfManyPrograms`. Measured 2026-12-10 on llvmpipe,
+   `deferred`, Mesa's cache off, 300 programs, seconds from `Transition.loadScene` to the end of the
+   reveal, three runs each: a slow raster (80 screen-filling layers at 1920x1080, about 420 ms a frame,
+   publishes made to take 50 ms as on a driver that compiles at the status read) took 209-224 s at one
+   program a frame, 206-215 s with a fixed 50 ms budget, 67-72 s with the adaptive one; a cheap raster
+   (1280x720, about 3 ms a frame) took 11.2-12.7 s, 8.1-9.1 s and 8.2-10.3 s. With the raster
+   skipped (a slow raster of 40 layers, another run) 78-91 s against 52-58 s adaptive.
 
 ## Progress (implementation notes, keep updated)
 
