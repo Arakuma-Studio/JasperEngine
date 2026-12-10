@@ -454,6 +454,8 @@ namespace jasperengine {
         static bool releasingScenesGpu;
         // pauseGameEvents: the editor's Pause (and edit mode), which stops the scheduler's game clocks
         static bool gameEventsPaused;
+        // setGameTimeHeld: the editor's paused Play
+        static bool gameTimeHeld;
 
         static std::atomic<bool> viewLoaded;
         static std::atomic<bool> paused;
@@ -616,8 +618,14 @@ namespace jasperengine {
         // every running scene: the main scene and its layers (child scenes), bottom first
         static std::vector<Scene*> getSceneLayers();
 
+        // also ends a game time hold: edit mode and Play's start and stop hold no game time
         static void pauseGameEvents(bool pause);
         static bool areGameEventsPaused();
+        // The editor's paused Play, after pauseGameEvents(true): its frames still update the scenes
+        // (an edit meanwhile shows) and draw, with a game delta of 0, and Time.time, Time.frameCount
+        // and Time.fixedTime hold, so nothing that runs on game time advances and nothing jumps on
+        // Resume; the first frame after the hold is at most one fixed step (a Step's frame)
+        static void setGameTimeHeld(bool held);
         // One frame of the scheduler's Game (scaled), Unscaled and Frames clocks, unless the
         // game is paused, held or its events are (the editor's Pause). True when they ran.
         static bool advanceGameClocks(Scheduler& scheduler, double frameTime);
