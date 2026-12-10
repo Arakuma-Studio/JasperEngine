@@ -81,10 +81,10 @@ TARGETS = [("jasperengine-macos", {"CMAKE_SYSTEM_NAME": "Darwin"}),
 # libraries CMake builds as their own targets (jasperengine links them) and the project compiles
 # in its engine targets: (directory under engine/, CMake target)
 ENGINE_LIBRARIES = [("libs/msdfgen", "msdfgen"), ("libs/recastnavigation", "recastnavigation"),
-                    ("libs/clipper2", "clipper2")]
+                    ("libs/clipper2", "clipper2"), ("libs/monocypher", "monocypher")]
 # include directories (under engine/) those libraries' users need on the engine targets' header search
 # paths in every configuration; Recast/Detour's are tools/xcode_sync_navigation.py's
-ENGINE_HEADER_PATHS = ["libs/clipper2/include"]
+ENGINE_HEADER_PATHS = ["libs/clipper2/include", "libs/monocypher"]
 
 CONTRACT_FLAG = "-ffp-contract=off"
 COMPILED = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm")
