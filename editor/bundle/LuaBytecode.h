@@ -13,15 +13,14 @@
 // and float format, and lundump.c refuses a chunk whose header differs from the reader's. What
 // each target's build gives (luaconf.h, engine/libs/lua/CMakeLists.txt, engine/CMakeLists.txt):
 //   - Instruction is l_uint32, a 4-byte unsigned int on every target (llimits.h, LUAI_IS32INT).
-//   - lua_Number is double everywhere: LUA_FLOAT_DEFAULT, and LUA_C89_NUMBERS also picks double.
-//   - lua_Integer is long long (8 bytes) on Linux, macOS, iOS and the web (luaconf's default;
-//     wasm32 has a 64-bit long long), and on Windows (LUA_USE_WINDOWS turns LUA_C89_NUMBERS off).
-//     Android is compiled with -DLUA_USE_C89 (engine/CMakeLists.txt), so LUA_C89_NUMBERS picks
-//     `long`: 8 bytes on arm64-v8a and x86_64 (LP64), 4 bytes on armeabi-v7a and x86 (ILP32).
+//   - lua_Number is double everywhere (LUA_FLOAT_DEFAULT).
+//   - lua_Integer is long long (8 bytes) everywhere (LUA_INT_DEFAULT): LUA_C89_NUMBERS, which
+//     made it a `long` (4 bytes on the 32-bit Android ABIs) under Android's -DLUA_USE_C89, is
+//     always off (engine/libs/lua/PATCHES.md 3); wasm32, armeabi-v7a and x86 have a 64-bit long long.
+//     A static_assert in engine/core/script/LuaBinding.cpp fails the build of a target where
+//     lua_Integer or lua_Number is not 8 bytes.
 //   - Every target is little-endian with IEEE 754 doubles (x86, x86_64, ARM, wasm32).
-// So one compile on a 64-bit little-endian host serves every target but the 32-bit Android
-// ABIs, whose players run Lua with 32-bit integers and refuse this bytecode ("integer size
-// mismatch"); the editor has no Lua of that layout to compile them with.
+// So one compile on a 64-bit little-endian host serves every target and every Android ABI.
 
 #include "ShippingTypes.h"
 
@@ -62,10 +61,8 @@ namespace jasperengine::editor::lua_bytecode {
 
     // The layout compile() writes: the editor's own Lua
     NumberLayout hostNumberLayout();
-    // The layout of a target's player (the table in this header); `androidAbi` names the ABI of
-    // an Android target ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"). An unknown ABI has
-    // integerSize 0, which nothing matches.
-    NumberLayout targetNumberLayout(BuildPlatform platform, std::string_view androidAbi = {});
+    // The layout of a target's player (the table in this header), the same for each of its ABIs
+    NumberLayout targetNumberLayout(BuildPlatform platform);
     // Whether the player of that layout loads what compile() makes. A target that does not
     // cannot take this bytecode (R55: it needs a compile of its own).
     bool compatibleWithTarget(const NumberLayout& target);

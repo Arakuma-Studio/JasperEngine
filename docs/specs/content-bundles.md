@@ -1029,3 +1029,8 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   whose type is never stripped today (Lua, data) stay in `base`, as they ship today.
 - **Duplicate (R38).** Duplicating a bundle copies every field but its scenes: a scene belongs
   to one bundle (R1).
+- **One bytecode for every target (R55).** 32-bit Android built Lua with 32-bit integers, alone
+  among the targets, and would have refused the editor's bytecode. Lua integers are now 64-bit on
+  every Android ABI (`engine/libs/lua/PATCHES.md` 3, asserted at compile time), so R55's "a target
+  whose number sizes differ gets its own compile" has no case left. Not run on a 32-bit device:
+  no lane has one.
