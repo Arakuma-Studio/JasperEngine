@@ -153,12 +153,8 @@
             "reason": "grandfathered by S31: 1977 chars when the limits were set, +5%; lowered to the 1792 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "build_project": {
-            "limit": 1980,
-            "reason": "grandfathered by S31: 1879 chars when the limits were set, +5%; lowered to its size when Target Platforms cut its result field list; build-and-run-on-device added run_device and patch (core paid for them: run_build lost its result field list); 1951 measured after mcp-budget-trim cut the job sentence and what method already says (the craftsman merge took core over 99,000); 1931 measured once S98 cut 'Saves scenes first' (a build saves nothing); content-bundles R44 adds bundle (the export of a bundle is a build of the platform, so a parameter here rather than a tool), part paid by graphics_api and backends dropping 'Remembered.'"
-        },
-        "run_build": {
-            "limit": 1600,
-            "reason": "content-bundles R44: bundles, the .jbundle files a run's data://bundles/ holds (an agent tests a mount end to end), took it over the 1500 default it sat just under; one parameter and one sentence, cheaper than a tool of its own"
+            "limit": 1947,
+            "reason": "grandfathered by S31: 1879 chars when the limits were set, +5%; lowered to its size when Target Platforms cut its result field list; build-and-run-on-device added run_device and patch (core paid for them: run_build lost its result field list); 1951 measured after mcp-budget-trim cut the job sentence and what method already says (the craftsman merge took core over 99,000); 1931 measured once S98 cut 'Saves scenes first' (a build saves nothing); content-bundles R44 adds bundle (the export of a bundle is a build of the platform, so a parameter here rather than a tool), part paid by graphics_api, backends and build_jobs giving up text their names and errors carry: 1947 measured (core at 98,969 then)"
         },
         "send_input": {
             "limit": 2000,
