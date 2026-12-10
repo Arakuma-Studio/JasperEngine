@@ -1127,8 +1127,12 @@ bool editor::Exporter::signWindowsBuild(const fs::path& root, bool prebuilt) {
     const fs::path manifestFile = contentDir / "content-manifest.json";
     std::error_code ec;
     if (!prebuilt || outcome.files.empty() || !fs::is_regular_file(manifestFile, ec)) return true;
-    std::ifstream in(manifestFile, std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string text;
+    {
+        // closed before the manifest is replaced: Windows refuses to replace an open file
+        std::ifstream in(manifestFile, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     nlohmann::json manifest = nlohmann::json::parse(text, nullptr, false);
     if (!manifest.is_object() || !manifest.contains("files") || !manifest["files"].is_object()) return true;
     bool changed = false;
