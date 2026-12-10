@@ -1,4 +1,4 @@
-# Baked lighting: Mixed lights, light effects, patterns and bounce light
+# Baked lighting: Mixed lights, light effects, patterns, bounce light, Baked Indirect, light probes and reflection probes
 
 A level with thirty torches cannot have thirty shadowed lights: four point lights can cast shadows at
 once, and the rest shine through walls. Baked lighting lets every static point and spot light keep its
@@ -7,7 +7,12 @@ geometry, and the game multiplies that stored answer into the light it still sha
 baked light can change colour, dim, flicker, strobe or sweep a patterned beam every frame, with correct
 shadows and no rebake, and the one bounce of light it stores follows it.
 
-The design and acceptance record is `docs/specs/S105-baked-dynamic-lighting.md`; the agent reference
+The same bake also stores the light of the sky and of glowing materials, bounced in colour off the static
+geometry (**Baked Indirect**), carries it to moving objects through **Light Probes**, and captures
+**Baked Reflection Probes** once in the editor instead of at every load.
+
+The design and acceptance records are `docs/specs/S105-baked-dynamic-lighting.md` and
+`docs/specs/baked-probes-and-indirect.md`; the agent reference
 is the Baked lighting section of `docs/mcp/guide/lighting.md` (`jasper://docs/lighting`). The idea,
 the effect set, the pattern shapes and the presets come from Dynamic Lighting by Henry de Jongh (MIT,
 credited in `NOTICE.md`).
@@ -145,6 +150,83 @@ the ceiling, and a light turned red bounces red. Bounce has no specular part, ig
 IES profile and pattern, and lights only baked receivers. It is grey: the bounce takes each surface's
 brightness, not its colour (tint it per light with Bounce Tint). Preview bakes skip it.
 
+## Baked Indirect
+
+Lighting window > **Baked Indirect** (off by default). A final bake then stores, for every receiver
+texel, the light that reaches it from the sky and from emissive materials, after up to four bounces that
+take the colour of the surfaces they hit, and how much of the sky the texel sees:
+
+- **The sky** is the scene's ambient as Lit shows it: Environment Lighting's Color (colour times
+  intensity), its Gradient (sky, equator, ground), or a skybox that lights the scene. Under an open sky a
+  room's floor takes only the part of the sky its window shows, so interiors darken.
+- **Emissive materials** light the bake when their Material > Emission > **Global Illumination** is
+  **Baked** (the default; **None** keeps a material glowing without lighting anything). Their emission is
+  the Emissive Factor times Emission Intensity times the emissive texture's average colour.
+- **Bounces** take each surface's base colour (its factor times its texture's average): a red wall beside
+  a white floor tints the floor red.
+
+On a receiver the baked indirect light replaces the scene ambient (and the skybox's irradiance), and the
+sky visibility dims its environment reflections, so a floor indoors stops reflecting the open sky.
+Mixed lights keep their own bounce (above): it follows their colour at run time. The sun's and the Mixed
+lights' light is not in Baked Indirect.
+
+| Setting | Range | Default | What it does |
+|---|---|---|---|
+| Baked Indirect | on, off | off | bake the sky's and emissive light into the receivers |
+| Indirect Bounces | 0 to 4 | 2 | reflections after the sky or the emission |
+| Sky Samples | 16 to 1024 | 128 | paths a gather point (and twice that a light probe) |
+| Indirect Resolution | 0.5 to 32 | 4 | gather points a metre; smoothed between them, never across a UV chart |
+
+The indirect light lives in one more layer per atlas page of the same texture array: no texture unit is
+added, and a scene without it pays nothing. A preview bake skips it.
+
+## Light Probes
+
+Moving objects (characters, props, anything that is not a baked receiver) take their ambient from
+**light probes**: points where the bake stores the light arriving from every direction (the sky, emissive
+materials and their bounces, as Baked Indirect has them) in the same spherical-harmonics form the lit
+shader already receives per object. A mesh blends the up to eight probes nearest the centre of its bounds
+when it moves; a still mesh costs nothing.
+
+- Lighting window > **Light Probes**: **Off**, **Groups** (only in Light Probe Groups) or **Auto** (a
+  sparse grid over every contributor, **Probe Spacing** metres apart, plus the groups). **Max Light
+  Probes** caps them: the automatic grid spreads out to fit.
+- Probes inside geometry are dropped, and a probe its neighbours already reproduce (within 5 %, there
+  and wherever a probe was pruned before it) is pruned, so open spaces keep fewer.
+- **GameObject > Light > Light Probe Group**: a box (Size, and Spacing between its probes) where the bake
+  places more probes, never pruned: a corridor, a doorway, a room with dramatic light.
+- Mesh Inspector > Lighting > **Light Probes**: **Blend Probes** (the default) or **Off**. A receiver of
+  Baked Indirect takes its texels' light instead.
+- **Scene view > Draw Mode > Light Probes** draws every probe as a small sphere in its light, and the
+  groups' boxes.
+
+Probes reach every lit shader through its ambient (terrain, instanced meshes, library shaders and the
+legacy lighting block too). Particles and sprites keep the scene's ambient. A material with Lighting
+Vertex can brighten but not darken below the scene's ambient Color (Gradient mode follows the probes
+fully).
+
+## Baked Reflection Probes
+
+Reflection Probe > Mode > **Baked**: the bake captures the probe from the static scene and writes it as a
+cube texture, so a game loads it instead of rendering six faces when the level starts.
+
+- The capture sees the contributors that have **Render In Probes** on and are in the probe's Culling
+  Mask, between its near and far clip, and the sky when **Include Sky** is on. Each surface shows its
+  emission, its diffuse light (the bake's indirect light, else the probes or the scene's ambient, plus
+  every light's direct light at its effect's time-0 value, with traced shadows) and, from the second pass,
+  its reflection of the probes around it. **Reflection Bounces** (Lighting window, 1 to 3) is the number
+  of passes. Fog, post-processing, patterns and transparent materials are not captured.
+- It is written beside the `.lightbake` as `ReflectionProbe-<entity>.png` (a 4:3 cross) with import
+  settings Texture Shape **Cube**, **Convolution Type: Specular** (the cook makes its mips a prefiltered
+  glossy chain, which the probe binds as it is) and Max Size its Resolution (at least 32), half of it on
+  Mobile, Android ETC2 and Web (at least 32). Change those per platform like any texture's; a rebake keeps your changes.
+- The Inspector shows the probe's state (Baked, Not baked, Needs a bake: moved 0.4 m) with **Bake**, and
+  its Baked Texture (read only). **Generate Lighting > Bake Reflection Probes** captures the probes alone.
+- A probe is stale when it moved, its capture settings or Reflection Bounces changed, a light or the
+  ambient changed, or a contributor changed. A dirty bake captures only the stale ones (all of them with
+  more than one pass, as they see each other).
+- A Baked probe with no texture is not used, and never captures at run time.
+
 ## Moving objects
 
 Meshes that are not baked receivers (skinned and morphed characters, vertex-animated meshes,
@@ -165,13 +247,15 @@ Window > Rendering > Lighting, for the selected 3D scene.
 - **Settings** (saved in the scene, undoable): **Texels Per Meter** (1 to 256, default 32),
   **Max Atlas Size** (512, 1024, 2048 or 4096), **Mask Channels** (4, 8, 12 or 16: how many Mixed
   lights may overlap at one point, default 8), **Bounce Channels** (0, 4 or 8, default 4), **Bounce
-  Samples** (16 to 256, default 32), **Depth Tile Size** (32, 64 or 128, default 64).
+  Samples** (16 to 256, default 32), **Depth Tile Size** (32, 64 or 128, default 64); then the
+  **Baked Indirect**, **Light Probes** and **Reflection Probes** sections above.
 - **Generate Lighting** and its menu: **Bake Preview** (one sample a texel, no bounce: fast, marked
   preview until a final bake replaces it), **Bake Everything**, **Clear Baked Data...** (asks first;
   the Mixed lights then draw as Realtime lights). While a bake runs: its phase, a progress bar and
   **Cancel**. Bakes run in edit mode only.
 - **Status**: when it was baked, preview or final, lights, receivers, texels, channels used, memory
-  per platform family, bytes on disk and seconds per phase.
+  per platform family, bytes on disk, the indirect layers, the probes kept, dropped and pruned, the
+  baked reflection probes, the bake's time and seconds per phase.
 - **Findings**: what is wrong and how to fix it. A click selects the entity; a finding whose fix is
   one edit has a **Fix** button (an undoable edit; the bake stays Generate Lighting's).
 - **Preview Effects**: run effects and patterns in edit mode.
@@ -201,6 +285,10 @@ do not receive draw in a flat slate.
 | `light_demoted` | in Play, a baked light or receiver moved off its baked place and draws as Realtime | move it back, or bake again |
 | `variant_without_baked_lighting` | a material's shader had no texture unit left for the bake: its Mixed lights light it unshadowed | one texture map fewer (the finding proposes its Occlusion texture) |
 | `effect_flash_rate` | a Strobe or Flicker flashes more than 3 times a second | a lower Rate, or a higher Minimum |
+| `indirect_stale` | Baked Indirect or Light Probes are on and the bake has none, or a contributor, material, the ambient or a setting changed since | Generate Lighting |
+| `reflection_probe_stale` | a Baked Reflection Probe has no texture, moved, or what it sees changed | its Bake, or Generate Lighting |
+| `probe_coverage_gap` | meshes that take light probes have none within reach (twice the spacing) | a Light Probe Group over them, or a smaller Probe Spacing |
+| `probes_over_max` | the Light Probe Groups alone place more probes than Max Light Probes | a higher Max Light Probes, or a group's Spacing |
 
 ## Limits
 
@@ -208,8 +296,9 @@ do not receive draw in a flat slate.
   Channels caps the bouncing ones. An overflowing light is never shown with a wrong shadow: it draws
   as a Realtime light and the finding says where.
 - **Point and spot lights only.** No Mixed Directional or Area lights; no fully baked lights or colour
-  lightmaps.
-- **One grey bounce**, on baked receivers only; a moving object keeps the scene's ambient light.
+  lightmaps of lights.
+- **A Mixed light's bounce is grey and single**, on baked receivers only. Colour and more bounces come
+  from Baked Indirect, for the sky's and emissive light; moving objects take it from the light probes.
 - **Receivers are not auto-instanced** (no vertex attribute is free for their place in the atlas), so
   many small baked meshes cost a draw call each; Merge Static Meshes on a model cuts the count.
 - **Identity is the entity number** the scene file stores, as for NavMesh bakes. A deleted and
@@ -222,9 +311,10 @@ do not receive draw in a flat slate.
 
 ## Memory and export
 
-The masks and bounce are one RGBA8 texture array (bilinear, no mips), the depth tiles one R16F
-texture. Their size is about `page size² × 4 bytes × layers`: at 8 mask channels a page has 2 mask
-layers, and 4 bounce channels add 1. The bake report and the Status give the bytes per platform
+The masks, bounce and indirect light are one RGBA8 texture array (bilinear, no mips), the depth tiles one
+R16F texture. Their size is about `page size² × 4 bytes × layers`: at 8 mask channels a page has 2 mask
+layers, 4 bounce channels add 1 and Baked Indirect 1. A light probe takes 64 bytes; a Baked Reflection
+Probe's cube is a texture, counted with the textures. The bake report and the Status give the bytes per platform
 family; `memory_over_budget` warns over the limits above, and the bake still lands.
 
 The `.lightbake` is an asset with its GUID in a `.meta`. Exports cook it with zstd into every target
@@ -235,6 +325,10 @@ in the game as in the editor, and the build report lists it. Exported games carr
 costs nothing: no pass, no texture, no shader variant and no file.
 
 ## Scripting and agents
+
+Lua: `LightProbes.sample(scene, position [, normal])` gives the light the probes give a surface of that
+normal (default up) at a point, or the scene ambient where none reaches, and `LightProbes.count(scene)`;
+`Mesh.lightProbeUsage` (`LightProbeUsage.BLEND_PROBES`, `OFF`) and `ReflectionProbeMode.BAKED`.
 
 Lua, on `Light` (`docs/mcp/guide/lua-api.md`): read and write `bakeMode`, the effect fields
 (`effect`, `effectSpeed`, `effectMinimum`, `effectPhase`, `effectRate`, `effectSeed`), the pattern
@@ -254,17 +348,26 @@ if lamp.bakeState ~= LightBakeState.BAKED then print("the lamp draws as a realti
 
 MCP (the `lighting` tool group, `tool_groups enable: ["lighting"]`):
 
-- `bake_lighting {scene?, mode?, quality?, settings?}`: a job (`dirty`, `full` or `clear`; `final`
-  or `preview`) whose result is the bake report; `jasperengine-editor call --project P bake_lighting`
-  runs it from a shell in a headless editor.
-- `get_lighting_info {scene?, lights?, sample_effect?}`: the scene's bake, each light's state with
-  its stale reasons, and the findings with their fixes; `sample_effect: {seconds}` gives an effect's
-  minimum, maximum, mean and changes a second without Play.
+- `bake_lighting {scene?, mode?, quality?, settings?, reflection_probes?}`: a job (`dirty`, `full`,
+  `reflection_probes` or `clear`; `final` or `preview`) whose result is the bake report, with its
+  `indirect`, `probes` and `reflection_probes` blocks; settings also take `indirect`,
+  `indirect_bounces`, `sky_samples`, `indirect_resolution`, `light_probes` (`off`, `groups`, `auto`),
+  `probe_spacing`, `max_probes`, `reflection_bounces`. `jasperengine-editor call --project P
+  bake_lighting` runs it from a shell in a headless editor.
+- `get_lighting_info {scene?, lights?, sample_effect?, sample_probe?, sample_lightmap?}`: the scene's
+  bake (with its indirect layers, probes, reflection probes, bake time and memory against the budgets),
+  each light's state with its stale reasons, and the findings with their fixes; `sample_effect:
+  {seconds}` gives an effect's minimum, maximum, mean and changes a second without Play;
+  `sample_probe: {position | entity}` the probes' light there for six normals and the probes weighed in;
+  `sample_lightmap: {entity, position | uv}` a receiver's baked texel (indirect light, sky visibility,
+  each Mixed light's coverage and bounce).
 - `apply_light_preset {preset?, entity?, position?}`: lists the presets, applies one, or creates its
   light.
-- `set_properties` and `get_entity` reach every field; `set_scene_camera` takes the three draw modes
-  (`baked_shadow_mask`, `lightmap_texel_density`, `baked_bounce`); `screenshot` reports
-  `baked_lighting_stale` when a light in view needs a bake.
+- `set_properties` and `get_entity` reach every field (Mesh `lightProbeUsage`, Reflection Probe `mode:
+  "baked"`, the Light Probe Group, a material's `emissionGI`); `set_scene_camera` takes the draw modes
+  (`baked_shadow_mask`, `lightmap_texel_density`, `baked_bounce`, `light_probes`); `screenshot` reports
+  `baked_lighting_stale` when a light in view needs a bake; `set_texture_import_settings` takes
+  `convolution` (`none`, `specular`) for a cube.
 
 Examples: `tools/fixtures/lighting/room` (a two-light room with its bake) and
 `tools/fixtures/lighting/bench` (the performance bench's scene, `tools/performance/baked_lighting_bench.py`).

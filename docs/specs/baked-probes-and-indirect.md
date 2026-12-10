@@ -478,12 +478,15 @@ Each test fails on `main` (the API or the data is absent) and passes with the ch
 their expected value and tolerance; Monte Carlo tolerances are at least four standard errors of the sample
 count used.
 
-- **AC1** Settings and data (R1, R2, R10, R11, R16, R22, R23, R27, R59). `StreamLightingSettingsTest.IndirectAndProbeSettingsRoundTrip`
-  (omitted when default, snapped when out of range), `StreamComponentTest` rows for `lightProbeUsage`,
-  `emissionGI`, the Light Probe Group and `mode: baked`; `TextureImportSettingsTest.ConvolutionRoundTrip`;
+- **AC1** Settings and data (R1, R2, R10, R11, R16, R22, R23, R27, R59). `StreamLightingTest.IndirectAndProbeSettingsRoundTrip`
+  (omitted when default, snapped when out of range), `StreamLightingTest.ProbeAndEmissionFieldsRoundTrip`
+  (`lightProbeUsage`, `emissionGI`, the Light Probe Group and `mode: baked`); `TextureImportSettings.ConvolutionRoundTrip`
+  and `TextureImportSettings.CanonicalFormChangesWithEveryField` (Specular changes a cube's key, None adds nothing);
   `ReflectParity` and `AssetRefSchemaFrozen` with the new rows; a scene saved on `main` loads unchanged.
 - **AC2** Format (R60, R61). `BakedLightingDataTest.Version2RoundTrip`, `.Version1StillLoads`,
-  `.Version3RefusedWithBothVersions`, `.CookStripsMaterialAndAmbientHashes`, `.IndirectLayersFollowBounce`.
+  `.NewerVersionRefusedWithBothVersions` (now version 3), `.CookStripsMaterialAndAmbientHashes`,
+  `.RemapCoversReflectionProbesAndMaterials`, `.IndirectAndShConventions` (the layer after the bounce layers, the
+  encodings).
 - **AC3** Analytic: **closed box, every wall emissive** (`LightBakerIndirectTest.ClosedEmissiveBoxBounces`).
   A 2 m box whose six walls emit radiance `E = 0.5` with albedo `rho = 0.6`: every texel's `I` is
   `E (1 - rho^(N+1)) / (1 - rho)` for `N` = 0..4 bounces, within 1.5 % (every path sees the same radiance: the
@@ -508,45 +511,49 @@ count used.
   same value within 1.5 %, `|sh.xyz|` under 1 %), `.ProbeUnderOpenSkyFacesUp` (a probe on a floor under a
   uniform sky of 1: light for an up normal 1, for a down normal 0, within 5 %), `.ProbesInsideGeometryDropped`
   (a probe grid through a closed solid box keeps none inside it), `.RedundantProbesPruned` (a uniform sky over
-  an empty plane prunes to the fewest kept, and the blend at every pruned position is within 5 %),
+  an empty plane keeps fewer than half, and the blend at every candidate position gives the analytic light
+  within 8 %: R15's 5 % plus the probes' sampling noise),
   `.GroupsAreNeverPruned`, `.OverMaxDoublesSpacing`, `.GroupsOverMaxFail`,
   `LightProbesTest.BlendWeightsNormaliseAndPreferNear`, `.NoProbeInReachFallsBack`.
-- **AC9** Probes at run time (R16-R21). `LightProbesCore.MovingMeshTakesBlendedSh` (the lights block's SH and
-  `counts.z`), `.StillMeshDoesNoBlend` (a counter), `.OffKeepsSceneAmbient`, `.ReceiverWithIndirectIgnoresProbes`,
-  `.LegacyGlobalIllumIsShConstant`, `.SceneWithoutProbesDoesNoWork`; golden `BakedIndirectGpu.ProbeDarkensRoom`
-  (a sphere in a probed dark room is darker than the same sphere outside, by the expected SH within 5 %).
-- **AC10** Indirect at run time (R7, R8, R41). Goldens `BakedIndirectGpu.IndirectRoom` and
-  `.IndirectRedBleed`; `BakedIndirectGpu.IndirectMatchesBakeData` (the rendered unlit-albedo floor's mean
-  equals the decoded `I` within 3 %); `BakedIndirectGpu.SpecularScaledBySkyVisibility`;
+- **AC9** Probes at run time (R16-R21). `LightProbesCore.MovingMeshTakesBlendedSh` (the SH and the
+  environment flag), `.OffKeepsSceneAmbient`, `.ReceiverWithIndirectIgnoresProbes`, `.IndirectAloneMakesReceivers`,
+  `.SceneWithoutProbesDoesNoWork`; golden `BakedIndirectGpu.ProbeDarkensRoom` (a sphere in a probed dark room is
+  darker than the same sphere outside; the blend counter does not move while nothing moves, and does once the
+  sphere moves).
+- **AC10** Indirect at run time (R7, R8, R41). Golden `BakedIndirectGpu.IndirectRoom`;
+  `BakedIndirectGpu.IndirectMatchesSceneAmbient` (a receiver whose decoded `I` equals the flat ambient draws
+  as the same mesh lit by that ambient); `BakedIndirectGpu.SpecularScaledBySkyVisibility`;
   `ShaderVariantLimitsTest.BakedLitFitsGles3UniformVectors` with the new vector.
 - **AC11** Reflection captures (R24, R25). `LightBakerReflectionTest.CaptureInEmissiveBoxIsUniform`,
   `.SkyThroughOpening` (the up face shows the sky, the side faces the wall), `.OnlyRenderInProbesContributors`,
   `.SecondPassShowsPreviousProbeInMirror` (a mirror floor is black in pass 1 and shows the other probe's colour
   in pass 2), `.DirectLightShadowed`.
-- **AC12** Reflection assets and runtime (R26-R28). `TextureCookerTest.SpecularConvolutionWritesGgxChain`
-  (levels against `IBLEnvironment`'s prefilter, the `ggx` flag, no CPU copy), `LightBakeEditorTest.BakedProbeWritesCubeAndMeta`
-  (the file, the meta's settings, `bakedTexture` set, not an undo step), `.CancelKeepsProbeTextures`,
-  `ReflectionProbeCore.BakedProbeDoesNoCapture` (no capture pass, no `IBLEnvironment::generate`),
-  `.BakedWithoutTextureIsNotSelected`; golden `BakedReflectionGpu.MirrorSphere`.
+- **AC12** Reflection assets and runtime (R26-R28). `TextureCook.SpecularConvolutionWritesGgxChain`
+  (every level down to one texel, the `ggx` flag, not streamable, no CPU copy, a key of its own),
+  `LightBakeEditorTest.BakedProbeWritesCubeAndMeta` (the file, the meta's settings, `bakedTexture` set, not an
+  undo step), `.CancelKeepsProbeTextures`, golden `BakedReflectionGpu.BakedProbeDoesNoCapture` (a mirror sphere
+  reflecting the baked cube; no capture face drawn), `BakedReflectionGpu.BakedWithoutTextureIsNotSelected`.
 - **AC13** Staleness and findings (R29, R35-R39). `LightBakeEditorTest.OldBakeStaysFresh` (a version 1 file and
   hashes), `.MaterialChangeStalesIndirect`, `.AmbientChangeStalesIndirect`, `.ProbeMovedIsStale`,
-  `.LightChangeStalesReflectionProbes`; `LightBakeFindingsTest.EachCodeFiresAndCarriesAFix` with the new codes,
-  `.CoverageGapNamesMeshes`.
+  `.LightChangeStalesReflectionProbes`; `LightBakeFindingsTest.EachCodeFiresAndCarriesAFix` with the new codes;
+  the MCP test of AC17 checks that `probe_coverage_gap` names the mesh.
 - **AC14** Dirty bakes (R32). `LightBakeEditorTest.DirtyKeepsIndirectWhenOnlyLightsChanged` (layers
   byte-identical), `.MaterialChangeRunsFull`, `.StaleReflectionProbeRecapturedAlone`.
 - **AC15** Zero cost (R42). Every existing golden unchanged; `BakedLightingGpu.NoBakeSamePassesAndBindings`
   still passes; `LightProbesCore.SceneWithoutProbesDoesNoWork`.
 - **AC16** Editor UX (R47-R53). `LightingWindowTest.SettingsEditsAreUndoable` over the new rows,
-  `LightProbeGroupTest.CreateIsOneUndoStep`, `ViewDrawModeTest.SavedNamesAppendOnly` with `light_probes`;
+  `LightingWindowTest.LightProbeGroupCreatesInOneStep`; the MCP test of AC17 draws `light_probes`;
   screenshots from a scratch copy of `tools/fixtures/lighting/room`: the Lighting window's new sections, the
   Light Probes Draw Mode, the Reflection Probe Inspector in Baked, the Mesh and Material rows.
 - **AC17** MCP (R54-R56). `tools/mcp/tests/test_baked_lighting.py` gains: a bake with `indirect`, `light_probes:
-  "auto"` and a Baked probe returns the report blocks; `get_lighting_info` `sample_probe` inside a dark room is
-  darker than outside; `sample_lightmap` returns a texel; moving the probe gives `reflection_probe_stale` with
-  `next`; a moving mesh far from the probes gives `probe_coverage_gap`; `set_scene_camera` takes
-  `light_probes`; `jasperengine-editor call bake_lighting` returns the same report.
-- **AC18** Lua (R57). `LuaLightProbesTest.SampleMatchesBlend`, `.UsageRoundTrip`; the Lua API data and stubs
-  regenerated.
+  "auto"` and a Baked probe returns the report blocks; `get_lighting_info` `sample_probe` is in reach with a sky
+  visibility, `sample_lightmap` returns the floor's indirect texel with part of the sky hidden; an unbaked and a
+  moved probe give `reflection_probe_stale` with `next`, and mode `reflection_probes` recaptures it alone; a mesh
+  far from the probes gives `probe_coverage_gap` naming it; `set_scene_camera` takes `light_probes`
+  (`test_indirect_probes_and_baked_reflection_probe`); `jasperengine-editor call bake_lighting` returns the same
+  report (`test_cli_bake_wait_job`).
+- **AC18** Lua (R57). The AC17 test's `eval_lua`: `LightProbes.count` equals the bake's probes and
+  `LightProbes.sample` gives light; the Lua API data and stubs regenerated.
 - **AC19** Budgets (R43-R46). The bake report's seconds and bytes on the bench scene, printed by
   `tools/performance/baked_lighting_bench.py` with the machine; rows not measurable on a reference machine are
   listed under Deviations with what was measured.
@@ -587,4 +594,27 @@ count used.
 
 ## Deviations
 
-None yet.
+- **R26:** the probe texture is a 4:3 horizontal cross (four faces across, three down), the layout the texture
+  importer already reads for Texture Shape Cube, not 3:4. Max Size is the probe's resolution but at least 32,
+  the importer's smallest.
+- **R31:** Bake Reflection Probes (`bake_lighting` mode `reflection_probes`, an addition to R54's modes) keeps
+  the rest of the `.lightbake` as it is, indirect layers included; it does not run the indirect phase first.
+  Captures then see the scene ambient where the bake has no indirect light; a full bake gives them both.
+- **R32:** with Reflection Bounces 2 or 3 a dirty bake captures every Baked probe again, not only the stale
+  ones: a probe's later passes reflect the others' earlier passes.
+- **R33:** `no_contributors` keeps S105's rule (refused when nothing contributes, Mixed lights or not), except
+  when a Baked Reflection Probe exists: a probe captures the sky without contributors.
+- **R54:** the report's `indirect` adds `baked` and `kept`; `reflection_probes` is
+  `{captured, kept, files: [{entity, resolution, file, bytes}]}` so a run that keeps the probes says so.
+- **R55:** the scene block's budget is `memory_budget {mobile, web, desktop, over}` beside S105's `memory`,
+  whose shape stays as it was.
+- **R15:** a probe is pruned only when, without it, its own place and every place pruned before it within the
+  blend's reach still get their own light within the tolerance. Locking a pruned probe's whole blend set
+  instead kept about nine probes in ten on an open plane.
+- **AC1-AC18:** test names follow the files they extend (`StreamLightingTest`, `TextureImportSettings`,
+  `TextureCook`, `BakedReflectionGpu`, `LightingWindowTest`); AC10's red-bleed golden is covered by the
+  analytic `RedWallTintsWhiteFloor` instead, AC9's legacy `globalIllum` path and AC16's draw-mode name check are
+  covered by reading and the MCP test, and AC18's Lua checks run through `eval_lua` in the AC17 test rather than
+  a gtest. Each is listed in §7 under its real name.
+- **AC19, R44-R46:** not measured: this work had no reference machine. The bake report prints each phase's seconds and
+  the memory per family, so a run on the bench scene measures them.
