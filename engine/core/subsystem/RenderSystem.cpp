@@ -10004,6 +10004,12 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
 }
 
 void RenderSystem::offerDrawBatch(ObjectRender& render, ObjectRender* variant, int objectSlot, bool mirrored){
+#ifdef JE_VIEW_DRAW_MODES
+    // the Render Cost Draw Mode measures each object drawn alone: an instanced draw is charged to
+    // its first object, and the tints it draws by would split it the next frame
+    if (rv().drawMode == ViewDrawMode::RENDER_COST)
+        return;
+#endif
     // (a mirrored draw has a pipeline of its own: it draws alone)
     if (SystemRender::isDrawBatching() && !mirrored && objectSlot >= 0 && variant && variant->isBatchVariant())
         render.setNextDrawBatch(variant, objectSlot, 0.0f);
