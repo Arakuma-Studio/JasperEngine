@@ -23,7 +23,9 @@ namespace jasperengine {
 
     // A rotation. Four numbers are always (w, x, y, z), three are Euler angles in the default angle
     // unit (order ZYX); for another order use Quaternion.euler(x, y, z, order): in Lua
-    // Quaternion(x, y, z, RotationOrder.YXZ) is (w, x, y, z), the order being a number (check --lua warns)
+    // Quaternion(x, y, z, RotationOrder.YXZ) is (w, x, y, z), the order being a number (check --lua warns).
+    // The (w, x, y, z) order of Lua and C++ stays on purpose (game scripts call it); scene files
+    // write {x, y, z, w} by name and the MCP tools take [x, y, z, w] (docs/data-safety.md)
     class JASPERENGINE_API Quaternion {
     public:
 

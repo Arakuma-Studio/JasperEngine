@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // The values scenes are made of: vectors, quaternions, matrices, rectangles, boxes, stencils.
-// Written as flow sequences of exact decimal text, read back to the same floats; NaN and
-// infinity never reach a file.
+// Written as flow sequences of exact decimal text (a quaternion as a flow map of its named
+// components), read back to the same floats; NaN and infinity never reach a file.
 
 #include "StreamTestAccess.h"
 #include "component/Transform.h"
@@ -49,6 +49,30 @@ TEST(StreamValue, Vector4RoundTrips){
 TEST(StreamValue, QuaternionRoundTrips){
     const Quaternion q(33.0f, Vector3(1, 2, 3).normalized());
     EXPECT_EQ(StreamTestAccess::decodeQuaternion(reread(StreamTestAccess::encodeQuaternion(q))), q);
+}
+
+// #579 (owner decision 2026-12-08): files name a rotation's components, as Unity writes them, so
+// nothing outside the editor can read four numbers in the wrong order
+TEST(StreamValue, QuaternionIsWrittenByName){
+    const Quaternion q(0.4823573f, 0.1215465f, -0.8648481f, -0.0677909f);   // (w, x, y, z)
+    EXPECT_EQ(YAML::Dump(StreamTestAccess::encodeQuaternion(q)), "{x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}");
+    EXPECT_EQ(StreamTestAccess::decodeQuaternion(YAML::Load("{w: 0.4823573, z: -0.0677909, x: 0.1215465, y: -0.8648481}")), q)
+        << "read by name, in any order";
+}
+
+// four numbers are no rotation in the current format: [w, x, y, z] (files before scene format 13)
+// cannot be told from the tools' [x, y, z, w], so neither is guessed: the value keeps its fallback
+// (the load report names it; StreamMigrations names the rotations of older files first)
+TEST(StreamValue, FourNumbersAreNotARotation){
+    const Quaternion base(0.9238795f, 0.0f, 0.3826834f, 0.0f);
+    EXPECT_EQ(StreamTestAccess::decodeQuaternion(YAML::Load("[0.4823573, 0.1215465, -0.8648481, -0.0677909]"), base), base);
+    EXPECT_EQ(StreamTestAccess::decodeQuaternion(YAML::Load("{x: 0, y: 0, z: 1}"), base), base) << "all four named";
+    EXPECT_EQ(StreamTestAccess::decodeQuaternion(YAML::Load("{x: 0, y: 0, z: 0, w: 1, v: 2}"), base), base);
+    EXPECT_EQ(StreamTestAccess::decodeQuaternion(YAML::Node(), base), base) << "absent";
+    Quaternion legacy;
+    ASSERT_TRUE(StreamTestAccess::decodeQuaternionWXYZ(YAML::Load("[0.4823573, 0.1215465, -0.8648481, -0.0677909]"), legacy));
+    EXPECT_EQ(legacy, Quaternion(0.4823573f, 0.1215465f, -0.8648481f, -0.0677909f));
+    EXPECT_FALSE(StreamTestAccess::decodeQuaternionWXYZ(YAML::Load("{x: 0, y: 0, z: 0, w: 1}"), legacy));
 }
 
 TEST(StreamValue, Matrix4RoundTrips){
