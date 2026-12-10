@@ -403,6 +403,15 @@ void SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstan
     }
 }
 
+void SokolDrawRangeCheck::onReadback(uint32_t glTexture, int width, int height, int textureWidth, int textureHeight){
+    if ((int64_t)textureWidth * textureHeight <= (int64_t)width * height)
+        return;
+    RangeCheckState& state = rangeCheckState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    rangeCheckViolation(state, rangeCheckText("readback of GL texture %u as %dx%d: the texture is %dx%d, glGetTexImage writes past the destination",
+                                              glTexture, width, height, textureWidth, textureHeight));
+}
+
 void SokolDrawRangeCheck::setOwner(uint32_t entity, const std::string& name){
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);

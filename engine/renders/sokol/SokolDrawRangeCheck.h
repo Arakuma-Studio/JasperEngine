@@ -50,6 +50,10 @@ namespace jasperengine{
         static void onApplyBindings(const sg_bindings* bindings);
         static void onDraw(int baseElement, int numElements, int numInstances);
 
+        // a readback that would write more than its destination holds (FrameReadback, GL core's
+        // glGetTexImage writes the whole level whatever size the caller asked for)
+        static void onReadback(uint32_t glTexture, int width, int height, int textureWidth, int textureHeight);
+
         // what drew last (RenderSystem, before a mesh's draws): named in a violation's log
         static void setOwner(uint32_t entity, const std::string& name);
 
