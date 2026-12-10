@@ -539,6 +539,12 @@ async def test_material_draw_modes(ed: Editor):
         for key in MATERIAL_DRAW_MODES:
             r = await ed.call("set_scene_camera", scene=s["scene"], display={"draw_mode": key})
             ed.check_eq(r["display"]["draw_mode"], key, f"{key} is accepted")
+            # (the view variants build off the main thread: wait until next stops saying so)
+            for _ in range(40):
+                if "still compiling" not in r.get("next", ""):
+                    break
+                await ed.call("wait", frames=5)
+                r = await ed.call("set_scene_camera", scene=s["scene"])
             shot = central_box(await ed.screenshot("scene", scene=s["scene"]))
             ed.check(box_difference(shaded, shot) > 3.0, f"{key} draws something else than Shaded ({shot[:2]} vs {shaded[:2]})")
         workspace = (ed.project / ".jasperengine" / "user" / "workspace.yaml").read_text()
@@ -554,6 +560,8 @@ async def test_material_draw_modes(ed: Editor):
             ed.check(red >= 0.9 * len(dark), f"below a minimum of 200 it draws red: {dark[:4]}")
         finally:
             await ed.call("set_project_settings", values={"materials.qa.validate_albedo_min_luminance": 30})
+        # an empty range is refused, with how to get there
+        await ed.check_error("set_project_settings", values={"materials.qa.validate_albedo_min_luminance": 250}, contains="Validate Albedo")
 
         toon = (await ed.call("create_entity", scene=s["scene"], type="sphere", name="ToonBall", position=[42, 0, 0]))["entity_id"]
         await ed.call("set_properties", scene=s["scene"], entity=toon, values={"mesh": {"submeshes[0].material.shader": "library:toon"}})

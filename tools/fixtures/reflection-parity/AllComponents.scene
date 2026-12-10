@@ -3529,3 +3529,22 @@ entities:
           - name: power
             type: float
             value: 1.5
+  - type: Entity
+    entity: 1121
+    name: PostProcessingVolumeComponent
+    components:
+      transform:
+        position: [120, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      postprocessingvolume:
+        shape: sphere
+        size: [3.4, 5.2, 2.8]
+        blendDistance: 6.3
+        priority: 5
+        weight: 0.7

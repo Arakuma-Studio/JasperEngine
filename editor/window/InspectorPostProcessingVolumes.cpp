@@ -32,9 +32,13 @@
 #include "component/PostProcessingVolumeComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "reflect/Enums.h"
+#include "object/Camera.h"
 #include "reflect/Reflect.h"
+#include "render/FogResolve.h"
 #include "render/PostProcessingProfile.h"
 #include "render/PostProcessingResolve.h"
+#include "render/SceneRender.h"
+#include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
@@ -357,13 +361,23 @@ void editor::InspectorWindow::drawPostProcessingVolumeComponent(ComponentType cp
         textfit::wrappedDisabled("No profile: this volume has no effect. Pick one, or New makes an empty one.");
     }
 
-    // its weight at the camera now (the Scene view's in edit mode, the Game view's in Play)
+    // its weight at the camera now (R9): the Scene view's at edit time, the game camera in Play,
+    // from the resolve the renderer drew that view with (at the camera's place until it draws)
     if (entities.size() == 1) {
-        const float weight = PostProcessingScene::currentWeight(scene, entities[0]);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        ImGui::TextWrapped("Weight now %.2f at the %s camera", weight,
-                           sceneProject->playState == ScenePlayState::STOPPED ? "Scene view's" : "Game view's");
-        ImGui::PopStyleColor();
+        const bool stopped = sceneProject->playState == ScenePlayState::STOPPED;
+        Camera* viewCamera = stopped && sceneProject->sceneRender ? sceneProject->sceneRender->getCamera() : nullptr;
+        const Entity camera = viewCamera ? viewCamera->getEntity() : scene->getCamera();
+        RenderSystem* render = scene->findSystem<RenderSystem>().get();
+        const PostProcessingResolve* resolve = render ? render->findPostProcessingResolve(camera) : nullptr;
+        const Vector3 position = FogScene::cameraPosition(scene, camera);
+        const float weight = resolve && resolve->camera == position ? resolve->weightOf(entities[0])
+                                                                    : PostProcessingScene::currentWeight(scene, entities[0], position);
+        char text[96];
+        // (### keeps one id while the value changes: find_ui_item finds it scrolled away too)
+        std::snprintf(text, sizeof(text), "Weight now %.2f at the %s###volume_weight_now", weight, stopped ? "Scene view camera" : "game camera");
+        ImGui::Selectable(text, false, ImGuiSelectableFlags_Disabled);
+        ImGui::SetItemTooltip("What this volume blends with at the camera drawing %s now (0 outside its blend distance).",
+                              stopped ? "the Scene view" : "the game");
         UIProbe::item("inspector.postVolume.weightNow");
     }
     (void)state;
@@ -583,10 +597,11 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
         if (fields.empty()) continue;
         ImGui::SeparatorText(group);
         ImGui::PushID(group);
-        const bool all = ImGui::SmallButton("All");
+        // (the group in the id: find_ui_item tells one group's buttons from another's)
+        const bool all = ImGui::SmallButton((std::string("All##post_group_all_") + group).c_str());
         ImGui::SetItemTooltip("The profile sets every field of %s (at the values it shows).", group);
         ImGui::SameLine();
-        const bool none = ImGui::SmallButton("None");
+        const bool none = ImGui::SmallButton((std::string("None##post_group_none_") + group).c_str());
         ImGui::SetItemTooltip("The profile sets no field of %s: the scene's values apply.", group);
         ImGui::PopID();
         if (all || none) {

@@ -373,8 +373,12 @@ void main() {
     #ifdef MATERIAL_CHANNEL_VIEW
         // the Mipmaps mode's level, from derivatives taken before any discard
         float materialChannelMip = 0.0;
+        // (a 1x1 base texture is the stand-in of an untextured material: no mip to judge)
+        bool materialChannelSized = false;
         #if MATERIAL_CHANNEL_VIEW == 7 && (defined(HAS_UV_SET1) || defined(HAS_UV_SET2))
-            materialChannelMip = materialChannelMipLevel(getBaseColorUV(), vec2(textureSize(sampler2D(u_baseColorTexture, u_baseColor_smp), 0)));
+            vec2 materialChannelSize = vec2(textureSize(sampler2D(u_baseColorTexture, u_baseColor_smp), 0));
+            materialChannelSized = max(materialChannelSize.x, materialChannelSize.y) > 1.0;
+            materialChannelMip = materialChannelMipLevel(getBaseColorUV(), materialChannelSize);
         #endif
     #endif
     #ifdef PBR_HEX_ACTIVE
@@ -423,10 +427,11 @@ void main() {
             #else
                 vec3 unlitViewNormal = vec3(0.0);
             #endif
-            #if defined(HAS_UV_SET1) || defined(HAS_UV_SET2)
-                const bool unlitViewTextured = true;
+            #if MATERIAL_CHANNEL_VIEW == 7 && (defined(HAS_UV_SET1) || defined(HAS_UV_SET2))
+                // (the unlit block has no room for the material's flag: its texture's size tells)
+                bool unlitViewTextured = materialChannelSized;
             #else
-                const bool unlitViewTextured = false;
+                bool unlitViewTextured = false;
             #endif
             if (gl_FragCoord.x >= -1.0){
                 g_finalColor = materialChannelViewColor(baseColor, unlitViewNormal, 1.0, 0.0, 1.0, vec3(0.0), materialChannelMip,

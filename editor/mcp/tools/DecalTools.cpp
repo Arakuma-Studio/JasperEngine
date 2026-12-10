@@ -110,13 +110,21 @@ void editDecalsTool(const CallPtr& call){
     std::string error;
     SceneProject* sp = w3::resolveRuntimeScene(project, args.contains("scene") ? args["scene"] : Json(), error);
     if (!sp || !sp->scene){
-        call->fail("play_mode: " + error + " Runtime decals live in the running game only; a decal in the saved scene is a "
-                   "Decal Projector (create_entity decal_projector).");
+        // play_mode only when no game runs: a scene the running game does not play is the ref's fault
+        std::string playError;
+        if (sp)
+            error = "Scene " + std::to_string(sp->id) + " has no running scene yet; wait a frame (wait) and call again.";
+        if (w3::resolveRuntimeScene(project, Json(), playError))
+            call->fail(error);
+        else
+            call->fail("play_mode: " + playError + " Runtime decals live in the running game only; a decal in the saved scene is a "
+                       "Decal Projector (create_entity decal_projector).");
         return;
     }
     Scene* scene = sp->scene;
 
-    // checked before anything changes: a bad argument leaves the decals as they were
+    // the arguments are checked before anything changes: a bad one leaves the decals as they were.
+    // A spawn the pool or the surfaces refuse is known only once tried, after the clear and removals
     std::vector<uint32_t> toRemove;
     if (args.contains("remove")){
         if (!args["remove"].is_array()){
@@ -160,19 +168,28 @@ void editDecalsTool(const CallPtr& call){
     if (spawning){
         std::string why;
         const uint32_t handle = RuntimeDecals::spawn(scene, spawn, &why);
+        std::string refused;
         if (handle == 0){
-            call->fail("No decal: " + why + ".");
+            refused = "No decal: " + why + ".";
+        }else{
+            // the clip job's result now, so the list below has the decal's vertices (or its drop)
+            RuntimeDecals::finishPending(scene);
+            if (!RuntimeDecals::isAlive(handle))
+                refused = "The decal was dropped once clipped: no surface in its box faced it, or it covered more than " +
+                          std::to_string(RuntimeDecals::MAX_VERTICES) + " vertices (read_console has which). Make it smaller or aim at a surface.";
+        }
+        // a refused spawn after a clear or removals that already ran: those are reported with it
+        if (!refused.empty() && !data.contains("cleared") && !data.contains("removed")){
+            call->fail(refused);
             return;
         }
-        // the clip job's result now, so the list below has the decal's vertices (or its drop)
-        RuntimeDecals::finishPending(scene);
-        if (!RuntimeDecals::isAlive(handle)){
-            call->fail("The decal was dropped once clipped: no surface in its box faced it, or it covered more than " +
-                       std::to_string(RuntimeDecals::MAX_VERTICES) + " vertices (read_console has which). Make it smaller or aim at a surface.");
-            return;
+        if (!refused.empty()){
+            data["spawn_error"] = refused;
+            text += refused + " ";
+        }else{
+            data["spawned"] = handle;
+            text += "Spawned decal " + std::to_string(handle) + " at " + McpValues::toJson(spawn.point).dump() + ". ";
         }
-        data["spawned"] = handle;
-        text += "Spawned decal " + std::to_string(handle) + " at " + McpValues::toJson(spawn.point).dump() + ". ";
     }
 
     Json decals = Json::array();

@@ -1024,6 +1024,35 @@ struct RenderSystem::FogLook{
     FogResolve view;
 };
 
+// the Post-processing Volumes' state beside the frame's resolve (RenderSystem.h postVolumeRender,
+// scene-rendering-controls R5, R8): a view drawn through another camera than the frame's
+// resolves there and bakes its own colour LUTs, throttled as the frame's, so two views of one
+// scene never rebake one LUT back and forth
+struct RenderSystem::PostVolumeRender{
+    // what the applied pass set holds of the volumes (their ticked fields)
+    PostFieldSet fields;
+    struct View{
+        std::unique_ptr<PostProcessingResolve> resolve;
+        Entity camera = NULL_ENTITY;
+        bool drawn = false;
+        // drawn since the frame's last resolve (a view no longer drawn holds no bake back)
+        bool recent = false;
+        // drawn at the frame's camera position: the frame's resolve and LUTs served it
+        bool frameShared = false;
+        TextureRender tailLut;
+        int tailLutSize = 0;
+        TextureRender gradeLut;
+        int gradeLutSize = 0;
+        float tailShaper = 1.0f;
+        std::array<float, 20> bakedInputs{};
+        double lastBake = 0.0;
+        bool bakedResolved = false;
+        // the postApplyRevision its LUTs were baked for (0: never)
+        uint32_t bakedRevision = 0;
+    };
+    std::unordered_map<uint32_t, View> views;
+};
+
 RenderSystem::RenderSystem(Scene* scene): SubSystem(scene), atmosphere(this){
     instanceViewsDirty = true;
     signature.set(scene->getComponentId<Transform>());
@@ -1266,6 +1295,8 @@ void RenderSystem::destroy(){
     passPostColorLut = nullptr;
     postGradeLut.destroyTexture();
     postGradeLutSize = 0;
+    // the views' own LUTs (Post-processing Volumes), baked again on their next draw
+    releasePostVolumeViews();
     postProcessingDirty = true;
     // scene inputs: the targets, the copy, and who reads them (loaded again with the scene)
     releaseSceneInputTargets(primaryView, true);
@@ -5607,15 +5638,10 @@ void RenderSystem::applyPostProcessing(){
         return;
     postProcessingDirty = false;
 
-    const PostProcessingSettings& settings = scene->getPostProcessing();
-    // the user's LUT, read once per path through the shared cache (a missing or malformed one
-    // is logged and left out); its stage decides whether it changes the curve or the grade
-    const std::string lutPath = (settings.colorGradingEnabled && settings.lutContribution > 0.0f) ? settings.lutTexture.path : std::string();
-    if (lutPath != postLutPath || settings.lutFlipGreen != postLutFlipGreen){
-        postLutPath = lutPath;
-        postLutFlipGreen = settings.lutFlipGreen;
-        postLut = getCachedColorLut(lutPath, postLutFlipGreen);
-    }
+    // the pass set's settings: the scene's, with what its Post-processing Volumes turn on (R3, D2)
+    // and the user's LUT they load, read first (its stage gates the curve and the grade)
+    refreshPostLut(postPassBase());
+    const PostProcessingSettings settings = postPassBase();
     // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
     // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
     // edge, S51 R8); the scale its settings give still applies
@@ -5676,6 +5702,7 @@ void RenderSystem::applyPostProcessing(){
         postColorReloadPending = true;
     }
     postTiers = tiers;
+    postApplyRevision++;
     // the new uber variant (built: see above) replaces the loaded one now, with these tiers
     if (tiers.uber)
         loadUber(tiers.uberFeatures);
@@ -5687,8 +5714,61 @@ const PostProcessingSettings& RenderSystem::postSettings() const{
     return scene->getPostProcessing();
 }
 
-const PostProcessingResolve* RenderSystem::getPostProcessingResolve() const{
-    return postResolveActive ? framePostProcessing.get() : nullptr;
+const PostProcessingResolve* RenderSystem::getPostProcessingResolve(uint32_t viewId) const{
+    if (!postResolveActive || !framePostProcessing)
+        return nullptr;
+    if (viewId == 0)
+        return framePostProcessing.get();
+    if (!postVolumeRender)
+        return nullptr;
+    const auto it = postVolumeRender->views.find(viewId);
+    if (it == postVolumeRender->views.end() || !it->second.drawn)
+        return nullptr;
+    return it->second.frameShared ? framePostProcessing.get() : it->second.resolve.get();
+}
+
+const PostProcessingResolve* RenderSystem::findPostProcessingResolve(Entity camera) const{
+    if (!postResolveActive || !framePostProcessing || camera == NULL_ENTITY)
+        return nullptr;
+    if (postResolveFrameCamera == camera)
+        return framePostProcessing.get();
+    if (!postVolumeRender)
+        return nullptr;
+    for (const auto& [viewId, view] : postVolumeRender->views){
+        if (view.drawn && view.camera == camera)
+            return view.frameShared ? framePostProcessing.get() : view.resolve.get();
+    }
+    return nullptr;
+}
+
+void RenderSystem::keepPostProcessingResolve(uint32_t viewId){
+    if (!postResolveActive || !framePostProcessing || !postVolumeRender || viewId == 0)
+        return;
+    PostVolumeRender::View& view = postVolumeRender->views[viewId];
+    if (!view.resolve)
+        view.resolve = std::make_unique<PostProcessingResolve>();
+    *view.resolve = *framePostProcessing;
+    view.camera = postResolveFrameCamera;
+    view.drawn = true;
+    view.frameShared = false;
+}
+
+PostProcessingSettings RenderSystem::postPassBase() const{
+    if (!postVolumeRender || postVolumeRender->fields.none())
+        return scene->getPostProcessing();
+    return postPassSettings(scene->getPostProcessing(), postVolumeRender->fields, postLut.get());
+}
+
+bool RenderSystem::refreshPostLut(const PostProcessingSettings& settings){
+    // the user's LUT, read once per path through the shared cache (a missing or malformed one
+    // is logged and left out); its stage decides whether it changes the curve or the grade
+    const std::string lutPath = (settings.colorGradingEnabled && settings.lutContribution > 0.0f) ? settings.lutTexture.path : std::string();
+    if (lutPath == postLutPath && settings.lutFlipGreen == postLutFlipGreen)
+        return false;
+    postLutPath = lutPath;
+    postLutFlipGreen = settings.lutFlipGreen;
+    postLut = getCachedColorLut(lutPath, postLutFlipGreen);
+    return true;
 }
 
 std::array<float, 20> RenderSystem::postLutInputs(const PostProcessingSettings& settings){
@@ -5701,6 +5781,24 @@ std::array<float, 20> RenderSystem::postLutInputs(const PostProcessingSettings& 
 
 bool RenderSystem::isPostLutCurrent() const{
     return postLutInputs(postSettings()) == postLutBakedInputs;
+}
+
+bool RenderSystem::isPostLutSettled(){
+    if (!postResolveActive && !postLutBakedResolved)
+        return true;
+    const bool tail = postTiers.tailColor && postTailLut.isCreated();
+    const bool grade = (postTiers.uberFeatures & UBER_LUT) && postGradeLut.isCreated();
+    if ((tail || grade) && !isPostLutCurrent())
+        return false;
+    if (!postResolveActive || !postVolumeRender)
+        return true;
+    for (auto& [viewId, view] : postVolumeRender->views){
+        if (!view.recent || view.frameShared || !view.resolve || (!view.tailLut.isCreated() && !view.gradeLut.isCreated()))
+            continue;
+        if (postLutInputs(view.resolve->resolved) != view.bakedInputs)
+            return false;
+    }
+    return true;
 }
 
 double RenderSystem::postLutNow() const{
@@ -5718,18 +5816,122 @@ void RenderSystem::markPostLutBaked(){
     postLutBakeCount++;
 }
 
+void RenderSystem::releasePostVolumeViews(){
+    if (!postVolumeRender)
+        return;
+    for (auto& [viewId, view] : postVolumeRender->views){
+        view.tailLut.destroyTexture();
+        view.gradeLut.destroyTexture();
+    }
+    postVolumeRender->views.clear();
+}
+
 void RenderSystem::resolvePostProcessingVolumes(){
     postResolveActive = false;
-    // no volume with a profile: no resolve (R48)
-    if (!PostProcessingScene::needsResolve(scene))
+    // no volume with a profile: no resolve (R48); the pass set lets go of what the volumes held
+    if (!PostProcessingScene::needsResolve(scene)){
+        if (postVolumeRender){
+            if (postVolumeRender->fields.any())
+                postProcessingDirty = true;
+            releasePostVolumeViews();
+            postVolumeRender.reset();
+        }
         return;
+    }
     if (!framePostProcessing)
         framePostProcessing = std::make_unique<PostProcessingResolve>();
-    // one resolve point, the main camera (D3): the Game view, the player and the Scene view show it
-    const Vector3 camera = postResolveCamera != NULL_ENTITY && scene->isEntityCreated(postResolveCamera)
-                         ? FogScene::cameraPosition(scene, postResolveCamera) : FogScene::mainCameraPosition(scene);
-    postResolveActive = PostProcessingScene::resolve(scene, scene->getPostProcessing(), camera,
-                                                     *framePostProcessing, postLut.get());
+    if (!postVolumeRender)
+        postVolumeRender = std::make_unique<PostVolumeRender>();
+    for (auto& [viewId, view] : postVolumeRender->views)
+        view.recent = false;
+    // the frame's camera (D3): the game's in Play and players, the Scene view's at edit time; a
+    // view drawn through another camera resolves at its own (beginViewPostProcessing, R5)
+    postResolveFrameCamera = scene->getCamera();
+    const Vector3 camera = FogScene::mainCameraPosition(scene);
+    // the LUT the pass set loads gates the resolve: read before it, so a new path gates this frame
+    // (and the pass set applies again with it)
+    if (refreshPostLut(postPassBase()))
+        postProcessingDirty = true;
+    PostProcessingScene::resolve(scene, scene->getPostProcessing(), camera, *framePostProcessing, postLut.get());
+    // a volume or profile came, went or ticked other fields: the pass set applies again once
+    // (applyPostProcessing, next), never as the camera moves
+    if (framePostProcessing->volumeFields != postVolumeRender->fields){
+        postVolumeRender->fields = framePostProcessing->volumeFields;
+        postProcessingDirty = true;
+        if (refreshPostLut(postPassBase()))
+            PostProcessingScene::resolve(scene, scene->getPostProcessing(), camera, *framePostProcessing, postLut.get());
+    }
+    // with volumes the passes read the resolve, also where none weighs anything: it holds the
+    // effects the volumes turned on (R3)
+    postResolveActive = true;
+}
+
+void RenderSystem::resolvePostProcessingAtCamera(){
+    if (!postResolveActive || !framePostProcessing)
+        return;
+    // the pass set stays (the volumes and their fields have not changed since this frame's
+    // resolve); only a camera that moved resolves again
+    postResolveFrameCamera = scene->getCamera();
+    const Vector3 camera = FogScene::mainCameraPosition(scene);
+    if (camera != framePostProcessing->camera)
+        PostProcessingScene::resolve(scene, scene->getPostProcessing(), camera, *framePostProcessing, postLut.get());
+}
+
+void RenderSystem::swapViewPostProcessing(uint32_t viewId){
+    PostVolumeRender::View& view = postVolumeRender->views[viewId];
+    std::swap(framePostProcessing, view.resolve);
+    std::swap(postTailLut, view.tailLut);
+    std::swap(postTailLutSize, view.tailLutSize);
+    std::swap(postGradeLut, view.gradeLut);
+    std::swap(postGradeLutSize, view.gradeLutSize);
+    std::swap(postTailShaper, view.tailShaper);
+    std::swap(postLutBakedInputs, view.bakedInputs);
+    std::swap(postLutLastBake, view.lastBake);
+    std::swap(postLutBakedResolved, view.bakedResolved);
+    // the clear colour the linear store finds for the tail LUT (ssrStoredClearColor) is the other LUT's
+    postTailLutVersion++;
+}
+
+bool RenderSystem::beginViewPostProcessing(uint32_t viewId, Entity camera, const Vector3& position){
+    if (!postResolveActive || !framePostProcessing || !postVolumeRender || viewId == 0)
+        return false;
+    PostVolumeRender::View& view = postVolumeRender->views[viewId];
+    view.camera = camera;
+    view.drawn = true;
+    view.recent = true;
+    // through the frame's camera position: the frame's resolve and LUTs are this view's
+    view.frameShared = position == framePostProcessing->camera;
+    if (view.frameShared)
+        return false;
+    if (!view.resolve)
+        view.resolve = std::make_unique<PostProcessingResolve>();
+    PostProcessingScene::resolve(scene, scene->getPostProcessing(), position, *view.resolve, postLut.get());
+    swapViewPostProcessing(viewId);
+    // the view's own LUTs: made on its first draw and for a new pass set, else rebaked at most
+    // 15 times a second while its values move (R8), as the frame's
+    if (!Engine::isViewLoaded())
+        return true;
+    const bool tail = postTiers.tailColor;
+    const bool grade = (postTiers.uberFeatures & UBER_LUT) != 0;
+    const bool stale = view.bakedRevision != postApplyRevision || (tail && !postTailLut.isCreated()) ||
+                       (grade && !postGradeLut.isCreated());
+    if (!stale && ((!tail && !grade) || isPostLutCurrent()))
+        return true;
+    constexpr double minInterval = 1.0 / 15.0;
+    const double now = postLutNow();
+    if (!stale && now >= postLutLastBake && now - postLutLastBake < minInterval)
+        return true;
+    if (tail)
+        bakePostColorLut(postTailLut, postTailLutSize, postTiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
+    if (grade)
+        bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
+    markPostLutBaked();
+    view.bakedRevision = postApplyRevision;
+    return true;
+}
+
+void RenderSystem::endViewPostProcessing(uint32_t viewId){
+    swapViewPostProcessing(viewId);
 }
 
 void RenderSystem::updatePostLutThrottle(){
@@ -6561,10 +6763,13 @@ void RenderSystem::fillDepthOfField(const CameraComponent& camera, TextureRender
     const Vector4 at0 = inverse * Vector4(0.0f, 0.0f, 0.0f, 1.0f);
     const Vector4 at1 = inverse * Vector4(0.0f, 0.0f, 1.0f, 1.0f);
     fs_dof.depthZ = Vector4(at1.z - at0.z, at0.z, at1.w - at0.w, at0.w);
-    // no depth: a falloff of nothing, no blur anywhere
+    // no depth: a falloff of nothing, no blur anywhere; one a Post-processing Volume turned on
+    // reaches as far as its weight (scene-rendering-controls R3: none outside the volume)
     const float falloff = std::max(settings.depthOfFieldFalloff, 0.01f);
+    const PostProcessingResolve* resolve = getPostProcessingResolve();
+    const float amount = resolve ? std::clamp(resolve->depthOfFieldAmount, 0.0f, 1.0f) : 1.0f;
     fs_dof.focus = Vector4(std::max(settings.depthOfFieldFocusDistance, 0.0f), 0.5f * std::max(settings.depthOfFieldFocusRange, 0.0f),
-                           depth ? 1.0f / falloff : 0.0f, settings.depthOfFieldNearBlur ? 1.0f : 0.0f);
+                           depth ? amount / falloff : 0.0f, settings.depthOfFieldNearBlur ? 1.0f : 0.0f);
 }
 
 bool RenderSystem::renderHalationChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
@@ -11331,6 +11536,7 @@ ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int subme
             Log::warn("The %s Draw Mode's variant %s did not build; '%s' draws shaded in it", modeName,
                       ShaderPool::getShaderStr(ShaderType::MESH, properties, view.shaderId).c_str(), scene->getEntityName(entity).c_str());
             view.refused = true;
+            view.reason = "its view variant did not build";
         }
         return nullptr;
     }
@@ -11339,6 +11545,7 @@ ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int subme
             Log::warn("The %s Draw Mode's variant %s binds other slots than its base; '%s' draws shaded in it", modeName,
                       ShaderPool::getShaderStr(ShaderType::MESH, properties, view.shaderId).c_str(), scene->getEntityName(entity).c_str());
             view.refused = true;
+            view.reason = "its view variant binds other slots than its base";
             return nullptr;
         }
         view.checked = true;
@@ -11361,6 +11568,7 @@ void RenderSystem::releaseViewVariants(){
         }
     }
     viewVariants.clear();
+    viewVariantOitEntities.clear();
     // (a fork edited meanwhile is read again next time)
     materialChannelHooks.clear();
 }
@@ -11394,9 +11602,29 @@ void RenderSystem::setValidateAlbedoRange(float minLuminance, float maxLuminance
     validateAlbedoMax = std::clamp(maxLuminance, 0.0f, 1.0f);
 }
 
+std::vector<std::string> RenderSystem::getViewVariantsDrawnShaded() const{
+    std::vector<std::string> names;
+#ifdef JE_VIEW_DRAW_MODES
+    for (const auto& [key, view] : viewVariants){
+        const Entity entity = (Entity)(key >> 8);
+        if (view.refused && scene->isEntityCreated(entity))
+            names.push_back(scene->getEntityName(entity) + ": " + (view.reason ? view.reason : "its view variant cannot be made"));
+    }
+    for (Entity entity : viewVariantOitEntities){
+        if (scene->isEntityCreated(entity))
+            names.push_back(scene->getEntityName(entity) + ": an Order Independent transparency draw has no view variant");
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+#endif
+    return names;
+}
+
 std::vector<std::string> RenderSystem::getMaterialChannelStandIns(){
     std::vector<std::string> names;
 #ifdef JE_VIEW_DRAW_MODES
+    // (read again on each ask: a fork that gained the hook since is no stand-in)
+    materialChannelHooks.clear();
     auto meshes = scene->getComponentArray<MeshComponent>();
     for (size_t m = 0; m < meshes->size(); m++){
         const MeshComponent& mesh = meshes->getComponentFromIndex(m);
@@ -12059,6 +12287,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             // made, or when it cannot be: an OIT draw has none)
             ShaderRender* viewShader = nullptr;
 #ifdef JE_VIEW_DRAW_MODES
+            if (materialView && oitDraw)
+                viewVariantOitEntities.insert(entity);
             if (materialView && !oitDraw)
                 viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getMaterialChannelViewProperties(materialChannelOf(drawMode)), "material channel");
             else if (vertexColorView && !oitDraw)
@@ -18895,7 +19125,11 @@ void RenderSystem::prepareRenderTextureCameras(){
         RenderTextureCameraState& state = rttCameraStates[entity];
         state.seenFrame = rttFrame;
         const bool consumed = state.lastConsumerFrame != 0 && state.lastConsumerFrame + 1 >= rttFrame;
-        state.framesWithoutConsumer = consumed ? 0 : state.framesWithoutConsumer + 1;
+        // (frames it renders for nothing: not while it is off, nor while a shader global shows it,
+        // which no draw stamps)
+        const bool idle = camera.enabled && scene->isEntityActiveInHierarchy(entity) && !consumed &&
+                          !ShaderGlobals::bindsFramebuffer(camera.framebuffer);
+        state.framesWithoutConsumer = idle ? state.framesWithoutConsumer + 1 : 0;
         rttConsumerTargets.push_back({camera.framebuffer, &state});
 
         const char* skipReason = nullptr;
@@ -18914,11 +19148,13 @@ void RenderSystem::prepareRenderTextureCameras(){
                     }
                     break;
                 case CameraUpdateMode::INTERVAL:
-                    if (state.hasRendered && rttSceneTime - state.lastRenderTime + 1e-6 < (double)std::max(camera.updateInterval, 0.0f))
+                    if (state.hasRendered && rttTime - state.lastRenderTime + 1e-6 < (double)std::max(camera.updateInterval, 0.0f))
                         skipReason = "interval";
                     break;
                 case CameraUpdateMode::VIA_SCRIPTING:
-                    skipReason = "not_requested";
+                    // (once at first: what shows it never samples an empty target)
+                    if (state.hasRendered)
+                        skipReason = "not_requested";
                     break;
             }
         }
@@ -18929,10 +19165,10 @@ void RenderSystem::prepareRenderTextureCameras(){
             // other render starts it again
             const double interval = (double)std::max(camera.updateInterval, 0.0f);
             const bool beat = camera.updateMode == CameraUpdateMode::INTERVAL && !requested && state.hasRendered;
-            if (beat && rttSceneTime - state.lastRenderTime < 2.0 * interval)
+            if (beat && rttTime - state.lastRenderTime < 2.0 * interval)
                 state.lastRenderTime += interval;
             else
-                state.lastRenderTime = rttSceneTime;
+                state.lastRenderTime = rttTime;
             state.hasRendered = true;
         }
 
@@ -18962,7 +19198,7 @@ void RenderSystem::prepareRenderTextureCameras(){
         if (state.renderNow && row.skipReason){
             // a When Visible camera the pre-test found shown
             row.skipReason = nullptr;
-            state.lastRenderTime = rttSceneTime;
+            state.lastRenderTime = rttTime;
         }
         row.rendered = state.renderNow;
     }
@@ -20285,9 +20521,8 @@ void RenderSystem::update(double dt){
     // bakes below read; the pass set stays the scene's settings'
     resolvePostProcessingVolumes();
     // changed post-processing settings: LUT bakes and the variant bit the objects load with below
+    // (the volumes' values follow the camera after the transforms: resolvePostProcessingAtCamera)
     applyPostProcessing();
-    // a volume moving the LUT inputs: throttled rebakes (R8)
-    updatePostLutThrottle();
     // S100: Cavity's depth programs and its draw follow the scene's settings
     updateCavity();
     // #78: the background's vignette and dither under the in-shader colour
@@ -20345,8 +20580,15 @@ void RenderSystem::update(double dt){
     updateVertexAnimations();
 
     updateReflectionProbes(dt);
-    // the Interval Update Mode's clock: scene time, as the Reflection Probes' (time scale applies)
-    rttSceneTime += dt;
+    // the Interval Update Mode's clock: unscaled real time (a monitor keeps its beat at edit time,
+    // behind a pause menu at time scale 0 and while Play is paused), or a test's clock
+    if (!rttCameraStates.empty() || hasMultipleCameras){
+        const double now = rttClock ? rttClock()
+                                    : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (rttLastClock >= 0.0 && now > rttLastClock)
+            rttTime += now - rttLastClock;
+        rttLastClock = now;
+    }
 
     // the readers loading this frame count from now: what every mesh loads with below (a depth
     // program for the scene depth) and the scene camera's pipelines (offscreen for a colour
@@ -20611,6 +20853,10 @@ void RenderSystem::update(double dt){
     // the fog's blends run on game time (FogScene::blendTo)
     FogScene::advance(scene, dt);
     loadAndProcessFog();
+    // the Post-processing Volumes at the camera's place this frame (the transforms above moved
+    // it), as the fog just was, then R8's throttled rebakes of the values the passes read
+    resolvePostProcessingAtCamera();
+    updatePostLutThrottle();
     // the atmosphere (height fog, volumetric fog and clouds): the fogged mesh variants carry the
     // height fog (chosen by u_fs_heightFog), and the volumetric passes need depth programs on
     // every opaque mesh
@@ -24987,6 +25233,8 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     FogComponent* viewFog = viewFogLook(cameraTransform.worldPosition);
     if (viewFog != frameFog)
         applyFogLook(viewFog);
+    // so does a Post-processing Volume: the view reads its own resolve and colour LUTs (R5)
+    const bool viewPost = desc.postProcessing && beginViewPostProcessing(viewId, viewCamera, cameraTransform.worldPosition);
 
     CameraPass pass;
     pass.camera = &camera;
@@ -24997,6 +25245,8 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     pass.terrainView = view.sharesPrimaryCamera ? 0 : TERRAIN_PASS_VIEW;
     renderCameraPass(pass);
     atmosphere.endFrame();
+    if (viewPost)
+        endViewPostProcessing(viewId);
     if (viewFog != frameFog)
         applyFogLook(frameFog);
 

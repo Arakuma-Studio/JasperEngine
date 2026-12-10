@@ -25,6 +25,7 @@
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
 #include "render/FogResolve.h"
+#include "render/PostProcessingResolve.h"
 #include "render/RuntimeDecals.h"
 #include "object/TerrainEdit.h"
 #include "object/VisualEffect.h"
@@ -5228,7 +5229,8 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     // may play; none in a project without one (R57)
     const std::vector<fs::path> effects = findProjectFiles([](const std::string& path) { return fs::path(path).extension() == ".vfx"; });
     if (!effects.empty()) {
-        const bool postColor = RenderSystem::getPostProcessingTiers(sceneProject->scene->getPostProcessing()).tailColor;
+        // (with what the scene's Post-processing Volumes turn on, as the renderer's pass set)
+        const bool postColor = RenderSystem::getPostProcessingTiers(PostProcessingScene::passSettings(sceneProject->scene)).tailColor;
         for (const fs::path& effect : effects) {
             std::ifstream file(getProjectPath() / effect, std::ios::binary);
             if (!file) {
@@ -12313,6 +12315,8 @@ void editor::Project::retireReplacedRuntimeScenes() {
             }
             scene->getSystem<AudioSystem>()->stopSceneSounds();
             ObjectManager::forgetScene(scene);
+            // R39: an unloaded scene's runtime decals go now, as a player's deleted scene takes them
+            RuntimeDecals::clear(scene);
             // the unload ran their onDisable and onDestroy: this releases the instances
             if (conector.isLibraryConnected()) {
                 conector.cleanup(scene);

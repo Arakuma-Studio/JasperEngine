@@ -33,6 +33,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <functional>
 #include <vector>
 
 namespace RenderTextureCameraGpuTest_cpp {
@@ -232,27 +233,87 @@ TEST_F(RenderTextureCameraGpu, WhenVisibleAsAShaderGlobalRendersEachFrame){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-TEST_F(RenderTextureCameraGpu, IntervalRendersEveryUpdateIntervalOfSceneTime){
+namespace {
+
+    // the frames of 20 at which an Interval camera of 0.5 s rendered, its clock 0.1 s a frame
+    std::vector<int> renderTextureIntervalFrames(RenderSystem& render, const std::function<std::vector<int>(int)>& passesOverFrames){
+        render.setRenderTextureClock([t = 0.0]() mutable { return t += 0.1; });
+        // (21 frames: the clock's first reading only starts it, 20 steps of 0.1 s follow)
+        const std::vector<int> passes = passesOverFrames(21);
+        std::vector<int> rendered;
+        for (int i = 0; i < (int)passes.size(); i++){
+            EXPECT_LE(passes[i], 1);
+            if (passes[i] == 1)
+                rendered.push_back(i);
+        }
+        return rendered;
+    }
+
+}
+
+// R18: unscaled time (the Interval clock is not the scene's dt), so the beat holds at edit time and
+// behind a pause menu at time scale 0
+TEST_F(RenderTextureCameraGpu, IntervalRendersEveryUpdateIntervalOfUnscaledTime){
     JASPER_REQUIRE_GPU();
     loaded();
-    Engine::setFixedDeltatime(0.1);
     monitorCamera.setUpdateMode(CameraUpdateMode::INTERVAL);
     monitorCamera.setUpdateInterval(0.5f);
     GpuEnvironment::drawFrames(1);
-    const std::vector<int> passes = passesOverFrames(20);
-    std::vector<int> rendered;
-    for (int i = 0; i < (int)passes.size(); i++){
-        EXPECT_LE(passes[i], 1);
-        if (passes[i] == 1)
-            rendered.push_back(i);
-    }
-    ASSERT_EQ(rendered.size(), 4u) << "2 s of scene time at 0.5 s";
+    auto frames = [this](int n){ return passesOverFrames(n); };
+    std::vector<int> rendered = renderTextureIntervalFrames(render(), frames);
+    ASSERT_EQ(rendered.size(), 4u) << "2 s at 0.5 s";
     for (size_t i = 1; i < rendered.size(); i++)
         EXPECT_EQ(rendered[i] - rendered[i - 1], 5) << "a render every 5 frames of 0.1 s";
     GpuEnvironment::drawFrames(1);
     if (cameraTexturePasses() == 0){
         EXPECT_EQ(skipReason(), "interval");
     }
+
+    // time scale 0 (a pause menu): the game's clock stands still, the monitor's beat does not
+    Engine::setTimeScale(0.0f);
+    rendered = renderTextureIntervalFrames(render(), frames);
+    Engine::setTimeScale(1.0f);
+    EXPECT_EQ(rendered.size(), 4u) << "at time scale 0 the Interval camera keeps rendering";
+    render().setRenderTextureClock(nullptr);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R19: a Via Scripting camera renders once before its first render(), then waits for it
+TEST_F(RenderTextureCameraGpu, ViaScriptingRendersOnceBeforeItsFirstRender){
+    JASPER_REQUIRE_GPU();
+    monitorCamera.setUpdateMode(CameraUpdateMode::VIA_SCRIPTING);
+    // from its very first frame: one render (its target holds an image), then none
+    const std::vector<int> first = passesOverFrames(6);
+    int renders = 0;
+    for (int passes : first)
+        renders += passes;
+    EXPECT_EQ(renders, 1) << "one render before the first render()";
+    EXPECT_EQ(first.front(), 1) << "on its first frame";
+    loaded();
+    EXPECT_EQ(passesOverFrames(3), std::vector<int>({0, 0, 0}));
+    EXPECT_EQ(skipReason(), "not_requested");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R22: a disabled camera, or one a shader global shows, is no idle camera for the hint
+TEST_F(RenderTextureCameraGpu, FramesWithoutConsumerSkipOffAndGlobalCameras){
+    JASPER_REQUIRE_GPU();
+    loaded();
+    monitor.setPosition(0.0f, 0.0f, 40.0f);
+    passesOverFrames(3);
+    ASSERT_NE(stats(), nullptr);
+    EXPECT_GE(stats()->framesWithoutConsumer, 2u) << "nothing shows it: idle frames count";
+    monitorCamera.setEnabled(false);
+    passesOverFrames(2);
+    EXPECT_EQ(stats()->framesWithoutConsumer, 0u) << "a disabled camera renders nothing: no idle frames";
+    monitorCamera.setEnabled(true);
+    const int id = ShaderGlobals::propertyToID("_RenderTextureCameraGpuIdle");
+    Texture texture;
+    texture.setFramebuffer(monitorCamera.getFramebuffer());
+    ASSERT_TRUE(ShaderGlobals::setTexture(id, texture));
+    passesOverFrames(2);
+    EXPECT_EQ(stats()->framesWithoutConsumer, 0u) << "a shader global may show it on any draw";
+    ShaderGlobals::clearTexture(id);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

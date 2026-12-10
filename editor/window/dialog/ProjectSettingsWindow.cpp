@@ -7137,6 +7137,9 @@ bool ProjectSettingsWindow::applySettings() {
         m_project->getProjectCommandHistory()->addCommand(command);
     }
     m_project->setParticleQaSettings(m_particleQa);
+    // (the Validate Albedo range keeps its minimum under its maximum: dragged past, they swap)
+    if (m_procMatQa.validateAlbedoMin > m_procMatQa.validateAlbedoMax)
+        std::swap(m_procMatQa.validateAlbedoMin, m_procMatQa.validateAlbedoMax);
     m_project->setProcMatQaSettings(m_procMatQa);
     m_project->setVfxQaSettings(m_vfxQa);
     m_project->setVfxReduceFlashing(m_vfxReduceFlashing);

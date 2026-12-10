@@ -118,8 +118,9 @@ budgets are checked by the `UberBudget` unit test.
 A Post-processing Volume (GameObject > Effects > Post-processing Volume; Add Component > Effects;
 `create_entity {type: "post_processing_volume"}`) gives one place its own look: a cave darker, an
 underwater blue. It blends its profile's ticked fields over the scene's `post_processing` by
-where the game camera is, as Fog Zones blend fog. Use it, not `set_scene_settings`, when the look
-must change in one place only; a script tweens its `weight` for a fade.
+where the camera drawing the view is (the Game view's game camera, the Scene view's own camera),
+as Fog Zones blend fog. Use it, not `set_scene_settings`, when the look must change in one place
+only; a script tweens its `weight` for a fade.
 
 | Field | Meaning |
 |---|---|
@@ -143,25 +144,45 @@ What a volume can change:
 
 - **Blendable**: the number and colour fields (exposure, temperature, contrast, lift/gamma/gain,
   intensities, thresholds, tints, radii...), lerped by the volume's weight.
-- **Scene only**: every on/off switch, enum, integer and asset field (`bloom_enabled`, `tonemap`,
-  `lut_texture`, `palette`...), `render_scale`, `msaa_samples` and dynamic resolution. A profile
-  may hold one (a hand edit, `set`); it is ignored, and the tools' `next` says so: a volume never
-  changes which passes run, so a blend never compiles a shader mid-game.
-- **Effect off in the scene**: a volume's value for an effect the scene's settings leave off has
-  no effect (`next` names the effect). Turn the effect on in the scene's settings at a small
-  strength (vignette intensity 0.01, a tone mapping curve for exposure) and let the volumes
-  raise it. An effect the scene has on keeps a strength above zero while a volume blends it.
+- **Turned on by the volume**: an effect's switch ticked on (`bloom_enabled: true`,
+  `crt_enabled: true`...) or its strength ticked (exposure, a grade field, LUT contribution when
+  the scene names a LUT, an intensity, pixelate size, gate weave, a CRT or Cavity amount, blur
+  intensity or radius, a depth of field distance) turns the effect on in the whole scene, even
+  where the scene's settings leave it off: outside the volume it runs at a neutral strength that
+  draws nothing (intensities 0, pixelate size 1, CRT's and Cavity's amounts 0, VHS at 0 with its
+  wobble and tracking still, Glitch at 0, depth of field reaching nothing), inside it blends from
+  there to the profile's values (a switch alone: the effect's defaults). A cave with exposure -2
+  and vignette 0.4 darkens a new scene's frame inside only. Leave the scene's settings off.
+- **Scene only**: modes, enums, integers and assets (`tonemap`, `film_grain_type`, `lut_texture`,
+  `palette`...), the switches of effects with no strength (`fxaa_enabled`, `dither_enabled`),
+  `render_scale`, `msaa_samples` and dynamic resolution, and a switch ticked off (a volume turns an
+  effect on, never off). A profile may hold one (a hand edit, `set`); it is ignored, and the
+  tools' `next` says so.
+- **Never turned on by a volume**: Palette Quantize (a palette has no neutral: the frame onto it is
+  never the frame), and VHS over a scene running FXAA or sharpen (VHS turns them off). A volume's
+  value for such an effect the scene leaves off has no effect (`next` names it). A scripted
+  `PixelFX.glitch` burst shows wherever a volume keeps Glitch's pass.
 
-`get_post_processing_status` lists `volumes` (those weighing anything at the game camera:
-entity, name, shape, priority, weight, profile) and, with `resolved: true`, every blendable
-field's `value` and `source` (`scene` or `volume:<entity>`). The Scene view shows the look at the
-game camera, not at the Scene view's camera.
+The passes a scene runs are fixed by its settings and what its volumes turn on, wherever the
+camera is: a blend never compiles a shader or adds a pass mid-game. Adding, removing or
+re-profiling a volume changes them once.
 
-Cost: none without a volume. With volumes, one CPU blend per frame (well under 0.1 ms for 16) and,
-while exposure, grading or monochrome values change, the colour LUT is baked again at most 15
-times a second, the exact final values within 100 ms of the camera stopping. Every other blended
-value is a uniform. Lua: `PostProcessingVolume(scene, entity)` and `scene.resolvedPostProcessing`
-(lua-api.md).
+`get_post_processing_status` reports the Game view's camera: `volumes` (those weighing anything
+there: entity, name, shape, priority, weight, profile), `volume_passes` (the effects the volumes
+keep running that the scene's settings leave off) and, with `resolved: true`, every blendable
+field's `value` and `source` (`scene` or `volume:<entity>`) with `resolved_at` (the camera, its
+position, and `drawn`: false while the view has not drawn that place yet). The Scene view resolves
+at its own camera; the volume's Inspector shows its Weight now there at edit time, at the game
+camera in Play.
+
+Cost: none without a volume. With volumes, one CPU blend per frame and per extra view (well under
+0.1 ms for 16 volumes) and, while exposure, grading or monochrome values change, the colour LUT is
+baked again at most 15 times a second per view, the exact final values within 100 ms of the camera
+stopping. Every other blended value is a uniform. The effects in `volume_passes` cost their passes
+in the whole scene, also while the camera is outside every volume (`next` says so): an exposure or
+grade field keeps the in-shader colour LUT, an intensity its uber pass feature, bloom, blur and
+depth of field their chains, Cavity its draw and the depth pre-pass.
+Lua: `PostProcessingVolume(scene, entity)` and `scene.resolvedPostProcessing` (lua-api.md).
 
 ## Limits
 

@@ -21,6 +21,8 @@
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
+#include "object/Terrain.h"
+#include "component/TerrainComponent.h"
 #include "pool/TextureDataPool.h"
 #include "render/ViewDrawMode.h"
 #include "subsystem/RenderSystem.h"
@@ -336,6 +338,58 @@ TEST_F(MaterialChannelViewGpu, MipmapsBlueNearRedFar){
     ASSERT_TRUE(settle());
     pixel = centre();
     EXPECT_GT(pixel.r, pixel.b + 60) << "minified: red " << mcvText(pixel);
+
+    // an unlit wall without a texture (its base texture the 1x1 stand-in) close up: neutral grey,
+    // not "could be larger"
+    farWall.setEnabled(false);
+    Primitive unlitWall(&scene);
+    unlitWall.createWall(2.0f, 2.0f);
+    unlitWall.setColor(0.5f, 0.5f, 0.5f);
+    unlitWall.setReceiveLights(false);
+    ASSERT_TRUE(settle());
+    pixel = centre();
+    EXPECT_LT(std::abs(pixel.r - pixel.b), 12) << "untextured unlit: grey " << mcvText(pixel);
+    EXPECT_NEAR(pixel.g, 128, 20) << "untextured unlit: mid grey " << mcvText(pixel);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R26, R27: a Terrain (drawn by the Lit path) shows its own values: its colour as Albedo, its flat
+// surface's normal straight up; Mipmaps judges a base colour texture, which a terrain's layers are
+// not, so it draws the untextured mid grey
+TEST_F(MaterialChannelViewGpu, TerrainShowsItsValues){
+    JASPER_REQUIRE_GPU();
+    camera.setPosition(0.0f, 8.0f, 0.01f);
+    camera.setTarget(0.0f, 0.0f, 0.0f);
+    std::vector<uint8_t> heights((size_t)65 * 65, 0);
+    Terrain terrain(&scene);
+    terrain.setSize(64.0f);
+    terrain.setMaxHeight(1.0f);
+    terrain.setColor(0.4f, 0.5f, 0.3f);
+    TerrainComponent& component = scene.getComponent<TerrainComponent>(terrain.getEntity());
+    component.heightMap.setData("mcv-terrain-height", TextureData(65, 65, (unsigned int)heights.size(), ColorFormat::RED, 1, heights.data()));
+    component.heightMap.setReleaseDataAfterLoad(false);
+    component.needUpdateTexture = true;
+    component.needUpdateTerrain = true;
+
+    render().setDrawMode(ViewDrawMode::ALBEDO);
+    ASSERT_TRUE(settle()) << "the terrain never finished loading";
+    McvPixel albedo = centre();
+    // 0.4, 0.5, 0.3 linear in display values: about 170, 188, 149
+    EXPECT_GT(albedo.g, albedo.b + 15) << "the terrain's colour " << mcvText(albedo);
+    EXPECT_GT(albedo.r, albedo.b + 5) << "the terrain's colour " << mcvText(albedo);
+
+    render().setDrawMode(ViewDrawMode::NORMALS);
+    ASSERT_TRUE(settle());
+    McvPixel normal = centre();
+    EXPECT_NEAR(normal.g, 255, 12) << "up: " << mcvText(normal);
+    EXPECT_NEAR(normal.r, 128, 12) << "up: " << mcvText(normal);
+    EXPECT_NEAR(normal.b, 128, 12) << "up: " << mcvText(normal);
+
+    render().setDrawMode(ViewDrawMode::MIPMAPS);
+    ASSERT_TRUE(settle());
+    McvPixel mip = centre();
+    EXPECT_LT(std::abs(mip.r - mip.b), 12) << "a terrain's layers are not judged: grey " << mcvText(mip);
+    render().setDrawMode(ViewDrawMode::SHADED);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

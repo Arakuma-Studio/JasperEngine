@@ -187,7 +187,7 @@ TEST(PostProcessingProfile, BaseOnlyFieldIsKeptAndReported){
     // ... and says which are the scene's only
     EXPECT_EQ(read.baseOnlyFields(), (std::vector<size_t>{fieldIndex("bloomEnabled"), fieldIndex("renderScale")}));
     EXPECT_EQ(PostFields::baseOnlyWarning(fieldIndex("bloomEnabled")),
-              "bloom_enabled is taken from the scene's settings only: a volume cannot change which passes run");
+              "bloom_enabled is taken from the scene's settings only: a volume blends values, not switches or modes");
 
     // a preset's copy ticks only its non-default blendable fields
     const PostProcessingProfileData copy = PostProcessingProfileData::fromSettings(values, "Copy");

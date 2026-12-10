@@ -181,7 +181,7 @@ cross-fade with a dither for `mesh_lod_cross_fade_duration` seconds (0.5) when
   - `roughness`, `metallic`, `ambient_occlusion`: the value as grey (black 0, white 1).
   - `emission`: the emissive colour.
   - `mipmaps`: blue where the base colour texture could be larger, grey about right, red where it is larger
-    than the view needs; mid grey without a texture.
+    than the view needs; mid grey without a texture, and on Terrain (its layers are not judged).
   - `validate_albedo`: a non-metal albedo too dark red, too bright blue, else its luminance; metals and unlit
     materials dark grey. The range is `set_project_settings` `materials.qa.validate_albedo_min_luminance` (30)
     and `materials.qa.validate_albedo_max_luminance` (240), sRGB 0-255.

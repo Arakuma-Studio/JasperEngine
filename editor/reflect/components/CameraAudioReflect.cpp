@@ -109,11 +109,11 @@ namespace {
         // away from their defaults (a scene saved before them: Every Frame, with shadows)
         JE_FIELD(CameraComponent, updateMode, .enumDesc = &enums::kCameraUpdateMode, .flags = OmitIfDefault, .label = "Update Mode",
                  .tooltip = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its "
-                            "texture, or one showing it comes into view. Interval renders every Interval seconds of scene time. "
+                            "texture, or one showing it comes into view. Interval renders every Interval seconds of real time. "
                             "Via Scripting renders only after camera:render(). A skipped frame keeps the last image.",
                  .group = "Render Target", .visibleIf = &cameraRendersToTexture, .uiOrder = 20),
         JE_FIELD(CameraComponent, updateInterval, .flags = OmitIfDefault, .unit = Unit::Seconds, .min = 0.001f, .label = "Interval",
-                 .tooltip = "Seconds of scene time between renders (time scale applies).", .group = "Render Target",
+                 .tooltip = "Seconds between renders, unscaled: it keeps going at edit time and at time scale 0.", .group = "Render Target",
                  .visibleIf = &cameraUpdatesOnInterval, .uiOrder = 21),
         JE_FIELD(CameraComponent, renderShadows, .flags = OmitIfDefault, .label = "Render Shadows",
                  .tooltip = "Off: its image shows no shadows and it makes no shadow map of its own.", .group = "Render Target",

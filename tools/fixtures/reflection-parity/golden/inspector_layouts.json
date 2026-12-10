@@ -1631,6 +1631,22 @@
    "label": "Filter",
    "path": "framebufferFilter",
    "read_only": false
+  },
+  {
+   "component": "camera",
+   "group": "Render Target",
+   "kind": "Enum",
+   "label": "Update Mode",
+   "path": "updateMode",
+   "read_only": false
+  },
+  {
+   "component": "camera",
+   "group": "Render Target",
+   "kind": "Bool",
+   "label": "Render Shadows",
+   "path": "renderShadows",
+   "read_only": false
   }
  ],
  "color_tween#0": [

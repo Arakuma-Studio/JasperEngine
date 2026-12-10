@@ -4729,6 +4729,9 @@ void editor::App::engineRender(){
             // A parsed model still has per-mesh work that only runs while drawing.
             auto rs = sp.scene->getSystem<RenderSystem>();
             if (rs && !rs->isAllLoaded()) active = true;
+            // a Post-processing Volume's colour LUT held back by its rebake throttle: its final,
+            // exact bake needs a frame after the throttle's interval (scene-rendering-controls R8)
+            if (rs && !rs->isPostLutSettled()) active = true;
             // isAllLoaded skips empty UIs, and an image builds its geometry only once its texture loads
             auto us = sp.scene->getSystem<UISystem>();
             if (us && us->hasPendingImages()) active = true;
@@ -5397,6 +5400,8 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
     Engine::systemDraw();
     jasperengine::pixelart::ScreenTransition::setEngineDrawEnabled(false);
     renderSystem->keepAtmosphereInfo(GAME_VIEW_ID);
+    // and its Post-processing Volume resolve, at the game camera (get_post_processing_status)
+    renderSystem->keepPostProcessingResolve(GAME_VIEW_ID);
 
     // the game camera's Pixel Perfect Camera laid this pass out; the editor's views lay out
     // without it (their next systemViewChanged would apply it over the editor's canvas)

@@ -2510,13 +2510,29 @@ namespace jasperengine{
 		uint64_t postProcessGlobalsVersion = 0; // ShaderGlobals version the pass values bind
 		// the scene's PostProcessingSettings changed since they were applied (phase 4)
 		bool postProcessingDirty = true;
-		// Post-processing Volumes (docs/specs/scene-rendering-controls.md R4-R8, D2, D3): the
-		// scene's settings resolved at the main camera once per frame (only while a volume with a
-		// profile exists), what postSettings() hands the passes; the pass set stays the base's
+		// Post-processing Volumes (docs/specs/scene-rendering-controls.md R3-R8, D2, D3): the
+		// scene's settings resolved at the frame's camera once per frame (only while a volume with
+		// a profile exists), what postSettings() hands the passes; the pass set is the scene's
+		// settings with what its volumes turn on (postPassBase), wherever the camera is
 		std::unique_ptr<PostProcessingResolve> framePostProcessing;
 		bool postResolveActive = false;
-		// the camera the volumes resolve at (setPostResolveCamera); none: the scene's camera
-		Entity postResolveCamera = NULL_ENTITY;
+		// the camera the frame resolved at (the scene's: the game in Play and players, the
+		// Scene view's at edit time)
+		Entity postResolveFrameCamera = NULL_ENTITY;
+		// what the pass set holds of the volumes, and each view drawn through another camera:
+		// its own resolve and colour LUTs (beginViewPostProcessing)
+		struct PostVolumeRender;
+		std::unique_ptr<PostVolumeRender> postVolumeRender;
+		// applyPostProcessing applied a pass set (a view's LUTs bake again for a new one)
+		uint32_t postApplyRevision = 0;
+		// the scene's settings with what its volumes turn on (R3, D2): the pass set's source
+		PostProcessingSettings postPassBase() const;
+		// reads the user LUT those settings name (true when it changed)
+		bool refreshPostLut(const PostProcessingSettings& settings);
+		// the frame's resolve again once the transforms put the camera in this frame's place
+		void resolvePostProcessingAtCamera();
+		void swapViewPostProcessing(uint32_t viewId);
+		void releasePostVolumeViews();
 		// the colour LUT inputs (exposure, the grade, LUT contribution, monochrome) the LUTs were
 		// last baked with; while a resolve moves them, rebakes at most 15 a second (R8)
 		std::array<float, 20> postLutBakedInputs{};
@@ -3468,7 +3484,11 @@ namespace jasperengine{
 			uint16_t shaderId = 0;
 			bool checked = false;
 			bool refused = false;
+			// why it was refused (getViewVariantsDrawnShaded)
+			const char* reason = nullptr;
 		};
+		// the GameObjects a view mode drew shaded for an Order Independent draw (no view variant)
+		std::unordered_set<Entity> viewVariantOitEntities;
 		std::unordered_map<uint64_t, ViewVariant> viewVariants;
 		std::unique_ptr<VertexColorRenderer> vertexColors;
 		// drawCount at the last draw in a view mode: the variants go a few draws after it
@@ -4459,6 +4479,10 @@ namespace jasperengine{
 		// stand-in slate, having no hook (scene-rendering-controls R29, R31): their names, sorted
 		// (empty outside JE_VIEW_DRAW_MODES)
 		std::vector<std::string> getMaterialChannelStandIns();
+		// the GameObjects a view mode draws shaded because their view variant cannot be made (a
+		// failed build, other bindings than its base, an Order Independent transparency draw): their
+		// names, sorted, each with the reason (R31's next)
+		std::vector<std::string> getViewVariantsDrawnShaded() const;
 		// the scene's Vertex Colors components on their meshes (V1 R11-R16), made on first use;
 		// find: null while the scene never had one (R95)
 		VertexColorRenderer& getVertexColors();
@@ -4519,20 +4543,33 @@ namespace jasperengine{
 		double getPostProcessingDebugTime() const { return postDebugTime; }
 		// the post-processing settings last set are applied (a new uber variant is built, or failed)
 		bool isPostProcessingApplied() const { return !postProcessingDirty; }
-		// the post-processing values the passes read this frame (D2): the scene's settings resolved
-		// at the main camera when a Post-processing Volume weighed anything, else the scene's own
+		// the post-processing values the passes read now (D2): with a Post-processing Volume with
+		// a profile in the scene, its settings resolved at the camera drawing (the frame's, or a
+		// view's while it draws), else the scene's own
 		const PostProcessingSettings& postSettings() const;
-		// this frame's volume resolve (values and sources), null when none ran
-		const PostProcessingResolve* getPostProcessingResolve() const;
+		// the volume resolve a view drew with (values, sources, weights and where it ran), null
+		// when none ran: 0 the frame's, at the scene's camera (the game in Play and players, the
+		// Scene view at edit time); a drawView id that view's, or what keepPostProcessingResolve kept
+		const PostProcessingResolve* getPostProcessingResolve(uint32_t viewId = 0) const;
+		// the newest resolve drawn through `camera` (the frame's first), null when none
+		const PostProcessingResolve* findPostProcessingResolve(Entity camera) const;
+		// the frame just drawn stands for view `viewId` (the editor's Game view drawn as the frame)
+		void keepPostProcessingResolve(uint32_t viewId);
 		// the colour LUT bakes so far, and whether the last one holds the values the passes read now (R8)
 		uint32_t getPostLutBakeCount() const { return postLutBakeCount; }
 		bool isPostLutCurrent() const;
-		// the editor's game camera, where the volumes resolve while the scene is edited (its frames
-		// are the Scene view's, drawn through the editor's camera); NULL_ENTITY: the scene's camera
-		void setPostResolveCamera(Entity camera){ postResolveCamera = camera; }
-		// the frame's volume resolve at the main camera (update runs it before the post-processing
-		// is applied; a test without a device runs it alone)
+		// the frame's and every view's LUTs hold the values they resolved last (false while R8's
+		// throttle holds a bake back: the editor keeps drawing until the final one)
+		bool isPostLutSettled();
+		// the frame's volume resolve at the scene's camera (update runs it before the
+		// post-processing is applied; a test without a device runs it alone)
 		void resolvePostProcessingVolumes();
+		// a view's resolve at its own camera (R5, as Fog Zones): its resolve and colour LUTs (made,
+		// or rebaked under R8's throttle) take the frame's place until endViewPostProcessing; false
+		// when the frame's serve it (no volume, or the frame's camera position). drawView calls
+		// them around its pass
+		bool beginViewPostProcessing(uint32_t viewId, Entity camera, const Vector3& position);
+		void endViewPostProcessing(uint32_t viewId);
 		// the clock the LUT throttle reads, seconds (null: real time); tests step it
 		void setPostLutClock(std::function<double()> clock) { postLutClock = std::move(clock); }
 		// the scene's post-process passes are loaded (none enabled: true); a frame drawn before
@@ -4943,12 +4980,15 @@ namespace jasperengine{
 		// Camera::render(): the camera renders in the next camera loop, whatever its Update Mode
 		// (several requests before it: one render)
 		void requestCameraRender(Entity camera);
+		// the Interval Update Mode's clock, seconds (null: real time, which runs at edit time, in a
+		// paused Play and at time scale 0, as the views showing the monitors do); tests step it
+		void setRenderTextureClock(std::function<double()> clock){ rttClock = std::move(clock); rttLastClock = -1.0; }
 	private:
 		// a render-to-texture camera's Update Mode state, by camera entity (drawCameras)
 		struct RenderTextureCameraState{
 			uint64_t lastConsumerFrame = 0;   // rttFrame in which a pass last drew something showing it (0: never)
 			uint64_t seenFrame = 0;           // the last camera loop that found it a render-to-texture camera
-			double lastRenderTime = 0.0;      // rttSceneTime of its last render
+			double lastRenderTime = 0.0;      // rttTime of its last render
 			bool hasRendered = false;         // its target holds an image (false again when the target is made anew)
 			bool renderRequested = false;     // Camera::render() since its last loop
 			bool renderNow = false;           // this frame's loop renders it
@@ -4960,7 +5000,10 @@ namespace jasperengine{
 		std::vector<std::pair<const Framebuffer*, RenderTextureCameraState*>> rttConsumerTargets;
 		std::vector<RenderTextureCameraStats> rttCameraStats;
 		uint64_t rttFrame = 0;
-		double rttSceneTime = 0.0;
+		// unscaled seconds the Interval Update Mode counts (rttClock's, or real time)
+		double rttTime = 0.0;
+		std::function<double()> rttClock;
+		double rttLastClock = -1.0;
 		double rttBookkeepingMs = 0.0;
 		// the meshes whose materials sampled a render-to-texture camera's target at the last full
 		// scan, kept while no texture came to show a render target (Texture::getFramebufferLinkRevision),

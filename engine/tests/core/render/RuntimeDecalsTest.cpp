@@ -5,16 +5,23 @@
 // Terrain at its own resolution without its holes, never skinned meshes), the 1,024-vertex cap, the
 // shared world-space mesh of a material on a system entity, the pool (recycling, all-permanent
 // refusal, the Device Tier cap), overlap replacement, lifetime and fade, receivers that move or go
-// and terrain edits, and the R49 bench. CPU only: transforms are resolved and MeshSystem updated by
-// hand, scene time stepped with setSceneTime.
+// and terrain edits, the receivers never taken (R43), the clip job's result a frame later and a
+// decal or scene gone while it runs, and the R49 bench. CPU only: transforms are resolved and
+// MeshSystem updated by hand, scene time stepped with setSceneTime.
 
 #include "Scene.h"
 #include "System.h"
+#include "buffer/Attribute.h"
+#include "buffer/ExternalBuffer.h"
+#include "component/InstancedMeshComponent.h"
 #include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "device/DeviceSettings.h"
 #include "device/QualityResolver.h"
+#include "jobs/JobSystem.h"
+#include "math/AABB.h"
 #include "math/Vector2.h"
 #include "math/Vector4.h"
 #include "object/TerrainEdit.h"
@@ -25,9 +32,8 @@
 #include "terrain/TerrainHoles.h"
 #include "texture/Material.h"
 #include "texture/TextureData.h"
-#include "util/DecalGeometry.h"
-#include "util/MeshTriangles.h"
 #include "support/AllocationCounter.h"
+#include "support/JobsTestUtil.h"
 
 #include "LogCapture.h"
 
@@ -35,7 +41,10 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -56,6 +65,8 @@ namespace {
 
     // a scene of hand-placed receivers; the pool and the Device Tier go back to their defaults after
     struct DecalWorld{
+        // the immutable bytes sharedGrid's meshes show (outliving the scene)
+        std::vector<std::shared_ptr<const void>> owners;
         Scene scene;
         std::vector<uint8_t> heights;
         std::vector<uint8_t> holes;
@@ -173,6 +184,121 @@ namespace {
             for (uint32_t v = 0; v < vertices; v++)
                 out.push_back(mesh->buffer.getVector3(AttributeType::POSITION, v));
             return out;
+        }
+
+        // a flat grid of quads x quads squares over size x size metres at y 0, two triangles each
+        Entity grid(int quads, float size){
+            const Entity floor = place(Vector3(0.0f, 0.0f, 0.0f));
+            scene.addComponent<MeshComponent>(floor);
+            std::vector<Vector3> positions;
+            std::vector<uint32_t> indices;
+            for (int j = 0; j <= quads; j++){
+                for (int i = 0; i <= quads; i++)
+                    positions.push_back(Vector3(size * ((float)i / quads - 0.5f), 0.0f, size * ((float)j / quads - 0.5f)));
+            }
+            for (int j = 0; j < quads; j++){
+                for (int i = 0; i < quads; i++){
+                    const uint32_t a = (uint32_t)(j * (quads + 1) + i);
+                    const uint32_t b = a + 1, c = a + (uint32_t)(quads + 1), d = c + 1;
+                    indices.insert(indices.end(), {a, c, b, b, c, d});
+                }
+            }
+            std::string error;
+            MeshSystem* meshes = scene.getSystem<MeshSystem>().get();
+            EXPECT_TRUE(meshes->createMesh(scene.getComponent<MeshComponent>(floor), positions, {}, {}, {}, indices, false, error)) << error;
+            return floor;
+        }
+
+        // the same grid as a model's mesh shows it: external buffers over the bytes of an immutable
+        // owner (as a model parse's), positions then 32-bit indices
+        Entity sharedGrid(int quads, float size){
+            const Entity floor = place(Vector3(0.0f, 0.0f, 0.0f));
+            scene.addComponent<MeshComponent>(floor);
+            const uint32_t side = (uint32_t)quads + 1;
+            const uint32_t vertexCount = side * side;
+            const uint32_t indexCount = (uint32_t)quads * (uint32_t)quads * 6u;
+            const size_t positionBytes = (size_t)vertexCount * 3 * sizeof(float);
+            auto bytes = std::make_shared<std::vector<uint8_t>>(positionBytes + (size_t)indexCount * sizeof(uint32_t));
+            AABB bounds;
+            bounds.setNull();
+            std::vector<float> xyz;
+            xyz.reserve((size_t)vertexCount * 3);
+            for (int j = 0; j <= quads; j++){
+                for (int i = 0; i <= quads; i++){
+                    const Vector3 p(size * ((float)i / quads - 0.5f), 0.0f, size * ((float)j / quads - 0.5f));
+                    xyz.insert(xyz.end(), {p.x, p.y, p.z});
+                    bounds.merge(p);
+                }
+            }
+            std::memcpy(bytes->data(), xyz.data(), positionBytes);
+            std::vector<uint32_t> indices;
+            indices.reserve(indexCount);
+            for (int j = 0; j < quads; j++){
+                for (int i = 0; i < quads; i++){
+                    const uint32_t a = (uint32_t)j * side + (uint32_t)i;
+                    const uint32_t b = a + 1, c = a + side, d = c + 1;
+                    indices.insert(indices.end(), {a, c, b, b, c, d});
+                }
+            }
+            std::memcpy(bytes->data() + positionBytes, indices.data(), (size_t)indexCount * sizeof(uint32_t));
+            const std::shared_ptr<const void> owner = bytes;
+            owners.push_back(owner);
+
+            MeshComponent& mesh = scene.getComponent<MeshComponent>(floor);
+            mesh.eBuffers[0].setType(BufferType::VERTEX_BUFFER);
+            mesh.eBuffers[0].setData(bytes->data(), positionBytes, owner);
+            mesh.eBuffers[0].setStride(3 * sizeof(float));
+            mesh.eBuffers[0].setName("decal-bench-positions");
+            mesh.eBuffers[1].setType(BufferType::INDEX_BUFFER);
+            mesh.eBuffers[1].setData(bytes->data() + positionBytes, (size_t)indexCount * sizeof(uint32_t), owner);
+            mesh.eBuffers[1].setStride(sizeof(uint32_t));
+            mesh.eBuffers[1].setName("decal-bench-indices");
+            mesh.numExternalBuffers = 2;
+            mesh.numSubmeshes = 1;
+            mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
+            Attribute position;
+            position.setBufferName("decal-bench-positions");
+            position.setDataType(AttributeDataType::FLOAT);
+            position.setElements(3);
+            position.setCount(vertexCount);
+            position.setOffset(0);
+            position.setNormalized(false);
+            mesh.submeshes[0].attributes[AttributeType::POSITION] = position;
+            Attribute index;
+            index.setBufferName("decal-bench-indices");
+            index.setDataType(AttributeDataType::UNSIGNED_INT);
+            index.setElements(1);
+            index.setCount(indexCount);
+            index.setOffset(0);
+            index.setNormalized(false);
+            mesh.submeshes[0].attributes[AttributeType::INDEX] = index;
+            mesh.verticesAABB = bounds;
+            mesh.aabb = bounds;
+            return floor;
+        }
+    };
+
+    // the process job system's clip jobs run to their end (pumped in single-thread mode)
+    bool waitForClips(){
+        return testsupport::spinUntil([](){
+            if (jobs::system().isSingleThreaded())
+                jobs::pump(1.0);
+            return RuntimeDecals::clipsInFlight() == 0;
+        }, 10000.0 * testsupport::timeScale());
+    }
+
+    // every worker of the process job system held, so a clip submitted meanwhile waits for release
+    // (in single-thread mode it waits for a pump anyway)
+    struct HeldWorkers{
+        std::vector<std::unique_ptr<testsupport::WorkerBlocker>> blockers;
+
+        HeldWorkers(){
+            jobs::JobSystem& system = jobs::system();
+            for (int w = 0; w < system.getWorkerCount(); w++)
+                blockers.push_back(std::make_unique<testsupport::WorkerBlocker>(system));
+        }
+        void release(){
+            blockers.clear();
         }
     };
 
@@ -396,15 +522,31 @@ TEST(RuntimeDecals, LifetimeFadesThenRemoves){
     const uint32_t handle = world.onWall(0.0f, 0.5f, timed);
     ASSERT_NE(handle, 0u);
     const uint32_t lasting = world.onWall(2.0f, 0.5f);
+    const uint32_t timedVertices = world.info(handle).vertices;
+    const uint32_t lastingVertices = world.info(lasting).vertices;
+    ASSERT_GT(timedVertices, 0u);
+    ASSERT_GT(lastingVertices, 0u);
+    // every vertex of the fading decal at the alpha, the lasting one's (after it) still opaque
     auto alphaAt = [&](double seconds){
         world.scene.setSceneTime(seconds);
         world.frame();
         MeshComponent* mesh = world.decalMesh();
-        return mesh ? mesh->buffer.getVector4(AttributeType::COLOR, 0).w : -1.0f;
+        if (!mesh)
+            return -1.0f;
+        const float alpha = mesh->buffer.getVector4(AttributeType::COLOR, 0).w;
+        for (uint32_t v = 1; v < timedVertices; v++)
+            EXPECT_FLOAT_EQ(mesh->buffer.getVector4(AttributeType::COLOR, v).w, alpha) << "vertex " << v << " at " << seconds << " s";
+        for (uint32_t v = 0; v < lastingVertices; v++)
+            EXPECT_FLOAT_EQ(mesh->buffer.getVector4(AttributeType::COLOR, timedVertices + v).w, 1.0f) << "the lasting decal at " << seconds << " s";
+        return alpha;
     };
     EXPECT_FLOAT_EQ(alphaAt(0.5), 1.0f) << "before the fade";
     EXPECT_NEAR(alphaAt(1.5), 0.5f, 1e-4f) << "half way through the fade";
     EXPECT_NEAR(alphaAt(1.9), 0.1f, 1e-4f);
+    // a decal coming while one fades: the mesh is built again with both alphas as they are
+    const uint32_t late = world.onWall(-2.0f, 0.5f);
+    ASSERT_NE(late, 0u);
+    EXPECT_NEAR(alphaAt(1.95), 0.05f, 1e-4f);
     world.scene.setSceneTime(2.0);
     world.frame();
     EXPECT_FALSE(RuntimeDecals::isAlive(handle)) << "past its lifetime";
@@ -510,8 +652,131 @@ TEST(RuntimeDecals, ClearDropsTheScenesDecals){
     EXPECT_EQ(RuntimeDecals::count(&other.scene), 1u);
 }
 
-// R49, AC21: the main thread's gather (a 1 m decal over a 10,000-triangle mesh and a terrain) and
-// the clip a worker runs. Budgets (0.5 ms gather, 2 ms clip) enforced where perfSlack() asks
+// R43: an InstancedMesh, a transparent mesh, a sprite and a voxel volume's mesh never take a decal;
+// a plain wall beside them does
+TEST(RuntimeDecals, ExcludedReceiversTakeNoDecal){
+    DecalWorld world;
+    const Vector3 wallSize(2.0f, 2.0f, 0.2f);
+    const Entity instanced = world.box(Vector3(-6.0f, 0.0f, -5.0f), wallSize);
+    world.scene.addComponent<InstancedMeshComponent>(instanced);
+    const Entity transparent = world.box(Vector3(-3.0f, 0.0f, -5.0f), wallSize);
+    MeshComponent& glass = world.scene.getComponent<MeshComponent>(transparent);
+    glass.autoTransparency = false;
+    glass.transparent = true;
+    const Entity sprite = world.box(Vector3(0.0f, 0.0f, -5.0f), wallSize);
+    world.scene.addComponent<SpriteComponent>(sprite);
+    const Entity voxels = world.box(Vector3(3.0f, 0.0f, -5.0f), wallSize);
+    world.scene.getComponent<MeshComponent>(voxels).voxelOwner = voxels;
+    world.box(Vector3(6.0f, 0.0f, -5.0f), wallSize);
+
+    LogCapture log;
+    for (float x : {-6.0f, -3.0f, 0.0f, 3.0f})
+        EXPECT_EQ(world.onWall(x, 0.5f), 0u) << "the receiver at x " << x;
+    EXPECT_EQ(log.count(D_LOG_WARN, "nothing in its box"), 4u);
+    EXPECT_EQ(RuntimeDecals::count(&world.scene), 0u);
+    EXPECT_NE(world.onWall(6.0f, 0.5f), 0u) << "the plain wall";
+}
+
+// R36, R37: a decal dropped when its clip comes back (here past 1,024 vertices) replaced and
+// recycled nothing: the smaller decal inside its box stays, and the full pool counts no recycle
+TEST(RuntimeDecals, ADroppedDecalTakesNothing){
+    DecalWorld world;
+    world.grid(64, 2.0f);
+    world.frame();
+    RuntimeDecals::setProjectMaxDecals(1);
+    const Vector3 up(0.0f, 1.0f, 0.0f);
+    const uint32_t small = world.spawn(Vector3(0.0f, 0.0f, 0.0f), up, 0.2f);
+    ASSERT_NE(small, 0u);
+    LogCapture log;
+    const uint32_t large = world.spawn(Vector3(0.0f, 0.0f, 0.0f), up, 2.0f);
+    EXPECT_FALSE(large != 0 && RuntimeDecals::isAlive(large)) << "past the vertex cap";
+    EXPECT_GE(log.count(D_LOG_WARN, "1024"), 1u);
+    EXPECT_TRUE(RuntimeDecals::isAlive(small)) << "inside the dropped decal's box and smaller, but nothing replaced it";
+    world.frame();
+    RuntimeDecalStats stats;
+    ASSERT_TRUE(RuntimeDecals::getStats(&world.scene, stats));
+    EXPECT_EQ(stats.used, 1u);
+    EXPECT_EQ(stats.recycled, 0u) << "the full pool recycled nothing for it";
+}
+
+// R33: the clip comes back from a worker and is taken by the update after the spawn's, never the
+// spawn's own frame; until then the decal counts as pending and draws nothing
+TEST(RuntimeDecals, ClipIsTakenTheFrameAfter){
+    DecalWorld world;
+    world.wall();
+    world.frame();
+    jobs::system();
+    ASSERT_TRUE(jobs::hasSystem());
+    DecalSpawn options;
+    options.material = kDecalTexture;
+    options.point = Vector3(0.0f, 0.0f, -4.9f);
+    options.normal = Vector3(0.0f, 0.0f, 1.0f);
+    options.size = Vector3(0.5f, 0.5f, 0.5f);
+    world.resolve();
+    const uint32_t handle = RuntimeDecals::spawn(&world.scene, options);
+    ASSERT_NE(handle, 0u);
+    EXPECT_TRUE(world.info(handle).pending);
+    EXPECT_EQ(RuntimeDecals::count(&world.scene), 1u) << "counted while it clips";
+    ASSERT_TRUE(waitForClips());
+
+    world.frame();
+    EXPECT_TRUE(world.info(handle).pending) << "the spawn's own frame does not take it, done or not";
+    EXPECT_EQ(world.decalMesh(), nullptr) << "nothing drawn before its clip is taken";
+    world.frame();
+    EXPECT_FALSE(world.info(handle).pending);
+    EXPECT_GT(world.info(handle).vertices, 0u);
+    EXPECT_NE(world.decalMesh(), nullptr);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R39: a decal removed, and a scene deleted, while their clip job waits: nothing of them comes back
+// once the job runs
+TEST(RuntimeDecals, RemovedOrSceneGoneWhileTheClipRuns){
+    DecalWorld world;
+    world.wall();
+    world.frame();
+    auto doomed = std::make_unique<DecalWorld>();
+    doomed->wall();
+    doomed->frame();
+    jobs::system();
+    ASSERT_TRUE(jobs::hasSystem());
+    DecalSpawn options;
+    options.material = kDecalTexture;
+    options.point = Vector3(0.0f, 0.0f, -4.9f);
+    options.normal = Vector3(0.0f, 0.0f, 1.0f);
+    options.size = Vector3(0.5f, 0.5f, 0.5f);
+    world.resolve();
+    doomed->resolve();
+
+    HeldWorkers held;
+    const uint32_t removed = RuntimeDecals::spawn(&world.scene, options);
+    const uint32_t orphan = RuntimeDecals::spawn(&doomed->scene, options);
+    ASSERT_NE(removed, 0u);
+    ASSERT_NE(orphan, 0u);
+    ASSERT_TRUE(world.info(removed).pending);
+    EXPECT_TRUE(RuntimeDecals::remove(removed));
+    doomed.reset();
+    EXPECT_FALSE(RuntimeDecals::isAlive(removed));
+    EXPECT_FALSE(RuntimeDecals::isAlive(orphan)) << "its scene was deleted";
+    held.release();
+    ASSERT_TRUE(waitForClips());
+
+    world.frame();
+    world.frame();
+    RuntimeDecals::finishPending(&world.scene);
+    EXPECT_EQ(RuntimeDecals::count(&world.scene), 0u);
+    EXPECT_TRUE(RuntimeDecals::list(&world.scene).empty());
+    EXPECT_EQ(RuntimeDecals::getMeshEntity(&world.scene, kDecalTexture), NULL_ENTITY) << "the removed decal drew nothing";
+    EXPECT_FALSE(RuntimeDecals::isAlive(removed));
+    // the scene still takes decals
+    EXPECT_NE(world.onWall(0.0f, 0.5f), 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R49, AC21: the main thread's gather (a 1 m decal over a 10,000-triangle mesh and a terrain), the
+// clip of both on a worker and its result taken, the same over a 200,000-triangle mesh, and a frame
+// of 256 decals of one material while they fade. Budgets (0.5 ms gather, 2 ms clip for the first)
+// enforced where perfSlack() asks; the rest is measured
 TEST(RuntimeDecals, Bench){
     DecalWorld world;
     world.terrain(false);
@@ -536,48 +801,114 @@ TEST(RuntimeDecals, Bench){
     MeshComponent& mesh = world.scene.getComponent<MeshComponent>(floor);
     ASSERT_TRUE(meshes->createMesh(mesh, positions, {}, {}, {}, indices, false, error)) << error;
     world.frame();
+    // the clip on a job, as a game runs it (without a job system the spawn would clip in place)
+    jobs::system();
+    ASSERT_TRUE(jobs::hasSystem());
 
+    // runs spawns along x from x0: the gather (the spawn) on the main thread, and from the spawn to
+    // its result taken (finishPending) less the gather, the bound of the clip and its take; each
+    // decal cleared after, so the mesh built stays one decal's
+    struct Timing{
+        double gatherMs = 0.0;
+        double clipMs = 0.0;
+        uint32_t vertices = 0;
+    };
+    auto measure = [](DecalWorld& in, float x0, float y, int runs){
+        Timing timing;
+        for (int r = 0; r < runs; r++){
+            DecalSpawn spawn;
+            spawn.material = kDecalTexture;
+            spawn.point = Vector3(x0 + 0.3f * (float)r, y, 0.0f);
+            spawn.size = Vector3(1.0f, 1.0f, 1.0f);
+            const auto start = std::chrono::steady_clock::now();
+            const uint32_t handle = RuntimeDecals::spawn(&in.scene, spawn);
+            const auto gathered = std::chrono::steady_clock::now();
+            RuntimeDecals::finishPending(&in.scene);
+            const auto taken = std::chrono::steady_clock::now();
+            EXPECT_NE(handle, 0u);
+            EXPECT_TRUE(RuntimeDecals::isAlive(handle));
+            timing.vertices = in.info(handle).vertices;
+            timing.gatherMs += std::chrono::duration<double, std::milli>(gathered - start).count();
+            timing.clipMs += std::chrono::duration<double, std::milli>(taken - gathered).count();
+            RuntimeDecals::clear(&in.scene);
+        }
+        timing.gatherMs /= runs;
+        timing.clipMs /= runs;
+        return timing;
+    };
     const int runs = 50;
-    double gatherMs = 0.0;
-    for (int r = 0; r < runs; r++){
-        DecalSpawn spawn;
-        spawn.material = kDecalTexture;
-        spawn.point = Vector3(-8.0f + 0.3f * (float)r, kTerrainSurface, 0.0f);
-        spawn.size = Vector3(1.0f, 1.0f, 1.0f);
-        const auto start = std::chrono::steady_clock::now();
-        const uint32_t handle = RuntimeDecals::spawn(&world.scene, spawn);
-        gatherMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        ASSERT_NE(handle, 0u);
-        RuntimeDecals::finishPending(&world.scene);
-    }
-    gatherMs /= runs;
-
-    // the clip alone, as the job runs it: the mesh's triangles under a 1 m box
-    std::vector<Vector3> vertices;
-    std::vector<uint32_t> triangles;
-    MeshTriangles::appendMeshTriangles(&mesh, world.scene.getComponent<Transform>(floor).modelMatrix, vertices, triangles);
-    DecalGeometry::Projector projector;
-    projector.model.setColumn(0, Vector4(1.0f, 0.0f, 0.0f, 0.0f));
-    projector.model.setColumn(1, Vector4(0.0f, 0.0f, -1.0f, 0.0f));
-    projector.model.setColumn(2, Vector4(0.0f, 1.0f, 0.0f, 0.0f));
-    projector.model.setColumn(3, Vector4(0.0f, kTerrainSurface, 0.0f, 1.0f));
-    double clipMs = 0.0;
-    size_t clipped = 0;
-    for (int r = 0; r < runs; r++){
-        DecalGeometry::Mesh out;
-        const auto start = std::chrono::steady_clock::now();
-        DecalGeometry::appendSurface(projector, vertices, triangles, out);
-        clipMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        clipped = out.positions.size();
-    }
-    clipMs /= runs;
-    EXPECT_GT(clipped, 0u);
+    const Timing small = measure(world, -8.0f, kTerrainSurface, runs);
+    EXPECT_GT(small.vertices, 0u);
     std::printf("[bench] RuntimeDecals 1 m decal over a 10,000-triangle mesh and a terrain: gather %.3f ms on the main thread "
-                "(budget 0.5), clip %.3f ms (budget 2; %zu vertices)\n", gatherMs, clipMs, clipped);
+                "(budget 0.5), clip and take %.3f ms (budget 2 for the clip; %u vertices)\n", small.gatherMs, small.clipMs, small.vertices);
+
+    // R49's cost on a large receiver (200,978 triangles, 0.2 m quads). As a model shows it (a parse's
+    // immutable bytes) the gather holds the bytes and the job culls: budget 0.5 ms like the small
+    // case. A mesh owning its bytes (made by code) has them copied, one memcpy a buffer: measured
+    DecalWorld level;
+    level.sharedGrid(317, 63.4f);
+    level.resolve();
+    const Timing shared = measure(level, -7.0f, 0.0f, runs);
+    EXPECT_GT(shared.vertices, 0u);
+    std::printf("[bench] RuntimeDecals 1 m decal over a 200,978-triangle model mesh (shared bytes): gather %.3f ms on the main thread "
+                "(budget 0.5), clip and take %.3f ms (%u vertices)\n", shared.gatherMs, shared.clipMs, shared.vertices);
+    DecalWorld procedural;
+    procedural.grid(317, 63.4f);
+    procedural.frame();
+    const Timing owned = measure(procedural, -7.0f, 0.0f, runs);
+    EXPECT_GT(owned.vertices, 0u);
+    std::printf("[bench] RuntimeDecals 1 m decal over a 200,978-triangle mesh owning its bytes (copied): gather %.3f ms on the main "
+                "thread, clip and take %.3f ms (%u vertices)\n", owned.gatherMs, owned.clipMs, owned.vertices);
+
+    // R38: 256 decals of one material, all fading: a frame writes their colours in place; against
+    // it, a frame where one decal goes builds the material's mesh again
+    DecalWorld faded;
+    faded.wall();
+    faded.frame();
+    DecalSpawn fading;
+    fading.lifetime = 1000.0f;
+    fading.fade = 1000.0f;
+    for (int i = 0; i < 256; i++){
+        const float x = -4.5f + 0.6f * (float)(i % 16);
+        const float y = -4.5f + 0.6f * (float)(i / 16);
+        ASSERT_NE(faded.spawn(Vector3(x, y, -4.9f), Vector3(0.0f, 0.0f, 1.0f), 0.4f, fading), 0u) << i;
+    }
+    ASSERT_EQ(RuntimeDecals::count(&faded.scene), 256u);
+    faded.frame();
+    MeshComponent* fadedMesh = faded.decalMesh();
+    ASSERT_NE(fadedMesh, nullptr);
+    const int frames = 60;
+    double fadeMs = 0.0;
+    for (int f = 1; f <= frames; f++){
+        faded.scene.setSceneTime(0.5 * f);
+        const auto start = std::chrono::steady_clock::now();
+        RuntimeDecals::update(&faded.scene);
+        fadeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+    fadeMs /= frames;
+    EXPECT_LT(fadedMesh->buffer.getVector4(AttributeType::COLOR, 0).w, 1.0f) << "the decals fade";
+    std::vector<uint32_t> handles;
+    for (const RuntimeDecalInfo& decal : RuntimeDecals::list(&faded.scene))
+        handles.push_back(decal.handle);
+    double rebuildMs = 0.0;
+    for (int f = 0; f < frames; f++){
+        faded.scene.setSceneTime(0.5 * (frames + f + 1));
+        RuntimeDecals::remove(handles[(size_t)f]);
+        const auto start = std::chrono::steady_clock::now();
+        RuntimeDecals::update(&faded.scene);
+        rebuildMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+    rebuildMs /= frames;
+    fadedMesh = faded.decalMesh();
+    ASSERT_NE(fadedMesh, nullptr);
+    std::printf("[bench] RuntimeDecals 256 decals of one material fading: %.3f ms a frame on the main thread (colours written in place); "
+                "%.3f ms a frame that also removes one (the mesh built again); upload a frame %zu bytes of vertices and %zu of indices\n",
+                fadeMs, rebuildMs, fadedMesh->buffer.getSize(), fadedMesh->indices.getSize());
 #ifdef NDEBUG
     if (const double slack = testsupport::perfSlack(); slack > 0.0){
-        EXPECT_LT(gatherMs, 0.5 * slack);
-        EXPECT_LT(clipMs, 2.0 * slack);
+        EXPECT_LT(small.gatherMs, 0.5 * slack);
+        EXPECT_LT(small.clipMs, 2.0 * slack);
+        EXPECT_LT(shared.gatherMs, 0.5 * slack) << "a large model receiver";
     }
 #endif
 }

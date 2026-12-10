@@ -2152,11 +2152,6 @@ std::string joinPostWarnings(const std::vector<std::string>& warnings) {
     return text.empty() ? text : text + ".";
 }
 
-// where the display camera is: the Game view's (the game's) camera (R5)
-Vector3 postDisplayCamera(Project* project, SceneProject* scene) {
-    return FogScene::cameraPosition(scene->scene, project->getGameCamera(scene->id));
-}
-
 // apply_post_processing_preset {entity}: link (or unlink) a Post-processing Volume's profile
 void applyPostVolumeProfile(const CallPtr& call, Project& project, SceneProject& scene) {
     const Json& args = call->args();
@@ -2568,13 +2563,15 @@ void getPostProcessingStatusTool(const CallPtr& call) {
     // what applies: the running game's renderer, else what the settings draw on the next frame
     // (an idle editor renders on demand, so its last tiers can be older than the settings)
     const bool playing = scene->playState == ScenePlayState::PLAYING || scene->playState == ScenePlayState::PAUSED;
-    const PostProcessingTiers tiers = (render && playing) ? render->getActivePostProcessingTiers() : RenderSystem::getPostProcessingTiers(settings);
+    // the pass set: the settings with what the scene's Post-processing Volumes turn on (R3)
+    const PostProcessingSettings passBase = PostProcessingScene::passSettings(scene->scene);
+    const PostProcessingTiers tiers = (render && playing) ? render->getActivePostProcessingTiers() : RenderSystem::getPostProcessingTiers(passBase);
     Json features = Json::array();
     const int count = ShaderPool::getShaderPropertyCount(ShaderType::BLIT);
     for (int bit = 0; bit < count && bit < 32; bit++) {
         if (tiers.uberFeatures & (1u << bit)) features.push_back(ShaderPool::getShaderPropertyName(ShaderType::BLIT, bit, false));
     }
-    const PostProcessingCost cost = sceneCost(scene->scene, settings);
+    const PostProcessingCost cost = sceneCost(scene->scene, passBase);
     Json passes = Json::array();
     for (const PostProcessingCostPass& pass : cost.engine.passes) {
         passes.push_back({{"label", pass.label}, {"count", pass.count}, {"screens", McpValues::number(pass.area)},
@@ -2597,26 +2594,53 @@ void getPostProcessingStatusTool(const CallPtr& call) {
                      {"world_samples", cavitySamples}, {"normals", cavity.normals}, {"added_prepass", cavity.addedPrepass},
                      {"draws", cavity.draws}};
     if (render) out["debug"] = postDebugJson(*render);
-    // Post-processing Volumes (R12): those weighing anything at the display camera, and with
-    // resolved the blended values and where each comes from; next carries R3 and R6
-    const Vector3 camera = postDisplayCamera(project, scene);
+    // Post-processing Volumes (R12) at the Game view's camera (the game's in Play, the Game
+    // view's at edit time; the Scene view resolves at its own): the resolve the renderer drew it
+    // with, and while it has not drawn the camera's place yet, the one its next frame draws
+    const Entity gameCamera = playing ? scene->scene->getCamera() : project->getGameCamera(scene->id);
+    const Vector3 camera = FogScene::cameraPosition(scene->scene, gameCamera);
+    const PostProcessingResolve* resolve = nullptr;
+    if (render) resolve = playing ? render->getPostProcessingResolve() : render->findPostProcessingResolve(gameCamera);
+    if (resolve && resolve->camera != camera) resolve = nullptr;
+    const bool drawn = resolve != nullptr;
+    PostProcessingResolve upcoming;
+    if (!resolve && PostProcessingScene::needsResolve(scene->scene)) {
+        std::shared_ptr<const CubeLut> lut;
+        if (passBase.colorGradingEnabled && !passBase.lutTexture.empty() && passBase.lutContribution > 0.0f)
+            lut = getCachedColorLut(passBase.lutTexture.path, passBase.lutFlipGreen);
+        PostProcessingScene::resolve(scene->scene, settings, camera, upcoming, lut.get());
+        resolve = &upcoming;
+    }
     Json volumes = Json::array();
     std::vector<std::string> warnings;
     for (const PostVolumeState& state : PostProcessingScene::volumeStates(scene->scene, camera)) {
-        if (!(state.weight > 0.0f)) continue;
+        const float weight = resolve ? resolve->weightOf(state.entity) : 0.0f;
+        if (!(weight > 0.0f)) continue;
         const std::string profilePath = state.profileKey.empty() ? std::string() : postprofiles::projectPathOfKey(*project, state.profileKey);
         volumes.push_back({{"entity", (uint64_t)state.entity}, {"name", scene->scene->getEntityName(state.entity)},
                            {"shape", postVolumeShapeName(state.shape)}, {"priority", state.priority},
-                           {"weight", McpValues::number(state.weight)}, {"profile", profilePath.empty() ? Json(nullptr) : Json(profilePath)}});
+                           {"weight", McpValues::number(weight)}, {"profile", profilePath.empty() ? Json(nullptr) : Json(profilePath)}});
         if (const std::shared_ptr<const PostProcessingProfileData> profile = PostProcessingProfileLibrary::get(state.profileKey))
             appendPostWarnings(warnings, PostProcessingScene::profileWarnings(scene->scene, *profile));
     }
     out["volumes"] = volumes;
+    // the passes the volumes keep running in the whole scene, also where none weighs anything
+    const std::vector<std::string> volumePasses = PostProcessingScene::volumeEffects(scene->scene);
+    out["volume_passes"] = volumePasses;
+    if (!volumePasses.empty()) {
+        std::string names;
+        for (size_t i = 0; i < volumePasses.size(); i++)
+            names += (i == 0 ? "" : (i + 1 == volumePasses.size() ? " and " : ", ")) + volumePasses[i];
+        warnings.push_back("Post-processing Volumes keep " + names + " running everywhere in this scene, at zero strength "
+                           "outside them: that cost stays while the camera is outside every volume");
+    }
     if (call->args().value("resolved", false)) {
-        // what the renderer's last frame read (its own resolve, its LUT's gating), the scene's
-        // settings when no volume resolved there
-        const PostProcessingResolve* resolve = render ? render->getPostProcessingResolve() : nullptr;
+        // what the renderer read for the Game view (its own resolve, its LUT's gating), the
+        // scene's settings when no volume has a profile
         const PostProcessingSettings& values = resolve ? resolve->resolved : settings;
+        out["resolved_at"] = {{"view", "game"}, {"camera", (uint64_t)gameCamera},
+                              {"position", Json::array({McpValues::number(camera.x), McpValues::number(camera.y), McpValues::number(camera.z)})},
+                              {"drawn", drawn}};
         Json resolved = Json::object();
         for (size_t i = 0; i < PostFields::count(); i++) {
             if (!PostFields::isBlendable(i)) continue;
@@ -3022,7 +3046,8 @@ void registerSceneTools(McpRegistry& registry) {
         tool.description =
             "Change or create a .postprofile, the look Post-processing Volumes blend over the scene's post_processing; one "
             "undo step. from creates path from a preset or Look, the scene's settings or another profile; set writes fields "
-            "and ticks them; clear unticks. It changes every volume using it. The scene's settings keep which effects run.";
+            "and ticks them; clear unticks. It changes every volume using it. A ticked effect switch or strength brings the "
+            "effect in, at zero outside the volumes.";
         tool.inputSchema = object({
             {"path", string("The .postprofile, e.g. PostProcessingProfiles/cave.postprofile.")},
             {"from", object({

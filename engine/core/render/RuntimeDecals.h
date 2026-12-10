@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 // Runtime decals (docs/specs/scene-rendering-controls.md R32-R46, D9): impacts, footprints and
-// splats a game spawns (Lua Decals.spawn). The main thread gathers the triangles of the receivers
-// in the decal's box (opaque unskinned meshes and Terrain), a job clips them with DecalGeometry,
-// and every decal of one material is a range of one dynamic world-space mesh on a system entity of
-// the scene (never saved): one draw per material, no shadows. A pool of Max Decals (Project
-// Settings > Graphics > Decals, capped by the Device Tier's max_decals) recycles the oldest
-// non-permanent decal; a decal whose receiver moves, turns off or goes is removed. A scene that
-// never spawned one has no entity, no buffer and no per-frame work.
+// splats a game spawns (Lua Decals.spawn). The main thread gathers the receivers that meet the
+// decal's box (opaque unskinned meshes, whose bytes it hands over, and Terrain, which it samples),
+// a job culls the meshes' triangles to the box and clips them all with DecalGeometry, and every decal of one material is a range of one dynamic world-space mesh on a
+// system entity of the scene (never saved): one draw per material, no shadows. A pool of Max Decals
+// (Project Settings > Graphics > Decals, capped by the Device Tier's max_decals) recycles the oldest
+// non-permanent decal once a new decal's clip is accepted; a decal whose receiver moves, turns off,
+// goes or (a Terrain World tile) leaves memory is removed. A scene that never spawned one has no
+// entity, no buffer and no per-frame work.
 
 #ifndef RUNTIME_DECALS_H
 #define RUNTIME_DECALS_H
@@ -63,7 +64,7 @@ namespace jasperengine{
             uint32_t vertices = 0;
         };
         uint32_t max = 0;
-        uint32_t used = 0;
+        uint32_t used = 0;                  // the pool: decals whose clip was taken
         uint64_t recycled = 0;              // since the scene's first decal
         uint32_t recycledLastFrame = 0;
         uint32_t recyclingFrames = 0;       // frames in a row, up to the last, that recycled
@@ -83,8 +84,9 @@ namespace jasperengine{
         static constexpr float DEPTH_BIAS = 2.0f;
 
         // R32: a handle (never 0), or 0 with the reason logged (and in error when given) when
-        // nothing can receive it. The geometry comes from a job: it is drawn a frame later (at once
-        // without a job system); a decal whose clip covers no surface or too many vertices goes then
+        // nothing can receive it. The geometry comes from a job, taken by the next update: it is
+        // drawn a frame later (at once without a job system); a decal whose clip covers no surface
+        // or too many vertices goes then, having replaced or recycled nothing
         static uint32_t spawn(Scene* scene, const DecalSpawn& spawn, std::string* error = nullptr);
         // R39: false when the handle is not alive
         static bool remove(uint32_t handle);
@@ -101,6 +103,8 @@ namespace jasperengine{
 
         // waits for the scene's clip jobs and takes their results now (tests, edit_decals)
         static void finishPending(Scene* scene);
+        // clip jobs the job system still holds, whatever became of their decal or scene (tests)
+        static size_t clipsInFlight();
         // once a frame, from MeshSystem::update: results in, lifetimes, fades, moved receivers,
         // terrain edits, the material meshes rebuilt. Nothing when no scene has a decal
         static void update(Scene* scene);

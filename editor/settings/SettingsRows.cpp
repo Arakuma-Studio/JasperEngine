@@ -3382,12 +3382,17 @@ std::vector<Setting> mcpSettingsTable() {
                     error = "must be a number from " + std::to_string(field.minimum) + " to " + std::to_string(field.maximum);
                     return false;
                 }
-                if (apply) {
-                    procmat::ProcMatQaSettings settings = ctx.project()->getProcMatQaSettings();
-                    if (field.real) settings.*field.real = value.get<float>();
-                    else settings.*field.whole = value.get<int>();
-                    ctx.project()->setProcMatQaSettings(settings);
+                procmat::ProcMatQaSettings settings = ctx.project()->getProcMatQaSettings();
+                if (field.real) settings.*field.real = value.get<float>();
+                else settings.*field.whole = value.get<int>();
+                // the Validate Albedo range keeps its minimum at or under its maximum
+                if (settings.validateAlbedoMin > settings.validateAlbedoMax) {
+                    error = "the Validate Albedo range would be empty (minimum " + std::to_string((int)settings.validateAlbedoMin) +
+                            " over maximum " + std::to_string((int)settings.validateAlbedoMax) +
+                            "): move the other end first";
+                    return false;
                 }
+                if (apply) ctx.project()->setProcMatQaSettings(settings);
                 return true;
             };
             add(std::move(s));

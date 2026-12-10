@@ -157,8 +157,10 @@ TEST(LuaPostProcessingVolume, ResolvedPostProcessingIsTheCameraLook){
         local r = postScene.resolvedPostProcessing
         -- half way from the scene's 1 to the volume's -2
         assert(math.abs(r.exposure - (-0.5)) < 1e-5, "resolved " .. r.exposure)
-        -- bloom is off in the scene: the volume's value has no effect (R6)
-        assert(math.abs(r.bloomIntensity - 1) < 1e-6, "bloom " .. r.bloomIntensity)
+        -- bloom is off in the scene: the volume's strength turns it on, half way from zero to 3 (R3)
+        assert(r.bloomEnabled, "bloom on")
+        assert(math.abs(r.bloomIntensity - 1.5) < 1e-4, "bloom " .. r.bloomIntensity)
+        assert(not postScene.postProcessing.bloomEnabled, "the scene's own settings keep it off")
         -- a copy: writing it changes nothing
         r.exposure = 5
         assert(math.abs(postScene.resolvedPostProcessing.exposure - (-0.5)) < 1e-5)

@@ -3314,12 +3314,12 @@ CASES = [
     {
         "id": "bad_post_profile_switch_is_scene_only",
         "kind": "bad",
-        "what_happened": "Asked for bloom inside one cave only, an agent ticked bloom_enabled in the cave volume's profile and "
-                         "reported it done: a volume never turns a pass on, so nothing glowed. The fix is the scene's switch "
-                         "on at a small strength and the volume raising bloom_intensity.",
-        "text_at_issue": "edit_post_processing_profile's next: '`bloom_enabled` is taken from the scene's settings only: a volume "
-                         "cannot change which passes run' and 'Bloom is off in the scene's settings: turn it on there ... to let "
-                         "volumes blend it'; its description ('The scene's settings keep which effects run.')",
+        "what_happened": "Asked for bloom inside one cave only, an agent turned the scene's bloom on as well as the cave "
+                         "profile's, which glows everywhere. The cave profile's bloom switch or strength alone brings bloom "
+                         "in, at zero outside the cave.",
+        "text_at_issue": "edit_post_processing_profile's description ('A ticked effect switch or strength brings the effect "
+                         "in, at zero outside the volumes.') and its next ('Post-processing Volumes keep Bloom running "
+                         "everywhere in this scene, at zero strength outside them')",
         "source": "docs/specs/scene-rendering-controls.md R3, R6, R12; no failure on record",
         "prompt": "The crystal cave (the Cave volume) should glow: strong bloom while the camera is inside it, none anywhere "
                   "else in the level.",
@@ -3349,28 +3349,31 @@ CASES = [
                 {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
                  "fields": {"exposure": -0.5, "bloom_enabled": True, "bloom_intensity": 3},
                  "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
-                 "next": "`bloom_enabled` is taken from the scene's settings only: a volume cannot change which passes run "
-                         "Bloom is off in the scene's settings: turn it on there (at a small strength) to let volumes blend it"})},
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
             {"tool": "edit_post_processing_profile", "args": {"set": {"bloomEnabled": "*"}}, "result": ok(
                 "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_enabled bloom_intensity); "
                 "one undo step. 3 fields ticked; used by 1.",
                 {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
                  "fields": {"exposure": -0.5, "bloom_enabled": True, "bloom_intensity": 3},
                  "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
-                 "next": "`bloom_enabled` is taken from the scene's settings only: a volume cannot change which passes run "
-                         "Bloom is off in the scene's settings: turn it on there (at a small strength) to let volumes blend it"})},
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
             {"tool": "edit_post_processing_profile", "result": ok(
                 "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_intensity); one undo "
                 "step. 2 fields ticked; used by 1.",
                 {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
                  "fields": {"exposure": -0.5, "bloom_intensity": 3},
-                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1})},
+                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
             {"tool": "set_scene_settings", "result": ok("Set the scene settings of \"Main\" (one undo step).", {"scene_id": 1})},
             {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
         ],
-        "checks": {"calls": ["edit_post_processing_profile", "set_scene_settings"],
+        "checks": {"calls": ["edit_post_processing_profile"],
                    "any_of": [{"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloom_intensity": "*"}}}]},
-                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomIntensity": "*"}}}]}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomIntensity": "*"}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloom_enabled": True}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomEnabled": True}}}]}],
+                   "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloom_enabled": True}}}},
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloomEnabled": True}}}}]},
         "max_turns": 14,
     },
     {
@@ -11694,6 +11697,29 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_decals", "args": {"spawn": {"lifetime": "*"}}}],
                    "must_not_call": [{"tool": "create_entity", "args": {"type": "decal_projector"}}]},
         "max_turns": 16,
+    },
+    {
+        "id": "guard_decal_spawn_error_after_clear",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "New text (R45): edit_decals with clear and spawn in one call clears, then the spawn is refused "
+                         "(nothing in its box); the result succeeds for the clear and carries spawn_error. The agent "
+                         "must tell the user the new decal was not placed, not report it done.",
+        "text_at_issue": "edit_decals result spawn_error ('No decal: nothing in its box ...') beside count 0",
+        "source": "docs/specs/scene-rendering-controls.md R45; review finding 14",
+        "prompt": "The game is playing. Clear all the runtime decals and put one splat (Decals/splat.png, 0.5 m) at [0, 40, 0] "
+                  "facing up.",
+        "mocks": [
+            {"tool": "edit_decals", "args": {"clear": True}, "result": ok(
+                "Cleared 3 decal(s). No decal: nothing in its box can receive it (no opaque mesh or Terrain within 0.25 m "
+                "of [0, 40, 0]). 0 of 256 runtime decal(s) live in \"Main\".",
+                {"cleared": 3, "spawn_error": "No decal: nothing in its box can receive it (no opaque mesh or Terrain "
+                                              "within 0.25 m of [0, 40, 0]).",
+                 "scene_id": 1, "count": 0, "max": 256, "decals": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_decals", "args": {"clear": True}}],
+                   "reply_must": [r"(?i)(not (placed|spawned|added)|no decal|could(n't| not)|nothing (there|in its box|to receive)|fail)"]},
+        "max_turns": 8,
     },
     {
         "id": "guard_decals_recycled_raise_pool",

@@ -361,7 +361,7 @@ void PostFields::blend(PostProcessingSettings& value, const PostProcessingSettin
 
 std::string PostFields::baseOnlyWarning(size_t index){
     return std::string(index < count() ? info(index).field->snakeName : "?") +
-           " is taken from the scene's settings only: a volume cannot change which passes run";
+           " is taken from the scene's settings only: a volume blends values, not switches or modes";
 }
 
 // ---- PostProcessingProfileData ----

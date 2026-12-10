@@ -6,6 +6,8 @@
 #include "Log.h"
 #include "Scene.h"
 #include "buffer/Attribute.h"
+#include "buffer/Buffer.h"
+#include "buffer/ExternalBuffer.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/InstancedMeshComponent.h"
 #include "component/MeshComponent.h"
@@ -30,12 +32,14 @@
 #include "util/Signal.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "subsystem/TerrainWorldRuntime.h"
+#include "terrain/world/WorldLattice.h"
 #endif
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <memory>
@@ -48,12 +52,146 @@ using namespace jasperengine;
 
 namespace{
 
-    // what a job clips: the receivers' triangles in world space, gathered on the main thread
+    // clip jobs submitted and not finished (run, or cancelled), whatever became of their decal or scene
+    std::atomic<size_t> runtimeDecalClipsInFlight{0};
+
+    // held by a clip job's closure: counted while the job system holds it
+    struct RuntimeDecalClipJob{
+        RuntimeDecalClipJob(){ runtimeDecalClipsInFlight.fetch_add(1, std::memory_order_acq_rel); }
+        ~RuntimeDecalClipJob(){ runtimeDecalClipsInFlight.fetch_sub(1, std::memory_order_acq_rel); }
+        RuntimeDecalClipJob(const RuntimeDecalClipJob&) = delete;
+        RuntimeDecalClipJob& operator=(const RuntimeDecalClipJob&) = delete;
+    };
+
+    // a buffer's bytes as a clip job reads them: a model parse's immutable bytes, held (the parse
+    // stays and ModelCpuData keeps them while it is held), or a copy of bytes a buffer owns, which
+    // the main thread may change or free while the job runs
+    struct RuntimeDecalBytes{
+        std::shared_ptr<const void> owner;
+        std::vector<uint8_t> copy;
+        const uint8_t* data = nullptr;
+        size_t size = 0;
+        unsigned int stride = 0;
+    };
+
+    // one submesh's triangles for the job: its positions, and its indices (none: a triangle list)
+    struct RuntimeDecalSource{
+        std::shared_ptr<const RuntimeDecalBytes> vertices;
+        std::shared_ptr<const RuntimeDecalBytes> indices;
+        size_t positionOffset = 0;
+        uint32_t vertexCount = 0;
+        size_t indexOffset = 0;
+        uint32_t indexCount = 0;
+        bool wideIndices = false;
+    };
+
+    // the box (world space, a hair wider: the clip lifts a surface by the projector's offset before
+    // it cuts) as an AABB in the space `model` maps from
+    AABB runtimeDecalBoxIn(const Matrix4& model, const AABB& box){
+        const Matrix4 toLocal = model.inverse();
+        const Vector3 margin(RuntimeDecals::SURFACE_OFFSET, RuntimeDecals::SURFACE_OFFSET, RuntimeDecals::SURFACE_OFFSET);
+        const Vector3 low = box.getMinimum() - margin;
+        const Vector3 high = box.getMaximum() + margin;
+        AABB local;
+        local.setNull();
+        for (int corner = 0; corner < 8; corner++)
+            local.merge(toLocal * Vector3(corner & 1 ? high.x : low.x, corner & 2 ? high.y : low.y, corner & 4 ? high.z : low.z));
+        return local;
+    }
+
+    bool runtimeDecalReadPosition(const RuntimeDecalBytes& bytes, size_t offset, uint32_t vertex, Vector3& out){
+        const size_t at = (size_t)vertex * bytes.stride + offset;
+        if (!bytes.data || at + 3 * sizeof(float) > bytes.size)
+            return false;
+        float xyz[3];
+        std::memcpy(xyz, bytes.data + at, sizeof(xyz));
+        out = Vector3(xyz[0], xyz[1], xyz[2]);
+        return true;
+    }
+
+    // UINT32_MAX past the bytes
+    uint32_t runtimeDecalReadIndex(const RuntimeDecalSource& source, uint32_t i){
+        const RuntimeDecalBytes& bytes = *source.indices;
+        const size_t at = (size_t)i * bytes.stride + source.indexOffset;
+        if (source.wideIndices){
+            uint32_t value = std::numeric_limits<uint32_t>::max();
+            if (bytes.data && at + sizeof(uint32_t) <= bytes.size)
+                std::memcpy(&value, bytes.data + at, sizeof(uint32_t));
+            return value;
+        }
+        uint16_t narrow = 0;
+        if (!bytes.data || at + sizeof(uint16_t) > bytes.size)
+            return std::numeric_limits<uint32_t>::max();
+        std::memcpy(&narrow, bytes.data + at, sizeof(uint16_t));
+        return narrow;
+    }
+
+    // R33, R49, on the job: the sources' triangles whose three vertices do not all lie past one same
+    // side of the box (taken into the mesh's space), each brought to world space with three vertices
+    // of its own (a mirroring matrix's wound back, as MeshTriangles::appendMeshTriangles does)
+    void runtimeDecalCullSources(const std::vector<RuntimeDecalSource>& sources, const Matrix4& model, const AABB& box,
+                                 std::vector<Vector3>& vertices, std::vector<uint32_t>& indices){
+        const AABB local = runtimeDecalBoxIn(model, box);
+        const Vector3 low = local.getMinimum();
+        const Vector3 high = local.getMaximum();
+        const bool mirrored = MeshTriangles::linearDeterminant(model) < 0.0f;
+        // per vertex range (submeshes share one), the sides of the box each vertex lies past (all six
+        // for one that cannot be read)
+        std::map<std::pair<const RuntimeDecalBytes*, size_t>, std::vector<uint8_t>> outsides;
+        for (const RuntimeDecalSource& source : sources){
+            if (!source.vertices)
+                continue;
+            const RuntimeDecalBytes& bytes = *source.vertices;
+            const std::pair<const RuntimeDecalBytes*, size_t> range(&bytes, source.positionOffset);
+            auto found = outsides.find(range);
+            if (found == outsides.end()){
+                std::vector<uint8_t> codes(source.vertexCount, 63);
+                for (uint32_t v = 0; v < source.vertexCount; v++){
+                    Vector3 p;
+                    if (runtimeDecalReadPosition(bytes, source.positionOffset, v, p))
+                        codes[v] = (uint8_t)((p.x < low.x ? 1 : 0) | (p.x > high.x ? 2 : 0) | (p.y < low.y ? 4 : 0) |
+                                             (p.y > high.y ? 8 : 0) | (p.z < low.z ? 16 : 0) | (p.z > high.z ? 32 : 0));
+                }
+                found = outsides.emplace(range, std::move(codes)).first;
+            }
+            const std::vector<uint8_t>& codes = found->second;
+            auto keep = [&](uint32_t a, uint32_t b, uint32_t c){
+                if (a >= codes.size() || b >= codes.size() || c >= codes.size() || (codes[a] & codes[b] & codes[c]) != 0)
+                    return;
+                Vector3 pa, pb, pc;
+                if (!runtimeDecalReadPosition(bytes, source.positionOffset, a, pa) || !runtimeDecalReadPosition(bytes, source.positionOffset, b, pb) ||
+                        !runtimeDecalReadPosition(bytes, source.positionOffset, c, pc))
+                    return;
+                const uint32_t base = (uint32_t)vertices.size();
+                vertices.push_back(model * pa);
+                vertices.push_back(model * pb);
+                vertices.push_back(model * pc);
+                if (mirrored)
+                    indices.insert(indices.end(), {base, base + 2, base + 1});
+                else
+                    indices.insert(indices.end(), {base, base + 1, base + 2});
+            };
+            if (!source.indices){
+                // no index buffer: a plain triangle list
+                for (uint32_t v = 0; v + 2 < source.vertexCount; v += 3)
+                    keep(v, v + 1, v + 2);
+                continue;
+            }
+            for (uint32_t i = 0; i + 2 < source.indexCount; i += 3)
+                keep(runtimeDecalReadIndex(source, i), runtimeDecalReadIndex(source, i + 1), runtimeDecalReadIndex(source, i + 2));
+        }
+    }
+
+    // what a job clips: the terrains' triangles in world space, and the meshes' sources it culls
+    // itself, gathered on the main thread
     struct RuntimeDecalClip{
         DecalGeometry::Projector projector;
         struct Surface{
             std::vector<Vector3> vertices;
             std::vector<uint32_t> indices;
+            // a mesh's: its world matrix and its submeshes near the box, culled into the above
+            Matrix4 model;
+            std::vector<RuntimeDecalSource> sources;
         };
         std::vector<Surface> surfaces;
 
@@ -65,7 +203,10 @@ namespace{
 
         void run(){
             hit.assign(surfaces.size(), 0);
+            const AABB box = DecalGeometry::worldBounds(projector.model, projector.size);
             for (size_t s = 0; s < surfaces.size(); s++){
+                if (!surfaces[s].sources.empty())
+                    runtimeDecalCullSources(surfaces[s].sources, surfaces[s].model, box, surfaces[s].vertices, surfaces[s].indices);
                 const size_t before = mesh.positions.size();
                 DecalGeometry::appendSurface(projector, surfaces[s].vertices, surfaces[s].indices, mesh);
                 hit[s] = mesh.positions.size() > before ? 1 : 0;
@@ -87,6 +228,8 @@ namespace{
         bool terrain = false;
         // a terrain's: the box's footprint in the terrain's local x and z
         float minX = 0.0f, minZ = 0.0f, maxX = 0.0f, maxZ = 0.0f;
+        // a Terrain World's: the keys of the resident tiles whose samples it took (R41)
+        std::vector<uint32_t> tiles;
     };
 
     struct RuntimeDecal{
@@ -101,6 +244,12 @@ namespace{
         float fade = 0.0f;
         bool permanent = false;
         float alpha = 1.0f;
+        // its alpha changed since its colours were written into its material's mesh
+        bool faded = false;
+        // its first vertex in its material's mesh (as last built)
+        uint32_t first = 0;
+        // RuntimeDecalScene::updates when it was spawned: its clip is taken from the next update on
+        uint64_t spawnedAt = 0;
         // candidates while the clip runs, then the receivers that took triangles
         std::vector<RuntimeDecalReceiver> receivers;
         std::shared_ptr<RuntimeDecalClip> clip;
@@ -121,7 +270,10 @@ namespace{
         Entity entity = NULL_ENTITY;
         uint32_t vertexCapacity = 0;
         uint32_t indexCapacity = 0;
+        // decals came or went: the mesh is built again
         bool dirty = false;
+        // only alphas changed: the fading decals' colours are written in place
+        bool faded = false;
     };
 
     struct RuntimeDecalEdit{
@@ -137,6 +289,8 @@ namespace{
         uint32_t recycledThisFrame = 0;
         uint32_t recycledLastFrame = 0;
         uint32_t recyclingFrames = 0;
+        // updates run since the scene's first decal
+        uint64_t updates = 0;
         // the scene's terrain edits since the last update (R41), heard only while a decal lies on a terrain
         Subscription terrainEdits;
         bool listening = false;
@@ -240,6 +394,59 @@ namespace{
         return RuntimeDecalSurface::Yes;
     }
 
+    // R33, R49 on the main thread: what a mesh's clip job needs, taken without walking its triangles.
+    // Submeshes whose bounds miss the box are left out; a model parse's bytes are held (no copy), a
+    // buffer's own bytes copied once each (one memcpy); the job culls and transforms
+    void runtimeDecalSnapshotMesh(MeshComponent& mesh, const Matrix4& model, const AABB& box, std::vector<RuntimeDecalSource>& sources){
+        const AABB local = runtimeDecalBoxIn(model, box);
+        std::vector<MeshTriangles::MeshSourceView> views = MeshTriangles::collectMeshSourceViews(&mesh);
+        // (a view a submesh, in order, when every submesh has one)
+        const bool perSubmesh = views.size() == (size_t)mesh.numSubmeshes;
+        std::map<const Buffer*, std::shared_ptr<const RuntimeDecalBytes>> taken;
+        auto bytesOf = [&](Buffer* buffer){
+            auto found = taken.find(buffer);
+            if (found != taken.end())
+                return found->second;
+            auto bytes = std::make_shared<RuntimeDecalBytes>();
+            bytes->stride = buffer->getStride();
+            for (unsigned int b = 0; b < mesh.numExternalBuffers; b++){
+                const ExternalBuffer& external = mesh.eBuffers[b];
+                if (&external == buffer && !external.ownsData() && external.hasShareSource() && external.getData())
+                    bytes->owner = external.getShareOwner().lock();
+            }
+            if (bytes->owner){
+                bytes->data = buffer->getData();
+                bytes->size = buffer->getSize();
+            }else if (buffer->getData()){
+                bytes->copy.assign(buffer->getData(), buffer->getData() + buffer->getSize());
+                bytes->data = bytes->copy.data();
+                bytes->size = bytes->copy.size();
+            }
+            std::shared_ptr<const RuntimeDecalBytes> shared = bytes;
+            taken.emplace(buffer, shared);
+            return shared;
+        };
+        for (size_t s = 0; s < views.size(); s++){
+            MeshTriangles::MeshSourceView& view = views[s];
+            if (perSubmesh && !mesh.submeshes[s].localBounds.isNull() && !mesh.submeshes[s].localBounds.intersects(local))
+                continue;
+            RuntimeDecalSource source;
+            if (view.indexBuffer){
+                const AttributeDataType type = view.indexAttr.getDataType();
+                if (type != AttributeDataType::UNSIGNED_INT && type != AttributeDataType::UNSIGNED_SHORT)
+                    continue;
+                source.indices = bytesOf(view.indexBuffer);
+                source.indexOffset = view.indexAttr.getOffset();
+                source.indexCount = view.indexAttr.getCount();
+                source.wideIndices = type == AttributeDataType::UNSIGNED_INT;
+            }
+            source.vertices = bytesOf(view.vertexBuffer);
+            source.positionOffset = view.vertexAttr.getOffset();
+            source.vertexCount = view.vertexAttr.getCount();
+            sources.push_back(std::move(source));
+        }
+    }
+
     void runtimeDecalGatherMeshes(Scene* scene, const AABB& box, RuntimeDecalClip& clip, std::vector<RuntimeDecalReceiver>& receivers,
                                   bool& sawSkinned){
         auto meshes = scene->getComponentArray<MeshComponent>();
@@ -268,8 +475,9 @@ namespace{
                 continue;
             }
             RuntimeDecalClip::Surface surface;
-            MeshTriangles::appendMeshTriangles(&mesh, transform.modelMatrix, surface.vertices, surface.indices);
-            if (surface.indices.empty())
+            surface.model = transform.modelMatrix;
+            runtimeDecalSnapshotMesh(mesh, transform.modelMatrix, box, surface.sources);
+            if (surface.sources.empty())
                 continue;
             clip.surfaces.push_back(std::move(surface));
             RuntimeDecalReceiver receiver;
@@ -348,6 +556,7 @@ namespace{
             const int columns = i1 - i0 + 1;
             const int rows = j1 - j0 + 1;
             RuntimeDecalClip::Surface surface;
+            RuntimeDecalReceiver receiver;
             std::vector<uint8_t> missing((size_t)columns * (size_t)rows, 0);
             surface.vertices.reserve((size_t)columns * (size_t)rows);
             for (int j = 0; j < rows; j++){
@@ -357,6 +566,15 @@ namespace{
                     const terraincore::SurfaceSample sample = querySurface(terrain, x, z);
                     const bool absent = world ? !sample.exact : (!sample.present && !terrain.heightMap.empty());
                     missing[(size_t)j * (size_t)columns + (size_t)i] = (sample.hole || absent) ? 1 : 0;
+#if JASPERENGINE_TERRAIN_WORLD
+                    // the tile that answered (TerrainWorldRuntime::query's): leaving memory takes the decal (R41)
+                    if (world && sample.exact){
+                        const float tileSize = terrain.world->lattice().tileSize();
+                        const uint32_t key = terraincore::TileCoord(terraincore::tileOfLocal(x, tileSize), terraincore::tileOfLocal(z, tileSize)).key();
+                        if (std::find(receiver.tiles.begin(), receiver.tiles.end(), key) == receiver.tiles.end())
+                            receiver.tiles.push_back(key);
+                    }
+#endif
                     const Vector3 at(x, sample.height, z);
                     surface.vertices.push_back(world ? at + transform->worldPosition : transform->modelMatrix * at);
                 }
@@ -376,7 +594,6 @@ namespace{
             if (surface.indices.empty())
                 continue;
             clip.surfaces.push_back(std::move(surface));
-            RuntimeDecalReceiver receiver;
             receiver.entity = entity;
             receiver.model = transform->modelMatrix;
             receiver.terrain = true;
@@ -424,10 +641,27 @@ namespace{
         state.decals.erase(state.decals.begin() + (std::ptrdiff_t)index);
     }
 
-    // R36: the oldest non-permanent decal goes; false when every one is permanent
-    bool runtimeDecalRecycleOldest(RuntimeDecalScene& state){
+    size_t runtimeDecalIndexOf(const RuntimeDecalScene& state, uint32_t handle){
         for (size_t i = 0; i < state.decals.size(); i++){
-            if (!state.decals[i].permanent){
+            if (state.decals[i].handle == handle)
+                return i;
+        }
+        return state.decals.size();
+    }
+
+    // R36: the pool holds the decals whose clip was taken; a pending one joins it when it is
+    size_t runtimeDecalPooled(const RuntimeDecalScene& state){
+        size_t pooled = 0;
+        for (const RuntimeDecal& decal : state.decals)
+            pooled += decal.pending() ? 0 : 1;
+        return pooled;
+    }
+
+    // R36: the oldest non-permanent decal of the pool but `keep` goes; false when there is none
+    bool runtimeDecalRecycleOldest(RuntimeDecalScene& state, uint32_t keep){
+        for (size_t i = 0; i < state.decals.size(); i++){
+            const RuntimeDecal& decal = state.decals[i];
+            if (!decal.permanent && !decal.pending() && decal.handle != keep){
                 runtimeDecalRemoveAt(state, i);
                 state.recycled++;
                 state.recycledThisFrame++;
@@ -435,6 +669,37 @@ namespace{
             }
         }
         return false;
+    }
+
+    // R37, R36 once a decal's clip is accepted (a clip that is dropped has taken nothing): each older
+    // non-permanent decal of its material inside its box and smaller goes, then the oldest past the
+    // pool; false (the reason in error) when only permanent decals could make room
+    bool runtimeDecalMakeRoom(RuntimeDecalScene& state, uint32_t handle, std::string& error){
+        size_t index = runtimeDecalIndexOf(state, handle);
+        if (index == state.decals.size())
+            return false;
+        const size_t material = state.decals[index].material;
+        const Matrix4 model = state.decals[index].model;
+        const Vector3 size = state.decals[index].size;
+        const float area = size.x * size.y;
+        for (size_t i = 0; i < index;){
+            const RuntimeDecal& older = state.decals[i];
+            if (older.material == material && !older.permanent && !older.pending() && older.size.x * older.size.y < area &&
+                    runtimeDecalBoxInside(older, model, size)){
+                runtimeDecalRemoveAt(state, i);
+                index--;
+            }else{
+                i++;
+            }
+        }
+        const size_t max = RuntimeDecals::maxDecals();
+        for (size_t pooled = runtimeDecalPooled(state); pooled > max; pooled--){
+            if (!runtimeDecalRecycleOldest(state, handle)){
+                error = "the pool's " + std::to_string(max) + " decals are all permanent (raise Max Decals, or spawn fewer permanent ones)";
+                return false;
+            }
+        }
+        return true;
     }
 
     void runtimeDecalListenToTerrain(Scene* scene, RuntimeDecalScene& state){
@@ -489,27 +754,39 @@ namespace{
         return true;
     }
 
-    // takes the clips that came back (all of them, waiting, with wait)
+    // a pending decal's clip into it, and room made for it; false (the reason in error) when it is
+    // dropped, which the caller does
+    bool runtimeDecalAccept(Scene* scene, RuntimeDecalScene& state, uint32_t handle, std::string& error){
+        const size_t index = runtimeDecalIndexOf(state, handle);
+        if (index == state.decals.size()){
+            error = "it is gone";
+            return false;
+        }
+        return runtimeDecalTakeClip(scene, state, state.decals[index], error) && runtimeDecalMakeRoom(state, handle, error);
+    }
+
+    // takes the clips that came back from decals spawned before the last update (R33: a frame
+    // later, whenever the job ran); with wait every pending one, waiting for its job
     void runtimeDecalTakeResults(Scene* scene, RuntimeDecalScene& state, bool wait){
-        for (size_t i = 0; i < state.decals.size();){
-            RuntimeDecal& decal = state.decals[i];
-            if (!decal.pending()){
-                i++;
+        std::vector<uint32_t> ready;
+        for (RuntimeDecal& decal : state.decals){
+            if (!decal.pending() || (!wait && decal.spawnedAt == state.updates))
                 continue;
-            }
             if (decal.task.isValid() && !decal.task.isReady()){
-                if (!wait){
-                    i++;
+                if (!wait)
                     continue;
-                }
                 decal.task.wait();
             }
+            ready.push_back(decal.handle);
+        }
+        // in spawn order: an older decal makes room before a newer one
+        for (uint32_t handle : ready){
             std::string error;
-            if (runtimeDecalTakeClip(scene, state, decal, error)){
-                i++;
-            }else{
-                Log::warn("Runtime decal %u is dropped: %s", decal.handle, error.c_str());
-                runtimeDecalRemoveAt(state, i);
+            if (!runtimeDecalAccept(scene, state, handle, error)){
+                Log::warn("Runtime decal %u is dropped: %s", handle, error.c_str());
+                const size_t index = runtimeDecalIndexOf(state, handle);
+                if (index < state.decals.size())
+                    runtimeDecalRemoveAt(state, index);
             }
         }
     }
@@ -526,6 +803,7 @@ namespace{
     void runtimeDecalBuildMesh(Scene* scene, RuntimeDecalScene& state, size_t materialIndex){
         RuntimeDecalMaterial& record = state.materials[materialIndex];
         record.dirty = false;
+        record.faded = false;
         uint32_t vertices = 0, indices = 0;
         for (const RuntimeDecal& decal : state.decals){
             if (decal.material == materialIndex && !decal.pending()){
@@ -583,9 +861,11 @@ namespace{
         Vector3 first;
         bool haveFirst = false;
         uint32_t base = 0;
-        for (const RuntimeDecal& decal : state.decals){
+        for (RuntimeDecal& decal : state.decals){
             if (decal.material != materialIndex || decal.pending())
                 continue;
+            decal.first = base;
+            decal.faded = false;
             const Vector4 color(1.0f, 1.0f, 1.0f, decal.alpha);
             for (size_t v = 0; v < decal.positions.size(); v++){
                 mesh.buffer.addVector3(attPosition, decal.positions[v]);
@@ -638,6 +918,31 @@ namespace{
             else
                 mesh.needUpdateBuffer = true;
         }
+    }
+
+    // R38: a fade with no decal come or gone writes only the fading decals' colours into the CPU
+    // buffer; the GPU upload is still the whole buffer (BufferRender::updateBuffer writes a buffer
+    // from its start: sokol's sg_update_buffer)
+    void runtimeDecalWriteAlphas(Scene* scene, RuntimeDecalScene& state, size_t materialIndex){
+        RuntimeDecalMaterial& record = state.materials[materialIndex];
+        record.faded = false;
+        MeshComponent* mesh = record.entity != NULL_ENTITY && scene->isEntityCreated(record.entity) ? scene->findComponent<MeshComponent>(record.entity)
+                                                                                                    : nullptr;
+        Attribute* attColor = mesh ? mesh->buffer.getAttribute(AttributeType::COLOR) : nullptr;
+        if (!attColor){
+            runtimeDecalBuildMesh(scene, state, materialIndex);
+            return;
+        }
+        for (RuntimeDecal& decal : state.decals){
+            if (decal.material != materialIndex || decal.pending() || !decal.faded)
+                continue;
+            decal.faded = false;
+            const Vector4 color(1.0f, 1.0f, 1.0f, decal.alpha);
+            for (uint32_t v = 0; v < (uint32_t)decal.positions.size(); v++)
+                mesh->buffer.setVector4(decal.first + v, attColor, color);
+        }
+        if (mesh->loaded)
+            mesh->needUpdateBuffer = true;
     }
 
     size_t runtimeDecalMaterialIndex(RuntimeDecalScene& state, const std::string& key, const Material& material){
@@ -754,25 +1059,16 @@ uint32_t RuntimeDecals::spawn(Scene* scene, const DecalSpawn& spawn, std::string
     RuntimeDecalScene& state = *slot;
     const size_t materialIndex = runtimeDecalMaterialIndex(state, key, material);
 
-    // R37: an older non-permanent decal of this material inside the new box, and smaller, goes
-    const float area = spawn.size.x * spawn.size.y;
-    for (size_t i = 0; i < state.decals.size();){
-        const RuntimeDecal& older = state.decals[i];
-        if (older.material == materialIndex && !older.permanent && older.size.x * older.size.y < area &&
-                runtimeDecalBoxInside(older, model, spawn.size))
-            runtimeDecalRemoveAt(state, i);
-        else
-            i++;
-    }
-    // R36: a full pool recycles its oldest non-permanent decal; all permanent refuses
+    // R36: a pool all permanent refuses now; the replacement (R37) and the recycling wait for the
+    // clip to be accepted, so a decal dropped then has taken nothing
     const uint32_t max = maxDecals();
-    while (state.decals.size() >= max){
-        if (!runtimeDecalRecycleOldest(state)){
-            runtimeDecalFail(error, "the pool's " + std::to_string(state.decals.size()) +
-                             " decals are all permanent (raise Max Decals, or spawn fewer permanent ones)");
-            runtimeDecalForgetIfEmpty(scene);
-            return 0;
-        }
+    size_t permanent = 0;
+    for (const RuntimeDecal& other : state.decals)
+        permanent += other.permanent ? 1 : 0;
+    if (permanent >= max){
+        runtimeDecalFail(error, "the pool's " + std::to_string(max) + " decals are all permanent (raise Max Decals, or spawn fewer permanent ones)");
+        runtimeDecalForgetIfEmpty(scene);
+        return 0;
     }
 
     RuntimeDecal decal;
@@ -788,6 +1084,7 @@ uint32_t RuntimeDecals::spawn(Scene* scene, const DecalSpawn& spawn, std::string
     decal.lifetime = spawn.lifetime;
     decal.fade = spawn.fade;
     decal.permanent = spawn.permanent;
+    decal.spawnedAt = state.updates;
     decal.receivers = std::move(receivers);
     decal.clip = clip;
     const uint32_t handle = decal.handle;
@@ -798,15 +1095,16 @@ uint32_t RuntimeDecals::spawn(Scene* scene, const DecalSpawn& spawn, std::string
         clip->run();
     }else{
         // the job holds the clip: a decal removed (or a scene gone) meanwhile drops only its own reference
-        decal.task = jobs::submit([clip](){ clip->run(); }, {jobs::Lane::Normal, jobs::GateClass::Default, "runtime-decal-clip"});
+        auto counted = std::make_shared<RuntimeDecalClipJob>();
+        decal.task = jobs::submit([clip, counted](){ clip->run(); (void)counted; }, {jobs::Lane::Normal, jobs::GateClass::Default, "runtime-decal-clip"});
     }
     state.decals.push_back(std::move(decal));
     runtimeDecalHandles()[handle] = scene;
 
     if (inlineClip){
         std::string why;
-        if (!runtimeDecalTakeClip(scene, state, state.decals.back(), why)){
-            runtimeDecalRemoveAt(state, state.decals.size() - 1);
+        if (!runtimeDecalAccept(scene, state, handle, why)){
+            runtimeDecalRemoveAt(state, runtimeDecalIndexOf(state, handle));
             runtimeDecalFail(error, why);
             runtimeDecalForgetIfEmpty(scene);
             return 0;
@@ -930,6 +1228,15 @@ void RuntimeDecals::update(Scene* scene){
                 if (still && receiver.terrain){
                     const TerrainComponent* terrain = scene->findComponent<TerrainComponent>(receiver.entity);
                     still = terrain && terrain->enabled;
+#if JASPERENGINE_TERRAIN_WORLD
+                    // a Terrain World tile it lies on left memory: the surface it was cut from is gone
+                    if (still && !receiver.tiles.empty()){
+                        const TerrainWorldRuntime* world = terrain->world;
+                        still = world && world->started();
+                        for (size_t t = 0; still && t < receiver.tiles.size(); t++)
+                            still = world->resident(terraincore::TileCoord::fromKey(receiver.tiles[t])) != nullptr;
+                    }
+#endif
                 }else if (still){
                     const MeshComponent* mesh = scene->findComponent<MeshComponent>(receiver.entity);
                     still = mesh && mesh->enabled;
@@ -947,28 +1254,39 @@ void RuntimeDecals::update(Scene* scene){
         const float alpha = runtimeDecalAlpha(decal, now);
         if (alpha != decal.alpha){
             decal.alpha = alpha;
-            if (!decal.pending())
-                state.materials[decal.material].dirty = true;
+            // (a pending decal's alpha goes in with its geometry)
+            if (!decal.pending()){
+                decal.faded = true;
+                state.materials[decal.material].faded = true;
+            }
         }
         i++;
     }
 
     // a lower Max Decals (a Device Tier, the project's setting) trims the oldest
-    const uint32_t max = maxDecals();
-    while (state.decals.size() > max && runtimeDecalRecycleOldest(state)){
+    const size_t max = maxDecals();
+    for (size_t pooled = runtimeDecalPooled(state); pooled > max && runtimeDecalRecycleOldest(state, 0); pooled--){
     }
 
     // R44: the recycling of each frame
     state.recycledLastFrame = state.recycledThisFrame;
     state.recyclingFrames = state.recycledThisFrame > 0 ? state.recyclingFrames + 1 : 0;
     state.recycledThisFrame = 0;
+    state.updates++;
 
-    // D9: each changed material's mesh once a frame
+    // D9: each material whose decals came or went built again once a frame; one whose decals only
+    // faded has their colours written in place
     for (size_t m = 0; m < state.materials.size(); m++){
         if (state.materials[m].dirty)
             runtimeDecalBuildMesh(scene, state, m);
+        else if (state.materials[m].faded)
+            runtimeDecalWriteAlphas(scene, state, m);
     }
     runtimeDecalForgetIfEmpty(scene);
+}
+
+size_t RuntimeDecals::clipsInFlight(){
+    return runtimeDecalClipsInFlight.load(std::memory_order_acquire);
 }
 
 void RuntimeDecals::forgetScene(Scene* scene){
@@ -1012,7 +1330,8 @@ bool RuntimeDecals::getStats(Scene* scene, RuntimeDecalStats& out){
         return false;
     out = RuntimeDecalStats();
     out.max = maxDecals();
-    out.used = (uint32_t)state->decals.size();
+    // the pool: a decal whose clip has not come back is not in it yet
+    out.used = (uint32_t)runtimeDecalPooled(*state);
     out.recycled = state->recycled;
     out.recycledLastFrame = state->recycledLastFrame;
     out.recyclingFrames = state->recyclingFrames;
@@ -1020,7 +1339,7 @@ bool RuntimeDecals::getStats(Scene* scene, RuntimeDecalStats& out){
         RuntimeDecalStats::Material row;
         row.material = state->materials[m].key;
         for (const RuntimeDecal& decal : state->decals){
-            if (decal.material == m){
+            if (decal.material == m && !decal.pending()){
                 row.count++;
                 row.vertices += (uint32_t)decal.positions.size();
             }

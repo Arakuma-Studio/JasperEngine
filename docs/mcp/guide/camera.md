@@ -48,7 +48,8 @@ says when it renders (`set_properties`, Inspector > Camera > Render Target > Upd
   texture, when a mesh showing it is inside a display camera's frustum this frame (so it never shows
   a stale image as it comes into view), or when it never rendered. Frustum, not occlusion: a
   monitor behind a wall still counts. A texture set as a shader global always counts.
-- `interval`: every `camera.updateInterval` seconds of scene time (time scale applies).
+- `interval`: every `camera.updateInterval` seconds of unscaled time: it keeps going at edit time, in a
+  paused Play and at time scale 0 (a pause menu), as the views showing it do.
 - `via_scripting`: only on the frame after Lua's `camera:render()`, which also forces a render
   of a camera in another mode.
 
@@ -56,8 +57,12 @@ A skipped frame keeps the last image and costs no pass, shadow map, terrain cut 
 `camera.renderShadows` false draws its image without shadows and makes no shadow map for it.
 `get_render_stats` lists each one under `render_texture_cameras` (`update_mode`, `rendered`,
 `skip_reason`: `no_consumer`, `interval`, `not_requested` or `disabled`, `frames_without_consumer`);
-its `next` names an `every_frame` camera nothing showed for 120 frames. HTML UI and video players
-cannot show a camera's texture.
+its `next` names an `every_frame` camera nothing showed for 120 rendered frames. HTML UI and video
+players cannot show a camera's texture, and particles, Lines, Trails and the Skybox take their
+textures by path, so none of them is a consumer. The first-appearance test looks through the scene's
+camera and the editor's views only: a monitor first seen through another render-texture camera or a
+reflection shows one stale frame before it renders. A Via Scripting camera renders once before its
+first `render()`, so what shows it never samples an empty target.
 
 ## Frame order
 

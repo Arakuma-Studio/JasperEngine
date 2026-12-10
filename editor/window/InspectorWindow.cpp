@@ -10227,14 +10227,14 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         updateSettings.enumEntries = &entriesCameraUpdateMode;
         updateSettings.help = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its texture, "
                               "or one showing it comes into view (frustum, not occlusion). Interval renders every Interval seconds of "
-                              "scene time. Via Scripting renders only after camera:render(). A skipped frame keeps the last image.";
+                              "real time. Via Scripting renders only after camera:render(). A skipped frame keeps the last image.";
         propertyRow(RowPropertyType::Enum, cpType, "updateMode", "Update Mode", sceneProject, entities, updateSettings);
         if (camera.updateMode == CameraUpdateMode::INTERVAL){
             RowSettings intervalSettings;
             intervalSettings.indent = true;
             intervalSettings.stepSize = 0.05f;
             intervalSettings.format = "%.2f s";
-            intervalSettings.help = "Seconds of scene time between renders (time scale applies).";
+            intervalSettings.help = "Seconds between renders, unscaled: it keeps going at edit time and at time scale 0.";
             propertyRow(RowPropertyType::FloatPositive, cpType, "updateInterval", "Interval", sceneProject, entities, intervalSettings);
         }
         RowSettings shadowSettings;

@@ -11,12 +11,18 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
+#include "math/AABB.h"
+#include "model/CookedModels.h"
+#include "model/ModelCpuData.h"
 #include "object/Camera.h"
+#include "object/Model.h"
 #include "object/Primitive.h"
 #include "object/Terrain.h"
+#include "pool/ModelPool.h"
 #include "render/RenderStats.h"
 #include "render/RuntimeDecals.h"
 #include "render/SystemRender.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
 #include "texture/TextureData.h"
@@ -24,13 +30,17 @@
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 #include "Readback.h"
+#include "TempDir.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <string>
 #include <vector>
 
 namespace RuntimeDecalsGpuTest_cpp {
@@ -124,6 +134,57 @@ namespace {
             RuntimeDecals::finishPending(&scene);
             return handle;
         }
+
+        // R34 (Read/Write): a cooked copy of a fixture model a player frees the CPU bytes of once
+        // uploaded (index.json keepCpuData false), loaded and released; its meshes' bounds in `bounds`
+        bool loadReleased(Model& model, const std::string& asset, const std::filesystem::path& file, AABB& bounds){
+            std::error_code ec;
+            std::filesystem::copy_file(JASPER_TEST_REPO_DIR "/engine/tests/core/fixtures/gltf/s41/source.glb", file,
+                                       std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec)
+                return false;
+            const std::string key = asset.substr(std::string("asset://").size());
+            const std::string path = file.generic_string();
+            CookedModels::setProvider([key, path](const std::string& assetPath, CookedModelEntry& out){
+                if (assetPath != key)
+                    return false;
+                out.file = path;
+                out.keepCpuData = false;
+                return true;
+            });
+            if (!model.loadModel(asset) || !settle())
+                return false;
+            ModelCpuData::update({&scene}, true);
+            bounds.setNull();
+            auto meshes = scene.getComponentArray<MeshComponent>();
+            for (size_t m = 0; m < meshes->size(); m++){
+                const MeshComponent& mesh = meshes->getComponentFromIndex(m);
+                if (mesh.numExternalBuffers > 0 && !mesh.worldAABB.isNull())
+                    bounds.merge(mesh.worldAABB);
+            }
+            return !bounds.isNull() && ModelCpuData::getReleasedBytes() > 0;
+        }
+
+        // a decal box over the whole of bounds, looking down
+        uint32_t spawnOver(const AABB& bounds){
+            const Vector3 extent = bounds.getMaximum() - bounds.getMinimum();
+            const float side = 1.5f * std::max(extent.x, std::max(extent.y, extent.z));
+            DecalSpawn decal;
+            decal.material = kRedDecal;
+            decal.point = (bounds.getMinimum() + bounds.getMaximum()) * 0.5f;
+            decal.normal = Vector3(0.0f, 1.0f, 0.0f);
+            decal.size = Vector3(side, side, side);
+            const uint32_t handle = RuntimeDecals::spawn(&scene, decal);
+            RuntimeDecals::finishPending(&scene);
+            return handle;
+        }
+
+        void forgetReleased(const std::string& asset){
+            RuntimeDecals::clear(&scene);
+            CookedModels::setProvider(nullptr);
+            ModelPool::invalidate(MeshSystem::getModelFilenameKey(asset));
+            ModelCpuData::clear();
+        }
     };
 
 }
@@ -172,6 +233,46 @@ TEST_F(RuntimeDecalsGpu, DrawsOnTerrain){
     EXPECT_TRUE(redAt(rgba, width, Vector3(0.7f, 0.0f, 0.7f))) << "the decal's corner";
     EXPECT_FALSE(redAt(rgba, width, Vector3(2.0f, 0.0f, 0.0f))) << "the decal spilled past its box";
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R34: a receiver whose cooked model freed its CPU bytes (Read/Write off) has them read back from
+// its file for the gather, and keeps them
+TEST_F(RuntimeDecalsGpu, AReleasedModelIsReadBackForTheGather){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    const std::string asset = "asset://models/decal-read-back.glb";
+    TempDir files;
+    {
+        Model model(&scene);
+        AABB bounds;
+        ASSERT_TRUE(loadReleased(model, asset, files.file("read-back.glb"), bounds)) << "nothing released";
+        spawnOver(bounds);
+        EXPECT_EQ(ModelCpuData::getReleasedBytes(), 0u) << "the gather read the file back";
+        EXPECT_EQ(log.count(D_LOG_ERROR, "Read/Write"), 0u) << log.describeErrors();
+    }
+    forgetReleased(asset);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// R34: when the file cannot give the bytes back either, the spawn names the fix (Read/Write in the
+// model's import settings) and skips that receiver
+TEST_F(RuntimeDecalsGpu, AReleasedModelWithoutItsFileNamesReadWrite){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    const std::string asset = "asset://models/decal-file-gone.glb";
+    TempDir files;
+    {
+        Model model(&scene);
+        AABB bounds;
+        const std::filesystem::path file = files.file("file-gone.glb");
+        ASSERT_TRUE(loadReleased(model, asset, file, bounds)) << "nothing released";
+        std::filesystem::remove(file);
+        EXPECT_EQ(spawnOver(bounds), 0u) << "its only receiver was skipped";
+        EXPECT_GE(log.count(D_LOG_ERROR, "Read/Write"), 1u) << log.describeErrors();
+        EXPECT_GE(log.count(D_LOG_WARN, "nothing in its box"), 1u);
+        EXPECT_EQ(RuntimeDecals::count(&scene), 0u);
+    }
+    forgetReleased(asset);
 }
 
 // R35, R49: 256 decals of one material are one draw more in the colour pass than none

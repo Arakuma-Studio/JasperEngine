@@ -1392,6 +1392,8 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
             std::string next;
             for (const std::string& shader : render->getMaterialChannelStandIns())
                 next += (next.empty() ? "" : "; ") + shader + ": no material channel hook, drawn slate";
+            for (const std::string& shaded : render->getViewVariantsDrawnShaded())
+                next += (next.empty() ? "" : "; ") + shaded + ", drawn shaded";
             if (next.empty() && render->isViewVariantPending())
                 next = "The draw mode's shader variants are still compiling: meshes draw shaded until they are ready; screenshot again.";
             if (!next.empty())
