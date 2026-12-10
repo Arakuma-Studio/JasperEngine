@@ -6,8 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-using namespace jasperengine;
-using namespace jasperengine::lightprobes;
+namespace jasperengine::lightprobes {
 
 int64_t Index::key(int x, int y, int z) const{
     // 21 bits a coordinate: a reach of 0.5 m holds a million metres
@@ -113,8 +112,10 @@ bool Index::blend(const std::vector<BakedLightProbe>& probes, const Vector3& at,
     return true;
 }
 
-void lightprobes::fade(const Blend& blend, const Vector4 fallback[3], Vector4 out[3]){
+void fade(const Blend& blend, const Vector4 fallback[3], Vector4 out[3]){
     const float a = std::clamp(blend.coverage, 0.0f, 1.0f);
     for (int c = 0; c < 3; c++)
         out[c] = blend.sh[c] * a + fallback[c] * (1.0f - a);
+}
+
 }
