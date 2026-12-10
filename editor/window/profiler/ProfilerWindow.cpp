@@ -332,6 +332,23 @@ void ProfilerWindow::drawToolbar(const std::vector<const profiler::Frame*>& list
         target = 0;
         selectedFrame = 0;
     }
+    // the kept frame whose Lua made the most garbage (docs/specs/profiler-attribution.md R18)
+    ImGui::SameLine();
+    if (ImGui::Button("Worst GC Alloc")){
+        const profiler::Frame* worst = nullptr;
+        for (const profiler::Frame* frame : list){
+            if (frame->gcAllocBytes && (!worst || frame->gcAllocBytes > worst->gcAllocBytes))
+                worst = frame;
+        }
+        if (worst){
+            selectedFrame = worst->index;
+            selected = Module::Cpu;
+        }else{
+            statusMessage = "No kept frame allocated Lua memory (GC Alloc is counted while recording).";
+        }
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Select the kept frame with the most GC Alloc (Lua memory allocated)");
     ImGui::SameLine();
     bool deep = profiler::isDeepLua();
     if (ImGui::Checkbox("Deep Profile Lua", &deep))
@@ -402,23 +419,6 @@ void ProfilerWindow::drawToolbar(const std::vector<const profiler::Frame*>& list
     ImGui::SameLine();
     if (ImGui::Button("Current"))
         selectedFrame = 0;
-    // the kept frame whose Lua made the most garbage (docs/specs/profiler-attribution.md R18)
-    ImGui::SameLine();
-    if (ImGui::Button("Worst GC Alloc")){
-        const profiler::Frame* worst = nullptr;
-        for (const profiler::Frame* frame : list){
-            if (frame->gcAllocBytes && (!worst || frame->gcAllocBytes > worst->gcAllocBytes))
-                worst = frame;
-        }
-        if (worst){
-            selectedFrame = worst->index;
-            selected = Module::Cpu;
-        }else{
-            statusMessage = "No kept frame allocated Lua memory (GC Alloc is counted while recording).";
-        }
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Select the kept frame with the most GC Alloc (Lua memory allocated)");
     ImGui::SameLine();
     if (ImGui::Checkbox("Pause on frame >", &settings.pauseOnSpike))
         storeSettings();
@@ -1155,6 +1155,9 @@ void ProfilerWindow::drawRenderObjects(){
     SystemRender::leaseDrawList(1.0);
     const RenderCostFrame cost = RenderCost::build(SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false));
     if (!cost.drawList){
+        // the views draw again with their draw records (an idle Scene view draws only on a change)
+        if (app)
+            app->requestContinuousFrames(0.5);
         ImGui::TextDisabled("Waiting for a frame drawn with its draw records...");
         return;
     }
