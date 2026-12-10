@@ -1,7 +1,9 @@
 """Build Profiles (docs/specs/build-profiles.md): edit_build_profile and its undo steps, the active
 profile in Play, edit_bundle (docs/specs/content-bundles.md R44) beside it, build_project profile and the CLI's --profile, what a build of a profile writes
 (identity, defines, Scene List, content exclusions) and that a build without a profile writes the keys
-it wrote before, and the Build Settings pane through EditorModal.
+it wrote before, and the Build Settings pane through EditorModal. Content bundles (AC13): what
+get_build_info computes of each bundle, build_project bundle's checks, run_build bundles, and Build
+Settings > Bundles.
 
 The builds use the stand-in Linux runtime test_build_method.py installs (/bin/true as the player: the
 content is real, nothing runs). test_profile_runs_in_a_real_player runs the run's prebuilt glcore
@@ -436,3 +438,360 @@ async def test_profile_runs_in_a_real_player(ed: Editor):
         real.check((out / coin[0]["file"]).is_file() or (out / "content.jpak").is_file(), f"{coin[0]['file']} ships")
         real.check_in(f"prefab guid={coin[0]['guid']} made=Coin", log)
         real.check_in("Scene 'Bonus' is not in this build (Build Profile 'Demo')", log)
+
+
+BUNDLES = Path("EditorSettings") / "Bundles"
+
+
+async def bundle_setup(ed: Editor) -> dict:
+    """setup(), no bundle left by an earlier test, and on a GameObject of Bonus a script that builds a path at run
+    time (line 3: W-BUNDLE-PATH-UNRESOLVED)"""
+    scenes = await setup(ed)
+    for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
+        if not entry.get("implicit"):
+            await ed.call("edit_bundle", action="delete", name=entry["name"])
+    if not list(ed.project.rglob("BonusIcons.lua")):
+        await ed.call("open_scene", scene="scenes/Bonus.scene")
+        await ed.call("select_scene", scene="Bonus")
+        await ed.call("create_entity", name="Icons", type="empty")
+        await ed.call("create_script", kind="lua", name="BonusIcons", scene="Bonus", entity="Icons", content=(
+            "local BonusIcons = {}\nfunction BonusIcons:start()\n    self.icon = self.name .. \".png\"\nend\nreturn BonusIcons\n"))
+        await ed.call("save_project")
+    return scenes
+
+
+def bundle_named(ed: Editor, info: dict, name: str) -> dict:
+    found = [b for b in info.get("bundles", []) if b["name"] == name]
+    ed.check(len(found) == 1, f"get_build_info lists bundle {name}: {[b['name'] for b in info.get('bundles', [])]}")
+    return found[0] if found else {}
+
+
+async def test_bundles_in_build_info(ed: Editor):
+    """AC13, R13, R14, R44: get_build_info lists base first and each bundle with its computed contents (files with their
+    reason, source sizes, what another bundle also holds), its warnings with script and line, and the findings that stop
+    its export; bundle pages one bundle's files; an edit and its undo show at once. A project without bundles gets no
+    bundles key (R7)."""
+    await bundle_setup(ed)
+    ed.check("bundles" not in await ed.call("get_build_info"), "no bundle defined: get_build_info says nothing of bundles")
+
+    r = await ed.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
+    ed.check_in("get_build_info", r.get("next", ""), "edit_bundle says where its contents are read")
+    info = await ed.call("get_build_info")
+    ed.check_eq(info["bundles"][0]["name"], "base")
+    ed.check("scenes/Bonus.scene" not in info["bundles"][0]["scenes"], f"base no longer holds Bonus: {info['bundles'][0]}")
+    bonus = bundle_named(ed, info, "bonus")
+    ed.check_eq(bonus["scenes"], ["scenes/Bonus.scene"])
+    ed.check_eq(bonus["include_in_build"], False)
+    ed.check_eq(bonus["errors"], [])
+    ed.check(bonus["file_count"] >= 2 and bonus["bytes_estimate"] > 0, f"the scene and its script: {bonus}")
+    ed.check(len(bonus["top_files"]) <= 5, "bounded")
+    unresolved = [w for w in bonus["warnings"] if w["code"] == "W-BUNDLE-PATH-UNRESOLVED"]
+    ed.check(len(unresolved) == 1 and unresolved[0]["file"].endswith("BonusIcons.lua") and unresolved[0]["line"] == 3,
+             f"the path built at run time, with its script and line: {bonus['warnings']}")
+    ed.check_eq(bonus["warning_count"], len(bonus["warnings"]))
+    ed.check_eq(info["bundle_signing"]["key"], False)
+
+    # bundle: one bundle's whole file list, each file with why it is there; files_from pages it
+    page = (await ed.call("get_build_info", bundle="bonus"))["bundle_files"]
+    ed.check_eq(page["bundle"], "bonus")
+    ed.check_eq(page["total"], bonus["file_count"])
+    scene = [f for f in page["files"] if f["path"] == "scenes/Bonus.scene"]
+    ed.check(len(scene) == 1 and scene[0]["reason"] == "a scene of the bundle" and scene[0]["bytes"] > 0, f"{page['files']}")
+    rest = (await ed.call("get_build_info", bundle="bonus", files_from=1))["bundle_files"]
+    ed.check_eq((rest["from"], len(rest["files"])), (1, page["total"] - 1))
+    await ed.check_error("get_build_info", bundle="nope", contains="No bundle 'nope'")
+
+    # an edit is computed again at once, and so is its undo
+    await ed.call("edit_bundle", action="set", name="bonus", values={"include_in_build": True})
+    ed.check_eq(bundle_named(ed, await ed.call("get_build_info"), "bonus")["include_in_build"], True)
+    await ed.call("undo", scope="project")
+    ed.check_eq(bundle_named(ed, await ed.call("get_build_info"), "bonus")["include_in_build"], False)
+
+    # R14: what stops an export names its fix
+    await ed.call("edit_bundle", action="create", name="empty")
+    empty = bundle_named(ed, await ed.call("get_build_info"), "empty")
+    ed.check(any(e["code"] == "E-BUNDLE-DEFINITION" and "it has no scenes" in e["message"] for e in empty["errors"]), f"{empty}")
+    await ed.call("edit_bundle", action="delete", name="empty")
+    await ed.call("edit_bundle", action="delete", name="bonus")
+
+
+async def test_build_project_bundle(ed: Editor):
+    """R14, R43, R44: build_project bundle refuses, naming the fix, an unknown bundle, a source export, a run on a device, a
+    bundle that cannot export, and a project without a signing key; with the key a person made (`bundle create-key`, which
+    remembers the secret key file per user) it exports the bundle: its file, sizes and catalog."""
+    await bundle_setup(ed)
+    await ed.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
+    await ed.call("edit_bundle", action="create", name="empty")
+    out = ed.scratch.root / "bundles-out"
+    await ed.check_error("build_project", bundle="nope", output_dir=str(out), contains="No bundle 'nope': the project has base, bonus, empty")
+    await ed.check_error("build_project", bundle="bonus", mode="source", output_dir=str(out), contains="drop mode source")
+    await ed.check_error("build_project", bundle="bonus", run_device="auto", contains="A bundle is not a game")
+    await ed.check_error("build_project", bundle="empty", output_dir=str(out), contains="Cannot export: bundle empty: it has no scenes")
+    await ed.check_error("build_project", bundle="bonus", output_dir=str(out),
+                         contains="No signing key: bundles cannot be exported. Only a person can make one")
+    await ed.check_error("build_project", bundle="all", output_dir=str(out), contains="Cannot export: bundle empty")
+    ed.check(not out.exists(), "a refused export writes nothing")
+    await ed.call("edit_bundle", action="delete", name="empty")
+
+    signing = ed.project / "EditorSettings" / "BundleSigning.yaml"
+    secret = ed.scratch.root / "build-project-keys" / "game.jbkey"
+    variables = {k: v for k, v in os.environ.items() if k != "JASPER_BUNDLE_SIGNING_KEY"}
+    made = await asyncio.to_thread(subprocess.run, harness.editor_command() + ["bundle", "create-key", "--project", str(ed.project),
+                                                                             "--secret", str(secret)],
+                                   capture_output=True, text=True, timeout=300, env=variables)
+    ed.check_eq(made.returncode, 0, f"stdout {made.stdout[-2000:]} stderr {made.stderr[-2000:]}")
+    try:
+        ed.check_eq((await ed.call("get_build_info"))["bundle_signing"]["key"], True, "the key shows at once")
+        exported = await build(ed, out, bundle="bonus", platform="linux")
+        ed.check_eq([b["name"] for b in exported["bundles"]], ["bonus"])
+        written = exported["bundles"][0]
+        ed.check(Path(written["file"]).is_file() and Path(written["file"]).name == "bonus-linux-glcore.jbundle", f"{written}")
+        ed.check_eq(written["download_bytes"], Path(written["file"]).stat().st_size)
+        ed.check(written["unpacked_bytes"] > 0, f"{written}")
+        ed.check(Path(written["catalog"]).is_file() and Path(written["catalog"]).name == "bundles-linux-glcore.jcatalog", f"{written}")
+    finally:
+        signing.unlink(missing_ok=True)
+        await ed.call("edit_bundle", action="delete", name="bonus")
+
+
+async def test_run_build_places_bundles(ed: Editor):
+    """R44: run_build bundles copies .jbundle files into the run's data://bundles/ (a prebuilt player's: the build's
+    folder), in place of what an earlier run left; a game build names its protection level (R44, R58)"""
+    await bundle_setup(ed)
+    out = ed.scratch.root / "bundles-player"
+    built = await build(ed, out)
+    ed.check_eq(built.get("protection"), "none", "Protect Content is off")
+    first = ed.scratch.root / "bonus-linux.jbundle"
+    first.write_bytes(b"not a real bundle: the run only needs the file in place")
+    r = await ed.call("run_build", path=str(out), bundles=[str(first)], seconds=2)
+    ed.check_eq(r.get("bundles"), [(out / "bundles" / "bonus-linux.jbundle").as_posix()])
+    ed.check_eq((out / "bundles" / "bonus-linux.jbundle").read_bytes(), first.read_bytes())
+    r = await ed.call("run_build", path=str(out), bundles=[], seconds=2)
+    ed.check_eq(r.get("bundles"), [])
+    ed.check_eq(sorted(p.name for p in (out / "bundles").iterdir()), [], "the earlier run's file is gone")
+    (ed.scratch.root / "notes.txt").write_text("x")
+    await ed.check_error("run_build", path=str(out), bundles=[str(ed.scratch.root / "notes.txt")], contains="is not a .jbundle file")
+    await ed.check_error("run_build", device="auto", bundles=[str(first)], contains="drop device")
+
+
+async def test_build_settings_bundles_pane(ed: Editor):
+    """R38, R39: Build Settings > Bundles through EditorModal: Add Bundle writes its file, a scene picked from Scenes In
+    Build and Include In Build are saved (one undo step each), Build Bundle is greyed out without a signing key and says
+    so, Create Key refuses a secret key file inside the project, and makes the key with one outside it"""
+    await bundle_setup(ed)
+    await ed.call("run_command", id="file.buildSettings")
+    d = None
+    for _ in range(40):
+        d = (await ed.call("editor_status")).get("dialog")
+        if d and d.get("title") == "Build Settings":
+            break
+        await asyncio.sleep(0.25)
+    ed.check(d and d.get("title") == "Build Settings", f"Build Settings opens: {d}")
+    file = ed.project / BUNDLES / "pane-bonus.bundle"
+    try:
+        # selecting a bundle opens the Bundles tab, where Add Bundle is
+        await ed.call("respond_dialog", values={"bundle": "base"})
+        await ed.call("respond_dialog", values={"new_bundle_name": "pane-bonus"})
+        await ed.call("respond_dialog", choice="add_bundle")
+        ed.check(file.is_file(), "Add Bundle wrote the file")
+        await ed.call("respond_dialog", values={"bundle": "pane-bonus"})
+        await ed.call("respond_dialog", values={"bundle_add_scene": "scenes/Bonus.scene"})
+        ed.check_in("scenes/Bonus.scene", file.read_text(), "the scene is saved")
+        await ed.call("respond_dialog", values={"bundle_include_in_build": True})
+        ed.check_in("includeInBuild: true", file.read_text())
+        ed.check_in("No signing key: bundles cannot be exported", (await ed.call("editor_status"))["dialog"]["message"])
+        await ed.check_error("respond_dialog", choice="ok", contains="Build Bundle is greyed out")
+        await ed.call("respond_dialog", choice="create_key")
+        d = None
+        for _ in range(20):
+            d = (await ed.call("editor_status")).get("dialog")
+            if d and d.get("title") == "Create Bundle Signing Key":
+                break
+            await asyncio.sleep(0.25)
+        ed.check(d and d.get("title") == "Create Bundle Signing Key", f"Create Key asks where to save: {d}")
+        ed.check_in("never accept another bundle", json.dumps(d), "the warning of R27")
+        await ed.check_error("respond_dialog", values={"secret_key_file": str(ed.project / "bundle.jbundlekey")}, choice="ok",
+                             contains="outside the project")
+        # a file outside the project: the key is made, listed, and Build Bundle is no longer greyed out for it
+        await ed.call("respond_dialog", values={"secret_key_file": str(ed.scratch.root / "pane-keys" / "game.jbkey")}, choice="ok")
+        ed.check((ed.project / "EditorSettings" / "BundleSigning.yaml").is_file(), "Create Key listed the public key")
+        ed.check((ed.scratch.root / "pane-keys" / "game.jbkey").is_file(), "and wrote the secret where it was asked to")
+        d = None
+        for _ in range(20):
+            d = (await ed.call("editor_status")).get("dialog")
+            if d and d.get("title") == "Build Settings":
+                break
+            await asyncio.sleep(0.25)
+        ed.check(d and d.get("title") == "Build Settings", f"back in Build Settings: {d}")
+        ed.check("No signing key" not in d.get("message", ""), f"with a key the pane no longer says there is none: {d}")
+    finally:
+        await ed.call("respond_dialog", choice="cancel")
+        (ed.project / "EditorSettings" / "BundleSigning.yaml").unlink(missing_ok=True)
+    await ed.call("undo", scope="project")
+    ed.check("includeInBuild" not in file.read_text(), "undo takes Include In Build back")
+    await ed.call("edit_bundle", action="delete", name="pane-bonus")
+
+
+async def test_bundles_export_and_ship(ed: Editor):
+    """content-bundles AC2, AC3, R7, R8 to R14, R65, R11: with bundles defined and no key a build is unchanged; `build
+    --bundle` writes a signed bundle of the bundle's content alone, the same bytes for the same stamp, and a catalog; each
+    R14 failure names its cause; a player build of a project with a key ships base and its Include In Build bundle, with
+    their manifests, and not the download-only one's files"""
+    import hashlib
+    import re
+    from test_build_method import png_bytes
+    scenes = await setup(ed)
+    for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
+        if not entry.get("implicit"):
+            await ed.call("edit_bundle", action="delete", name=entry["name"])
+    signing = ed.project / "EditorSettings" / "BundleSigning.yaml"
+    if signing.exists():
+        signing.unlink()
+    jpak = Path(__file__).resolve().parents[2] / "jpak.py"
+    secret = ed.scratch.root / "keys" / "game.jbkey"
+    env = dict(os.environ, JASPER_BUNDLE_SIGNING_KEY=str(secret))
+
+    async def cli(*args: str, code: int = 0, variables: dict | None = None) -> subprocess.CompletedProcess:
+        run = await asyncio.to_thread(subprocess.run, harness.editor_command() + list(args), capture_output=True, text=True,
+                                      timeout=900, env=variables or env)
+        ed.check_eq(run.returncode, code, f"{args}: stdout {run.stdout[-3000:]} stderr {run.stderr[-3000:]}")
+        return run
+
+    async def export(name: str, out: Path, code: int = 0, variables: dict | None = None) -> subprocess.CompletedProcess:
+        return await cli("build", "--project", str(ed.project), "--platform", "linux", "--bundle", name, "--stamp", "1000",
+                         "--out", str(out), code=code, variables=variables)
+
+    def files_of(root: Path) -> dict:
+        return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(root.rglob("*")) if p.is_file() and p.name != "build-report.json"}
+
+    # a texture each bundle uses alone, and one both use
+    art = ed.project / "art" / "bundles"
+    art.mkdir(parents=True, exist_ok=True)
+    for name, rgb in (("bonus", (200, 40, 40)), ("level", (40, 200, 40)), ("shared", (40, 40, 200))):
+        (art / f"{name}.png").write_bytes(png_bytes(8, 8, rgb))
+    await ed.call("sync_files")
+    for scene, textures in (("Bonus", ("bonus", "shared")), ("Level1", ("level", "shared"))):
+        await ed.call("open_scene", scene=scene)
+        for texture in textures:
+            await ed.call("create_entity", scene=scene, name=f"Bundle_{texture}", type="sprite",
+                          values={"sprite": {"width": 8, "height": 8}, "mesh": {"submeshes[0].material.baseColorTexture": f"art/bundles/{texture}.png"}})
+    await ed.call("save_project")
+    try:
+        # R7: bundle files and no key leave a build as it was
+        before = ed.scratch.root / "bundles-none"
+        await build(ed, before, mode="player", platform="linux")
+        await ed.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"], "include_in_build": True})
+        await ed.call("edit_bundle", action="create", name="level", values={"scenes": ["scenes/Level1.scene"]})
+        unkeyed = ed.scratch.root / "bundles-unkeyed"
+        result = await build(ed, unkeyed, mode="player", platform="linux")
+        ed.check_eq(files_of(unkeyed), files_of(before), "no key: the same files, byte for byte")
+        ed.check(not (unkeyed / "bundles").exists(), f"no bundle manifests without a key: {result}")
+
+        # R14: no signing key
+        out = ed.scratch.root / "bundle-out"
+        run = await export("level", out, code=1)
+        ed.check_in("the project has no bundle signing key", run.stderr)
+        run = await cli("bundle", "create-key", "--project", str(ed.project))
+        key_id = re.search(r"^key: (\w+)$", run.stdout, re.M).group(1)
+        ed.check(signing.is_file() and secret.is_file(), "the public key in the project, the secret outside it")
+        ed.check("seed" not in signing.read_text(), "no secret in the project")
+        run = await export("level", out, code=1, variables=dict(os.environ, JASPER_BUNDLE_SIGNING_KEY=str(secret) + ".gone"))
+        ed.check_in("does not exist", run.stderr)
+
+        # AC3: the bundle holds its scenes and their files, and nothing of the others'
+        run = await export("level", out)
+        bundle = out / "level-linux-glcore.jbundle"
+        ed.check(bundle.is_file(), run.stdout)
+        ed.check((out / "bundles-linux-glcore.jcatalog").is_file(), "the catalog")
+        listing = await asyncio.to_thread(subprocess.run, [sys.executable, "-I", str(jpak), "list", str(bundle)], capture_output=True, text=True)
+        ed.check_eq(listing.returncode, 0, listing.stderr)
+        entries = {line.split()[-1] for line in listing.stdout.splitlines() if len(line.split()) == 5}
+        extracted = ed.scratch.root / "bundle-extracted"
+        run = await cli("bundle", "info", str(bundle), "--project", str(ed.project), "--extract", str(extracted))
+        ed.check_in(f"signature: valid (key {key_id})", run.stdout)
+        manifest = json.loads((extracted / "bundle.json").read_text())
+        ed.check_eq(set(manifest["files"]), entries - {"bundle.json"}, "the manifest lists every entry of the pack")
+        ed.check_eq(sorted(s["name"] for s in manifest["scenes"]), ["Hud", "Level1"])
+        ed.check("startScene" not in manifest and "scenes" not in manifest["settings"], "only base carries the start scene")
+        ed.check_eq(manifest["buildStamp"], 1000)
+        for scene in ("Menu", "Bonus"):
+            ed.check(f"scenes/{scenes[scene]['id']}.jscn" not in entries, f"{scene} is not in the bundle: {sorted(entries)}")
+        for scene in ("Level1", "Hud"):
+            ed.check(f"scenes/{scenes[scene]['id']}.jscn" in entries, f"{scene} is in it")
+        ed.check(not any(e == "game.json" or e.startswith("licenses/") for e in entries), f"no player files: {sorted(entries)}")
+        named = set(entries)
+        for index in extracted.glob("assets/je-cooked/*/index.json"):
+            named |= set(json.loads(index.read_text()).get("textures", {}))
+        ed.check(any("level.png" in n for n in named) and any("shared.png" in n for n in named), f"its textures: {sorted(named)}")
+        ed.check(not any("bonus.png" in n for n in named), f"not another bundle's: {sorted(named)}")
+        # R10: the same stamp, the same bytes
+        again = ed.scratch.root / "bundle-again"
+        await export("level", again)
+        ed.check_eq((again / bundle.name).read_bytes(), bundle.read_bytes(), "the same stamp gives the same bytes")
+
+        # R14: a scene in two bundles, a scene not in Scenes In Build, a missing asset, an excluded file
+        folder = ed.project / "EditorSettings" / "Bundles"
+        (folder / "dup.bundle").write_text((folder / "bonus.bundle").read_text().replace("includeInBuild: true\n", ""))
+        run = await export("dup", out, code=1)
+        ed.check_in("a scene belongs to one bundle", run.stderr)
+        (folder / "dup.bundle").unlink()
+        # (a bundle is made of a scene in the build; the scene then leaves the build)
+        await ed.call("create_scene", name="Extra", path="scenes/Extra.scene", in_build=True)
+        await ed.call("save_project")
+        await ed.call("edit_bundle", action="create", name="extra", values={"scenes": ["scenes/Extra.scene"]})
+        await ed.call("edit_build_scenes", action="remove", scene="scenes/Extra.scene")
+        await ed.call("save_project")
+        run = await export("extra", out, code=1)
+        ed.check_in("not in Scenes In Build", run.stderr)
+        await ed.call("edit_bundle", action="delete", name="extra")
+        await ed.call("set_project_settings", values={"player.exclude_from_build": ["art/bundles/level.png"]})
+        await ed.call("save_project")
+        run = await export("level", out, code=1)
+        ed.check_in("Exclude From Build (art/bundles/level.png) leaves it out", run.stderr)
+        await ed.call("set_project_settings", values={"player.exclude_from_build": []})
+        (art / "gone.png").write_bytes(png_bytes(8, 8))
+        await ed.call("sync_files")
+        await ed.call("open_scene", scene="Level1")
+        await ed.call("create_entity", scene="Level1", name="Bundle_gone", type="sprite",
+                      values={"sprite": {"width": 8, "height": 8}, "mesh": {"submeshes[0].material.baseColorTexture": "art/bundles/gone.png"}})
+        await ed.call("save_project")
+        for leftover in (art / "gone.png", art / "gone.png.meta"):
+            leftover.unlink(missing_ok=True)
+        run = await export("level", out, code=1)
+        ed.check_in("which bundle 'level' needs", run.stderr)
+        await ed.call("delete_entities", scene="Level1", entities=["Bundle_gone"])
+        await ed.call("save_project")
+
+        # R11: a player build ships base and the Include In Build bundle, stored once, with their manifests
+        shipped = ed.scratch.root / "bundles-keyed"
+        result = await build(ed, shipped, mode="player", platform="linux")
+        index = json.loads((shipped / "bundles" / "index.json").read_text())
+        ed.check_eq(index["bundles"], ["base", "bonus"], f"{result}")
+        ed.check_eq([k["id"] for k in index["publicKeys"]], [key_id])
+        ed.check(not (shipped / "bundles" / "level.json").exists(), "no manifest of a download-only bundle")
+        game = json.loads((shipped / "game.json").read_text())
+        ed.check_eq(sorted(s["name"] for s in game["scenes"]), ["Bonus", "Menu"])
+        names = set(files_of(shipped))
+        for index_file in shipped.glob("assets/je-cooked/*/index.json"):
+            names |= set(json.loads(index_file.read_text()).get("textures", {}))
+        ed.check(any("bonus.png" in n for n in names) and any("shared.png" in n for n in names), f"{sorted(names)}")
+        ed.check(not any("level.png" in n for n in names), f"the download-only bundle's own files stay out: {sorted(names)}")
+        for name in ("base", "bonus"):
+            embedded = json.loads((shipped / "bundles" / f"{name}.json").read_text())
+            ed.check_eq(embedded["buildStamp"], index["stamp"])
+            for path, file in embedded["files"].items():
+                ed.check((shipped / path).is_file() and file["method"] == "store", f"{name}: {path}")
+        ed.check_in("bundles/index.json", json.loads((shipped / "content-manifest.json").read_text())["files"])
+    finally:
+        for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
+            if not entry.get("implicit"):
+                await ed.call("edit_bundle", action="delete", name=entry["name"])
+        for leftover in (signing, ed.project / "EditorSettings" / "Bundles" / "dup.bundle", ed.project / "EditorSettings" / "Bundles" / "extra.bundle"):
+            leftover.unlink(missing_ok=True)
+        await ed.call("set_project_settings", values={"player.exclude_from_build": []})
+        for scene, textures in (("Bonus", ("bonus", "shared")), ("Level1", ("level", "shared", "gone"))):
+            await ed.call("open_scene", scene=scene)
+            for texture in textures:
+                await ed.call_raw("delete_entities", {"scene": scene, "entities": [f"Bundle_{texture}"]})
+        await ed.call("save_project")

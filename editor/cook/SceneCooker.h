@@ -74,12 +74,15 @@ namespace jasperengine::editor::cook {
 
         // Every scene of the project that is loaded (the export loads them all first) and every
         // prefab of the build; on the main thread, while the scenes are loaded
-        // `scenes`: only these project scenes (a Build Profile's Scene List); null: every one
+        // `scenes`: only these project scenes (a Build Profile's Scene List); null: every one.
+        // `prefabGuids`: only these prefabs (the bundles a build ships, content-bundles R8); null: every one
         static bool cookProject(Project* project, std::vector<CookedFileBytes>& files, std::vector<CookedPrefabInfo>& prefabs,
-                                std::string& error, const std::set<uint32_t>* scenes = nullptr);
+                                std::string& error, const std::set<uint32_t>* scenes = nullptr,
+                                const std::set<std::string>* prefabGuids = nullptr);
         // The build's prefabs alone (cookProject's second half), in path order (the order a game
         // registers them in); true when one draws the default sky
-        static bool cookPrefabs(Project* project, std::vector<CookedFileBytes>& files, std::vector<CookedPrefabInfo>& prefabs);
+        static bool cookPrefabs(Project* project, std::vector<CookedFileBytes>& files, std::vector<CookedPrefabInfo>& prefabs,
+                                const std::set<std::string>* prefabGuids = nullptr);
 
         // The default sky's six images (a new 3D scene's Skybox, held in memory by the editor) as
         // the files a prebuilt build ships under assets/ ("assets/je-default-sky/..."): a cooked
