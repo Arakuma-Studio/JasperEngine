@@ -1700,7 +1700,7 @@ For delayed destruction `GameObject.destroy(obj, delay)` also works; tweens are 
 
 ```lua
 InputRecording.start({ checkpointFrames = 60 })            -- true | nil, err (one at a time)
-local path = InputRecording.stop("data://recordings/run.input.json")   -- written on a job
+local path = InputRecording.stop("data://recordings/run.input.json")   -- written before stop returns
 local replay = InputRecording.play("asset://demo/attract.input.json",
     { loop = true, stopOnRealInput = true, onFinished = function(r) self:showMenu() end })
 InputRecording.checkpoint("score", self.score)            -- a value checkpoints compare
