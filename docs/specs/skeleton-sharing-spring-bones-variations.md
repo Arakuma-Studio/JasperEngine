@@ -464,6 +464,10 @@ Unit tests are in `engine/tests/core/animation/` (core) and `editor/tests/animat
 | The outfit's own matched bones stay active while unseen | They cost their Transforms only; nothing evaluates them unless the outfit keeps its own driver (the row above) |
 | Spring Bones fight IK on the same bones | They run after IK and win on the simulated bones; put IK chains outside spring chains |
 | Long chains with many colliders cost more than the budget on mobile | The Device Tier row turns them off; R33 measures the cost per bone |
+| The source GameObject is destroyed and a new GameObject later gets its id | Not detected: the outfit wears the new one if it has a Model. Ids are not reused within a frame, and the field is a plain reference like every other |
+| The source is deactivated | The outfit keeps the bones' last pose (they no longer move); deactivate the outfit with it |
+| A fast character (over the Teleport Distance per frame) resets its chains every frame at a low frame rate | R25 as written: raise Teleport Distance for such characters |
+| A chain's root bone is missing | A note under the component names it (the rows are drawn by reflection, with no per-row warning) |
 | Each Loop re-picks with clips of different lengths make the loop point jump | The seconds past the loop carry over (R44); a clip's own loop pose still has to match the others' |
 
 ## Deviations
