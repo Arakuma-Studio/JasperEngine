@@ -348,7 +348,7 @@ namespace {
         JE_FIELD(AmbienceZoneComponent, radius, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .unit = Unit::Meters, .min = 0.0f,
                  .step = 0.1f, .format = "%.2f", .tooltip = "The sphere's radius before the Transform's largest scale.",
                  .visibleIf = &ambienceZoneSphere),
-        JE_FIELD(AmbienceZoneComponent, size, .unit = Unit::Meters, .tooltip = "The box's size before the Transform's scale, centred on it.",
+        JE_FIELD(AmbienceZoneComponent, size, .unit = Unit::Meters, .min = 0.0f, .tooltip = "The box's size before the Transform's scale, centred on it.",
                  .visibleIf = &ambienceZoneBox),
         JE_FIELD(AmbienceZoneComponent, priority,
                  .tooltip = "Of the zones the listener is in, the highest priority plays (the nearest centre on a tie)."),

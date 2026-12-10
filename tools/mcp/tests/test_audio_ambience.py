@@ -82,7 +82,8 @@ async def test_zone_through_reflection_and_play_state(ed: Editor):
 
     await ed.call("play", action="start", auto_pause=False)
     try:
-        await ed.call("wait", seconds=1.5)
+        # game time, not the wall clock: both events in and their 0.5 s fade done
+        await ed.call("wait", until="#Audio.getAmbience().events == 2 and not Audio.getAmbience().fading", game_seconds=10)
         ambience = (await ed.call("get_play_state"))["audio"].get("ambience")
         ed.check(ambience is not None, "audio.ambience during Play")
         ed.check(ambience["zone"]["path"].endswith("Forest"), f"the higher priority plays: {ambience}")
@@ -98,7 +99,7 @@ async def test_zone_through_reflection_and_play_state(ed: Editor):
             local now = Audio.getAmbience()
             return {{now.override, now.zone ~= nil and now.zone.name or "none"}}"""))["values"][0]
         ed.check_eq(got, [True, "Forest"], "the override holds at once; the zone is read until the next update")
-        await ed.call("wait", seconds=0.6)
+        await ed.call("wait", until="#Audio.getAmbience().events == 1 and not Audio.getAmbience().fading", game_seconds=10)
         ambience = (await ed.call("get_play_state"))["audio"]["ambience"]
         ed.check(ambience["override"] and ambience["zone"] is None, f"{ambience}")
         ed.check_eq([e["event"] for e in ambience["events"]], [BED], "the bed kept, the birds faded out")
@@ -108,7 +109,8 @@ async def test_zone_through_reflection_and_play_state(ed: Editor):
             local zone = GameObject.find('Forest'):getAmbienceZone()
             return {zone.priority, zone.shape == AmbienceZoneShape.BOX, #zone.events}"""))["values"][0]
         ed.check_eq(got, [2, True, 2], "the component's Lua fields")
-        await ed.call("wait", seconds=1.0)
+        await ed.call("wait", until="not Audio.getAmbience().override and Audio.getAmbience().zone ~= nil and not Audio.getAmbience().fading",
+                      game_seconds=10)
         ambience = (await ed.call("get_play_state"))["audio"]["ambience"]
         ed.check(not ambience["override"] and ambience["zone"]["path"].endswith("Forest"), f"handed back: {ambience}")
     finally:
@@ -119,6 +121,7 @@ async def test_zone_handle_drag_is_one_undo_step(ed: Editor):
     ui = ui_input.for_editor(ed)
     ui.focus()
     sid = (await ed.call("create_scene", name="Ambience 2D", type="2d"))["scene"]["id"]
+    STATE["scene2d"] = sid
     await ed.call("select_scene", scene=sid)
     await ed.call("create_entity", scene=sid, name="Pond", type="empty", position=[40, 40, 0])
     await ed.call("add_component", scene=sid, entity="Pond", component="ambiencezone")
@@ -209,3 +212,71 @@ async def test_sound_event_inspector_scatter_rows(ed: Editor):
     ed.check("asset.header" in ed.ui_items(), f"the Sound Event is in the Inspector: tree {[n['path'] for n in state.get('tree', [])]}, "
              f"entries {[e['name'] for e in state.get('entries', [])]}")
     await shot(ed, "sound-event-scatter-rows")
+
+
+async def test_scatter_checkbox_is_one_undo_step(ed: Editor):
+    """R19: the Sound Event Inspector's Scatter Around Listener checkbox removes the block in one step; undo puts it back
+    (the birds event is still selected from the test before)"""
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    await ui.frames(4)
+    box = ed.ui_items().get("soundEvent.scatter")
+    ed.check(box, f"the checkbox is drawn: {sorted(k for k in ed.ui_items() if 'soundEvent' in k)}")
+    ed.check("scatter" in on_disk(ed, BIRDS), "scattered before")
+    await ui.click(ui.at(list(box), ((box[2] - box[0]) / 4, (box[3] - box[1]) / 2)))
+    await ui.frames(6)
+    ed.check("scatter" not in on_disk(ed, BIRDS), "unticked: the block is gone")
+    await ed.call("undo", scope="timeline")
+    ed.check("scatter" in on_disk(ed, BIRDS), "one undo step puts it back")
+
+
+async def test_audio_source_of_a_scattered_event_warns(ed: Editor):
+    """R6, R19: the Audio Source Inspector says a scattered event plays one pick there"""
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    await ed.call("create_entity", name="Bird Source", type="audio_source")
+    await ed.call("set_properties", entity="Bird Source", values={"audiosource": {"event": BIRDS}})
+    await ed.call("select_entities", entities=["Bird Source"])
+    await ed.call("focus_window", window="hierarchy")
+    await ed.call("focus_window", window="inspector")
+    await ui.frames(6)
+    # the row is at the Audio Source's end: scroll the Inspector down until it is drawn
+    panel = await ed.ui_rect("inspector")
+    ed.check(panel, "the inspector is drawn")
+    at = ui.at([int((panel[0] + panel[2]) / 2), int((panel[1] + panel[3]) / 2)])
+    for _ in range(40):
+        await ui.frames(2)
+        if "inspector.audioSource.scatterWarning" in ed.ui_items():
+            break
+        await ui.wheel(at, 2)
+    if "inspector.audioSource.scatterWarning" not in ed.ui_items():
+        await shot(ed, "audio-source-scatter-warning-missing")
+    ed.check("inspector.audioSource.scatterWarning" in ed.ui_items(),
+             f"the warning row is drawn: {sorted(k for k in ed.ui_items() if k.startswith('inspector'))[:40]}")
+    await shot(ed, "audio-source-scatter-warning")
+
+
+async def test_zone_handle_esc_cancels_the_drag(ed: Editor):
+    """R20: Esc in the middle of a handle drag puts the radius back, with no undo step"""
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    sid = STATE["scene2d"]
+    await ed.call("select_scene", scene=sid)
+    await ed.call("select_entities", scene=sid, entities=["Pond"])
+    await ui.frames(6)
+    handle = ed.ui_items().get("scene.zoneHandle.Pond.radius.x+")
+    ed.check(handle, "the handle is drawn")
+    before = len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200, include_redo=False))["entries"])
+    start = ui.at([int((handle[0] + handle[2]) / 2), int((handle[1] + handle[3]) / 2)])
+    await ui.move(start)
+    await ui.press(start)
+    for dx in (10, 20, 30, 40):
+        await ui.move((start[0] + dx, start[1]))
+    moved = zone_of(await ed.call("get_entity", scene=sid, entity="Pond"))["radius"]
+    ed.check(moved > 16.5, f"the radius follows the drag: {moved}")
+    await ui.key("Escape")
+    await ui.release()
+    await ui.frames(4)
+    ed.check_eq(zone_of(await ed.call("get_entity", scene=sid, entity="Pond"))["radius"], 16, "Esc put it back")
+    after = len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200, include_redo=False))["entries"])
+    ed.check_eq(after, before, "no undo step")

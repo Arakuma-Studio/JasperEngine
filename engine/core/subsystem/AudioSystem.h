@@ -12,6 +12,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <optional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -247,6 +248,10 @@ namespace jasperengine{
 			const SoundEventSpatial* spatial = nullptr;
 			// a scattered play's fire: its scatter is not warned of
 			bool scatter = false;
+			// a scattered fire's own time on the event clock (cursor, seconds): its cooldown and
+			// instance limit are judged there, not at the frame's time
+			std::optional<uint64_t> fireCursor;
+			double fireSeconds = 0.0;
 		};
 		struct StartedPlay {
 			uint64_t instance = 0;
@@ -289,7 +294,7 @@ namespace jasperengine{
 		// ---- free voices (R13)
 		bool startFree(uint32_t slot);
 		// one fire of a scattered free play (docs/specs/ambience-zones.md R2, R3), `delayFrames` into this frame's mix
-		void fireScatter(uint32_t slot, uint32_t delayFrames);
+		void fireScatter(uint32_t slot, uint32_t delayFrames, double fireTime);
 		// the 3D gain and pan a voice heard at a position would get from the listener, under a distance model
 		using FreeMix = std::function<std::pair<float, float>(const Vector3&, const SoundEventSpatial&)>;
 		void updateFreeVoices(double scaledDt, double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard,

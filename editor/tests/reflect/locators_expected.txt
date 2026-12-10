@@ -44,3 +44,4 @@
 1112 fogzone/profile fog_profile
 1119 mapimport/source map_source
 1120 visualeffect/effect visual_effect
+1121 ambiencezone/events[0] sound_event

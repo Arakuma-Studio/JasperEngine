@@ -37,6 +37,7 @@ namespace {
         shape.kind = kind;
         shape.center = center;
         shape.half = Vector3(radius, radius, radius);
+        shape.flat = flat;
         shape.color = color;
         out.shapes.push_back(shape);
         for (int axis = 0; axis < (flat ? 2 : 3); axis++) {
@@ -137,10 +138,10 @@ void ZoneGizmos::gather(Scene* scene, const std::vector<Entity>& selected, bool 
 void ZoneGizmos::outline(const ZoneGizmoShape& shape, std::vector<Vector3>& segments) {
     const Vector3& h = shape.half;
     if (shape.kind != ZoneGizmoKind::AmbienceBox) {
-        // three great circles through the world axes
+        // three great circles through the world axes (a 2D view: the XY one)
         constexpr int segmentsPerCircle = 48;
         const float pi = 3.14159265f;
-        for (int axis = 0; axis < 3; axis++) {
+        for (int axis = shape.flat ? 2 : 0; axis < 3; axis++) {
             Vector3 previous;
             for (int i = 0; i <= segmentsPerCircle; i++) {
                 const float a = 2.0f * pi * (float)i / (float)segmentsPerCircle;

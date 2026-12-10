@@ -22,7 +22,8 @@ namespace jasperengine {
 
         enum class EventState { In, Playing, Out, Missing };
         // why a zone that holds the listener is not the active one
-        enum class Reason { LowerPriority, Farther, NoLineOfSight, Overridden };
+        // (Tied: the same priority and distance as the one that plays, which has the lower entity id)
+        enum class Reason { LowerPriority, Farther, NoLineOfSight, Overridden, Tied };
 
         struct EventStatus {
             // its path (as the game names it)
@@ -61,6 +62,11 @@ namespace jasperengine {
         // the zones choose again, crossfaded over `fade` seconds (< 0: the active zone's Fade Time)
         JASPERENGINE_API void clearOverride(float fade);
         JASPERENGINE_API Status status();
+        // AudioSystem.stopAll: every ambience voice stops, and nothing starts again until the choice
+        // changes (another zone, none, an override) or a script calls setAmbience
+        JASPERENGINE_API void suspend();
+        // the owner scene of the plays is torn down (its AudioSystem forgets its free voices)
+        JASPERENGINE_API void sceneGone(Scene* scene);
         // Forgets the override, the plays and the warnings (their voices end with their scene). Play
         // start and stop.
         JASPERENGINE_API void reset();

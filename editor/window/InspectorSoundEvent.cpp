@@ -341,6 +341,7 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         }
         save(changed, "Set Sound Event Scatter");
     }
+    UIProbe::item("soundEvent.scatter");
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Played by Audio.play or an Ambience Zone, it keeps firing its picks at random intervals and places round "
                           "the listener until stopped (in XY in a 2D scene). An Audio Source plays one pick.");
@@ -643,7 +644,12 @@ void editor::InspectorWindow::drawAudioEventRows(ComponentType cpType, SceneProj
                     if (problem.find("missing clip") != std::string::npos) warn("The Event " + problem);
                 }
                 // docs/specs/ambience-zones.md R6, R19
-                if (def.scatter) warn("The Event scatters: an Audio Source plays one pick. Play it with Audio.play or an Ambience Zone.");
+                if (def.scatter) {
+                    warn("The Event scatters: an Audio Source plays one pick. Play it with Audio.play or an Ambience Zone.");
+                    // (its icon: the line runs past a narrow Inspector, and a clipped item is not reported)
+                    const ImVec2 at = ImGui::GetItemRectMin();
+                    UIProbe::rect("inspector.audioSource.scatterWarning", at.x, at.y, at.x + ImGui::GetFontSize(), ImGui::GetItemRectMax().y);
+                }
             }
         }
         if (collisions && !scene->findComponent<RigidbodyComponent>(entity) && !scene->findComponent<Rigidbody2DComponent>(entity)) {

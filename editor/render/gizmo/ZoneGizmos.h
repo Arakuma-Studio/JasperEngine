@@ -40,6 +40,8 @@ namespace jasperengine::editor {
         Quaternion rotation;
         // world half sizes (a sphere: its radius on every axis)
         Vector3 half;
+        // a 2D view: a sphere is its XY circle, as the runtime tests it
+        bool flat = false;
         Vector4 color;
     };
 

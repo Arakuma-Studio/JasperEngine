@@ -163,4 +163,44 @@ TEST_F(SoundEventBench, AmbienceSixteenZonesPerFrame) {
     }
 }
 
+// ambience-zones.md R15: a fire of a scattered event costs at most 5 us above a play of the same
+// event: the frames that fire once each, against the same frames with the play paused
+TEST_F(SoundEventBench, ScatterFireAbovePlay) {
+    SoundEventDef def;
+    def.mode = SoundEventMode::Shuffle;
+    SoundEventClip clip;
+    clip.clip.path = "c.wav";
+    def.clips = {clip, clip};
+    def.scatter = SoundEventScatter{0.05f, 0.05f, 2.0f, 4.0f, 0.0f, 0.0f};
+    std::ofstream(root / "assets" / "s.soundevent", std::ios::binary) << SoundEventIO::write(def);
+    Audio::play("e.soundevent").stop();
+    const double play = timePlays("e.soundevent", 2000);
+    using Clock = std::chrono::steady_clock;
+    AudioSystem* system = scene->getSystem<AudioSystem>().get();
+    auto frames = [&](int count) {
+        double total = 0.0;
+        for (int i = 0; i < count; i++) {
+            AudioMixer::update(0.05, 0.05);
+            const auto start = Clock::now();
+            system->update(0.05);
+            total += std::chrono::duration<double>(Clock::now() - start).count();
+        }
+        return total / count;
+    };
+    SoundHandle handle = Audio::play("s.soundevent");
+    ASSERT_TRUE(handle.isValid());
+    frames(50);
+    const double firing = frames(2000);
+    handle.pause();
+    frames(50);
+    const double held = frames(2000);
+    handle.stop();
+    const double above = (firing - held - play) * 1e6;
+    std::printf("[bench] scatter fire above a play: %.2f us (fire frame %.2f us, held frame %.2f us, play %.2f us)\n", above,
+                firing * 1e6, held * 1e6, play * 1e6);
+    if (const double slack = editor::test::perfSlack(); slack > 0.0) {
+        EXPECT_LE(above, 5.0 * slack);
+    }
+}
+
 }  // namespace SoundEventBenchTest_cpp

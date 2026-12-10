@@ -3346,5 +3346,7 @@ entities:
         size: [3.4, 8.5, 2]
         priority: 6
         requireLineOfSight: true
+        events:
+          - path: sounds/parity.soundevent
         snapshot: "text: [1, 2]"
         fadeTime: 3.6

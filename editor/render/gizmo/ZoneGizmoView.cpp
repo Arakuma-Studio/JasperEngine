@@ -15,6 +15,7 @@
 #include "scenetool/SceneTool.h"
 #include "util/UIProbe.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <map>
@@ -187,7 +188,13 @@ void ZoneGizmoView::mouseDrag(Project* project, SceneProject* sceneProject, floa
     if (it == views.end() || !it->second.drag.active || !sceneProject->sceneRender) return;
     ZoneGizmoDrag& drag = it->second.drag;
     const Ray ray = sceneProject->sceneRender->screenToRay(x, y);
-    const float value = ZoneGizmos::valueFor(drag.handle, ZoneGizmos::distanceAlong(drag.handle, ray));
+    float value = ZoneGizmos::valueFor(drag.handle, ZoneGizmos::distanceAlong(drag.handle, ray));
+    // a Reverb Zone's distances stay ordered: min up to max, max down to min
+    if (const AudioReverbZoneComponent* reverb = sceneProject->scene->findComponent<AudioReverbZoneComponent>(drag.handle.entity);
+            reverb && drag.handle.component() == ComponentType::AudioReverbZoneComponent) {
+        if (drag.handle.kind == ZoneGizmoKind::ReverbMin) value = std::min(value, reverb->maxDistance);
+        else value = std::max(value, reverb->minDistance);
+    }
     float current = 0.0f;
     Vector3 size;
     if (!zoneGizmoRead(sceneProject->scene, drag.handle, current, size)) return;

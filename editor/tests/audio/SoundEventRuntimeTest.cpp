@@ -1817,4 +1817,277 @@ TEST_F(AmbienceZoneTest, AZonesScatteredEventScattersAndAMissingOneIsReported) {
     EXPECT_STREQ(Ambience::stateName(eventStatus(status, "gone.soundevent")->state), "missing");
 }
 
+
+// ---- the review's cases (ambience-zones.md R2-R5, R10-R14): handles, frame rates, restarts, teardown
+
+namespace {
+
+    // what a fire was: started or rejected (and why), its pick, its place
+    struct ScatterFire {
+        AudioVoiceLine::Kind kind;
+        std::string reason;
+        int variation;
+        Vector3 position;
+        bool operator==(const ScatterFire& o) const {
+            return kind == o.kind && reason == o.reason && variation == o.variation && (position - o.position).length() < 1e-4f;
+        }
+    };
+
+}
+
+// R4, AC2: the same seed gives the same fires at 50 fps and at 10 fps, cooldown and instance limit included
+TEST_F(AudioScatterTest, SameSeedSameFiresAtAnyFrameRate) {
+    SoundEventDef cooled = def(SoundEventMode::Random, 4);
+    cooled.scatter = SoundEventScatter{0.05f, 0.07f, 2.0f, 6.0f, 0.0f, 1.0f};
+    // a fire closer than this to the one before is rejected: whether it is depends on its own time only
+    cooled.cooldownMs = 60.0f;
+    const std::string first = install(cooled, "cooled.soundevent");
+    SoundEventDef limited = def(SoundEventMode::Shuffle, 4);
+    limited.scatter = SoundEventScatter{0.15f, 0.5f, 2.0f, 6.0f, 0.0f, 1.0f};
+    limited.maxInstances = 1;
+    limited.steal = AudioStealPolicy::None;
+    const std::string second = install(limited, "limited.soundevent");
+    auto record = [&](double dt) {
+        AudioSystem::resetSoundEventRuntime();
+        lines.clear();
+        SoundHandle a = Audio::play(first);
+        SoundHandle b = Audio::play(second);
+        run(3.0, dt);
+        a.stop();
+        b.stop();
+        std::map<std::string, std::vector<ScatterFire>> fires;
+        for (const AudioVoiceLine& line : lines) {
+            if (line.kind == AudioVoiceLine::Kind::Start && line.scatter) fires[line.eventPath].push_back({line.kind, "", line.variation, line.position});
+            if (line.kind == AudioVoiceLine::Kind::Reject) fires[line.eventPath].push_back({line.kind, line.reason, -1, Vector3(0, 0, 0)});
+        }
+        return fires;
+    };
+    const auto fast = record(0.02);
+    const auto slow = record(0.1);
+    std::string keys;
+    for (const auto& [key, list] : fast) keys += " '" + key + "':" + std::to_string(list.size());
+    ASSERT_TRUE(fast.count(first) && fast.count(second) && slow.count(first) && slow.count(second)) << "events seen:" << keys;
+    ASSERT_GE(fast.at(first).size(), 30u) << keys;
+    ASSERT_GE(fast.at(second).size(), 5u) << keys;
+    EXPECT_TRUE(fast.at(first) == slow.at(first)) << "the cooled event's fires: " << fast.at(first).size() << " vs " << slow.at(first).size();
+    EXPECT_TRUE(fast.at(second) == slow.at(second)) << "the limited event's fires: " << fast.at(second).size() << " vs " << slow.at(second).size();
+    const auto rejected = std::count_if(fast.at(second).begin(), fast.at(second).end(),
+                                        [](const ScatterFire& fire) { return fire.reason == "instance_limit"; });
+    EXPECT_GE(rejected, 1) << "a fire while the 0.4 s clip of the one before plays is over the limit";
+}
+
+// R4, R5: pause() holds the fires, and so does game time standing still (time scale 0)
+TEST_F(AudioScatterTest, PauseAndTimeScaleZeroHoldTheFires) {
+    SoundHandle handle = Audio::play(scattered("held.soundevent", SoundEventScatter{0.1f, 0.1f, 1.0f, 2.0f, 0.0f, 0.0f}));
+    run(0.35);
+    const size_t before = scatterStarts().size();
+    EXPECT_EQ(before, 3u);
+    handle.pause();
+    run(1.0);
+    EXPECT_EQ(scatterStarts().size(), before) << "paused: no fire";
+    EXPECT_TRUE(handle.isValid());
+    EXPECT_FALSE(handle.isPlaying());
+    handle.resume();
+    run(0.2);
+    EXPECT_GT(scatterStarts().size(), before);
+    const size_t resumed = scatterStarts().size();
+    // time scale 0: the frame's game time is 0 while the mix goes on
+    for (int i = 0; i < 50; i++) {
+        AudioMixer::update(0.0, 0.02);
+        scene->getSystem<AudioSystem>()->update(0.0);
+    }
+    EXPECT_EQ(scatterStarts().size(), resumed) << "no game time, no fire";
+    handle.stop();
+}
+
+// R5: volume and pitch reach the later fires; fadeOut stops it after the fade, or pauses it
+TEST_F(AudioScatterTest, VolumePitchAndFadeOutOfAScatteredHandle) {
+    const std::string name = scattered("faded.soundevent", SoundEventScatter{0.1f, 0.1f, 1.0f, 2.0f, 0.0f, 0.0f});
+    SoundHandle handle = Audio::play(name);
+    handle.setVolume(0.5f);
+    handle.setPitch(1.5f);
+    run(0.15);
+    ASSERT_EQ(scatterStarts().size(), 1u);
+    EXPECT_NEAR(scatterStarts()[0].pitch, 1.5f, 1e-5f);
+    EXPECT_LT(scatterStarts()[0].gain, 0.51f) << "the play's volume";
+    handle.fadeOut(0.2f);
+    run(0.3);
+    EXPECT_FALSE(handle.isValid()) << "stopped after the fade";
+    const size_t stopped = scatterStarts().size();
+    run(0.5);
+    EXPECT_EQ(scatterStarts().size(), stopped);
+
+    SoundHandle paused = Audio::play(name);
+    run(0.15);
+    paused.fadeOut(0.1f, true);
+    run(0.2);
+    EXPECT_TRUE(paused.isValid());
+    EXPECT_FALSE(paused.isPlaying()) << "paused at the end of the fade";
+    const size_t held = scatterStarts().size();
+    run(0.5);
+    EXPECT_EQ(scatterStarts().size(), held);
+    paused.stop();
+}
+
+// R3: a target is not used by a scattered event, even one that is gone
+TEST_F(AudioScatterTest, AGoneTargetDoesNotStopAScatteredPlay) {
+    const Entity gone = at(Vector3(3, 0, 0));
+    PlayOptions options;
+    options.targetScene = scene;
+    options.target = gone;
+    scene->destroyEntity(gone);
+    SoundHandle handle = Audio::play(scattered("untargeted.soundevent", SoundEventScatter{0.1f, 0.1f, 1.0f, 2.0f, 0.0f, 0.0f}), options);
+    EXPECT_TRUE(handle.isValid());
+    run(0.25);
+    EXPECT_EQ(scatterStarts().size(), 2u);
+    handle.stop();
+}
+
+// Play stop and scene unload: the scene's scattered plays and the ambience leave no voice and no timer
+TEST_F(AudioScatterTest, SceneTeardownLeavesNoVoiceOrTimer) {
+    SoundHandle handle = Audio::play(scattered("torn.soundevent", SoundEventScatter{0.1f, 0.1f, 1.0f, 2.0f, 0.0f, 0.0f}));
+    run(0.25);
+    ASSERT_GE(scatterStarts().size(), 2u);
+    Engine::removeScene(scene);
+    delete scene;
+    scene = new Scene();
+    Engine::setScene(scene);
+    EXPECT_FALSE(handle.isValid());
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+    lines.clear();
+    run(0.5);
+    EXPECT_TRUE(lines.empty()) << "no fire after the scene went";
+}
+
+// F1: AudioSystem.stopAll stops the ambience as a whole until the choice changes; Audio.stopAll leaves it
+TEST_F(AmbienceZoneTest, StopAllSilencesTheAmbienceUntilTheChoiceChanges) {
+    const std::string b1 = bed("b1.soundevent");
+    SoundEventDef birds = def(SoundEventMode::Sequence, 1);
+    birds.scatter = SoundEventScatter{0.1f, 0.1f, 1.0f, 2.0f, 0.0f, 0.0f};
+    const std::string scattered = install(birds, "birds.soundevent");
+    zone(Vector3(0, 0, 0), 5.0f, 0, {b1, scattered}, 0.0f);
+    zone(Vector3(100, 0, 0), 5.0f, 0, {b1}, 0.0f);
+    run(0.35);
+    ASSERT_EQ(ambienceStarts(b1).size(), 1u);
+    const size_t fires = ambienceStarts(scattered).size();
+    ASSERT_GE(fires, 2u);
+
+    Audio::stopAll();
+    run(0.35);
+    EXPECT_EQ(of(AudioVoiceLine::Kind::Stop, "stop_all").size(), 0u) << "Audio.stopAll is Audio.play's: the ambience plays on";
+    EXPECT_GT(ambienceStarts(scattered).size(), fires);
+
+    AudioSystem::stopAll();
+    const size_t silenced = starts().size();
+    run(1.5);
+    EXPECT_EQ(starts().size(), silenced) << "neither the bed nor the scattered event starts again";
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+
+    moveListener(Vector3(100, 0, 0));
+    run(0.1);
+    EXPECT_EQ(ambienceStarts(b1).size(), 2u) << "another zone plays";
+}
+
+// F2: an event taken out of the playing zone and put back plays again; a bed whose voice was stolen comes back
+TEST_F(AmbienceZoneTest, ARemovedEventAndAStolenBedPlayAgain) {
+    const std::string b1 = bed("b1.soundevent"), b2 = bed("b2.soundevent");
+    const Entity forest = zone(Vector3(0, 0, 0), 5.0f, 0, {b1, b2}, 0.2f);
+    run(0.3);
+    ASSERT_EQ(ambienceStarts(b2).size(), 1u);
+    scene->getComponent<AmbienceZoneComponent>(forest).events = {AssetRef(b1)};
+    run(0.4);
+    EXPECT_EQ(of(AudioVoiceLine::Kind::Stop, "fade_out").size(), 1u);
+    scene->getComponent<AmbienceZoneComponent>(forest).events = {AssetRef(b1), AssetRef(b2)};
+    run(0.1);
+    EXPECT_EQ(ambienceStarts(b2).size(), 2u) << "put back: it plays again";
+
+    AudioSystem::stopVoice(ambienceStarts(b1)[0].handle);
+    run(0.5);
+    EXPECT_EQ(ambienceStarts(b1).size(), 1u) << "tried again after a second, not at once";
+    run(0.7);
+    EXPECT_EQ(ambienceStarts(b1).size(), 2u) << "the stolen bed came back";
+}
+
+// F3: the scene's sounds torn down (a reload) and the same scene again: the ambience plays again
+TEST_F(AmbienceZoneTest, ASceneReloadedAtTheSameAddressPlaysAgain) {
+    const std::string b1 = bed("b1.soundevent");
+    zone(Vector3(0, 0, 0), 5.0f, 0, {b1}, 0.0f);
+    run(0.1);
+    ASSERT_EQ(ambienceStarts(b1).size(), 1u);
+    scene->getSystem<AudioSystem>()->stopSceneSounds();
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+    run(0.1);
+    EXPECT_EQ(ambienceStarts(b1).size(), 2u);
+}
+
+// R11: back across the boundary before the fade ends: the event fading out fades back in on its voice
+TEST_F(AmbienceZoneTest, CrossingBackMidFadeKeepsTheVoice) {
+    const std::string b1 = bed("b1.soundevent"), b2 = bed("b2.soundevent");
+    zone(Vector3(0, 0, 0), 5.0f, 0, {b1}, 1.0f);
+    zone(Vector3(100, 0, 0), 5.0f, 0, {b2}, 1.0f);
+    run(1.2);
+    moveListener(Vector3(100, 0, 0));
+    run(0.3);
+    Ambience::Status status = Ambience::status();
+    ASSERT_NE(eventStatus(status, b1), nullptr);
+    EXPECT_STREQ(Ambience::stateName(eventStatus(status, b1)->state), "out");
+    moveListener(Vector3(0, 0, 0));
+    run(1.2);
+    status = Ambience::status();
+    ASSERT_NE(eventStatus(status, b1), nullptr);
+    EXPECT_NEAR(eventStatus(status, b1)->volume, 1.0f, 1e-3f);
+    EXPECT_EQ(ambienceStarts(b1).size(), 1u) << "b1 kept its voice through both crossings";
+    EXPECT_EQ(of(AudioVoiceLine::Kind::Stop, "fade_out").size(), 1u) << "only b2 faded out";
+    EXPECT_EQ(eventStatus(status, b2), nullptr);
+}
+
+// R12: a zone disabled or destroyed while it plays fades out like a zone the listener left
+TEST_F(AmbienceZoneTest, AZoneDisabledOrDestroyedWhilePlayingFadesOut) {
+    const std::string b1 = bed("b1.soundevent");
+    const Entity forest = zone(Vector3(0, 0, 0), 5.0f, 0, {b1}, 0.2f);
+    run(0.3);
+    scene->getComponent<AmbienceZoneComponent>(forest).enabled = false;
+    run(0.3);
+    EXPECT_EQ(of(AudioVoiceLine::Kind::Stop, "fade_out").size(), 1u);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+    scene->getComponent<AmbienceZoneComponent>(forest).enabled = true;
+    run(0.3);
+    EXPECT_EQ(ambienceStarts(b1).size(), 2u);
+    scene->destroyEntity(forest);
+    run(0.3);
+    EXPECT_EQ(of(AudioVoiceLine::Kind::Stop, "fade_out").size(), 2u);
+    EXPECT_EQ(Ambience::status().zone, NULL_ENTITY);
+}
+
+// R9: a tie on priority and distance goes to the lower entity id, and says so
+TEST_F(AmbienceZoneTest, ATieOnPriorityAndDistanceIsTied) {
+    const Entity first = zone(Vector3(0, 0, 2), 10.0f, 0, {});
+    const Entity second = zone(Vector3(0, 0, -2), 10.0f, 0, {});
+    step();
+    const Ambience::Status status = Ambience::status();
+    EXPECT_EQ(status.zone, std::min(first, second));
+    ASSERT_EQ(status.candidates.size(), 1u);
+    EXPECT_STREQ(Ambience::reasonName(status.candidates[0].reason), "tied");
+}
+
+// R14: an override's snapshot and a missing event, then a hand back with an explicit fade of 0
+TEST_F(AmbienceZoneTest, AnOverridesSnapshotMissingEventAndInstantHandBack) {
+    loadSnapshots();
+    const std::string b1 = bed("b1.soundevent"), b3 = bed("b3.soundevent");
+    zone(Vector3(0, 0, 0), 5.0f, 0, {b1}, 0.3f);
+    run(0.4);
+    Ambience::setOverride({b3, "gone.soundevent"}, "Cave", 0.2f);
+    run(0.3);
+    Ambience::Status status = Ambience::status();
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Cave");
+    ASSERT_NE(eventStatus(status, "gone.soundevent"), nullptr);
+    EXPECT_STREQ(Ambience::stateName(eventStatus(status, "gone.soundevent")->state), "missing");
+    ASSERT_NE(eventStatus(status, b3), nullptr);
+    Ambience::clearOverride(0.0f);
+    step();
+    status = Ambience::status();
+    EXPECT_EQ(eventStatus(status, b3), nullptr) << "a fade of 0 stops it at once";
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Default") << "the snapshot from before comes back";
+}
+
 }  // namespace SoundEventRuntimeTest_cpp

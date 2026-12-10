@@ -303,7 +303,7 @@ async def test_scattered_repetition_and_ambience_silence(ed: Editor):
     ed.check("ambience" in result["limited_by"] and "interval_s" in result["fix_hint"], f"{result}")
     first = next(line for line in read_jsonl(sparse / "events.jsonl")[1:] if line["kind"] == "voice_start")
     oracle = ref.longest_gap_seconds(peaks(sparse), int(round(first["t"] * 1000)))
-    ed.check(abs(result["measured"] - oracle) <= 0.05, f"{result['measured']} vs the oracle's {oracle}")
+    ed.check(abs(result["measured"] - oracle) <= 0.02, f"{result['measured']} vs the oracle's {oracle}")
 
     filled = await capture(ed, await zone_scene(ed, "Filled", ["sounds/bed.soundevent", "sounds/sparse.soundevent"]), 360)
     ed.check_eq(of(await check(ed, filled, "silence"), "silence")["status"], "PASS", "a looping bed fills the gaps")
