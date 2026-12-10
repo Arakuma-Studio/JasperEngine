@@ -44,6 +44,7 @@ namespace {
         int stride = 0;
         int stepRate = 1;
         int attrEnd = 0;  // the end of the last byte an element's attributes read
+        std::string attrs; // "location@offset" of each attribute it feeds (the log)
     };
 
     struct RangeCheckPipeline{
@@ -297,7 +298,11 @@ void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_de
     for (int i = 0; i < SG_MAX_VERTEX_ATTRIBUTES; i++){
         const sg_vertex_attr_state& attr = desc->layout.attrs[i];
         const int bytes = rangeCheckVertexFormatBytes(attr.format);
-        if (bytes == 0 || attr.buffer_index < 0 || attr.buffer_index >= SG_MAX_VERTEXBUFFER_BINDSLOTS)
+        // sokol (its defaults and the GL backend) stops at the first unset attribute: the ones
+        // after it are not fed
+        if (bytes == 0)
+            break;
+        if (attr.buffer_index < 0 || attr.buffer_index >= SG_MAX_VERTEXBUFFER_BINDSLOTS)
             continue;
         const int offset = autoOffsets ? autoOffset[attr.buffer_index] : attr.offset;
         autoOffset[attr.buffer_index] += bytes;
@@ -307,6 +312,7 @@ void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_de
         RangeCheckSlot& slot = record.slots[attr.buffer_index];
         slot.used = true;
         slot.attrEnd = std::max(slot.attrEnd, offset + bytes);
+        slot.attrs += (slot.attrs.empty() ? "" : " ") + std::to_string(i) + "@" + std::to_string(offset) + (autoOffsets ? "(auto)" : "");
     }
     for (int b = 0; b < SG_MAX_VERTEXBUFFER_BINDSLOTS; b++){
         RangeCheckSlot& slot = record.slots[b];
@@ -392,12 +398,12 @@ void SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstan
         const uint64_t needed = (uint64_t)std::max(bind.vertex_buffer_offsets[b], 0) + last * (uint64_t)slot.stride + (uint64_t)slot.attrEnd;
         if (needed > vb->second.size){
             rangeCheckViolation(state, rangeCheckText("draw (base %d, %d elements, %d instances) reads %llu bytes of %s buffer %u '%s' of %llu at slot %d "
-                                                      "(offset %d, stride %d, %s %llu); pipeline %u '%s'",
+                                                      "(offset %d, stride %d, %s %llu, attributes %s); pipeline %u '%s'",
                                                       baseElement, numElements, numInstances, (unsigned long long)needed,
                                                       slot.perInstance ? "instance" : "vertex", bind.vertex_buffers[b].id,
                                                       rangeCheckLabel(vb->second.label), (unsigned long long)vb->second.size, b,
                                                       bind.vertex_buffer_offsets[b], slot.stride, slot.perInstance ? "last instance" : "last vertex",
-                                                      (unsigned long long)last, state.pipeline, rangeCheckLabel(pipeline.label)));
+                                                      (unsigned long long)last, slot.attrs.c_str(), state.pipeline, rangeCheckLabel(pipeline.label)));
             return;
         }
     }
