@@ -274,6 +274,18 @@ TEST_F(EntityRegistryTest, GrandchildrenBelongToTheBranch){
     EXPECT_EQ(registry.findBranchLastIndex(root), 2u);
 }
 
+// a root (no parent) is its own oldest parent, wherever it is in the order (it used to give the
+// first Transform's entity: indicators-camera-avoidance-stick-response, the targets' hierarchies)
+TEST_F(EntityRegistryTest, ARootIsItsOwnOldestParent){
+    const Entity first = withTransform();
+    const Entity root = withTransform();
+    const Entity child = withTransform();
+    registry.addEntityChild(root, child, false);
+    EXPECT_EQ(registry.findOldestParent(root), root);
+    EXPECT_EQ(registry.findOldestParent(child), root);
+    EXPECT_EQ(registry.findOldestParent(first), first);
+}
+
 TEST_F(EntityRegistryTest, ReparentingMovesTheWholeBranch){
     const Entity a = withTransform();
     const Entity b = withTransform();
