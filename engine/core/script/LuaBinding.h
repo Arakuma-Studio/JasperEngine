@@ -152,6 +152,7 @@ namespace jasperengine {
         // S106: LevelWorld, WorldLevel, LevelNeighbour, LevelLayout, LevelStreaming (LevelClassesLua.cpp)
         static void registerLevelClasses(lua_State *L);
         static void registerCrashClasses(lua_State *L);
+        static void registerBundleClasses(lua_State *L);
         static void registerDataAssetClasses(lua_State *L);
         // InputRecording and InputReplay (InputRecordingClassesLua.cpp)
         static void registerInputRecordingClasses(lua_State *L);
@@ -351,6 +352,9 @@ namespace jasperengine {
         static std::string getLuaStackErrorString(lua_State* L, int index = -1);
         // A Lua error (its traceback is in the text): category lua, no C++ backtrace
         static void logLuaError(const char* format, ...) JE_PRINTF_FORMAT(1, 2);
+        // Called (main thread) for every Lua error logLuaError reports, whatever the log level:
+        // content bundles' startup protection (R30) counts them; null: none
+        static void setScriptErrorObserver(void (*observer)());
         // Logs text with the calling Lua function's chunk and line as its source; a stackTrace
         // (a Lua traceback) goes under it, and to the Log buffer as the line's own (Log::emitEntry)
         static void logFromLua(lua_State* L, LogLevel level, const LogCategory& category, std::string_view text,
