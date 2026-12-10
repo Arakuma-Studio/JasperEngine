@@ -225,16 +225,20 @@ events, or one-shots played once on entry), `snapshot` (a mixer snapshot) and `f
 
 - **Which zone plays:** of the zones holding the listener (main and persistent scenes), the highest `priority`, then the
   nearest centre. `requireLineOfSight` skips a zone while a collider is between the listener and its centre (a ray four
-  times a second). A 2D scene (orthographic camera) tests the shapes in XY.
+  times a second, from the listener to the zone's centre: keep the centre in open space, and in a third-person game put
+  the Audio Listener on the player so its body does not block). A 2D scene (orthographic camera) tests the shapes in XY.
 - **Switching** crossfades over the new zone's `fadeTime`: events both zones list keep playing, the others fade out, the
   new fade in, and the mixer moves to its `snapshot`. Leaving every zone fades everything out and gives back the
-  snapshot from before (unless a script moved the mixer since). No zone in the scene: nothing runs.
+  snapshot from before (unless a script moved the mixer since). No zone in the scene: nothing runs. An event added to
+  the playing zone starts, a bed whose voice was stolen starts again a second later.
+- **Stopping:** `AudioSystem.stopAll()` silences the ambience until the listener changes zones or a script calls
+  `Audio.setAmbience`; `Audio.stopAll()` leaves it playing. `Audio.setAmbience({})` is the way to silence it on purpose.
 - **Overlaps:** give overlapping zones different priorities; equal ones switch by distance.
 - **Lua:** `Audio.setAmbience(events [, {fade, snapshot}])` plays its own ambience over the zones until
   `Audio.setAmbience(nil)`; `Audio.getAmbience()` reads it (`jasper://docs/lua-api`).
 - **Check it:** `get_play_state` `audio.ambience` gives `zone`, `events` (`state` in, playing, out or missing, `volume`,
   `voices`), `override`, `snapshot` and `candidates`: each zone holding the listener that does not play, with its `reason`
-  (`lower_priority`, `farther`, `no_line_of_sight`, `overridden`). Captures mark its voices owner `ambience`.
+  (`lower_priority`, `farther`, `tied`, `no_line_of_sight`, `overridden`). Captures mark its voices owner `ambience`.
 - **Budget (mobile and web):** a zone costs its beds plus its scattered events' live fires; a crossfade plays both sets
   for `fadeTime`. Give scattered events `max_instances` 2 to 4.
 

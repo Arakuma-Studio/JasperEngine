@@ -1474,8 +1474,10 @@ Ambience (`jasper://docs/sound` Ambience): `go:addAmbienceZone()` / `getAmbience
 `fadeTime`). `Audio.setAmbience(events [, opts])` plays `events` (a Sound Event's path or GUID, a list of them; `{}` is
 silence) in place of the zones' choice, crossfaded over `opts.fade` (seconds, default 1) with `opts.snapshot`, until
 `Audio.setAmbience(nil [, {fade}])` hands back to the zones (default the active zone's Fade Time); it outlives scene
-loads and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil, events = {path...}, fading, override,
-snapshot}`. A scattered Sound Event played with `Audio.play` fires until `handle:stop()`.
+loads (fading in again in the new scene) and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil,
+events = {path...}, fading, override, snapshot}`. `AudioSystem.stopAll()` silences the ambience until the zone changes or
+`Audio.setAmbience` is called; `Audio.stopAll()` leaves it. A scattered Sound Event played with `Audio.play` fires until
+`handle:stop()` (or `Audio.stopAll`).
 
 ```lua run
 Audio.setAmbience({}, {fade = 0})
