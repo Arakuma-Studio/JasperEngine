@@ -4672,6 +4672,24 @@ std::vector<Setting> mcpSettingsTable() {
             add(s);
         }
         {
+            Setting s;
+            s.key = "preferences.network.check_for_updates";
+            s.type = "bool";
+            s.preference = true;
+            s.description = "General: a published nightly editor says when a newer nightly is out (editor_status update).";
+            s.get = [](SettingsContext&) { return Json(AppSettings::getCheckForUpdates()); };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                bool b;
+                if (!readBool(value, b, error)) return false;
+                if (apply) {
+                    AppSettings::setCheckForUpdates(b);
+                    AppSettings::saveSettings();
+                }
+                return true;
+            };
+            add(s);
+        }
+        {
             Setting s = boolSetting("preferences.simulate_touch", "Play acts as a touch device: the mouse is one finger and isTouchDevice() is true.",
                                     [](Project& p) { return p.isSimulateTouch(); }, [](Project& p, bool v) { p.setSimulateTouch(v); });
             s.preference = true;
@@ -5347,6 +5365,7 @@ const Placement placements[] = {
     {"preferences.error_pause", "General", "Console", "Error Pause", "console"},
     {"preferences.simulate_touch", "General", "Game View", "Simulate Touch", "game view mouse finger"},
     {"preferences.network.offline", "General", "Network", "Offline", "network internet offline proxy lospec download http"},
+    {"preferences.network.check_for_updates", "General", "Network", "Check for Updates", "update updates new version nightly release download"},
     {"preferences.pixel_art.agent_edit_highlight", "Pixel Art", "", "Highlight Agent Edits", "sprite preview agent mcp outline changed pixels"},
     {"preferences.default_export_dir", "General", "", "Default Build Directory", "output export"},
     {"preferences.sound_browser_autoplay", "General", "Sound Browser", "Auto-play", "sound browser audition select play"},

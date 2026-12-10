@@ -75,8 +75,9 @@ bool platformArg(const CallPtr& call, const char* key, ModelFamily& out) {
     return true;
 }
 
-// a model source named by its project-relative path; its asset-relative form
-bool modelArg(const CallPtr& call, const std::string& given, std::string& assetPath) {
+// a model source named by its project-relative path; its asset-relative form. `obj`: an .obj too
+// (inspect_models reads it; it has nothing to cook or set)
+bool modelArg(const CallPtr& call, const std::string& given, std::string& assetPath, bool obj = false) {
     Project* project = call->ctx().project();
     fs::path file;
     std::string error;
@@ -89,6 +90,7 @@ bool modelArg(const CallPtr& call, const std::string& given, std::string& assetP
     std::string extension = file.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (project->isInsideAssetsPath(file) && extension == ".obj") {
+        if (obj) return true;
         // an .obj loads as it is (no cook, no import settings): saving the file reloads it
         call->fail(w4::projectRelative(project, file) + " is an OBJ model: OBJ files are not cooked and have no import settings; "
                    "a change to the file on disk reloads it by itself.");
@@ -101,7 +103,7 @@ bool modelArg(const CallPtr& call, const std::string& given, std::string& assetP
     return true;
 }
 
-bool modelPathsArg(const CallPtr& call, std::vector<std::string>& assetPaths) {
+bool modelPathsArg(const CallPtr& call, std::vector<std::string>& assetPaths, bool obj = false) {
     const Json& args = call->args();
     if (!args.contains("paths") || !args["paths"].is_array()) return true;
     for (const Json& item : args["paths"]) {
@@ -110,7 +112,7 @@ bool modelPathsArg(const CallPtr& call, std::vector<std::string>& assetPaths) {
             call->fail("paths holds project-relative model paths.");
             return false;
         }
-        if (!modelArg(call, item.get<std::string>(), assetPath)) return false;
+        if (!modelArg(call, item.get<std::string>(), assetPath, obj)) return false;
         if (std::find(assetPaths.begin(), assetPaths.end(), assetPath) == assetPaths.end()) assetPaths.push_back(assetPath);
     }
     return true;
@@ -128,7 +130,7 @@ std::vector<std::string> sceneModels(Project* project, SceneProject* sceneProjec
             const fs::path absolute = project->resolveAssetPath(model.filename).lexically_normal();
             if (!project->isInsideAssetsPath(absolute)) continue;
             const std::string assetPath = project->normalizeToAssetsRelative(absolute).generic_string();
-            if (isModelSource(assetPath)) paths.insert(assetPath);
+            if (isModelSource(assetPath) || isObjModel(assetPath)) paths.insert(assetPath);
         }
     }
     return {paths.begin(), paths.end()};
@@ -228,7 +230,7 @@ void inspectModelsTool(const CallPtr& call) {
         ModelFamily family;
         if (!platformArg(call, "platform", family)) return;
         std::vector<std::string> paths;
-        if (!modelPathsArg(call, paths)) return;
+        if (!modelPathsArg(call, paths, true)) return;
         std::string scope = "all models";
         if (paths.empty() && args.contains("scene") && !args["scene"].is_null()) {
             std::string error;
@@ -240,7 +242,7 @@ void inspectModelsTool(const CallPtr& call) {
             paths = sceneModels(project, scene);
             scope = "models of " + scene->name;
         } else if (paths.empty()) {
-            paths = projectModelSources(*project);
+            paths = projectModelSources(*project, true);
         } else {
             scope = "the given models";
         }
@@ -250,6 +252,12 @@ void inspectModelsTool(const CallPtr& call) {
                 call->fail("A dry run (settings) needs paths: at most 16 models.");
                 return;
             }
+            for (const std::string& path : paths)
+                if (isObjModel(path)) {
+                    call->fail(project->normalizeToProjectRelative(project->getAssetsPath() / FileUtils::pathFromUtf8(path)).generic_string() +
+                               " is an OBJ model: OBJ files are not cooked and have no import settings to dry run.");
+                    return;
+                }
             ModelSettingsEdit edit;
             if (!settingsEditArg(call, args["settings"], Json(), std::nullopt, edit)) return;
             ModelUsageIndex::get().refresh(*project);

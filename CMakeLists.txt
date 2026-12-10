@@ -631,6 +631,8 @@ include_directories (${CMAKE_CURRENT_SOURCE_DIR})
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/sokol)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/json)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/tinygltf)
+# the Model Audit reads OBJ files as the engine's loader does (model/ModelHeader.cpp)
+include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/tinyobjloader)
 # the native plugins export checks XML fragments (util/NativeExportAndroid.cpp, NativeExportApple.cpp)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/tinyxml2)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/lua)
@@ -1158,6 +1160,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/CrashHandler.cpp
     ${EDITOR_DIR}/util/CrashGroups.cpp
     ${EDITOR_DIR}/util/EditorDiagnostics.cpp
+    ${EDITOR_DIR}/util/UpdateCheck.cpp
     ${EDITOR_DIR}/util/GraphicUtils.cpp
     ${EDITOR_DIR}/util/CameraTextureLink.cpp
     ${EDITOR_DIR}/util/FluidTextureLink.cpp

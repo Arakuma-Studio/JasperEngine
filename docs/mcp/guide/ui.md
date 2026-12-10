@@ -132,7 +132,7 @@ a Button is selected.
 - An Image clips its children to its rect (inside its patch margins), except a Button's label. A
   child that must reach outside sets `recttransform.ignoreScissor: true` (Ignore Scissor). An
   On-Screen Stick's `Background` and `Handle` have it from GameObject > UI and `create_entity`, so
-  the knob at full tilt is whole; a stick made before keeps its clipped knob until set.
+  the knob at full tilt is whole; a scene or prefab saved before scene format 13 gets it on load.
 - A RectTransform with an `anchorPreset` other than `none` places its anchor points and offsets
   itself at every layout. `set_properties` writing `anchorPoint*` or `anchorOffset*` turns the preset
   to `none` in the same undo step, so they hold; with a preset other than `none` in the same call it

@@ -93,6 +93,15 @@ namespace {
             }
             return true;
         }
+        // a rotation's named components (scene format 13)
+        if (a.IsScalar() && b.IsScalar()) {
+            const double x = a.as<double>(), y = b.as<double>();
+            if (std::fabs(x - y) > 1e-5 * std::max(1.0, std::max(std::fabs(x), std::fabs(y)))) {
+                why = at + ": " + a.Scalar() + " against " + b.Scalar();
+                return false;
+            }
+            return true;
+        }
         why = at + ": not the same kind of value";
         return false;
     }
@@ -127,13 +136,14 @@ TEST(Stream, DerivedTransformNotWritten) {
     // and the Animation Player controllers' move to Animators, 5 -> 6 / prefab 6 -> 7, and the
     // upstream curve form 6 -> 7 / prefab 7 -> 8, the sprite sheets' identity 7 -> 8 / prefab 8 -> 9,
     // the mesh assets' identity 8 -> 9 / prefab 9 -> 10, S92's 9 -> 10 and S94's Text alignment 10 -> 11 /
-    // prefab 10 -> 11, and the no-camera spec's 2D Main Camera 11 -> 12, scenes only)
-    EXPECT_EQ(StreamMigrations::currentVersion(DocumentKind::Scene), 12);
-    EXPECT_EQ(StreamMigrations::currentVersion(DocumentKind::Prefab), 11);
-    EXPECT_EQ(Prefab::FILE_VERSION, 11);
+    // prefab 10 -> 11, the no-camera spec's 2D Main Camera 11 -> 12, scenes only, and the rotations
+    // by name 12 -> 13 / prefab 11 -> 12, #579)
+    EXPECT_EQ(StreamMigrations::currentVersion(DocumentKind::Scene), 13);
+    EXPECT_EQ(StreamMigrations::currentVersion(DocumentKind::Prefab), 12);
+    EXPECT_EQ(Prefab::FILE_VERSION, 12);
     YAML::Node root = YAML::Load(old);
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
-    ASSERT_EQ(result.applied.size(), 9u);
+    ASSERT_EQ(result.applied.size(), 10u);
     EXPECT_EQ(result.versionRead, 3);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     expectNoDerivedKeys(YAML::Dump(root), "a migrated scene");
