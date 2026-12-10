@@ -329,6 +329,48 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         ImGui::EndTable();
     }
 
+    // scattered round the listener (docs/specs/ambience-zones.md R19)
+    bool scatter = def.scatter.has_value();
+    if (ImGui::Checkbox("Scatter Around Listener", &scatter)) {
+        SoundEventDef changed = def;
+        if (scatter) {
+            changed.scatter = SoundEventScatter();
+            changed.loop = false;
+        } else {
+            changed.scatter.reset();
+        }
+        save(changed, "Set Sound Event Scatter");
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Played by Audio.play or an Ambience Zone, it keeps firing its picks at random intervals and places round "
+                          "the listener until stopped (in XY in a 2D scene). An Audio Source plays one pick.");
+    }
+    if (def.scatter && ImGui::BeginTable("sound_event_scatter", 2, ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelSize);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        auto range = [&](const char* label, const char* id, float SoundEventScatter::*fieldMin, float SoundEventScatter::*fieldMax, float low,
+                         float high, const char* format) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-1);
+            float a = (*def.scatter).*fieldMin, b = (*def.scatter).*fieldMax;
+            if (ImGui::DragFloatRange2(id, &a, &b, 0.05f, low, high, format, format, ImGuiSliderFlags_AlwaysClamp)) {
+                SoundEventDef changed = def;
+                (*changed.scatter).*fieldMin = a;
+                (*changed.scatter).*fieldMax = b;
+                save(changed, "Set Sound Event Scatter", id);
+            }
+            dragged();
+        };
+        range("Interval (s)", "##scatterInterval", &SoundEventScatter::intervalMin, &SoundEventScatter::intervalMax, 0.05f, 600.0f, "%.2f");
+        range("Radius", "##scatterRadius", &SoundEventScatter::radiusMin, &SoundEventScatter::radiusMax, 0.0f, 10000.0f, "%.1f");
+        range("Height", "##scatterHeight", &SoundEventScatter::heightMin, &SoundEventScatter::heightMax, -1000.0f, 1000.0f, "%.1f");
+        ImGui::EndTable();
+    }
+
     separatorText("Clips");
     int remove = -1, up = -1;
     for (int i = 0; i < (int)def.clips.size(); i++) {
@@ -600,6 +642,8 @@ void editor::InspectorWindow::drawAudioEventRows(ComponentType cpType, SceneProj
                 for (const std::string& problem : SoundEventDocument::problems(project, def)) {
                     if (problem.find("missing clip") != std::string::npos) warn("The Event " + problem);
                 }
+                // docs/specs/ambience-zones.md R6, R19
+                if (def.scatter) warn("The Event scatters: an Audio Source plays one pick. Play it with Audio.play or an Ambience Zone.");
             }
         }
         if (collisions && !scene->findComponent<RigidbodyComponent>(entity) && !scene->findComponent<Rigidbody2DComponent>(entity)) {

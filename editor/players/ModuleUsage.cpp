@@ -18,6 +18,7 @@
 #include "animation/AnimationClipIO.h"
 #include "component/ActionComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "util/LuaApiData.h"
 #include "player/PlayerModules.h"
@@ -407,6 +408,8 @@ namespace {
                 }
                 if (registry->findComponent<AudioSnapshotComponent>(entity) && registry->findComponent<ActionComponent>(entity))
                     add("soundlayer", content.label, "Mixer Snapshot action " + object);
+                // docs/specs/ambience-zones.md R17: its events play through the sound layer
+                if (registry->findComponent<AmbienceZoneComponent>(entity)) add("soundlayer", content.label, "Ambience Zone " + object);
                 if (has(registry->findComponent<UIDocumentComponent>(entity))) add("htmlui", content.label, "UI Document on " + object);
                 if (has(registry->findComponent<DialogueRunnerComponent>(entity))) add("dialogue", content.label, "Dialogue Runner on " + object);
                 if (has(registry->findComponent<VisualEffectComponent>(entity))) add("vfx", content.label, "Visual Effect on " + object);

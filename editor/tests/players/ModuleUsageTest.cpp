@@ -19,6 +19,7 @@
 #include "Scene.h"
 #include "component/ActionComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
@@ -831,6 +832,25 @@ TEST(ModuleUsageSoundLayer, LuaNamesFromTheBindingsNeedIt) {
     ModuleScan plain;
     plain.luaScripts.push_back({"scripts/a.lua", "local s = AudioSource(self.scene, self.entity); s:play()"});
     EXPECT_FALSE(ModuleUsageDetector::analyze(plain).needs("soundlayer"));
+}
+
+// docs/specs/ambience-zones.md R17, AC16: an Ambience Zone, and its Lua names
+TEST(ModuleUsageSoundLayer, AnAmbienceZoneNeedsIt) {
+    Scene scene;
+    const Entity zone = scene.createEntity();
+    scene.setEntityName(zone, "Forest");
+    scene.addComponent<AmbienceZoneComponent>(zone, AmbienceZoneComponent());
+    ModuleScan scan;
+    scan.contents.push_back({"scene Main", &scene, {zone}});
+    const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+    EXPECT_TRUE(usage.needs("soundlayer"));
+    EXPECT_NE(usage.firstEvidence("soundlayer").find("Ambience Zone Forest"), std::string::npos) << usage.firstEvidence("soundlayer");
+    for (const char* code : {"Audio.setAmbience(nil)", "local a = Audio.getAmbience()", "local z = self:getAmbienceZone()",
+                             "local s = AmbienceZoneShape.BOX"}) {
+        ModuleScan lua;
+        lua.luaScripts.push_back({"scripts/a.lua", code});
+        EXPECT_TRUE(ModuleUsageDetector::analyze(lua).needs("soundlayer")) << code;
+    }
 }
 
 // docs/specs/S40-timeline-audio.md 6.6: clips with audio cues and the legacy timeline's audio and snapshot actions

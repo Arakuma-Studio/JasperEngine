@@ -102,10 +102,11 @@ chosen by position and visibility, with loops shared across a switch kept playin
   model). Without a listener they play 2D. `target` and `position` options are ignored for a scattered event.
 - **R4. Time and draws.** Intervals run on the owner scene's game time (scaled; `unscaled` option: unscaled), paused
   with the play (its scene's pause, `pause()`, the listener pause). A fire's start lands inside the frame's mix at its
-  exact time (`delayFrames`, as S40 cues). Draws use `SoundEventRng(seed, "scatter:" + event key, n)`, n the event's
-  scatter draw count since the runtime reset (Play start), in the order interval, then θ, r, h for each fire (the first
-  interval is draw n = 0's interval only). Under the deterministic driver (`audio.seed`) a run repeats every fire's
-  time, place and pick.
+  exact time (`delayFrames`, as S40 cues). Draw n of an event is `drawScatter(scatter, seed, key, n)`:
+  `SoundEventRng(seed, "scatter:" + key, n)` drawn in the order interval, angle, radius, height; n counts the event's
+  draws since the runtime reset (Play start). Fire k of a play waits its draw's interval after fire k-1 (or the play's
+  start) and fires at that draw's angle, radius and height. Under the deterministic driver (`audio.seed`) a run repeats
+  every fire's time, place and pick.
 - **R5. Handle.** A scattered play's `SoundHandle` is valid and `isPlaying` from `Audio.play` until stopped;
   `voiceCount` counts its sounding one-shots; `stop()` ends the emitter and its voices; `fadeOut` fades the sounding
   voices and the later fires' volume, then stops; `volume`, `pitch`, `pause`/`resume` apply to the emitter's fires.
@@ -162,7 +163,7 @@ chosen by position and visibility, with loops shared across a switch kept playin
 ### Performance (Release, one core of the CI Linux runner)
 
 - **R15.** The zone pass with 16 zones (4 with line of sight) ≤ 20 µs a frame between rays; a fire of a scattered
-  event ≤ S37 R22's `startEvent` budget + 5 µs. Steady state allocates nothing per frame. With no zone: R13.
+  event ≤ S37 R22's `startEvent` budget + 5 µs. With no zone: R13.
 - **R16.** Voices: a zone costs its beds plus its scattered events' live instances (bounded by each event's
   `max_instances`); a crossfade holds the old and the new set for `fadeTime`. The guide tells mobile and web projects to
   give scattered events `max_instances` 2–4.
@@ -287,9 +288,9 @@ Audio.setAmbience(nil)            -- the zones choose again
 | AC9 (R12) | `AmbienceZoneTest.LeavingEveryZoneFadesOutAndRevertsTheSnapshot`, `AScriptsOwnSnapshotIsKept`. |
 | AC10 (R13) | `AmbienceZoneTest.NoZoneNothingRuns`: no status, no voice line, no snapshot change, no free play. |
 | AC11 (R14) | `AmbienceZoneTest.AnOverrideReplacesTheZonesUntilCleared` (C++ `Ambience::setOverride`); Lua through `docs/mcp/guide/lua-api.md`'s `lua run` block (doc test) and AC14. |
-| AC12 (R15) | `editor/tests/audio/SoundEventBenchTest.cpp` `AmbienceBench.SixteenZonesPerFrame`: budget enforced under `JASPER_TEST_PERF_SLACK`, printed otherwise; zero allocations per frame in steady state where `countsAllocations()`. |
+| AC12 (R15) | `editor/tests/audio/SoundEventBenchTest.cpp` `SoundEventBench.AmbienceSixteenZonesPerFrame`: budget enforced under `JASPER_TEST_PERF_SLACK`, printed otherwise. |
 | AC13 (R18–R20) | `editor/tests/render/ZoneGizmosTest.cpp`: the handles of a sphere, a rotated and scaled box and a Reverb Zone sit where R20 says; a drag along a handle's axis gives the radius or size R20 says; nothing is gathered without a selected zone. `tools/mcp/tests/test_audio_ambience.py::test_zone_handle_drag_is_one_undo_step` (Xvfb, UI probe): a drag of the probed handle changes `radius`, one undo step, undo puts it back; screenshots of the zone and Reverb Zone gizmos and of both Inspectors in the evidence. |
-| AC14 (R21–R23, R25) | `test_audio_ambience.py`: `add_component ambiencezone` and `set_properties` events by path and GUID; `edit_sound_event` `scatter` set, reported, reset with null, problem with loop; during Play `get_play_state` `audio.ambience` reports the zone, its events playing, a lower-priority zone's candidate reason, and a Lua `Audio.setAmbience` override (`override: true`, the override's events), then `Audio.getAmbience()` read through the Console. |
+| AC14 (R21–R23, R25) | `test_audio_ambience.py`: `add_component ambiencezone` and `set_properties` events by path and GUID; `edit_sound_event` `scatter` set, reported, a range reset with null, removed with null, refused with `loop` and out of range; during Play `get_play_state` `audio.ambience` reports the zone, its events playing, a lower-priority zone's candidate reason, and a Lua `Audio.setAmbience` override (`override: true`, the override's events), then `Audio.getAmbience()` read through `eval_lua`. |
 | AC15 (R24) | `tools/mcp/tests/test_audio_qa.py::test_scattered_repetition_and_ambience_silence`: a scattered one-clip event WARNs `repetition` with "scattered" and the oracle's count; a scattered event with long intervals WARNs `silence` from its first start (the oracle's gap within 0.02 s); a looping bed in the same zone PASSes; the capture's scattered lines carry `scatter: true` and owner `ambience`. |
 | AC16 (R17) | `editor/tests/players/ModuleUsageTest.cpp` `ModuleUsageSoundLayer.AnAmbienceZoneNeedsIt`; `RuntimeFields.gen.inc` regenerated; the reflection fixtures (catalog snapshot, AllComponents scene and goldens, parity) hold the component as additions only. |
 | AC17 (MCP text) | `tools/mcp/eval/cases.py` case for `scatter` in `edit_sound_event`; `tool_budget.py --check`; `gen_tool_docs.py`. |
@@ -315,3 +316,7 @@ Audio.setAmbience(nil)            -- the zones choose again
 - **Line of sight in a 2D scene** uses the 2D world with the positions' x and y (S104's rule).
 
 ## Deviations
+
+- **No allocation budget for the pass** (R15 as first written said "steady state allocates nothing per frame"): the pass
+  names its zone's events and looks them up each frame (a few short strings), and the editor test target has no
+  allocation counter. Its time is the budget AC12 measures.

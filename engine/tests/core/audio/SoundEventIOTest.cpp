@@ -4,7 +4,7 @@
 // The .soundevent format and the pick logic (docs/specs/S37-sound-events.md R1, R5, R8; AC1, AC3):
 // a round trip in key order with defaults left out, unknown keys kept, every validation error with
 // its JSON path, a newer version refused; the generator against values from its Python twin; the
-// bag, the weights and the sequence.
+// bag, the weights and the sequence. The scatter block of docs/specs/ambience-zones.md R1, R4.
 
 #include <gtest/gtest.h>
 
@@ -245,6 +245,93 @@ TEST(SoundEventIO, ValidationNamesEveryPath) {
     EXPECT_TRUE(spatial([](SoundEventSpatial& s) { s.minDistance = 5; s.maxDistance = 4; }, "spatial.max_distance"));
     EXPECT_TRUE(spatial([](SoundEventSpatial& s) { s.rolloff = 101; }, "spatial.rolloff"));
     EXPECT_TRUE(spatial([](SoundEventSpatial& s) { s.doppler = 11; }, "spatial.doppler"));
+}
+
+// ---- the scatter block (docs/specs/ambience-zones.md R1, AC1)
+
+TEST(SoundEventIO, ScatterRoundTripsAfterType) {
+    SoundEventDef def = clips(2, SoundEventMode::Shuffle);
+    def.type = "ambience";
+    def.scatter = SoundEventScatter{1.5f, 4.0f, 3.0f, 12.5f, -1.0f, 2.0f};
+    const std::string written = SoundEventIO::write(def);
+    const std::vector<std::string> expected = {"format", "version", "mode", "clips", "type", "scatter"};
+    EXPECT_EQ(topKeys(written), expected);
+    const nlohmann::ordered_json root = nlohmann::ordered_json::parse(written);
+    EXPECT_EQ(root["scatter"].dump(), R"({"interval_s":[1.5,4],"radius":[3,12.5],"height":[-1,2]})");
+    EXPECT_EQ(soundEventIOParseOk(written), def);
+    EXPECT_EQ(SoundEventIO::write(soundEventIOParseOk(written)), written);
+    EXPECT_TRUE(SoundEventIO::validate(def).empty());
+    // without the block nothing is written
+    def.scatter.reset();
+    EXPECT_FALSE(nlohmann::json::parse(SoundEventIO::write(def)).contains("scatter"));
+}
+
+TEST(SoundEventIO, ScatterMissingKeysTakeDefaults) {
+    const SoundEventDef def = soundEventIOParseOk(R"({"format": "jasperengine.soundevent", "version": 1, "mode": "random",
+        "clips": [{"clip": {"path": "a.wav"}}], "scatter": {"radius": [1, 2]}})");
+    ASSERT_TRUE(def.scatter.has_value());
+    const SoundEventScatter defaults;
+    EXPECT_FLOAT_EQ(def.scatter->intervalMin, defaults.intervalMin);
+    EXPECT_FLOAT_EQ(def.scatter->intervalMax, defaults.intervalMax);
+    EXPECT_FLOAT_EQ(def.scatter->radiusMin, 1.0f);
+    EXPECT_FLOAT_EQ(def.scatter->radiusMax, 2.0f);
+    EXPECT_FLOAT_EQ(def.scatter->heightMin, defaults.heightMin);
+    EXPECT_FLOAT_EQ(def.scatter->heightMax, defaults.heightMax);
+    EXPECT_FLOAT_EQ(defaults.intervalMin, 2.0f);
+    EXPECT_FLOAT_EQ(defaults.radiusMax, 20.0f);
+    EXPECT_FLOAT_EQ(defaults.heightMax, 4.0f);
+}
+
+TEST(SoundEventIO, ScatterParseErrorsNameTheirPath) {
+    const std::string head = R"({"format": "jasperengine.soundevent", "version": 1, "mode": "random", "clips": [], )";
+    EXPECT_EQ(soundEventIOParseError(head + R"("scatter": 3})").rfind("scatter:", 0), 0u);
+    EXPECT_EQ(soundEventIOParseError(head + R"("scatter": {"interval_s": [1]}})").rfind("scatter.interval_s:", 0), 0u);
+    EXPECT_EQ(soundEventIOParseError(head + R"("scatter": {"radius": "far"}})").rfind("scatter.radius:", 0), 0u);
+    EXPECT_EQ(soundEventIOParseError(head + R"("scatter": {"height": [0, "x"]}})").rfind("scatter.height:", 0), 0u);
+}
+
+TEST(SoundEventIO, ScatterValidationNamesEveryPath) {
+    auto problem = [](auto set, const std::string& path) {
+        SoundEventDef def = clips(1);
+        def.scatter = SoundEventScatter();
+        set(*def.scatter, def);
+        return soundEventIOHasProblem(def, path);
+    };
+    EXPECT_FALSE(problem([](SoundEventScatter&, SoundEventDef&) {}, "scatter"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.intervalMin = 0.01f; }, "scatter.interval_s"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.intervalMax = 601.0f; }, "scatter.interval_s"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.intervalMin = 5.0f; s.intervalMax = 4.0f; }, "scatter.interval_s"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.radiusMin = -1.0f; }, "scatter.radius"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.radiusMax = 10001.0f; }, "scatter.radius"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.radiusMin = 30.0f; }, "scatter.radius"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.heightMin = -1001.0f; }, "scatter.height"));
+    EXPECT_TRUE(problem([](SoundEventScatter& s, SoundEventDef&) { s.heightMin = 3.0f; s.heightMax = 2.0f; }, "scatter.height"));
+    EXPECT_TRUE(problem([](SoundEventScatter&, SoundEventDef& d) { d.loop = true; }, "scatter: a scattered event fires one-shots"));
+}
+
+// ambience-zones.md R4: one fire's draws, in order, from the "scatter:" key
+TEST(SoundEventScatter, DrawsInOrderWithinTheirRanges) {
+    SoundEventScatter scatter{1.0f, 3.0f, 5.0f, 6.0f, -2.0f, 2.0f};
+    SoundEventRng rng(42, "scatter:k", 7);
+    const double interval = rng.range(1.0, 3.0);
+    const double angle = rng.range(0.0, 2.0 * 3.14159265358979323846);
+    const double radius = rng.range(5.0, 6.0);
+    const double height = rng.range(-2.0, 2.0);
+    const SoundEventScatterDraw draw = drawScatter(scatter, 42, "k", 7);
+    EXPECT_DOUBLE_EQ(draw.interval, interval);
+    EXPECT_DOUBLE_EQ(draw.angle, angle);
+    EXPECT_DOUBLE_EQ(draw.radius, radius);
+    EXPECT_DOUBLE_EQ(draw.height, height);
+    for (uint64_t i = 0; i < 200; i++) {
+        const SoundEventScatterDraw d = drawScatter(scatter, 1, "k", i);
+        EXPECT_GE(d.interval, 1.0);
+        EXPECT_LT(d.interval, 3.0);
+        EXPECT_GE(d.radius, 5.0);
+        EXPECT_LT(d.radius, 6.0);
+        EXPECT_GE(d.height, -2.0);
+        EXPECT_LT(d.height, 2.0);
+    }
+    EXPECT_NE(drawScatter(scatter, 1, "k", 0).angle, drawScatter(scatter, 2, "k", 0).angle) << "another seed, other draws";
 }
 
 // The generator's values from tools/mcp/audio_refs.py's twin: the Python reference and the engine

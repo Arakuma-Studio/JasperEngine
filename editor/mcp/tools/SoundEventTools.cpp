@@ -440,7 +440,7 @@ void registerSoundEventTools(McpRegistry& registry) {
         {"create", withDefault(boolean("Make the file; refused when it exists."), false)},
         {"values", anyObject("mode, clips (paths, GUIDs or {clip, weight, volume_db, pitch_semitones, delay_ms, loops}; the whole list), "
                              "avoid_repeat, pitch_semitones, volume_db, delay_ms ([min, max]), output_group (a name), max_instances, "
-                             "steal, cooldown_ms, priority, loop, spatial, type. null resets a key.")},
+                             "steal, cooldown_ms, priority, loop, spatial, type, scatter. null resets.")},
         {"match_levels", withDefault(boolean("After values: every clip's volume_db so all play equally loud, none past -1 dBTP. Not for layer."), false)},
         {"audition", withDefault(integer("Offline renditions of the next plays.", 0, SoundEventRender::MAX_COUNT), 0)},
         {"slice", anyObject("With create: {source, gate_db, min_gap_ms, pre_ms, max_ms, pick, variation, preview, type}.")}

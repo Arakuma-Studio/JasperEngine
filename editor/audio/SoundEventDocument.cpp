@@ -15,6 +15,8 @@
 #include "util/ProjectChecks.h"
 #include "util/ProjectFileWrites.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -257,13 +259,46 @@ bool SoundEventDocument::applyValues(Project* project, SoundEventDef& def, const
                 if (!numberValue(field.value(), path, *number, error)) return false;
             }
             def.spatial = spatial;
+        } else if (key == "scatter") {
+            // docs/specs/ambience-zones.md R21: the block, its missing keys at their defaults; null: none
+            if (reset) {
+                def.scatter.reset();
+                continue;
+            }
+            if (!value.is_object()) return eventFail(error, "scatter: expected {interval_s, radius, height}, each [min, max], or null");
+            SoundEventScatter scatter = def.scatter.value_or(SoundEventScatter());
+            const SoundEventScatter scatterDefaults;
+            struct Range {
+                const char* key;
+                float SoundEventScatter::*min;
+                float SoundEventScatter::*max;
+            };
+            static constexpr Range ranges[] = {{"interval_s", &SoundEventScatter::intervalMin, &SoundEventScatter::intervalMax},
+                                               {"radius", &SoundEventScatter::radiusMin, &SoundEventScatter::radiusMax},
+                                               {"height", &SoundEventScatter::heightMin, &SoundEventScatter::heightMax}};
+            for (auto field = value.begin(); field != value.end(); ++field) {
+                const std::string path = "scatter." + field.key();
+                const Range* range = nullptr;
+                for (const Range& candidate : ranges) {
+                    if (field.key() == candidate.key) range = &candidate;
+                }
+                if (!range) return eventFail(error, path + ": unknown (interval_s, radius, height)");
+                if (field.value().is_null()) {
+                    // that range back to its default
+                    scatter.*(range->min) = scatterDefaults.*(range->min);
+                    scatter.*(range->max) = scatterDefaults.*(range->max);
+                    continue;
+                }
+                if (!rangeValue(field.value(), path, scatter.*(range->min), scatter.*(range->max), error)) return false;
+            }
+            def.scatter = scatter;
         } else if (key == "type") {
             if (reset) def.type.clear();
             else if (value.is_string()) def.type = value.get<std::string>();
             else return eventFail(error, "type: expected a sound type");
         } else {
             return eventFail(error, "values." + key + ": unknown. Keys: mode, clips, avoid_repeat, pitch_semitones, volume_db, delay_ms, "
-                               "output_group, max_instances, steal, cooldown_ms, priority, loop, spatial, type");
+                               "output_group, max_instances, steal, cooldown_ms, priority, loop, spatial, type, scatter");
         }
     }
     return true;
@@ -292,6 +327,17 @@ Json SoundEventDocument::describe(const SoundEventDef& def) {
         out["spatial"] = {{"min_distance", def.spatial->minDistance}, {"max_distance", def.spatial->maxDistance},
                           {"attenuation", SoundEventDef::attenuationName(def.spatial->attenuation)},
                           {"rolloff", def.spatial->rolloff}, {"doppler", def.spatial->doppler}};
+    }
+    if (def.scatter) {
+        // the shortest decimal each float reads back from: 0.3, not 0.30000001
+        auto shortest = [](float value) {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.7g", (double)value);
+            return std::strtod(text, nullptr);
+        };
+        out["scatter"] = {{"interval_s", {shortest(def.scatter->intervalMin), shortest(def.scatter->intervalMax)}},
+                          {"radius", {shortest(def.scatter->radiusMin), shortest(def.scatter->radiusMax)}},
+                          {"height", {shortest(def.scatter->heightMin), shortest(def.scatter->heightMax)}}};
     }
     return out;
 }

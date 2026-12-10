@@ -3,7 +3,8 @@
 
 // Sound Events' budgets (docs/specs/S37-sound-events.md R22; AC12), on the null audio driver:
 // startEvent <= 15 us a voice above startVoice, no file access after the first load, and 64 trigger
-// plays in a frame <= 1 ms. Wall-clock budgets scale by perfSlack() on a loaded machine.
+// plays in a frame <= 1 ms. Ambience Zones' pass (docs/specs/ambience-zones.md R15, AC12): 16 zones, 4 needing
+// line of sight, <= 20 us a frame between rays. Wall-clock budgets scale by perfSlack() on a loaded machine.
 
 #include <gtest/gtest.h>
 
@@ -11,6 +12,10 @@
 #include "support/EditorTestSupport.h"
 
 #include "Scene.h"
+#include "audio/Ambience.h"
+#include "component/AmbienceZoneComponent.h"
+#include "component/Transform.h"
+#include "component/CameraComponent.h"
 #include "audio/AudioMixer.h"
 #include "audio/SoundEventIO.h"
 #include "audio/SoundEventLibrary.h"
@@ -108,6 +113,53 @@ TEST_F(SoundEventBench, StartEventAboveStartVoice) {
     std::printf("[bench] startEvent above startVoice: %.2f us a voice (clip %.2f us, event %.2f us)\n", above, clip * 1e6, event * 1e6);
     if (const double slack = editor::test::perfSlack(); slack > 0.0) {
         EXPECT_LE(above, 15.0 * slack);
+    }
+}
+
+// ambience-zones.md R15: the pass over 16 zones holding the listener, 4 of them needing line of sight,
+// the best playing two looping events: its cost a frame once they play
+TEST_F(SoundEventBench, AmbienceSixteenZonesPerFrame) {
+    SoundEventDef bed;
+    bed.mode = SoundEventMode::Sequence;
+    SoundEventClip clip;
+    clip.clip.path = "c.wav";
+    bed.clips.push_back(clip);
+    bed.loop = true;
+    std::ofstream(root / "assets" / "bed1.soundevent", std::ios::binary) << SoundEventIO::write(bed);
+    std::ofstream(root / "assets" / "bed2.soundevent", std::ios::binary) << SoundEventIO::write(bed);
+    for (int i = 0; i < 16; i++) {
+        const Entity entity = scene->createEntity();
+        Transform transform;
+        transform.worldPosition = Vector3((float)i, 0.0f, 0.0f);
+        scene->addComponent<Transform>(entity, transform);
+        AmbienceZoneComponent zone;
+        zone.radius = 100.0f;
+        zone.priority = i;
+        zone.requireLineOfSight = i % 4 == 0;
+        zone.events = {AssetRef("bed1.soundevent"), AssetRef("bed2.soundevent")};
+        scene->addComponent<AmbienceZoneComponent>(entity, zone);
+    }
+    // the listener: an Audio Listener needs a camera's scene; a plain camera at the origin hears
+    const Entity camera = scene->createEntity();
+    scene->addComponent<Transform>(camera, Transform());
+    CameraComponent component;
+    component.type = CameraType::CAMERA_PERSPECTIVE;
+    component.worldTarget = Vector3(0, 0, -1);
+    component.steadyWorldUp = Vector3(0, 1, 0);
+    scene->addComponent<CameraComponent>(camera, component);
+    scene->setCamera(camera);
+    for (int i = 0; i < 20; i++) Ambience::update(scene, 0.02);
+    ASSERT_EQ(Ambience::status().events.size(), 2u) << "the best zone's two events play";
+
+    using Clock = std::chrono::steady_clock;
+    const int frames = 2000;
+    const auto start = Clock::now();
+    // 0.1 ms a frame: the four line-of-sight zones cast one ray each within the timed frames
+    for (int i = 0; i < frames; i++) Ambience::update(scene, 0.0001);
+    const double perFrame = std::chrono::duration<double>(Clock::now() - start).count() / frames * 1e6;
+    std::printf("[bench] Ambience pass, 16 zones: %.2f us a frame\n", perFrame);
+    if (const double slack = editor::test::perfSlack(); slack > 0.0) {
+        EXPECT_LE(perFrame, 20.0 * slack);
     }
 }
 

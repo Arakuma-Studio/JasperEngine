@@ -27762,6 +27762,136 @@
    "type": 119,
    "type_of_key": 119,
    "type_of_name": 119
+  },
+  {
+   "display_name": "Ambience Zone",
+   "enum_options": {
+    "shape": [
+     [
+      0,
+      "sphere",
+      "Sphere"
+     ],
+     [
+      1,
+      "box",
+      "Box"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef86bb",
+   "key": "ambiencezone",
+   "known_keys": [
+    "enabled",
+    "events",
+    "fadeTime",
+    "priority",
+    "radius",
+    "requireLineOfSight",
+    "shape",
+    "size",
+    "snapshot"
+   ],
+   "name": "AmbienceZoneComponent",
+   "properties_of_default": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "events": [
+     15,
+     0,
+     true
+    ],
+    "fadeTime": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "radius": [
+     2,
+     0,
+     true
+    ],
+    "requireLineOfSight": [
+     0,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "snapshot": [
+     1,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "events": [
+     15,
+     0,
+     true
+    ],
+    "fadeTime": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "radius": [
+     2,
+     0,
+     true
+    ],
+    "requireLineOfSight": [
+     0,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "snapshot": [
+     1,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 120,
+   "type_of_key": 120,
+   "type_of_name": 120
   }
  ],
  "ease_options": [
@@ -27979,6 +28109,53 @@
     2,
     0,
     false
+   ]
+  },
+  "AmbienceZoneComponent": {
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "events": [
+    15,
+    0,
+    true
+   ],
+   "fadeTime": [
+    2,
+    0,
+    true
+   ],
+   "priority": [
+    8,
+    0,
+    true
+   ],
+   "radius": [
+    2,
+    0,
+    true
+   ],
+   "requireLineOfSight": [
+    0,
+    0,
+    true
+   ],
+   "shape": [
+    13,
+    0,
+    true
+   ],
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "snapshot": [
+    1,
+    0,
+    true
    ]
   },
   "AnimationComponent": {

@@ -4,7 +4,8 @@
 // Sound Events playing (docs/specs/S37-sound-events.md R6-R11; AC3, AC4, AC5), on the null audio
 // driver with the voice lines an observer sees: the picks, ranges, cooldown on the sample
 // boundary, the instance limit and its order against the source's cap and the global budget, the
-// event mode of a source, clip-mode variation, missing clips and events.
+// event mode of a source, clip-mode variation, missing clips and events. Scattered events and Ambience
+// Zones (docs/specs/ambience-zones.md AC2-AC11) at the end.
 
 #include <gtest/gtest.h>
 
@@ -15,7 +16,9 @@
 #include "component/Transform.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "audio/Ambience.h"
 #include "audio/AudioMixer.h"
 #include "audio/SoundEventIO.h"
 #include "audio/SoundEventLibrary.h"
@@ -26,10 +29,12 @@
 #include "pool/SoundPool.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/PhysicsSystem.h"
+#include "Log.h"
 
 #include "json.hpp"
 #include "soloud.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -1327,5 +1332,489 @@ TEST_F(AudioSpatialTest, AColliderBetweenListenerAndSourceOccludesIt) {
     EXPECT_NEAR(soloud.getFilterParameter(handle, 0, 2), open, 1.0f);
 }
 #endif
+
+
+// ---- docs/specs/ambience-zones.md: scattered Sound Events (AC2-AC5) and Ambience Zones (AC6-AC11)
+
+namespace {
+
+    class AudioScatterTest : public AudioSpatialTest {
+    protected:
+        // a scattered event of `clips` clips of c<i>.wav (or `clip`), installed as `name`
+        std::string scattered(const std::string& name, SoundEventScatter scatter, SoundEventMode mode = SoundEventMode::Sequence, int clips = 1,
+                              const std::string& clip = "") {
+            SoundEventDef event = def(mode, clips);
+            if (!clip.empty()) event.clips[0].clip.path = clip;
+            event.scatter = scatter;
+            return install(event, name);
+        }
+
+        std::vector<AudioVoiceLine> scatterStarts() const {
+            std::vector<AudioVoiceLine> out;
+            for (const AudioVoiceLine& line : starts()) {
+                if (line.scatter) out.push_back(line);
+            }
+            return out;
+        }
+    };
+
+}
+
+// AC2: no voice at the start; each fire after its drawn interval (game time) until stop()
+TEST_F(AudioScatterTest, FiresAtDrawnIntervalsUntilStopped) {
+    const SoundEventScatter scatter{0.3f, 0.7f, 5.0f, 6.0f, 0.0f, 1.0f};
+    const std::string name = scattered("birds.soundevent", scatter);
+    SoundHandle handle = Audio::play(name);
+    ASSERT_TRUE(handle.isValid());
+    EXPECT_TRUE(handle.isPlaying());
+    EXPECT_TRUE(starts().empty()) << "the first fire waits its interval";
+    const std::string key = SoundEventLibrary::find(name)->key;
+    const uint64_t seed = AudioSystem::getSoundEventSeed();
+    std::vector<double> fires;
+    double at = 0.0;
+    for (uint64_t i = 0; i < 16; i++) {
+        at += drawScatter(scatter, seed, key, i).interval;
+        fires.push_back(at);
+    }
+    double elapsed = 0.0;
+    for (int frame = 0; frame < 150; frame++) {
+        step(0.02);
+        elapsed += 0.02;
+        const size_t due = (size_t)std::count_if(fires.begin(), fires.end(), [&](double t) { return t <= elapsed; });
+        ASSERT_EQ(scatterStarts().size(), due) << "at " << elapsed;
+        EXPECT_TRUE(handle.isValid()) << "valid between fires";
+    }
+    ASSERT_GE(scatterStarts().size(), 4u);
+    for (const AudioVoiceLine& line : scatterStarts()) {
+        EXPECT_STREQ(line.owner, "free");
+        EXPECT_EQ(line.eventPath, name);
+        EXPECT_TRUE(line.spatial);
+    }
+    handle.stop();
+    EXPECT_FALSE(handle.isValid());
+    const size_t before = starts().size();
+    run(2.0);
+    EXPECT_EQ(starts().size(), before) << "stopped: no more fires";
+}
+
+// AC2: the same seed gives the same fires (times, places, picks), and drawScatter gives them
+TEST_F(AudioScatterTest, RepeatsUnderTheSeed) {
+    const SoundEventScatter scatter{0.2f, 0.4f, 3.0f, 8.0f, -1.0f, 2.0f};
+    const std::string name = scattered("drips.soundevent", scatter, SoundEventMode::Random, 4);
+    auto record = [&]() {
+        lines.clear();
+        SoundHandle handle = Audio::play(name);
+        std::vector<std::pair<int, Vector3>> fired;
+        std::vector<size_t> frames;
+        for (int frame = 0; frame < 100; frame++) {
+            const size_t count = scatterStarts().size();
+            step(0.02);
+            for (size_t i = count; i < scatterStarts().size(); i++) frames.push_back((size_t)frame);
+        }
+        for (const AudioVoiceLine& line : scatterStarts()) fired.push_back({line.variation, line.position});
+        handle.stop();
+        return std::make_pair(fired, frames);
+    };
+    const auto first = record();
+    ASSERT_GE(first.first.size(), 5u);
+    // the first fire's place: draw 0 round the camera at the origin, Y up
+    const SoundEventScatterDraw draw = drawScatter(scatter, AudioSystem::getSoundEventSeed(), SoundEventLibrary::find(name)->key, 0);
+    const Vector3 expected((float)(draw.radius * std::cos(draw.angle)), (float)draw.height, (float)(draw.radius * std::sin(draw.angle)));
+    EXPECT_NEAR((first.first[0].second - expected).length(), 0.0f, 1e-3f);
+    AudioSystem::resetSoundEventRuntime();
+    const auto second = record();
+    EXPECT_EQ(first.second, second.second) << "the same frames";
+    ASSERT_EQ(first.first.size(), second.first.size());
+    for (size_t i = 0; i < first.first.size(); i++) {
+        EXPECT_EQ(first.first[i].first, second.first[i].first) << i;
+        EXPECT_NEAR((first.first[i].second - second.first[i].second).length(), 0.0f, 1e-4f) << i;
+    }
+}
+
+// AC2: scatter composes with the pick modes: a shuffle bag of 4 over 8 fires
+TEST_F(AudioScatterTest, ComposesWithShuffle) {
+    const std::string name = scattered("shuffled.soundevent", SoundEventScatter{0.1f, 0.1f, 1.0f, 2.0f, 0.0f, 0.0f}, SoundEventMode::Shuffle, 4);
+    SoundHandle handle = Audio::play(name);
+    run(0.81);
+    const auto fired = scatterStarts();
+    ASSERT_EQ(fired.size(), 8u);
+    std::map<int, int> counts;
+    for (const AudioVoiceLine& line : fired) counts[line.variation]++;
+    for (int clip = 0; clip < 4; clip++) EXPECT_EQ(counts[clip], 2) << clip;
+    handle.stop();
+}
+
+// AC3: a fire inside the cooldown or over the instance limit is rejected; the emitter goes on
+TEST_F(AudioScatterTest, RespectsCooldownAndInstanceLimit) {
+    SoundEventDef cooled = def(SoundEventMode::Sequence, 1);
+    cooled.scatter = SoundEventScatter{0.2f, 0.2f, 1.0f, 1.0f, 0.0f, 0.0f};
+    cooled.cooldownMs = 500.0f;
+    SoundHandle first = Audio::play(install(cooled, "cooled.soundevent"));
+    run(1.25);
+    EXPECT_GE(rejects("cooldown"), 2u);
+    EXPECT_GE(scatterStarts().size(), 2u) << "it fires again after the cooldown";
+    EXPECT_TRUE(first.isValid());
+    first.stop();
+
+    lines.clear();
+    SoundEventDef limited = def(SoundEventMode::Sequence, 1);
+    limited.clips[0].clip.path = "long.wav";
+    limited.scatter = SoundEventScatter{0.2f, 0.2f, 1.0f, 1.0f, 0.0f, 0.0f};
+    limited.maxInstances = 1;
+    limited.steal = AudioStealPolicy::None;
+    SoundHandle second = Audio::play(install(limited, "limited.soundevent"));
+    run(1.05);
+    EXPECT_EQ(scatterStarts().size(), 1u) << "the first fire's 3 s clip still plays";
+    EXPECT_GE(rejects("instance_limit"), 3u);
+    EXPECT_TRUE(second.isValid());
+    second.stop();
+}
+
+// AC4: round an Audio Listener, in the horizontal plane with Y up
+TEST_F(AudioScatterTest, PlacesRoundTheListenerIn3D) {
+    const Entity player = at(Vector3(4, 2, -3));
+    scene->addComponent<AudioListenerComponent>(player, AudioListenerComponent());
+    SoundHandle handle = Audio::play(scattered("round.soundevent", SoundEventScatter{0.1f, 0.2f, 5.0f, 7.0f, 1.0f, 3.0f}));
+    run(2.0);
+    const auto fired = scatterStarts();
+    ASSERT_GE(fired.size(), 8u);
+    for (const AudioVoiceLine& line : fired) {
+        const Vector3 offset = line.position - Vector3(4, 2, -3);
+        const float horizontal = std::sqrt(offset.x * offset.x + offset.z * offset.z);
+        EXPECT_GE(horizontal, 5.0f - 1e-3f);
+        EXPECT_LE(horizontal, 7.0f + 1e-3f);
+        EXPECT_GE(offset.y, 1.0f - 1e-3f);
+        EXPECT_LE(offset.y, 3.0f + 1e-3f);
+        EXPECT_TRUE(line.spatial);
+    }
+    handle.stop();
+}
+
+// AC4: under an orthographic camera (a 2D scene) in the XY plane, at the listener's z
+TEST_F(AudioScatterTest, ScattersInXYUnderAnOrthographicCamera) {
+    scene->getComponent<CameraComponent>(camera).type = CameraType::CAMERA_ORTHO;
+    SoundHandle handle = Audio::play(scattered("flat.soundevent", SoundEventScatter{0.1f, 0.2f, 50.0f, 60.0f, 5.0f, 9.0f}));
+    run(2.0);
+    const Vector3 listener = AudioSystem::getListenerStatus().position;
+    EXPECT_FALSE(AudioSystem::getListenerStatus().perspective);
+    const auto fired = scatterStarts();
+    ASSERT_GE(fired.size(), 8u);
+    for (const AudioVoiceLine& line : fired) {
+        const Vector3 offset = line.position - listener;
+        EXPECT_NEAR(offset.z, 0.0f, 1e-3f) << "height is not used in 2D";
+        const float planar = std::sqrt(offset.x * offset.x + offset.y * offset.y);
+        EXPECT_GE(planar, 50.0f - 1e-2f);
+        EXPECT_LE(planar, 60.0f + 1e-2f);
+    }
+    handle.stop();
+}
+
+// AC5: an Audio Source plays one pick of a scattered event, warned once per event
+TEST_F(AudioScatterTest, AnAudioSourcePlaysOnePickAndWarnsOnce) {
+    const std::string name = scattered("source.soundevent", SoundEventScatter{0.1f, 0.1f, 1.0f, 2.0f, 0.0f, 0.0f});
+    const uint64_t logged = Log::getLastId();
+    AudioSource sound = source(name);
+    sound.play();
+    step();
+    run(1.0);
+    ASSERT_EQ(starts().size(), 1u);
+    EXPECT_STREQ(starts()[0].owner, "main");
+    EXPECT_FALSE(starts()[0].scatter);
+    sound.playOneShot(name);
+    step();
+    EXPECT_EQ(starts().size(), 2u);
+    size_t warned = 0;
+    for (const LogEntry& entry : Log::getEntries(0, logLevelBit(LogLevel::Warn), logged)) {
+        if (entry.message.find("scatters") != std::string::npos) warned++;
+    }
+    EXPECT_EQ(warned, 1u);
+}
+
+namespace {
+
+    class AmbienceZoneTest : public AudioSpatialTest {
+    protected:
+        Entity player = NULL_ENTITY;
+
+        void SetUp() override {
+            AudioSpatialTest::SetUp();
+            player = at(Vector3(0, 0, 0));
+            scene->addComponent<AudioListenerComponent>(player, AudioListenerComponent());
+        }
+
+        // a looping bed of long.wav, installed as `name`
+        std::string bed(const std::string& name) {
+            SoundEventDef event = def(SoundEventMode::Sequence, 1);
+            event.clips[0].clip.path = "long.wav";
+            event.loop = true;
+            return install(event, name);
+        }
+
+        Entity zone(const Vector3& position, float radius, int priority, const std::vector<std::string>& events, float fade = 0.5f,
+                    const std::string& snapshot = "") {
+            const Entity entity = at(position);
+            AmbienceZoneComponent component;
+            component.radius = radius;
+            component.priority = priority;
+            component.fadeTime = fade;
+            component.snapshot = snapshot;
+            for (const std::string& name : events) component.events.push_back(AssetRef(name));
+            scene->addComponent<AmbienceZoneComponent>(entity, component);
+            return entity;
+        }
+
+        void moveListener(const Vector3& position) {
+            scene->getComponent<Transform>(player).worldPosition = position;
+        }
+
+        std::vector<AudioVoiceLine> ambienceStarts(const std::string& event = "") const {
+            std::vector<AudioVoiceLine> out;
+            for (const AudioVoiceLine& line : starts()) {
+                if (std::string(line.owner) == "ambience" && (event.empty() || line.eventPath == event)) out.push_back(line);
+            }
+            return out;
+        }
+
+        const Ambience::EventStatus* eventStatus(const Ambience::Status& status, const std::string& event) const {
+            for (const Ambience::EventStatus& entry : status.events) {
+                if (entry.event == event) return &entry;
+            }
+            return nullptr;
+        }
+
+        void loadSnapshots() {
+            std::string error;
+            ASSERT_TRUE(AudioMixer::loadFromText(R"({"format": "jasperengine.mixer", "version": 1, "groups": [
+                {"id": "00000001", "name": "Master", "parent": null}],
+                "snapshots": [{"name": "Default", "values": {"00000001/volume": 0}}, {"name": "Cave", "values": {"00000001/volume": -6}},
+                              {"name": "Combat", "values": {"00000001/volume": -3}}],
+                "startSnapshot": "Default"})", "m.mixer", &error)) << error;
+        }
+    };
+
+}
+
+// AC10 (R13): no Ambience Zone, no override: nothing runs, nothing plays, the mixer is left alone
+TEST_F(AmbienceZoneTest, NoZoneNothingRuns) {
+    loadSnapshots();
+    run(0.3);
+    EXPECT_FALSE(Ambience::status().running);
+    EXPECT_TRUE(lines.empty());
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Default");
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+}
+
+// AC6 (R8): a sphere by its radius times the largest scale; a box in its turned, scaled frame
+TEST_F(AmbienceZoneTest, SphereAndRotatedScaledBoxHoldTheListener) {
+    const Entity sphere = zone(Vector3(0, 0, -1.5f), 2.0f, 0, {});
+    step();
+    EXPECT_EQ(Ambience::status().zone, sphere);
+    scene->getComponent<Transform>(sphere).worldScale = Vector3(0.5f, 0.5f, 0.5f);
+    step();
+    EXPECT_EQ(Ambience::status().zone, NULL_ENTITY) << "radius 1 at 1.5";
+    scene->getComponent<Transform>(sphere).worldScale = Vector3(0.5f, 0.8f, 0.5f);
+    step();
+    EXPECT_EQ(Ambience::status().zone, sphere) << "the largest scale: 1.6";
+    scene->removeComponent<AmbienceZoneComponent>(sphere);
+
+    const Entity box = at(Vector3(3, 0, 0));
+    AmbienceZoneComponent component;
+    component.shape = AmbienceZoneShape::BOX;
+    component.size = Vector3(2, 2, 10);
+    scene->addComponent<AmbienceZoneComponent>(box, component);
+    step();
+    EXPECT_EQ(Ambience::status().zone, NULL_ENTITY) << "3 along x, half width 1";
+    scene->getComponent<Transform>(box).worldRotation = Quaternion(90.0f, Vector3(0, 1, 0));
+    step();
+    EXPECT_EQ(Ambience::status().zone, box) << "turned: x runs along its 10 long side";
+    scene->getComponent<Transform>(box).worldScale = Vector3(1, 1, 0.5f);
+    step();
+    EXPECT_EQ(Ambience::status().zone, NULL_ENTITY) << "scaled to 5: half 2.5 < 3";
+}
+
+// AC6 (R8): a 2D scene (an orthographic listener) tests in XY: the z of the zone does not count
+TEST_F(AmbienceZoneTest, TwoDZonesTestInXY) {
+    scene->removeComponent<AudioListenerComponent>(player);
+    scene->getComponent<CameraComponent>(camera).type = CameraType::CAMERA_ORTHO;
+    step();
+    const Vector3 listener = AudioSystem::getListenerStatus().position;
+    const Entity flat = zone(listener + Vector3(1.0f, 1.0f, 100.0f), 2.0f, 0, {});
+    step();
+    EXPECT_EQ(Ambience::status().zone, flat);
+    scene->getComponent<Transform>(flat).worldPosition = listener + Vector3(3.0f, 0.0f, 0.0f);
+    step();
+    EXPECT_EQ(Ambience::status().zone, NULL_ENTITY);
+}
+
+// AC7 (R9): the highest priority wins, the nearest on a tie; the others say why
+TEST_F(AmbienceZoneTest, HighestPriorityWinsNearestOnATie) {
+    const Entity near = zone(Vector3(0, 0, -1), 10.0f, 0, {});
+    const Entity far = zone(Vector3(0, 0, -5), 10.0f, 1, {});
+    step();
+    Ambience::Status status = Ambience::status();
+    EXPECT_EQ(status.zone, far);
+    ASSERT_EQ(status.candidates.size(), 1u);
+    EXPECT_EQ(status.candidates[0].zone, near);
+    EXPECT_STREQ(Ambience::reasonName(status.candidates[0].reason), "lower_priority");
+    scene->getComponent<AmbienceZoneComponent>(far).priority = 0;
+    step();
+    status = Ambience::status();
+    EXPECT_EQ(status.zone, near);
+    ASSERT_EQ(status.candidates.size(), 1u);
+    EXPECT_EQ(status.candidates[0].zone, far);
+    EXPECT_STREQ(Ambience::reasonName(status.candidates[0].reason), "farther");
+    scene->getComponent<AmbienceZoneComponent>(near).enabled = false;
+    step();
+    EXPECT_EQ(Ambience::status().zone, far) << "a disabled zone does not count";
+}
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// AC7 (R9): a zone that needs line of sight is passed over while a collider blocks its centre
+TEST_F(AmbienceZoneTest, LineOfSightSkipsABlockedZone) {
+    const Entity cave = zone(Vector3(0, 0, -10), 20.0f, 5, {});
+    scene->getComponent<AmbienceZoneComponent>(cave).requireLineOfSight = true;
+    const Entity open = zone(Vector3(0, 0, 0), 20.0f, 0, {});
+    const Entity wall = at(Vector3(0, 0, -5));
+    RigidbodyComponent body;
+    body.type = BodyType::STATIC;
+    Collider3D box;
+    box.type = Collider3DType::BOX;
+    box.width = box.height = box.depth = 2.0f;
+    body.colliders = {box};
+    scene->addComponent<RigidbodyComponent>(wall, body);
+    scene->fixedUpdate(0.02f);
+    step();
+    Ambience::Status status = Ambience::status();
+    EXPECT_EQ(status.zone, open);
+    ASSERT_EQ(status.candidates.size(), 1u);
+    EXPECT_EQ(status.candidates[0].zone, cave);
+    EXPECT_STREQ(Ambience::reasonName(status.candidates[0].reason), "no_line_of_sight");
+
+    scene->destroyEntity(wall);
+    scene->fixedUpdate(0.02f);
+    run(0.5);
+    EXPECT_EQ(Ambience::status().zone, cave) << "the next ray, within 0.5 s, sees it";
+}
+#endif
+
+// AC8 (R10, R11): A {b1, b2} -> B {b2, b3}: b2 keeps its voice, b1 fades out and stops, b3 fades in;
+// the snapshot moves to B's
+TEST_F(AmbienceZoneTest, CrossfadeKeepsASharedEventsVoice) {
+    loadSnapshots();
+    const std::string b1 = bed("b1.soundevent"), b2 = bed("b2.soundevent"), b3 = bed("b3.soundevent");
+    zone(Vector3(0, 0, 0), 5.0f, 0, {b1, b2}, 0.5f);
+    const Entity b = zone(Vector3(100, 0, 0), 5.0f, 0, {b2, b3}, 0.5f, "Cave");
+    run(0.6);
+    ASSERT_EQ(ambienceStarts(b1).size(), 1u);
+    ASSERT_EQ(ambienceStarts(b2).size(), 1u);
+    EXPECT_STREQ(ambienceStarts(b1)[0].cause, "ambience");
+    const unsigned int kept = ambienceStarts(b2)[0].handle;
+    const Ambience::Status inA = Ambience::status();
+    ASSERT_NE(eventStatus(inA, b1), nullptr);
+    EXPECT_NEAR(eventStatus(inA, b1)->volume, 1.0f, 1e-3f) << "faded in over 0.5 s";
+
+    moveListener(Vector3(100, 0, 0));
+    step();
+    const Ambience::Status switching = Ambience::status();
+    EXPECT_EQ(switching.zone, b);
+    EXPECT_TRUE(switching.fading);
+    ASSERT_NE(eventStatus(switching, b1), nullptr);
+    EXPECT_STREQ(Ambience::stateName(eventStatus(switching, b1)->state), "out");
+    ASSERT_NE(eventStatus(switching, b3), nullptr);
+    EXPECT_STREQ(Ambience::stateName(eventStatus(switching, b3)->state), "in");
+    ASSERT_NE(eventStatus(switching, b2), nullptr);
+    EXPECT_STREQ(Ambience::stateName(eventStatus(switching, b2)->state), "playing");
+
+    run(0.7);
+    EXPECT_EQ(ambienceStarts(b2).size(), 1u) << "b2 kept its voice";
+    for (const AudioVoiceLine& line : of(AudioVoiceLine::Kind::Stop)) EXPECT_NE(line.handle, kept) << "b2 never stopped";
+    const auto stopped = of(AudioVoiceLine::Kind::Stop, "fade_out");
+    ASSERT_EQ(stopped.size(), 1u);
+    EXPECT_EQ(stopped[0].handle, ambienceStarts(b1)[0].handle);
+    ASSERT_EQ(ambienceStarts(b3).size(), 1u);
+    const Ambience::Status inB = Ambience::status();
+    EXPECT_FALSE(inB.fading);
+    EXPECT_EQ(eventStatus(inB, b1), nullptr);
+    ASSERT_NE(eventStatus(inB, b3), nullptr);
+    EXPECT_NEAR(eventStatus(inB, b3)->volume, 1.0f, 1e-3f);
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Cave");
+    EXPECT_EQ(inB.snapshot, "Cave");
+}
+
+// AC9 (R12): out of every zone the ambience fades out and the snapshot before it comes back
+TEST_F(AmbienceZoneTest, LeavingEveryZoneFadesOutAndRevertsTheSnapshot) {
+    loadSnapshots();
+    const std::string b1 = bed("b1.soundevent");
+    const Entity cave = zone(Vector3(0, 0, 0), 5.0f, 0, {b1}, 0.4f, "Cave");
+    run(0.5);
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Cave");
+    ASSERT_EQ(ambienceStarts(b1).size(), 1u);
+    moveListener(Vector3(50, 0, 0));
+    run(0.6);
+    EXPECT_EQ(of(AudioVoiceLine::Kind::Stop, "fade_out").size(), 1u);
+    EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Default");
+    scene->removeComponent<AmbienceZoneComponent>(cave);
+    run(0.1);
+    EXPECT_FALSE(Ambience::status().running) << "no zone and nothing playing: the pass is idle again";
+}
+
+// AC9 (R12): a script's own transition since the zone's is kept
+TEST_F(AmbienceZoneTest, AScriptsOwnSnapshotIsKept) {
+    loadSnapshots();
+    zone(Vector3(0, 0, 0), 5.0f, 0, {}, 0.2f, "Cave");
+    run(0.3);
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Cave");
+    ASSERT_TRUE(AudioMixer::transitionTo("Combat", 0.0f));
+    moveListener(Vector3(50, 0, 0));
+    run(0.3);
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Combat");
+}
+
+// AC11 (R14): an override replaces the zones' choice, crossfaded, until it is cleared
+TEST_F(AmbienceZoneTest, AnOverrideReplacesTheZonesUntilCleared) {
+    const std::string b1 = bed("b1.soundevent"), b3 = bed("b3.soundevent");
+    const Entity forest = zone(Vector3(0, 0, 0), 5.0f, 0, {b1}, 0.3f);
+    run(0.4);
+    Ambience::setOverride({b3}, "", 0.2f);
+    run(0.4);
+    Ambience::Status status = Ambience::status();
+    EXPECT_TRUE(status.override);
+    EXPECT_EQ(status.zone, NULL_ENTITY);
+    ASSERT_EQ(status.candidates.size(), 1u);
+    EXPECT_EQ(status.candidates[0].zone, forest);
+    EXPECT_STREQ(Ambience::reasonName(status.candidates[0].reason), "overridden");
+    EXPECT_EQ(eventStatus(status, b1), nullptr) << "faded out";
+    ASSERT_NE(eventStatus(status, b3), nullptr);
+    EXPECT_EQ(ambienceStarts(b3).size(), 1u);
+
+    Ambience::clearOverride(-1.0f);
+    run(0.5);
+    status = Ambience::status();
+    EXPECT_FALSE(status.override);
+    EXPECT_EQ(status.zone, forest);
+    EXPECT_EQ(eventStatus(status, b3), nullptr);
+    ASSERT_NE(eventStatus(status, b1), nullptr);
+    EXPECT_EQ(ambienceStarts(b1).size(), 2u) << "it starts again when the zone plays again";
+}
+
+// R10: a zone's scattered event scatters, owned by the ambience; an event that does not resolve is missing
+TEST_F(AmbienceZoneTest, AZonesScatteredEventScattersAndAMissingOneIsReported) {
+    SoundEventDef birds = def(SoundEventMode::Sequence, 1);
+    birds.scatter = SoundEventScatter{0.1f, 0.2f, 3.0f, 4.0f, 0.0f, 0.0f};
+    const std::string name = install(birds, "birds.soundevent");
+    zone(Vector3(0, 0, 0), 5.0f, 0, {name, "gone.soundevent"}, 0.0f);
+    run(1.0);
+    std::vector<AudioVoiceLine> fired;
+    for (const AudioVoiceLine& line : ambienceStarts(name)) {
+        if (line.scatter) fired.push_back(line);
+    }
+    EXPECT_GE(fired.size(), 4u);
+    const Ambience::Status status = Ambience::status();
+    ASSERT_NE(eventStatus(status, name), nullptr);
+    EXPECT_TRUE(eventStatus(status, name)->scatter);
+    ASSERT_NE(eventStatus(status, "gone.soundevent"), nullptr);
+    EXPECT_STREQ(Ambience::stateName(eventStatus(status, "gone.soundevent")->state), "missing");
+}
 
 }  // namespace SoundEventRuntimeTest_cpp

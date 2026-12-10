@@ -92,6 +92,8 @@ namespace jasperengine{
 		float pan = 0.0f;
 		bool looping = false;
 		bool spatial = false;
+		// a scattered play's fire (docs/specs/ambience-zones.md R24)
+		bool scatter = false;
 		Vector3 position;
 		int priority = 128;
 		std::string group;
@@ -135,6 +137,8 @@ namespace jasperengine{
 		int variation = -1;
 		int layer = -1;
 		uint64_t instance = 0;
+		// a scattered play's fire
+		bool scatter = false;
 		// the pool's sample the voice plays, when a source's effects may wrap it (S97 D2)
 		const std::shared_ptr<SoLoud::AudioSource>* sampleRef = nullptr;
 	};
@@ -241,6 +245,8 @@ namespace jasperengine{
 			float speedScale = 1.0f;
 			// replaces the event's spatial (a free voice's distance options)
 			const SoundEventSpatial* spatial = nullptr;
+			// a scattered play's fire: its scatter is not warned of
+			bool scatter = false;
 		};
 		struct StartedPlay {
 			uint64_t instance = 0;
@@ -282,6 +288,8 @@ namespace jasperengine{
 		void playTrigger(const TriggerEvent& event, Entity entity);
 		// ---- free voices (R13)
 		bool startFree(uint32_t slot);
+		// one fire of a scattered free play (docs/specs/ambience-zones.md R2, R3), `delayFrames` into this frame's mix
+		void fireScatter(uint32_t slot, uint32_t delayFrames);
 		// the 3D gain and pan a voice heard at a position would get from the listener, under a distance model
 		using FreeMix = std::function<std::pair<float, float>(const Vector3&, const SoundEventSpatial&)>;
 		void updateFreeVoices(double scaledDt, double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard,
@@ -350,8 +358,13 @@ namespace jasperengine{
 			Scene* scene = nullptr;
 			Entity entity = NULL_ENTITY;
 			Vector3 position;
+			// a perspective camera's scene (3D); false: orthographic or UI (a 2D scene)
+			bool perspective = false;
 		};
 		static ListenerStatus getListenerStatus();
+		// no collider of the scene's 3D or 2D world between two world positions (S104's occlusion ray:
+		// triggers and Ignore Raycast pass, `ignore`'s GameObjects too)
+		static bool isLineOfSightClear(Scene* scene, const Vector3& from, const Vector3& to, const std::vector<Entity>& ignore);
 		// the Audio Reverb Zone the main scene's last update heard (none: entity NULL_ENTITY)
 		struct ReverbZoneStatus {
 			Scene* scene = nullptr;
@@ -395,6 +408,8 @@ namespace jasperengine{
 		// A clip's sound cue (S40 R6): a free voice owned "cue", cause "animation", starting
 		// delayFrames output frames into this frame's mix
 		static SoundHandle playFreeFromTimeline(const std::string& eventOrClip, const PlayOptions& options, uint32_t delayFrames);
+		// An Ambience Zone's event (docs/specs/ambience-zones.md R10): a free play owned and caused "ambience"
+		static SoundHandle playAmbience(const std::string& event, const PlayOptions& options);
 		// stops it with a fade of `seconds`, its lines saying `reason` (a cue's state_exit: "cue_exit")
 		static void freeStopFaded(uint32_t id, uint32_t generation, float seconds, const char* reason);
 		// the voices of Audio.play, triggers and one-shots: all, or those on `group` or below it

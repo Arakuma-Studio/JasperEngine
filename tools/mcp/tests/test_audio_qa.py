@@ -1,4 +1,4 @@
-"""audio_session check (docs/specs/S35-agent-audio.md R21-R25; AC10, AC11, AC12): each seeded failure FAILs or WARNs with
+"""audio_session check (docs/specs/S35-agent-audio.md R21-R25; AC10, AC11, AC12; ambience-zones.md AC15): each seeded failure FAILs or WARNs with
 the right limited_by and at, its fixed version PASSes, and tools/mcp/audio_qa_ref.py agrees on what was measured. The
 scenes are made here, each with what its check needs. There is no audio device under the harness: every Play captures.
 """
@@ -263,6 +263,50 @@ async def test_repetition_and_its_fix(ed: Editor):
     varied = '    if self.frame % 20 == 0 and self.frame <= 80 then self.source:playOneShot(self.frame % 40 == 0 and "sounds/step_a.wav" or "sounds/step_b.wav") end'
     ok = await capture(ed, await scene_with(ed, "Varied", [{"filename": "sounds/step_a.wav"}], varied), 100)
     ed.check_eq(of(await check(ed, ok, "repetition"), "repetition")["status"], "PASS", "two clips in turn")
+
+
+async def zone_scene(ed: Editor, name: str, events: list[str]):
+    """A 2D scene with one Ambience Zone round its camera playing these events (docs/specs/ambience-zones.md)"""
+    scene = (await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}.scene"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, name="Zone", type="empty")
+    await ed.call("add_component", scene=scene, entity="Zone", component="ambiencezone")
+    await ed.call("set_properties", scene=scene, entity="Zone", values={"ambiencezone": {"radius": 100000, "fadeTime": 0, "events": events}})
+    await ed.call("save_scene", scene=scene)
+    return scene
+
+
+async def test_scattered_repetition_and_ambience_silence(ed: Editor):
+    """ambience-zones.md R24, AC15: a scattered event's fires are checked like any start; without music an ambience's gaps WARN"""
+    write_tone(ed.project / "sounds/chirp.wav", seconds=0.1, frequency=2000.0, rate=RATE)
+    write_wav(ed.project / "sounds/bed.wav", [sine(300.0, 1.0, RATE, -18.0)], RATE)
+    await ed.call("sync_files")
+    scatter = {"radius": [1, 2], "height": [0, 0]}
+    await ed.call("edit_sound_event", path="sounds/chirps.soundevent", create=True, values={
+        "mode": "sequence", "clips": ["sounds/chirp.wav"], "scatter": {**scatter, "interval_s": [0.4, 0.5]}})
+    await ed.call("edit_sound_event", path="sounds/sparse.soundevent", create=True, values={
+        "mode": "sequence", "clips": ["sounds/chirp.wav"], "scatter": {**scatter, "interval_s": [3.0, 3.2]}})
+    await ed.call("edit_sound_event", path="sounds/bed.soundevent", create=True, values={"mode": "sequence", "clips": ["sounds/bed.wav"], "loop": True})
+
+    rows = await capture(ed, await zone_scene(ed, "Chirps", ["sounds/chirps.soundevent"]), 240)
+    starts = [line for line in read_jsonl(rows / "events.jsonl")[1:] if line["kind"] == "voice_start"]
+    ed.check(len(starts) >= 6 and all(line.get("scatter") and line["owner"] == "ambience" for line in starts),
+             f"the zone's fires, marked: {[(l.get('scatter'), l['owner']) for l in starts]}")
+    result = of(await check(ed, rows, "repetition"), "repetition")
+    ed.check_eq(result["status"], "WARN", f"{result}")
+    ed.check(result["limited_by"].startswith("scattered ") and "sounds/chirp.wav" in result["limited_by"], f"{result}")
+    ed.check("interval_s" in result["fix_hint"], f"{result}")
+    ed.check_eq(result["measured"], ref.most_repeats(starts, 4.0), "the plays in a row, counted here")
+
+    sparse = await capture(ed, await zone_scene(ed, "Sparse", ["sounds/sparse.soundevent"]), 360)
+    result = of(await check(ed, sparse, "silence"), "silence")
+    ed.check_eq(result["status"], "WARN", f"an ambience's gap is a WARN, not a FAIL: {result}")
+    ed.check("ambience" in result["limited_by"] and "interval_s" in result["fix_hint"], f"{result}")
+    first = next(line for line in read_jsonl(sparse / "events.jsonl")[1:] if line["kind"] == "voice_start")
+    oracle = ref.longest_gap_seconds(peaks(sparse), int(round(first["t"] * 1000)))
+    ed.check(abs(result["measured"] - oracle) <= 0.05, f"{result['measured']} vs the oracle's {oracle}")
+
+    filled = await capture(ed, await zone_scene(ed, "Filled", ["sounds/bed.soundevent", "sounds/sparse.soundevent"]), 360)
+    ed.check_eq(of(await check(ed, filled, "silence"), "silence")["status"], "PASS", "a looping bed fills the gaps")
 
 
 async def test_mixer_passes_its_own_checks(ed: Editor):

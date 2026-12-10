@@ -12,6 +12,7 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/PanelComponent.h"
@@ -2141,6 +2142,21 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             Scene* scene = self->getScene();
             if (scene->findComponent<AudioReverbZoneComponent>(self->getEntity())) scene->removeComponent<AudioReverbZoneComponent>(self->getEntity());
         })
+#if JASPERENGINE_SOUND_LAYER
+        // the Ambience Zone (docs/specs/ambience-zones.md R25): nil without one; add returns the one it has
+        .addFunction("getAmbienceZone", [] (GameObject* self) -> AmbienceZoneComponent* {
+            return self->getScene()->findComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+        .addFunction("addAmbienceZone", [] (GameObject* self) -> AmbienceZoneComponent* {
+            Scene* scene = self->getScene();
+            if (!scene->findComponent<AmbienceZoneComponent>(self->getEntity())) scene->addComponent<AmbienceZoneComponent>(self->getEntity(), {});
+            return scene->findComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+        .addFunction("removeAmbienceZone", [] (GameObject* self) {
+            Scene* scene = self->getScene();
+            if (scene->findComponent<AmbienceZoneComponent>(self->getEntity())) scene->removeComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+#endif
 #ifdef JASPERENGINE_PHYSICS_2D
         // the Mixer Snapshot action's component (S40 R24), nil without one
         .addFunction("getAudioSnapshotComponent", [] (GameObject* self) -> AudioSnapshotComponent* {

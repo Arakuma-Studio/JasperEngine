@@ -1623,6 +1623,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/gizmo/ViewportGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/FieldGizmos.cpp
     ${EDITOR_DIR}/render/gizmo/FieldGizmoView.cpp
+    ${EDITOR_DIR}/render/gizmo/ZoneGizmos.cpp
+    ${EDITOR_DIR}/render/gizmo/ZoneGizmoView.cpp
     ${EDITOR_DIR}/render/preview/MaterialRender.cpp
     ${EDITOR_DIR}/render/preview/MeshPreviewRender.cpp
     ${EDITOR_DIR}/render/preview/DirectionRender.cpp
