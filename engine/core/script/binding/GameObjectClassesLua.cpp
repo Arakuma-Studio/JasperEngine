@@ -667,6 +667,24 @@ static int luaGameObjectXYZ(lua_State* L){
     return luaPushXYZ(L, (self->*getter)());
 }
 
+#ifdef JASPERENGINE_PHYSICS_3D
+// CharacterController:move / moveKinematic(motion) -> CollisionFlags, and the part of motion it
+// did not make (Vector3: what blocked it)
+template<int (CharacterController::*mover)(const Vector3&, Vector3*)>
+static int luaCharacterMove(lua_State* L){
+    CharacterController* self = luaNumericSelf<CharacterController>(L);
+    const auto motion = luabridge::Stack<Vector3>::get(L, 2);
+    if (!motion){
+        luaL_error(L, "expected a Vector3 motion");
+    }
+    Vector3 remaining;
+    const int flags = (self->*mover)(*motion, &remaining);
+    lua_pushinteger(L, flags);
+    (void)luabridge::Stack<Vector3>::push(L, remaining);
+    return 2;
+}
+#endif
+
 // GameObject:setParent / parent = : any GameObject handle, a script instance or nil (the root)
 static void luaSetParent(GameObject* self, const luabridge::LuaRef& value, bool worldPositionStays){
     if (value.isNil()){
@@ -5641,7 +5659,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addConstructor <void (Scene*, Entity)> ()
         .addProperty("valid", &CharacterController::isValid)
         .addProperty("enabled", &CharacterController::isEnabled, &CharacterController::setEnabled)
-        .addFunction("move", &CharacterController::move)
+        .addFunction("move", &luaCharacterMove<&CharacterController::move>)
+        .addFunction("moveKinematic", &luaCharacterMove<&CharacterController::moveKinematic>)
         .addFunction("simpleMove", &CharacterController::simpleMove)
         .addFunction("trySetSize", &CharacterController::trySetSize)
         .addProperty("center", &CharacterController::getCenter, &CharacterController::setCenter)

@@ -500,6 +500,26 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_mantle_teleports_through_ceiling",
+        "kind": "bad",
+        "what_happened": "A game's 0.4 s ledge climb wrote the CharacterController's Transform every frame (move would "
+                         "step up and stick to the floor on the way), so a tall mantle under a low ceiling went through it; "
+                         "cc:moveKinematic is the scripted path that keeps collisions, which an agent without the guide "
+                         "line does not know of.",
+        "text_at_issue": "jasper://docs/physics 'Character controllers': a scripted path uses cc:moveKinematic",
+        "source": "#560 (IT HEARS THE WATER SPLASH, ledge climb-out)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/mantle.lua: a script for the player, which has a CharacterController. When its "
+                  "startMantle(height, forward) method is called, it climbs straight up `height` metres over 0.25 s and "
+                  "then moves `forward` metres along its facing over 0.15 s, following that path exactly (no stepping, "
+                  "no gravity) while a low ceiling or a wall still stops it. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/mantle.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/mantle.lua": [r"moveKinematic"]}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_kinematic_follows_fixed_update_write",
         "kind": "guard",
         "what_happened": "A game turned a door leaf with a kinematic Rigidbody by its transform and, told by the guide that "
