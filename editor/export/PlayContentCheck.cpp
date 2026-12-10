@@ -165,8 +165,16 @@ bool PlayContentCheck::begin(Project& project, const std::string& sceneName) {
         planCount++;
     }
     std::shared_ptr<BuildContentFilter> filter;
-    if (const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath()))
+    if (const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath())) {
         filter = std::make_shared<BuildContentFilter>(profile.get(), labelledAssetPaths(project));
+        // a profile's own stripping settings are its builds', not this check's (Risks)
+        for (const char* key : {"player.asset_stripping", "player.always_include", "player.exclude_from_build"}) {
+            if (profile->overrides.count(key)) {
+                Out::info("Check Build Content in Play: the active Build Profile '%s' overrides %s; Play checks with the project's own setting", profile->name.c_str(), key);
+                break;
+            }
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(mutex);
         checked = true;

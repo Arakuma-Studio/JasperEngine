@@ -307,6 +307,45 @@ async def test_play_warns_when_the_game_loads_a_stripped_file(ed: Editor):
         await ed.call("save_scene", scene=S["scene"])
 
 
+LATE = """local Late = {}
+function Late:init()
+  RegisterEngineEvent(self, "onUpdate")
+end
+function Late:onUpdate()
+  -- a path built at run time, loaded in a frame (not in init)
+  lateFrames = (lateFrames or 0) + 1
+  if not self.texture then
+    local name = "la" .. "te"
+    self.texture = Texture("textures/" .. name .. ".png")
+    self.texture:load()
+  end
+end
+return Late
+"""
+
+
+async def test_play_checks_frames_run_without_drawing(ed: Editor):
+    """scene-check-presets-build-content R14: an agent's Play with render: false runs its frames without
+    drawing them; a load made in such a frame's update is checked as well"""
+    (ed.project / "assets" / "textures" / "late.png").write_bytes(png(9))
+    await ed.call("sync_files")
+    await ed.call("create_entity", scene=S["scene"], type="empty", name="Later", select=False)
+    await ed.call("create_script", scene=S["scene"], kind="lua", name="Late", content=LATE, entity="Later")
+    try:
+        await ed.call("play", action="start", scene=S["scene"], timeout_seconds=120, render=False)
+        await ed.call("wait", frames=10)
+        state = await ed.call("get_play_state")
+        loaded = await ed.call("eval_lua", code="return lateFrames")
+        stopped = await ed.call("play", action="stop", render=True)
+        rows = [r for r in stopped.get("content_loads", []) if r["path"] == "assets/textures/late.png"]
+        ed.check_eq(len(rows), 1, f"the update's load is listed: {stopped.get('content_loads')}; the script loaded it: "
+                                  f"{loaded.get('values')}; frames {state.get('session', {}).get('frames')}; problems {stopped.get('problems')}")
+        ed.check_in("Late", rows[0]["traceback"], "with its Lua traceback")
+    finally:
+        await ed.call("delete_entities", scene=S["scene"], entities=["Later"])
+        await ed.call("save_scene", scene=S["scene"])
+
+
 def hidden_png() -> bytes:
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)

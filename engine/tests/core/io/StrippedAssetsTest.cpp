@@ -165,11 +165,13 @@ TEST(StrippedAssets, PlayCheckIgnoresReadsOutsideTheScope) {
 }
 
 TEST(StrippedAssets, NoCheckNoReport) {
+    auto checker = std::make_shared<RecordingChecker>();
+    StrippedAssets::setCheck(checker);
     StrippedAssets::setCheck(nullptr);
     EXPECT_FALSE(StrippedAssets::checking());
     StrippedAssets::GameScope game;
-    StrippedAssets::noteLoad("left/a.png");   // nothing to hear it, nothing to crash
-    SUCCEED();
+    StrippedAssets::noteLoad("left/a.png");
+    EXPECT_TRUE(checker->heard.empty()) << "a check turned off hears nothing";
 }
 
 }  // namespace StrippedAssetsTest_cpp

@@ -5219,7 +5219,11 @@ bool editor::App::runHiddenGameFrame() {
     }
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
-    Engine::systemUpdate();
+    {
+        // a frame run without drawing (hidden window, render off): the game's loads are checked too
+        const StrippedAssets::GameScope gameScope;
+        Engine::systemUpdate();
+    }
     return true;
 }
 
