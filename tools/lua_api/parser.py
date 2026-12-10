@@ -2235,6 +2235,15 @@ OVERRIDES[('ParticleSystemModule', 'getBurst')] = {
 OVERRIDES[('ParticleSystemModule', 'setBurst')] = {
     'doc': ['ps.emission:setBurst(index, burst): sets the burst at `index` (0-based; burstCount appends).'],
     'overloads': [([('index', 'integer'), ('burst', '{time?: number, count?: MinMaxCurve|number, cycles?: integer, interval?: number, probability?: number}')], '')]}
+# particle-limits-paths-skinned-shape.md R27: the Path's ends read by hand (a Vector3 or a GameObject each)
+OVERRIDES[('ParticleSystem', 'setPathEndpoints')] = {
+    'doc': ['Binds the Path to Endpoints, as VisualEffect does: each end a world point or a GameObject it follows.',
+            'False (and a warning) for anything else.'],
+    'overloads': [([('from', 'Vector3|GameObject'), ('to', 'Vector3|GameObject')], 'boolean')]}
+OVERRIDES[('VisualEffect', 'setPathEndpoints')] = {
+    'doc': ['Binds a path of the effect to Endpoints: each end a world point or a GameObject it follows.',
+            'False (and a warning) when the effect has no such path or an end is neither.'],
+    'overloads': [([('path', 'string'), ('from', 'Vector3|GameObject'), ('to', 'Vector3|GameObject')], 'boolean')]}
 OVERRIDES[('ParticleSystem', 'upgrade')] = {
     'doc': ['Converts a version 1 (legacy) system to the module model (version 2) and returns the report:',
             '`{upgraded = true, items = {{field, status = "exact"|"approximated"|"dropped", message, maxError}, ...}}`.',
