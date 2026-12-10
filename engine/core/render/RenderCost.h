@@ -15,11 +15,13 @@
 #include "ecs/Entity.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace jasperengine {
 
     struct PassList;
+    class Scene;
 
     // the kind of a pass by its label (the counters of get_render_stats' draw_calls_by_pass)
     enum class RenderPassKind : uint8_t { Main, Shadow, Depth, Other };
@@ -62,6 +64,9 @@ namespace jasperengine {
 
     namespace RenderCost {
         JASPERENGINE_API RenderCostFrame build(const PassList& list);
+        // the model file a GameObject draws: its own Model's, or its nearest ancestor's (a model's
+        // mesh nodes are its children); "" none
+        JASPERENGINE_API std::string modelPathOf(Scene* scene, Entity entity);
         // the rows sorted by a metric, most first (ties: more draws of any kind, then first drawn)
         JASPERENGINE_API void sort(std::vector<RenderCostRow>& rows, RenderCostMetric metric);
     }

@@ -5,8 +5,7 @@
 
 #include "Project.h"
 #include "Scene.h"
-#include "component/ModelComponent.h"
-#include "component/Transform.h"
+#include "render/RenderCost.h"
 
 
 namespace jasperengine::editor {
@@ -29,16 +28,7 @@ bool resolveDrawSource(Project* project, const void* scene, Entity entity, DrawS
     out.scene = live;
     out.sceneName = sceneProject->name;
     out.name = live->getEntityName(entity);
-    // the model it draws: its own, or the nearest ancestor's (a model's mesh nodes are children)
-    Entity current = entity;
-    for (int depth = 0; depth < 32 && current != NULL_ENTITY; depth++){
-        if (const ModelComponent* model = live->findComponent<ModelComponent>(current)){
-            out.model = model->filename.path;
-            break;
-        }
-        const Transform* transform = live->findComponent<Transform>(current);
-        current = transform ? transform->parent : NULL_ENTITY;
-    }
+    out.model = RenderCost::modelPathOf(live, entity);
     return true;
 }
 

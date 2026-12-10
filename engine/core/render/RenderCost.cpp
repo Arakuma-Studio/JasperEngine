@@ -4,6 +4,9 @@
 #include "RenderCost.h"
 #include "DrawSource.h"
 #include "RenderStats.h"
+#include "Scene.h"
+#include "component/ModelComponent.h"
+#include "component/Transform.h"
 
 #include <algorithm>
 #include <cstring>
@@ -149,6 +152,17 @@ RenderCostFrame build(const PassList& list){
             frame.unattributed.triangles += pass.triangles - listedTriangles;
     }
     return frame;
+}
+
+std::string modelPathOf(Scene* scene, Entity entity){
+    Entity current = entity;
+    for (int depth = 0; scene && depth < 32 && current != NULL_ENTITY; depth++){
+        if (const ModelComponent* model = scene->findComponent<ModelComponent>(current))
+            return model->filename.path;
+        const Transform* transform = scene->findComponent<Transform>(current);
+        current = transform ? transform->parent : NULL_ENTITY;
+    }
+    return std::string();
 }
 
 void sort(std::vector<RenderCostRow>& rows, RenderCostMetric metric){
