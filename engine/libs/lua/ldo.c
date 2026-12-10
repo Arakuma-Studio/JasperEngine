@@ -848,12 +848,16 @@ LUA_API int lua_resume (lua_State *L, lua_State *from, int nargs,
   if (getCcalls(L) >= LUAI_MAXCCALLS)
     return resume_error(L, "C stack overflow", nargs);
   L->nCcalls++;
-  /* JasperEngine (PATCHES.md 2): a resumed thread runs under the main thread's hook, so a hook
-  ** armed (or removed) after the thread was made reaches it at its next resume */
+  /* JasperEngine (PATCHES.md 2): a resumed thread runs under the main thread's hook when the
+  ** embedder owns the hooks involved, so a hook armed (or removed) after the thread was made
+  ** reaches it at its next resume; a hook the script set itself (debug.sethook) is left alone, and
+  ** a thread already under the main thread's hook keeps its own mask */
   {
-    lua_State *mainthread = G(L)->mainthread;
-    if (L != mainthread && (L->hook != mainthread->hook || L->hookmask != mainthread->hookmask ||
-                            L->basehookcount != mainthread->basehookcount))
+    global_State *g = G(L);
+    lua_State *mainthread = g->mainthread;
+    if (g->ownedhook && L != mainthread && L->hook != mainthread->hook &&
+        (L->hook == NULL || g->ownedhook(L->hook)) &&
+        (mainthread->hook == NULL || g->ownedhook(mainthread->hook)))
       lua_sethook(L, mainthread->hook, mainthread->hookmask, mainthread->basehookcount);
   }
   luai_userstateresume(L, nargs);

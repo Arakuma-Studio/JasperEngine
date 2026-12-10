@@ -522,6 +522,13 @@ LUA_API void (lua_rollback) (lua_State *L, const lua_Savepoint *sp);
 */
 LUA_API void (lua_getalllines) (lua_State *L);
 
+/*
+** JasperEngine (PATCHES.md 2): the embedder's test of the hooks it owns. With one set, a resumed
+** thread whose hook is none or owned takes the main thread's owned hook (or none); NULL (the
+** default) leaves every thread's hook alone.
+*/
+LUA_API void (lua_setownedhook) (lua_State *L, int (*owned) (lua_Hook hook));
+
 
 /******************************************************************************
 * Copyright (C) 1994-2024 Lua.org, PUC-Rio.

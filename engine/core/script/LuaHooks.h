@@ -7,11 +7,13 @@
 // The game Lua state's one debug hook (docs/specs/script-debugging.md R19, R20, D8). Lua keeps a
 // single hook per thread, so every user registers a client here instead of calling lua_sethook:
 // the hang watchdog, eval_lua's timeout, render_ui_frames' timeout, the project test runner and
-// breakpoints. The hook installed is a dispatcher with the union of the armed clients' masks and
-// the smallest count; each count client is called at its own rate (in instructions), each line,
+// breakpoints. With one client armed its callback is the hook itself (a line client pays nothing
+// per line but its own test); with more, the hook is a dispatcher with the union of their masks and
+// the smallest count, calling each count client at its own rate (in instructions) and each line,
 // call or return client at every such event. Arming or disarming one client never touches another.
-// No client armed: no hook. Every coroutine runs under the main thread's hook from its next resume
-// (engine/libs/lua/PATCHES.md 2).
+// No client armed: no hook. A coroutine runs under the main thread's hook from its next resume when
+// the hooks involved are the engine's (engine/libs/lua/PATCHES.md 2): a hook a script set itself
+// with debug.sethook is left alone.
 //
 // Main thread only, but for armAsync (the watchdog thread). A callback runs inside the hook (other
 // hooks are off there); it may disarm clients and may raise a Lua error (luaL_error) to interrupt
@@ -43,6 +45,11 @@ namespace jasperengine::LuaHooks {
     JASPERENGINE_API void arm(Client client, int mask, int count, Callback callback);
     JASPERENGINE_API void disarm(Client client);
     JASPERENGINE_API bool armed(Client client);
+
+    // A client installed alone (its callback is the hook) may give one thread a mask of its own:
+    // breakpoints turn line events on only inside functions of files that have one. False (and
+    // nothing changed) when the hook is the dispatcher or another client's.
+    JASPERENGINE_API bool setThreadMask(lua_State* thread, Client client, int mask);
 
     // From any thread: the callback runs once, at the next instruction the main thread runs (a
     // count hook of 1 until then). The watchdog's way in while the main thread is stuck in Lua.

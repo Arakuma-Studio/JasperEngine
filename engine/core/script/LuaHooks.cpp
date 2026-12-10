@@ -26,40 +26,72 @@ namespace {
 
     // main thread
     HookClientState hookClients[kHookClients];
+    // the one client installed as the hook itself (no dispatcher between Lua and it), or null
+    LuaHooks::Callback hookDirect = nullptr;
+    // every callback ever armed: the hooks the engine owns (engine/libs/lua/PATCHES.md 2), so a
+    // thread still holding one of a client since disarmed is brought up to date at its resume
+    constexpr size_t kOwnedHooks = 32;
+    std::atomic<lua_Hook> hookOwned[kOwnedHooks];
     // any thread (armAsync)
     std::atomic<LuaHooks::Callback> hookAsyncCallbacks[kHookClients];
     std::atomic<bool> hookAsyncPending{false};
-    // what install() put on the main thread last (armAsync adds the count to it)
+    // what installHooks() put on the main thread last (armAsync adds the count to it)
     std::atomic<int> hookInstalledMask{0};
     std::atomic<int> hookInstalledCount{0};
 
     void hookDispatch(lua_State* L, lua_Debug* ar);
 
-    void putHook(lua_State* target, int mask, int count) {
+    void rememberOwned(lua_Hook hook) {
+        for (auto& slot : hookOwned) {
+            lua_Hook seen = slot.load();
+            if (seen == hook) return;
+            if (!seen && slot.compare_exchange_strong(seen, hook)) return;
+        }
+    }
+
+    int isOwnedHook(lua_Hook hook) {
+        if (hook == hookDispatch) return 1;
+        for (const auto& slot : hookOwned) {
+            if (slot.load() == hook) return 1;
+        }
+        return 0;
+    }
+
+    // the steady hook (no pending async call) on one thread: none, the one client itself, or the dispatcher
+    void putSteady(lua_State* target) {
+        const int mask = hookInstalledMask.load();
         if (mask == 0) {
             lua_sethook(target, nullptr, 0, 0);
+        } else if (hookDirect) {
+            lua_sethook(target, hookDirect, mask, hookInstalledCount.load());
         } else {
-            lua_sethook(target, hookDispatch, mask, count);
+            lua_sethook(target, hookDispatch, mask, hookInstalledCount.load());
         }
     }
 
     void installHooks() {
         int mask = 0;
         int count = INT_MAX;
+        size_t armed = 0;
+        LuaHooks::Callback only = nullptr;
         for (const HookClientState& client : hookClients) {
             if (!client.callback) continue;
+            armed++;
+            only = client.callback;
             mask |= client.mask;
             if (client.mask & LUA_MASKCOUNT) count = std::min(count, std::max(1, client.count));
         }
         if (!(mask & LUA_MASKCOUNT)) count = 0;
+        // one client: it is the hook (a line client pays no dispatch per line)
+        hookDirect = armed == 1 ? only : nullptr;
         hookInstalledMask.store(mask);
         hookInstalledCount.store(count);
         lua_State* L = LuaBinding::getLuaState();
         if (!L) return;
-        putHook(L, mask, count);
+        putSteady(L);
         // an armAsync from the watchdog thread between the two stores above and here keeps its
         // count of 1: it stored the flag before it set the hook, so one of the two sees the other
-        if (hookAsyncPending.load()) putHook(L, mask | LUA_MASKCOUNT, 1);
+        if (hookAsyncPending.load()) lua_sethook(L, hookDispatch, mask | LUA_MASKCOUNT, 1);
     }
 
     void callHookClient(LuaHooks::Callback callback, lua_State* L, lua_Debug* ar) {
@@ -71,11 +103,11 @@ namespace {
         lua_State* main = LuaBinding::getLuaState();
         // a coroutine keeps the hook it was resumed with: it takes the main thread's settings at
         // its next event (a client disarmed meanwhile stops costing it anything)
-        if (main && L != main) {
+        if (main && L != main && lua_gethook(L) == hookDispatch && !hookAsyncPending.load()) {
             const lua_Hook mainHook = lua_gethook(main);
-            if (mainHook != lua_gethook(L) || lua_gethookmask(main) != lua_gethookmask(L) ||
+            if (mainHook != hookDispatch || lua_gethookmask(main) != lua_gethookmask(L) ||
                 lua_gethookcount(main) != lua_gethookcount(L)) {
-                lua_sethook(L, mainHook, lua_gethookmask(main), lua_gethookcount(main));
+                putSteady(L);
             }
         }
         const int event = ar->event;
@@ -83,8 +115,8 @@ namespace {
             const int ran = std::max(1, lua_gethookcount(L));
             if (hookAsyncPending.exchange(false)) {
                 // back to the steady hook first: a callback below may raise
-                if (main) putHook(main, hookInstalledMask.load(), hookInstalledCount.load());
-                if (L != main) putHook(L, hookInstalledMask.load(), hookInstalledCount.load());
+                if (main) putSteady(main);
+                if (L != main) putSteady(L);
                 for (size_t i = 0; i < kHookClients; i++) {
                     if (LuaHooks::Callback callback = hookAsyncCallbacks[i].exchange(nullptr)) callHookClient(callback, L, ar);
                 }
@@ -123,6 +155,7 @@ void LuaHooks::arm(Client client, int mask, int count, Callback callback) {
     state.mask = callback ? mask : 0;
     state.count = std::max(1, count);
     state.credit = 0;
+    if (state.callback) rememberOwned(state.callback);
     installHooks();
 }
 
@@ -136,6 +169,14 @@ void LuaHooks::disarm(Client client) {
 bool LuaHooks::armed(Client client) {
     const size_t index = static_cast<size_t>(client);
     return index < kHookClients && hookClients[index].callback != nullptr;
+}
+
+bool LuaHooks::setThreadMask(lua_State* thread, Client client, int mask) {
+    const size_t index = static_cast<size_t>(client);
+    if (index >= kHookClients || !thread || !hookDirect || hookClients[index].callback != hookDirect || hookAsyncPending.load()) return false;
+    if (lua_gethook(thread) != hookDirect) return false;
+    if (lua_gethookmask(thread) != mask) lua_sethook(thread, hookDirect, mask, hookInstalledCount.load());
+    return true;
 }
 
 void LuaHooks::armAsync(Client client, Callback callback) {
@@ -154,6 +195,7 @@ void LuaHooks::sync(lua_State* thread) {
 }
 
 void LuaHooks::stateCreated() {
+    if (lua_State* L = LuaBinding::getLuaState()) lua_setownedhook(L, isOwnedHook);
     installHooks();
 }
 

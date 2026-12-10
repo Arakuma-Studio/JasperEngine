@@ -23,18 +23,24 @@ such crash leaked a level of depth, and after `LUAI_MAXCCALLS` of them every cal
 - Test: `FunctionSubscribeCompatTest.CrashInsideALuaCallLeavesTheLuaStateUsable`
   (`engine/tests/core/util/FunctionSubscribeCompatTest.cpp`).
 
-## 2. A resumed thread takes the main thread's hook (script-debugging R20)
+## 2. A resumed thread takes the main thread's hook, when the engine owns it (script-debugging R20)
 
 A Lua thread copies its creator's hook once, in `lua_newthread`; the engine's hooks (the hang
 watchdog, `eval_lua`'s timeout, breakpoints: `engine/core/script/LuaHooks.h`) are armed on the main
 thread, so a coroutine made earlier never saw them, and one made under a scoped hook kept it after
 the scope ended.
 
-- `ldo.c`, `lua_resume`: before `luai_userstateresume`, a thread whose hook, mask or count differs
-  from its main thread's gets the main thread's (`lua_sethook`).
-- Used by `engine/core/script/LuaHooks.cpp` (every client reaches every coroutine);
-  `editor/util/ProjectChecks.cpp`'s isolated states now step their coroutines too.
-- Tests: `LuaHooks.ACoroutineMadeEarlierRunsUnderAHookArmedLater`,
+- `lstate.h`: `global_State::ownedhook`, the embedder's test of the hooks it owns (NULL in a new
+  state, set in `lstate.c`'s `lua_newstate`); `lua.h`, `ldebug.c`: `lua_setownedhook` sets it.
+- `ldo.c`, `lua_resume`: before `luai_userstateresume`, with a test set, a thread whose hook is not
+  the main thread's takes the main thread's hook, mask and count (`lua_sethook`) when its own hook is
+  none or owned and the main thread's is none or owned. A hook a script set on a thread
+  (`debug.sethook(co, ...)`) is never replaced, and a thread already under the main thread's hook
+  keeps its own mask (breakpoints keep a mask per thread). States without a test (an isolated
+  `ProjectChecks` state, a test host's) behave as upstream.
+- Used by `engine/core/script/LuaHooks.cpp` (`LuaHooks::stateCreated` sets the test).
+- Tests: `LuaHooksTest.ACoroutineMadeEarlierRunsUnderAHookArmedLater`,
+  `LuaHooksTest.AScriptsOwnCoroutineHookSurvivesAResume`,
   `CoroutineTest.OnlyTheFirstSegmentRunsUnderTheCallersHook` (`editor/tests/ScriptSchedulerTest.cpp`).
 
 ## 3. `lua_getalllines` (script-debugging R26)

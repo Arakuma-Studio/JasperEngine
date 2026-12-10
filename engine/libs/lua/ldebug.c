@@ -341,6 +341,12 @@ static void collectalllines (lua_State *L, Table *t, const Proto *p) {
 }
 
 
+/* JasperEngine (PATCHES.md 2) */
+LUA_API void lua_setownedhook (lua_State *L, int (*owned) (lua_Hook hook)) {
+  G(L)->ownedhook = owned;
+}
+
+
 LUA_API void lua_getalllines (lua_State *L) {
   const TValue *o;
   lua_lock(L);

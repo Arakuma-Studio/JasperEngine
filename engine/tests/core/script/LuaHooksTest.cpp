@@ -68,8 +68,13 @@ namespace {
 
 TEST_F(LuaHooksTest, NoClientNoHook) {
     EXPECT_EQ(lua_gethook(L), nullptr);
+    // one client: its callback is the hook; two: the dispatcher
     LuaHooks::arm(LuaHooks::Client::EvalTimeout, LUA_MASKCOUNT, 100, slowHook);
+    EXPECT_EQ(lua_gethook(L), &slowHook);
+    LuaHooks::arm(LuaHooks::Client::Breakpoints, LUA_MASKLINE, 0, lineHook);
     EXPECT_EQ(reinterpret_cast<void*>(lua_gethook(L)), LuaHooks::dispatcher());
+    LuaHooks::disarm(LuaHooks::Client::Breakpoints);
+    EXPECT_EQ(lua_gethook(L), &slowHook);
     LuaHooks::disarm(LuaHooks::Client::EvalTimeout);
     EXPECT_EQ(lua_gethook(L), nullptr);
     EXPECT_EQ(lua_gethookmask(L), 0);
@@ -173,6 +178,26 @@ TEST_F(LuaHooksTest, ACallbackMayRaiseAndDisarmItself) {
     EXPECT_EQ(lua_gethookmask(L), LUA_MASKLINE);
     // the state is usable
     EXPECT_EQ(run("local ok = 1"), "");
+}
+
+// review finding 5: a hook a script set on its own coroutine (debug.sethook) survives a resume,
+// with an engine client armed or not
+TEST_F(LuaHooksTest, AScriptsOwnCoroutineHookSurvivesAResume) {
+    ASSERT_EQ(run("hookTicks = 0\n"
+                  "hooksCo = coroutine.create(function()\n"
+                  "  while true do\n"
+                  "    local x = 0\n"
+                  "    for i = 1, 200 do x = x + i end\n"
+                  "    coroutine.yield()\n"
+                  "  end\n"
+                  "end)\n"
+                  "debug.sethook(hooksCo, function() hookTicks = hookTicks + 1 end, '', 10)\n"
+                  "coroutine.resume(hooksCo)"), "");
+    LuaHooks::arm(LuaHooks::Client::EvalTimeout, LUA_MASKCOUNT, 1000, slowHook);
+    ASSERT_EQ(run("local before = hookTicks\ncoroutine.resume(hooksCo)\nassert(hookTicks > before, 'the script hook ran')"), "");
+    LuaHooks::disarm(LuaHooks::Client::EvalTimeout);
+    ASSERT_EQ(run("local before = hookTicks\ncoroutine.resume(hooksCo)\nassert(hookTicks > before, 'the script hook ran')"), "");
+    run("hookTicks = nil");
 }
 
 }  // namespace LuaHooksTest_cpp

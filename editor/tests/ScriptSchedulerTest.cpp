@@ -9,6 +9,7 @@
 #include "ScriptDataTestSupport.h"
 
 #include "Engine.h"
+#include "script/LuaHooks.h"
 #include "EngineTime.h"
 #include "Scene.h"
 #include "component/ActionComponent.h"
@@ -925,11 +926,13 @@ namespace {
     void countingHook(lua_State*, lua_Debug*) { hookCalls++; }
 }
 
+// the caller's hook is a client of the shared hook (eval_lua's timeout is one): a script's own
+// hook is never the engine's to take away (engine/libs/lua/PATCHES.md 2)
 TEST_F(CoroutineTest, OnlyTheFirstSegmentRunsUnderTheCallersHook) {
     hookCalls = 0;
-    lua_sethook(L, countingHook, LUA_MASKCOUNT, 1);
+    LuaHooks::arm(LuaHooks::Client::EvalTimeout, LUA_MASKCOUNT, 1, countingHook);
     ASSERT_EQ(run("Coroutine.start(function() local x = 0 for i = 1, 50 do x = x + i end Coroutine.nextFrame() for i = 1, 500 do x = x + i end Log(x) end)"), "");
-    lua_sethook(L, nullptr, 0, 0);
+    LuaHooks::disarm(LuaHooks::Client::EvalTimeout);
     const int during = hookCalls;
     EXPECT_GT(during, 50);
     frames(1);
