@@ -91,6 +91,14 @@ namespace {
         return out;
     }
 
+    // a file the bundle must hold; a failure, not a crash, when it does not
+    const BundleFile& fileOf(const BundleContents& contents, const std::string& path) {
+        static const BundleFile none;
+        const BundleFile* file = contents.findFile(path);
+        if (!file) ADD_FAILURE() << path << " is not in bundle " << contents.name;
+        return file ? *file : none;
+    }
+
     bool hasShaderType(const BundleContents& contents, ShaderType type) {
         return std::any_of(contents.shaderKeys.begin(), contents.shaderKeys.end(), [&](const ShaderKey& key) { return key.type == static_cast<uint16_t>(type); });
     }
@@ -271,11 +279,11 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
     ASSERT_NE(shared, nullptr);
     EXPECT_EQ(shared->alsoIn, std::vector<std::string>{"minigame-b"});
     // the dependency index's: a texture a script names from the assets root
-    EXPECT_EQ(shared->reason.kind, "UIImage");
+    EXPECT_EQ(shared->reason.kind, "ui_image");
     EXPECT_EQ(shared->reason.via, "scripts/games/a/GameA.lua");
     EXPECT_EQ(shared->reason.line, 3u);
-    EXPECT_EQ(b->findFile("scripts/shared/util.lua")->alsoIn, std::vector<std::string>{"minigame-a"});
-    EXPECT_TRUE(a->findFile("GameA.scene")->alsoIn.empty());
+    EXPECT_EQ(fileOf(*b, "scripts/shared/util.lua").alsoIn, std::vector<std::string>{"minigame-a"});
+    EXPECT_TRUE(fileOf(*a, "GameA.scene").alsoIn.empty());
     // the settings' files travel in every bundle (R9)
     const BundleContents* base = closure.find("base");
     ASSERT_NE(base, nullptr);
@@ -293,7 +301,7 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
     for (const char* file : {"GameA.scene", "GameAHud.scene", "GameB.scene", "scripts/shared/util.lua", "assets/textures/shared.png"}) {
         EXPECT_EQ(base->findFile(file), nullptr) << file;
     }
-    EXPECT_EQ(base->findFile("scripts/main.lua")->reason.field, "main.lua");
+    EXPECT_EQ(fileOf(*base, "scripts/main.lua").reason.field, "main.lua");
     EXPECT_EQ(base->prefabs, (std::vector<BundlePrefab>{{PICKUP_GUID, "prefabs/Pickup.prefab"}}));
 }
 
@@ -304,7 +312,7 @@ TEST_F(BundleClosureTest, UnreachedFilesFollowAssetStripping) {
     const BundleClosure shipAll = computeBundleClosure(*project, in);
     const BundleContents& base = *shipAll.find("base");
     ASSERT_NE(base.findFile("assets/textures/unused.png"), nullptr);
-    EXPECT_EQ(base.findFile("assets/textures/unused.png")->reason.kind, BundleReasonKind::ShipAll);
+    EXPECT_EQ(fileOf(base, "assets/textures/unused.png").reason.kind, BundleReasonKind::ShipAll);
     EXPECT_NE(base.findFile("assets/Sprites/Hats/sub/green.png"), nullptr) << "a pattern's '*' stays in one folder";
     EXPECT_EQ(shipAll.find("minigame-a")->findFile("assets/textures/unused.png"), nullptr);
     EXPECT_EQ(shipAll.find("minigame-a")->findFile("assets/Sprites/Hats/sub/green.png"), nullptr);
@@ -316,7 +324,7 @@ TEST_F(BundleClosureTest, UnreachedFilesFollowAssetStripping) {
     EXPECT_EQ(strippedBase.findFile("assets/textures/unused.png"), nullptr);
     // a type Referenced Only never strips still ships, from base
     ASSERT_NE(strippedBase.findFile("assets/data/unused.json"), nullptr);
-    EXPECT_EQ(strippedBase.findFile("assets/data/unused.json")->reason.kind, BundleReasonKind::NotStrippable);
+    EXPECT_EQ(fileOf(strippedBase, "assets/data/unused.json").reason.kind, BundleReasonKind::NotStrippable);
     EXPECT_EQ(paths(*referencedOnly.find("minigame-a")), paths(*shipAll.find("minigame-a")));
 }
 
@@ -348,12 +356,12 @@ TEST_F(BundleClosureTest, ChildScenesPrefabsAndScriptProperties) {
     EXPECT_EQ(a.involvedScenes, (std::vector<uint32_t>{GAME_A, GAME_A_HUD}));
     const BundleFile* hud = a.findFile("GameAHud.scene");
     ASSERT_NE(hud, nullptr);
-    EXPECT_EQ(hud->reason.kind, "ChildScene");
+    EXPECT_EQ(hud->reason.kind, "child_scene");
     EXPECT_EQ(hud->reason.via, "GameA.scene");
     // the scene's list, its script's Prefab property, and the prefab EnemyA nests
     EXPECT_EQ(a.prefabs, (std::vector<BundlePrefab>{{BULLET_GUID, "prefabs/BulletA.prefab"}, {ENEMY_GUID, "prefabs/EnemyA.prefab"},
                                                     {WHEEL_GUID, "prefabs/Wheel.prefab"}}));
-    EXPECT_EQ(a.findFile("prefabs/Wheel.prefab")->reason.via, "prefabs/EnemyA.prefab");
+    EXPECT_EQ(fileOf(a, "prefabs/Wheel.prefab").reason.via, "prefabs/EnemyA.prefab");
     EXPECT_EQ(a.scripts, (std::vector<BundleScript>{{"scripts/games/a/GameA.lua", {{"bullet", "Prefab"}, {"speed", "Float"}}}}));
     EXPECT_TRUE(closure.find("minigame-b")->prefabs.empty());
 }
@@ -365,25 +373,25 @@ TEST_F(BundleClosureTest, RequireChainsLiteralsAndPatterns) {
     EXPECT_EQ(a.luaFiles, (std::vector<std::string>{"scripts/games/a/GameA.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
     const BundleFile* deep = a.findFile("scripts/lua/shared/deep.lua");
     ASSERT_NE(deep, nullptr);
-    EXPECT_EQ(deep->reason.kind, "LuaRequire");
+    EXPECT_EQ(deep->reason.kind, "lua_require");
     EXPECT_EQ(deep->reason.via, "scripts/shared/util.lua");
     EXPECT_EQ(deep->reason.line, 1u);
     // asset:// and its UI document's image; a data file's literal; a pattern
-    EXPECT_EQ(a.findFile("assets/ui/a_hud.html")->reason.field, "asset://ui/a_hud.html");
-    EXPECT_EQ(a.findFile("assets/textures/hud.png")->reason.kind, "UIImage");
-    EXPECT_EQ(a.findFile("assets/textures/from_json.png")->reason.via, "assets/data/a_levels.json");
+    EXPECT_EQ(fileOf(a, "assets/ui/a_hud.html").reason.field, "asset://ui/a_hud.html");
+    EXPECT_EQ(fileOf(a, "assets/textures/hud.png").reason.kind, "ui_image");
+    EXPECT_EQ(fileOf(a, "assets/textures/from_json.png").reason.via, "assets/data/a_levels.json");
     const BundleFile* hat = a.findFile("assets/Sprites/Hats/red.png");
     ASSERT_NE(hat, nullptr);
     EXPECT_EQ(hat->reason.kind, BundleReasonKind::Pattern);
     EXPECT_EQ(hat->reason.field, "Sprites/Hats/*.png");
     EXPECT_EQ(hat->reason.line, 7u);
     // the assets-relative, leading-slash, Lua-root and lua:// forms
-    EXPECT_EQ(b.findFile("assets/textures/shared.png")->reason.field, "textures/shared.png");
-    EXPECT_EQ(b.findFile("assets/data/b_level.json")->reason.field, "/data/b_level.json");
-    EXPECT_EQ(b.findFile("scripts/games/b/b_config.json")->reason.field, "games/b/b_config.json");
-    EXPECT_EQ(b.findFile("scripts/games/b/b_data.json")->reason.field, "lua://games/b/b_data.json");
-    EXPECT_EQ(b.findFile("assets/extra/b/x.png")->reason.kind, BundleReasonKind::ExtraPath);
-    EXPECT_EQ(b.findFile("assets/extra/b/x.png")->reason.field, "assets/extra/b/**");
+    EXPECT_EQ(fileOf(b, "assets/textures/shared.png").reason.field, "textures/shared.png");
+    EXPECT_EQ(fileOf(b, "assets/data/b_level.json").reason.field, "/data/b_level.json");
+    EXPECT_EQ(fileOf(b, "scripts/games/b/b_config.json").reason.field, "games/b/b_config.json");
+    EXPECT_EQ(fileOf(b, "scripts/games/b/b_data.json").reason.field, "lua://games/b/b_data.json");
+    EXPECT_EQ(fileOf(b, "assets/extra/b/x.png").reason.kind, BundleReasonKind::ExtraPath);
+    EXPECT_EQ(fileOf(b, "assets/extra/b/x.png").reason.field, "assets/extra/b/**");
 }
 
 // R5: a path no pattern bounds warns once per place, in every bundle that holds the script
@@ -412,13 +420,13 @@ TEST_F(BundleClosureTest, StringTablesListedAndNamedByKey) {
         return out;
     };
     const BundleContents& a = *closure.find("minigame-a");
-    EXPECT_EQ(namespaces(a), (std::vector<std::string>{"game_a", "hud"}));
+    ASSERT_EQ(namespaces(a), (std::vector<std::string>{"game_a", "hud"}));
     EXPECT_EQ(a.stringTables[0].translations, std::vector<std::string>{"assets/l10n/game_a.de.translation"});
     EXPECT_EQ(a.stringTables[0].reason.via, "scripts/games/a/GameA.lua");
     EXPECT_EQ(a.stringTables[1].reason.via, "assets/ui/a_hud.html");
     EXPECT_EQ(a.stringTables[1].reason.field, "hud.score");
     EXPECT_EQ(a.findFile("assets/l10n/menu.stringtable"), nullptr) << "the menu's texts stay out of a minigame";
-    EXPECT_EQ(namespaces(*closure.find("minigame-b")), std::vector<std::string>{"game_b"});
+    ASSERT_EQ(namespaces(*closure.find("minigame-b")), std::vector<std::string>{"game_b"});
     EXPECT_EQ(closure.find("minigame-b")->stringTables[0].reason.field, "stringTables");
     const BundleContents& base = *closure.find("base");
     EXPECT_EQ(namespaces(base), std::vector<std::string>{"menu"});
