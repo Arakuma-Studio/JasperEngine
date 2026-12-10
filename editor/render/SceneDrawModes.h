@@ -10,6 +10,7 @@
 
 #include "ecs/Entity.h"
 #include "math/Vector3.h"
+#include "render/RenderCost.h"
 #include "render/ViewDrawMode.h"
 
 #include "imgui.h"
@@ -34,11 +35,11 @@ namespace jasperengine::editor{
 
     struct TerrainOverlayLegendStop;
 
-    constexpr int SCENE_DRAW_MODE_COUNT = 9;
+    constexpr int SCENE_DRAW_MODE_COUNT = 10;
     constexpr int VERTEX_COLOR_CHANNEL_COUNT = 5;
 
     // "shaded", "wireframe", "shaded_wireframe", "lod_level", "overdraw", "vertex_color",
-    // "baked_shadow_mask", "lightmap_texel_density", "baked_bounce" (saved, MCP)
+    // "baked_shadow_mask", "lightmap_texel_density", "baked_bounce", "render_cost" (saved, MCP)
     const char* drawModeKey(ViewDrawMode mode);
     bool drawModeFromKey(std::string_view key, ViewDrawMode& mode);
     // "Shaded", "Wireframe", "Shaded Wireframe", "LOD Level", "Overdraw", "Vertex Color", "Baked
@@ -82,6 +83,8 @@ namespace jasperengine::editor{
 
     // the LOD Level legend in a view's corner: LOD 0..3 in their colours
     void drawLodLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax);
+    // the Render Cost legend in the same corner: the metric, its ramp from 0 to the frame's most
+    void drawRenderCostLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, RenderCostMetric metric, double most);
     // T1 R65: the terrain overlay's colour stops, a column in the view's lower left corner, above
     // the LOD legend when that shows
     void drawTerrainOverlayLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, const std::string& title,

@@ -48,9 +48,9 @@
             "spec": "S06 (3 tools), S07 (4), S09 (4) and S28 (5) share it; 6500 chars: 6003 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "profiling": {
-            "chars": 5000,
+            "chars": 6000,
             "tools": 7,
-            "spec": "S15 (its 7 tools within 7,000 characters); 5000 chars: 4891 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+            "spec": "S15 (its 7 tools within 7,000 characters) and profiler-attribution.md (get_cpu_profile sort and worst_alloc, get_render_stats top_objects, get_frame_times asset_loads, capture_profile load; no new tool); 6000 chars: 5776 measured on feat/profiler-attribution, up to the next 500"
         },
         "voxels": {
             "chars": 3500,

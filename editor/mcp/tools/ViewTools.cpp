@@ -1370,6 +1370,7 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
             else if (it.key() == "grid_spacing_3d" && it.value().is_number()) s->displaySettings.gridSpacing3D = it.value().get<float>();
             else if (it.key() == "draw_mode") drawModeFromKey(it.value().get<std::string>(), s->displaySettings.drawMode);
             else if (it.key() == "vertex_color_channel") vertexColorChannelFromKey(it.value().get<std::string>(), s->displaySettings.vertexColorChannel);
+            else if (it.key() == "render_cost_metric") renderCostMetricFromKey(it.value().get<std::string>().c_str(), s->displaySettings.renderCostMetric);
             else if (displayFlags().count(it.key())) s->displaySettings.*(displayFlags().at(it.key())) = it.value().get<bool>();
         }
         changed.push_back("display");
@@ -1383,6 +1384,8 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
     displayJson["draw_mode"] = drawModeKey(s->displaySettings.drawMode);
     if (s->displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR)
         displayJson["vertex_color_channel"] = vertexColorChannelKey(s->displaySettings.vertexColorChannel);
+    if (s->displaySettings.drawMode == ViewDrawMode::RENDER_COST)
+        displayJson["render_cost_metric"] = renderCostMetricKey(s->displaySettings.renderCostMetric);
     data["display"] = displayJson;
     std::string text = (changed.empty() ? "Scene view camera of \"" : "Moved the Scene view camera of \"") + s->name +
                        "\": " + data["camera"].dump() + ".";
@@ -1562,7 +1565,7 @@ void setSceneCameraTool(const CallPtr& call) {
                 ViewDrawMode mode;
                 if (!it.value().is_string() || !drawModeFromKey(it.value().get<std::string>(), mode)) {
                     call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw, vertex_color, baked_shadow_mask, "
-                               "lightmap_texel_density or baked_bounce.");
+                               "lightmap_texel_density, baked_bounce or render_cost.");
                     return;
                 }
                 if (!is3D && mode != ViewDrawMode::SHADED) {
@@ -1579,11 +1582,19 @@ void setSceneCameraTool(const CallPtr& call) {
                 }
                 continue;
             }
+            if (it.key() == "render_cost_metric") {
+                RenderCostMetric metric;
+                if (!it.value().is_string() || !renderCostMetricFromKey(it.value().get<std::string>().c_str(), metric)) {
+                    call->fail("display.render_cost_metric must be draws, triangles or shadow_draws (what draw_mode render_cost tints by).");
+                    return;
+                }
+                continue;
+            }
             if (!displayFlags().count(it.key()) || !it.value().is_boolean()) {
                 std::string valid;
                 for (const auto& [name, member] : displayFlags()) valid += " " + name;
                 call->fail("display." + it.key() + " is not a boolean display flag. Valid:" + valid +
-                           ", grid_spacing_2d, grid_spacing_3d (numbers), draw_mode, vertex_color_channel.");
+                           ", grid_spacing_2d, grid_spacing_3d (numbers), draw_mode, vertex_color_channel, render_cost_metric.");
                 return;
             }
         }

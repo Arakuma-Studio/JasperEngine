@@ -267,3 +267,63 @@ async def test_render_budget_counts_instanced_draws(ed: Editor):
     ed.check(values["draw_calls"] <= values["draw_calls_without_instancing"] - 15, f"the spheres as one draw: {values}")
     message = await ed.call("check_render_budgets", scene=scene, platform="desktop", expect_error=True)
     ed.check("No render budget for desktop" in message, f"desktop has no default: {message}")
+
+
+# ---------------------------------------------------------------------------- Render Cost per GameObject
+# docs/specs/profiler-attribution.md AC8, AC9
+
+async def test_top_objects(ed: Editor):
+    """get_render_stats top_objects: the frame's GameObjects by triangles, each with its draws and model,
+    the unattributed draws, and rows that add up to the totals; next names the model tools."""
+    scene = await spheres(ed)
+    await ed.call("open_scene", scene=scene)
+    r = await ed.call("get_render_stats", top_objects=100, sort="triangles")
+    top = r["top_objects"]
+    rows = top["rows"]
+    ed.check(rows, f"rows: {top}")
+    names = {row["name"] for row in rows}
+    ed.check(any(name and name.startswith("Ball") for name in names) and "Floor" in names, f"the balls and the floor: {names}")
+    triangles = [row["triangles"] for row in rows]
+    ed.check(triangles == sorted(triangles, reverse=True), f"by triangles: {triangles}")
+    for row in rows:
+        ed.check(row["draws"] + row["shadow_draws"] >= 1, f"a row draws: {row}")
+    ball = next(row for row in rows if row["name"] and row["name"].startswith("Ball"))
+    ed.check_eq(ball.get("model"), "assets/models/sphere.gltf", f"the ball's model: {ball}")
+    if len(rows) == top["objects"]:
+        draws = sum(row["draws"] + row["shadow_draws"] for row in rows) + top["unattributed"]["draws"] + top["unattributed"]["shadow_draws"]
+        tris = sum(row["triangles"] for row in rows) + top["unattributed"]["triangles"]
+        ed.check_eq(draws, top["totals"]["draws"], "rows and unattributed add up to the draws")
+        ed.check_eq(tris, top["totals"]["triangles"], "and to the triangles")
+    ed.check("inspect_models" in r.get("next", "") and "set_model_import_settings" in r["next"], f"next: {r.get('next')}")
+    shadows = await ed.call("get_render_stats", top_objects=3, sort="shadow_draws")
+    shadow_draws = [row["shadow_draws"] for row in shadows["top_objects"]["rows"]]
+    ed.check(shadow_draws == sorted(shadow_draws, reverse=True) and len(shadow_draws) <= 3, f"by shadow draws: {shadow_draws}")
+    await ed.check_error("get_render_stats", {"top_objects": 5, "sort": "size"}, contains="shadow_draws")
+
+
+async def test_render_cost_draw_mode(ed: Editor):
+    """The Scene view's Render Cost Draw Mode: set and read back with each metric, and its picture is not
+    the Shaded one; an unknown metric names the valid ones."""
+    scene = await spheres(ed)
+    await ed.call("open_scene", scene=scene)
+    try:
+        await ed.call("set_scene_camera", scene=scene, display={"draw_mode": "shaded"})
+        await ed.call("wait", frames=5)
+        shaded = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": 640})
+        ed.check(not shaded.is_error and shaded.images, shaded.text)
+        for metric in ("draws", "triangles", "shadow_draws"):
+            r = await ed.call("set_scene_camera", scene=scene, display={"draw_mode": "render_cost", "render_cost_metric": metric})
+            ed.check_eq(r["display"]["draw_mode"], "render_cost")
+            ed.check_eq(r["display"]["render_cost_metric"], metric)
+        await ed.call("set_scene_camera", scene=scene, display={"render_cost_metric": "triangles"})
+        await ed.call("wait", frames=10)
+        cost = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": 640})
+        ed.check(not cost.is_error and cost.images, cost.text)
+        w, h, a = pngdiff.decode(shaded.images[0][0])
+        w2, h2, b = pngdiff.decode(cost.images[0][0])
+        ed.check_eq((w, h), (w2, h2), "same size")
+        changed = sum(1 for i in range(0, len(a), 4) if max(abs(a[i + c] - b[i + c]) for c in range(3)) > 24)
+        ed.check(changed > 200, f"the objects are tinted: {changed} pixels changed")
+        await ed.check_error("set_scene_camera", {"scene": scene, "display": {"render_cost_metric": "size"}}, contains="shadow_draws")
+    finally:
+        await ed.call("set_scene_camera", scene=scene, display={"draw_mode": "shaded"})

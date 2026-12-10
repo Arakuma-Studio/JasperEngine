@@ -3479,12 +3479,16 @@ void editor::SceneWindow::show() {
                         "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate",
                         "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
                         "Baked receivers in their summed baked bounce light alone; other meshes in slate",
+                        "Each GameObject tinted by what it cost the view's last frame (Metric: draw calls, triangles or shadow draws), "
+                        "blue cheapest to red the most; measured unbatched, as every analysis mode draws",
                     };
                     for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
                         if (mode == (int)ViewDrawMode::LOD_LEVEL)
                             ImGui::SeparatorText("Mesh Analysis");
                         if (mode == (int)ViewDrawMode::BAKED_SHADOW_MASK)
                             ImGui::SeparatorText("Baked Lighting");
+                        if (mode == (int)ViewDrawMode::RENDER_COST)
+                            ImGui::SeparatorText("Performance");
                         const ViewDrawMode item = (ViewDrawMode)mode;
                         if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
                             drawMode = item;
@@ -3521,6 +3525,23 @@ void editor::SceneWindow::show() {
                         ImGui::EndCombo();
                     }
                     ImGui::SetItemTooltip("The channel the Vertex Color Draw Mode shows");
+                }
+                // what the Render Cost mode measures (docs/specs/profiler-attribution.md R21)
+                if (drawMode == ViewDrawMode::RENDER_COST) {
+                    ImGui::SameLine();
+                    RenderCostMetric& metric = sceneProject.displaySettings.renderCostMetric;
+                    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+                    if (ImGui::BeginCombo(("##RenderCostMetric" + std::to_string(sceneProject.id)).c_str(), renderCostMetricLabel(metric))) {
+                        for (RenderCostMetric item : {RenderCostMetric::Draws, RenderCostMetric::Triangles, RenderCostMetric::ShadowDraws}) {
+                            if (ImGui::Selectable(renderCostMetricLabel(item), item == metric)) {
+                                metric = item;
+                                sceneProject.needUpdateRender = true;
+                                project->saveWorkspaceFile();
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SetItemTooltip("Metric: what the Render Cost Draw Mode tints by");
                 }
                 ImGui::SameLine();
                 bool& showStats = sceneProject.displaySettings.showStats;
@@ -3956,6 +3977,13 @@ void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ImVec
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     if (sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL)
         drawLodLegend(drawList, imageMin, imageMax);
+    if (sceneProject.displaySettings.drawMode == ViewDrawMode::RENDER_COST && !project->isPlaySessionActive()){
+        RenderSystem* render = sceneProject.scene->getSystem<RenderSystem>().get();
+        drawRenderCostLegend(drawList, imageMin, imageMax, sceneProject.displaySettings.renderCostMetric, render ? render->getRenderCostMax() : 0.0);
+        // the tint reads the frame before: one drawn without draw records is drawn again
+        if (render && render->isRenderCostPending())
+            sceneProject.needUpdateRender = true;
+    }
     if (sceneProject.sceneRender && !sceneProject.displaySettings.terrainOverlay.source.empty())
         drawTerrainOverlayLegend(drawList, imageMin, imageMax, "Terrain: " + sceneProject.displaySettings.terrainOverlay.source,
                                  sceneProject.sceneRender->getTerrainOverlayLegend(), sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL);

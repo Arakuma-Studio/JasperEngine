@@ -1053,6 +1053,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/JobsMemoryWindow.cpp
     ${EDITOR_DIR}/window/AnimationStatisticsWindow.cpp
     ${EDITOR_DIR}/window/ReduceKeysDialog.cpp
+    ${EDITOR_DIR}/window/profiler/DrawSourceLookup.cpp
     ${EDITOR_DIR}/window/profiler/FrameDebuggerWindow.cpp
     ${EDITOR_DIR}/window/profiler/ProfilerWindow.cpp
     ${EDITOR_DIR}/mcp/McpAutoSync.cpp

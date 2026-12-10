@@ -253,8 +253,9 @@ struct ProfilerSettings {
     bool showRendering = true;
     bool showMemory = true;
     bool showMonitors = true;
-    int cpuView = 0;             // detail pane: 0 Hierarchy, 1 Timeline
-    int sortColumn = 1;          // Hierarchy: 0 name, 1 total, 2 self, 3 calls
+    bool showAssetLoading = true;   // the Asset Loading module (docs/specs/profiler-attribution.md R22)
+    int cpuView = 0;             // detail pane: 0 Hierarchy, 1 Timeline, 2 Flat
+    int sortColumn = 1;          // Hierarchy and Flat: 0 name, 1 total, 2 self, 3 calls, 4 GC Alloc, 5 GC Alloc Calls
     bool sortAscending = false;
     bool pauseOnSpike = false;   // stop recording on a frame over pauseOverMs
     float pauseOverMs = 50.0f;
@@ -265,6 +266,7 @@ struct ProfilerSettings {
     bool operator==(const ProfilerSettings& other) const {
         return budgetFps == other.budgetFps && showCpu == other.showCpu && showGpu == other.showGpu &&
             showRendering == other.showRendering && showMemory == other.showMemory && showMonitors == other.showMonitors &&
+            showAssetLoading == other.showAssetLoading &&
             cpuView == other.cpuView && sortColumn == other.sortColumn && sortAscending == other.sortAscending &&
             pauseOnSpike == other.pauseOnSpike && pauseOverMs == other.pauseOverMs && memoryGroup == other.memoryGroup &&
             monitors == other.monitors && debuggerMode == other.debuggerMode;

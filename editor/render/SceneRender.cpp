@@ -1062,6 +1062,7 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
     scene->getSystem<RenderSystem>()->setDisableFaceCulling(displaySettings.disableFaceCulling && !isPlaying);
     // the Draw Mode the same way (spec S54 R11)
     scene->getSystem<RenderSystem>()->setDrawMode(isPlaying ? ViewDrawMode::SHADED : displaySettings.drawMode, displaySettings.vertexColorChannel);
+    scene->getSystem<RenderSystem>()->setRenderCostMetric(displaySettings.renderCostMetric);
     // the Baked Shadow Mask mode shows the selected light's coverage alone when the selection is one
     // BAKED light, else every light's (S105 R69)
     Entity bakedViewLight = NULL_ENTITY;

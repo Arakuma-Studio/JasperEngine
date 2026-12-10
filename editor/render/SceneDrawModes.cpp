@@ -39,6 +39,7 @@ namespace{
         {ViewDrawMode::BAKED_SHADOW_MASK, "baked_shadow_mask", "Baked Shadow Mask"},
         {ViewDrawMode::LIGHTMAP_TEXEL_DENSITY, "lightmap_texel_density", "Lightmap Texel Density"},
         {ViewDrawMode::BAKED_BOUNCE, "baked_bounce", "Baked Bounce"},
+        {ViewDrawMode::RENDER_COST, "render_cost", "Render Cost"},
     };
 
     struct ChannelName{
@@ -216,6 +217,36 @@ void editor::drawLodLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMa
         drawList->AddText(ImVec2(x, min.y + pad.y), IM_COL32(220, 220, 220, 255), labels[l]);
         x += ImGui::CalcTextSize(labels[l]).x + pad.x;
     }
+}
+
+void editor::drawRenderCostLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, RenderCostMetric metric, double most){
+    const float margin = Theme::dpi(8.0f);
+    const float line = ImGui::GetTextLineHeight();
+    const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 6.0f));
+    char title[96];
+    std::snprintf(title, sizeof(title), "%s (unbatched, previous frame)", renderCostMetricLabel(metric));
+    char high[32];
+    std::snprintf(high, sizeof(high), "%.0f", most);
+    const float rampWidth = Theme::dpi(160.0f);
+    const float width = std::max(ImGui::CalcTextSize(title).x, rampWidth + ImGui::CalcTextSize(high).x + Theme::dpi(28.0f));
+    const ImVec2 size(width + pad.x * 2.0f, line * 2.0f + Theme::dpi(4.0f) + pad.y * 2.0f);
+    const ImVec2 min(imageMin.x + margin, imageMax.y - margin - size.y);
+    drawList->AddRectFilled(min, ImVec2(min.x + size.x, min.y + size.y), IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
+    drawList->AddText(ImVec2(min.x + pad.x, min.y + pad.y), IM_COL32(255, 255, 255, 255), title);
+    const float y = min.y + pad.y + line + Theme::dpi(4.0f);
+    drawList->AddText(ImVec2(min.x + pad.x, y), IM_COL32(220, 220, 220, 255), "0");
+    const float x0 = min.x + pad.x + ImGui::CalcTextSize("0").x + Theme::dpi(6.0f);
+    // the ramp, as the lit view shows its linear colours
+    auto channel = [](float c){ return (int)std::clamp(std::pow(c, 1.0f / 2.2f) * 255.0f, 0.0f, 255.0f); };
+    const int steps = 32;
+    for (int i = 0; i < steps; i++){
+        float rgb[3];
+        renderCostColor(((float)i + 0.5f) / (float)steps, rgb);
+        const float a = x0 + rampWidth * (float)i / (float)steps;
+        const float b = x0 + rampWidth * (float)(i + 1) / (float)steps;
+        drawList->AddRectFilled(ImVec2(a, y), ImVec2(b, y + line), IM_COL32(channel(rgb[0]), channel(rgb[1]), channel(rgb[2]), 255));
+    }
+    drawList->AddText(ImVec2(x0 + rampWidth + Theme::dpi(6.0f), y), IM_COL32(220, 220, 220, 255), high);
 }
 
 void editor::drawTerrainOverlayLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, const std::string& title,

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "ProfilerWindow.h"
+#include "DrawSourceLookup.h"
 #include "util/TextFit.h"
+#include "render/RenderCost.h"
 #include "diag/HangWatchdog.h"
 #include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
@@ -13,6 +15,7 @@
 #include "widget/CanvasNavigation.h"
 #include "external/IconsFontAwesome6.h"
 #include "profiler/FrameTimes.h"
+#include "profiler/LoadTiming.h"
 #include "render/SystemRender.h"
 
 #include "imgui.h"
@@ -399,6 +402,23 @@ void ProfilerWindow::drawToolbar(const std::vector<const profiler::Frame*>& list
     ImGui::SameLine();
     if (ImGui::Button("Current"))
         selectedFrame = 0;
+    // the kept frame whose Lua made the most garbage (docs/specs/profiler-attribution.md R18)
+    ImGui::SameLine();
+    if (ImGui::Button("Worst GC Alloc")){
+        const profiler::Frame* worst = nullptr;
+        for (const profiler::Frame* frame : list){
+            if (frame->gcAllocBytes && (!worst || frame->gcAllocBytes > worst->gcAllocBytes))
+                worst = frame;
+        }
+        if (worst){
+            selectedFrame = worst->index;
+            selected = Module::Cpu;
+        }else{
+            statusMessage = "No kept frame allocated Lua memory (GC Alloc is counted while recording).";
+        }
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Select the kept frame with the most GC Alloc (Lua memory allocated)");
     ImGui::SameLine();
     if (ImGui::Checkbox("Pause on frame >", &settings.pauseOnSpike))
         storeSettings();
@@ -476,6 +496,8 @@ void ProfilerWindow::drawModules(const std::vector<const profiler::Frame*>& list
                 if (values[c] > 0.005f)
                     text += "\n" + std::string(profiler::categoryName((profiler::Category)c)) + "  " + std::to_string(values[c]).substr(0, 5) + " ms";
             }
+            if (frame.gcAllocBytes)
+                text += "\nGC Alloc  " + formatBytes((double)frame.gcAllocBytes) + " (" + std::to_string(frame.gcAllocCount) + " calls)";
             return text;
         });
     });
@@ -629,8 +651,47 @@ void ProfilerWindow::drawModules(const std::vector<const profiler::Frame*>& list
         return -1;
     });
 
+    // Asset Loading: each frame's asset reads, the main thread's blocked time over the background's
+    {
+        std::unordered_map<uint64_t, std::pair<float, float>> readMs;
+        if (!target && settings.showAssetLoading){
+            for (const loadtiming::AssetRead& read : loadtiming::reads()){
+                std::pair<float, float>& ms = readMs[read.frame];
+                ms.first += (float)read.blockedMainMs;
+                ms.second += (float)std::max(0.0, read.ms - read.blockedMainMs);
+            }
+        }
+        float readsMax = 1.0f;
+        for (const auto& [frame, ms] : readMs)
+            readsMax = std::max(readsMax, ms.first + ms.second);
+        moduleRow(Module::AssetLoading, "Asset Loading", &settings.showAssetLoading, [&](){
+            if (target){
+                ImGui::TextDisabled("Asset reads are kept for the live recording only.");
+                return -1;
+            }
+            return drawChart("##AssetLoadingChart", list, 2, [&](const profiler::Frame& frame, std::vector<float>& out){
+                auto found = readMs.find(frame.index);
+                out[0] = found != readMs.end() ? found->second.first : 0.0f;
+                out[1] = found != readMs.end() ? found->second.second : 0.0f;
+            }, [](size_t series){ return series == 0 ? IM_COL32(239, 83, 80, 255) : IM_COL32(120, 144, 156, 255); }, readsMax, 0.0f,
+            selectedIndex, [](const profiler::Frame& frame, const std::vector<float>& values){
+                std::string text = "Frame " + std::to_string(frame.index);
+                const std::vector<loadtiming::AssetRead> reads = loadtiming::readsOfFrame(frame.index);
+                text += "\n" + std::to_string(reads.size()) + " asset reads";
+                if (values[0] > 0.0f)
+                    text += "\nMain thread blocked  " + std::to_string(values[0]).substr(0, 6) + " ms";
+                if (values[1] > 0.0f)
+                    text += "\nBackground  " + std::to_string(values[1]).substr(0, 6) + " ms";
+                for (size_t i = 0; i < reads.size() && i < 5; i++)
+                    text += "\n" + reads[i].path + (reads[i].late ? "  (late)" : "");
+                return text;
+            });
+        });
+    }
+
     // the hidden modules come back from here
-    if (!settings.showCpu || !settings.showGpu || !settings.showRendering || !settings.showMemory || !settings.showMonitors){
+    if (!settings.showCpu || !settings.showGpu || !settings.showRendering || !settings.showMemory || !settings.showMonitors ||
+        !settings.showAssetLoading){
         if (ImGui::SmallButton("Add module"))
             ImGui::OpenPopup("##AddModule");
         if (ImGui::BeginPopup("##AddModule")){
@@ -645,6 +706,7 @@ void ProfilerWindow::drawModules(const std::vector<const profiler::Frame*>& list
             item("Rendering", settings.showRendering);
             item("GPU Memory", settings.showMemory);
             item("Monitors", settings.showMonitors);
+            item("Asset Loading", settings.showAssetLoading);
             ImGui::EndPopup();
         }
     }
@@ -658,6 +720,8 @@ void ProfilerWindow::drawDetail(const std::vector<const profiler::Frame*>& list)
     const profiler::Frame* frame = currentFrame(list);
     if (selected == Module::Memory){
         drawMemoryDetail();
+    }else if (selected == Module::AssetLoading){
+        drawAssetLoadingDetail(frame);
     }else if (selected == Module::Monitors){
         drawMonitorsDetail(list);
     }else if (!frame){
@@ -670,6 +734,35 @@ void ProfilerWindow::drawDetail(const std::vector<const profiler::Frame*>& list)
         if (ImGui::RadioButton("Hierarchy", view == 0)) view = 0;
         ImGui::SameLine();
         if (ImGui::RadioButton("Timeline", view == 1)) view = 1;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Flat", view == 2)) view = 2;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Every scope name over all threads, with its totals");
+        if (frame->gcAllocBytes){
+            ImGui::SameLine();
+            ImGui::TextDisabled("GC Alloc %s (%u calls)", formatBytes((double)frame->gcAllocBytes).c_str(), frame->gcAllocCount);
+        }
+        // a spike's asset reads, one click from the Asset Loading module
+        if (!target){
+            const std::vector<loadtiming::AssetRead> reads = loadtiming::readsOfFrame(frame->index);
+            if (!reads.empty()){
+                double blocked = 0.0;
+                size_t late = 0;
+                for (const loadtiming::AssetRead& read : reads){
+                    blocked += read.blockedMainMs;
+                    late += read.late ? 1 : 0;
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("%zu asset reads in this frame (%.1f ms on the main thread%s)", reads.size(), blocked,
+                                    late ? ", late" : "");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Show##AssetReads")){
+                    selected = Module::AssetLoading;
+                    assetView = 1;
+                    readsFrameOnly = true;
+                }
+            }
+        }
         if (view != settings.cpuView){
             settings.cpuView = view;
             storeSettings();
@@ -678,6 +771,8 @@ void ProfilerWindow::drawDetail(const std::vector<const profiler::Frame*>& list)
             textfit::wrappedDisabled("This frame's scopes are no longer kept (the newest 300 frames are).");
         }else if (settings.cpuView == 0){
             drawCpuHierarchy(*frame);
+        }else if (settings.cpuView == 2){
+            drawCpuFlat(*frame);
         }else{
             drawCpuTimeline(*frame);
         }
@@ -733,6 +828,8 @@ void ProfilerWindow::drawCpuHierarchy(const profiler::Frame& frame){
             case 0: return x.name < y.name;
             case 2: return x.selfMs < y.selfMs;
             case 3: return x.calls < y.calls;
+            case 4: return x.allocBytes < y.allocBytes;
+            case 5: return x.allocCount < y.allocCount;
             default: return x.totalMs < y.totalMs;
         }
     };
@@ -758,18 +855,20 @@ void ProfilerWindow::drawCpuHierarchy(const profiler::Frame& frame){
     const double frameMs = std::max(frame.frameMs(), 1e-6);
     const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
-    if (!ImGui::BeginTable("##Hierarchy", 5, flags))
+    if (!ImGui::BeginTable("##Hierarchy", 7, flags))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | (settings.sortColumn == 0 ? ImGuiTableColumnFlags_DefaultSort : 0));
     ImGui::TableSetupColumn("Total ms", ImGuiTableColumnFlags_WidthFixed | (settings.sortColumn == 1 ? ImGuiTableColumnFlags_DefaultSort : 0), Theme::dpi(80.0f));
     ImGui::TableSetupColumn("Self ms", ImGuiTableColumnFlags_WidthFixed | (settings.sortColumn == 2 ? ImGuiTableColumnFlags_DefaultSort : 0), Theme::dpi(80.0f));
     ImGui::TableSetupColumn("Calls", ImGuiTableColumnFlags_WidthFixed | (settings.sortColumn == 3 ? ImGuiTableColumnFlags_DefaultSort : 0), Theme::dpi(60.0f));
+    ImGui::TableSetupColumn("GC Alloc", ImGuiTableColumnFlags_WidthFixed | (settings.sortColumn == 4 ? ImGuiTableColumnFlags_DefaultSort : 0), Theme::dpi(80.0f));
+    ImGui::TableSetupColumn("GC Alloc Calls", ImGuiTableColumnFlags_WidthFixed | (settings.sortColumn == 5 ? ImGuiTableColumnFlags_DefaultSort : 0), Theme::dpi(90.0f));
     ImGui::TableSetupColumn("Total %", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, Theme::dpi(60.0f));
     ImGui::TableHeadersRow();
     if (ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs()){
         if (sort->SpecsDirty && sort->SpecsCount > 0){
-            settings.sortColumn = std::clamp((int)sort->Specs[0].ColumnIndex, 0, 3);
+            settings.sortColumn = std::clamp((int)sort->Specs[0].ColumnIndex, 0, 5);
             settings.sortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
             sort->SpecsDirty = false;
             storeSettings();
@@ -807,6 +906,10 @@ void ProfilerWindow::drawCpuHierarchy(const profiler::Frame& frame){
             ImGui::TableNextColumn();
             ImGui::Text("%u", row.calls);
             ImGui::TableNextColumn();
+            ImGui::TextUnformatted(formatBytes((double)row.allocBytes).c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%u", row.allocCount);
+            ImGui::TableNextColumn();
             ImGui::Text("%.1f%%", row.totalMs * 100.0 / frameMs);
             if (hasChildren && open){
                 drawChildren(row.path);
@@ -815,6 +918,62 @@ void ProfilerWindow::drawCpuHierarchy(const profiler::Frame& frame){
         }
     };
     drawChildren(std::string());
+    ImGui::EndTable();
+}
+
+void ProfilerWindow::drawCpuFlat(const profiler::Frame& frame){
+    ImGui::SetNextItemWidth(Theme::dpi(200.0f));
+    ImGui::InputTextWithHint("##Search", ICON_FA_MAGNIFYING_GLASS " Search", search, sizeof(search));
+    std::vector<profiler::FlatRow> rows = profiler::buildFlat(frame, [this](uint32_t id){ return nameOf(id); });
+    if (search[0])
+        rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const profiler::FlatRow& row){ return !containsText(row.name, search); }), rows.end());
+    auto ascending = [&](const profiler::FlatRow& x, const profiler::FlatRow& y){
+        switch (settings.sortColumn){
+            case 0: return x.name < y.name;
+            case 2: return x.selfMs < y.selfMs;
+            case 3: return x.calls < y.calls;
+            case 4: return x.allocBytes < y.allocBytes;
+            case 5: return x.allocCount < y.allocCount;
+            default: return x.totalMs < y.totalMs;
+        }
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](const profiler::FlatRow& a, const profiler::FlatRow& b){
+        return settings.sortAscending ? ascending(a, b) : ascending(b, a);
+    });
+    const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
+    if (!ImGui::BeginTable("##Flat", 6, flags))
+        return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    const char* const names[] = {"Name", "Total ms", "Self ms", "Calls", "GC Alloc", "GC Alloc Calls"};
+    for (int c = 0; c < 6; c++){
+        ImGui::TableSetupColumn(names[c], (c == 0 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed) |
+                                (settings.sortColumn == c ? ImGuiTableColumnFlags_DefaultSort : 0), c == 0 ? 0.0f : Theme::dpi(c >= 4 ? 90.0f : 70.0f));
+    }
+    ImGui::TableHeadersRow();
+    if (ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs()){
+        if (sort->SpecsDirty && sort->SpecsCount > 0){
+            settings.sortColumn = std::clamp((int)sort->Specs[0].ColumnIndex, 0, 5);
+            settings.sortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
+            sort->SpecsDirty = false;
+            storeSettings();
+        }
+    }
+    for (const profiler::FlatRow& row : rows){
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(row.name.c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%.3f", row.totalMs);
+        ImGui::TableNextColumn();
+        ImGui::Text("%.3f", row.selfMs);
+        ImGui::TableNextColumn();
+        ImGui::Text("%u", row.calls);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(formatBytes((double)row.allocBytes).c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%u", row.allocCount);
+    }
     ImGui::EndTable();
 }
 
@@ -977,6 +1136,322 @@ void ProfilerWindow::drawRenderingDetail(const profiler::Frame& frame){
         if (std::isnan(value)) ImGui::TextDisabled("-");
         else if (std::strstr(name, "bytes")) ImGui::TextUnformatted(formatBytes(value).c_str());
         else ImGui::Text("%lld", (long long)value);
+    }
+    ImGui::EndTable();
+    drawRenderObjects();
+}
+
+void ProfilerWindow::drawRenderObjects(){
+    ImGui::SeparatorText("Objects");
+    if (target){
+        ImGui::TextDisabled("Captures keep no draws: the Objects of the live frame show with the Editor or Play Mode target.");
+        return;
+    }
+    if (!profiler::isEnabled()){
+        ImGui::TextDisabled("Record to see what each GameObject drew.");
+        return;
+    }
+    // the draws name their GameObjects while this table shows (the last drawn frame, not the selected one)
+    SystemRender::leaseDrawList(1.0);
+    const RenderCostFrame cost = RenderCost::build(SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false));
+    if (!cost.drawList){
+        ImGui::TextDisabled("Waiting for a frame drawn with its draw records...");
+        return;
+    }
+    Project* project = app ? app->getProject() : nullptr;
+    struct Row {
+        RenderCostRow cost;
+        DrawSourceInfo info;
+        bool known = false;
+    };
+    std::vector<Row> rows;
+    rows.reserve(cost.rows.size());
+    for (const RenderCostRow& entry : cost.rows){
+        Row row;
+        row.cost = entry;
+        row.known = resolveDrawSource(project, entry.scene, entry.entity, row.info);
+        if (!row.known)
+            row.info.name = "Entity " + std::to_string(entry.entity);
+        rows.push_back(std::move(row));
+    }
+    auto ascending = [&](const Row& x, const Row& y){
+        switch (objectsSortColumn){
+            case 0: return x.info.name < y.info.name;
+            case 2: return x.cost.shadowDraws < y.cost.shadowDraws;
+            case 3: return x.cost.triangles < y.cost.triangles;
+            case 4: return x.cost.batchedDraws < y.cost.batchedDraws;
+            default: return x.cost.draws + x.cost.depthDraws < y.cost.draws + y.cost.depthDraws;
+        }
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b){
+        return objectsSortAscending ? ascending(a, b) : ascending(b, a);
+    });
+    ImGui::TextDisabled("Frame %llu: %u draws, %llu triangles; click a GameObject to select it", (unsigned long long)cost.frame, cost.draws,
+                        (unsigned long long)cost.triangles);
+    const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
+    if (!ImGui::BeginTable("##Objects", 5, flags))
+        return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    const char* const names[] = {"GameObject", "Draw Calls", "Shadow Draws", "Triangles", "Batched"};
+    for (int c = 0; c < 5; c++){
+        ImGui::TableSetupColumn(names[c], (c == 0 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed) |
+                                (objectsSortColumn == c ? ImGuiTableColumnFlags_DefaultSort : 0), c == 0 ? 0.0f : Theme::dpi(90.0f));
+    }
+    ImGui::TableHeadersRow();
+    if (ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs()){
+        if (sort->SpecsDirty && sort->SpecsCount > 0){
+            objectsSortColumn = std::clamp((int)sort->Specs[0].ColumnIndex, 0, 4);
+            objectsSortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
+            sort->SpecsDirty = false;
+        }
+    }
+    auto cells = [](const RenderCostRow& row){
+        ImGui::TableNextColumn();
+        ImGui::Text("%u", row.draws + row.depthDraws);
+        ImGui::TableNextColumn();
+        ImGui::Text("%u", row.shadowDraws);
+        ImGui::TableNextColumn();
+        ImGui::Text("%llu", (unsigned long long)row.triangles);
+        ImGui::TableNextColumn();
+        ImGui::Text("%u", row.batchedDraws);
+    };
+    for (size_t i = 0; i < rows.size(); i++){
+        const Row& row = rows[i];
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::PushID((int)i);
+        // its ## id names it for find_ui_item
+        const std::string label = row.info.name + "##prof-object-" + row.info.name;
+        if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | (row.known ? 0 : ImGuiSelectableFlags_Disabled)) && row.known)
+            selectDrawSource(project, row.cost.scene, row.cost.entity);
+        if (row.known && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Select %s (%s)", row.info.name.c_str(), row.info.sceneName.c_str());
+        ImGui::PopID();
+        cells(row.cost);
+    }
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextDisabled("Unattributed (sky, post-processing, UI, overlays)");
+    cells(cost.unattributed);
+    ImGui::EndTable();
+}
+
+void ProfilerWindow::drawAssetLoadingDetail(const profiler::Frame* frame){
+    if (ImGui::RadioButton("Loads", assetView == 0)) assetView = 0;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Each scene load and the startup: phases, first frame, the assets read for it");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Asset Reads", assetView == 1)) assetView = 1;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Every asset read while recording; late ones happened during gameplay outside a load the game asked for");
+    if (target){
+        ImGui::TextDisabled("Asset reads and loads are kept for the live recording only.");
+        return;
+    }
+    if (assetView == 0)
+        drawLoadsView();
+    else
+        drawAssetReadsView(frame);
+}
+
+void ProfilerWindow::drawLoadsView(){
+    const std::vector<loadtiming::LoadRecord> loads = loadtiming::loads();
+    if (loads.empty()){
+        textfit::wrappedDisabled("No load timed yet: each scene load and Play's start are timed (the last eight are kept).");
+        return;
+    }
+    if (!selectedLoad || std::none_of(loads.begin(), loads.end(), [&](const loadtiming::LoadRecord& r){ return r.id == selectedLoad; }))
+        selectedLoad = loads.back().id;
+    auto ms = [](double value){
+        char text[32];
+        if (value < 0.0)
+            std::snprintf(text, sizeof(text), "-");
+        else
+            std::snprintf(text, sizeof(text), "%.1f ms", value);
+        return std::string(text);
+    };
+    const ImGuiTableFlags listFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
+    if (ImGui::BeginTable("##Loads", 5, listFlags)){
+        ImGui::TableSetupColumn("Load", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Total");
+        ImGui::TableSetupColumn("First Frame");
+        ImGui::TableSetupColumn("Main Thread Stall");
+        ImGui::TableSetupColumn("Settled");
+        ImGui::TableHeadersRow();
+        for (auto it = loads.rbegin(); it != loads.rend(); ++it){
+            const loadtiming::LoadRecord& record = *it;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const std::string label = (record.kind == loadtiming::Kind::Startup ? "Startup  " : "") + record.scene +
+                                      (record.finished ? "" : "  (in progress)") + "##load" + std::to_string(record.id);
+            if (ImGui::Selectable(label.c_str(), record.id == selectedLoad, ImGuiSelectableFlags_SpanAllColumns))
+                selectedLoad = record.id;
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(ms(record.totalMs).c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(ms(record.firstFrameMs).c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(ms(record.mainStallMs).c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(ms(record.settledMs).c_str());
+        }
+        ImGui::EndTable();
+    }
+    loadtiming::LoadRecord record;
+    if (!loadtiming::findLoad(selectedLoad, record))
+        return;
+
+    // the phase waterfall: one bar per phase on the load's time axis
+    ImGui::SeparatorText("Phases");
+    double end = 1.0;
+    for (const loadtiming::Phase& phase : record.phases)
+        end = std::max(end, phase.startMs + phase.ms);
+    const float labelWidth = Theme::dpi(130.0f);
+    const float barArea = std::max(Theme::dpi(100.0f), ImGui::GetContentRegionAvail().x - labelWidth - Theme::dpi(90.0f));
+    const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    for (size_t i = 0; i < record.phases.size(); i++){
+        const loadtiming::Phase& phase = record.phases[i];
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImGui::TextUnformatted(phase.name.c_str());
+        const float x0 = origin.x + labelWidth + (float)(phase.startMs / end) * barArea;
+        const float x1 = std::max(x0 + 2.0f, origin.x + labelWidth + (float)((phase.startMs + phase.ms) / end) * barArea);
+        const ImU32 color = phase.mainThread ? IM_COL32(239, 83, 80, 255) : IM_COL32(66, 165, 245, 255);
+        draw->AddRectFilled(ImVec2(x0, origin.y + 2.0f), ImVec2(x1, origin.y + rowHeight - 3.0f), color, 2.0f);
+        char text[48];
+        std::snprintf(text, sizeof(text), "%.1f ms", phase.ms);
+        draw->AddText(ImVec2(origin.x + labelWidth + barArea + Theme::dpi(8.0f), origin.y), IM_COL32(200, 200, 200, 255), text);
+        if (ImGui::IsMouseHoveringRect(ImVec2(origin.x, origin.y), ImVec2(origin.x + labelWidth + barArea, origin.y + rowHeight)))
+            ImGui::SetTooltip("%s: %.1f ms from %.1f ms (%s)", phase.name.c_str(), phase.ms, phase.startMs,
+                              phase.mainThread ? "the main thread did nothing else" : "frames went on");
+    }
+    ImGui::TextDisabled("Red: the main thread was held; blue: frames went on meanwhile.");
+    const loadtiming::PendingWork& pending = record.pendingAtFirstFrame;
+    if (pending.any()){
+        ImGui::TextDisabled("Still pending at the first frame: %u uploads, %u shaders, %u pipelines, %u textures", pending.uploads,
+                            pending.shaders, pending.pipelines, pending.textures);
+    }
+
+    // its assets
+    ImGui::SeparatorText("Assets");
+    std::vector<loadtiming::AssetCost> assets = record.assets;
+    auto ascending = [&](const loadtiming::AssetCost& x, const loadtiming::AssetCost& y){
+        switch (loadAssetsSortColumn){
+            case 0: return x.path < y.path;
+            case 2: return x.backgroundMs < y.backgroundMs;
+            case 3: return x.bytes < y.bytes;
+            case 4: return x.reads < y.reads;
+            default: return x.mainMs < y.mainMs;
+        }
+    };
+    std::stable_sort(assets.begin(), assets.end(), [&](const loadtiming::AssetCost& a, const loadtiming::AssetCost& b){
+        return loadAssetsSortAscending ? ascending(a, b) : ascending(b, a);
+    });
+    const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
+    if (!ImGui::BeginTable("##LoadAssets", 5, flags))
+        return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    const char* const names[] = {"Asset", "Main Thread ms", "Background ms", "Bytes", "Reads"};
+    for (int c = 0; c < 5; c++){
+        ImGui::TableSetupColumn(names[c], (c == 0 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed) |
+                                (loadAssetsSortColumn == c ? ImGuiTableColumnFlags_DefaultSort : 0), c == 0 ? 0.0f : Theme::dpi(100.0f));
+    }
+    ImGui::TableHeadersRow();
+    if (ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs()){
+        if (sort->SpecsDirty && sort->SpecsCount > 0){
+            loadAssetsSortColumn = std::clamp((int)sort->Specs[0].ColumnIndex, 0, 4);
+            loadAssetsSortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
+            sort->SpecsDirty = false;
+        }
+    }
+    for (const loadtiming::AssetCost& asset : assets){
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(asset.path.c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", asset.mainMs);
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", asset.backgroundMs);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(formatBytes((double)asset.bytes).c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%u", asset.reads);
+    }
+    ImGui::EndTable();
+}
+
+void ProfilerWindow::drawAssetReadsView(const profiler::Frame* frame){
+    ImGui::Checkbox("Selected Frame Only", &readsFrameOnly);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear##AssetReads"))
+        loadtiming::clearReads();
+    std::vector<loadtiming::AssetRead> reads = loadtiming::reads();
+    if (readsFrameOnly && frame){
+        reads.erase(std::remove_if(reads.begin(), reads.end(), [&](const loadtiming::AssetRead& read){ return read.frame != frame->index; }),
+                    reads.end());
+    }
+    if (reads.empty()){
+        textfit::wrappedDisabled(readsFrameOnly ? "No asset read in the selected frame." :
+                                 "No asset read recorded: they are recorded while the profiler records (Record).");
+        return;
+    }
+    auto ascending = [&](const loadtiming::AssetRead& x, const loadtiming::AssetRead& y){
+        switch (readsSortColumn){
+            case 1: return x.path < y.path;
+            case 2: return x.ms < y.ms;
+            case 3: return x.blockedMainMs < y.blockedMainMs;
+            case 4: return x.thread < y.thread;
+            case 5: return x.repeat < y.repeat;
+            case 6: return x.late < y.late;
+            default: return x.frame < y.frame;
+        }
+    };
+    std::stable_sort(reads.begin(), reads.end(), [&](const loadtiming::AssetRead& a, const loadtiming::AssetRead& b){
+        return readsSortAscending ? ascending(a, b) : ascending(b, a);
+    });
+    const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
+    if (!ImGui::BeginTable("##AssetReads", 7, flags))
+        return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    const char* const names[] = {"Frame", "Asset", "Time ms", "Blocked Main Thread ms", "Thread", "Repeat", "Late"};
+    for (int c = 0; c < 7; c++){
+        ImGui::TableSetupColumn(names[c], (c == 1 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed) |
+                                (readsSortColumn == c ? ImGuiTableColumnFlags_DefaultSort : 0), c == 1 ? 0.0f : Theme::dpi(c == 3 ? 150.0f : 80.0f));
+    }
+    ImGui::TableHeadersRow();
+    if (ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs()){
+        if (sort->SpecsDirty && sort->SpecsCount > 0){
+            readsSortColumn = std::clamp((int)sort->Specs[0].ColumnIndex, 0, 6);
+            readsSortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
+            sort->SpecsDirty = false;
+        }
+    }
+    for (size_t i = 0; i < reads.size(); i++){
+        const loadtiming::AssetRead& read = reads[i];
+        ImGui::TableNextRow();
+        if (read.late)
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, IM_COL32(120, 40, 30, 120));
+        ImGui::TableNextColumn();
+        ImGui::PushID((int)i);
+        // its frame, selected in every module
+        if (ImGui::Selectable(std::to_string(read.frame).c_str(), frame && frame->index == read.frame, ImGuiSelectableFlags_SpanAllColumns))
+            selectedFrame = read.frame;
+        ImGui::PopID();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(read.path.c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", read.ms);
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", read.blockedMainMs);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(read.thread.c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%u", read.repeat);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(read.late ? "Late" : "");
     }
     ImGui::EndTable();
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "HotReloadService.h"
+#include "profiler/LoadTiming.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "sprite/SpriteSheetBuilder.h"
 #include "sprite/SpriteSheetPool.h"
@@ -575,6 +576,8 @@ jobs::Task<HotReloadService::AdoptFn> HotReloadService::launch(WorkFn work) {
         struct Wake {
             ~Wake() { getEditorHost().enqueueMainThreadTask([]() {}); }
         } wake;
+        // a hot reload's reads are never late loads (docs/specs/profiler-attribution.md R10)
+        const loadtiming::ContextScope reload;
         return work();
     }, {jobs::Lane::Background, jobs::GateClass::Default, "hot-reload"});
 }
@@ -610,6 +613,8 @@ void HotReloadService::startJob(const std::string& kind, const fs::path& path, W
 }
 
 bool HotReloadService::update() {
+    // the adoptions' reads (on this thread) are the reload's, never late loads
+    const loadtiming::ContextScope reload;
     if (!project) return false;
     const auto start = Clock::now();
     bool adopted = false;
