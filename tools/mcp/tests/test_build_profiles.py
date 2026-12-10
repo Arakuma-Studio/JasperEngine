@@ -639,7 +639,6 @@ async def test_bundles_export_and_ship(ed: Editor):
     their manifests, and not the download-only one's files"""
     import hashlib
     import re
-    import yaml
     from test_build_method import png_bytes
     scenes = await setup(ed)
     for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
@@ -737,13 +736,15 @@ async def test_bundles_export_and_ship(ed: Editor):
         run = await export("dup", out, code=1)
         ed.check_in("a scene belongs to one bundle", run.stderr)
         (folder / "dup.bundle").unlink()
-        await ed.call("create_scene", name="Extra", path="scenes/Extra.scene", in_build=False)
+        # (a bundle is made of a scene in the build; the scene then leaves the build)
+        await ed.call("create_scene", name="Extra", path="scenes/Extra.scene", in_build=True)
         await ed.call("save_project")
-        guid = yaml.safe_load((ed.project / "scenes" / "Extra.scene.meta").read_text())["guid"]
-        (folder / "extra.bundle").write_text(f"formatVersion: 1\nscenes:\n  - {{guid: {guid}, path: scenes/Extra.scene}}\n")
+        await ed.call("edit_bundle", action="create", name="extra", values={"scenes": ["scenes/Extra.scene"]})
+        await ed.call("edit_build_scenes", action="remove", scene="scenes/Extra.scene")
+        await ed.call("save_project")
         run = await export("extra", out, code=1)
         ed.check_in("not in Scenes In Build", run.stderr)
-        (folder / "extra.bundle").unlink()
+        await ed.call("edit_bundle", action="delete", name="extra")
         await ed.call("set_project_settings", values={"player.exclude_from_build": ["art/bundles/level.png"]})
         await ed.call("save_project")
         run = await export("level", out, code=1)
