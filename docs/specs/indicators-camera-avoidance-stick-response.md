@@ -317,5 +317,6 @@ No third-party code is copied.
 - **D-3 Tool text budget.** `create_ui` gained `world_marker` within the core budget by trimming its
   `canvas_group` keys (the guide `ui.md` lists them) and `inspect_ui` by one word; `create_ui`'s result
   `next` names `get_runtime_entity` for markers.
-- **D-5 Cost measure.** AC4 measured 32 moving anchors over 120 frames: position only 11.38 ms, with the state
-  writes 11.21 ms (no measurable cost), a warm drawn frame in 1 pass.
+- **D-5 Cost measure.** AC4 measures 32 moving anchors as CPU per frame (`gatedCpuMs`): positions only
+  0.0514 ms, with the state writes 0.0960 ms (1.87x), clamped 0.0979 ms (1.90x), within the 2x budget; a warm
+  drawn frame takes 1 pass.
