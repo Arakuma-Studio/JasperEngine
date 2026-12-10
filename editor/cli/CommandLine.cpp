@@ -314,6 +314,7 @@ static void printMainUsage(const std::string& commandName) {
         << "  " << commandName << " export [options]         Export a project.\n"
         << "  " << commandName << " build [options]          Build a game for a platform (a prebuilt player, or from source).\n"
         << "  " << commandName << " players list|install|download|remove  The prebuilt player runtimes.\n"
+        << "  " << commandName << " bundle info|check|create-key  Content bundles: a file's contents and signature, what a set resolves to, the key.\n"
         << "  " << commandName << " toolchains list|install|remove  The toolchains native builds need (Android, emsdk, Linux, Visual Studio, Xcode).\n"
         << "  " << commandName << " publish <action>         Prepare, verify and ship releases (Steam, Steam Deck).\n"
         << "  " << commandName << " reflect --emit-runtime-fields <file>  The cooked scenes' field tables (engine development).\n"

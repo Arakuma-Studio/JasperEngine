@@ -9,7 +9,10 @@
 #include "component/Joint3DComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/ScriptComponent.h"
 #include "Exporter.h"
+#include "bundle/BundleExport.h"
+#include "bundle/LuaApiScan.h"
 #include "test/GameTests.h"
 #include "titleart/TitleArtExport.h"
 #include "titleart/fonts/WebFontDecode.h"
@@ -1386,6 +1389,8 @@ void editor::Exporter::runExport() {
             project->endGeneratedExport();
         }
     } generatedGuard(project);
+    // an export of this Exporter before (a bundle's) restricts nothing of this one
+    bundleCook.reset();
 
     if (project && !checkRootsPinned()) return;
 
@@ -1735,10 +1740,17 @@ void editor::Exporter::resolveShaderKeys() {
             } else {
                 // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
                 // keys and, where it is loaded, what its objects were loaded with and what its content needs
-                // now (a save writes no loaded state: Project::collectSavedShaderKeys)
-                project->collectBuildShaderKeys(keys, &deadForks);
+                // now (a save writes no loaded state: Project::collectSavedShaderKeys); the bundles'
+                // scenes alone when the build makes bundles (content-bundles R4)
+                project->collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr);
             }
-            keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+            if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
+                // what every build ships, the additions and the warm-up list are base's (R4)
+                ShaderVariantCollector::addDirectionalOnlyTwins(keys);
+                for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
+            } else {
+                keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+            }
             collected.set_value();
         } catch (...) {
             collected.set_exception(std::current_exception());
@@ -2949,6 +2961,15 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     shippedScenes.insert(involved.begin(), involved.end());
                 }
             }
+            // content-bundles R8, R11: the bundles' scenes, within a profile's list (spec 8: the
+            // profile applies first). No scene id is 0: it keeps the set from meaning "every scene"
+            if (imported && bundleCook) {
+                std::set<uint32_t> bundleScenes;
+                for (uint32_t id : bundleCook->scenes)
+                    if (shippedScenes.empty() || shippedScenes.count(id)) bundleScenes.insert(id);
+                if (bundleScenes.empty()) bundleScenes.insert(0);
+                shippedScenes = std::move(bundleScenes);
+            }
             // R12: nothing a shipped scene uses is excluded (a game would miss it at runtime)
             if (imported && !contentFilter.empty()) {
                 project->getAssetIndex().waitUntilReady();
@@ -2967,7 +2988,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 std::string cookError;
                 bool cooked = false;
                 project->withUnsavedPrefabStages([&]() {
-                    cooked = cook::SceneCooker::cookProject(project, cookedFiles, cookedPrefabs, cookError, shippedScenes.empty() ? nullptr : &shippedScenes);
+                    cooked = cook::SceneCooker::cookProject(project, cookedFiles, cookedPrefabs, cookError, shippedScenes.empty() ? nullptr : &shippedScenes,
+                                                            bundleCook ? &bundleCook->prefabGuids : nullptr);
                 });
                 if (!cooked) {
                     importError = "Cooking the scenes: " + cookError;
@@ -2988,6 +3010,26 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     const UIDocumentComponent& document = documents->getComponentFromIndex(d);
                     if (!document.filename.empty()) {
                         htmlUIDocuments.push_back({sceneProject.name, sceneProject.scene->getEntityName(documents->getEntity(d)), document.filename});
+                    }
+                }
+            }
+
+            // content-bundles R9, R21: the C++ script classes of the bundles' scenes, and the
+            // properties those scenes set on each attached Lua script (its pack key: lua/ and its path
+            // from the Lua root), with the kinds the scripts' declarations are read with
+            bundleScriptClasses.clear();
+            bundleSceneProperties.clear();
+            for (const auto& sceneProject : scenes) {
+                if (!bundleCook || !sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+                for (const SceneScriptSource& script : sceneProject.cppScripts)
+                    if (!script.className.empty()) bundleScriptClasses.insert(script.className);
+                auto components = sceneProject.scene->getComponentArray<ScriptComponent>();
+                for (size_t c = 0; c < components->size(); c++) {
+                    for (const ScriptEntry& entry : components->getComponentFromIndex(c).scripts) {
+                        if (entry.type != ScriptType::LUA || entry.path.path.empty()) continue;
+                        const std::string key = "lua/" + FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(entry.path.path).lexically_normal());
+                        std::map<std::string, std::string>& assigned = bundleSceneProperties[key];
+                        for (const ScriptProperty& property : entry.properties) assigned.emplace(property.name, scriptPropertyKind(property));
                     }
                 }
             }
@@ -3088,12 +3130,28 @@ bool editor::Exporter::loadAndCookAllScenes() {
             tileRulesKnown = false;
             if (imported) {
                 ModuleScan shipped = ModuleUsageDetector::collect(project);
-                // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it keeps
-                if (buildProfile) {
+                // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it
+                // keeps; and the content of the bundles a build ships, their prefabs among it
+                if (buildProfile || bundleCook) {
                     std::set<std::string> leftOutScenes;
                     for (const SceneProject& scene : scenes)
                         if (!shipsScene(scene.id)) leftOutScenes.insert("scene " + scene.name);
-                    auto excluded = [this](const ModuleSource& source) { return contentFilter.excludes(source.path); };
+                    if (bundleCook) {
+                        for (const PrefabSceneInfo& info : project->collectAllPrefabs())
+                            if (!bundleCook->prefabGuids.count(info.guid)) leftOutScenes.insert("prefab " + info.prefabPath.generic_string());
+                    }
+                    auto outsideBundles = [this](const std::string& path) {
+                        return bundleCook && !bundleCook->files.count(FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path).lexically_normal()));
+                    };
+                    auto dropOutside = [&outsideBundles](std::vector<std::string>& paths) {
+                        paths.erase(std::remove_if(paths.begin(), paths.end(), outsideBundles), paths.end());
+                    };
+                    dropOutside(shipped.cueClips);
+                    dropOutside(shipped.dialogues);
+                    dropOutside(shipped.visualEffects);
+                    auto excluded = [this, &outsideBundles](const ModuleSource& source) {
+                        return contentFilter.excludes(source.path) || outsideBundles(source.path);
+                    };
                     shipped.luaScripts.erase(std::remove_if(shipped.luaScripts.begin(), shipped.luaScripts.end(), excluded), shipped.luaScripts.end());
                     shipped.documents.erase(std::remove_if(shipped.documents.begin(), shipped.documents.end(), excluded), shipped.documents.end());
                     shipped.contents.erase(std::remove_if(shipped.contents.begin(), shipped.contents.end(),
@@ -3405,7 +3463,22 @@ bool editor::Exporter::writeAssetMap() {
 }
 
 bool editor::Exporter::writeDataAssetIndex() {
-    const DataAsset::Index index = DataAssets::buildIndex(project);
+    DataAsset::Index index = DataAssets::buildIndex(project);
+    // content-bundles R26: a bundle's index lists its own Data Assets, classes and enums (the
+    // player merges the indexes of the bundles it runs)
+    if (bundleCook) {
+        const AssetIndex::Roots roots = project->getAssetRoots();
+        auto shipped = [&](const std::string& root, const std::string& path) {
+            return !strippingPlan.outsideRestriction(root.empty() ? path : root + "/" + path);
+        };
+        for (auto it = index.classes.begin(); it != index.classes.end();) {
+            std::vector<std::string>& assets = it->second.assets;
+            assets.erase(std::remove_if(assets.begin(), assets.end(), [&](const std::string& asset) { return !shipped(roots.assetsDir, asset); }),
+                         assets.end());
+            it = assets.empty() && !shipped(roots.luaDir, it->second.module) ? index.classes.erase(it) : std::next(it);
+        }
+        for (auto it = index.enums.begin(); it != index.enums.end();) it = shipped(roots.luaDir, it->second) ? std::next(it) : index.enums.erase(it);
+    }
     // a class that does not ship leaves its assets without methods or defaults: the game cannot load them
     for (const auto& [name, info] : index.classes) {
         const fs::path module = project->getLuaPath() / FileUtils::pathFromUtf8(info.module);
@@ -3544,6 +3617,15 @@ bool editor::Exporter::writeTitleArtRuntime() {
         editor::getEditorHost().enqueueMainThreadTask([this, &plan, &prebaked, &fonts, &cooked3D, &cook3D, &settingsError, &settingsFailed, &done, first, assetsDst, &platforms, &families]() {
             if (first) {
                 plan = planTitleArtExport(project);
+                // content-bundles R8: the titles of the bundles' scenes and prefabs only
+                if (bundleCook) {
+                    auto outside = [this](const std::string& title) { return strippingPlan.outsideRestriction(title); };
+                    plan.instances.erase(std::remove_if(plan.instances.begin(), plan.instances.end(),
+                                                        [&](const TitleArtShippedInstance& instance) { return outside(instance.title); }),
+                                         plan.instances.end());
+                    for (std::set<std::string>* titles : {&plan.runtimeTitles, &plan.bakedTitles})
+                        for (auto it = titles->begin(); it != titles->end();) it = outside(*it) ? titles->erase(it) : std::next(it);
+                }
                 // the fonts first: the prebakes are keyed by the documents the player reads (relinked to the subsets)
                 fonts = shipTitleArtFonts(project, plan, assetsDst);
             }
@@ -3826,6 +3908,15 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
         setError("Cannot export: the Sprite Atlas " + gathered.error);
         return false;
     }
+    // content-bundles R8: the sheets and atlases of the bundles' textures only
+    if (bundleCook) {
+        const std::string assetsRoot = project->getAssetRoots().assetsDir;
+        auto outside = [&](const std::string& assetPath) { return strippingPlan.outsideRestriction(assetsRoot.empty() ? assetPath : assetsRoot + "/" + assetPath); };
+        for (auto it = gathered.sheets.begin(); it != gathered.sheets.end();) it = outside(it->first) ? gathered.sheets.erase(it) : std::next(it);
+        gathered.inputs.erase(std::remove_if(gathered.inputs.begin(), gathered.inputs.end(),
+                                             [&](const sprite::AtlasBuildInput& input) { return outside(input.atlasPath); }),
+                              gathered.inputs.end());
+    }
     textureSheetFiles = gathered.sheets;
     // what scripts and UI documents say (a texture a script loads by path ships whatever sprites do)
     std::vector<std::string> codeTexts;
@@ -3988,7 +4079,9 @@ bool editor::Exporter::cookTextures() {
 }
 
 bool editor::Exporter::writeLocalization() {
-    const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->getLocalizationSettings(), getExportProjectRoot() / "assets");
+    // content-bundles R48: a bundle carries its own String Tables and no others
+    const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->getLocalizationSettings(), getExportProjectRoot() / "assets",
+                                                           0, bundleCook ? &bundleCook->stringTables : nullptr);
     for (const std::string& line : cooked.warnings) {
         const size_t colon = line.find(": ");
         warn(colon == std::string::npos ? std::string("W-L10N") : line.substr(0, colon), colon == std::string::npos ? line : line.substr(colon + 2));
@@ -4038,7 +4131,13 @@ bool editor::Exporter::writeVisualEffects() {
 
 bool editor::Exporter::writeAudioImports() {
     std::vector<std::string> problems;
-    const std::map<std::string, ClipImportSettings> clips = AudioImportRegistry::collect(*project, problems);
+    std::map<std::string, ClipImportSettings> clips = AudioImportRegistry::collect(*project, problems);
+    // content-bundles R26: a bundle's index lists its own clips (the player merges the indexes)
+    if (bundleCook) {
+        const std::string assetsRoot = project->getAssetRoots().assetsDir;
+        for (auto it = clips.begin(); it != clips.end();)
+            it = strippingPlan.outsideRestriction(assetsRoot.empty() ? it->first : assetsRoot + "/" + it->first) ? clips.erase(it) : std::next(it);
+    }
     const std::string text = AudioImportRegistry::exportText(clips);
     for (const std::string& problem : problems) warn("W-AUDIO-IMPORT", "import settings not exported: " + problem);
     // Force To Mono: a shipped PCM or float WAV is rewritten mono from its source (the same bytes every
@@ -5041,6 +5140,8 @@ bool editor::Exporter::planAssetStripping() {
     editor::getEditorHost().enqueueMainThreadTask([this, &planned]() {
         try {
             strippingPlan = AssetStrippingPlan::make(*project);
+            // content-bundles R8, R11: a cook of bundles ships their files only, at every stage
+            if (bundleCook) strippingPlan.restrictTo(bundleCook->label(), bundleCook->files);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());
@@ -8337,6 +8438,8 @@ bool editor::Exporter::buildAndSaveShaders() {
     setProgress("Building shaders...", 0.6f);
 
     if (config.selectedShaderKeys.empty()) {
+        // a bundle whose scenes draw nothing ships no shader (base holds what every build ships)
+        if (bundleCook && !bundleCook->base) return true;
         setError("No shaders selected");
         return false;
     }
@@ -8456,7 +8559,8 @@ bool editor::Exporter::buildAndSaveShaders() {
     // the warm-up list of what this export built (spec S32 R11): a file next to the shaders, or an
     // entry ("warmup") of each shader header
     std::string warmupList;
-    if (project && settings->getShaderCreationSettings().includeInBuilds && loadShaderWarmup()) {
+    // (the warm-up list is base's: a bundle's would replace it, newest wins, R4)
+    if (project && settings->getShaderCreationSettings().includeInBuilds && (!bundleCook || bundleCook->base) && loadShaderWarmup()) {
         warmupList = ShaderWarmup::filteredString(std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()));
         if (config.shaderOutputFormat == ShaderOutputFormat::Header) {
             const std::string encoded = Base64::encode(reinterpret_cast<const unsigned char*>(warmupList.data()), warmupList.size());

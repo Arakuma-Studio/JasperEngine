@@ -13,6 +13,7 @@
 #include "Project.h"
 #include "util/BuildGlob.h"
 
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -43,11 +44,19 @@ namespace jasperengine::editor {
         static AssetStrippingPlan make(Project& project);
 
         bool referencedOnly() const { return settings.mode == AssetStrippingMode::ReferencedOnly; }
-        // "" when the file ships, else "unreferenced" or "excluded: <glob>"
+        // "" when the file ships, else "unreferenced", "excluded: <glob>" or "not in bundle '<name>'"
         std::string leftOutReason(const std::string& projectRelative) const;
         // a reference found after the closure (an FBX import's linked textures)
         void keep(const std::string& projectRelative);
         const std::set<std::string>& referenced() const { return kept; }
+
+        // content-bundles R8, R11: a build that ships bundles ships only their files (project-
+        // relative; a folder is kept while it holds one of them), whatever their type. Every stage
+        // that asks leftOutReason honours it, so no stage is forked for bundles.
+        void restrictTo(const std::string& bundles, std::set<std::string> files);
+        bool restricted() const { return restriction != nullptr; }
+        // true when a restriction leaves the file out
+        bool outsideRestriction(const std::string& projectRelative) const;
 
         // The file types Referenced Only may leave out: textures, models, audio, video, fonts,
         // materials, prefabs, UI documents and stylesheets, animation and particle assets, sprite
@@ -55,9 +64,14 @@ namespace jasperengine::editor {
         static bool isStrippable(const std::string& projectRelative, const std::string& assetsDir);
 
     private:
+        struct Restriction {
+            std::string bundles;
+            std::set<std::string> files;
+        };
         AssetStrippingSettings settings;
         std::string assetsDir;
         std::set<std::string> kept;
+        std::shared_ptr<const Restriction> restriction;
     };
 
 }

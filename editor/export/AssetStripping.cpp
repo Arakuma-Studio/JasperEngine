@@ -103,6 +103,7 @@ bool editor::AssetStrippingPlan::isStrippable(const std::string& projectRelative
 
 std::string editor::AssetStrippingPlan::leftOutReason(const std::string& projectRelative) const {
     if (const std::string* glob = buildglob::firstMatch(settings.exclude, projectRelative)) return "excluded: " + *glob;
+    if (outsideRestriction(projectRelative)) return "not in " + restriction->bundles;
     if (!referencedOnly() || kept.count(projectRelative) || !isStrippable(projectRelative, assetsDir)) return "";
     if (buildglob::firstMatch(settings.alwaysInclude, projectRelative)) return "";
     return "unreferenced";
@@ -110,6 +111,20 @@ std::string editor::AssetStrippingPlan::leftOutReason(const std::string& project
 
 void editor::AssetStrippingPlan::keep(const std::string& projectRelative) {
     kept.insert(projectRelative);
+}
+
+void editor::AssetStrippingPlan::restrictTo(const std::string& bundles, std::set<std::string> files) {
+    restriction = std::make_shared<const Restriction>(Restriction{bundles, std::move(files)});
+}
+
+bool editor::AssetStrippingPlan::outsideRestriction(const std::string& projectRelative) const {
+    if (!restriction) return false;
+    const std::set<std::string>& files = restriction->files;
+    if (files.count(projectRelative)) return false;
+    // a folder (a folder asset, a walk's directory) that holds one of the files
+    const std::string folder = projectRelative + "/";
+    const auto next = files.lower_bound(folder);
+    return next == files.end() || next->compare(0, folder.size(), folder) != 0;
 }
 
 editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {

@@ -418,7 +418,7 @@ std::vector<uint8_t> editor::cook::SceneCooker::cookPrefab(const std::filesystem
 }
 
 bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor::cook::CookedFileBytes>& files, std::vector<editor::cook::CookedPrefabInfo>& prefabs,
-                                    std::string& error, const std::set<uint32_t>* scenes) {
+                                    std::string& error, const std::set<uint32_t>* scenes, const std::set<std::string>* prefabGuids) {
     bool defaultSky = false;
     for (const SceneProject& sceneProject : project->getScenes()) {
         if (!sceneProject.inBuild) continue;   // opened without being listed (S98 REQ-28)
@@ -439,7 +439,7 @@ bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor
         files.push_back({"scenes/" + std::to_string(sceneProject.id) + ".jscn", std::move(bytes)});
     }
 
-    defaultSky = cookPrefabs(project, files, prefabs) || defaultSky;
+    defaultSky = cookPrefabs(project, files, prefabs, prefabGuids) || defaultSky;
     if (defaultSky) {
         for (CookedFileBytes& file : defaultSkyFiles()) files.push_back(std::move(file));
     }
@@ -447,7 +447,7 @@ bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor
 }
 
 bool editor::cook::SceneCooker::cookPrefabs(Project* project, std::vector<editor::cook::CookedFileBytes>& files,
-                                            std::vector<editor::cook::CookedPrefabInfo>& prefabs) {
+                                            std::vector<editor::cook::CookedPrefabInfo>& prefabs, const std::set<std::string>* prefabGuids) {
     // the build's prefabs from their baked instances, each named after its GUID: what else the
     // build holds (another prefab, a scene) never renames one, so content exported apart (a bundle)
     // names a prefab as the base game does
@@ -456,6 +456,7 @@ bool editor::cook::SceneCooker::cookPrefabs(Project* project, std::vector<editor
     const auto baked = project->bakePrefabsForExport();
     const std::vector<PrefabSceneInfo> all = project->collectAllPrefabs();
     for (size_t i = 0; i < all.size(); i++) {
+        if (prefabGuids && !prefabGuids->count(all[i].guid)) continue;
         std::filesystem::path noExtension = all[i].prefabPath;
         noExtension.replace_extension();
         CookedPrefabInfo info{all[i].guid, noExtension.generic_string(), "prefabs/" + all[i].guid + ".jpfb"};
