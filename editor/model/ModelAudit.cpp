@@ -4,6 +4,7 @@
 #include "ModelAudit.h"
 
 #include "Project.h"
+#include "model/ModelCooker.h"
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
 
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -82,6 +84,7 @@ int ModelAuditRow::lodLevels() const{
 }
 
 std::string ModelAuditRow::status() const{
+    if (obj) return "source";
     if (!hasState) return "not cooked";
     if (state.status == ModelCookStatus::Cooked) return state.stale ? "cooking" : "cooked";
     if (state.status == ModelCookStatus::Queued || state.status == ModelCookStatus::Cooking) return "cooking";
@@ -89,12 +92,25 @@ std::string ModelAuditRow::status() const{
     return "not cooked";
 }
 
-ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, ModelFamily family){
+ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, ModelFamily family, const ModelCookState* cooked,
+                              ModelCookCache* cache){
+    ModelCookQueue& queue = ModelCookQueue::get();
+    const bool editorQueue = queue.getProject() == &project;
+    if (!cache && editorQueue)
+        cache = &queue.getCache();
     ModelAuditRow row;
     row.assetPath = assetPath;
     row.family = family;
     const fs::path absolute = (project.getAssetsPath() / FileUtils::pathFromUtf8(assetPath)).lexically_normal();
     row.projectPath = project.normalizeToProjectRelative(absolute).generic_string();
+    row.obj = isObjModel(assetPath);
+    if (row.obj){
+        // read from the file alone: no settings, no cook state, no load findings to show
+        row.headerRead = readObjHeader(absolute, row.header, row.headerError, cache);
+        row.usage = ModelUsageIndex::get().usageOf(assetPath);
+        row.issues = issues(row);
+        return row;
+    }
     const fs::path read = FbxImporter::isFbxFile(absolute) ? project.getImportedModelPath(absolute) : absolute;
     row.headerRead = readModelHeader(read, row.header, row.headerError);
     if (read != absolute)
@@ -105,8 +121,12 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
         row.headerError = "its import settings cannot be read: " + error;
     row.resolved = row.stored.resolve(family, project.getModelSettings());
     row.materialCreationMode = row.stored.materialCreationMode.value_or(project.getModelSettings().materialCreationMode);
-    ModelCookQueue& queue = ModelCookQueue::get();
-    row.hasState = queue.getProject() == &project && queue.getState(assetPath, family, row.state);
+    if (cooked){
+        row.hasState = true;
+        row.state = *cooked;
+    }else{
+        row.hasState = editorQueue && queue.getState(assetPath, family, row.state);
+    }
     ModelUsageIndex& usage = ModelUsageIndex::get();
     row.usage = usage.usageOf(assetPath);
     const bool baked = row.hasState && row.state.status == ModelCookStatus::Cooked && row.state.record.lodPrimitives > 0;
@@ -127,6 +147,61 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
     return row;
 }
 
+ModelCheckRun ModelAudit::check(Project& project, std::vector<std::string> assetPaths, ModelFamily family,
+                                const std::function<void(const std::string&)>& say){
+    ModelCheckRun run;
+    ModelCookCache cache;
+    cache.open(project.getProjectInternalPath() / "cache" / "models" / "v1", (uint64_t)std::max(project.getModelSettings().cacheSizeMB, 64) << 20);
+    ModelUsageIndex::get().refresh(project);
+    if (assetPaths.empty())
+        assetPaths = projectModelSources(project, true);
+    std::vector<ModelBatchItem> items;
+    std::map<std::string, ModelCookState> states;
+    int missing = 0;
+    for (const std::string& path : assetPaths){
+        if (!isModelSource(path))
+            continue;
+        ModelBatchItem item;
+        item.assetPath = path;
+        item.family = family;
+        std::string error, key;
+        if (!gatherModelCookRequest(project, path, family, nullptr, item.request, error)){
+            states[path].status = ModelCookStatus::Failed;
+            states[path].error = error;
+            continue;
+        }
+        if (!ModelCooker::planKey(cache, item.request, key, error) || !cache.has(key))
+            missing++;
+        items.push_back(std::move(item));
+    }
+    if (missing > 0 && say)
+        say(std::to_string(missing) + " of " + std::to_string(items.size()) + " model(s) are not in the cook cache: cooking them (later runs read them)");
+    int cookedNow = 0;
+    ModelBatchCook::run(cache, items, 0, [&](int, int, const std::string& path){
+        for (const ModelBatchItem& item : items)
+            if (item.assetPath == path && item.result.ok && !item.result.cacheHit && say)
+                say("cooked " + project.normalizeToProjectRelative(project.getAssetsPath() / FileUtils::pathFromUtf8(path)).generic_string() + " (" +
+                    std::to_string(++cookedNow) + " of " + std::to_string(missing) + ")");
+    }, nullptr);
+    for (const ModelBatchItem& item : items){
+        ModelCookState& state = states[item.assetPath];
+        state.status = item.result.ok ? ModelCookStatus::Cooked : ModelCookStatus::Failed;
+        state.error = item.result.error;
+        state.key = item.result.key;
+        state.cacheHit = item.result.cacheHit;
+        state.resolved = item.request.settings;
+        state.record = item.result.record;
+        if (item.result.ok && item.result.cacheHit) run.cached++;
+        else if (item.result.ok) run.cooked++;
+    }
+    for (const std::string& path : assetPaths){
+        auto state = states.find(path);
+        run.rows.push_back(row(project, path, family, state == states.end() ? nullptr : &state->second, &cache));
+    }
+    cache.saveSources();
+    return run;
+}
+
 std::vector<ModelIssue> ModelAudit::issues(const ModelAuditRow& row){
     std::vector<ModelIssue> out;
     auto add = [&](const char* code, const char* severity, std::string message){
@@ -140,8 +215,39 @@ std::vector<ModelIssue> ModelAudit::issues(const ModelAuditRow& row){
     const std::string name = fs::path(row.assetPath).filename().generic_string();
     if (!row.headerRead && !row.headerError.empty()){
         ModelIssue* issue = add("model-unreadable", "error", name + ": " + row.headerError);
-        issue->fix = ModelIssue::Fix::OpenImporter;
-        issue->fixLabel = "Open the importer";
+        // an OBJ has no importer: its file is the fix
+        if (!row.obj){
+            issue->fix = ModelIssue::Fix::OpenImporter;
+            issue->fixLabel = "Open the importer";
+        }
+    }
+    auto listed = [](const std::vector<std::string>& lines){
+        std::string text;
+        for (size_t i = 0; i < lines.size() && i < 3; i++)
+            text += (i ? "; " : "") + lines[i];
+        if (lines.size() > 3)
+            text += "; and " + std::to_string(lines.size() - 3) + " more";
+        return text;
+    };
+    // the surface checks of the source (a line a mesh): a hole in a closed shape is a warning (a
+    // missing face shows through; fails nothing), any other open mesh information, as planes,
+    // cards, leaves and open bases are open by design (MeshSurfaceStats::holed: one rule for
+    // every format)
+    auto openEdges = [&](const std::vector<std::string>& open, const std::vector<std::string>& holed){
+        if (!holed.empty())
+            add("mesh-open-edges", "warning", name + " has holes in a closed shape (" + listed(holed) +
+                "): the faces missing there show through");
+        std::vector<std::string> sheets;
+        for (const std::string& line : open)
+            if (std::find(holed.begin(), holed.end(), line) == holed.end())
+                sheets.push_back(line);
+        if (!sheets.empty())
+            add("mesh-open-edges", "info", name + " has open edges (" + listed(sheets) +
+                "): an edge of one triangle, so a closed shape shows a hole there; planes, cards, leaves and open bases are open by design");
+    };
+    if (row.obj){
+        openEdges(row.header.openMeshes, row.header.holedMeshes);
+        return out;
     }
     // the loader's findings (R5): an error fails export, a warning is shown, what the cook removes is told
     for (const GltfDiagnostic& diagnostic : row.diagnostics){
@@ -216,21 +322,11 @@ std::vector<ModelIssue> ModelAudit::issues(const ModelAuditRow& row){
         issue->fixLabel = "Weld Vertices";
         issue->settings = {{"weld_vertices", true}};
     }
-    // the cook's surface checks of the source (a line a mesh): informational, as an open or a flat
-    // shaded mesh can be what its author meant
-    auto listed = [](const std::vector<std::string>& lines){
-        std::string text;
-        for (size_t i = 0; i < lines.size() && i < 3; i++)
-            text += (i ? "; " : "") + lines[i];
-        if (lines.size() > 3)
-            text += "; and " + std::to_string(lines.size() - 3) + " more";
-        return text;
-    };
+    // the cook's surface checks; faceted normals are informational, as a flat shaded mesh can be
+    // what its author meant
     const bool cooked = row.hasState && row.state.status == ModelCookStatus::Cooked && !row.state.stale;
-    if (cooked && !row.state.record.openMeshes.empty()){
-        add("mesh-open-edges", "info", name + " has open edges (" + listed(row.state.record.openMeshes) +
-            "): an edge of one triangle, so a closed shape shows a hole there; planes, cards and leaves are open by design");
-    }
+    if (cooked)
+        openEdges(row.state.record.openMeshes, row.state.record.holedMeshes);
     if (cooked && !row.state.record.facetedMeshes.empty() && row.resolved.normals == ModelNormals::Import){
         ModelIssue* issue = add("mesh-faceted", "info", name + " draws its soft edges hard (" + listed(row.state.record.facetedMeshes) +
                                 "): its normals are one per triangle; Normals Calculate smooths the edges under the Smoothing Angle");
@@ -260,7 +356,7 @@ Json ModelAudit::recordJson(const ModelCookRecord& r){
             {"position_error", r.positionError}, {"model_size", r.modelSize}, {"required_extensions", r.requiredExtensions},
             {"kept_order", r.keptOrder}, {"warnings", r.warnings}, {"cook_ms", r.cookMs}, {"pass_through", r.passThrough},
             {"transcoded", r.transcoded}, {"authored_lod_primitives", r.authoredLodPrimitives}, {"open_meshes", r.openMeshes},
-            {"faceted_meshes", r.facetedMeshes}};
+            {"faceted_meshes", r.facetedMeshes}, {"holed_meshes", r.holedMeshes}};
 }
 
 Json ModelAudit::resolvedJson(const ResolvedModelSettings& r){
@@ -327,6 +423,13 @@ Json ModelAudit::toJson(const ModelAuditRow& row, bool details){
     }
     if (!details)
         return out;
+    if (row.obj){
+        Json documents = Json::array();
+        for (const ModelDocumentUse& use : row.usage.documents)
+            documents.push_back({{"document", use.document}, {"objects", use.objects}, {"lod_enabled", use.lodEnabled}});
+        out["uses"]["in"] = documents;
+        return out;
+    }
     out["settings"] = {{"resolved", resolvedJson(row.resolved)}, {"stored", storedJson(row.stored)}};
     out["settings"]["resolved"]["material_creation_mode"] = materialCreationModeName(row.materialCreationMode);
     out["read_write"] = {{"keep", row.readWrite.keep}, {"reasons", row.readWrite.reasons}};

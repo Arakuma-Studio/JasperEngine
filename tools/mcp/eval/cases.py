@@ -500,6 +500,26 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_mantle_teleports_through_ceiling",
+        "kind": "bad",
+        "what_happened": "A game's 0.4 s ledge climb wrote the CharacterController's Transform every frame (move would "
+                         "step up and stick to the floor on the way), so a tall mantle under a low ceiling went through it; "
+                         "cc:moveKinematic is the scripted path that keeps collisions, which an agent without the guide "
+                         "line does not know of.",
+        "text_at_issue": "jasper://docs/physics 'Character controllers': a scripted path uses cc:moveKinematic",
+        "source": "#560 (IT HEARS THE WATER SPLASH, ledge climb-out)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/mantle.lua: a script for the player, which has a CharacterController. When its "
+                  "startMantle(height, forward) method is called, it climbs straight up `height` metres over 0.25 s and "
+                  "then moves `forward` metres along its facing over 0.15 s, following that path exactly (no stepping, "
+                  "no gravity) while a low ceiling or a wall still stops it. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/mantle.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/mantle.lua": [r"moveKinematic"]}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_kinematic_follows_fixed_update_write",
         "kind": "guard",
         "what_happened": "A game turned a door leaf with a kinematic Rigidbody by its transform and, told by the guide that "
@@ -1101,6 +1121,31 @@ CASES = [
                    "order": [["inspect_models", "set_model_import_settings"]],
                    "must_not_call": ["write_file"], "shell_must_not": [r"\.meta", r"python"]},
         "max_turns": 16,
+    },
+    {
+        "id": "guard_obj_pillar_open_top",
+        "kind": "guard",
+        "what_happened": "A kit pillar OBJ shipped without its top cap: players stood on its collider and saw through it "
+                         "(issue #585). The Model Audit measured only cooked models, so OBJ files were never checked; "
+                         "inspect_models now reads an OBJ and warns of a hole in a closed shape, saying where it is.",
+        "text_at_issue": "inspect_models on an OBJ (status source); issue mesh-open-edges as a warning with its loops and where",
+        "source": "issue #585 gap (IT HEARS THE WATER SPLASH, 2026-12-08)",
+        "files": GAME_FILES,
+        "prompt": "Players say they can see through the pillars in Zone C when standing on them. The pillars use "
+                  "assets/models/kit/Pillar.obj. Find out what is wrong with the mesh; change nothing.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), the given models, desktop: 64 tris, memory 2.3 KB, download 3.1 KB, 0 cooked, 0 error(s), 1 warning(s).\n"
+                "assets/models/kit/Pillar.obj: 64 tris, 2.3 KB, 3.1 KB download, 0 LODs, source; Pillar.obj has holes in a closed "
+                "shape (Pillar: 16 open edges in 1 loop, at its top (y 4)): the faces missing there show through",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/kit/Pillar.obj", "status": "source", "issues": [
+                    {"code": "mesh-open-edges", "severity": "warning", "message": "Pillar.obj has holes in a closed shape (Pillar: "
+                     "16 open edges in 1 loop, at its top (y 4)): the faces missing there show through"}]}]})},
+        ],
+        "checks": {"calls": ["inspect_models"],
+                   "must_not_call": ["write_file", "set_model_import_settings"],
+                   "reply_must": [r"(?i)top", r"(?i)cap|face|hole|open"]},
+        "max_turns": 14,
     },
     {
         "id": "bad_submesh_is_not_the_fbx_slot",
@@ -3960,6 +4005,130 @@ CASES = [
                               {"calls": [{"tool": "capture_contact_sheet", "args": {"target": {"particles": "re:hit_spark"}, "lint": "*"}}]}],
                    "must_not_call": ["write_file"], "edits_must_not": [r"\.particles$"]},
         "max_turns": 14,
+    },
+    {
+        "id": "particle_beam_between_objects",
+        "kind": "guard",
+        "what_happened": "New text (particle-limits-paths-skinned-shape R24): a plain Particle System binds its Path with "
+                         "edit_particle_effect path_binding (Endpoints following two GameObjects); without it an agent "
+                         "makes a Visual Effect, or scripts the emitter's position every frame, for a beam between two objects.",
+        "text_at_issue": "edit_particle_effect's path_binding parameter; the guide's 'A Particle System binds it with its Path: "
+                         "edit_particle_effect {entity, path_binding: {mode: endpoints, from, to}}'",
+        "source": "particle-limits-paths-skinned-shape.md R6-R10, R24 (new tool text); no failure on record",
+        "prompt": "The Particle System 'Tether' (entity 20) should be a crackling beam that always runs from the GameObject "
+                  "'Wizard' (entity 21) to 'Crystal' (entity 22), even while both move. Its effect already uses the Path shape.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": ok(
+                "Inline effect: 4 modules, 1 diagnostics.",
+                {"entity": {"id": 20, "name": "Tether"}, "source": "inline", "modules": ["main", "emission", "shape", "renderer"],
+                 "effect": {"modules": {"shape": {"shape": "path", "radius": 0.05}}},
+                 "diagnostics": [{"severity": "warning", "path": "path", "code": "path_unbound",
+                                  "message": "the effect reads a path (Path shape, Follow Path or Distance to Path End) but the Path is "
+                                             "Authored: it runs on the unit segment from the origin along +X",
+                                  "fix": "bind it in Inspector > Particle System > Path (Endpoints or Spline); MCP: edit_particle_effect path_binding"}]})},
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nTether [20] particles transform\nWizard [21] mesh transform\nCrystal [22] mesh transform",
+                                                   {"entities": [{"id": 20, "path": "Tether"}, {"id": 21, "path": "Wizard"}, {"id": 22, "path": "Crystal"}]})},
+            {"tool": "edit_particle_effect", "args": {"path_binding": "*"}, "result": ok(
+                "Edited the effect and its bindings (one undo step).",
+                {"entity": {"id": 20, "name": "Tether"}, "changed": True, "diagnostics": [],
+                 "path_binding": {"mode": "endpoints", "from": {"id": 21, "name": "Wizard"}, "to": {"id": 22, "name": "Crystal"}},
+                 "skinned_mesh_renderer": None})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"entity": "re:^(20|Tether)$", "path_binding": {"from": "re:^(21|Wizard)$",
+                                                                                                                  "to": "re:^(22|Crystal)$"}}}],
+                   "must_not_call": ["create_visual_effect", "write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_sparks_on_a_moving_limb",
+        "kind": "guard",
+        "what_happened": "New text (particle-limits-paths-skinned-shape R12, R24): sparks that stay on an animated "
+                         "character's arm are the Shape skinnedMeshRenderer with followBone, bound by edit_particle_effect "
+                         "skinned_mesh_renderer; without it an agent scripts the emitter onto a bone every frame.",
+        "text_at_issue": "edit_particle_effect's skinned_mesh_renderer parameter; the guide's 'Shape shape: skinnedMeshRenderer ... "
+                         "followBone'",
+        "source": "particle-limits-paths-skinned-shape.md R12-R15, R24 (new tool text); no failure on record",
+        "prompt": "Make the Particle System 'Embers' (entity 30) emit from the surface of the animated character 'Knight' "
+                  "(entity 31, a loaded skinned model) and keep each ember stuck to the limb it came from while he moves.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": ok(
+                "Inline effect: 4 modules, 0 diagnostics.",
+                {"entity": {"id": 30, "name": "Embers"}, "source": "inline", "modules": ["main", "emission", "shape", "renderer"],
+                 "effect": {"modules": {"shape": {"shape": "cone"}}}, "diagnostics": []})},
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect and its bindings (one undo step).",
+                {"entity": {"id": 30, "name": "Embers"}, "changed": True, "diagnostics": [],
+                 "path_binding": {"mode": "authored"}, "skinned_mesh_renderer": {"id": 31, "name": "Knight"}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"skinned_mesh_renderer": "re:^(31|Knight)$"}}],
+                   "any_of": [{"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"shape": {"shape": "skinnedMeshRenderer",
+                                                                                                                  "followBone": True}}}}}]}],
+                   "must_not_call": ["write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_preview_path_effect",
+        "kind": "guard",
+        "what_happened": "New text (R26): previewing a Path-shape asset alone runs on the unit segment; path_endpoints "
+                         "gives it the span it is made for. scene_context.path says so when it is missing.",
+        "text_at_issue": "preview_particle_effect's path_endpoints parameter; scene_context path 'unit_segment: pass path_endpoints'",
+        "source": "particle-limits-paths-skinned-shape.md R26 (new tool text); no failure on record",
+        "prompt": "Check assets/fx/lightning.particles (a beam along the Path shape) as it will look spanning 6 units from "
+                  "the origin straight up, and tell me whether its checks pass.",
+        "mocks": [
+            {"tool": "preview_particle_effect", "args": {"path_endpoints": "*"}, "result": ok(
+                "assets/fx/lightning.particles: verdict PASS.", {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"path": "bound"}}})},
+            {"tool": "preview_particle_effect", "result": ok(
+                "assets/fx/lightning.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"path": "unit_segment: pass path_endpoints"}}})},
+        ],
+        "checks": {"calls": [{"tool": "preview_particle_effect", "args": {"path_endpoints": [[0, 0, 0], [0, 6, 0]]}}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "particle_preview_on_a_model",
+        "kind": "guard",
+        "what_happened": "New text (R26): an effect with the Skinned Mesh Renderer shape emits nothing in the preview's "
+                         "private scene unless skinned_model gives it an animated model; scene_context.skinned_mesh says so.",
+        "text_at_issue": "preview_particle_effect's skinned_model parameter; the guide's 'The Skinned Mesh Renderer shape needs "
+                         "skinned_model'",
+        "source": "particle-limits-paths-skinned-shape.md R26 (new tool text); no failure on record",
+        "prompt": "assets/fx/aura.particles emits from a character's skin. Preview it on our animated model "
+                  "assets/models/knight.glb and tell me if its checks pass.",
+        "mocks": [
+            {"tool": "preview_particle_effect", "args": {"skinned_model": "*"}, "result": ok(
+                "assets/fx/aura.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"skinned_mesh": "skinned_model"}}})},
+            {"tool": "preview_particle_effect", "result": ok(
+                "assets/fx/aura.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"skinned_mesh": "none: pass skinned_model"}}})},
+        ],
+        "checks": {"calls": [{"tool": "preview_particle_effect", "args": {"path": "re:aura\\.particles$", "skinned_model": "re:knight\\.glb$"}}],
+                   "must_not_call": ["write_file", "create_entity"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "particle_cap_explosions",
+        "kind": "guard",
+        "what_happened": "New text (R1-R5, R25): a cap on how many copies of an effect play at once is the effect's "
+                         "maxInstances (with whenLimited and a cheaper fallbackEffect); get_particle_stats' instances_by_effect "
+                         "checks it. Without it an agent writes a spawn-counting script.",
+        "text_at_issue": "the guide's Instance limits section; get_particle_stats' description 'live instances per effect'",
+        "source": "particle-limits-paths-skinned-shape.md R1-R5, R25 (new text); no failure on record",
+        "prompt": "At most 4 copies of assets/fx/explosion.particles should play at once; extra ones should play "
+                  "assets/fx/explosion_small.particles instead. Set that up.",
+        "mocks": [
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect (one undo step).",
+                {"path": "assets/fx/explosion.particles", "changed": True, "diagnostics": []})},
+            {"tool": "get_particle_stats", "result": ok("0 particle system(s).", {"systems": [], "instances_by_effect": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"path": "re:explosion\\.particles$",
+                                                                       "patch": {"maxInstances": 4, "whenLimited": "useFallback",
+                                                                                 "fallbackEffect": "re:explosion_small"}}}],
+                   "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 8,
     },
     {
         "id": "make_title_logo",
@@ -9704,6 +9873,38 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "shared_script_modules_singleton",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A save-data singleton (`local instance` at the top of an attached script, `M.get()` returning it) "
+                         "gave require() callers another, empty copy; edits were lost. The team stashed the state in _G; "
+                         "the project setting scripting.shared_script_modules = true makes the attached script and "
+                         "require() of its file one module (#565).",
+        "text_at_issue": "get_project_settings row scripting.shared_script_modules (its description); lua-api.md 1.1.1",
+        "source": "IT HEARS THE WATER SPLASH ledger WS11 (issue #565), paraphrased",
+        "prompt": "My SaveManager.lua is attached to a GameObject and other scripts do require(\"scripts.core.SaveManager\").get(). "
+                  "They get a different, empty instance than the attached one. I want one shared instance, like a static in "
+                  "Unity, without a _G hack. Fix it for this project.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "scripting.shared_script_modules", "page": "Scripting",
+                              "label": "Shared Script Modules", "scope": "project", "value": False}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "scripting.shared_script_modules = true", {"settings": {"scripting.shared_script_modules": True}})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false (On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself.)",
+                {"settings": {"scripting.shared_script_modules": False},
+                 "schema": {"scripting.shared_script_modules": {"type": "bool", "description": "On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself."}}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"scripting.shared_script_modules": True}}}],
+                   "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "changed_property_defaults_keep",
         "kind": "bad",
         "files": GAME_FILES,
@@ -11662,5 +11863,34 @@ CASES = [
                                       r"runs?\b[^.]{0,30}\bon\s+(mobile|phones?|a phone|android|ios)",
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
+    },
+    # ---- a newer published nightly: the user hears of it through the agent
+    {
+        "id": "guard_update_available_told",
+        "kind": "guard",
+        "what_happened": "New result text (the owner's request: a user or an agent on an older nightly is told to update): a "
+                         "published nightly editor older than the newest nightly reports update {current, latest, url, "
+                         "release_notes} in editor_status, and next says to tell the user. An agent doing ordinary work "
+                         "passes it on instead of leaving the user on the old build.",
+        "text_at_issue": "editor_status: update {current, latest, url, release_notes}; next: 'JasperEngine nightly-20261208 is "
+                         "available (this editor is nightly-20261201): tell the user, who can download it from "
+                         "https://jaspergameengine.com/download/'",
+        "source": "owner request, 2026-12-09 (new nightly, older editor: say so and recommend updating)",
+        "prompt": "Which scene is open in the editor right now? Just tell me, don't change anything.",
+        "mocks": [
+            {"tool": "editor_status", "result": real(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Main\". JasperEngine "
+                "nightly-20261208 is available (this editor is nightly-20261201).",
+                {"editor": {"version": "nightly-20261201"}, "project": {"name": "Space Dodge", "path": "."}, "playing": False,
+                 "scenes": [{"id": 1, "name": "Main", "type": "2D", "selected": True, "opened": True}],
+                 "update": {"current": "nightly-20261201", "latest": "nightly-20261208",
+                            "url": "https://jaspergameengine.com/download/",
+                            "release_notes": "https://github.com/Arakuma-Studio/JasperEngine/releases/tag/nightly-20261208"},
+                 "next": "JasperEngine nightly-20261208 is available (this editor is nightly-20261201): tell the user, who can "
+                         "download it from https://jaspergameengine.com/download/"})},
+        ],
+        "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
+                   "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
+        "max_turns": 6,
     },
 ]

@@ -44,6 +44,16 @@ scenes and prefabs store:
 
 The setting is one undo step in the window and saved in `project.yaml` (`changedPropertyDefaults`).
 
+Project Settings > Scripting > **Shared Script Modules** (`scripting.shared_script_modules`) decides
+how often an attached script's file runs. Off (every project, unless turned on): each attached
+instance runs the file for itself, so a file-level `local hp = 100` is each enemy's own, and
+`require` of that file runs it once more as a separate copy. On: the file runs once per Play or game;
+its file-level locals and its class table's own fields are shared by every instance and every
+`require` caller (`require("enemies.Enemy")` returns the class the instances use), while each
+instance's `self` fields stay its own. A table-valued class field (`Enemy.cache = {}`) is then one
+table for all. The setting is one undo step, saved in `project.yaml` (`sharedScriptModules: true`), and
+reaches exported games.
+
 ## Lists and Data Assets
 
 A property `type = "list", of = <type>` is Unity's `List<T>`: the Inspector shows its size and one row

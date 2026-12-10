@@ -598,6 +598,9 @@ def launch_spec(scratch: Scratch, *, create: bool = False, name: str = "Scratch"
     # a created project keeps the flat layout (assets and scripts at its root) the tests are written
     # against; a new project's real layout (assets/, scripts/) is tested with env {"...": "0"}
     env.setdefault("JASPER_TEST_FLAT_NEW_PROJECT", "1")
+    # no test editor asks GitHub for a newer nightly (editor/util/UpdateCheck.h); test_update_notice.py
+    # turns it on with a recorded answer
+    env.setdefault("JASPER_NO_UPDATE_CHECK", "1")
     # test-only widget locator (editor/util/UIProbe.h): the editor writes the rectangles of the
     # widgets it names there (Editor.ui_rect)
     if ui_probe:

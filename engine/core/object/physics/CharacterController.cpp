@@ -26,9 +26,14 @@ bool CharacterController::isValid() const{
     return scene && scene->findComponent<CharacterControllerComponent>(entity) != nullptr;
 }
 
-int CharacterController::move(const Vector3& motion){
+int CharacterController::move(const Vector3& motion, Vector3* remaining){
     component();
-    return scene->getSystem<PhysicsSystem>()->moveCharacter(entity, motion);
+    return scene->getSystem<PhysicsSystem>()->moveCharacter(entity, motion, remaining);
+}
+
+int CharacterController::moveKinematic(const Vector3& motion, Vector3* remaining){
+    component();
+    return scene->getSystem<PhysicsSystem>()->moveCharacterKinematic(entity, motion, remaining);
 }
 
 bool CharacterController::simpleMove(const Vector3& speed){
