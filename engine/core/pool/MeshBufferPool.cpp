@@ -171,7 +171,8 @@ bool MeshBufferPool::createRender(Buffer& buffer){
 }
 
 bool MeshBufferPool::holdsSource(const BufferRender& render, const Buffer& buffer){
-    if (!render.shared || !isShareable(buffer))
+    // (one of a lost render context holds nothing: its handle may name another buffer now)
+    if (!render.shared || render.shared->context != SystemRender::getContextId() || !isShareable(buffer))
         return false;
     const GpuBufferShareKey& key = render.shared->key;
     if (!buffer.hasShareSource()){

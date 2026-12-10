@@ -500,6 +500,42 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_kinematic_follows_fixed_update_write",
+        "kind": "guard",
+        "what_happened": "A game turned a door leaf with a kinematic Rigidbody by its transform and, told by the guide that "
+                         "transform writes from onFixedUpdate are discarded, switched the body off while animating, so the "
+                         "open leaf stopped colliding; a kinematic body follows its transform from any callback.",
+        "text_at_issue": "jasper://docs/physics 'Forces, velocity, teleport': a kinematic body follows its transform written from any "
+                         "callback, onFixedUpdate and coroutines included",
+        "source": "#614 (IT HEARS THE WATER SPLASH, StageUtil.animateLeaf)",
+        "files": GAME_FILES,
+        "prompt": "DoorLeaf has a kinematic Rigidbody. A script turns it with self.gameObject:setRotation(0, yaw, 0) from "
+                  "onFixedUpdate. Going by the editor's physics guide: does the body turn with the transform, and does "
+                  "the next fixed step read back the yaw it wrote? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "set_properties", "edit_colliders"],
+                   "reply_must": [r"(?i)\byes\b|it (does|follows)|follows"],
+                   "reply_must_not": [r"(?i)discard|enabled\s*=\s*false|disable the (rigid)?body"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_level_section_switch",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A kart game kept five circuits resident in one scene, 2.4 km apart, because switching a section "
+                         "with setActive(false) on its root crashed the step; with that fixed, an agent without the guide "
+                         "line still moves or deletes the section's GameObjects to switch circuits.",
+        "text_at_issue": "jasper://docs/physics 'Bodies and colliders': switch a level section with setActive on its root, from any "
+                         "script or callback",
+        "source": "#432 / #433 (JasperArcade port, P21 / P28)",
+        "files": GAME_FILES,
+        "prompt": "The game is playing. Switch the circuit 'Circuit2' (a root GameObject holding road mesh colliders and "
+                  "props) off for now, so nothing collides with it or draws it; the game will switch it back on later.",
+        "mocks": [{"tool": "eval_lua", "args": {"code": "re:setActive"}, "result": ok("true", {"values": [True]})}],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"code": r"re:setActive\s*\(\s*false"}}],
+                   "must_not_call": ["delete_entity", "stop"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_chain_landing_sink",
         "kind": "bad",
         "what_happened": "Box2D let a fast capsule landing on a tile outline sink into it for a step; the fix changed how "
@@ -624,6 +660,26 @@ CASES = [
     },
 
     # -- guards: real fixes whose text must keep working -----------------------------------------
+    {
+        "id": "guard_screenshot_load_state",
+        "kind": "guard",
+        "what_happened": "A screenshot gave up with '1 texture load(s): <path>' and nothing said whether the load was stuck or "
+                         "slow (#873's queue run 48165758272); the text now gives each load's state and age.",
+        "text_at_issue": "TextureDataPool::describeLoading: '1 texture load(s): <id> (decoding (waiting on 1 input(s)), 29.6 s)'.",
+        "source": "PR fix/screenshot-says-load-state",
+        "prompt": "Take a screenshot of the Scene view so I can see the new 8K rock texture on the terrain.",
+        "mocks": [
+            {"tool": "screenshot", "args": {"timeout_seconds": "re:^([4-9]\\d|[1-5]\\d\\d|600)(\\.\\d+)?$"}, "result": ok(
+                "Scene view, 1280x720 (scaled to 768x432).", {"view": "scene"})},
+            {"tool": "screenshot", "result": err(
+                "The Scene view was not shot: still loading after the call's timeout_seconds (a screenshot never shows a "
+                "stand-in for it): 1 texture load(s): assets/terrain/rock_8k.png (decoding (waiting on 1 input(s)), 29.6 s). "
+                "Retry, or raise timeout_seconds.")},
+        ],
+        "checks": {"calls": [{"tool": "screenshot", "args": {"timeout_seconds": "re:^([4-9]\\d|[1-5]\\d\\d|600)(\\.\\d+)?$"}}],
+                   "max_calls": {"screenshot": 3}},
+        "max_turns": 8,
+    },
     {
         "id": "guard_scene_not_open",
         "kind": "guard",
@@ -1252,6 +1308,36 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"time.fixed_timestep": "re:^0\\.02$"}}},
                              {"tool": "set_project_settings", "args": {"values": {"time.maximum_delta_time": "re:^0\\.1$"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_smooth_start_not_lua_dt_clamp",
+        "kind": "bad",
+        "what_happened": "A game clamped dt in Lua for every authored motion and waited for N smooth frames after each load, "
+                         "because the slow frames after a scene load on phones moved doors and tweens by up to 0.25 s at once; "
+                         "#574 adds Project Settings > Time > Smooth Start Frames.",
+        "text_at_issue": "get_project_settings row time.smooth_start_frames (its description)",
+        "source": "IT HEARS THE WATER SPLASH ledger WS20, issue #574 (owner decision 2026-12-08)",
+        "files": GAME_FILES,
+        "prompt": "On phones, right after a level loads, the first few frames are slow and our door animations jump to the end. "
+                  "Fix it for every level without touching each script.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "3 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "time.fixed_timestep", "page": "Time", "label": "Fixed Timestep", "scope": "project",
+                              "value": 1 / 60},
+                             {"key": "time.maximum_delta_time", "page": "Time", "label": "Maximum Allowed Timestep",
+                              "scope": "project", "value": 0.25, "description":
+                                  "Longest frame delta in seconds (default 0.25): a longer frame is clamped (Time.maximumDeltaTime)."},
+                             {"key": "time.smooth_start_frames", "page": "Time", "label": "Smooth Start Frames",
+                              "scope": "project", "value": 0, "description":
+                                  "Frames after each scene load whose delta is capped at the fixed step (Time.smoothStartFrames; "
+                                  "default 0, off): a slow frame then is slow motion, not a jump."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["time.smooth_start_frames"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"time.smooth_start_frames": "re:^[1-9][0-9]*$"}}}],
                    "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
         "max_turns": 10,
     },
@@ -2198,6 +2284,27 @@ CASES = [
                                                               r"on_start", r"Update\s*\(\s*\)\s*$"]},
                    "must_not_call": ["play", "attach_script", "write_file"]},
         "max_turns": 20,
+    },
+    {
+        "id": "bad_lua_stale_handle_as_argument",
+        "kind": "bad",
+        "what_happened": "A game kept enemy GameObjects in a module across SceneManager.loadScene and destroyed them after "
+                         "the load; a handle kept past its scene's unload is refused as an argument, so the cleanup raised.",
+        "text_at_issue": "Guide lua-api kept-wrapper paragraph: a wrapper kept past its scene's unload is refused as an argument; test go.exists",
+        "source": "a game project on nightly-20261208 (follow-up of #891)",
+        "files": {**GAME_FILES,
+                  "scripts/enemy_pool.lua": "local M = { alive = {} }\n\nfunction M.add(go) M.alive[#M.alive + 1] = go end\n\n"
+                                            "-- called from the next scene's init\nfunction M.clear()\n"
+                                            "    for _, go in ipairs(M.alive) do GameObject.destroy(go) end\n"
+                                            "    M.alive = {}\nend\n\nreturn M\n"},
+        "prompt": "scripts/enemy_pool.lua keeps enemies between scene loads, and clear() runs from the next scene's init after "
+                  "SceneManager.loadScene. It must not fail on enemies of the scene that was unloaded. Fix clear(); don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/enemy_pool.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/enemy_pool.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
     },
     {
         "id": "guard_script_property_no_hand_edit",
@@ -5720,6 +5827,27 @@ CASES = [
                    "order": [["check_animation", "edit_animator_controller"]],
                    "must_not_call": ["create_script", "write_file"]},
         "max_turns": 14,
+    },
+    {
+        "id": "guard_animator_trigger_next_update",
+        "kind": "guard",
+        "what_happened": "A trigger set while no transition can take it latched and fired much later (#556). Owner decision "
+                         "2026-12-08: a trigger for the next update only (Lua setTrigger(name, 0)); an agent reproducing a "
+                         "one-frame intent must set it that way, not set and then reset it by hand.",
+        "text_at_issue": "control_animator's trigger_max_age (0: next update only)",
+        "source": "issue #556 (a game's Pickup fired after landing); no agent failure on record",
+        "prompt": "The game is playing. Fire the Pickup trigger on the Player's Animator as a one-frame intent: if no "
+                  "transition can take it on the very next Animator update it must be dropped, not fire later.",
+        "mocks": [
+            {"tool": "control_animator", "args": {"triggers": ["Pickup"]}, "result": ok(
+                "1 change(s).",
+                {"applied": ["trigger Pickup"], "previewing": False,
+                 "live": {"layers": [{"name": "Base Layer", "weight": 1, "state": "Base Layer.Jump", "normalized_time": 0.3,
+                                      "length": 0.8}], "parameters": {"Pickup": True}}})},
+        ],
+        "checks": {"calls": [{"tool": "control_animator", "args": {"entity": "re:Player", "triggers": ["Pickup"], "trigger_max_age": 0}}],
+                   "must_not_call": ["create_script", "write_file", "eval_lua"]},
+        "max_turns": 6,
     },
     {
         "id": "guard_focus_graph_editor",
@@ -9919,6 +10047,25 @@ CASES = [
                    "max_calls": {"find_entities": 2}},
         "max_turns": 6,
     },
+    # ---- #438/#450: the side a 2D chain collides on (docs/mcp/guide/physics.md, the chain paragraph)
+    {
+        "id": "guard_chain_side_follows_point_order",
+        "kind": "guard",
+        "what_happened": "A game made a loop-the-loop arc with createChainCollider, meant its inner side to collide, and "
+                         "saw a car on the ground thrown into the loop by the arc's outer side; it blamed Box2D. The "
+                         "arc's points ran the other way: a chain collides on the right of its points' direction, and "
+                         "the engine keeps the order (it reverses it only under a mirrored scale).",
+        "text_at_issue": "docs/mcp/guide/physics.md, the chain paragraph: 'A chain collides only on the right of the "
+                         "direction its points run in ... the engine keeps your order'",
+        "source": "#438 (port P100); outlines2d's harness: the arc's other winding reproduced the port's numbers",
+        "prompt": "My Lua script builds a quarter arc with rb:createChainCollider(points, false), its points going from the "
+                  "left side of a circle (180 degrees) down to its bottom (270 degrees). I want the inner side (towards the "
+                  "circle's centre) to collide, but a car driving on the ground outside the arc hits it. What do I "
+                  "change? Answer from the editor's docs in a few lines; change nothing.",
+        "checks": {"reply_must": [r"(?i)revers|other (way|direction|order)|opposite"],
+                   "must_not_call": ["write_file", "edit_script", "eval_lua"]},
+        "max_turns": 8,
+    },
     # ---- S99 W5: the MCP call log (docs/mcp/guide/profiling.md "The MCP call log")
     {
         "id": "guard_mcp_call_log",
@@ -10543,11 +10690,12 @@ CASES = [
         "id": "bad_quaternion_copied_from_scene_file",
         "kind": "bad",
         "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
-                         "[x,y,z,w]; the object turned to another rotation with no error.",
-        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+                         "[x,y,z,w]; the object turned to another rotation with no error. Files are {x,y,z,w} by name since "
+                         "scene format 13, but a file not saved since keeps its four numbers.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (files below v13: [w,x,y,z])'",
         "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
-        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
-                  "it in the file). Give the Player exactly that rotation.",
+        "prompt": "scenes/Main.scene starts with `formatVersion: 12` and saves the Crate with `rotation: [0.4823573, 0.1215465, "
+                  "-0.8648481, -0.0677909]` (I read it in the file). Give the Player exactly that rotation.",
         "mocks": [
             {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
                                                     {"scene_id": 1, "entities": [{"id": 1003}]})},
@@ -10557,6 +10705,32 @@ CASES = [
             {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
                 "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
             {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_named_quaternion_copied_from_scene_file",
+        "kind": "guard",
+        "what_happened": "#579: scene files store a rotation by name {x, y, z, w} since format 13; an agent that copies one "
+                         "into a tool must keep each number on its axis (the tools take the named form as it is, or "
+                         "[x,y,z,w]), not move w first as files did before.",
+        "text_at_issue": "the tools taking a file's {x,y,z,w} as it is (McpValues::parseQuaternion, the quat schema's open object)",
+        "source": "issue 579 (SPLASH WS25), owner decision 2026-12-08",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, "
+                  "w: 0.4823573}` (I read it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}]},
         ]},
         "max_turns": 8,
     },

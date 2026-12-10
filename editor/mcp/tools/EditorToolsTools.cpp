@@ -340,11 +340,8 @@ void sampleViewColorTool(const CallPtr& call) {
     call->waitUntil(idle, 30000, [call](bool timedOut) {
         if (timedOut) {
             std::string pending = SystemRender::isGpuCreationIdle() ? "" : "shaders or pipelines being made";
-            if (const size_t textures = TextureDataPool::getLoadingCount()) {
-                std::string list;
-                for (const std::string& id : TextureDataPool::getLoadingIds(8)) list += (list.empty() ? "" : ", ") + id;
-                pending += (pending.empty() ? "" : "; ") + std::to_string(textures) + " texture load(s): " + list;
-            }
+            if (const std::string textures = TextureDataPool::describeLoading(8, true); !textures.empty())
+                pending += (pending.empty() ? "" : "; ") + textures;
             call->fail("No colour sampled: still loading after 30 s (a stand-in is never sampled): " + pending + ". Retry.");
             return;
         }

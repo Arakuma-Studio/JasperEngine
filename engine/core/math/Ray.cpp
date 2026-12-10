@@ -327,6 +327,9 @@ RayReturn Ray::intersects(const Sphere& sphere) const{
 
 #ifdef JASPERENGINE_PHYSICS_2D
 RayReturn Ray::intersects(const Rigidbody2D& body) const{
+    if (Scene* scene = body.getScene()){
+        scene->getSystem<PhysicsSystem>()->prepareQueries2D();
+    }
     Rigidbody2DComponent& bodycomp = body.getComponent<Rigidbody2DComponent>();
 
     if (!b2Body_IsValid(bodycomp.body)){
@@ -380,6 +383,9 @@ RayReturn Ray::intersects(const Rigidbody2D& body) const{
 }
 
 RayReturn Ray::intersects(const Rigidbody2D& body, size_t shape) const{
+    if (Scene* scene = body.getScene()){
+        scene->getSystem<PhysicsSystem>()->prepareQueries2D();
+    }
     Rigidbody2DComponent& bodycomp = body.getComponent<Rigidbody2DComponent>();
 
     if (!findCollider2D(bodycomp, (int)shape)){
@@ -589,6 +595,7 @@ RayReturn Ray::cast(Scene* scene, RayFilter raytest, int broadPhaseLayer3D, bool
 #ifdef JASPERENGINE_PHYSICS_2D
     if (raytest == RayFilter::BODY_2D){
         std::shared_ptr<PhysicsSystem> physicsSystem = scene->getSystem<PhysicsSystem>();
+        physicsSystem->prepareQueries2D();
         b2WorldId world = physicsSystem->getWorld2D();
 
         // The Box2D world is created lazily; with no 2D bodies in the scene there is nothing to hit.

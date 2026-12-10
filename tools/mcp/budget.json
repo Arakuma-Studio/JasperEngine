@@ -108,6 +108,10 @@
             "limit": 1617,
             "reason": "input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
+        "control_animator": {
+            "limit": 1547,
+            "reason": "#556 (owner decision 2026-12-08): trigger_max_age (0: a trigger for the next update only) on the tool that sets triggers, instead of a tool of its own; 1489 before, 1602 with it, 1547 after cutting what the schema already lists (play's state, montage's keys) from the description (eval case guard_animator_trigger_next_update)"
+        },
         "check_animation": {
             "limit": 1579,
             "reason": "S77's tool (1382) plus mesh-space-rotation R36's layer_blend check: its enum entry, a free-form layer_blend (the handler checks its members, jasper://docs/animator names them), limits.layer_twist_deg and a sentence, instead of a 14th tool in the animation group (R40); 1579 measured"

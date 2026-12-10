@@ -400,6 +400,9 @@ namespace jasperengine {
         
         static double deltatime;
         static double maxDeltatime;
+        // Time.smoothStartFrames, and the frames of it left since the last scene load
+        static int smoothStartFrames;
+        static int smoothStartFramesLeft;
         // S96 WP-E: the fixed steps a frame may run (0: automatic), and the steps dropped over it
         static int maxFixedStepsPerFrame;
         static uint64_t droppedFixedSteps;
@@ -451,6 +454,8 @@ namespace jasperengine {
         static bool releasingScenesGpu;
         // pauseGameEvents: the editor's Pause (and edit mode), which stops the scheduler's game clocks
         static bool gameEventsPaused;
+        // setGameTimeHeld: the editor's paused Play
+        static bool gameTimeHeld;
 
         static std::atomic<bool> viewLoaded;
         static std::atomic<bool> paused;
@@ -613,8 +618,14 @@ namespace jasperengine {
         // every running scene: the main scene and its layers (child scenes), bottom first
         static std::vector<Scene*> getSceneLayers();
 
+        // also ends a game time hold: edit mode and Play's start and stop hold no game time
         static void pauseGameEvents(bool pause);
         static bool areGameEventsPaused();
+        // The editor's paused Play, after pauseGameEvents(true): its frames still update the scenes
+        // (an edit meanwhile shows) and draw, with a game delta of 0, and Time.time, Time.frameCount
+        // and Time.fixedTime hold, so nothing that runs on game time advances and nothing jumps on
+        // Resume; the first frame after the hold is at most one fixed step (a Step's frame)
+        static void setGameTimeHeld(bool held);
         // One frame of the scheduler's Game (scaled), Unscaled and Frames clocks, unless the
         // game is paused, held or its events are (the editor's Pause). True when they ran.
         static bool advanceGameClocks(Scheduler& scheduler, double frameTime);
@@ -848,6 +859,11 @@ namespace jasperengine {
         static float getMaxDeltatime();
         static void setMaxDeltatime(float seconds);
 
+        // Frames after a scene load whose delta is capped at the fixed step (Time.smoothStartFrames;
+        // Project Settings > Time > Smooth Start Frames). 0 (default) off; clamped to [0, 1000]
+        static int getSmoothStartFrames();
+        static void setSmoothStartFrames(int frames);
+
         // The fixed steps one frame may run (Time.maximumFixedStepsPerFrame). 0 (default) is
         // automatic, getFixedStepCap: as many as maxDeltatime lets through, so a frame at time
         // scale 1 drops none. A value above that bound is held at it. Negative values are taken as 0.
@@ -941,7 +957,8 @@ namespace jasperengine {
         static double getRealtimeSinceStartup();
         // Game seconds since the last scene load (SceneManager)
         static double getTimeSinceLevelLoad();
-        // A scene stack was loaded now (SceneManager): getTimeSinceLevelLoad() counts from here
+        // A scene stack was loaded now (SceneManager): getTimeSinceLevelLoad() counts from here, the
+        // next frame's delta is clamped as after a hold, and the smooth start begins
         static void markLevelLoad();
         // True inside a fixed step: onFixedUpdate, the scenes' fixed update (physics) and the
         // coroutines waiting for it

@@ -132,7 +132,8 @@ of these names is an error (the script does not run until it is renamed).
 
 Update methods (`onUpdate`, `onFixedUpdate`, `onPostUpdate`, input events) are called **only if
 registered** with `RegisterEngineEvent`, and are skipped while the script's GameObject is
-inactive or the script disabled. `RegisterEvent` (component/physics events) is not guarded.
+inactive or the script disabled. A function named like an Engine event that is still not
+registered when the script's `start` has ended is logged at Info level, once per script and Play. `RegisterEvent` (component/physics events) is not guarded.
 Disabling a script does not stop what it started (tweens, sounds); deactivating its GameObject
 pauses its updates. Unity names (`Awake`, `Start`, `Update`, `OnEnable`, ...) are never called:
 `check_script` warns about them.
@@ -1699,7 +1700,7 @@ For delayed destruction `GameObject.destroy(obj, delay)` also works; tweens are 
 
 ```lua
 InputRecording.start({ checkpointFrames = 60 })            -- true | nil, err (one at a time)
-local path = InputRecording.stop("data://recordings/run.input.json")   -- written on a job
+local path = InputRecording.stop("data://recordings/run.input.json")   -- written before stop returns
 local replay = InputRecording.play("asset://demo/attract.input.json",
     { loop = true, stopOnRealInput = true, onFinished = function(r) self:showMenu() end })
 InputRecording.checkpoint("score", self.score)            -- a value checkpoints compare
@@ -1867,7 +1868,7 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop. A frame is capped at `maximumDeltaTime` (default 0.25 s) before `timeScale`: a frame that stalls (a scene load, shaders being made) still moves motion driven by `deltaTime` by up to that much at once. Motion that must be seen frame by frame needs a lower cap (Project Settings > Time > Maximum Allowed Timestep) |
+| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop. A scene load's own time is never game time: the frame after a load (`SceneManager.loadScene`, `Transition.loadScene`; not an additive `addChildScene`) runs at most one `fixedDeltaTime`, as after a pause or a resume. Any other frame is capped at `maximumDeltaTime` (default 0.25 s) before `timeScale`: a slow frame after the load (shaders being made, first draws) still moves motion driven by `deltaTime` by up to that much at once, unless `smoothStartFrames` caps it |
 | `unscaledDeltaTime` | ro | the frame delta before `timeScale` (runs at time scale 0: pause menus); inside a fixed step `fixedUnscaledDeltaTime`; 0 while the app or the editor's Play is paused |
 | `fixedDeltaTime` | rw | game seconds per fixed step (physics, `onFixedUpdate`): starts at Project Settings > Time > Fixed Timestep (`time.fixed_timestep`, default 1/60); a scene's Fixed Timestep (`scene.fixedTimestep`) applies when a load makes it the main scene; a value set here survives loads into scenes without one |
 | `fixedUnscaledDeltaTime` | ro | `fixedDeltaTime / timeScale` (0 at time scale 0) |
@@ -1879,6 +1880,7 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 | `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
 | `maximumDeltaTime` | rw | cap of a frame's delta: starts at Project Settings > Time > Maximum Allowed Timestep (`time.maximum_delta_time`, default 0.25); values <= 0 are ignored with a warning |
+| `smoothStartFrames` | rw | frames after a scene load whose delta is capped at `fixedDeltaTime`: a slow frame (shaders being made, first draws) becomes slow motion instead of a jump. Starts at Project Settings > Time > Smooth Start Frames (`time.smooth_start_frames`, default 0: off); read at each load, so a script may set it before `SceneManager.loadScene` |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
 | `droppedFixedSteps` | ro | fixed steps the cap dropped since Play (or the game) started |
 | `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 = measured frames |
@@ -2247,6 +2249,9 @@ table across a scene load), raises a Lua error on any call ("GameObject 12 no lo
 was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
 `exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
 answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+A wrapper kept past its scene's unload is refused as an argument too (`GameObject.destroy(go)`,
+`other:addChild(go)`, `obj.parent = go`): the call raises "...: its scene was unloaded" or takes it
+as no GameObject; one C++ hands a script after the unload is live.
 
 ### 4.1 EntityHandle (base of everything)
 
@@ -2260,7 +2265,7 @@ answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).
 | `layer` | rw integer |
 | `activeSelf`, `activeInHierarchy` | ro |
 | `entityOwned` | rw |
-| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods |
+| `setActive(bool)`, `isActive()`, `isActiveInHierarchy()`, `compareTag(tag)` | methods; the physics bodies under a switched-off GameObject leave the world in the next physics step and come back at rest where they were (a level section: switch its root) |
 | `getScript(className)` | method: the Lua script instance of that class on this GameObject (enabled or not; Unity's `GetComponent<Enemy>()`), or nil |
 | `getScripts([className])` | method: a list of its script instances (all, or of that class), component order |
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
@@ -2883,7 +2888,7 @@ controller does not have warn once and do nothing.
 | `poseFrameRate` | rw, fps (0 = smooth): held poses, every track on whole steps from its previous key, transitions step too; root motion, the root bone's translation and events stay at the true time |
 | `setFloat(name, v [, dampTime, deltaTime])`, `getFloat` | with damping: Unity's SmoothDamp towards `v` over `dampTime` s |
 | `setInteger`, `getInteger`, `setBool`, `getBool` | `getBool` on a trigger: true while it is set and no transition took it yet |
-| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing |
+| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` > 0 (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing; `maxAge` 0: only the Animator's next update can take it, else it is dropped (a one-frame intent); a negative `maxAge` is the same as none |
 | `getParameterIndex(name)`, `getParameterCount()`, `getParameterName(i)` | 0-based; -1 / `""` when unknown |
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
@@ -2901,7 +2906,7 @@ controller does not have warn once and do nothing.
 | `setLookAt(position [, weight])` | the first look_at constraint |
 | `isIKReached(constraint)` | the last solve left the end within 1 mm of its target (look_at: the aim within 0.1 degree; foot_ik: on ground it found), measured on the final pose: false for a partial weight, a soft limit, a clamp, a target out of reach, weight 0, a disabled or culled Animator, an unknown name |
 | `setIKSoften(constraint, soften)`, `setIKHingeAxis(constraint, axis)`, `setIKTwist(constraint, degrees)`, `setIKAimOffset(constraint, offset)` | the constraint's fields: `soften` 0..1 (0: a hard limit), `axis` the middle bone's local hinge (`Vector3(0, 0, 0)`: auto), `offset` the eyes from the last bone |
-| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); an unknown bone warns once and gives zero / identity, `hasBone` false |
+| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); the getters give `nil` until the Animator's rig is bound (while its model loads) and for a bone the rig does not have (warned once, naming the nearest names the rig has), as Unity's `GetBoneTransform` gives null: test with `hasBone` or `if p then`; `hasBone` answers false there without a warning |
 | `speed`, `applyRootMotion` | rw |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on Animators saved before that rule) |
 | `getDeltaPosition()`, `getDeltaRotation()` | the last update's root motion (world space) |
@@ -3099,7 +3104,7 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 
 | `CameraShake` (static, a dot) | Notes |
 |---|---|
-| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); invalid with a warning when there is none |
+| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); with none, an invalid handle and a warning on every such call (as `shakeAt`, `kick`, `addTrauma`): add a Camera Shaker (Global on) to the camera that should shake |
 | `shakeAt(position, radius, preset [, options])` | the same, strength and roughness scaled by `max(0, 1 - d / radius)` (d from the shaker, x/y only in 2D); none at d >= radius |
 | `addTrauma(amount)` | every global shaker; trauma in [0, 1], shake = trauma ^ power, decaying linearly |
 | `kick(amplitudePx, seconds)` | a pixel kick (pixelfx's hit shake: whole pixels, decaying) on every global shaker; a `ShakeInstance` |
@@ -3501,11 +3506,12 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `linearDamping`, `angularDamping` | rw numbers | Unity drag / angularDrag, 0.05 by default (Jolt's) |
 | `maxLinearVelocity`, `maxAngularVelocity` | rw numbers | m/s, rad/s |
 | `interpolation` | rw `RigidbodyInterpolation.*` | `SCENE` (default), `NONE`, `INTERPOLATE`, `EXTRAPOLATE` |
-| `type` | rw `BodyType.*` | switches live (same body, joints and contacts); `isKinematic` (rw) is Unity's; `setType(t)` returns false for a body with a mesh / heightfield collider |
+| `type` | rw `BodyType.*` | switches live (same body, joints and contacts); `isKinematic` (rw) is Unity's; `setType(t)` returns false for a body with a mesh / heightfield collider. Kinematic: follows its GameObject's transform written from any callback (`onUpdate`, `onFixedUpdate`, a coroutine) with a velocity |
 | `isSleeping()`, `sleep()`, `wakeUp()` | methods | |
 | `material` | rw `PhysicsMaterial` | default material of the colliders without one |
 | `motionQuality` | rw | `RigidbodyMotionQuality.DISCRETE` / `LINEAR_CAST` |
 | `friction`, `restitution`, `gravityFactor`, `sensor`, `allowSleeping`, `enabled`, `shapeDensity`, `collisionGroupID`, `categoryBitsFilter`, `maskBitsFilter`, `collideKinematicVsNonDynamic` | rw | `friction` / `restitution`: the surface of colliders without a material |
+| switched off (`enabled` false, or its GameObject inactive) | | out of the world from the next physics step; velocity, force, impulse, `move*` and wake calls are ignored (nothing is kept for later), reads give the last state; switched back on it is at rest where it was |
 | `buoyancy`, `waterDrag`, `waterAngularDrag` | rw numbers | floating in a `library:water` (2.10.1): Jolt's buoyancy at the centre of mass each fixed step of a dynamic body, 1 neutral, more floats, less sinks, 0 (default) ignores water; drags default 0.5 and 0.01 |
 | `applyForce(f)`, `applyForce(f, point)` | method | f in Vector3; single-arg = at center (no `applyForceToCenter` in 3D) |
 | `applyForceXYZ(fx, fy, fz [, px, py, pz])` | method | the same with numbers |

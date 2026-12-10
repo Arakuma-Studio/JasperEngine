@@ -903,6 +903,35 @@ TEST_F(Shake, StaticCallsInAPausedSceneAreDroppedWithTheirOwnWarning){
     EXPECT_TRUE(CameraShake::shake(ShakeSource("explosion")).isValid());
 }
 
+// #586, owner decision 2026-12-08: a call that reaches no global shaker warns each time, naming
+// itself and what to add (it warned once per Play, so a later call looked like it worked)
+TEST_F(Shake, EveryCallWithNoGlobalShakerWarnsAndNamesItself){
+    cameratest::takeWarnings();
+    for (int i = 0; i < 3; i++) EXPECT_FALSE(CameraShake::shake(ShakeSource("explosion")).isValid());
+    EXPECT_FALSE(CameraShake::shakeAt(Vector3(0, 0, 0), 10.0f, ShakeSource("explosion")).isValid());
+    EXPECT_FALSE(CameraShake::kick(3.0f, 0.5f).isValid());
+    CameraShake::addTrauma(0.5f);
+    CameraShake::stopAll();
+    const std::vector<std::string> warnings = cameratest::takeWarnings();
+    const std::vector<std::string> calls = {"CameraShake.shake:", "CameraShake.shake:", "CameraShake.shake:",
+                                            "CameraShake.shakeAt:", "CameraShake.kick:", "CameraShake.addTrauma:"};
+    ASSERT_EQ(warnings.size(), calls.size()) << "one per call that shook nothing; stopAll has nothing to lose";
+    for (size_t i = 0; i < calls.size(); i++){
+        EXPECT_EQ(warnings[i].rfind(calls[i], 0), 0u) << warnings[i];
+        EXPECT_NE(warnings[i].find("no global Camera Shaker (add a Camera Shaker component to the camera that should shake"),
+                  std::string::npos) << warnings[i];
+    }
+    // a shaker with Global off is not reached either; once one is global, nothing warns
+    const Entity cam = camera();
+    shaker(cam).global = false;
+    EXPECT_FALSE(CameraShake::shake(ShakeSource("explosion")).isValid());
+    EXPECT_EQ(cameratest::takeWarnings().size(), 1u);
+    shaker(cam).global = true;
+    EXPECT_TRUE(CameraShake::shake(ShakeSource("explosion")).isValid());
+    CameraShake::addTrauma(0.5f);
+    EXPECT_TRUE(cameratest::takeWarnings().empty());
+}
+
 // ---- 13. the budget
 
 TEST_F(Shake, FourShakersWithEightInstancesStayWithinBudget){
