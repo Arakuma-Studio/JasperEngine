@@ -51,6 +51,7 @@ namespace {
         RangeCheckSlot slots[SG_MAX_VERTEXBUFFER_BINDSLOTS];
         int indexBytes = 0;  // 0: not indexed
         std::string label;
+        std::string layout;  // every slot's stride and attributes (the log)
     };
 
     struct RangeCheckState{
@@ -59,6 +60,8 @@ namespace {
         std::unordered_map<uint32_t, RangeCheckImage> images;
         // the vertex inputs (locations) each shader declares; none known: every one
         std::unordered_map<uint32_t, uint32_t> shaderInputs;
+        // the GLSL names of each shader's vertex inputs (the log)
+        std::unordered_map<uint32_t, std::vector<std::string>> shaderInputNames;
         std::unordered_map<uint32_t, RangeCheckPipeline> pipelines;
         uint32_t pipeline = 0;
         sg_bindings bindings = {};
@@ -142,7 +145,7 @@ namespace {
     __attribute__((format(printf, 1, 2)))
 #endif
     std::string rangeCheckText(const char* format, ...){
-        char text[512];
+        char text[2048];
         va_list args;
         va_start(args, format);
         vsnprintf(text, sizeof(text), format, args);
@@ -268,12 +271,19 @@ void SokolDrawRangeCheck::onMakeShader(uint32_t shader, const sg_shader_desc* de
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.shaderInputs[shader] = inputs;
+    std::vector<std::string>& names = state.shaderInputNames[shader];
+    names.assign(SG_MAX_VERTEX_ATTRIBUTES, std::string());
+    for (int i = 0; i < SG_MAX_VERTEX_ATTRIBUTES; i++){
+        if (desc->attrs[i].glsl_name)
+            names[(size_t)i] = desc->attrs[i].glsl_name;
+    }
 }
 
 void SokolDrawRangeCheck::onDestroyShader(uint32_t shader){
     RangeCheckState& state = rangeCheckState();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.shaderInputs.erase(shader);
+    state.shaderInputNames.erase(shader);
 }
 
 void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_desc* desc){
@@ -312,7 +322,11 @@ void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_de
         RangeCheckSlot& slot = record.slots[attr.buffer_index];
         slot.used = true;
         slot.attrEnd = std::max(slot.attrEnd, offset + bytes);
-        slot.attrs += (slot.attrs.empty() ? "" : " ") + std::to_string(i) + "@" + std::to_string(offset) + (autoOffsets ? "(auto)" : "");
+        std::string name;
+        auto names = state.shaderInputNames.find(desc->shader.id);
+        if (names != state.shaderInputNames.end() && !names->second[(size_t)i].empty())
+            name = ":" + names->second[(size_t)i];
+        slot.attrs += (slot.attrs.empty() ? "" : " ") + std::to_string(i) + name + "@" + std::to_string(offset) + (autoOffsets ? "(auto)" : "");
     }
     for (int b = 0; b < SG_MAX_VERTEXBUFFER_BINDSLOTS; b++){
         RangeCheckSlot& slot = record.slots[b];
@@ -320,6 +334,12 @@ void SokolDrawRangeCheck::onMakePipeline(uint32_t pipeline, const sg_pipeline_de
         slot.stride = layout.stride ? layout.stride : autoOffset[b];
         slot.perInstance = layout.step_func == SG_VERTEXSTEP_PER_INSTANCE;
         slot.stepRate = std::max(layout.step_rate, 1);
+    }
+    for (int b = 0; b < SG_MAX_VERTEXBUFFER_BINDSLOTS; b++){
+        const RangeCheckSlot& slot = record.slots[b];
+        if (slot.used)
+            record.layout += (record.layout.empty() ? "" : "; ") + std::string("slot ") + std::to_string(b) + " stride " + std::to_string(slot.stride) +
+                             (slot.perInstance ? " per instance" : "") + ": " + slot.attrs;
     }
     state.pipelines[pipeline] = record;
 }
@@ -398,12 +418,12 @@ void SokolDrawRangeCheck::onDraw(int baseElement, int numElements, int numInstan
         const uint64_t needed = (uint64_t)std::max(bind.vertex_buffer_offsets[b], 0) + last * (uint64_t)slot.stride + (uint64_t)slot.attrEnd;
         if (needed > vb->second.size){
             rangeCheckViolation(state, rangeCheckText("draw (base %d, %d elements, %d instances) reads %llu bytes of %s buffer %u '%s' of %llu at slot %d "
-                                                      "(offset %d, stride %d, %s %llu, attributes %s); pipeline %u '%s'",
+                                                      "(offset %d, stride %d, %s %llu, attributes %s); pipeline %u '%s' [%s]",
                                                       baseElement, numElements, numInstances, (unsigned long long)needed,
                                                       slot.perInstance ? "instance" : "vertex", bind.vertex_buffers[b].id,
                                                       rangeCheckLabel(vb->second.label), (unsigned long long)vb->second.size, b,
                                                       bind.vertex_buffer_offsets[b], slot.stride, slot.perInstance ? "last instance" : "last vertex",
-                                                      (unsigned long long)last, slot.attrs.c_str(), state.pipeline, rangeCheckLabel(pipeline.label)));
+                                                      (unsigned long long)last, slot.attrs.c_str(), state.pipeline, rangeCheckLabel(pipeline.label), pipeline.layout.c_str()));
             return;
         }
     }
