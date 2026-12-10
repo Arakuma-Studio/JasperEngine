@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "bundle/BundleClosure.h"
+#include "localization/StringTableCook.h"
 #include "render/Render.h"
 #include "support/EditorTestSupport.h"
 
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -538,7 +540,7 @@ TEST_F(BundleClosureSyntheticTest, SyntheticProjectWithinBudget) {
         closure = computeBundleClosure(*project, in);
         ms = std::min(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
-    // the fixed cost of a call (base alone): what does not grow with the bundles
+    // base alone, which then holds every scene: the same work in one bundle
     BundleClosureInput baseOnly;
     double baseMs = 1e9;
     for (int run = 0; run < 3; run++) {
@@ -547,6 +549,16 @@ TEST_F(BundleClosureSyntheticTest, SyntheticProjectWithinBudget) {
         baseMs = std::min(baseMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
     std::printf("[ PERF ] bundle closure of base alone: %.2f ms\n", baseMs);
+    // the shared steps a call takes once, timed alone
+    auto timed = [](const char* what, const std::function<void()>& step) {
+        const auto start = std::chrono::steady_clock::now();
+        step();
+        std::printf("[ PERF ]   %s: %.2f ms\n", what, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    };
+    timed("missing assets (forced)", [&] { project->getMissingAssets().update(project->getAssetDatabase(), project->getAssetIndex(), true); });
+    timed("index edges", [&] { size_t n = 0; project->getAssetIndex().forEachEdge([&](const DepEdge&) { n++; }); });
+    timed("string tables", [&] { editor::l10n::loadProjectTables(project->getProjectPath()); });
+    timed("shader keys", [&] { std::set<ShaderKey> keys; project->collectBuildShaderKeys(keys); project->finishBuildShaderKeys(keys, {}, {}); });
     size_t files = 0;
     for (const BundleContents& contents : closure.bundles) files += contents.files.size();
     std::printf("[ PERF ] bundle closure of 7 bundles, %d scripts, %d textures (%zu bundle files): %.2f ms (budget 150 ms)\n",
