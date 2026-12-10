@@ -37,8 +37,9 @@ namespace jasperengine {
 
     enum class DebugShapeKind : uint8_t { Line, Ray, WireBox, WireSphere, Text };
 
-    // How long a shape lives
-    enum class DebugShapeLifetime : uint8_t { Step, Timed, Scene };
+    // How long a shape lives: duration 0 drawn in a fixed step until the next one starts (Step) and
+    // drawn outside one until the next frame's update (Frame); seconds (Timed); the scene (Scene)
+    enum class DebugShapeLifetime : uint8_t { Step, Frame, Timed, Scene };
 
     struct DebugDrawStyle {
         Vector4 color = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -64,7 +65,7 @@ namespace jasperengine {
         Vector3 a;
         Vector3 b;
         Quaternion rotation;
-        // Timed: unscaled time it ends; Step: the fixed step it was made in
+        // Timed: unscaled time it ends; Step: the fixed step it was made in; Frame: the frame
         double expires = 0.0;
         uint64_t step = 0;
         char text[64] = {0};
@@ -89,8 +90,8 @@ namespace jasperengine {
         bool allocated() const { return shapes != nullptr; }
         void clear();
 
-        // drops what ended: the shapes of earlier steps, the timed ones past `now`
-        void prune(uint64_t stepsStarted, double now);
+        // drops what ended: the shapes of earlier steps and frames, the timed ones past `now`
+        void prune(uint64_t stepsStarted, uint64_t framesStarted, double now);
         // fills (or empties and hides) the two Line Renderers
         void fill(bool visible);
         // frees the ring once nothing was live for RELEASE_AFTER seconds
@@ -143,8 +144,12 @@ namespace jasperengine {
         static void clear(Scene* scene);
 
         // ---- engine hooks
-        // Engine::runFrame, at the start of each fixed step
+        // Engine::runFrame: the start of each frame whose game update runs (not while the editor's
+        // Play is paused or held), and of each fixed step and its end
+        static void beginFrame();
+        static uint64_t frames();
         static void beginFixedStep();
+        static void endFixedStep();
         static uint64_t fixedSteps();
         // Engine::runFrame, before the scenes draw: prunes and fills the scene's lines
         static void prepare(Scene* scene);

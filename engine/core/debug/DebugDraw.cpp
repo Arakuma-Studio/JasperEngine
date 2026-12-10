@@ -15,7 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include <unordered_map>
+#include <map>
 #include <vector>
 
 using namespace jasperengine;
@@ -28,6 +28,8 @@ namespace {
     std::atomic<bool> debugDrawActive{false};
     std::atomic<bool> debugDrawVisible{true};
     uint64_t debugDrawSteps = 0;
+    uint64_t debugDrawFrames = 0;
+    bool debugDrawInStep = false;
 
     // scenes holding a DebugDrawState (main thread)
     std::vector<Scene*>& debugDrawScenes() {
@@ -37,7 +39,8 @@ namespace {
 
     struct DebugDrawSourceTable {
         std::vector<std::string> names{std::string()};
-        std::unordered_map<std::string, uint16_t> ids;
+        // looked up by string_view (heterogeneous): a known chunk name allocates nothing
+        std::map<std::string, uint16_t, std::less<>> ids;
     };
     DebugDrawSourceTable& debugDrawSources() {
         static DebugDrawSourceTable table;
@@ -151,9 +154,14 @@ namespace {
             shape.expires = Engine::getUnscaledTime() + static_cast<double>(style.duration);
         } else if (style.duration < 0.0f) {
             shape.lifetime = DebugShapeLifetime::Scene;
-        } else {
+        } else if (debugDrawInStep) {
             shape.lifetime = DebugShapeLifetime::Step;
             shape.step = debugDrawSteps;
+        } else {
+            // drawn in an update: replaced by the next frame's, never piled up while frames outrun
+            // fixed steps or the time scale is 0 (no step starts then)
+            shape.lifetime = DebugShapeLifetime::Frame;
+            shape.step = debugDrawFrames;
         }
         return shape;
     }
@@ -237,7 +245,7 @@ void DebugDrawState::clear() {
     count = 0;
 }
 
-void DebugDrawState::prune(uint64_t steps, double now) {
+void DebugDrawState::prune(uint64_t steps, uint64_t frames, double now) {
     if (count == 0) return;
     // compacted in place, in order
     size_t kept = 0;
@@ -245,6 +253,7 @@ void DebugDrawState::prune(uint64_t steps, double now) {
         const DebugShape& shape = shapes[(head + i) % DebugDraw::CAPACITY];
         bool live = true;
         if (shape.lifetime == DebugShapeLifetime::Step) live = shape.step == steps;
+        else if (shape.lifetime == DebugShapeLifetime::Frame) live = shape.step == frames;
         else if (shape.lifetime == DebugShapeLifetime::Timed) live = shape.expires > now;
         if (!live) continue;
         if (kept != i) shapes[(head + kept) % DebugDraw::CAPACITY] = shape;
@@ -444,8 +453,21 @@ void DebugDraw::clear(Scene* scene) {
     }
 }
 
+void DebugDraw::beginFrame() {
+    debugDrawFrames++;
+}
+
+uint64_t DebugDraw::frames() {
+    return debugDrawFrames;
+}
+
 void DebugDraw::beginFixedStep() {
     debugDrawSteps++;
+    debugDrawInStep = true;
+}
+
+void DebugDraw::endFixedStep() {
+    debugDrawInStep = false;
 }
 
 uint64_t DebugDraw::fixedSteps() {
@@ -456,7 +478,7 @@ void DebugDraw::prepare(Scene* scene) {
     DebugDrawState* state = scene ? scene->findDebugDraw() : nullptr;
     if (!state) return;
     const double now = Engine::getUnscaledTime();
-    state->prune(debugDrawSteps, now);
+    state->prune(debugDrawSteps, debugDrawFrames, now);
     state->fill(isVisible());
     state->releaseIfIdle(now);
 }
@@ -488,12 +510,11 @@ double DebugDraw::remaining(const DebugShape& shape) {
 uint16_t DebugDraw::internSource(std::string_view name) {
     if (name.empty()) return 0;
     DebugDrawSourceTable& table = debugDrawSources();
-    const std::string key(name);
-    if (auto found = table.ids.find(key); found != table.ids.end()) return found->second;
+    if (auto found = table.ids.find(name); found != table.ids.end()) return found->second;
     if (table.names.size() >= 0xFFFF) return 0;
     const uint16_t id = static_cast<uint16_t>(table.names.size());
-    table.names.push_back(key);
-    table.ids.emplace(key, id);
+    table.names.emplace_back(name);
+    table.ids.emplace(std::string(name), id);
     return id;
 }
 

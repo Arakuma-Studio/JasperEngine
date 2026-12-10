@@ -2936,8 +2936,11 @@ void Engine::runFrame(bool draw){
 
         // the script coroutines and timers advance with the game events: not at edit time nor
         // while the editor's Play is paused (Engine::pauseGameEvents)
-        if (onUpdate.isEnabled())
+        if (onUpdate.isEnabled()) {
             ScriptScheduler::beginFrame(frameDelta, unscaledDeltatime);
+            // Debug Draw's one-frame shapes of the last update end as this one starts
+            DebugDraw::beginFrame();
+        }
 
         // transform-mode Camera Shakers write their base back before anything of this frame
         // moves their GameObjects (they shake it again in the scene update)
@@ -2991,6 +2994,7 @@ void Engine::runFrame(bool draw){
                 InputActions::endFixedStep();
                 // after the physics step: Coroutine.waitForFixedUpdate
                 ScriptScheduler::fixedPhase();
+                DebugDraw::endFixedStep();
                 fixedTime += updateTime;
                 inFixedStep = false;
                 updateTimeCount -= updateTime;

@@ -83,12 +83,44 @@ TEST_F(DebugDrawTest, InactiveCallsRecordNothing) {
 }
 
 TEST_F(DebugDrawTest, AStepShapeLivesUntilTheNextFixedStepStarts) {
+    DebugDraw::beginFixedStep();
     DebugDraw::line(&scene, Vector3(0, 0, 0), Vector3(1, 0, 0));
+    DebugDraw::endFixedStep();
+    ASSERT_EQ(shapes().front().lifetime, DebugShapeLifetime::Step);
     DebugDraw::prepare(&scene);
+    // frames without a step (a high frame rate, or paused): the shape stays
+    DebugDraw::beginFrame();
     DebugDraw::prepare(&scene);
-    // paused: no step begins, the shape stays
+    DebugDraw::beginFrame();
+    DebugDraw::prepare(&scene);
     EXPECT_EQ(DebugDraw::shapeCount(&scene), 1u);
     DebugDraw::beginFixedStep();
+    DebugDraw::prepare(&scene);
+    DebugDraw::endFixedStep();
+    EXPECT_EQ(DebugDraw::shapeCount(&scene), 0u);
+}
+
+// review finding 2: a duration-0 shape drawn in an update lasts that frame: with three frames to
+// a fixed step, or at a time scale of 0 (no step starts), the same call never piles up copies
+TEST_F(DebugDrawTest, AFrameShapeIsReplacedByTheNextFramesUpdate) {
+    for (int frame = 0; frame < 300; frame++) {
+        DebugDraw::beginFrame();
+        if (frame % 3 == 0 && frame < 30) {
+            DebugDraw::beginFixedStep();
+            DebugDraw::endFixedStep();
+        }
+        DebugDraw::line(&scene, Vector3(static_cast<float>(frame), 0, 0), Vector3(0, 0, 0));
+        DebugDraw::prepare(&scene);
+        ASSERT_EQ(DebugDraw::shapeCount(&scene), 1u) << "frame " << frame;
+        ASSERT_FLOAT_EQ(shapes().front().a.x, static_cast<float>(frame));
+    }
+    EXPECT_EQ(DebugDraw::overflow(&scene), 0u);
+    ASSERT_EQ(shapes().front().lifetime, DebugShapeLifetime::Frame);
+    // paused (no update runs): it stays
+    DebugDraw::prepare(&scene);
+    DebugDraw::prepare(&scene);
+    EXPECT_EQ(DebugDraw::shapeCount(&scene), 1u);
+    DebugDraw::beginFrame();
     DebugDraw::prepare(&scene);
     EXPECT_EQ(DebugDraw::shapeCount(&scene), 0u);
 }
@@ -102,9 +134,9 @@ TEST_F(DebugDrawTest, ATimedShapeLivesItsUnscaledSeconds) {
     EXPECT_DOUBLE_EQ(shapes()[0].expires, start + 0.5);
     DebugDraw::beginFixedStep();
     DebugDrawState& state = scene.getDebugDraw();
-    state.prune(DebugDraw::fixedSteps(), start + 0.4);
+    state.prune(DebugDraw::fixedSteps(), DebugDraw::frames(), start + 0.4);
     EXPECT_EQ(state.size(), 1u);
-    state.prune(DebugDraw::fixedSteps(), start + 0.6);
+    state.prune(DebugDraw::fixedSteps(), DebugDraw::frames(), start + 0.6);
     EXPECT_EQ(state.size(), 0u);
 }
 
@@ -112,8 +144,12 @@ TEST_F(DebugDrawTest, ASceneShapeLivesUntilClear) {
     DebugDrawStyle style;
     style.duration = -1.0f;
     DebugDraw::wireBox(&scene, Vector3(0, 0, 0), Vector3(1, 1, 1), Quaternion::IDENTITY, style);
-    for (int i = 0; i < 5; i++) DebugDraw::beginFixedStep();
-    scene.getDebugDraw().prune(DebugDraw::fixedSteps(), Engine::getUnscaledTime() + 1000.0);
+    for (int i = 0; i < 5; i++) {
+        DebugDraw::beginFrame();
+        DebugDraw::beginFixedStep();
+        DebugDraw::endFixedStep();
+    }
+    scene.getDebugDraw().prune(DebugDraw::fixedSteps(), DebugDraw::frames(), Engine::getUnscaledTime() + 1000.0);
     EXPECT_EQ(DebugDraw::shapeCount(&scene), 1u);
     DebugDraw::clear();
     EXPECT_EQ(DebugDraw::shapeCount(&scene), 0u);
@@ -133,8 +169,8 @@ TEST_F(DebugDrawTest, AnIdleRingIsFreed) {
     DebugDraw::line(&scene, Vector3(0, 0, 0), Vector3(1, 0, 0));
     DebugDrawState& state = scene.getDebugDraw();
     EXPECT_TRUE(state.allocated());
-    DebugDraw::beginFixedStep();
-    state.prune(DebugDraw::fixedSteps(), 0.0);
+    DebugDraw::beginFrame();
+    state.prune(DebugDraw::fixedSteps(), DebugDraw::frames(), 0.0);
     state.releaseIfIdle(100.0);
     EXPECT_TRUE(state.allocated());
     state.releaseIfIdle(100.0 + DebugDraw::RELEASE_AFTER + 0.1);
@@ -278,6 +314,29 @@ TEST_F(DebugDrawTest, InactiveCallsAllocateNothing) {
     DebugDraw::line(&scene, Vector3(0, 0, 0), Vector3(1, 0, 0));
     EXPECT_EQ(scene.findDebugDraw(), nullptr);
     lua("drawA, drawB, drawProbe = nil, nil, nil");
+}
+
+// review finding 8: the Lua path too (the caller's chunk name looked up without a copy)
+TEST_F(DebugDrawTest, LuaRecordingAllocatesNothingOnceTheRingExists) {
+    lua_State* L = LuaBinding::getLuaState();
+    // a script method (its self names the scene)
+    luabridge::setGlobal(L, &scene, "probeScene");
+    ASSERT_EQ(lua("drawA, drawB = Vector3(0, 0, 0), Vector3(1, 0, 0)\n"
+                  "drawOwner = {scene = probeScene, entity = 3, __name = 'Probe'}\n"
+                  "function drawOwner:run() for i = 1, 200 do Debug.drawLine(drawA, drawB) Debug.drawWireSphere(drawA, 1) end end\n"
+                  "function drawProbe() drawOwner:run() end"), "");
+    lua_getglobal(L, "drawProbe");
+    ASSERT_EQ(lua_pcall(L, 0, 0, 0), LUA_OK);
+    testsupport::ThreadAllocationCount allocations;
+    lua_getglobal(L, "drawProbe");
+    const int status = lua_pcall(L, 0, 0, 0);
+    const uint64_t cpp = allocations.count();
+    ASSERT_EQ(status, LUA_OK);
+    if (testsupport::countsAllocations()) {
+        EXPECT_EQ(cpp, 0u);
+    }
+    EXPECT_GE(DebugDraw::shapeCount(&scene) + DebugDraw::overflow(&scene), 400u);
+    lua("drawA, drawB, drawProbe, drawOwner, probeScene = nil, nil, nil, nil, nil");
 }
 
 TEST_F(DebugDrawTest, RecordingAllocatesNothingOnceTheRingExists) {
