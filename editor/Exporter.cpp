@@ -3137,8 +3137,12 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     for (const SceneProject& scene : scenes)
                         if (!shipsScene(scene.id)) leftOutScenes.insert("scene " + scene.name);
                     if (bundleCook) {
-                        for (const PrefabSceneInfo& info : project->collectAllPrefabs())
-                            if (!bundleCook->prefabGuids.count(info.guid)) leftOutScenes.insert("prefab " + info.prefabPath.generic_string());
+                        // a prefab's content is labelled "prefab <its path>" (ModuleUsageDetector::collect)
+                        for (const ModuleContent& content : shipped.contents) {
+                            if (content.label.rfind("prefab ", 0) != 0) continue;
+                            if (!bundleCook->prefabGuids.count(project->getPrefabGuid(FileUtils::pathFromUtf8(content.label.substr(7)))))
+                                leftOutScenes.insert(content.label);
+                        }
                     }
                     auto outsideBundles = [this](const std::string& path) {
                         return bundleCook && !bundleCook->files.count(FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path).lexically_normal()));
