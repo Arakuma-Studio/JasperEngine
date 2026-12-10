@@ -2012,9 +2012,9 @@ void registerAnimatorTools(McpRegistry& registry) {
         tool.name = "control_animator";
         tool.title = "Control Animator";
         tool.description =
-            "parameters {name: value}, triggers (trigger_max_age s; 0: next update only), play (duration > 0 crossfades), montage, "
-            "stop_montage, montage_section {jump | from, next}, ik {name: {target: [x,y,z] | null, weight, soften, twist, hinge_axis, "
-            "aim_offset}}, layer_weights, seed. Play: live; edit: preview start (advance s), stop restores.";
+            "parameters {name: value}, triggers (trigger_max_age s; 0: next update only), play (duration>0 crossfades), montage, "
+            "stop_montage, montage_section {jump | from, next}, ik {name: {target: [x,y,z]|null, weight, soften, twist, hinge_axis, "
+            "aim_offset}}, layer_weights. Play: live; edit: preview (advance s), stop restores.";
         tool.inputSchema = object({
             {"entity", entityRef()}, {"scene", sceneRef()},
             {"parameters", anyObject("")}, {"triggers", array(string(""), "")}, {"trigger_max_age", number("")}, {"reset_triggers", array(string(""), "")},
