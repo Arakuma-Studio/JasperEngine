@@ -84,6 +84,7 @@ TEST(SceneStringTables, RoundTripInTheSceneFile) {
     SceneProject written;
     written.id = 7101;
     written.name = "Arcade";
+    written.sceneType = SceneType::SCENE_2D;
     written.scene = &scene;
     const YAML::Node plain = Stream::encodeSceneProject(nullptr, &written);
     EXPECT_FALSE(plain["stringTables"]) << "a scene without String Tables saves as one from before them";
