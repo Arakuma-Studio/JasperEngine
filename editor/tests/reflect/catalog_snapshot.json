@@ -21516,6 +21516,7 @@
    "icon": "ef9881",
    "key": "camerafollow",
    "known_keys": [
+    "avoidObstacles",
     "boundsMax",
     "boundsMin",
     "damping",
@@ -21524,6 +21525,10 @@
     "lookAt",
     "lookAtOffset",
     "maxSpeed",
+    "obstacleLayers",
+    "obstacleMinDistance",
+    "obstacleRadius",
+    "obstacleRecoverTime",
     "offset",
     "offsetSpace",
     "rotationDamping",
@@ -21533,6 +21538,11 @@
    ],
    "name": "CameraFollowComponent",
    "properties_of_default": {
+    "avoidObstacles": [
+     0,
+     0,
+     true
+    ],
     "boundsMax": [
      5,
      0,
@@ -21569,6 +21579,26 @@
      true
     ],
     "maxSpeed": [
+     2,
+     0,
+     true
+    ],
+    "obstacleLayers": [
+     9,
+     0,
+     true
+    ],
+    "obstacleMinDistance": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRadius": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRecoverTime": [
      2,
      0,
      true
@@ -21605,6 +21635,11 @@
     ]
    },
    "properties_without_component": {
+    "avoidObstacles": [
+     0,
+     0,
+     true
+    ],
     "boundsMax": [
      5,
      0,
@@ -21641,6 +21676,26 @@
      true
     ],
     "maxSpeed": [
+     2,
+     0,
+     true
+    ],
+    "obstacleLayers": [
+     9,
+     0,
+     true
+    ],
+    "obstacleMinDistance": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRadius": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRecoverTime": [
      2,
      0,
      true
@@ -27762,6 +27817,174 @@
    "type": 119,
    "type_of_key": 119,
    "type_of_name": 119
+  },
+  {
+   "display_name": "World Marker",
+   "enum_options": {
+    "offscreen": [
+     [
+      0,
+      "hide",
+      "Hide"
+     ],
+     [
+      1,
+      "clamp_to_edge",
+      "Clamp to Edge"
+     ],
+     [
+      2,
+      "clamp_to_ellipse",
+      "Clamp to Ellipse"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef84a4",
+   "key": "worldmarker",
+   "known_keys": [
+    "arrow",
+    "camera",
+    "enabled",
+    "fadeByDistance",
+    "fadeEnd",
+    "fadeStart",
+    "lifetime",
+    "offscreen",
+    "padding",
+    "target",
+    "targetPoint",
+    "worldOffset"
+   ],
+   "name": "WorldMarkerComponent",
+   "properties_of_default": {
+    "arrow": [
+     16,
+     0,
+     true
+    ],
+    "camera": [
+     16,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "fadeByDistance": [
+     0,
+     0,
+     true
+    ],
+    "fadeEnd": [
+     2,
+     0,
+     true
+    ],
+    "fadeStart": [
+     2,
+     0,
+     true
+    ],
+    "lifetime": [
+     2,
+     0,
+     true
+    ],
+    "offscreen": [
+     13,
+     0,
+     true
+    ],
+    "padding": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetPoint": [
+     5,
+     0,
+     true
+    ],
+    "worldOffset": [
+     5,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "arrow": [
+     16,
+     0,
+     true
+    ],
+    "camera": [
+     16,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "fadeByDistance": [
+     0,
+     0,
+     true
+    ],
+    "fadeEnd": [
+     2,
+     0,
+     true
+    ],
+    "fadeStart": [
+     2,
+     0,
+     true
+    ],
+    "lifetime": [
+     2,
+     0,
+     true
+    ],
+    "offscreen": [
+     13,
+     0,
+     true
+    ],
+    "padding": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetPoint": [
+     5,
+     0,
+     true
+    ],
+    "worldOffset": [
+     5,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 120,
+   "type_of_key": 120,
+   "type_of_name": 120
   }
  ],
  "ease_options": [
@@ -28904,6 +29127,11 @@
    ]
   },
   "CameraFollowComponent": {
+   "avoidObstacles": [
+    0,
+    0,
+    true
+   ],
    "boundsMax": [
     5,
     0,
@@ -28940,6 +29168,26 @@
     true
    ],
    "maxSpeed": [
+    2,
+    0,
+    true
+   ],
+   "obstacleLayers": [
+    9,
+    0,
+    true
+   ],
+   "obstacleMinDistance": [
+    2,
+    0,
+    true
+   ],
+   "obstacleRadius": [
+    2,
+    0,
+    true
+   ],
+   "obstacleRecoverTime": [
     2,
     0,
     true
@@ -38018,6 +38266,68 @@
    ],
    "wheelDampingRate": [
     2,
+    0,
+    true
+   ]
+  },
+  "WorldMarkerComponent": {
+   "arrow": [
+    16,
+    0,
+    true
+   ],
+   "camera": [
+    16,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "fadeByDistance": [
+    0,
+    0,
+    true
+   ],
+   "fadeEnd": [
+    2,
+    0,
+    true
+   ],
+   "fadeStart": [
+    2,
+    0,
+    true
+   ],
+   "lifetime": [
+    2,
+    0,
+    true
+   ],
+   "offscreen": [
+    13,
+    0,
+    true
+   ],
+   "padding": [
+    2,
+    0,
+    true
+   ],
+   "target": [
+    16,
+    0,
+    true
+   ],
+   "targetPoint": [
+    5,
+    0,
+    true
+   ],
+   "worldOffset": [
+    5,
     0,
     true
    ]

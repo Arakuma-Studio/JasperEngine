@@ -106,7 +106,7 @@ No third-party code is copied.
 
 ### Shared indicator geometry
 
-- **R1** One pure function (`engine/core/ui/OffscreenIndicator.h`) turns a camera's view of a world
+- **R1** One pure function (`engine/core/util/OffscreenIndicator.h`) turns a camera's view of a world
   point into indicator state: the viewport point, whether it is in front, inside the clamp
   rectangle (on screen), the clamped point for Clamp to Edge (rectangle) and Clamp to Ellipse
   (the ellipse inscribed in it), and the angle in degrees clockwise from screen-up from the
@@ -153,9 +153,9 @@ No third-party code is copied.
 - **R9** The world scene is the target's scene (Lua may set a GameObject or Camera of another
   scene), else this scene when the Target or Camera is set, else the main scene
   (`Engine::getMainScene`): a marker in a HUD UI scene follows the gameplay scene's main camera.
-- **R10** Each frame of Play, after the cameras moved (in `UISystem::update`, after
-  `CameraControlSystem`, and again after the late transform pass when something moved then), the
-  marker places its pivot on the target's screen point through its own scene's UI or orthographic
+- **R10** Each frame of Play, after the cameras moved (`Engine::runFrame` calls
+  `UISystem::updateWorldMarkers` for every scene after all scenes updated and after the late
+  transform pass, so a HUD scene's marker sees this frame's gameplay camera), the marker places its pivot on the target's screen point through its own scene's UI or orthographic
   camera (any Canvas Scaler); off screen it hides (Hide) or clamps (R1); its Arrow turns; its alpha
   follows the distance. The marker's own scene drawn through a perspective camera is not a screen:
   the marker holds and warns once.
@@ -233,17 +233,16 @@ No third-party code is copied.
 
 ## 6. Design constraints & decisions
 
-- **D1** `engine/core/ui/OffscreenIndicator.h`: `struct IndicatorInput {Vector3 viewPoint (view
-  space: x right, y up, z forward distance); Vector2 projected (canvas px); Rect clamp; Mode
-  {None, Rect, Ellipse}}` → `IndicatorResult {Vector2 point; bool front, onscreen, clamped; float angle}`.
-  Both UI systems call it.
+- **D1** `engine/core/util/OffscreenIndicator.h`: `computeIndicator(eye (view space, Camera::worldToViewPoint),
+  projected (canvas px), orthographic, area, IndicatorClamp {None, Rect, Ellipse})` →
+  `IndicatorResult {point, front, inside, clamped, angle}`. Both UI systems call it.
 - **D2** HTML: `WorldAnchorOptions` and `WorldAnchorState` in `UIDocumentSystem.h`;
   `UIDocument::setWorldAnchor(element, scene, target, offset, camera, options)` and
   `getWorldAnchorState`. Clamp rectangle = the document viewport inset by the safe-area insets and
   `margin`. `HtmlUIInspector::anchors()` fills the refs for `inspect_ui`.
 - **D3** World Marker: `WorldMarkerComponent` (runtime fields after a marker, not serialised),
-  `UISystem::updateWorldMarkers()` (also called by `Engine::runFrame` after the late pass), object
-  `WorldMarker` (`engine/core/object/ui/WorldMarker.h`). The marker writes its Transform's local x
+  `UISystem::updateWorldMarkers(dt)` (`engine/core/subsystem/UISystemWorldMarker.cpp`, called by
+  `Engine::runFrame` after the late pass), object `WorldMarker` (`engine/core/object/ui/WorldMarker.h`). The marker writes its Transform's local x
   and y; anchors of its Rect Transform are turned off at run time (it drives the position, as Safe
   Area drives the anchors). `WorldMarker.spawn(template, point, options)` clones a GameObject or
   instantiates a prefab path, aims it at `point` in `options.scene` (default the main scene), sets
@@ -267,18 +266,17 @@ No third-party code is copied.
 | AC2 | R2, R3, R5 | `UIDocumentTest.WorldAnchorClampsAndReportsState` (htmlui-tests): clamp inside safe area + margin, attributes and custom properties, Hide unchanged, range, Lua options and errors |
 | AC3 | R4 | `UIDocumentTest.WorldAnchorOcclusionIsBudgeted`: a box between camera and target sets `data-occluded`; with 6 anchors only 4 tests a frame |
 | AC4 | R32 | `UIDocumentTest.WorldAnchorStateCost`: 32 moving clamped anchors, warm frame 1 pass, CPU ratio through `perfSlack()` |
-| AC5 | R6, R7 | `test_html_ui_examples.py` hud case: `setObjective` then `inspect_ui` `anchors` shows the marker clamped with `data-offscreen` |
-| AC6 | R8-R12 | `WorldMarkerTest.*` (editor unit, a UI scene over a 3D scene): follow, clamp to edge and ellipse with padding, arrow angle, hide mode, fade alpha, lifetime destroys, perspective warning |
-| AC7 | R8, R11 | `test_world_marker.py` (MCP): `create_ui` world_marker, Play, `get_runtime_entity` runtime on/off screen after moving the camera with `set_runtime_property` |
-| AC8 | R8 Lua | `LuaWorldMarkerTest`: fields, read-only state, `WorldMarker.spawn` with lifetime |
-| AC9 | R14-R18 | `FollowAvoidance.*` (core unit): wall pulls in at once, eases out in Recover Time, min distance, target hierarchy ignored, step-down, off = untouched, shaker offset unchanged |
+| AC5 | R6, R7 | `test_html_ui_examples.py` hud case (`hud_after`): `setObjective` then `inspect_ui` `anchors` shows the marker clamped with `data-offscreen`; `clearObjective` removes it |
+| AC6 | R8-R13 | `WorldMarkerTest.*` (editor unit, a HUD UI scene over a 3D scene): follow, clamp to edge and ellipse with padding and the Safe Area, arrow direction, behind the camera, Hide, fade alpha, Lifetime destroys, perspective warning |
+| AC7 | R8, R11 | `test_ui_anchors.py::test_world_marker_follows_and_clamps` (MCP): `create_ui` world_marker (bad keys refused), Play, `get_runtime_entity` runtime on screen, then clamped after moving the target with `set_runtime_property` |
+| AC8 | R8 Lua | `WorldMarkerTest.LuaFieldsStateAndSpawn`: fields, read-only state, errors, `WorldMarker.spawn` with lifetime |
+| AC9 | R14-R18, R22 | `FollowAvoidance.*` (core unit): wall pulls in at once (recorded for debug draw), eases out in Recover Time, min distance, target hierarchy ignored, step-down, off = untouched, the shaker after it |
 | AC10 | R19 | `FollowAvoidance.TwoDFollowerWarnsOnce` |
-| AC11 | R20-R22 | `test_camera_follow` MCP case: runtime readout, set_properties errors; spatial-queries debug entry count rises with debugDrawQueries |
-| AC12 | R23-R25 | `InputProcessors.*` (core unit): outer deadzone, presets and exponent, acceleration ramp/reset, determinism, defaults identical |
-| AC13 | R26 | `InputProcessors.OverridesSaveAndLoad`, Lua `InputActions.setBindingProcessorOverride` |
-| AC14 | R27, R28 | `test_input_actions` MCP: set processors, errors, `get_input_state` raw/processed after `send_input` stick |
-| AC15 | R34 | Asset round trip: an S22 file loads and saves byte-identical; reflect catalog and parity regenerated |
-| AC16 | R29 | Editor unit `InputActionsWindowProcessors`: commits are one undo step each |
+| AC11 | R20, R21 | `test_camera_shake.py::test_d2_camera_follow_obstacle_avoidance` (MCP): runtime readout, set_properties errors naming the fix, back out when clear |
+| AC12 | R23-R25, R27 | `InputActionsTest.Processors*` (core unit): outer deadzone, presets and exponent, acceleration ramp/reset and repeatability, defaults identical, file and edit-op rules |
+| AC13 | R26 | `InputActionsTest.ProcessorOverridesSaveLoadAndReset`, with Lua `InputActions.setBindingProcessorOverride` |
+| AC14 | R27-R29 | `test_input_actions.py::test_stick_processors_raw_and_processed` (MCP): set processors in one undo step (the window commits through the same op), errors, `get_input_state` raw/processed after a `send_input` stick |
+| AC15 | R34 | Asset round trip (`ProcessorsFileAndEditRules`: a file without processors saves without them); `CatalogSnapshot`, `ReflectParity`, `ReflectLocators` regenerated with the new fields |
 
 ## 8. Dependencies & conflicts
 

@@ -5414,6 +5414,18 @@
 		4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
 		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
+		4A534E53FEA54768C76BE478 /* WorldMarker.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533A4E4731EDC9495A /* WorldMarker.cpp */; };
+		4A534E53DB153DE15D790B26 /* WorldMarkerLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53DE0E6886E75A44EC /* WorldMarkerLua.cpp */; };
+		4A534E53067D42A597CC820E /* UISystemWorldMarker.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53460AB4EFBD1E81B4 /* UISystemWorldMarker.cpp */; };
+		4A534E53AF989BF079D69500 /* OffscreenIndicator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53212FB4A74DF6EE3B /* OffscreenIndicator.cpp */; };
+		4A534E536F0C8A628A4651EE /* WorldMarker.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533A4E4731EDC9495A /* WorldMarker.cpp */; };
+		4A534E535943E10501CA6B5D /* WorldMarkerLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53DE0E6886E75A44EC /* WorldMarkerLua.cpp */; };
+		4A534E53873C4B9359D02F10 /* UISystemWorldMarker.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53460AB4EFBD1E81B4 /* UISystemWorldMarker.cpp */; };
+		4A534E530D87A93FCFD7A5CD /* OffscreenIndicator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53212FB4A74DF6EE3B /* OffscreenIndicator.cpp */; };
+		4A534E4739089EAC0AB70A05 /* WorldMarkerComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E479779C1506FF321C4 /* WorldMarkerComponent.h */; };
+		4A534E4770ADC7684D43F478 /* UIWorldAnchor.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47108DB728FA621083 /* UIWorldAnchor.h */; };
+		4A534E47C570027772359938 /* WorldMarker.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4714B1502F41CE921A /* WorldMarker.h */; };
+		4A534E47DC78E6CA41E6FF7A /* OffscreenIndicator.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10299,6 +10311,14 @@
 		4A534E5313095A01F703BE22 /* VfxRender.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRender.cpp; sourceTree = "<group>"; };
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
+		4A534E533A4E4731EDC9495A /* WorldMarker.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = WorldMarker.cpp; sourceTree = "<group>"; };
+		4A534E53DE0E6886E75A44EC /* WorldMarkerLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = WorldMarkerLua.cpp; sourceTree = "<group>"; };
+		4A534E53460AB4EFBD1E81B4 /* UISystemWorldMarker.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = UISystemWorldMarker.cpp; sourceTree = "<group>"; };
+		4A534E53212FB4A74DF6EE3B /* OffscreenIndicator.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = OffscreenIndicator.cpp; sourceTree = "<group>"; };
+		4A534E479779C1506FF321C4 /* WorldMarkerComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = WorldMarkerComponent.h; sourceTree = "<group>"; };
+		4A534E47108DB728FA621083 /* UIWorldAnchor.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = UIWorldAnchor.h; sourceTree = "<group>"; };
+		4A534E4714B1502F41CE921A /* WorldMarker.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = WorldMarker.h; sourceTree = "<group>"; };
+		4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OffscreenIndicator.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10896,6 +10916,7 @@
 				4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */,
 				4A534E532E68D926691DD156 /* LevelClassesLua.cpp */,
 				4A534E47E605511DE49D0120 /* VisualEffectLua.cpp */,
+				4A534E53DE0E6886E75A44EC /* WorldMarkerLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -12729,6 +12750,8 @@
 				4A534E472F89CE36FE5B752A /* TextAlignment.h */,
 				4A534E5329D59952D2BE4FD3 /* DecalGeometry.cpp */,
 				4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */,
+				4A534E53212FB4A74DF6EE3B /* OffscreenIndicator.cpp */,
+				4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */,
 			);
 			path = util;
 			sourceTree = "<group>";
@@ -12985,6 +13008,7 @@
 				4A534E47B2D3910DC390545F /* MapImportComponent.h */,
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
+				4A534E479779C1506FF321C4 /* WorldMarkerComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -13383,6 +13407,7 @@
 				4A534E477B09356A03CD5442 /* TilemapValues.h */,
 				4A534E471AA33BC0716152CC /* VfxSystem.h */,
 				4A534E534874242A13549B17 /* VfxSystem.cpp */,
+				4A534E53460AB4EFBD1E81B4 /* UISystemWorldMarker.cpp */,
 			);
 			path = subsystem;
 			sourceTree = "<group>";
@@ -14537,6 +14562,9 @@
 				4A534E47AD6F5BB381B88CCB /* PointerEventData.h */,
 				4A534E47F8386218660CC63D /* UIEventData.h */,
 				4A534E477545DF3CD010FF2C /* UIPrewarm.h */,
+				4A534E533A4E4731EDC9495A /* WorldMarker.cpp */,
+				4A534E47108DB728FA621083 /* UIWorldAnchor.h */,
+				4A534E4714B1502F41CE921A /* WorldMarker.h */,
 			);
 			path = ui;
 			sourceTree = "<group>";
@@ -18161,6 +18189,10 @@
 				4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */,
 				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
 				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
+				4A534E4739089EAC0AB70A05 /* WorldMarkerComponent.h in Headers */,
+				4A534E4770ADC7684D43F478 /* UIWorldAnchor.h in Headers */,
+				4A534E47C570027772359938 /* WorldMarker.h in Headers */,
+				4A534E47DC78E6CA41E6FF7A /* OffscreenIndicator.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21019,6 +21051,10 @@
 				4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */,
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
+				4A534E536F0C8A628A4651EE /* WorldMarker.cpp in Sources */,
+				4A534E535943E10501CA6B5D /* WorldMarkerLua.cpp in Sources */,
+				4A534E53873C4B9359D02F10 /* UISystemWorldMarker.cpp in Sources */,
+				4A534E530D87A93FCFD7A5CD /* OffscreenIndicator.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22168,6 +22204,10 @@
 				4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */,
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
+				4A534E53FEA54768C76BE478 /* WorldMarker.cpp in Sources */,
+				4A534E53DB153DE15D790B26 /* WorldMarkerLua.cpp in Sources */,
+				4A534E53067D42A597CC820E /* UISystemWorldMarker.cpp in Sources */,
+				4A534E53AF989BF079D69500 /* OffscreenIndicator.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

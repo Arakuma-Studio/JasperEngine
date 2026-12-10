@@ -11,6 +11,7 @@
 #include "UIPrewarm.h"
 #include "UIReloadReport.h"
 #include "UIValue.h"
+#include "UIWorldAnchor.h"
 #include "htmlui/HtmlUIClock.h"
 #include "htmlui/HtmlUIRenderStats.h"
 #include "htmlui/compat/Diagnostics.h"
@@ -182,10 +183,17 @@ namespace jasperengine{
         // camera or the target is inactive. Give it position: absolute. False (logged) for an
         // element of another document or a document drawn into a texture or the world
         bool setWorldAnchor(const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera = NULL_ENTITY);
+        // the same with options (indicators-camera-avoidance-stick-response R2): off screen it clamps
+        // to the edge or hides, the range and occlusion are state for CSS (data-offscreen,
+        // data-occluded, data-in-range, --anchor-angle, --anchor-distance)
+        bool setWorldAnchor(const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera,
+                            const UIWorldAnchorOptions& options);
         // lets the element go (it stays where it was); false when it had no anchor
         bool clearWorldAnchor(const UIElement& element);
         // the anchors of this document's elements
         size_t getWorldAnchorCount() const;
+        // the element's anchor state of the last update; false when it has no anchor
+        bool getWorldAnchorState(const UIElement& element, UIWorldAnchorState& out) const;
     };
 
 }

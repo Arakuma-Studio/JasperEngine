@@ -364,6 +364,24 @@ async def hud_after(ed: Editor, n: str) -> None:
           == ["30", "/ 87"], "reload refills the magazine from the reserve")
     timer = (await lua(ed, f"return {doc_lua(n)}:getElementById('timer').textContent"))[0]
     check(re.fullmatch(r"\d\d:\d\d", timer.strip()) is not None, f"#timer shows mm:ss: {timer!r}")
+    # the objective marker (indicators-camera-avoidance-stick-response R6, R7): a GameObject far to the
+    # right of the view puts it on the right edge with its arrow; inspect_ui reports the anchor's state
+    target = (await lua(ed, f"local hud = script('{n}'); local go = GameObject(hud.scene); go.entityOwned = false; go.position = Vector3(100000, 0, 0); "
+                            f"hud:setObjective(go); return go.entity"))[0]
+    await ed.call("wait", frames=3)
+    tree = await ed.call("inspect_ui", entity=n, selector="#objective-marker", depth=0)
+    anchors = tree.get("anchors", [])
+    check(len(anchors) == 1 and anchors[0]["ref"] == "#objective-marker" and anchors[0]["offscreen"] == "clamp" and anchors[0]["clamped"]
+          and not anchors[0]["onscreen"] and abs(anchors[0]["angle"] - 90) < 1 and anchors[0]["target"]["entity"] == target,
+          f"inspect_ui reports the objective marker clamped to the right edge: {anchors}")
+    check(await lua(ed, f"return {doc_lua(n)}:getElementById('objective-marker'):hasAttribute('data-offscreen')") == [True],
+          "#objective-marker gets data-offscreen")
+    shots = harness.REPO / "build" / "test-results" / "screenshots"
+    shots.mkdir(parents=True, exist_ok=True)
+    (shots / "hud-objective-marker.png").write_bytes(await ed.screenshot("game", max_width=1280))
+    await lua(ed, f"script('{n}'):clearObjective()")
+    await ed.call("wait", frames=1)
+    check("anchors" not in await ed.call("inspect_ui", entity=n, selector="#objective-marker", depth=0), "clearObjective lets it go")
 
 
 async def inventory_before(ed: Editor, n: str, first: bool) -> None:

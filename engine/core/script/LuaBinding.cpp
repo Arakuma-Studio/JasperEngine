@@ -1305,6 +1305,7 @@ void LuaBinding::registerClasses(lua_State *L){
     registerSortingClasses(L);
     registerOutlineClasses(L);
     registerDecalProjectorClasses(L);
+    registerWorldMarkerClasses(L);
     // after the GameObject classes, which it reopens for getVisualEffect
     registerVisualEffectClasses(L);
     registerSpriteSkinClasses(L);

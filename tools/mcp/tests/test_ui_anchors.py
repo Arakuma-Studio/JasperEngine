@@ -14,7 +14,7 @@ the stopped game view and finds every color's box in the image. Runs on an
 owned empty project (canvas 1280 x 720).
 """
 
-from harness import Editor, ToolError
+from harness import REPO, Editor, ToolError
 from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Coordinate Contracts"}
@@ -158,6 +158,49 @@ async def test_2d_scene_placement_matches_ui_scene(ed: Editor):
     sid = await new_scene(ed, "2d", "Anchors2D")
     await build_board(ed, sid)
     await check_board(ed, sid, "2d")
+
+
+# -- World Marker ------------------------------------------------------------------------------
+
+
+async def test_world_marker_follows_and_clamps(ed: Editor):
+    """indicators-camera-avoidance-stick-response R8, R11 (AC7): create_ui type world_marker over a
+    GameObject of a 2D scene; in Play get_runtime_entity's worldmarker.runtime has it on screen at the
+    target's canvas point, and on the right edge less its padding with the arrow at 90 degrees once the
+    target moves far to the right (set_runtime_property)."""
+    sid = await new_scene(ed, "2d", "Marker2D")
+    await ed.call("create_entity", scene=sid, type="empty", name="Beacon", position=[640, 360, 0], select=False)
+    made = await ed.call("create_ui", scene=sid, root={"type": "world_marker", "name": "Marker", "color": [1, 0.8, 0, 1],
+                                                       "marker": {"target": "Beacon", "offscreen": "clamp_to_edge", "padding": 40}})
+    ed.check("arrow" in made["root"], f"the marker's Arrow child: {made}")
+    bad = await ed.call_raw("create_ui", {"scene": sid, "root": {"type": "world_marker", "name": "Bad", "marker": {"offscreen": "edge"}}})
+    ed.check(bad.is_error and "clamp_to_edge" in bad.text, f"a bad mode names the choices: {bad.text}")
+    bad = await ed.call_raw("create_ui", {"scene": sid, "root": {"type": "image", "name": "Bad", "marker": {"padding": 4}}})
+    ed.check(bad.is_error and "world_marker" in bad.text, f"marker is a world_marker's: {bad.text}")
+    await ed.call("save_scene", scene=sid, path="scenes/Marker2D")
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=2)
+        runtime = (await ed.call("get_runtime_entity", entity="Marker", components=["worldmarker"]))["components"]["worldmarker"]["runtime"]
+        ed.check(runtime["on_screen"] and not runtime["clamped"] and abs(runtime["screen_position"][0] - 640) < 2
+                 and abs(runtime["screen_position"][1] - 360) < 2, f"over the Beacon: {runtime}")
+        await ed.call("set_runtime_property", entity="Beacon", component="transform", property="position", value=[100000, 360, 0])
+        await ed.call("wait", frames=2)
+        runtime = (await ed.call("get_runtime_entity", entity="Marker", components=["worldmarker"]))["components"]["worldmarker"]["runtime"]
+        ed.check(not runtime["on_screen"] and runtime["clamped"] and abs(runtime["screen_position"][0] - (1280 - 40)) < 2
+                 and abs(runtime["arrow_angle"] - 90) < 1, f"on the right edge, the arrow pointing right: {runtime}")
+        # the Arrow (a child above the marker's centre, turning about it) sits on the target's side
+        arrow = made["root"]["arrow"]["id"]
+        marker = await ed.call("get_runtime_entity", entity="Marker", components=["transform"])
+        tip = await ed.call("get_runtime_entity", entity=arrow, components=["transform"])
+        ed.check(tip["components"]["transform"]["worldPosition"][0] > marker["components"]["transform"]["worldPosition"][0],
+                 f"the Arrow is right of the marker: {tip['components']['transform']} vs {marker['components']['transform']}")
+        # evidence: the Game view with the marker on the right edge
+        shots = REPO / "build" / "test-results" / "screenshots"
+        shots.mkdir(parents=True, exist_ok=True)
+        (shots / "world-marker-clamped.png").write_bytes(await ed.screenshot("game", max_width=1280))
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 
 
 # -- read-back ---------------------------------------------------------------------------------

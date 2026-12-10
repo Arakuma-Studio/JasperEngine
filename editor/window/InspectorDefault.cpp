@@ -14,6 +14,7 @@
 #include "component/MeshComponent.h"
 #include "component/OutlineComponent.h"
 #include "component/DecalProjectorComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/Transform.h"
 #include "component/TerrainComponent.h"
 
@@ -378,6 +379,22 @@ void editor::InspectorWindow::drawDefaultArray(ComponentType cpType, SceneProjec
 }
 
 void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities) {
+    if (cpType == ComponentType::WorldMarkerComponent && entities.size() == 1) {
+        // the marker is on the screen only where its scene's UI is (indicators-camera-avoidance-stick-response R10)
+        Scene* scene = sceneProject->scene;
+        const WorldMarkerComponent* marker = scene->findComponent<WorldMarkerComponent>(entities[0]);
+        if (sceneProject->sceneType == SceneType::SCENE_3D) {
+            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+            ImGui::SameLine();
+            ImGui::TextWrapped("A 3D scene's UI is in its world: put the World Marker in a UI scene (a HUD scene attached to this one), "
+                               "where it follows the gameplay scene's main camera.");
+        } else if (marker && sceneProject->playState != ScenePlayState::STOPPED) {
+            ImGui::TextDisabled("%s at (%.0f, %.0f), %.1f m%s", marker->onScreen ? "On screen" : marker->clamped ? "Clamped" : "Hidden",
+                                marker->screenPosition.x, marker->screenPosition.y, marker->distance, marker->resolved ? "" : " (no target or camera)");
+        } else if (marker && marker->target == NULL_ENTITY) {
+            ImGui::TextDisabled("No Target: the marker follows Target Point (a script may set a GameObject of the gameplay scene).");
+        }
+    }
     if (cpType == ComponentType::OutlineComponent) {
         // an Outline draws the Mesh of its GameObject and, with Include Children, the ones below
         Scene* scene = sceneProject->scene;

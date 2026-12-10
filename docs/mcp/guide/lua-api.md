@@ -709,6 +709,7 @@ Maps of actions bound to controls, from an `.inputactions` asset (`jasper://docs
 | `InputActions.startRebind(action, bindingId, {groups, exclude, cancel, timeout}, fn(result))`, `cancelRebind()`, `isRebinding()` | `result.status` completed, canceled or timed_out; `result.path` |
 | `InputActions.getConflicts(action, bindingId)` | list of `{action, id, path, groups}` |
 | `InputActions.getBindingPath(id)`, `setOverride(id, path)`, `removeOverride(id)`, `saveOverrides()`, `loadOverrides()`, `resetOverrides()` | overrides persist in UserSettings |
+| `InputActions.setBindingProcessorOverride(id, {scale, invert, invertX, invertY})`, `getBindingProcessorOverride(id)`, `removeBindingProcessorOverride(id)` | a player's sensitivity and invert: `scale`, `invert` replace the asset's, `invertX`/`invertY` flip one component; saved, loaded and reset with the overrides |
 | `InputActions.getBinding(id)` | `InputBinding`: `id`, `path`, `displayName`, `composite`, `overridden`, `getDisplayName()`, `getGroups()`, `getParts()` |
 | `InputActions.getBindingDisplayName(id)`, `getControlDisplayName(path)`, `isControlBound(path)` | "Space", "Ctrl+S", "Left Stick" |
 | `InputActions.defaultDeadzone` | rw, 0.15 |
@@ -3140,7 +3141,20 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 | `lookAt`, `lookAtOffset` (Vector3), `rotationDamping` | rw; a `useTarget` camera gets its `target` set, others are turned |
 | `deadZone` (Vector2, world x/y; orthographic and UI cameras), `useBounds`, `boundsMin`, `boundsMax` | rw |
 | `unscaledTime`, `enabled` | rw |
+| `avoidObstacles`, `obstacleRadius`, `obstacleLayers` (layer mask), `obstacleRecoverTime` | rw; Obstacle Avoidance (3D): a sphere cast pulls the camera in at once, eases it out |
+| `obstacleMinDistance` | rw; never closer to the target; at or past the offset's length raises an error naming the fix |
+| `isObstructed`, `obstructedBy` (GameObject or nil), `currentDistance`, `desiredDistance` | ro, this frame |
 | `snap()` | the next update places it without damping |
+
+| `WorldMarker` (EntityHandle) | Notes |
+|---|---|
+| `WorldMarker(scene, entity)` | adds the component when missing; `GameObject:getWorldMarker()` returns `nil` without one |
+| `target` | rw, a GameObject of any scene (a HUD scene's marker of a gameplay object), or `nil` (`targetPoint`) |
+| `targetPoint` (Vector3, of the main scene; setting it clears `target`), `worldOffset` (Vector3), `camera` (Camera or nil) | rw |
+| `offscreen` (`"hide"`, `"clamp_to_edge"`, `"clamp_to_ellipse"`), `padding` (UI units), `arrow` (a child GameObject or nil) | rw |
+| `fadeByDistance`, `fadeStart`, `fadeEnd`, `lifetime` (game seconds, 0 forever; setting it restarts the count), `enabled` | rw |
+| `isOnScreen`, `isClamped`, `isBehind`, `screenPosition` (canvas px, top-left), `arrowAngle` (degrees clockwise from up), `distance`, `alpha`, `age` | ro, this frame |
+| `WorldMarker.spawn(template, point, {lifetime, scene, parent})` | a copy of a GameObject with a World Marker (or an instance of a prefab path) aimed at a world point, destroyed after `lifetime`; `nil` when nothing was made |
 
 Camera Follow owns its Transform while enabled: a script that also moves it is overwritten
 (warned once). A target moved in `onPostUpdate`, a timer or a coroutine is followed in the same
@@ -4028,9 +4042,13 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
-  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
-  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
-  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]][, options])` or `(element, target,
+  options)` (the element's `left` and `top` follow the point through the camera each frame, hidden
+  behind it; options `{offscreen = "hide"|"clamp", margin, maxDistance, occlusion, occlusionLayers,
+  offset, camera}` clamp it to the screen's edge and give it `data-offscreen`, `data-occluded`,
+  `data-in-range`, `--anchor-angle`, `--anchor-distance`: `jasper://docs/html-ui`, "Elements over
+  GameObjects"), `getWorldAnchorState(element)` (`{onscreen, offscreen, clamped, hidden, occluded,
+  inRange, angle, distance, x, y}` or nil), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,

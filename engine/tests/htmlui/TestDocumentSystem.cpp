@@ -14,6 +14,9 @@
 #include "RmlFontEngine.h"
 #include "compat/PerfFixtures.h"
 #include "object/GameObject.h"
+#include "object/ui/UIWorldAnchor.h"
+#include "subsystem/RenderSystem.h"
+#include "component/RigidbodyComponent.h"
 #include "object/ui/UIElementInternal.h"
 #include "registry/EntityCloner.h"
 #include "script/LuaBinding.h"
@@ -27,6 +30,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -891,3 +895,246 @@ TEST_F(UIDocumentTest, WorldAnchorFollowsAGameObject){
     updateDocuments(scene);
     EXPECT_EQ(document.getWorldAnchorCount(), 0u);
 }
+
+// indicators-camera-avoidance-stick-response R2, R3, R5 (AC2): with Clamp an off-screen point (and
+// one behind the camera, on its own side) is shown on the safe area's edge less the margin; the
+// element gets data-offscreen, data-in-range and the angle and distance custom properties; the
+// state reads back in C++ and Lua; bad options are errors naming them
+TEST_F(UIDocumentTest, WorldAnchorClampsAndReportsState){
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    UIDocument document = fixture.addDocument("ecs/basic.rml");
+    updateDocuments(scene);
+    UIElement box = document.getElementById("box");
+    ASSERT_TRUE(box.isValid());
+    Rml::Element* rmlBox = UIElementAccess::get(box);
+    const Rml::Vector2i dimensions = documentSystem(scene).getContext()->getDimensions();
+    Camera& eye = fixture.add<Camera>();
+    eye.setUseTarget(false);
+    eye.setAspect((float)Engine::getCanvasWidth() / (float)Engine::getCanvasHeight());
+    eye.setPosition(0.0f, 0.0f, 10.0f);
+    GameObject& target = fixture.add<GameObject>();
+    target.setPosition(0.0f, 0.0f, 0.0f);
+    auto property = [&](Rml::PropertyId id){
+        const Rml::Property* value = rmlBox->GetProperty(id);
+        return value ? value->Get<float>() : -1.0f;
+    };
+    auto custom = [&](const char* name){
+        const Rml::Property* value = rmlBox->GetLocalProperty(name);
+        return value ? value->ToString() : std::string();
+    };
+
+    UIWorldAnchorOptions options;
+    options.clamp = true;
+    options.margin = 20.0f;
+    ASSERT_TRUE(document.setWorldAnchor(box, &scene, target.getEntity(), Vector3(0.0f, 0.0f, 0.0f), eye.getEntity(), options));
+    updateDocuments(scene);
+    UIWorldAnchorState state;
+    ASSERT_TRUE(document.getWorldAnchorState(box, state));
+    EXPECT_TRUE(state.onscreen);
+    EXPECT_FALSE(state.clamped);
+    EXPECT_TRUE(state.inRange);
+    EXPECT_NEAR(state.distance, 10.0f, 1e-3f);
+    EXPECT_FALSE(rmlBox->HasAttribute("data-offscreen"));
+    EXPECT_TRUE(rmlBox->HasAttribute("data-in-range"));
+    EXPECT_FALSE(rmlBox->HasAttribute("data-occluded"));
+    EXPECT_NE(custom("--anchor-distance").find("10"), std::string::npos) << custom("--anchor-distance");
+
+    // far to the right: on the right edge less the margin, level with the centre, angle 90
+    target.setPosition(1000.0f, 0.0f, 0.0f);
+    updateDocuments(scene);
+    ASSERT_TRUE(document.getWorldAnchorState(box, state));
+    EXPECT_FALSE(state.onscreen);
+    EXPECT_TRUE(state.clamped);
+    EXPECT_FALSE(state.hidden);
+    EXPECT_NEAR(property(Rml::PropertyId::Left), (float)dimensions.x - 20.0f, 0.5f);
+    EXPECT_NEAR(property(Rml::PropertyId::Top), (float)dimensions.y * 0.5f, 0.5f);
+    EXPECT_NEAR(state.angle, 90.0f, 0.1f);
+    EXPECT_TRUE(rmlBox->HasAttribute("data-offscreen"));
+    EXPECT_NE(custom("--anchor-angle").find("90"), std::string::npos) << custom("--anchor-angle");
+
+    // behind the camera and to its left: the left edge, shown (Hide would hide it)
+    target.setPosition(-5.0f, 0.0f, 30.0f);
+    updateDocuments(scene);
+    ASSERT_TRUE(document.getWorldAnchorState(box, state));
+    EXPECT_TRUE(state.clamped);
+    EXPECT_EQ(rmlBox->GetComputedValues().visibility(), Rml::Style::Visibility::Visible);
+    EXPECT_NEAR(property(Rml::PropertyId::Left), 20.0f, 0.5f);
+    EXPECT_NEAR(state.angle, 270.0f, 0.1f);
+
+    // back in view past a maximum distance: on screen, out of range
+    options.maxDistance = 5.0f;
+    ASSERT_TRUE(document.setWorldAnchor(box, &scene, target.getEntity(), Vector3(0.0f, 0.0f, 0.0f), eye.getEntity(), options));
+    target.setPosition(0.0f, 0.0f, 0.0f);
+    updateDocuments(scene);
+    ASSERT_TRUE(document.getWorldAnchorState(box, state));
+    EXPECT_TRUE(state.onscreen);
+    EXPECT_FALSE(state.inRange);
+    EXPECT_FALSE(rmlBox->HasAttribute("data-offscreen"));
+    EXPECT_FALSE(rmlBox->HasAttribute("data-in-range"));
+
+    // Lua: the options table, the state table, errors naming the bad option
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    luabridge::setGlobal(L, document, "anchorDoc");
+    luabridge::setGlobal(L, target, "anchorTarget");
+    luabridge::setGlobal(L, eye, "anchorEye");
+    target.setPosition(1000.0f, 0.0f, 0.0f);
+    ASSERT_EQ(luaL_dostring(L, R"(
+        local box = anchorDoc:getElementById("box")
+        anchorDoc:setWorldAnchor(box, anchorTarget, {offscreen = "clamp", margin = 8, camera = anchorEye})
+        local ok, message = pcall(function() anchorDoc:setWorldAnchor(box, anchorTarget, {offscreen = "edge"}) end)
+        assert(not ok and message:find('offscreen is "hide"'), message)
+        ok, message = pcall(function() anchorDoc:setWorldAnchor(box, anchorTarget, {margins = 8}) end)
+        assert(not ok and message:find("not 'margins'"), message)
+        ok, message = pcall(function() anchorDoc:setWorldAnchor(box, anchorTarget, nil, anchorEye, {margin = -1}) end)
+        assert(not ok and message:find("margin must be a number, 0 or more"), message)
+        assert(anchorDoc:getWorldAnchorState(anchorDoc:getElementById("label")) == nil)
+    )"), LUA_OK) << lua_tostring(L, -1);
+    updateDocuments(scene);
+    ASSERT_EQ(luaL_dostring(L, R"(
+        local state = anchorDoc:getWorldAnchorState(anchorDoc:getElementById("box"))
+        assert(state.clamped and state.offscreen and not state.onscreen and math.abs(state.angle - 90) < 0.1, tostring(state.angle))
+        anchorDoc = nil; anchorTarget = nil; anchorEye = nil
+    )"), LUA_OK) << lua_tostring(L, -1);
+    EXPECT_NEAR(property(Rml::PropertyId::Left), (float)dimensions.x - 8.0f, 0.5f);
+}
+
+// R32 (AC4): 32 anchored elements moving every frame. The state writes (Clamp: attributes on change,
+// the custom properties when their step changes) cost at most twice the position-only path (Hide)
+// in CPU, reported through perfSlack(); a warm frame draws in one pass
+TEST_F(UIDocumentTest, WorldAnchorStateCost){
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    UIDocument document = fixture.addDocument("ecs/basic.rml");
+    updateDocuments(scene);
+    Camera& eye = fixture.add<Camera>();
+    eye.setUseTarget(false);
+    eye.setPosition(0.0f, 0.0f, 20.0f);
+    std::vector<UIElement> markers;
+    std::vector<GameObject*> targets;
+    for (int i = 0; i < 32; i++){
+        UIElement element = document.createElement("div");
+        element.setAttribute("style", "position: absolute; width: 12px; height: 12px; background-color: #40c0ff; "
+                                      "transform: rotate(var(--anchor-angle, 0deg));");
+        document.getBody().appendChild(element);
+        markers.push_back(element);
+        GameObject& target = fixture.add<GameObject>();
+        target.setPosition((float)(i - 16) * 3.0f, (float)(i % 5) - 2.0f, 0.0f);
+        targets.push_back(&target);
+    }
+    auto anchorAll = [&](bool clamp){
+        UIWorldAnchorOptions options;
+        options.clamp = clamp;
+        options.margin = 16.0f;
+        options.maxDistance = 25.0f;
+        for (size_t i = 0; i < markers.size(); i++)
+            ASSERT_TRUE(document.setWorldAnchor(markers[i], &scene, targets[i]->getEntity(), Vector3(0.0f, 1.0f, 0.0f), eye.getEntity(), options));
+    };
+    // 120 frames of a camera panning across the row (points leave and come back on both sides)
+    auto run = [&](){
+        const double start = compat::threadCpuMs();
+        for (int frame = 0; frame < 120; frame++){
+            eye.setPosition(std::sin((float)frame * 0.1f) * 40.0f, 0.0f, 20.0f);
+            updateDocuments(scene);
+        }
+        return compat::threadCpuMs() - start;
+    };
+    anchorAll(false);
+    run();
+    const double hideMs = run();
+    anchorAll(true);
+    run();
+    const double clampMs = run();
+    std::printf("[ anchors ] 32 anchors, 120 frames: position only %.2f ms, with state %.2f ms\n", hideMs, clampMs);
+    EXPECT_LE(clampMs, (2.0 * hideMs + 1.0) * compat::perfSlack());
+
+    // drawn: a warm frame (the markers moved) is one pass
+    ASSERT_TRUE(fixture.waitUntilLoaded());
+    for (int frame = 0; frame < 6; frame++){
+        eye.setPosition((float)frame * 2.0f, 0.0f, 20.0f);
+        GpuEnvironment::drawFrames(1);
+        if (frame < 2)
+            continue;
+        EXPECT_LE(document.getRenderStats().passes, 1u) << "frame " << frame;
+    }
+}
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// R4 (AC3): a wall between the camera and the point sets data-occluded; the target's own hierarchy
+// never does; six anchors asking share 4 tests a frame, round robin
+TEST_F(UIDocumentTest, WorldAnchorOcclusionIsBudgeted){
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    UIDocument document = fixture.addDocument("ecs/basic.rml");
+    updateDocuments(scene);
+    UIElement box = document.getElementById("box");
+    UIElement label = document.getElementById("label");
+    ASSERT_TRUE(box.isValid() && label.isValid());
+    Camera& eye = fixture.add<Camera>();
+    eye.setUseTarget(false);
+    eye.setPosition(0.0f, 0.0f, 10.0f);
+    GameObject& target = fixture.add<GameObject>();
+    // the target's own body (a child): not an occluder
+    GameObject& own = fixture.add<GameObject>();
+    target.addChild(&own);
+    own.setPosition(0.0f, 0.0f, 1.0f);
+    auto addBox = [&](Entity entity){
+        Collider3D collider;
+        collider.type = Collider3DType::BOX;
+        collider.width = 1.0f;
+        collider.height = 1.0f;
+        collider.depth = 0.2f;
+        RigidbodyComponent rigidbody;
+        rigidbody.type = BodyType::STATIC;
+        rigidbody.colliders = {collider};
+        scene.addComponent<RigidbodyComponent>(entity, rigidbody);
+    };
+    addBox(own.getEntity());
+    auto buildBodies = [&](){
+        auto transforms = scene.getComponentArray<Transform>();
+        for (size_t i = 0; i < transforms->size(); i++){
+            Transform& transform = transforms->getComponentFromIndex(i);
+            transform.needUpdate = true;
+            scene.getSystem<RenderSystem>()->updateTransform(transform, transforms->getEntity(i));
+        }
+        scene.fixedUpdate(1.0 / 60.0);
+    };
+    buildBodies();
+    UIWorldAnchorOptions options;
+    options.occlusion = true;
+    ASSERT_TRUE(document.setWorldAnchor(box, &scene, target.getEntity(), Vector3(0.0f, 0.0f, 0.0f), eye.getEntity(), options));
+    updateDocuments(scene);
+    UIWorldAnchorState state;
+    ASSERT_TRUE(document.getWorldAnchorState(box, state));
+    EXPECT_FALSE(state.occluded) << "its own hierarchy";
+    EXPECT_EQ(documentSystem(scene).getOcclusionTestsLastUpdate(), 1u);
+
+    GameObject& wall = fixture.add<GameObject>();
+    wall.setPosition(0.0f, 0.0f, 5.0f);
+    addBox(wall.getEntity());
+    buildBodies();
+    updateDocuments(scene);
+    ASSERT_TRUE(document.getWorldAnchorState(box, state));
+    EXPECT_TRUE(state.occluded);
+    EXPECT_TRUE(UIElementAccess::get(box)->HasAttribute("data-occluded"));
+
+    // six anchors asking (elements made for it): 4 tests a frame, each tested within two frames
+    std::vector<UIElement> extra;
+    for (int i = 0; i < 5; i++){
+        UIElement element = document.createElement("div");
+        document.getBody().appendChild(element);
+        extra.push_back(element);
+        ASSERT_TRUE(document.setWorldAnchor(element, &scene, target.getEntity(), Vector3(0.0f, 0.0f, 0.0f), eye.getEntity(), options));
+    }
+    updateDocuments(scene);
+    EXPECT_EQ(documentSystem(scene).getOcclusionTestsLastUpdate(), UIDocumentSystem::OCCLUSION_TESTS_PER_FRAME);
+    updateDocuments(scene);
+    size_t occluded = 0;
+    for (const UIElement& element : extra){
+        ASSERT_TRUE(document.getWorldAnchorState(element, state));
+        if (state.occluded) occluded++;
+    }
+    EXPECT_EQ(occluded, extra.size()) << "every anchor tested within two frames";
+}
+#endif

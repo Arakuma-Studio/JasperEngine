@@ -161,6 +161,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::LayoutGroupComponent, "Arranges child elements in a row, column or grid"},
             {ComponentType::CanvasGroupComponent, "Fades, disables or makes click-through a UI subtree"},
             {ComponentType::SafeAreaComponent, "Fits the RectTransform to the screen's safe area (notch, rounded corners, banner)"},
+            {ComponentType::WorldMarkerComponent, "Pins the element over a world target: clamps to the screen's edge with an arrow, or hides, when it is off screen"},
             {ComponentType::PolygonComponent, "Filled UI polygon"},
             {ComponentType::UIDocumentComponent, "HTML/CSS document rendered by the engine"},
         }},

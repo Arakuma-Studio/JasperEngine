@@ -52,6 +52,7 @@
 #include "component/RotateTracksComponent.h"
 #include "component/RotationTweenComponent.h"
 #include "component/SafeAreaComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "subsystem/TitleArtSystem.h"
@@ -537,6 +538,39 @@ bool editor::CreateEntityCmd::execute(){
         layout.usingAnchors = true;
         scene->addComponent<RectTransformComponent>(entity, layout);
         scene->addComponent<CanvasGroupComponent>(entity, {});
+    }else if (type == EntityCreationType::WORLD_MARKER){
+
+        // a 48 px marker centred on its target (its pivot), with a Canvas Group for the distance
+        // fade and an Arrow above it that turns toward the target while clamped
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<RectTransformComponent>(entity, {});
+        scene->addComponent<UIComponent>(entity, {});
+        scene->addComponent<ImageComponent>(entity, {});
+        scene->addComponent<CanvasGroupComponent>(entity, {});
+        scene->addComponent<WorldMarkerComponent>(entity, {});
+        RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
+        layout.width = 48;
+        layout.height = 48;
+        layout.pivot = Vector2(0.5f, 0.5f);
+        layout.ignoreScissor = true;
+
+        const Entity arrow = scene->createEntity();
+        scene->addComponent<Transform>(arrow, {});
+        scene->addComponent<RectTransformComponent>(arrow, {});
+        scene->addComponent<UIComponent>(arrow, {});
+        scene->addComponent<ImageComponent>(arrow, {});
+        scene->addEntityChild(entity, arrow, false);
+        RectTransformComponent& arrowLayout = scene->getComponent<RectTransformComponent>(arrow);
+        arrowLayout.width = 24;
+        arrowLayout.height = 24;
+        // turning about the marker's centre: its pivot 36 px under its top-left, the marker's middle
+        arrowLayout.pivot = Vector2(0.5f, 1.5f);
+        arrowLayout.ignoreScissor = true;
+        scene->getComponent<Transform>(arrow).position = Vector3(12.0f, -12.0f, 0.0f);
+        scene->setEntityName(arrow, "Arrow");
+        registerChildEntity(arrow, entity);
+        scene->getComponent<WorldMarkerComponent>(entity).arrow = arrow;
+
     }else if (type == EntityCreationType::SAFE_AREA){
 
         scene->addComponent<Transform>(entity, {});

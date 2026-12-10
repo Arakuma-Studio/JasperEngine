@@ -838,6 +838,28 @@ local tag = doc:getElementById("enemy-tag")
 doc:setWorldAnchor(tag, enemy, Vector3(0, 2, 0))
 ```
 
+**Off-screen indicators.** An options table (last argument, or in place of the offset:
+`doc:setWorldAnchor(el, target, {offset = Vector3(0, 2, 0), offscreen = "clamp", margin = 24})`) turns
+the anchor into an objective marker. `offscreen = "clamp"` keeps the element on the screen's edge
+(the safe area less `margin` px) while the point is off screen or behind the camera, on the side the
+point is (`"hide"`, the default, hides it behind the camera as above). `maxDistance` (world units) and
+`occlusion = true` (a raycast from the camera, the target's own hierarchy ignored, at most 4 a frame
+round robin; `occlusionLayers` a layer mask) are state only. Each frame the element gets, written on
+change only: `data-offscreen` (outside the area or behind), `data-occluded`, `data-in-range` (always
+without a maximum), `--anchor-angle` (degrees clockwise from up, from the screen's centre toward the
+point, in 0.5 degree steps) and `--anchor-distance` (world units from the camera, 0.1 steps). Style
+them in CSS; declare `--anchor-angle: 0deg` on the element so `var()` is typed. `doc:getWorldAnchorState(el)`
+returns `{onscreen, offscreen, clamped, hidden, occluded, inRange, angle, distance, x, y}`;
+`inspect_ui` lists every anchor of the document under `anchors` with the same state. The `hud`
+template's objective marker (`HudUI:setObjective(go)`) is the pattern:
+
+```css
+.marker { --anchor-angle: 0deg; position: absolute; }
+.marker .arrow { display: none; transform: rotate(var(--anchor-angle)) translateY(-30px); }
+.marker[data-offscreen] .arrow { display: block; }
+.marker[data-occluded] { opacity: 0.5; }
+```
+
 ### Scripts inside a document: `<script type="text/lua">`
 
 A document can carry its own Lua, inline or `src="menu.lua"` (relative to the document). Each

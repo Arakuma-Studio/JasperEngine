@@ -13,6 +13,7 @@
 #include "component/ButtonComponent.h"
 #include "camera/ShakerRuntime.h"
 #include "component/CameraFollowComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/CameraShakerComponent.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
@@ -2605,11 +2606,31 @@ Json shakerRuntimeJson(const CameraShakerComponent& shaker) {
             {"offset_position", McpValues::toJson(position)}, {"offset_rotation", McpValues::toJson(rotation)}};
 }
 
-Json followRuntimeJson(const CameraFollowComponent& follow) {
+Json followRuntimeJson(Scene* scene, const CameraFollowComponent& follow) {
     Json runtime = {{"velocity", McpValues::toJson(follow.velocity)}, {"desired", McpValues::toJson(follow.desired)},
                     {"placed", follow.placed}};
     if (follow.foreignWriteDetected) runtime["foreign_write"] = true;
     if (follow.targetPersistent) runtime["target_persistent"] = true;
+    // obstacle avoidance: what blocks the view now, and how far from the target the camera is
+    if (follow.avoidObstacles) {
+        runtime["obstructed"] = follow.obstructed;
+        if (follow.obstructed && follow.obstructedBy != NULL_ENTITY && scene->isEntityCreated(follow.obstructedBy))
+            runtime["obstructed_by"] = {{"entity", follow.obstructedBy}, {"name", scene->getEntityName(follow.obstructedBy)}};
+        runtime["distance"] = McpValues::number(follow.currentDistance);
+        runtime["desired_distance"] = McpValues::number(follow.desiredDistance);
+    }
+    return runtime;
+}
+
+// a World Marker this frame (indicators-camera-avoidance-stick-response R11): where its pivot is on
+// the canvas, on screen or clamped to the edge, the arrow's angle, the distance, the fade and age
+Json worldMarkerRuntimeJson(const WorldMarkerComponent& marker) {
+    Json runtime = {{"resolved", marker.resolved}, {"on_screen", marker.onScreen}, {"clamped", marker.clamped}, {"behind", marker.behind},
+                    {"screen_position", {McpValues::number(marker.screenPosition.x), McpValues::number(marker.screenPosition.y)}},
+                    {"arrow_angle", McpValues::number(marker.arrowAngle)}, {"distance", McpValues::number(marker.distance)},
+                    {"alpha", McpValues::number(marker.alpha)}};
+    if (marker.lifetime > 0.0f) runtime["age"] = McpValues::number(marker.age);
+    if (marker.targetScene) runtime["target_in_other_scene"] = true;
     return runtime;
 }
 
@@ -2797,7 +2818,9 @@ void getRuntimeEntityTool(const CallPtr& call) {
         if (type == ComponentType::CameraShakerComponent) {
             props["runtime"] = shakerRuntimeJson(sp->scene->getComponent<CameraShakerComponent>(entity));
         } else if (type == ComponentType::CameraFollowComponent) {
-            props["runtime"] = followRuntimeJson(sp->scene->getComponent<CameraFollowComponent>(entity));
+            props["runtime"] = followRuntimeJson(sp->scene, sp->scene->getComponent<CameraFollowComponent>(entity));
+        } else if (type == ComponentType::WorldMarkerComponent) {
+            props["runtime"] = worldMarkerRuntimeJson(sp->scene->getComponent<WorldMarkerComponent>(entity));
         }
         components[componentNameOf(type)] = props;
     }
