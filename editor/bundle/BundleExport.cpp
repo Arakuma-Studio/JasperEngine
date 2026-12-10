@@ -179,9 +179,9 @@ BundleCook bundles::cookOf(const BundlePlan& plan, const std::vector<std::string
 }
 
 bool bundles::readInRanges(const std::string& packKey, const std::set<std::string>& heldInMemory) {
-    if (VideoFormats::isVideoPath(packKey)) return true;
-    if (packKey.rfind("assets/", 0) != 0 || !Util::isAudioFile(packKey)) return false;
-    return !heldInMemory.count(packKey.substr(7));
+    // (a sound first: isVideoPath takes every media file, sounds among them)
+    if (Util::isAudioFile(packKey)) return packKey.rfind("assets/", 0) != 0 || !heldInMemory.count(packKey.substr(7));
+    return VideoFormats::isVideoPath(packKey);
 }
 
 std::vector<BundlePackInput> bundles::packInputs(const fs::path& contentDir, const std::set<std::string>& heldInMemory) {
