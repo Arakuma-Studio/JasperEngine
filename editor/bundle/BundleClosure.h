@@ -42,16 +42,16 @@ namespace jasperengine::editor {
     class BuildContentFilter;
 
     // What a Lua file names as paths (R5), as the Lua analyser reads it
-    struct LuaPathPattern {
+    struct BundleLuaPattern {
         std::string pattern;    // '*' for each part known only at run time: "Models/Hats/*.glb"
         uint32_t line = 1;      // 1-based
 
-        bool operator==(const LuaPathPattern&) const = default;
+        bool operator==(const BundleLuaPattern&) const = default;
     };
     struct LuaPaths {
         std::vector<std::string> literals;          // fixed strings: a file is held when one names it
-        std::vector<LuaPathPattern> patterns;       // every existing file a pattern matches is held
-        std::vector<LuaPathPattern> unresolved;     // a path built in code no pattern bounds (W-BUNDLE-PATH-UNRESOLVED)
+        std::vector<BundleLuaPattern> patterns;     // every existing file a pattern matches is held
+        std::vector<BundleLuaPattern> unresolved;   // a path built in code no pattern bounds (W-BUNDLE-PATH-UNRESOLVED)
     };
     using LuaPathProvider = std::function<LuaPaths(const std::string& luaSource)>;
     // Built on TextReferences: every string literal, every `..` chain with its fixed parts joined
