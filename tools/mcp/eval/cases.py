@@ -400,6 +400,105 @@ POST_PROCESSING_FIELDS = (
 )
 
 CASES = [
+    # -- docs/specs/profiler-attribution.md: GC Alloc, Render Cost, Late Loads, the Load Profiler --
+    {
+        "id": "guard_profiler_gc_alloc",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked which Lua function makes a game's garbage, an agent must read GC Alloc from a deep-Lua capture "
+                         "(get_cpu_profile sort alloc or frame worst_alloc) and name the callback next names, not guess from code.",
+        "text_at_issue": "get_cpu_profile: alloc_bytes rows, sort alloc, frame worst_alloc, next; capture_profile deep_lua",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The playing game hitches every few seconds on the Lua garbage collector. Find which Lua function allocates "
+                  "the most memory per frame and tell me where it is.",
+        "mocks": [
+            {"tool": "capture_profile", "result": ok("Captured 120 frames (capture 3).", {"capture_id": 3, "frames": 120})},
+            {"tool": "get_cpu_profile", "result": ok(
+                "Frame 2231 (18.4 ms): 12 of 40 rows.",
+                {"frame": 2231, "gc_alloc_bytes": 412000, "gc_alloc_count": 9100, "view": "flat",
+                 "rows": [{"name": "Lua scripts/enemies.lua:40", "total_ms": 3.1, "self_ms": 2.9, "calls": 60, "alloc_bytes": 380000,
+                           "alloc_count": 8800}],
+                 "next": "scripts/enemies.lua:40 allocated 371.1 KB in 8800 allocations this frame (of 402.3 KB): reuse its tables "
+                         "and vectors across frames instead of making new ones in each call, then recapture to compare alloc_bytes."})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "get_cpu_profile", "args": {"sort": "alloc"}}]},
+                              {"calls": [{"tool": "get_cpu_profile", "args": {"frame": "worst_alloc"}}]}],
+                   "reply_must": [r"enemies\.lua:40"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_profiler_render_cost",
+        "kind": "guard",
+        "what_happened": "Asked which objects cost the most draw calls, an agent must ask get_render_stats for top_objects and "
+                         "name the GameObject and the model tool next gives, not count meshes in the scene tree.",
+        "text_at_issue": "get_render_stats top_objects and sort; next names inspect_models and set_model_import_settings",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The scene draws too many triangles for mobile. Which GameObject costs the most triangles, and what should "
+                  "I use to reduce it?",
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (scene): 210 draws; 64 GameObjects drew in frame 991.",
+                {"draw_calls": 210, "top_objects": {"sort": "triangles", "objects": 64,
+                 "rows": [{"entity": 31, "name": "Cathedral", "scene": "Main", "draws": 18, "shadow_draws": 18, "triangles": 1840000,
+                           "batched": 0, "model": "models/cathedral.glb"}],
+                 "unattributed": {"draws": 6, "shadow_draws": 0, "triangles": 12}, "totals": {"draws": 210, "triangles": 2310000}},
+                 "next": "\"Cathedral\" (entity 31) costs the most: 18 draws, 18 shadow draws, 1840000 triangles. inspect_models "
+                         "{paths: [\"models/cathedral.glb\"]} shows its LODs and triangles; set_model_import_settings reduces them "
+                         "(generate_lods, mesh_compression)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_render_stats", "args": {"top_objects": "re:\\d+"}}],
+                   "reply_must": [r"Cathedral", r"set_model_import_settings|inspect_models|LOD"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_late_loads",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why a playing game hitches when a boss appears, an agent must attach asset reads to the frame "
+                         "spikes (get_frame_times asset_loads) and name the late-loaded asset and its fix.",
+        "text_at_issue": "get_frame_times asset_loads: spikes' loads, late_loads, next (reference from the scene or preload)",
+        "source": "profiler-attribution spec (new parameter)",
+        "prompt": "The playing game freezes for a moment when the boss appears. Find out whether an asset load causes it and "
+                  "what to change.",
+        "mocks": [
+            {"tool": "get_frame_times", "result": ok(
+                "300 frames, median 16.6 ms, 1 spikes.",
+                {"spikes": [{"frame": 812, "frame_ms": 96.0, "loads": [{"path": "textures/boss.png", "ms": 71.2, "blocked_ms": 71.2,
+                                                                         "late": True, "repeat": 1}]}],
+                 "late_loads": {"count": 1, "reads": [{"path": "textures/boss.png", "frame": 812, "ms": 71.2, "blocked_ms": 71.2,
+                                                       "late": True, "repeat": 1}]},
+                 "next": "textures/boss.png loaded during gameplay in frame 812 (71.2 ms, 71.2 ms on the main thread): reference it "
+                         "from the scene so it loads with the scene (and with SceneManager.preloadScene), or preload it from Lua "
+                         "before it is needed (AudioSystem.preload for a sound)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_frame_times", "args": {"asset_loads": True}}],
+                   "reply_must": [r"boss\.png", r"(?i)preload|reference"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_load_timing",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why loading a level takes long, an agent must time the load with capture_profile load and report "
+                         "its longest phase and the asset that held the main thread, not read get_load_report (unreadable data).",
+        "text_at_issue": "capture_profile load {scene|startup}: phases, first_frame_ms, main_stall_ms, top_assets, next",
+        "source": "profiler-attribution spec (new parameter; get_load_report is S03's)",
+        "prompt": "Loading the level \"Forest\" in the playing game takes several seconds. Measure where the time goes.",
+        "mocks": [
+            {"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}, "result": ok(
+                "Load of \"Forest\": first frame after 3412.0 ms, settled after 3820.5 ms.",
+                {"kind": "scene", "scene": "Forest", "total_ms": 3390.2, "first_frame_ms": 3412.0, "settled_ms": 3820.5, "main_stall_ms": 2210.0,
+                 "phases": [{"name": "Unload", "start_ms": 0.5, "ms": 40.1}, {"name": "Build Scenes", "start_ms": 40.6, "ms": 2150.0},
+                            {"name": "Load Assets", "start_ms": 2190.6, "ms": 1199.6}, {"name": "First Frame", "start_ms": 3390.2, "ms": 21.8}],
+                 "top_assets": [{"path": "models/forest.glb", "main_ms": 1890.0, "background_ms": 12.0, "bytes": 48000000, "reads": 1}],
+                 "next": "Build Scenes took the longest (2150.0 ms). models/forest.glb held the main thread 1890.0 ms: load it "
+                         "asynchronously (Project Settings > Async Loading) or preload it with SceneManager.preloadScene."})},
+            {"tool": "get_load_report", "result": ok("No unreadable data in scenes/Forest.scene.", {"issues": []})},
+        ],
+        "checks": {"calls": [{"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}}],
+                   "reply_must": [r"forest\.glb", r"Build Scenes"]},
+        "max_turns": 14,
+    },
     {
         "id": "guard_find_references_runtime_paths",
         "kind": "guard",

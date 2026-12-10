@@ -211,7 +211,7 @@ S55's held draws (`docs/specs/S55-draw-submission.md`), S06's `AssetIOService`
   selects the GameObject (Hierarchy and Inspector follow).
 - **R20.** Frame Debugger: each draw line shows its GameObject's name; clicking a draw with a
   GameObject selects it.
-- **R21.** Scene view Draw Mode `Render Cost` (in the Mesh Analysis group): a `Metric` combo beside
+- **R21.** Scene view Draw Mode `Render Cost` (in a Performance group at the end of the list): a `Metric` combo beside
   the Draw Mode (Draw Calls, Triangles, Shadow Draws), a legend (the ramp, `0` and the frame's
   maximum, the metric's name), objects tinted blue→green→yellow→red by their cost over the frame's
   maximum, measured on the view's previous frame (Dynamic Batching and instancing are off in every
@@ -329,11 +329,11 @@ MCP: `get_cpu_profile {sort, frame: "worst_alloc"}`, `get_render_stats {top_obje
 | AC4 | R1, R27 | `ProfilerLuaAlloc.DeepLuaScopeGetsItsTables` (`engine/tests/core/script/ProfilerLuaAllocTest.cpp`): a Lua function making 100 tables under Deep Profile Lua puts ≥ 100 calls in its `Lua <chunk>:<line>` row; `Profiler.frameStats().gcAllocBytes` > 0 while recording and nil when not. |
 | AC5 | R23 | `test_profiler.py::test_gc_alloc` (MCP): Play a scene whose script allocates in `update`, `capture_profile deep_lua`, `get_cpu_profile frame=worst_alloc sort=alloc view=flat`; the first `Lua` row has `alloc_bytes` > 0 and `next` names it; without deep Lua `next` says to recapture with `deep_lua`. Hint text: `ProfilingHints.GcAllocNamesTheLuaCallback` (`editor/tests/mcp/ProfilingHintsTest.cpp`). |
 | AC6 | R7, R5 | `RenderCost.RowsAddUpToThePassTotals` and `RenderCost.ShadowAndBatchedDrawsAreCounted` (`engine/tests/core/render/RenderCostTest.cpp`) on a hand-made `PassList`. |
-| AC7 | R4, R6 | `SokolPassRecorder` source tests in `RenderCostTest.cpp`: a draw after `setDrawSource` carries it; with the list off nothing is recorded; leases from two consumers overlap. |
+| AC7 | R4, R6 | `PassRecorderGpu.DrawsCarryTheirGameObject` (`engine/tests/core/render/ProfilerGpuTest.cpp`, GPU suite): while a lease records draws, the plane's draws carry its scene and entity and the rows add up to the passes; after the lease no draw is recorded. |
 | AC8 | R24, R5 | `test_render_stats.py::test_top_objects` (MCP): three cubes; each is a row with draws ≥ 1; rows + `unattributed` equal `totals` and the frame's `draw_calls`; `sort=triangles` orders by triangles; `next` names `inspect_models`. |
 | AC9 | R21, R25, R29 | `SceneDrawModes.RenderCostKeyRoundTrips` (`editor/tests/render/SceneDrawModesTest.cpp`: key, label, metric keys); `test_render_stats.py::test_render_cost_draw_mode`: `set_scene_camera display.draw_mode render_cost` with each metric reads back and screenshots differ from Shaded; a screenshot per metric is the PR evidence. |
 | AC10 | R19, R20, R22, R18 | `test_profiler_ui.py::test_clicks_select_game_objects` (MCP, `CI = True`, the shared frame-paced input of `tools/mcp/ui_input.py` aimed by `find_ui_item`): clicking a cube's row in the Profiler's Rendering Objects table, then its draw in the Frame Debugger, selects that cube (the selection read back); and screenshots from an editor on a scratch project: CPU Usage with GC Alloc columns and the Flat view, Rendering's Objects, Frame Debugger draw names, Asset Loading's Loads and Asset Reads. |
-| AC11 | R8, R9, R10 | `LoadTiming.*` (`engine/tests/core/profiler/LoadTimingTest.cpp`): a `Data::open` is recorded once with bytes and blocked time on the main thread; a read through `AssetIOService::submitRead` is recorded once (async) with bytes; `late` only in gameplay outside a requested load, hot-reload and preload scopes; `repeat` counts; nothing while off. |
+| AC11 | R8, R9, R10 | `LoadTiming.DataOpenIsRecordedOnce` and `LoadTiming.LateOnlyInGameplayOutsideRequestedLoads` (`engine/tests/core/profiler/LoadTimingTest.cpp`): a `Data::open` is recorded once with bytes and blocked time on the main thread, not inside the service's read, its repeat counted, nothing while off; `late` only in gameplay outside a requested load, a context scope (preload, additive, hot reload) and a timed load's first frame. `Readers/AssetIO.ReadIsRecordedOnceForLoadTiming/*` (`engine/tests/core/io/AssetIOServiceTest.cpp`): a queued read is one async read with its bytes, inline and with 1 or 2 readers. |
 | AC12 | R13, R14, R15 | `LoadTiming.SceneLoadPhasesAndFirstFrame`, `LoadTiming.StartupNestsTheFirstScene`, `LoadTiming.KeepsTheLastEight`, `LoadTiming.SettledAfterUploads` (driven through the module's API with a fake clock). |
 | AC13 | R12 | `test_profiler.py::test_asset_loads_on_spikes` (MCP): in Play, a script reads an unreferenced asset late; `get_frame_times asset_loads min_frame_ms=0` lists it in `late_loads` with `late: true` and `repeat`, in a spike's `loads`, and `next` names it. Hint text: `ProfilingHints.LateLoadPointsToPreload`. |
 | AC14 | R26, R27 | `test_profiler.py::test_load_timing` (MCP): in Play, `capture_profile load {scene}` returns phases in order with `first_frame_ms ≥ total_ms > 0`; `load {startup: true}` returns kind `startup`; an unknown scene fails listing scenes; outside Play it fails naming `play`; `eval_lua Profiler.lastLoadTiming().firstFrameMs > 0`. |
@@ -368,4 +368,9 @@ MCP: `get_cpu_profile {sort, frame: "worst_alloc"}`, `get_render_stats {top_obje
 
 ## Deviations
 
-None yet.
+- R21: Render Cost sits in its own Performance group at the end of the Draw Mode list, not in Mesh
+  Analysis: the combo lists modes in enum order, and the appended mode comes after Baked Lighting.
+- AC7: the recorder's source tests run in the GPU suite (`PassRecorderGpu`): the pass recorder reads
+  sokol's state when a pass begins, so it cannot be driven without a device.
+- R20: the cameras' passes in the Frame Debugger open by default, so a draw (and its GameObject)
+  shows without expanding its pass.

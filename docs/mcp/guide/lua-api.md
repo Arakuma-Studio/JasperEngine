@@ -1728,6 +1728,8 @@ Profiler.enabled = true                      -- start recording (read it to know
 local s = Profiler.frameStats()              -- {drawCalls, instances, triangles, cpuMs, fps, gpuMs?, gpuPasses?}
 Profiler.gpuTiming = true                    -- time every render pass on the GPU (false again: the timers stop)
 for _, pass in ipairs(Profiler.frameStats().gpuPasses or {}) do Log.info(pass.name .. " " .. pass.ms) end
+local garbage = Profiler.frameStats().gcAllocBytes -- while recording: the Lua memory the last frame allocated
+local load = Profiler.lastLoadTiming()       -- {kind, scene, firstFrameMs, totalMs?, mainStallMs?, settledMs?, phases?} or nil
 local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDrawCalls, mainTriangles, instancedDraws...
 ```
 
@@ -1741,8 +1743,15 @@ local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDr
 - `Profiler.gpuTiming = true` keeps GPU timing on until it is set false or the game stops; while it
   is on, `frameStats().gpuPasses` lists `{name, ms}` per pass of the newest timed frame (the names
   `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning.
+- `frameStats().gcAllocBytes` and `gcAllocCalls` are there only while the profiler records: the
+  Lua memory the last recorded frame allocated and its new allocations (GC Alloc).
+- `Profiler.lastLoadTiming()` is the last scene load (from `SceneManager.loadScene`) or startup
+  (`kind` `"startup"`: the game's launch, Play's start in the editor) that reached its first
+  frame: `firstFrameMs` from the request to the end of the first frame drawn after it, `totalMs`
+  to loaded, `settledMs` to nothing left uploading, `mainStallMs`, and `phases` `{name, startMs,
+  ms}`; nil before any.
 - In a release game (no profiler) the functions do nothing, `enabled` and `gpuTiming` stay false,
-  and `frameStats()` still works.
+  `frameStats()` still works, and `lastLoadTiming()` has `kind`, `scene` and `firstFrameMs` only.
 
 ### 2.14.1 Performance (static): gameplay frame times in every build
 
