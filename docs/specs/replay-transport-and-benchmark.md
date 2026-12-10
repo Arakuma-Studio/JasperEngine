@@ -498,3 +498,17 @@ fails), never a wall-clock threshold. Red runs are named per criterion.
   snapshots); Fast Forward makes it quick.
 
 ## Deviations
+
+- **play's text paid for its new parameters.** `pause_at` and `pause_on_divergence` would have taken the
+  default listing over 99,000 characters, so `play` gave up bytes of its own: the description's "waits"
+  and "Script errors stop play.", the listed defaults of `frames`, `time_scale`, `fixed_fps` and `auto_pause` (the
+  handler applies them as before), and shorter notes on `scene`, `keep_changes` and `data`.
+  `pause_on_divergence` has no description: its name says it, and the handler applies true with
+  `input`. The `play` exception went from 1,677 to the 1,671 measured.
+- **The run to a point.** `play {start|resume, pause_at}` fast-forwards to the point (R10) and replies
+  once the replay pauses there; `restart` with `input` and `pause_at` is the agent's way back
+  (§6.4's "behind the replay" text).
+- **AC7's widgets.** `find_ui_item` lists buttons and checkboxes but not the Speed combo, so the test
+  checks Run To Frame, Pause At Divergence and Step; the screenshot shows Speed.
+- **AC12's eval cases** are written (`tools/mcp/eval/cases.py`) but not run: the eval runs only on
+  Orquester accounts the owner lends.

@@ -1776,7 +1776,8 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         } else {
             playInput->release(sceneId);
         }
-        if (!inputBlockedReason.empty() && running) {
+        // (a replay's bar sits there, and its banner says the same)
+        if (!inputBlockedReason.empty() && running && !recordinput::RecordInput::get().transportShown()) {
             const ImVec2 pad(Theme::dpi(8.0f), Theme::dpi(4.0f));
             const ImVec2 textSize = ImGui::CalcTextSize(inputBlockedReason.c_str());
             const ImVec2 bannerMin(areaMin.x, areaMin.y + areaSize.y - textSize.y - pad.y * 2.0f);
@@ -1802,7 +1803,7 @@ void editor::GameWindow::drawReplayBar(ImVec2 areaMin, ImVec2 areaSize) {
     const float height = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f +
                          (replayBarMessage.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
     ImGui::SetCursorScreenPos(ImVec2(areaMin.x, areaMin.y + areaSize.y - height));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(20, 20, 20, 225));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(20, 20, 20, 255));
     if (ImGui::BeginChild("##ReplayBar", ImVec2(areaSize.x, height), ImGuiChildFlags_AlwaysUseWindowPadding,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         const bool paused = replay.replayPaused();

@@ -445,7 +445,13 @@ async def test_replay_pauses_on_divergence(ed: Editor):
 async def test_replay_bar(ed: Editor):
     """AC7: the Game view's replay bar shows while a recording replays (here paused at a point) and
     not once Play stops."""
-    await setup(ed)
+    s = await setup(ed)
+    if not S.get("camera"):
+        # something to see behind the bar in the evidence screenshot
+        await ed.call("create_entity", scene=s["scene"], type="camera", name="Main Camera", position=[0, 2, 6], select=False,
+                      values={"camera": {"target": [0, 0, 0]}})
+        await ed.call("save_scene", scene=s["scene"])
+        S["camera"] = True
     folder = ed.project / "Tests" / "Input"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "transport.input.json").write_text(json.dumps(TRANSPORT))
