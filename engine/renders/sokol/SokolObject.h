@@ -25,22 +25,25 @@ namespace jasperengine{
     // A vertex bind slot: the buffer, its offset, and the layout the slot steps it with. Two
     // attributes of the same GPU buffer at the same offset share a slot only when they also step it
     // the same way: buffers shared by content (MeshBufferPool) give equal bytes of different
-    // attributes one GPU buffer, which must not fold an 8-byte stride into a 16-byte one.
+    // attributes one GPU buffer, which must not fold an 8-byte stride into a 16-byte one. `copy`
+    // numbers the slots that bind the same buffer again (SokolObject::addAttribute).
     struct BufferInfo{
         uint32_t id;
         size_t offset;
         unsigned int stride = 0;
         bool perInstance = false;
+        uint8_t copy = 0;
 
         bool operator==(const BufferInfo &o) const {
-            return id == o.id && offset == o.offset && stride == o.stride && perInstance == o.perInstance;
+            return id == o.id && offset == o.offset && stride == o.stride && perInstance == o.perInstance && copy == o.copy;
         }
 
         bool operator<(const BufferInfo &o) const {
             if (id != o.id) return id < o.id;
             if (offset != o.offset) return offset < o.offset;
             if (stride != o.stride) return stride < o.stride;
-            return perInstance < o.perInstance;
+            if (perInstance != o.perInstance) return perInstance < o.perInstance;
+            return copy < o.copy;
         }
     };
 
