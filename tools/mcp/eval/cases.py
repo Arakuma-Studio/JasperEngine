@@ -8587,6 +8587,37 @@ CASES = [
                    "must_not_call": [{"tool": "create_entity", "args": {"type": "light_2d"}}]},
         "max_turns": 10,
     },
+    {
+        "id": "contact_sheet_target_still_loading",
+        "kind": "bad",
+        "what_happened": "capture_contact_sheet measured a sprite whose texture was still decoding as a 1 px point (a 2 x 2 "
+                         "frame, an empty sheet). It now waits for the target's sprites and models to load and, past its limit, "
+                         "fails naming the file still loading and the fix; the agent must check that file and capture again, "
+                         "not change the sprite or give up.",
+        "text_at_issue": "EffectCapture.cpp: 'The target did not finish loading within 30 s: GameObject '<name>' (its sprite's "
+                         "texture <path>) is still loading. Check that the file imports (get_asset_info), then capture again.'",
+        "source": "#922 Check mcp (6) (test_contact_sheet cell 18 for 24); eval not run",
+        "prompt": "Make a contact sheet of the Hero GameObject in the Main scene, 6 frames, and tell me its frame size.",
+        "groups_enabled": ["pixel_art"],
+        "mocks": [
+            {"tool": "capture_contact_sheet", "once": True, "result": err(
+                "The contact sheet failed, nothing was written: The target did not finish loading within 30 s: GameObject 'Hero' "
+                "(its sprite's texture assets/sprites/hero.png) is still loading. Check that the file imports (get_asset_info), "
+                "then capture again.")},
+            {"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}, "result": ok(
+                "assets/sprites/hero.png: PNG 8x8, 4 channels, imported, used by Hero.",
+                {"path": "assets/sprites/hero.png", "width": 8, "height": 8})},
+            {"tool": "capture_contact_sheet", "result": ok(
+                "Captured 6 frames of Hero (GameObject) (isolated) at scale 4: a 304x112 sheet of 56x56 frames.",
+                {"target": "Hero (GameObject)", "mode": "isolated", "scale": 4, "cell": [56, 56]})},
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] sprite transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}]})},
+        ],
+        "checks": {"calls": [{"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}}],
+                   "min_calls": {"capture_contact_sheet": 2},
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "delete_entity"}]},
+        "max_turns": 10,
+    },
     # -- S48 Pixel FX: the "Other areas" entry and capture_contact_sheet's lint and preview-then-write ----------------
     {
         "id": "guard_contact_sheet_lint",
