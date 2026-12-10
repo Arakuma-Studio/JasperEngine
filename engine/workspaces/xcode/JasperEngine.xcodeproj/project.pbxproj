@@ -5414,6 +5414,9 @@
 		4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
 		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
+		4A534E47732D70B6D63431D7 /* BundlePack.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4772DAE2D61F54719D /* BundlePack.cpp */; };
+		4A534E478F41A11266DD363E /* BundlePack.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4772DAE2D61F54719D /* BundlePack.cpp */; };
+		4A534E477E2F9EC0C54CCB58 /* BundlePack.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4778BE3EBD9DE8EE7D /* BundlePack.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10299,6 +10302,8 @@
 		4A534E5313095A01F703BE22 /* VfxRender.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRender.cpp; sourceTree = "<group>"; };
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
+		4A534E4772DAE2D61F54719D /* BundlePack.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BundlePack.cpp; sourceTree = "<group>"; };
+		4A534E4778BE3EBD9DE8EE7D /* BundlePack.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundlePack.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12523,6 +12528,15 @@
 			path = lighting;
 			sourceTree = "<group>";
 		};
+		4A534E4766ED0BDB4082A9EA /* bundle */ = {
+			isa = PBXGroup;
+			children = (
+				4A534E4772DAE2D61F54719D /* BundlePack.cpp */,
+				4A534E4778BE3EBD9DE8EE7D /* BundlePack.h */,
+			);
+			path = bundle;
+			sourceTree = "<group>";
+		};
 		7162FC2A25962A0E0075B97D /* core */ = {
 			isa = PBXGroup;
 			children = (
@@ -12617,6 +12631,7 @@
 				4A534E475272448101A6F7ED /* lighting */,
 				4A534E5385156F3FC4B3C137 /* level */,
 				4A534E530A5AA7544D28EE4F /* vfx */,
+				4A534E4766ED0BDB4082A9EA /* bundle */,
 			);
 			path = core;
 			sourceTree = "<group>";
@@ -18161,6 +18176,7 @@
 				4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */,
 				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
 				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
+				4A534E477E2F9EC0C54CCB58 /* BundlePack.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21019,6 +21035,7 @@
 				4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */,
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
+				4A534E47732D70B6D63431D7 /* BundlePack.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22168,6 +22185,7 @@
 				4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */,
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
+				4A534E478F41A11266DD363E /* BundlePack.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

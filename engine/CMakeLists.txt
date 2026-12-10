@@ -1807,6 +1807,7 @@ set(JASPERENGINE_SRCS
     core/io/File.cpp
     core/io/FileData.cpp
     core/io/JPak.cpp
+    core/bundle/BundlePack.cpp
     core/io/FileUtils.cpp
     core/io/ResourcePack.cpp
     core/io/StrippedAssets.cpp
