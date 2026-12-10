@@ -107,6 +107,8 @@ namespace jasperengine {
         static void registerGameplayClasses(lua_State *L);
         // S96: Physics / Physics2D shape queries, RaycastHit fields (PhysicsQueriesLua.cpp)
         static void registerPhysicsQueryClasses(lua_State *L);
+        // Launch Pads, effectors and the controllers' effector fields (PhysicsVolumesLua.cpp)
+        static void registerPhysicsVolumeClasses(lua_State *L);
         // spatial queries beside S96's: the NonAlloc overlaps, Physics.debugDrawQueries, MeshRaycast
         // overlaps (PhysicsQueryLua.cpp)
         static void registerSpatialQueryClasses(lua_State *L);

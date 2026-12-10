@@ -5414,6 +5414,21 @@
 		4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
 		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
+		4A534E53908B98CAFB7593BD /* LaunchSolver.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E537D9B4C07462F81FA /* LaunchSolver.cpp */; };
+		4A534E53D1CF631778350E63 /* PhysicsSurfaces.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53865098C3AB677114 /* PhysicsSurfaces.cpp */; };
+		4A534E53EE21EBA077B9E087 /* PhysicsVolumes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53BF438293362A2ADF /* PhysicsVolumes.cpp */; };
+		4A534E5327F8FE43F167744F /* PhysicsLaunchLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A49A91FC3D4B3E89 /* PhysicsLaunchLua.cpp */; };
+		4A534E53A1EDEA7D02333CB5 /* PhysicsVolumesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53301971969D1838AA /* PhysicsVolumesLua.cpp */; };
+		4A534E53B6A1E4C1115656AE /* LaunchSolver.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E537D9B4C07462F81FA /* LaunchSolver.cpp */; };
+		4A534E53979B56FC12140331 /* PhysicsSurfaces.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53865098C3AB677114 /* PhysicsSurfaces.cpp */; };
+		4A534E53A52D567A525EBC9A /* PhysicsVolumes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53BF438293362A2ADF /* PhysicsVolumes.cpp */; };
+		4A534E53E8B452D488FBB653 /* PhysicsLaunchLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A49A91FC3D4B3E89 /* PhysicsLaunchLua.cpp */; };
+		4A534E53777B071197F5C3E6 /* PhysicsVolumesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53301971969D1838AA /* PhysicsVolumesLua.cpp */; };
+		4A534E4797EA47B3400537E3 /* EffectorComponents.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47DFD3449B0FD1AA7C /* EffectorComponents.h */; };
+		4A534E476CE58D1ED49E6503 /* LaunchPadComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47A5270DFFA921F771 /* LaunchPadComponent.h */; };
+		4A534E47C776A4483F2128F8 /* LaunchSolver.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E479A7CBA36A4F93EEF /* LaunchSolver.h */; };
+		4A534E47F0DDB3865097EF4F /* PhysicsSurfaces.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4738A5F5B8006BCC69 /* PhysicsSurfaces.h */; };
+		4A534E47CE81C1AF038719D9 /* PhysicsVolumes.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E470FB67B904F025DE5 /* PhysicsVolumes.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10299,6 +10314,16 @@
 		4A534E5313095A01F703BE22 /* VfxRender.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRender.cpp; sourceTree = "<group>"; };
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
+		4A534E537D9B4C07462F81FA /* LaunchSolver.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LaunchSolver.cpp; sourceTree = "<group>"; };
+		4A534E53865098C3AB677114 /* PhysicsSurfaces.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PhysicsSurfaces.cpp; sourceTree = "<group>"; };
+		4A534E53BF438293362A2ADF /* PhysicsVolumes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PhysicsVolumes.cpp; sourceTree = "<group>"; };
+		4A534E53A49A91FC3D4B3E89 /* PhysicsLaunchLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PhysicsLaunchLua.cpp; sourceTree = "<group>"; };
+		4A534E53301971969D1838AA /* PhysicsVolumesLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PhysicsVolumesLua.cpp; sourceTree = "<group>"; };
+		4A534E47DFD3449B0FD1AA7C /* EffectorComponents.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = EffectorComponents.h; sourceTree = "<group>"; };
+		4A534E47A5270DFFA921F771 /* LaunchPadComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LaunchPadComponent.h; sourceTree = "<group>"; };
+		4A534E479A7CBA36A4F93EEF /* LaunchSolver.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LaunchSolver.h; sourceTree = "<group>"; };
+		4A534E4738A5F5B8006BCC69 /* PhysicsSurfaces.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PhysicsSurfaces.h; sourceTree = "<group>"; };
+		4A534E470FB67B904F025DE5 /* PhysicsVolumes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PhysicsVolumes.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10896,6 +10921,8 @@
 				4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */,
 				4A534E532E68D926691DD156 /* LevelClassesLua.cpp */,
 				4A534E47E605511DE49D0120 /* VisualEffectLua.cpp */,
+				4A534E53A49A91FC3D4B3E89 /* PhysicsLaunchLua.cpp */,
+				4A534E53301971969D1838AA /* PhysicsVolumesLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -11768,6 +11795,12 @@
 				4A534E47D9A877F63C620597 /* PhysicsQueryReference.cpp */,
 				4A534E4729C0DD7AAEE708CF /* PhysicsQueryDebug.h */,
 				4A534E47C36F9A60B5A0E29E /* PhysicsQueryReference.h */,
+				4A534E537D9B4C07462F81FA /* LaunchSolver.cpp */,
+				4A534E53865098C3AB677114 /* PhysicsSurfaces.cpp */,
+				4A534E53BF438293362A2ADF /* PhysicsVolumes.cpp */,
+				4A534E479A7CBA36A4F93EEF /* LaunchSolver.h */,
+				4A534E4738A5F5B8006BCC69 /* PhysicsSurfaces.h */,
+				4A534E470FB67B904F025DE5 /* PhysicsVolumes.h */,
 			);
 			path = physics;
 			sourceTree = "<group>";
@@ -12985,6 +13018,8 @@
 				4A534E47B2D3910DC390545F /* MapImportComponent.h */,
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
+				4A534E47DFD3449B0FD1AA7C /* EffectorComponents.h */,
+				4A534E47A5270DFFA921F771 /* LaunchPadComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -18161,6 +18196,11 @@
 				4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */,
 				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
 				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
+				4A534E4797EA47B3400537E3 /* EffectorComponents.h in Headers */,
+				4A534E476CE58D1ED49E6503 /* LaunchPadComponent.h in Headers */,
+				4A534E47C776A4483F2128F8 /* LaunchSolver.h in Headers */,
+				4A534E47F0DDB3865097EF4F /* PhysicsSurfaces.h in Headers */,
+				4A534E47CE81C1AF038719D9 /* PhysicsVolumes.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21019,6 +21059,11 @@
 				4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */,
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
+				4A534E53B6A1E4C1115656AE /* LaunchSolver.cpp in Sources */,
+				4A534E53979B56FC12140331 /* PhysicsSurfaces.cpp in Sources */,
+				4A534E53A52D567A525EBC9A /* PhysicsVolumes.cpp in Sources */,
+				4A534E53E8B452D488FBB653 /* PhysicsLaunchLua.cpp in Sources */,
+				4A534E53777B071197F5C3E6 /* PhysicsVolumesLua.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22168,6 +22213,11 @@
 				4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */,
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
+				4A534E53908B98CAFB7593BD /* LaunchSolver.cpp in Sources */,
+				4A534E53D1CF631778350E63 /* PhysicsSurfaces.cpp in Sources */,
+				4A534E53EE21EBA077B9E087 /* PhysicsVolumes.cpp in Sources */,
+				4A534E5327F8FE43F167744F /* PhysicsLaunchLua.cpp in Sources */,
+				4A534E53A1EDEA7D02333CB5 /* PhysicsVolumesLua.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

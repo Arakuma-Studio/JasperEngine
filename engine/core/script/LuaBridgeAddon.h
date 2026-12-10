@@ -18,6 +18,9 @@
 #include "component/WaterVolumeComponent.h"
 #include "component/WaterExcluderComponent.h"
 #include "component/BuoyancyComponent.h"
+#include "component/EffectorComponents.h"
+#include "physics/LaunchSolver.h"
+#include "registry/PhysicsLayers.h"
 #include "component/SplineAnimateComponent.h"
 #include "component/SplineExtrudeComponent.h"
 #include "component/SplineInstantiateComponent.h"
@@ -212,6 +215,9 @@ namespace luabridge
     template<> struct Stack<jasperengine::WaterExcluderShape> : EnumWrapper<jasperengine::WaterExcluderShape>{};
     template<> struct Stack<jasperengine::WaterWakeResolution> : EnumWrapper<jasperengine::WaterWakeResolution>{};
     template<> struct Stack<jasperengine::BuoyancyColumns> : EnumWrapper<jasperengine::BuoyancyColumns>{};
+    template<> struct Stack<jasperengine::LaunchMode> : EnumWrapper<jasperengine::LaunchMode>{};
+    template<> struct Stack<jasperengine::EffectorForceTarget> : EnumWrapper<jasperengine::EffectorForceTarget>{};
+    template<> struct Stack<jasperengine::PhysicsDebugColor> : EnumWrapper<jasperengine::PhysicsDebugColor>{};
     template<> struct Stack<jasperengine::spline::SplineType> : EnumWrapper<jasperengine::spline::SplineType>{};
     template<> struct Stack<jasperengine::spline::TangentMode> : EnumWrapper<jasperengine::spline::TangentMode>{};
     template<> struct Stack<jasperengine::SplineExtrudeShape> : EnumWrapper<jasperengine::SplineExtrudeShape>{};

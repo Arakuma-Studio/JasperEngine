@@ -999,6 +999,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reflect/components/SortingReflect.cpp
     ${EDITOR_DIR}/reflect/components/OutlineReflect.cpp
     ${EDITOR_DIR}/reflect/components/DecalProjectorReflect.cpp
+    ${EDITOR_DIR}/reflect/components/PhysicsVolumesReflect.cpp
     ${EDITOR_DIR}/reflect/components/SpriteSkinReflect.cpp
     ${EDITOR_DIR}/reflect/components/TilemapReflect.cpp
     # pixel art (S41: the editor's side of the Pixel Perfect Camera)
@@ -1453,6 +1454,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorUpstream.cpp
     ${EDITOR_DIR}/window/InspectorButton.cpp
     ${EDITOR_DIR}/window/InspectorPhysics.cpp
+    ${EDITOR_DIR}/window/InspectorPhysicsVolumes.cpp
+    ${EDITOR_DIR}/render/PhysicsVolumeGizmos.cpp
     ${EDITOR_DIR}/window/InspectorVehicle.cpp
     ${EDITOR_DIR}/window/InspectorAnimation.cpp
     ${EDITOR_DIR}/window/InspectorRenderers.cpp

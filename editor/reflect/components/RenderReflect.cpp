@@ -124,6 +124,9 @@ namespace {
         JE_FIELD(TerrainSurfaceLayer, hexRotation, .updateFlags = kTerrainTexture, .uiMin = 0.0f, .uiMax = 1.0f),
         // T3 R11: a variant define (TERRAIN_CLIFF) and a uniform
         JE_FIELD(TerrainSurfaceLayer, cliffProjection, .enumDesc = &enums::kTerrainCliffProjection, .updateFlags = kTerrainTexture, .tooltip = "Auto: the Quality tier's projection. Flat Only: never reads a side plane, for ground that never sits on a cliff."),
+        // docs/specs/physics-gameplay-volumes.md R20: the heightfield's squares where this layer is the strongest
+        JE_FIELD(TerrainSurfaceLayer, physicsMaterial, .flags = OmitIfDefault, .label = "Physics Material",
+                 .tooltip = "The .physicsmaterial of the ground where this layer is the strongest (empty: the collider's)."),
     };
 
     constexpr uint64_t kFoliage = UpdateFlags_Terrain_Foliage;

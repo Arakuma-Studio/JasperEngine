@@ -31,6 +31,8 @@
 #include "Project.h"
 #include "component/FluidSimulationComponent.h"
 #include "component/BuoyancyComponent.h"
+#include "component/EffectorComponents.h"
+#include "physics/LaunchSolver.h"
 #include "animation/ClipTypes.h"
 #include "animation/AnimatorTypes.h"
 #include "component/ForceFieldComponent.h"
@@ -479,6 +481,17 @@ namespace {
         {v(BuoyancyColumns::AUTO_2x2), "auto_2x2", "Auto 2x2", "BuoyancyColumns::AUTO_2x2"},
         {v(BuoyancyColumns::AUTO_3x3), "auto_3x3", "Auto 3x3", "BuoyancyColumns::AUTO_3x3"},
         {v(BuoyancyColumns::CUSTOM), "custom", "Custom", "BuoyancyColumns::CUSTOM"},
+    };
+
+    constexpr EnumItem kLaunchModeItems[] = {
+        {v(LaunchMode::FIXED_FLIGHT_TIME), "fixed_flight_time", "Fixed Flight Time", "LaunchMode::FIXED_FLIGHT_TIME"},
+        {v(LaunchMode::FIXED_SPEED_LOW_ARC), "fixed_speed_low_arc", "Fixed Speed (Low Arc)", "LaunchMode::FIXED_SPEED_LOW_ARC"},
+        {v(LaunchMode::FIXED_SPEED_HIGH_ARC), "fixed_speed_high_arc", "Fixed Speed (High Arc)", "LaunchMode::FIXED_SPEED_HIGH_ARC"},
+    };
+
+    constexpr EnumItem kEffectorForceTargetItems[] = {
+        {v(EffectorForceTarget::RIGIDBODY), "rigidbody", "Rigidbody", "EffectorForceTarget::RIGIDBODY"},
+        {v(EffectorForceTarget::COLLIDER), "collider", "Collider", "EffectorForceTarget::COLLIDER"},
     };
 
     constexpr EnumItem kLatticeInterpolationItems[] = {
@@ -961,6 +974,8 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kForceFieldKind{"ForceFieldKind", kForceFieldKindItems, v(ForceFieldKind::Directional)};
     const EnumDesc kWaterVolumeWaves{"WaterVolumeWaves", kWaterVolumeWavesItems, v(WaterVolumeWaves::FROM_MATERIAL)};
     const EnumDesc kBuoyancyColumns{"BuoyancyColumns", kBuoyancyColumnsItems, v(BuoyancyColumns::AUTO_2x2)};
+    const EnumDesc kLaunchMode{"LaunchMode", kLaunchModeItems, v(LaunchMode::FIXED_FLIGHT_TIME)};
+    const EnumDesc kEffectorForceTarget{"EffectorForceTarget", kEffectorForceTargetItems, v(EffectorForceTarget::RIGIDBODY)};
     const EnumDesc kVehicleTransmissionMode{"VehicleTransmissionMode", kVehicleTransmissionModeItems, v(VehicleTransmissionMode::AUTO)};
     const EnumDesc kWaterExcluderShape{"WaterExcluderShape", kWaterExcluderShapeItems, v(WaterExcluderShape::CONVEX_HULL)};
     const EnumDesc kSimulationState{"SimulationState", kSimulationStateItems, v(SimulationState::Full)};

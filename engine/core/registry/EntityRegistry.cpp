@@ -30,6 +30,8 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/VisualEffectComponent.h"
@@ -283,6 +285,13 @@ EntityRegistry::EntityRegistry() {
     registerComponent<MapImportComponent>(ComponentOrder::Insertion, "MapImportComponent");
     // docs/specs/VFX-visual-effects.md R24, R104: appended, so no ComponentType moves (registered without the module too)
     registerComponent<VisualEffectComponent>(ComponentOrder::Insertion, "VisualEffectComponent");
+    // docs/specs/physics-gameplay-volumes.md: appended, so no ComponentType moves
+    registerComponent<LaunchPadComponent>(ComponentOrder::Insertion, "LaunchPadComponent");
+    registerComponent<LaunchPad2DComponent>(ComponentOrder::Insertion, "LaunchPad2DComponent");
+    registerComponent<AreaEffectorComponent>(ComponentOrder::Insertion, "AreaEffectorComponent");
+    registerComponent<AreaEffector2DComponent>(ComponentOrder::Insertion, "AreaEffector2DComponent");
+    registerComponent<SurfaceEffectorComponent>(ComponentOrder::Insertion, "SurfaceEffectorComponent");
+    registerComponent<SurfaceEffector2DComponent>(ComponentOrder::Insertion, "SurfaceEffector2DComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

@@ -120,6 +120,13 @@ namespace jasperengine{
     struct VertexColorsComponent;   // V1
     struct VideoPlayerComponent;
     struct VisualEffectComponent;   // VFX R24
+    // docs/specs/physics-gameplay-volumes.md
+    struct LaunchPadComponent;
+    struct LaunchPad2DComponent;
+    struct AreaEffectorComponent;
+    struct AreaEffector2DComponent;
+    struct SurfaceEffectorComponent;
+    struct SurfaceEffector2DComponent;
     struct VolumetricCloudsComponent;
     struct VoxelVolumeComponent;
     struct VehicleDrivetrainComponent;   // S96

@@ -242,7 +242,12 @@ true`) draws every collider while playing (green awake, dark green asleep, blue 
 static, yellow triggers), joints in magenta and, with `physics_debug_contacts`, contact points in
 red; 2D too. A screenshot then shows them. `physics_debug_queries` (toolbar Queries, Lua
 `Physics.debugDrawQueries`) draws the queries scripts run for 1 s: shape, sweep, hits as crosses,
-green with hits, red without.
+green with hits, red without. `physics_debug_color: "physics_material"` (right-click the Physics
+toggle: Color By > Physics Material; Lua `Physics.debugDrawColor = PhysicsDebugColor.PHYSICS_MATERIAL`)
+colours each collider by its material instead (a colour per `.physicsmaterial`, grey without one, a
+Mesh Collider's slots and a heightfield's squares each in theirs) with a legend; Ctrl+click in the
+Game view reads the collider under the cursor (GameObject, collider, part, material, friction,
+bounciness).
 
 Each scene's 3D world holds at most Project Settings > Physics > 3D World Capacity: Max Bodies,
 Max Body Pairs, Max Contact Constraints (8192 each, about 3.6 MB per world; `set_project_settings`
@@ -666,7 +671,7 @@ Unity's queries, on the playing scene's colliders (bodies exist only in Play), a
   at distance 0 with `point` = the start and `normal` = -direction.
 - A hit (`RayReturn`, Unity's `RaycastHit`) has `hit`, `distance`, `point`, `normal`, `body`,
   `colliderIndex`, and `collider` (`Collider` / `Collider2D`), `gameObject`, `rigidbody`, `transform`
-  (the GameObject); a CharacterController is hit as its GameObject with `rigidbody` nil (2D
+  (the GameObject), `physicsMaterial` and `part` (Per-part physics materials); a CharacterController is hit as its GameObject with `rigidbody` nil (2D
   controllers have no body and are never hit).
 - Zero, negative or non-finite sizes, distances and directions raise an error naming the argument.
 - An agent asks the same of a running game with `query_physics` (`physics` group; `draw: true` shows
@@ -729,6 +734,81 @@ a turning platform's arc too) and pushes dynamic bodies it walks into
   one loaded with both does nothing and logs once.
 - Its layer, the 2D Layer Collision Matrix and `categoryBits`/`maskBits` filter what it hits.
 - `get_runtime_entity` shows `isGrounded`, `collisionFlags`, `velocity`, `groundEntity`, ...
+
+## Launch Pads, effectors and surfaces
+
+These act through their GameObject's own Rigidbody (2D) colliders, trigger or solid (`edit_colliders`
+first). Add them with `add_component` (`LaunchPad`, `AreaEffector`, `SurfaceEffector`, and the `...2D`
+twins), edit with `set_properties` (one undo step each). They act on dynamic bodies touching those
+colliders (the contact pairs of the last step) before each fixed step; a disabled or absent one costs
+nothing.
+
+**Launch Pad** (`launchpad`): throws what touches it onto a point: `target` (a GameObject; its
+position plus `targetOffset`, world axes) or, without one, `targetOffset` in the pad's own space.
+`mode`: `fixed_flight_time` (`flightTime` s, always reaches), `fixed_speed_low_arc` /
+`fixed_speed_high_arc` (`speed`). The solve uses the body's gravity factor, its linear damping and the
+world's fixed step, so the centre of mass lands on the point. Out of reach at that speed, it throws at
+`speed` along the arc that gets nearest and logs `the target is out of reach ..., needs at least M`
+once. `refireDelay` s before the same body is thrown again; `layers` the GameObject layers it throws;
+Character Controllers (2D) on those layers are thrown too (their capsule's centre aims at the point).
+`onLaunched(entity, velocity)` (Lua `pad.onLaunched = function(e, v) ... end`) after each launch.
+
+**Check an arc** with `query_physics {mode: "trajectory", entity: <pad>}`, or `origin` + `to` + `speed`
+(+ `arc: low|high`) or `flight_time`, or `origin` + `velocity`; `radius` sweeps a sphere. It works in
+Edit mode too (the scene's bodies are made for the query and released). It returns `reachable`,
+`velocity`, `flight_time`, `min_speed`, `apex`, up to 32 `points` and the first `hit` (with its
+`time` and `physics_material`); out of reach, `next` names the least speed. Lua:
+`Physics.solveLaunch([scene,] from, to, {flightTime | speed, arc, gravity, drag, timeStep, rigidbody})`
+returns `velocity, flightTime` or `nil, minSpeed`; `Physics.predictTrajectory([scene,] position,
+velocity, {radius, gravity, drag, timeStep, maxTime, maxPoints, layerMask, ignore, triggers})` returns
+`points, hit, time` (triggers ignored unless asked); `Physics2D.*` the same in points.
+
+**Area Effector** (`areaeffector`; 2D `areaeffector2d`, Unity's Area Effector 2D): a force
+`forceMagnitude` (N, plus up to `forceVariation` either way at random each step) along
+`forceDirection` (2D `forceAngle` degrees from +X), in the effector's axes unless `useGlobalDirection`
+(2D `useGlobalAngle`); `drag` and `angularDrag` (1/s) slow what is inside; `forceTarget`
+`rigidbody` (at the centre of mass) or `collider` (at the touching collider's centre: it can turn);
+`useColliderMask` + `colliderMask` (layers). Wind, fans, low-gravity rooms (a force up against
+gravity). Not the particle Force Field: that moves particles only.
+
+**Surface Effector** (`surfaceeffector`; 2D `surfaceeffector2d`): a conveyor. On solid contact it moves
+a body's velocity along the surface toward `speed` (+- `speedVariation`), `forceScale` (0-1) of the
+gap each step. 3D: along `direction` (the effector's axes) laid on the contact; 2D: along the surface,
+positive to the right along a floor (points per second).
+
+**Character controllers** take effectors only with `affectedByEffectors` on (Character Controller 2D
+also has `mass`, 70 kg). The rule: the push is a velocity of its own, `externalVelocity` (Lua, read
+and write), moved by after each physics step with collide-and-slide, beside the script's
+`move` / `simpleMove`, which add on top. An Area Effector adds force / mass x dt (and its drag); a
+Surface Effector it stands on moves the part along the belt toward its speed; a Launch Pad sets it and
+`isLaunched` (gravity then acts on it, and `simpleMove` adds none until it lands). What it runs into
+takes the part going into it; landing ends `isLaunched`; on the ground outside effectors the push
+stops; in the air an upward push dies under gravity and a downward one is the script's.
+
+**Readouts** (`get_runtime_entity`): a pad's `launch_pad` (`target_point`, `reachable`, `velocity`,
+`flight_time`, `min_speed`, `launches`, `last_launched`), an effector's `effector.bodies`, and on a
+body or controller `physics.effectors` (what acted on it last step). Lua: `pad.launches`,
+`pad.lastLaunched`, `effector.bodies`.
+
+### Per-part physics materials
+
+A Mesh Collider's `physicsMaterials` (`edit_colliders` `physics_materials: [path or null, ...]`, one
+per submesh slot in the source's mesh order; Inspector rows "Physics Materials" named by the slot's
+render material) gives each slot's triangles their own `.physicsmaterial`; an empty entry or one past
+the list is the collider's `material`. A terrain layer's `physicsMaterial` (`set_properties`
+`surfaceLayers[i].physicsMaterial`, the Terrain window's layer "Physics Material") is the material of
+the heightfield squares where that layer is the strongest (at the square's centre; the base where the
+layers' sum is weaker); painting changes them in place in Play. A layer's material changed in Play
+takes effect at the next paint over it or when the collider is built again. Their friction and
+bounciness apply to contacts there. 2D tiles have none: put such tiles on another Tilemap Layer with
+its own Tilemap Collider 2D and material.
+
+Hits report the material where they land: Lua `hit.physicsMaterial` (a `PhysicsMaterial`, nil without
+one) and `hit.part` (the slot or layer, -1 the collider's own), `query_physics` hits `physics_material`
+(project path, `"(script)"`, null) and `submesh` / `terrain_layer`. Contacts: `ContactPoint`
+`thisMaterial` / `otherMaterial` / `thisPart` / `otherPart`, `Collision.otherMaterial` (also 2D, without
+parts), `Contact3D:getMaterial1()` / `getMaterial2()`. Footsteps: raycast down and read
+`hit.physicsMaterial.path`.
 
 ## Vehicles (Wheel Collider)
 

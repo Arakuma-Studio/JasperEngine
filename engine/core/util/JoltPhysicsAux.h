@@ -423,6 +423,8 @@ namespace jasperengine{
 		uint32_t subShape1 = 0, subShape2 = 0;
 		Entity entity1 = NULL_ENTITY, entity2 = NULL_ENTITY;
 		int collider1 = 0, collider2 = 0;
+		// the parts touching (docs/specs/physics-gameplay-volumes.md R24), -1: the collider's own surface
+		int part1 = -1, part2 = -1;
 		uint16_t mask1 = 0, mask2 = 0;
 		bool sensor = false;
 		bool hasImpulses = false;
@@ -466,6 +468,10 @@ namespace jasperengine{
 			copy->combinedRestitution = restitution;
 			copy->sensor = sensor;
 			copy->approachSpeed = std::max(0.0f, (velocity1 - velocity2).dotProduct(normal));
+			copy->entity1 = entity1;
+			copy->entity2 = entity2;
+			copy->part1 = part1;
+			copy->part2 = part2;
 			return copy;
 		}
 	};
@@ -611,7 +617,8 @@ namespace jasperengine{
             const uint16_t mask1 = PhysicsCallbacks::bodyMask(userData1);
             const uint16_t mask2 = PhysicsCallbacks::bodyMask(userData2);
             // a trigger pair for trigger listeners, a solid one for collision listeners
-            const uint16_t wanted = settings.mIsSensor ? PhysicsCallbacks::TRIGGER_3D : PhysicsCallbacks::COLLISION_3D;
+            // a Launch Pad's or effector's pairs, solid or trigger, as well (docs/specs/physics-gameplay-volumes.md R15)
+            const uint16_t wanted = (settings.mIsSensor ? PhysicsCallbacks::TRIGGER_3D : PhysicsCallbacks::COLLISION_3D) | PhysicsCallbacks::VOLUME_3D;
             const bool listened = ((mask1 | mask2) & wanted) != 0;
 #if JASPERENGINE_AUDIO_CAPTURE
             // a capture marks every contact, with or without a listener
@@ -634,6 +641,8 @@ namespace jasperengine{
             raw.entity2 = PhysicsCallbacks::bodyEntity(userData2);
             raw.collider1 = (int)inBody1.GetShape()->GetSubShapeUserData(inManifold.mSubShapeID1);
             raw.collider2 = (int)inBody2.GetShape()->GetSubShapeUserData(inManifold.mSubShapeID2);
+            raw.part1 = JoltSurfaceMaterial::partOf(inBody1.GetShape()->GetMaterial(inManifold.mSubShapeID1));
+            raw.part2 = JoltSurfaceMaterial::partOf(inBody2.GetShape()->GetMaterial(inManifold.mSubShapeID2));
             raw.mask1 = mask1;
             raw.mask2 = mask2;
             raw.sensor = settings.mIsSensor;

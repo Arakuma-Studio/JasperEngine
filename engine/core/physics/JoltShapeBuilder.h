@@ -58,8 +58,11 @@ namespace jasperengine {
         static bool appendHullPoints(Scene* scene, Entity bodyEntity, Entity meshEntity, std::vector<Vector3>& points);
         // The triangles of meshEntity's source meshes in bodyEntity's space; meshes without an
         // index buffer are plain triangle lists. False when meshEntity has no mesh geometry.
+        // triangleSlots (optional): each triangle's submesh slot, numbered over the source's mesh
+        // nodes in order (docs/specs/physics-gameplay-volumes.md R19)
         static bool appendTriangles(Scene* scene, Entity bodyEntity, Entity meshEntity,
-                                    std::vector<Vector3>& vertices, std::vector<uint32_t>& indices);
+                                    std::vector<Vector3>& vertices, std::vector<uint32_t>& indices,
+                                    std::vector<uint32_t>* triangleSlots = nullptr);
         // One heightfield sample per heightmap texel (the smaller side), at least 4 and at most
         // MAX_HEIGHTFIELD_SAMPLES (a larger heightmap is resampled through sampleTerrainSurface)
         static constexpr unsigned int MAX_HEIGHTFIELD_SAMPLES = 1025;
@@ -92,15 +95,25 @@ namespace jasperengine {
         // too coarse for a body a few millimetres thick)
         static JPH::ShapeRefC buildConvexHullShape(const std::vector<Vector3>& points, std::string* error,
                                                    float maxConvexRadius = JPH::cDefaultConvexRadius, float hullTolerance = 1.0e-3f);
-        // material: every triangle's (null: Jolt's default)
+        // material: every triangle's (null: Jolt's default). With slot materials (one per submesh
+        // slot, null: `material`) each triangle takes its slot's (triangleSlots)
         static JPH::ShapeRefC buildMeshShape(const std::vector<Vector3>& vertices, const std::vector<uint32_t>& indices,
-                                             std::string* error, const JPH::PhysicsMaterial* material = nullptr);
+                                             std::string* error, const JPH::PhysicsMaterial* material = nullptr,
+                                             const std::vector<uint32_t>* triangleSlots = nullptr,
+                                             const std::vector<const JPH::PhysicsMaterial*>* slotMaterials = nullptr);
         // The rendered terrain surface (MeshSystem::sampleTerrainSurface) in terrain-local space,
         // scaled by scale (the entity's world scale, a negative x or z mirroring it):
         // samplesSize x samplesSize samples spanning the whole terrain, edge to edge.
         // samplesSize 0 is defaultHeightFieldSamples. A terrain without a heightmap is flat.
+        // With layer materials (one per surface layer, null: `material`) each square takes its
+        // dominant layer's (PhysicsSurfaces::cellLayers)
         static JPH::ShapeRefC buildHeightFieldShape(Scene* scene, TerrainComponent& terrain, const Vector3& scale,
-                                                    unsigned int samplesSize, std::string* error, const JPH::PhysicsMaterial* material = nullptr);
+                                                    unsigned int samplesSize, std::string* error, const JPH::PhysicsMaterial* material = nullptr,
+                                                    const std::vector<const JPH::PhysicsMaterial*>* layerMaterials = nullptr);
+        // The material list of a shape with parts: `material` (or Jolt's default) first, then the
+        // parts that have one; partIndex maps a part to its place in it (0: the base)
+        static JPH::PhysicsMaterialList partMaterialList(const JPH::PhysicsMaterial* material,
+                                                         const std::vector<const JPH::PhysicsMaterial*>& parts, std::vector<uint8_t>& partIndex);
 
         // One collider of entity's Rigidbody, sized by the entity's world scale, in the entity's
         // body space (its own position and rotation not applied). Source NONE reads the entity's

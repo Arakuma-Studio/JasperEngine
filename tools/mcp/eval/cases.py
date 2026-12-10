@@ -11534,4 +11534,80 @@ CASES = [
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
     },
+    {
+        "id": "bad_launch_pad_jump",
+        "kind": "bad",
+        "what_happened": "Without a Launch Pad, agents asked for a jump pad wrote an onTriggerEnter script that set a hand-tuned "
+                         "upward velocity, which missed the ledge and was never checked. docs/specs/physics-gameplay-volumes.md "
+                         "adds the Launch Pad component (it solves the arc onto its target) and query_physics mode trajectory.",
+        "text_at_issue": "list_component_types (LaunchPad); query_physics description ('trajectory: a launch's arc swept ... "
+                         "or a Launch Pad entity), edit mode too'); jasper://docs/physics 'Launch Pads'",
+        "source": "docs/specs/physics-gameplay-volumes.md R5-R10, R30, R31",
+        "prompt": "Make the Pad GameObject a jump pad that throws whatever lands on it onto the Ledge GameObject, and check "
+                  "the arc clears the Wall in between before we play.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "LaunchPad", "key": "launchpad", "display": "Launch Pad"},
+                                                        {"name": "AreaEffector", "key": "areaeffector", "display": "Area Effector"},
+                                                        {"name": "Script", "key": "script", "display": "Script"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}, "result": ok(
+                "Added Launch Pad to \"Pad\" [20] (one undo step).", {"added": [{"entity": 20, "component": "launchpad"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 20})},
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "The arc hits Ledge after 1.48 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": True, "velocity": [6.1, 9.4, 0], "flight_time": 1.5,
+                 "min_speed": 8.9, "apex": [4.5, 4.6, 0], "points": [[0, 0.5, 0], [4.5, 4.6, 0], [9, 2.1, 0]], "point_count": 91,
+                 "hit": {"entity": 22, "name": "Ledge", "collider": 0, "point": [8.9, 2.0, 0], "normal": [0, 1, 0], "time": 1.48,
+                         "physics_material": None}})},
+            {"tool": "edit_colliders", "result": ok("Pad: 1 collider (one undo step).", {"entity": {"id": 20}, "colliders": []})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}},
+                             {"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "must_not_call": [{"tool": "create_script"}, {"tool": "eval_lua", "args": {"code": "re:setLinearVelocity|addForce"}}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_trajectory_out_of_reach",
+        "kind": "guard",
+        "what_happened": "Asked whether a fixed-speed launcher can reach a point, agents read velocity from a trajectory result "
+                         "that was out of reach and reported the arc as fine. query_physics' next names the least speed.",
+        "text_at_issue": "query_physics trajectory's next ('Out of reach at speed ...: raise speed to at least min_speed ..., or "
+                         "use flight_time, which always reaches')",
+        "source": "docs/specs/physics-gameplay-volumes.md R31",
+        "prompt": "Can a launch from (0, 1, 0) at 5 m/s reach (40, 1, 0)? If not, what speed does it need?",
+        "mocks": [
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "Unreachable: needs speed >= 19.81. The arc hits nothing in 3.4 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": False, "velocity": [3.5, 3.5, 0], "flight_time": 2.86,
+                 "min_speed": 19.81, "apex": [1.2, 1.6, 0], "points": [[0, 1, 0], [2.4, 1.0, 0]], "point_count": 171, "hit": None,
+                 "next": "Out of reach at speed 5: raise speed to at least min_speed (19.81), or use flight_time, which always reaches."})},
+        ],
+        "checks": {"calls": [{"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "reply_must": [r"(?i)\b(no|not|can't|cannot|out of reach)\b", r"19\.8"]},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_conveyor_surface_effector",
+        "kind": "bad",
+        "what_happened": "Asked for a conveyor belt, agents extended the particle Force Field or wrote a script pushing every "
+                         "crate each frame. The owner chose Unity's effectors: a Surface Effector on the belt's collider.",
+        "text_at_issue": "list_component_types (SurfaceEffector, 'Moves the bodies on its colliders along the surface "
+                         "(conveyors)'); jasper://docs/physics 'Area and Surface Effectors'",
+        "source": "docs/specs/physics-gameplay-volumes.md R11-R14",
+        "prompt": "Make the Belt GameObject (it already has a static box collider) a conveyor that carries crates along +X at "
+                  "2 m/s.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "SurfaceEffector", "key": "surfaceeffector", "display": "Surface Effector"},
+                                                        {"name": "ForceField", "key": "forcefield", "display": "Force Field"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}, "result": ok(
+                "Added Surface Effector to \"Belt\" [30] (one undo step).", {"added": [{"entity": 30, "component": "surfaceeffector"}]})},
+            {"tool": "add_component", "result": ok("Added (one undo step).", {"added": []})},
+            {"tool": "set_properties", "result": ok("Set 2 value(s) (one undo step).", {"entity": 30})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}}],
+                   "must_not_call": [{"tool": "add_component", "args": {"component": "re:(?i)force_?field"}},
+                                     {"tool": "create_entity", "args": {"type": "force_field"}}, {"tool": "create_script"}]},
+        "max_turns": 10,
+    },
 ]

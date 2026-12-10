@@ -166,6 +166,7 @@ namespace jasperengine::physicsqueries3d {
             hit.scene = scene;
             const JPH::TransformedShape* context = GetContext();
             hit.colliderIndex = context ? (size_t)context->mShape->GetSubShapeUserData(result.mSubShapeID2) : 0;
+            hit.part = context ? JoltSurfaceMaterial::partOf(context->mShape->GetMaterial(result.mSubShapeID2)) : -1;
             if (atStart){
                 hit.distance = 0.0f;
                 hit.point = start;
@@ -675,6 +676,16 @@ size_t PhysicsQueries3D::sweepTestAll(Scene* scene, Entity body, Vector3 directi
     }
     physicsqueries3d::cast(scene, "Rigidbody.sweepTestAll", *shape, start, direction, maxDistance, options, body, &hits);
     return hits.size();
+}
+
+RayReturn PhysicsQueries3D::predictTrajectory(Scene* scene, Vector3 position, Vector3 velocity, Vector3 gravity, float radius,
+                                              const TrajectoryOptions& trajectory, std::vector<Vector3>& points, float& hitTime,
+                                              const QueryOptions& options){
+    const float step = LaunchSolver::predict(position, velocity, gravity, trajectory, points);
+    return LaunchSolver::sweep(points, step, 1.0e-3f, [&](const Vector3& from, const Vector3& direction, float length){
+        return radius > 0.0f ? sphereCast(scene, from, radius, direction, length, options)
+                             : Physics::raycast(scene, from, direction, length, options);
+    }, hitTime);
 }
 
 #endif // JASPERENGINE_PHYSICS_3D

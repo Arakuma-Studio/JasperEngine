@@ -1272,6 +1272,8 @@ void LuaBinding::registerClasses(lua_State *L){
     registerIOClasses(L);
     registerMathClasses(L);
     registerPhysicsQueryClasses(L);
+    // after the GameObject classes: reopens GameObject and the CharacterControllers
+    registerPhysicsVolumeClasses(L);
     // after the core classes and S96's queries: reopens Physics, Physics2D and MeshRaycast
     registerSpatialQueryClasses(L);
     // after the GameObject and math classes: the module proxies on ParticleSystem (MinMaxCurve values)

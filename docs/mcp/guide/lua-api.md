@@ -1544,6 +1544,43 @@ local hit = Physics.sphereCast(self.scene, self.gameObject.position, 0.3, Vector
 if hit then Log.print(hit.gameObject.name .. " at " .. hit.distance) end
 ```
 
+A hit's `physicsMaterial` (a `PhysicsMaterial`, nil without one) is the material where it landed: a
+Mesh Collider slot's or a terrain layer's (`part` the slot or layer, -1 the collider's own), else the
+collider's, else the body's. Contacts: `ContactPoint.thisMaterial` / `otherMaterial` /
+`thisPart` / `otherPart`, `Collision.otherMaterial` (and the 2D twins), `Contact3D:getMaterial1()`.
+
+```lua
+-- footsteps: what is under the player
+local ground = Physics.raycast(self.scene, self.gameObject.position, Vector3(0, -1, 0), 2)
+if ground and ground.physicsMaterial then Log.print("on " .. ground.physicsMaterial.path) end
+```
+
+### 2.10.4 Launches and trajectories (Physics, Physics2D)
+
+| Name | Notes |
+|---|---|
+| `Physics.solveLaunch([scene,] from, to, options)` | options `{flightTime = s}` (always reaches) or `{speed = n, arc = "low" \| "high"}`; `gravity`, `drag`, `timeStep`, `rigidbody` (its gravity, damping and the fixed step: lands exactly). -> `velocity, flightTime`, or `nil, minSpeed` out of reach |
+| `Physics.predictTrajectory([scene,] position, velocity [, options])` | options `radius` (0: a ray), `gravity`, `drag`, `timeStep`, `maxTime` (10), `maxPoints` (1024), `layerMask`, the query options (triggers ignored by default) -> `points, hit, time` |
+| `Physics2D.solveLaunch`, `Physics2D.predictTrajectory` | the same in points (`Vector2`) |
+| `Physics.debugDrawColor` | `PhysicsDebugColor.BODY_TYPE` (default) or `PHYSICS_MATERIAL` (a colour per material in the debug lines) |
+
+```lua
+-- throw a grenade onto the target with the body's own gravity and damping
+local body = self.gameObject:getRigidbody()
+local velocity, flight = Physics.solveLaunch(self.gameObject.position, target, {speed = 14, arc = "high", rigidbody = body})
+if velocity then body.linearVelocity = velocity end
+local points, hit = Physics.predictTrajectory(self.scene, self.gameObject.position, Vector3(6, 8, 0), {radius = 0.2})
+```
+
+The components (`GameObject:getLaunchPad()`, `addLaunchPad()`, `removeLaunchPad()`, and
+`AreaEffector`, `SurfaceEffector`, `LaunchPad2D`, `AreaEffector2D`, `SurfaceEffector2D` alike; nil
+without one) have the Inspector fields as properties (`pad.mode = LaunchMode.FIXED_SPEED_HIGH_ARC`,
+`area.forceTarget = EffectorForceTarget.COLLIDER`), the pad `onLaunched` (`function(entity, velocity)`)
+and the read-only `reachable`, `minSpeed`, `targetPoint`, `launches`, `lastLaunched`, an effector's
+`bodies` (what it acted on in the last step). `CharacterController.affectedByEffectors`,
+`externalVelocity` (rw: what effectors and pads give it, moved by after each step) and `isLaunched`;
+the 2D controller has them too, with `mass`.
+
 ### 2.10.1 Water (static)
 
 The water surfaces of a scene are its meshes drawn with `library:water` or a fork of it (a

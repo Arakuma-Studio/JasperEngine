@@ -378,6 +378,7 @@ void editor::InspectorWindow::drawDefaultArray(ComponentType cpType, SceneProjec
 }
 
 void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities) {
+    drawPhysicsVolumeNotes(cpType, sceneProject, entities);
     if (cpType == ComponentType::OutlineComponent) {
         // an Outline draws the Mesh of its GameObject and, with Include Children, the ones below
         Scene* scene = sceneProject->scene;

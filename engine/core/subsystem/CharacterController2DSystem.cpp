@@ -11,6 +11,7 @@
 #include "Scene.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/Transform.h"
+#include "physics/PhysicsVolumes.h"
 #include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
 #include "util/Box2DAux.h"
@@ -579,10 +580,12 @@ bool CharacterController2DSystem::simpleMove(Entity entity, const Vector2& speed
     const float dt = moveDelta();
     const float s = physics->pointsToMeterScale2D;
     Runtime& runtime = runtimes[entity];
-    // its own gravity, from rest on the ground; speed.y is ignored (Unity)
-    if (controller->isGrounded)
+    // its own gravity, from rest on the ground; speed.y is ignored (Unity). A launch's flight
+    // has gravity in externalVelocity already (R17)
+    if (controller->isGrounded || controller->isLaunched)
         runtime.verticalSpeed = 0.0f;
-    runtime.verticalSpeed += physics->getGravity2D().y * dt;
+    if (!controller->isLaunched)
+        runtime.verticalSpeed += physics->getGravity2D().y * dt;
     const int flags = move(entity, Vector2(speed.x * dt, runtime.verticalSpeed * s * dt));
     // a script callback may have removed it
     controller = scene->findComponent<CharacterController2DComponent>(entity);
@@ -637,8 +640,68 @@ void CharacterController2DSystem::postStep(float dt){
             // the ground under it may have gone (a platform dropping away)
             readGround(capsule, capsule.center, controller, runtime);
         }
+        // R17: what effectors and launch pads give it, beside the script's moves
+        if (controller.isLaunched || controller.effected || controller.externalVelocity.x != 0.0f || controller.externalVelocity.y != 0.0f)
+            moveExternal(entity, controller, runtime, dt);
     }
     (void)s;
+}
+
+namespace {
+
+    struct VolumeOverlap2D{
+        std::vector<std::pair<Entity, int>>* out;
+        Entity self;
+    };
+
+    bool volumeOverlapCallback(b2ShapeId shape, void* context){
+        VolumeOverlap2D* overlap = static_cast<VolumeOverlap2D*>(context);
+        const Entity body = (Entity)reinterpret_cast<uintptr_t>(b2Body_GetUserData(b2Shape_GetBody(shape)));
+        if (body == overlap->self)
+            return true;
+        const std::pair<Entity, int> item{body, (int)reinterpret_cast<size_t>(b2Shape_GetUserData(shape))};
+        if (std::find(overlap->out->begin(), overlap->out->end(), item) == overlap->out->end())
+            overlap->out->push_back(item);
+        return true;
+    }
+
+}
+
+bool CharacterController2DSystem::overlaps(Entity entity, float grow, std::vector<std::pair<Entity, int>>& out){
+    out.clear();
+    CharacterController2DComponent* controller = scene->findComponent<CharacterController2DComponent>(entity);
+    if (!controller || physics->steppingWorld2D || !b2World_IsValid(physics->world2D))
+        return false;
+    Capsule capsule;
+    if (!makeCapsule(entity, *controller, capsule))
+        return false;
+    const float s = physics->pointsToMeterScale2D;
+    const b2Capsule probe = {{0.0f, -capsule.halfSegment}, {0.0f, capsule.halfSegment}, capsule.radius + std::max(0.0f, grow) / s};
+    const b2Transform xf = {capsule.center, b2Rot_identity};
+    VolumeOverlap2D context = {&out, entity};
+    b2World_OverlapCapsule(physics->world2D, &probe, xf, b2DefaultQueryFilter(), volumeOverlapCallback, &context);
+    return true;
+}
+
+void CharacterController2DSystem::moveExternal(Entity entity, CharacterController2DComponent& controller, Runtime& runtime, float dt){
+    const float s = physics->pointsToMeterScale2D;
+    const Vector2 gravity2D = physics->getGravity2D() * s;
+    Vector3 velocity(controller.externalVelocity.x, controller.externalVelocity.y, 0.0f);
+    PhysicsVolumes::stepExternalVelocity(velocity, Vector3(gravity2D.x, gravity2D.y, 0.0f), controller.isLaunched, controller.effected,
+                                         controller.isGrounded, dt);
+    controller.externalVelocity = Vector2(velocity.x, velocity.y);
+    const Vector2 motion = controller.externalVelocity * dt;
+    if (!finite(motion) || motion.length() < controller.minMoveDistance)
+        return;
+    // only the push: the script's own velocity and flags stay its moves'
+    const Vector2 velocityBefore = controller.velocity;
+    const int flagsBefore = controller.collisionFlags;
+    const int flags = moveBy(entity, controller, runtime, {motion.x / s, motion.y / s}, dt, true);
+    const Vector2 achieved = controller.velocity;
+    controller.velocity = velocityBefore;
+    controller.collisionFlags = flagsBefore;
+    PhysicsVolumes::collideExternalVelocity(velocity, controller.isLaunched, Vector3(achieved.x, achieved.y, 0.0f), flags, Vector3(0.0f, 1.0f, 0.0f));
+    controller.externalVelocity = Vector2(velocity.x, velocity.y);
 }
 
 void CharacterController2DSystem::remove(Entity entity){

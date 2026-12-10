@@ -11,6 +11,8 @@
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "object/TerrainEdit.h"
+#include "physics/JoltSurfaceMaterial.h"
+#include "physics/PhysicsSurfaces.h"
 #include "terrain/TerrainHoles.h"
 #include "subsystem/MeshSystem.h"
 #include "util/MeshTriangles.h"
@@ -131,14 +133,18 @@ bool JoltShapeBuilder::appendHullPoints(Scene* scene, Entity bodyEntity, Entity 
 }
 
 bool JoltShapeBuilder::appendTriangles(Scene* scene, Entity bodyEntity, Entity meshEntity,
-                                       std::vector<Vector3>& vertices, std::vector<uint32_t>& indices){
+                                       std::vector<Vector3>& vertices, std::vector<uint32_t>& indices,
+                                       std::vector<uint32_t>* triangleSlots){
     std::vector<Entity> sourceEntities = MeshTriangles::meshSourceEntities(scene, meshEntity);
     if (sourceEntities.empty()){
         return false;
     }
 
+    uint32_t slotBase = 0;
     for (Entity sourceEntity : sourceEntities){
-        MeshTriangles::appendMeshTriangles(scene->findComponent<MeshComponent>(sourceEntity), meshToBodyMatrix(scene, bodyEntity, sourceEntity), vertices, indices);
+        MeshComponent* mesh = scene->findComponent<MeshComponent>(sourceEntity);
+        MeshTriangles::appendMeshTriangles(mesh, meshToBodyMatrix(scene, bodyEntity, sourceEntity), vertices, indices, triangleSlots, slotBase);
+        slotBase += mesh ? mesh->numSubmeshes : 0;
     }
 
     return true;
@@ -220,22 +226,56 @@ JPH::ShapeRefC JoltShapeBuilder::buildConvexHullShape(const std::vector<Vector3>
     return shape_result.Get();
 }
 
+JPH::PhysicsMaterialList JoltShapeBuilder::partMaterialList(const JPH::PhysicsMaterial* material,
+                                                           const std::vector<const JPH::PhysicsMaterial*>& parts, std::vector<uint8_t>& partIndex){
+    JPH::PhysicsMaterialList list;
+    list.push_back(material ? material : JPH::PhysicsMaterial::sDefault.GetPtr());
+    partIndex.assign(parts.size(), 0);
+    for (size_t part = 0; part < parts.size(); part++){
+        // Jolt's material indices are bytes
+        if (parts[part] && list.size() < 255){
+            partIndex[part] = (uint8_t)list.size();
+            list.push_back(parts[part]);
+        }
+    }
+    return list;
+}
+
 JPH::ShapeRefC JoltShapeBuilder::buildMeshShape(const std::vector<Vector3>& vertices, const std::vector<uint32_t>& indices,
-                                                std::string* error, const JPH::PhysicsMaterial* material){
+                                                std::string* error, const JPH::PhysicsMaterial* material,
+                                                const std::vector<uint32_t>* triangleSlots,
+                                                const std::vector<const JPH::PhysicsMaterial*>* slotMaterials){
     JPH::VertexList jvertices;
     jvertices.reserve(vertices.size());
     for (const Vector3& vertex : vertices){
         jvertices.push_back(JPH::Float3(vertex.x, vertex.y, vertex.z));
     }
 
+    // per-part materials: each triangle on its slot's (docs/specs/physics-gameplay-volumes.md R19)
+    std::vector<uint8_t> slotIndex;
+    JPH::PhysicsMaterialList parts;
+    const bool withParts = slotMaterials && triangleSlots &&
+                           std::any_of(slotMaterials->begin(), slotMaterials->end(), [](const JPH::PhysicsMaterial* part){ return part != nullptr; });
+    if (withParts){
+        parts = partMaterialList(material, *slotMaterials, slotIndex);
+    }
+
     JPH::IndexedTriangleList jindices;
     jindices.reserve(indices.size() / 3);
     for (size_t i = 0; i + 2 < indices.size(); i += 3){
-        jindices.push_back(JPH::IndexedTriangle(indices[i], indices[i + 1], indices[i + 2]));
+        uint32_t materialIndex = 0;
+        if (withParts){
+            const size_t triangle = i / 3;
+            const uint32_t slot = triangle < triangleSlots->size() ? (*triangleSlots)[triangle] : 0;
+            materialIndex = slot < slotIndex.size() ? slotIndex[slot] : 0;
+        }
+        jindices.push_back(JPH::IndexedTriangle(indices[i], indices[i + 1], indices[i + 2], materialIndex));
     }
 
     JPH::MeshShapeSettings shape_settings(jvertices, jindices);
-    if (material){
+    if (withParts){
+        shape_settings.mMaterials = parts;
+    }else if (material){
         // every triangle's material index is 0
         shape_settings.mMaterials.push_back(material);
     }
@@ -292,7 +332,8 @@ void JoltShapeBuilder::sampleHeightField(Scene* scene, TerrainComponent& terrain
 }
 
 JPH::ShapeRefC JoltShapeBuilder::buildHeightFieldShape(Scene* scene, TerrainComponent& terrain, const Vector3& scale,
-                                                       unsigned int samplesSize, std::string* error, const JPH::PhysicsMaterial* material){
+                                                       unsigned int samplesSize, std::string* error, const JPH::PhysicsMaterial* material,
+                                                       const std::vector<const JPH::PhysicsMaterial*>* layerMaterials){
     if (terrain.terrainSize <= std::numeric_limits<float>::epsilon()){
         setError(error, "Cannot create heightfield shape for a terrain without size");
         return NULL;
@@ -324,7 +365,20 @@ JPH::ShapeRefC JoltShapeBuilder::buildHeightFieldShape(Scene* scene, TerrainComp
         shape_settings.mMinHeightValue = std::min(0.0f, terrain.maxHeight);
         shape_settings.mMaxHeightValue = std::max(0.0f, terrain.maxHeight);
     }
-    if (material){
+    if (layerMaterials && std::any_of(layerMaterials->begin(), layerMaterials->end(), [](const JPH::PhysicsMaterial* part){ return part != nullptr; })){
+        // each square on its dominant layer's material (docs/specs/physics-gameplay-volumes.md R20)
+        std::vector<uint8_t> layerIndex;
+        shape_settings.mMaterials = partMaterialList(material, *layerMaterials, layerIndex);
+        std::vector<int> layers;
+        PhysicsSurfaces::cellLayers(terrain, scale, samplesSize, 0, 0, samplesSize - 1, samplesSize - 1, layers);
+        shape_settings.mMaterialIndices.resize(layers.size());
+        for (size_t cell = 0; cell < layers.size(); cell++){
+            const int layer = layers[cell];
+            shape_settings.mMaterialIndices[cell] = (layer >= 0 && (size_t)layer < layerIndex.size()) ? layerIndex[(size_t)layer] : 0;
+        }
+        // room for every layer's material, so a paint that brings one in is written in place
+        shape_settings.mMaterialsCapacity = (uint32_t)layerMaterials->size() + 1;
+    }else if (material){
         // one material: every square uses it (no index list)
         shape_settings.mMaterials.push_back(material);
     }
@@ -408,6 +462,8 @@ JPH::ShapeRefC JoltShapeBuilder::buildColliderLeaf(Scene* scene, Entity entity, 
         const Collider3DSource source = shapeData.source == Collider3DSource::NONE ? Collider3DSource::ENTITY_MESH : shapeData.source;
         std::vector<Vector3> vertices;
         std::vector<uint32_t> indices;
+        // each triangle's submesh slot, when the slots have materials of their own
+        std::vector<uint32_t> triangleSlots;
 
         if (source == Collider3DSource::RAW_MESH){
             vertices.resize(shapeData.vertices.size());
@@ -435,7 +491,7 @@ JPH::ShapeRefC JoltShapeBuilder::buildColliderLeaf(Scene* scene, Entity entity, 
             }
         }else if (source == Collider3DSource::ENTITY_MESH){
             Entity meshEntity = shapeData.sourceEntity == NULL_ENTITY ? entity : shapeData.sourceEntity;
-            if (!appendTriangles(scene, entity, meshEntity, vertices, indices)){
+            if (!appendTriangles(scene, entity, meshEntity, vertices, indices, shapeData.partSurfaces.empty() ? nullptr : &triangleSlots)){
                 setError(error, "Cannot create mesh shape: no mesh geometry found for entity " + std::to_string(meshEntity));
                 return NULL;
             }
@@ -446,7 +502,16 @@ JPH::ShapeRefC JoltShapeBuilder::buildColliderLeaf(Scene* scene, Entity entity, 
             return NULL;
         }
 
-        return buildMeshShape(vertices, indices, error, material);
+        std::vector<const JPH::PhysicsMaterial*> slotMaterials;
+        for (const JPH::Ref<JoltSurfaceMaterial>& part : shapeData.partSurfaces){
+            slotMaterials.push_back(part.GetPtr());
+        }
+        if (!slotMaterials.empty() && source == Collider3DSource::RAW_MESH){
+            // a raw mesh is one slot
+            triangleSlots.assign(indices.size() / 3, 0);
+        }
+        return buildMeshShape(vertices, indices, error, material, triangleSlots.empty() ? nullptr : &triangleSlots,
+                              slotMaterials.empty() ? nullptr : &slotMaterials);
     }else if (shapeData.type == Collider3DType::HEIGHTFIELD){
         Entity terrainEntity = shapeData.sourceEntity == NULL_ENTITY ? entity : shapeData.sourceEntity;
         TerrainComponent* terrain = scene->findComponent<TerrainComponent>(terrainEntity);
@@ -455,7 +520,12 @@ JPH::ShapeRefC JoltShapeBuilder::buildColliderLeaf(Scene* scene, Entity entity, 
             return NULL;
         }
 
-        return buildHeightFieldShape(scene, *terrain, entityScale, shapeData.samplesSize, error, material);
+        std::vector<const JPH::PhysicsMaterial*> layerMaterials;
+        for (const JPH::Ref<JoltSurfaceMaterial>& part : shapeData.partSurfaces){
+            layerMaterials.push_back(part.GetPtr());
+        }
+        return buildHeightFieldShape(scene, *terrain, entityScale, shapeData.samplesSize, error, material,
+                                     layerMaterials.empty() ? nullptr : &layerMaterials);
     }
 
     return NULL;

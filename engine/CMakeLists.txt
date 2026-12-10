@@ -1955,6 +1955,9 @@ set(JASPERENGINE_SRCS
     core/physics/ConvexDecomposition.cpp
     core/physics/JoltShapeBuilder.cpp
     core/physics/JoltTerrainRefresh.cpp
+    core/physics/LaunchSolver.cpp
+    core/physics/PhysicsSurfaces.cpp
+    core/physics/PhysicsVolumes.cpp
     core/physics/PhysicsDebugLines.cpp
     core/physics/PhysicsMaterial.cpp
     core/physics/PhysicsQueries2D.cpp
@@ -2040,6 +2043,8 @@ set(JASPERENGINE_SRCS
     core/script/binding/ProfilerClassesLua.cpp
     core/script/binding/GameplayClassesLua.cpp
     core/script/binding/PhysicsQueriesLua.cpp
+    core/script/binding/PhysicsLaunchLua.cpp
+    core/script/binding/PhysicsVolumesLua.cpp
     core/script/binding/SplineClassesLua.cpp
     core/script/binding/TerrainClassesLua.cpp
     core/script/binding/VertexColorClassesLua.cpp

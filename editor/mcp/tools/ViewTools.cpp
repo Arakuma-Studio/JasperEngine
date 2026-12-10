@@ -2643,6 +2643,16 @@ void configureGameViewTool(const CallPtr& call) {
         Physics::setDebugDrawContacts(args.value("physics_debug_contacts", false));
         changed.push_back("physics_debug_contacts");
     }
+    // docs/specs/physics-gameplay-volumes.md R26
+    if (args.contains("physics_debug_color")) {
+        const std::string color = args["physics_debug_color"].is_string() ? args["physics_debug_color"].get<std::string>() : std::string();
+        if (color != "body_type" && color != "physics_material") {
+            call->fail("physics_debug_color must be body_type or physics_material.");
+            return;
+        }
+        Physics::setDebugDrawColor(color == "physics_material" ? PhysicsDebugColor::PHYSICS_MATERIAL : PhysicsDebugColor::BODY_TYPE);
+        changed.push_back("physics_debug_color");
+    }
     if (args.contains("physics_debug_queries")) {
         Physics::setDebugDrawQueries(args.value("physics_debug_queries", false));
         changed.push_back("physics_debug_queries");
@@ -2814,6 +2824,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"physics_debug", Physics::isDebugDraw()},
         {"physics_debug_contacts", Physics::isDebugDrawContacts()},
         {"physics_debug_queries", Physics::isDebugDrawQueries()},
+        {"physics_debug_color", Physics::getDebugDrawColor() == PhysicsDebugColor::PHYSICS_MATERIAL ? "physics_material" : "body_type"},
         {"physics_debug_lines", physicsDebugLines},
         {"culling_debug", CullingSystem::isDebugDraw()},
         {"network", Http::isOfflineSimulated() ? "offline" : "online"},
@@ -3036,6 +3047,7 @@ void registerViewTools(McpRegistry& registry) {
             {"physics_debug", boolean("")},
             {"physics_debug_contacts", boolean("")},
             {"physics_debug_queries", boolean("")},
+            {"physics_debug_color", stringEnum("", {"body_type", "physics_material"})},
             {"culling_debug", boolean("")},
             {"network", stringEnum("", {"online", "offline"})},
             {"device", string("Id, custom, none.")},

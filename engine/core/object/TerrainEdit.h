@@ -135,6 +135,10 @@ namespace jasperengine {
         // before the next physics step (physics/JoltTerrainRefresh)
         bool collisionDirty = false;
         float collisionMinX = 0.0f, collisionMinZ = 0.0f, collisionMaxX = 0.0f, collisionMaxZ = 0.0f;
+        // docs/specs/physics-gameplay-volumes.md R21: the terrain-local rectangle whose blend weights
+        // changed while a layer has a physics material: its heightfield squares take their layer again
+        bool materialsDirty = false;
+        float materialMinX = 0.0f, materialMinZ = 0.0f, materialMaxX = 0.0f, materialMaxZ = 0.0f;
 
         // DC9: an image goes up at most once a frame, and a map bigger than the frame's budget at
         // most every ceil(bytes / budget) frames; the last edit always goes

@@ -115,11 +115,17 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::WaterWakeComponent, "Foam and waves behind it while it moves through water"},
             {ComponentType::BuoyancyComponent, "Floats its dynamic Rigidbody in Water Volumes"},
             {ComponentType::RagdollComponent, "Switches a character's bone bodies between animated and simulated"},
+            {ComponentType::LaunchPadComponent, "Throws the bodies and Character Controllers touching its colliders onto a target"},
+            {ComponentType::AreaEffectorComponent, "Pushes the bodies touching its colliders along a direction, with drag (wind, fans)"},
+            {ComponentType::SurfaceEffectorComponent, "Moves the bodies on its colliders along the surface (conveyors)"},
         }},
         {"Physics 2D", ICON_FA_CIRCLE, {
             {ComponentType::Rigidbody2DComponent, "2D Rigidbody with colliders, simulated by Box2D"},
             {ComponentType::Joint2DComponent, "Connects two 2D Rigidbodies"},
             {ComponentType::CharacterController2DComponent, "A capsule moved by script that climbs steps and slopes"},
+            {ComponentType::LaunchPad2DComponent, "Throws the 2D bodies and Character Controllers 2D touching its colliders onto a target"},
+            {ComponentType::AreaEffector2DComponent, "Pushes the 2D bodies touching its colliders at an angle, with drag (wind, fans)"},
+            {ComponentType::SurfaceEffector2DComponent, "Moves the 2D bodies on its colliders along the surface (conveyors)"},
         }},
         {"Navigation", ICON_FA_ROUTE, {
             {ComponentType::NavMeshSurfaceComponent, "Bakes a navmesh for one agent type from the scene's static geometry"},

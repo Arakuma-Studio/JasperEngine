@@ -11,6 +11,9 @@
 #include "Scene.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
+#include "component/CharacterCollision.h"
+#include "physics/ContactTracker.h"
+#include "physics/PhysicsVolumes.h"
 #include "script/LuaBinding.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
@@ -21,6 +24,8 @@
 #include "Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h"
 #include "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h"
 #include "Jolt/Physics/Collision/CollisionCollectorImpl.h"
+#include "Jolt/Physics/Collision/CollideShape.h"
+#include "Jolt/Physics/Collision/NarrowPhaseQuery.h"
 #include "Jolt/Physics/Collision/ObjectLayer.h"
 #include "Jolt/Physics/Collision/Shape/CapsuleShape.h"
 #include "Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h"
@@ -575,10 +580,12 @@ bool CharacterControllerSystem::simpleMove(Entity entity, const Vector3& speed){
     if (!runtime)
         return controller->isGrounded;
     const float dt = moveDelta();
-    // its own gravity, from rest on the ground; speed.y is ignored (Unity)
-    if (controller->isGrounded)
+    // its own gravity, from rest on the ground; speed.y is ignored (Unity). A launch's flight
+    // has gravity in externalVelocity already (R17)
+    if (controller->isGrounded || controller->isLaunched)
         runtime->verticalSpeed = 0.0f;
-    runtime->verticalSpeed += physics->getGravity3D().y * dt;
+    if (!controller->isLaunched)
+        runtime->verticalSpeed += physics->getGravity3D().y * dt;
     const Vector3 motion(speed.x * dt, runtime->verticalSpeed * dt, speed.z * dt);
     const int flags = move(entity, motion);
     runtime = find(entity);
@@ -783,7 +790,55 @@ void CharacterControllerSystem::postStep(float dt){
                     writeTransform(again->second, transform->worldPosition, rootYaw);
             }
         }
+
+        // R17: what effectors and launch pads give it, beside the script's moves
+        auto external = runtimes.find(handle);
+        controller = external != runtimes.end() ? scene->findComponent<CharacterControllerComponent>(external->second.entity) : nullptr;
+        if (controller && (controller->isLaunched || controller->effected || controller->externalVelocity.squaredLength() > 0.0f))
+            moveExternal(external->second, *controller, dt);
     }
+}
+
+bool CharacterControllerSystem::overlaps(Entity entity, float grow, std::vector<std::pair<Entity, int>>& out){
+    out.clear();
+    Runtime* runtime = find(entity);
+    if (!runtime || physics->steppingWorld3D)
+        return false;
+    const JPH::CharacterVirtual& character = *runtime->character;
+    JPH::CollideShapeSettings settings;
+    settings.mMaxSeparationDistance = std::max(0.0f, grow);
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    InnerBodiesFilter bodyFilter(*this);
+    const JPH::RMat44 transform = character.GetCenterOfMassTransform();
+    physics->getNarrowPhaseQuery3D().CollideShape(character.GetShape(), JPH::Vec3::sReplicate(1.0f), transform, settings,
+                                                  transform.GetTranslation(), collector, {}, {}, bodyFilter);
+    for (const JPH::CollideShapeResult& hit : collector.mHits){
+        JPH::BodyLockRead lock(physics->getBodyLockInterface3D(), hit.mBodyID2);
+        if (!lock.Succeeded())
+            continue;
+        const JPH::Body& body = lock.GetBody();
+        const std::pair<Entity, int> item{PhysicsCallbacks::bodyEntity(body.GetUserData()), (int)body.GetShape()->GetSubShapeUserData(hit.mSubShapeID2)};
+        if (std::find(out.begin(), out.end(), item) == out.end())
+            out.push_back(item);
+    }
+    return true;
+}
+
+void CharacterControllerSystem::moveExternal(Runtime& runtime, CharacterControllerComponent& controller, float dt){
+    PhysicsVolumes::stepExternalVelocity(controller.externalVelocity, physics->getGravity3D(), controller.isLaunched, controller.effected,
+                                         controller.isGrounded, dt);
+    const Vector3 motion = controller.externalVelocity * dt;
+    if (!finite(motion) || motion.length() < controller.minMoveDistance)
+        return;
+    // only the push: the script's own velocity and flags stay its moves'
+    const Vector3 velocityBefore = controller.velocity;
+    const int flagsBefore = controller.collisionFlags;
+    const int flags = moveBy(runtime, controller, motion, dt, true);
+    const Vector3 achieved = controller.velocity;
+    controller.velocity = velocityBefore;
+    controller.collisionFlags = flagsBefore;
+    PhysicsVolumes::collideExternalVelocity(controller.externalVelocity, controller.isLaunched, achieved, flags, Vector3(0.0f, 1.0f, 0.0f));
+    deliverHits(runtime.entity, motion);
 }
 
 void CharacterControllerSystem::remove(Entity entity){

@@ -22,6 +22,9 @@ namespace jasperengine::luaphysics {
     // Lua error naming the bad field.
     void readQueryOptions(lua_State* L, int index, const char* function, bool is2D, QueryOptions& options, std::vector<Entity>& ignore);
 
+    // Physics / Physics2D solveLaunch and predictTrajectory (PhysicsLaunchLua.cpp)
+    void registerLaunch(lua_State* L);
+
 }
 
 #endif //PHYSICSQUERIESLUA_H

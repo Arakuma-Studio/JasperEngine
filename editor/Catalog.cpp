@@ -128,6 +128,9 @@ namespace {
         target = source;
         target.shape = nullptr;
         target.surface = nullptr;
+#ifdef JASPERENGINE_PHYSICS_3D
+        target.partSurfaces.clear();
+#endif
         target.dirty = true;
         target.materialInstance.reset();
         target.ownsMaterialInstance = false;
