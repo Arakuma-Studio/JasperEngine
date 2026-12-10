@@ -516,6 +516,14 @@ LUA_API void (lua_savepoint) (lua_State *L, lua_Savepoint *sp);
 LUA_API void (lua_rollback) (lua_State *L, const lua_Savepoint *sp);
 
 
+/*
+** JasperEngine (PATCHES.md 2): lua_dump between its two stock modes. The chunk keeps its
+** source name and line information (an error still reads "path:line:") and loses the names of
+** its locals and upvalues, as with 'strip'. The stock lundump.c loads it.
+*/
+LUA_API int (lua_dumpkeeplines) (lua_State *L, lua_Writer writer, void *data);
+
+
 /******************************************************************************
 * Copyright (C) 1994-2024 Lua.org, PUC-Rio.
 *

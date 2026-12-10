@@ -1635,7 +1635,15 @@ namespace {
                 break;
             if (std::strcmp(name, "self") == 0 && lua_istable(L, -1))
                 self = lua_topointer(L, -1);
+            // A parameter always has its name, unless the chunk shipped without local names
+            // (protected content, engine/libs/lua/PATCHES.md 2), where every one reads
+            // "(temporary)": a method's self is then its first parameter
+            const bool unnamedFirstParameter = i == 1 && name[0] == '(' && lua_getinfo(L, "u", &ar) && ar.nparams > 0;
+            if (unnamedFirstParameter && lua_istable(L, -1))
+                self = lua_topointer(L, -1);
             lua_pop(L, 1);
+            if (unnamedFirstParameter)
+                break;
             if (self || std::strcmp(name, "self") == 0)
                 break;
         }

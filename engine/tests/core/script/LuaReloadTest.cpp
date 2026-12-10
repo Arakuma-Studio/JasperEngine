@@ -154,6 +154,22 @@ function Counter:kind() return "new" end
 return Counter
 )";
 
+    int appendReloadChunk(lua_State*, const void* bytes, size_t size, void* data) {
+        static_cast<std::string*>(data)->append(static_cast<const char*>(bytes), size);
+        return 0;
+    }
+
+    // `source` as a protected bundle ships it (content-bundles R55, editor/bundle/LuaBytecode):
+    // compiled as chunk "@<path>", without local names (lines kept) or without any debug information
+    std::string reloadBytecode(const std::string& source, const std::string& path, bool stripLines = false) {
+        lua_State* scratch = luaL_newstate();
+        std::string out;
+        EXPECT_EQ(luaL_loadbufferx(scratch, source.data(), source.size(), lua_reload::chunkName(path).c_str(), "t"), LUA_OK);
+        EXPECT_EQ(stripLines ? lua_dump(scratch, appendReloadChunk, &out, 1) : lua_dumpkeeplines(scratch, appendReloadChunk, &out), 0);
+        lua_close(scratch);
+        return out;
+    }
+
 }
 
 TEST_F(LuaReloadTest, KeepsInstanceFieldsAndIdentity) {
@@ -464,6 +480,72 @@ return M
     tick();
     EXPECT_EQ(number("reloadLog.v2 or 0"), 1) << "no timer of the module runs after the test";
     ASSERT_EQ(lua("package.loaded['reloadticker'] = nil"), "");
+}
+
+// content-bundles R55: an update of a protected bundle hands the reload bytecode, with or
+// without line numbers; the instances keep their identity and fields as with source
+TEST_F(LuaReloadTest, BytecodeReloadKeepsInstanceState) {
+    instantiate("scripts/counter.lua", COUNTER_V1, {property("count", ScriptPropertyType::Int, 0)}, "reloadCounter");
+    ASSERT_EQ(lua("reloadCounter.count = 7; reloadHolder = { target = reloadCounter }"), "");
+
+    const lua_reload::Report report = lua_reload::reloadScript(L, "scripts/counter.lua", reloadBytecode(COUNTER_V2, "scripts/counter.lua"),
+                                                               refs(), {property("count", ScriptPropertyType::Int, 0)});
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_TRUE(truth("reloadCounter:kind() == 'new' and reloadCounter.count == 7 and reloadHolder.target == reloadCounter"));
+
+    const lua_reload::Report stripped = lua_reload::reloadScript(L, "scripts/counter.lua",
+                                                                 reloadBytecode(COUNTER_V1, "scripts/counter.lua", true), refs(),
+                                                                 {property("count", ScriptPropertyType::Int, 0)});
+    ASSERT_FALSE(stripped.keptOld) << stripped.error;
+    EXPECT_TRUE(truth("reloadCounter:kind() == 'old' and reloadCounter.count == 7"));
+    ASSERT_EQ(lua("reloadCounter:step()"), "");
+    EXPECT_EQ(number("reloadCounter.count"), 8);
+}
+
+TEST_F(LuaReloadTest, BytecodeReloadErrorNamesPathAndLine) {
+    instantiate("scripts/counter.lua", COUNTER_V1, {}, "reloadCounter");
+    const lua_reload::Report report = lua_reload::reloadScript(L, "scripts/counter.lua",
+        reloadBytecode("local C = {}\nfunction C:kind() return 'new' end\nlocal broken = nil\nbroken.field = 1\nreturn C", "scripts/counter.lua"),
+        refs(), {});
+    EXPECT_TRUE(report.keptOld);
+    EXPECT_EQ(report.errorLine, 4);
+    EXPECT_EQ(report.error.rfind("scripts/counter.lua:4:", 0), 0u) << report.error;
+    EXPECT_TRUE(truth("reloadCounter:kind() == 'old'"));
+}
+
+// the chunk name a bytecode chunk keeps ties its callbacks to the chunk's generation
+TEST_F(LuaReloadTest, BytecodeTimersOfTheOldCodeAreDropped) {
+    const char* const v1 = R"(
+local S = {}
+function S:init()
+    Timer.every(0.001, function() reloadLog.ticks = (reloadLog.ticks or 0) + 1 end)
+end
+return S
+)";
+    ASSERT_EQ(lua("reloadLog = {}"), "");
+    instantiate("scripts/timers.lua", reloadBytecode(v1, "scripts/timers.lua"), {}, "reloadTimers");
+    Scheduler& scheduler = Scheduler::game();
+    scheduler.advance(TimeDomain::Game, 0.001);
+    scheduler.process(TimeDomain::Game);
+    ASSERT_EQ(number("reloadLog.ticks"), 1);
+
+    const lua_reload::Report report = lua_reload::reloadScript(L, "scripts/timers.lua", reloadBytecode("return {}", "scripts/timers.lua"),
+                                                               refs(), {});
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(report.droppedCallbacks, 1);
+    scheduler.advance(TimeDomain::Game, 0.001);
+    scheduler.process(TimeDomain::Game);
+    EXPECT_EQ(number("reloadLog.ticks"), 1);
+}
+
+TEST_F(LuaReloadTest, BytecodeModulePatchedInPlace) {
+    ASSERT_EQ(lua("package.loaded['reloadbytes'] = { counter = 9, greet = function() return 'old' end }; "
+                  "reloadHolder = package.loaded['reloadbytes']"), "");
+    const lua_reload::Report report = lua_reload::reloadModule(L, "reloadbytes", "lua/reloadbytes.lua",
+        reloadBytecode("local M = { counter = 0 }\nfunction M.greet() return 'new' end\nreturn M\n", "lua/reloadbytes.lua"));
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_TRUE(truth("reloadHolder.greet() == 'new' and reloadHolder.counter == 9"));
+    ASSERT_EQ(lua("package.loaded['reloadbytes'] = nil"), "");
 }
 
 TEST(LuaReloadErrorLine, ReadsBothChunkForms) {

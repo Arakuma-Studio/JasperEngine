@@ -1109,6 +1109,10 @@ namespace {
             start = slash + 1;
         }
         if (!editorFolder) return false;
+        // Bytecode is a game's protected content (content-bundles R55): the export leaves editor
+        // scripts out (EditorScripts::isEditorOnlyScript) and compiles the rest without comments,
+        // so a binary chunk has no annotation to read, only string constants that may look like one
+        if (data.length() > 0 && data.getMemPtr()[0] == static_cast<unsigned char>(LUA_SIGNATURE[0])) return false;
         const std::string_view text(reinterpret_cast<const char*>(data.getMemPtr()), data.length());
         for (const char* annotation : {"---@menu ", "---@toolbar ", "---@validate "}) {
             if (text.find(annotation) != std::string_view::npos) return true;
@@ -1243,6 +1247,126 @@ static void hardenClassTables(lua_State* L){
     }
     lua_pop(L, 1);
 }
+
+// ---- content-bundles R56, R62: bytecode runs only from the game's content
+//
+// The engine's own loaders (moduleLoader, script instances, main.lua, hot reload) read the
+// game's content and take a binary chunk. In a release player load, loadfile and dofile called
+// by a script take text only, so bytecode from the network or a save never runs unchecked; the
+// editor and a Development Build keep Lua's behaviour. Decided at each call: the player sets the
+// build kind after the state exists. These replace the base library's functions instead of
+// wrapping them, so no script reaches the originals (debug.getupvalue on a wrapper would).
+namespace {
+
+    const char* const BINARY_CHUNK_REFUSED = "binary chunks are loaded only from the game's content";
+
+    // the mode lua_load gets for a script's call, and whether it lost the 'b' the script asked
+    // for (no std::string: Lua's errors longjmp over this frame)
+    struct ScriptChunkMode {
+        const char* mode;
+        bool narrowed;
+    };
+
+    ScriptChunkMode scriptChunkMode(const char* asked){
+        if (Engine::isDevelopmentBuild() || System::instance().isEditor()) return {asked, false};
+        return {std::strchr(asked, 't') ? "t" : "", std::strchr(asked, 'b') != nullptr};
+    }
+
+    // lua_load's "attempt to load a binary chunk (mode is 't')" for a chunk the release refused
+    void nameRefusedBinaryChunk(lua_State* L, const ScriptChunkMode& mode){
+        static const char refusal[] = "attempt to load a binary chunk";
+        const char* message = lua_tostring(L, -1);
+        if (mode.narrowed && message && std::strncmp(message, refusal, sizeof(refusal) - 1) == 0){
+            lua_pop(L, 1);
+            lua_pushstring(L, BINARY_CHUNK_REFUSED);
+        }
+    }
+
+    // as lbaselib's load_aux
+    int pushScriptLoadResult(lua_State* L, int status, int envIndex, const ScriptChunkMode& mode){
+        if (status == LUA_OK){
+            if (envIndex != 0){
+                lua_pushvalue(L, envIndex);
+                if (!lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
+            }
+            return 1;
+        }
+        nameRefusedBinaryChunk(L, mode);
+        luaL_pushfail(L);
+        lua_insert(L, -2);
+        return 2;
+    }
+
+    // as lbaselib's generic_reader: the reader function's pieces, each kept in a reserved slot
+    constexpr int SCRIPT_LOAD_READER_SLOT = 5;
+    const char* scriptLoadReader(lua_State* L, void*, size_t* size){
+        luaL_checkstack(L, 2, "too many nested functions");
+        lua_pushvalue(L, 1);
+        lua_call(L, 0, 1);
+        if (lua_isnil(L, -1)){
+            lua_pop(L, 1);
+            *size = 0;
+            return nullptr;
+        }
+        if (!lua_isstring(L, -1)) luaL_error(L, "reader function must return a string");
+        lua_replace(L, SCRIPT_LOAD_READER_SLOT);
+        return lua_tolstring(L, SCRIPT_LOAD_READER_SLOT, size);
+    }
+
+    // load(chunk [, chunkname [, mode [, env]]])
+    int scriptLoad(lua_State* L){
+        size_t length = 0;
+        const char* text = lua_tolstring(L, 1, &length);
+        const ScriptChunkMode mode = scriptChunkMode(luaL_optstring(L, 3, "bt"));
+        const int envIndex = !lua_isnone(L, 4) ? 4 : 0;
+        int status;
+        if (text){
+            const char* chunkName = luaL_optstring(L, 2, text);
+            status = luaL_loadbufferx(L, text, length, chunkName, mode.mode);
+        }else{
+            const char* chunkName = luaL_optstring(L, 2, "=(load)");
+            luaL_checktype(L, 1, LUA_TFUNCTION);
+            lua_settop(L, SCRIPT_LOAD_READER_SLOT);
+            status = lua_load(L, scriptLoadReader, nullptr, chunkName, mode.mode);
+        }
+        return pushScriptLoadResult(L, status, envIndex, mode);
+    }
+
+    // loadfile([filename [, mode [, env]]])
+    int scriptLoadFile(lua_State* L){
+        const char* fileName = luaL_optstring(L, 1, nullptr);
+        const ScriptChunkMode mode = scriptChunkMode(luaL_optstring(L, 2, "bt"));
+        const int envIndex = !lua_isnone(L, 3) ? 3 : 0;
+        return pushScriptLoadResult(L, luaL_loadfilex(L, fileName, mode.mode), envIndex, mode);
+    }
+
+    int scriptDoFileContinue(lua_State* L, int, lua_KContext){
+        return lua_gettop(L) - 1;
+    }
+
+    // dofile([filename])
+    int scriptDoFile(lua_State* L){
+        const char* fileName = luaL_optstring(L, 1, nullptr);
+        const ScriptChunkMode mode = scriptChunkMode("bt");
+        lua_settop(L, 1);
+        if (luaL_loadfilex(L, fileName, mode.mode) != LUA_OK){
+            nameRefusedBinaryChunk(L, mode);
+            return lua_error(L);
+        }
+        lua_callk(L, 0, LUA_MULTRET, 0, scriptDoFileContinue);
+        return scriptDoFileContinue(L, 0, 0);
+    }
+
+    void installScriptChunkLoaders(lua_State* L){
+        lua_pushcfunction(L, scriptLoad);
+        lua_setglobal(L, "load");
+        lua_pushcfunction(L, scriptLoadFile);
+        lua_setglobal(L, "loadfile");
+        lua_pushcfunction(L, scriptDoFile);
+        lua_setglobal(L, "dofile");
+    }
+
+}
 #endif
 
 void LuaBinding::registerClasses(lua_State *L){
@@ -1253,6 +1377,7 @@ void LuaBinding::registerClasses(lua_State *L){
         luabridge::detail::identityCheckEnabled() = identity[0] != '0';
     // luaL_openlibs() open all libraries: base, string, io, os, package, table, debug
     luaL_openlibs(L);
+    installScriptChunkLoaders(L);
     // an input recording's replay starts from its seed (input/InputRecorder.h)
     uint32_t inputSeed = 0;
     if (input::takePendingLuaSeed(inputSeed)) {
