@@ -128,7 +128,8 @@ CatalogReadResult readCatalogFile(std::span<const uint8_t> bytes, const CatalogR
     }
 
     const std::span<const uint8_t> stored = bytes.subspan(CatalogFileLayout::HEADER_BYTES);
-    std::vector<uint8_t> payload(stored.begin(), stored.end());
+    std::vector<uint8_t> payload(stored.size());
+    if (!stored.empty()) std::memcpy(payload.data(), stored.data(), stored.size());
     if (result.info.encrypted()) {
         if (!options.cipher) {
             result.status = CatalogFileStatus::Locked;
@@ -165,7 +166,9 @@ std::vector<uint8_t> encodeCatalogFile(std::span<const uint8_t> payload, uint32_
     catalogFilePut32(file.data() + 8, flags);
     std::memcpy(file.data() + CatalogFileLayout::NONCE_OFFSET, nonce.data(), nonce.size());
     catalogFilePut64(file.data() + 108, payload.size());
-    file.insert(file.end(), payload.begin(), payload.end());
+    // (resize and copy: GCC 11 reads insert() from a span as an over-read)
+    file.resize(CatalogFileLayout::HEADER_BYTES + payload.size());
+    if (!payload.empty()) std::memcpy(file.data() + CatalogFileLayout::HEADER_BYTES, payload.data(), payload.size());
     return file;
 }
 
