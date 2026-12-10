@@ -109,18 +109,30 @@ class Ui:
         self.ed.fail(f"the Inspector never settles: {last}")
 
     async def notch(self, at, down: bool, scroll: list[float], notches: int = 1, until=None,
-                    limit: float = 30.0) -> tuple[dict, list[float]]:
+                    limit: float = 30.0, tries: int = 3, effect_frames: int = 40) -> tuple[dict, list[float]]:
         """Wheel notches, then the state once the Inspector's scroll has moved (or until(scroll) holds).
         xdotool's notches reach the editor some frames later (more under load): waited for, never
-        assumed applied."""
-        await self.wheel(at, down, notches)
+        assumed applied. A loaded host can also lose them (merge group 3f7fe13): they are sent again,
+        `tries` sends at most, each only after `effect_frames` editor frames without the scroll moving,
+        so a late notch is waited for rather than doubled. A late one landing with its resend moves the
+        scroll one step further; the state returned is the real one, which reveal() goes on from."""
+        moved = until if until else (lambda now: now[0] != scroll[0])
         deadline = time.monotonic() + limit
-        while time.monotonic() < deadline:
-            await self.frames(2)
-            now = self.state()[1]
-            if (until(now) if until else now[0] != scroll[0]):
-                return await self.settled()
-        self.ed.fail(f"{notches} wheel notch(es) {'down' if down else 'up'} never scrolled the Inspector from {scroll}")
+        sent = 0
+        while sent < tries and time.monotonic() < deadline:
+            # (wheel() moves the pointer onto `at` first)
+            await self.wheel(at, down, notches)
+            sent += 1
+            for _ in range(max(1, effect_frames // 2)):
+                await self.frames(2)
+                if moved(self.state()[1]):
+                    return await self.settled()
+                if time.monotonic() >= deadline:
+                    break
+            if sent < tries:
+                print(f"test_vat_inspector: {notches} wheel notch(es) not taken (a loaded host?), sent again", flush=True)
+        self.ed.fail(f"{notches} wheel notch(es) {'down' if down else 'up'} never scrolled the Inspector from {scroll} "
+                     f"({sent} sends)")
 
     async def reveal(self, name: str, top: bool = True) -> list[float]:
         """Scrolls the Inspector with real wheel notches until `name` is drawn whole near its top, or as
