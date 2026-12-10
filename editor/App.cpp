@@ -100,6 +100,7 @@
 #include "Backend.h"
 #include "manager/SceneManager.h"
 #include "Engine.h"
+#include "debug/PlayBreak.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
 #include "cli/CommandLine.h"
@@ -4612,6 +4613,14 @@ void editor::App::engineRender(){
 
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
+
+    // Debug.breakPlay() or a breakpoint hit in the last game frame: Play pauses before the next
+    // one, whichever path ran it (Unity's Debug.Break; docs/specs/script-debugging.md R21, R25)
+    if (PlayBreak::take()) {
+        for (SceneProject& scene : project.getScenes()) {
+            if (scene.playState == ScenePlayState::PLAYING) project.pause(scene.id);
+        }
+    }
     // the thumbnails wait while a take records: their preview scenes and the shaders they make
     // would keep its frames from settling (a large project's first open makes them for minutes)
     if (projectWindow) projectWindow->setThumbnailWorkPaused(recorder::RecorderSession::get().recording());

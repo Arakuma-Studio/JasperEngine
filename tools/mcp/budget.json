@@ -68,9 +68,9 @@
             "spec": "S18 (within 6,000 characters); 3000 chars: 2761 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "scripting": {
-            "chars": 6500,
+            "chars": 8000,
             "tools": 13,
-            "spec": "S23's 12 (hot reload, script status and settings, editor menus, expressions, the graph tools), upstream's user_settings (PlayerPrefs, the scripts' saved data: no group fits it better; SYNC#4) and S95's edit_data_asset (Data Assets, the scripts' data classes); 6500 chars: 6400 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+            "spec": "S23's 12 (hot reload, script status and settings, editor menus, expressions, the graph tools), upstream's user_settings (PlayerPrefs, the scripts' saved data: no group fits it better; SYNC#4) and S95's edit_data_asset (Data Assets, the scripts' data classes); 6500 chars: 6400 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); script-debugging adds list_debug_draws and edit_breakpoints (7585 measured): 8000, up to the next 500"
         },
         "animation": {
             "chars": 15500,
@@ -105,8 +105,8 @@
             "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own); 1797 since S105 R77 opened settings (additionalProperties true) so the handler's generate_lightmap_uvs passes the CLI's check unlisted"
         },
         "configure_game_view": {
-            "limit": 1617,
-            "reason": "input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1682,
+            "reason": "script-debugging R39: debug_draw and event_lines (the Game view's Gizmos toggle and its Event Lines), 1682 measured; before: input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "check_animation": {
             "limit": 1579,

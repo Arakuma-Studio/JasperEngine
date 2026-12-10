@@ -5414,6 +5414,20 @@
 		4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
 		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
+		4A534E53FF38788019737274 /* LuaHooks.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5300555158EAAD7F3F /* LuaHooks.cpp */; };
+		4A534E5303C685AB0291A06E /* LuaHooks.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5300555158EAAD7F3F /* LuaHooks.cpp */; };
+		4A534E53484ABA39BD15A908 /* DebugDraw.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531B44D45A71FC364F /* DebugDraw.cpp */; };
+		4A534E5381455C8C2277E7D5 /* EventTrace.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5303B09C063A57707B /* EventTrace.cpp */; };
+		4A534E53590B559F64E71BE2 /* PlayBreak.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EA579A04DBBA6100 /* PlayBreak.cpp */; };
+		4A534E53D8C08768DF2EFEE3 /* LuaBreakpoints.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533144BE24E4A465B5 /* LuaBreakpoints.cpp */; };
+		4A534E53FA0F215431DC998F /* LuaValueSummary.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EE89D09F7D9C8545 /* LuaValueSummary.cpp */; };
+		4A534E5383BBE583338AA3B7 /* DebugClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E2429DD7AD8DACFE /* DebugClassesLua.cpp */; };
+		4A534E53FA169F0786DC89DF /* DebugDraw.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531B44D45A71FC364F /* DebugDraw.cpp */; };
+		4A534E537404B91D1721C0D6 /* EventTrace.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5303B09C063A57707B /* EventTrace.cpp */; };
+		4A534E53DE05A025ACEF25B7 /* PlayBreak.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EA579A04DBBA6100 /* PlayBreak.cpp */; };
+		4A534E537CEBFF978FFC71B1 /* LuaBreakpoints.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533144BE24E4A465B5 /* LuaBreakpoints.cpp */; };
+		4A534E536FE7E0619FA4E80B /* LuaValueSummary.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EE89D09F7D9C8545 /* LuaValueSummary.cpp */; };
+		4A534E530F2288D423FFE5BD /* DebugClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E2429DD7AD8DACFE /* DebugClassesLua.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10299,6 +10313,13 @@
 		4A534E5313095A01F703BE22 /* VfxRender.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRender.cpp; sourceTree = "<group>"; };
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
+		4A534E5300555158EAAD7F3F /* LuaHooks.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LuaHooks.cpp; sourceTree = "<group>"; };
+		4A534E531B44D45A71FC364F /* DebugDraw.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = DebugDraw.cpp; sourceTree = "<group>"; };
+		4A534E5303B09C063A57707B /* EventTrace.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = EventTrace.cpp; sourceTree = "<group>"; };
+		4A534E53EA579A04DBBA6100 /* PlayBreak.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PlayBreak.cpp; sourceTree = "<group>"; };
+		4A534E533144BE24E4A465B5 /* LuaBreakpoints.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LuaBreakpoints.cpp; sourceTree = "<group>"; };
+		4A534E53EE89D09F7D9C8545 /* LuaValueSummary.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LuaValueSummary.cpp; sourceTree = "<group>"; };
+		4A534E53E2429DD7AD8DACFE /* DebugClassesLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = DebugClassesLua.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10896,6 +10917,7 @@
 				4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */,
 				4A534E532E68D926691DD156 /* LevelClassesLua.cpp */,
 				4A534E47E605511DE49D0120 /* VisualEffectLua.cpp */,
+				4A534E53E2429DD7AD8DACFE /* DebugClassesLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -12207,6 +12229,9 @@
 				4A534E47FC23B0CE0C82B758 /* DebugStats.h */,
 				4A534E47C605544DB443297D /* ConsoleCommands.cpp */,
 				4A534E470419A16C873F3E52 /* ConsoleCommands.h */,
+				4A534E531B44D45A71FC364F /* DebugDraw.cpp */,
+				4A534E5303B09C063A57707B /* EventTrace.cpp */,
+				4A534E53EA579A04DBBA6100 /* PlayBreak.cpp */,
 			);
 			path = debug;
 			sourceTree = "<group>";
@@ -14668,6 +14693,9 @@
 				4A534E47EB6EE9407F1511D5 /* DataAsset.h */,
 				4A534E53C0BEEA1DA8DA691E /* ScriptPropertyAttributes.cpp */,
 				4A534E473B0AAA54135F6321 /* ScriptPropertyAttributes.h */,
+				4A534E5300555158EAAD7F3F /* LuaHooks.cpp */,
+				4A534E533144BE24E4A465B5 /* LuaBreakpoints.cpp */,
+				4A534E53EE89D09F7D9C8545 /* LuaValueSummary.cpp */,
 			);
 			path = script;
 			sourceTree = "<group>";
@@ -21019,6 +21047,13 @@
 				4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */,
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
+				4A534E5303C685AB0291A06E /* LuaHooks.cpp in Sources */,
+				4A534E53FA169F0786DC89DF /* DebugDraw.cpp in Sources */,
+				4A534E537404B91D1721C0D6 /* EventTrace.cpp in Sources */,
+				4A534E53DE05A025ACEF25B7 /* PlayBreak.cpp in Sources */,
+				4A534E537CEBFF978FFC71B1 /* LuaBreakpoints.cpp in Sources */,
+				4A534E536FE7E0619FA4E80B /* LuaValueSummary.cpp in Sources */,
+				4A534E530F2288D423FFE5BD /* DebugClassesLua.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22168,6 +22203,13 @@
 				4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */,
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
+				4A534E53FF38788019737274 /* LuaHooks.cpp in Sources */,
+				4A534E53484ABA39BD15A908 /* DebugDraw.cpp in Sources */,
+				4A534E5381455C8C2277E7D5 /* EventTrace.cpp in Sources */,
+				4A534E53590B559F64E71BE2 /* PlayBreak.cpp in Sources */,
+				4A534E53D8C08768DF2EFEE3 /* LuaBreakpoints.cpp in Sources */,
+				4A534E53FA0F215431DC998F /* LuaValueSummary.cpp in Sources */,
+				4A534E5383BBE583338AA3B7 /* DebugClassesLua.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

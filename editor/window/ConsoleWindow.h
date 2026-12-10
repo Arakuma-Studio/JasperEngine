@@ -80,6 +80,10 @@ namespace jasperengine::editor {
         // Category filter: every category seen, and those unticked
         std::set<std::string> seenCategories;
         std::set<std::string> hiddenCategories;
+        // the Events toggle (script-debugging R36): only the `events` lines; turning it on put the
+        // category at Info, which turning it off undoes
+        bool eventsOnly = false;
+        bool eventsTurnedOn = false;
 
         bool collapse;
         bool clearOnPlay;
@@ -110,6 +114,8 @@ namespace jasperengine::editor {
         void enforceStoredLineLimit();
         void recountSeverities();
         void rebuildRows();
+        // an events line: selects the first GameObject it names in the running game
+        void selectEventObject(const std::string& message);
         bool passTextFilter(const char* text) const;
         const LogData* selectedLog() const;
 

@@ -14,6 +14,8 @@
 #include "Backend.h"
 #include "Theme.h"
 #include "Project.h"
+#include "debug/EventTrace.h"
+#include "log/Logger.h"
 #include "util/ExternalCodeEditor.h"
 #include "util/FileUtils.h"
 #include "platform/DeviceRunner.h"
@@ -63,6 +65,8 @@ namespace {
 
 }
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 
@@ -490,6 +494,31 @@ bool ConsoleWindow::passTextFilter(const char* text) const {
     return true;
 }
 
+void ConsoleWindow::selectEventObject(const std::string& message) {
+    Project* project = Backend::getApp().getProject();
+    if (!project) return;
+    // "#<id>)": the id an events line writes after a GameObject's name
+    for (size_t at = message.find('#'); at != std::string::npos; at = message.find('#', at + 1)) {
+        size_t end = at + 1;
+        while (end < message.size() && std::isdigit(static_cast<unsigned char>(message[end]))) end++;
+        if (end == at + 1 || end >= message.size() || message[end] != ')') continue;
+        const Entity entity = static_cast<Entity>(std::strtoul(message.substr(at + 1, end - at - 1).c_str(), nullptr, 10));
+        // the played scene first, then the other running ones
+        const uint32_t playId = project->getPlaySessionSceneId();
+        std::vector<SceneProject*> candidates;
+        if (SceneProject* played = project->getScene(playId)) candidates.push_back(played);
+        for (SceneProject& scene : project->getScenes()) {
+            if (scene.id != playId && scene.playState != ScenePlayState::STOPPED) candidates.push_back(&scene);
+        }
+        for (SceneProject* scene : candidates) {
+            if (scene->scene && scene->scene->isEntityCreated(entity)) {
+                project->setSelectedEntity(scene->id, entity);
+                return;
+            }
+        }
+    }
+}
+
 void ConsoleWindow::rebuildRows() {
     rows.clear();
     // Collapse merges every identical message (same type, category and text) into the
@@ -500,6 +529,7 @@ void ConsoleWindow::rebuildRows() {
         const LogData& log = logs[i];
         if (!severityFilters[log.severity]) continue;
         if (!hiddenCategories.empty() && hiddenCategories.count(log.category)) continue;
+        if (eventsOnly && log.category != "events") continue;
         if (!passTextFilter(log.message.c_str())) continue;
 
         if (collapse) {
@@ -624,6 +654,20 @@ void ConsoleWindow::showToolbar() {
     if (toolbarButton(hiddenCategories.empty() ? "Category " ICON_FA_CARET_DOWN : "Category* " ICON_FA_CARET_DOWN,
                       !hiddenCategories.empty(), "Show messages of these log categories")) {
         ImGui::OpenPopup("##ConsoleCategories");
+    }
+    ImGui::SameLine();
+    // Events: the Event dispatch trace alone, turned on while shown (script-debugging R36)
+    if (toolbarButton("Events", eventsOnly, "Show only the events log (every Event dispatch: sender, listeners, arguments) and "
+                                            "log it while this is on; click a line to select its GameObject")) {
+        eventsOnly = !eventsOnly;
+        if (eventsOnly && Logger::categoryLevel(logCategoryEvents()) > LogLevel::Info) {
+            EventTrace::setLogging(true);
+            eventsTurnedOn = true;
+        } else if (!eventsOnly && eventsTurnedOn) {
+            EventTrace::setLogging(false);
+            eventsTurnedOn = false;
+        }
+        needsRebuild = true;
     }
     if (ImGui::BeginPopup("##ConsoleCategories")) {
         if (ImGui::MenuItem("Everything", nullptr, false, !hiddenCategories.empty())) {
@@ -834,6 +878,8 @@ void ConsoleWindow::showList(float height) {
             Backend::getApp().getProjectWindow()->revealAsset(Backend::getApp().getProject()->getProjectPath() / asset);
         }
         const std::string& message = logs[rows[clickedRow].logIndex].message;
+        // an events line selects the first GameObject it names ("Name #id)") in the running game
+        if (logs[rows[clickedRow].logIndex].category == "events") selectEventObject(message);
         for (const auto& [prefix, action] : messageActions()) {
             if (message.rfind(prefix, 0) == 0) {
                 action(message);

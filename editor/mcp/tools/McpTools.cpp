@@ -47,6 +47,7 @@ const ToolModule TOOL_MODULES[] = {
     {registerSoundTools, "Sound files", "audio"},   // S36
     {registerAudioSessionTools, "Audio captures", "audio"},   // S35
     {registerScriptTools, "Scripts", ""},
+    {registerScriptDebugTools, "Script debugging", "scripting"},   // script-debugging.md
     {registerAssetTools, "Assets, materials and shaders", ""},
     {registerSynthesisTools, "Texture synthesis", "assets_pipeline"},   // upstream (texture synthesis)
     {registerSpriteNormalsTools, "Sprite normal maps", "assets_pipeline"},   // upstream (sprite normals)

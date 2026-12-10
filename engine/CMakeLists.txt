@@ -1592,6 +1592,9 @@ set(JASPERENGINE_SRCS
     core/log/sinks/AppleLogSink.cpp
     core/debug/ConsoleCommands.cpp
     core/debug/DebugOverlay.cpp
+    core/debug/DebugDraw.cpp
+    core/debug/PlayBreak.cpp
+    core/debug/EventTrace.cpp
     core/debug/DebugOverlayResources.cpp
     core/debug/DebugStats.cpp
     core/debug/ProcessMemory.cpp
@@ -2006,6 +2009,9 @@ set(JASPERENGINE_SRCS
     core/script/LuaFunctionBase.cpp
     core/script/LuaJson.cpp
     core/script/LuaWatchdog.cpp
+    core/script/LuaHooks.cpp
+    core/script/LuaBreakpoints.cpp
+    core/script/LuaValueSummary.cpp
     core/script/LuaReload.cpp
     core/script/LuaScript.cpp
     core/script/ScriptBase.cpp
@@ -2038,6 +2044,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/GameObjectClassesLua.cpp
     core/script/binding/TitleArtClassesLua.cpp
     core/script/binding/ProfilerClassesLua.cpp
+    core/script/binding/DebugClassesLua.cpp
     core/script/binding/GameplayClassesLua.cpp
     core/script/binding/PhysicsQueriesLua.cpp
     core/script/binding/SplineClassesLua.cpp

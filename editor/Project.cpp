@@ -211,6 +211,11 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "Engine.h"
+#include "debug/DebugDraw.h"
+#include "debug/EventTrace.h"
+#include "debug/PlayBreak.h"
+#include "util/ScriptBreakpoints.h"
+#include "script/LuaBreakpoints.h"
 #include "project/SceneFileIdentity.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
@@ -444,6 +449,7 @@ bool editor::Project::recordSelectionInUndo = true;
 static const editor::Project* modelImportGateProject = nullptr;
 
 editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sceneDiffs(std::make_unique<vcs::SceneDiffTracker>()){
+    scriptBreakpoints = std::make_unique<ScriptBreakpoints>();
     resetConfigs();
     installUndoHooks();
     // a volume's file holds its base's description: presets and Noise Graphs are rebuilt from it (T6 R33)
@@ -474,6 +480,7 @@ editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sce
 }
 
 editor::Project::Project(SettingsSnapshotTag): vcsService(std::make_unique<vcs::VcsService>()), sceneDiffs(std::make_unique<vcs::SceneDiffTracker>()), settingsSnapshot(true){
+    scriptBreakpoints = std::make_unique<ScriptBreakpoints>();
     resetConfigs();
 }
 
@@ -4401,6 +4408,10 @@ void editor::Project::setDebugSettings(const DebugSettings& settings){
         if (settings.logStackTraces != before.logStackTraces)
             Log::setStackTraces(debugSettings.logStackTraces);
         DebugOverlay::updateSettings(debugSettings.toOverlaySettings(true));
+        if (settings.draw != before.draw)
+            DebugDraw::setActive(debugSettings.drawEnabled(true));
+        if (settings.logEvents != before.logEvents)
+            EventTrace::setLogging(debugSettings.logEvents);
     }
 }
 
@@ -4410,6 +4421,14 @@ void editor::Project::applyDebugSettingsForPlay() const{
     Log::setBufferSize(debugSettings.logBufferSize);
     Log::setStackTraces(debugSettings.logStackTraces);
     DebugOverlay::configure(debugSettings.toOverlaySettings(true));
+    // script debugging: Debug Draw records, Debug.breakPlay() and breakpoints pause, the events
+    // trace from the first frame when Log Events is on (docs/specs/script-debugging.md R7, R16, R21)
+    DebugDraw::setActive(debugSettings.drawEnabled(true));
+    PlayBreak::setEnabled(true);
+    // the hits get_play_state lists are this Play's
+    LuaBreakpoints::clearHits();
+    if (debugSettings.logEvents)
+        EventTrace::setLogging(true);
     debugSettingsInPlay = true;
 }
 
@@ -8738,6 +8757,8 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         workspaceMigrationPending = workspace.hasAdoptedLegacyState();
 
         Stream::decodeProject(this, projectNode, workspace);
+        // the user's breakpoints (only the editor's project holds them: a build's snapshot has none)
+        if (!settingsSnapshot) scriptBreakpoints->load(ScriptBreakpoints::rootsOf(this), workspace.getBreakpoints());
         // an older editor's Input Manager actions became an actions asset: a new file in the
         // assets directory (project.yaml keeps its node until the user saves)
         writeInputActionsMigration();
@@ -12821,6 +12842,11 @@ void editor::Project::stop(uint32_t sceneId) {
             jasperengine::pixelart::Glitch::stop();
             // the debug overlay and the console commands of the scripts, before the scripts go
             DebugOverlay::shutdown();
+            // Debug Draw never records in Edit mode (S106 D9); the shapes went with the played scenes
+            DebugDraw::setActive(false);
+            PlayBreak::setEnabled(false);
+            if (debugSettings.logEvents)
+                EventTrace::setLogging(false);
             debugSettingsInPlay = false;
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped

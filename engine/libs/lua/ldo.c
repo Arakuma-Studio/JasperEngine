@@ -848,6 +848,14 @@ LUA_API int lua_resume (lua_State *L, lua_State *from, int nargs,
   if (getCcalls(L) >= LUAI_MAXCCALLS)
     return resume_error(L, "C stack overflow", nargs);
   L->nCcalls++;
+  /* JasperEngine (PATCHES.md 2): a resumed thread runs under the main thread's hook, so a hook
+  ** armed (or removed) after the thread was made reaches it at its next resume */
+  {
+    lua_State *mainthread = G(L)->mainthread;
+    if (L != mainthread && (L->hook != mainthread->hook || L->hookmask != mainthread->hookmask ||
+                            L->basehookcount != mainthread->basehookcount))
+      lua_sethook(L, mainthread->hook, mainthread->hookmask, mainthread->basehookcount);
+  }
   luai_userstateresume(L, nargs);
   api_checknelems(L, (L->status == LUA_OK) ? nargs + 1 : nargs);
   status = luaD_rawrunprotected(L, resume, &nargs);

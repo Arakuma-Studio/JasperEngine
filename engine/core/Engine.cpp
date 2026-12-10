@@ -29,6 +29,7 @@
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "debug/DebugOverlay.h"
+#include "debug/DebugDraw.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderWarmup.h"
 #include "script/LuaBinding.h"
@@ -2975,6 +2976,8 @@ void Engine::runFrame(bool draw){
                 }
 
                 inFixedStep = true;
+                // Debug Draw's one-step shapes of the last step end as this one starts
+                DebugDraw::beginFixedStep();
                 ScriptScheduler::beginFixedStep();
                 Engine::onFixedUpdate.call();
                 for (int i = 0; i < scenes.size(); i++) {
@@ -3109,6 +3112,10 @@ void Engine::runFrame(bool draw){
 
     if (draw){
         Engine::onDraw.call();
+
+        // Debug Draw: the live shapes into each scene's lines (a scene never drawn into: one test)
+        for (Scene* drawn : scenes)
+            DebugDraw::prepare(drawn);
 
         // again for a scene stack loaded during the update
         beginCompositeFramebuffer();

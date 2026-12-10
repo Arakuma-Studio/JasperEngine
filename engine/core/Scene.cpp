@@ -11,6 +11,7 @@
 #include "script/ScriptRuntime.h"
 #include "Scene.h"
 #include "lighting/BakedLightingData.h"
+#include "debug/DebugDraw.h"
 #include "component/ComponentEvents.h"
 #include "shader/ShaderGlobals.h"
 #include "script/AsyncOwner.h"
@@ -1587,6 +1588,13 @@ SceneBvh& Scene::getPickBvh(){
         pickBvh = std::make_unique<SceneBvh>(this);
     }
     return *pickBvh;
+}
+
+DebugDrawState& Scene::getDebugDraw(){
+    if (!debugDrawState){
+        debugDrawState = std::make_unique<DebugDrawState>(this);
+    }
+    return *debugDrawState;
 }
 
 void Scene::notifyPickStructure(Signature components){

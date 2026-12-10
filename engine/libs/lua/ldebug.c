@@ -318,6 +318,47 @@ static void collectvalidlines (lua_State *L, Closure *f) {
 }
 
 
+/* JasperEngine (PATCHES.md 3): collectvalidlines of a prototype and every nested one */
+static void collectalllines (lua_State *L, Table *t, const Proto *p) {
+  int i;
+  int currentline = p->linedefined;
+  TValue v;
+  setbtvalue(&v);
+  if (p->lineinfo != NULL) {
+    if (!p->is_vararg)
+      i = 0;
+    else {
+      currentline = nextline(p, currentline, 0);
+      i = 1;  /* skip OP_VARARGPREP */
+    }
+    for (; i < p->sizelineinfo; i++) {
+      currentline = nextline(p, currentline, i);
+      luaH_setint(L, t, currentline, &v);
+    }
+  }
+  for (i = 0; i < p->sizep; i++)
+    collectalllines(L, t, p->p[i]);
+}
+
+
+LUA_API void lua_getalllines (lua_State *L) {
+  const TValue *o;
+  lua_lock(L);
+  o = s2v(L->top.p - 1);
+  if (!ttisLclosure(o)) {
+    setnilvalue(s2v(L->top.p));
+    api_incr_top(L);
+  }
+  else {
+    Table *t = luaH_new(L);
+    sethvalue2s(L, L->top.p, t);
+    api_incr_top(L);
+    collectalllines(L, t, clLvalue(o)->p);
+  }
+  lua_unlock(L);
+}
+
+
 static const char *getfuncname (lua_State *L, CallInfo *ci, const char **name) {
   /* calling function is a known function? */
   if (ci != NULL && !(ci->callstatus & CIST_TAIL))

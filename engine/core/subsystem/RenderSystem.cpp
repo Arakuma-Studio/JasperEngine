@@ -16170,8 +16170,11 @@ bool RenderSystem::loadLines(Entity entity, LineRendererComponent& lines, uint16
         return false;
     }
 
-    const RenderState linesState = resolveComponentRenderState(lines.blendMode, lines.depthWrite, lines.stencil, lines.colorWrite,
-                                                               lines.shaderManifest.get(), lines.shaderFeatures, false);
+    RenderState linesState = resolveComponentRenderState(lines.blendMode, lines.depthWrite, lines.stencil, lines.colorWrite,
+                                                         lines.shaderManifest.get(), lines.shaderFeatures, false);
+    // the runtime-only override (Debug Draw's on-top lines)
+    if (lines.depthTest != MaterialDepthTest::AUTO)
+        linesState.depthCompare = toDepthCompare(lines.depthTest);
     lines.libraryBindings.postColorBlend = postColorBlendOf(linesState, lines.shaderManifest != nullptr);
     if (!render.endLoad(pipelines, linesState, msaaPipelineSamples)){
         return false;
@@ -22635,8 +22638,12 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
             if (transform.visible && renderActive){
                 // a blended thick line sorts with the transparent renderers; a hairline and an
-                // opaque ribbon draw in place, as lines always did
-                if (lines.loadedRibbon && lines.transparent && distanceSort){
+                // opaque ribbon draw in place, as lines always did; lines that ignore the depth
+                // (Debug Draw's on top) draw in the transparent queue by priority, after the scene
+                if (lines.depthTest == MaterialDepthTest::ALWAYS && distanceSort){
+                    transparentRenders.push_back({TransparentRenderType::LINES, entity, nullptr, nullptr, nullptr, nullptr, nullptr, &transform,
+                                                  0.0f, lines.sortPriority + lines.queuePriority, transparentOrder++, nullptr, &lines, nullptr});
+                }else if (lines.loadedRibbon && lines.transparent && distanceSort){
                     const AABB bounds = linesWorldBounds(lines, transform);
                     if (bounds.isNull() || isInsideCamera(camera, bounds)){
                         const float distance = (lines.useWorldSpace && !bounds.isNull())

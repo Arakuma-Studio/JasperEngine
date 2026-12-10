@@ -4674,7 +4674,8 @@ void ProjectSettingsWindow::drawDebugSettings() {
         DebugSettings defaults;
         DebugSettings& debug = m_debugSettings;
 
-        for (const char* group : {"Overlay", "Log"}) {
+        // Scripts: Debug Draw (docs/specs/script-debugging.md R35)
+        for (const char* group : {"Overlay", "Log", "Scripts"}) {
             const std::string tableId = std::string("##Debug") + group + "Table";
             if (!settingsFoldout(group, ImGuiTreeNodeFlags_DefaultOpen) || !beginSettingsTable(tableId.c_str())) continue;
             for (const DebugSettingsNames::SettingKey& entry : DebugSettingsNames::settingKeys()) {

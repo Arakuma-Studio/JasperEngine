@@ -174,6 +174,10 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
                            : debug.allowLua == DebugSettings::AllowLua::Development ? player::PlayerConfig::BuildMode::Development
                            : player::PlayerConfig::BuildMode::Never;
     game.debugOverlay = debug.toOverlaySettings(false);
+    game.debugDrawMode = debug.draw == DebugSettings::Mode::AllBuilds ? player::PlayerConfig::BuildMode::Always
+                       : debug.draw == DebugSettings::Mode::Development ? player::PlayerConfig::BuildMode::Development
+                       : player::PlayerConfig::BuildMode::Never;
+    game.logEvents = debug.logEvents;
     game.logBufferSize = debug.logBufferSize;
     game.logStackTraces = debug.logStackTraces;
     game.consoleCommands = DebugSettingsNames::name(debug.consoleCommands);

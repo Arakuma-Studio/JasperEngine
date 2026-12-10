@@ -96,6 +96,7 @@ namespace jasperengine::editor{
     class ScriptAttach;         // editor/util/ScriptAttach.h
     class FbxImportQueue;       // editor/model/FbxImportQueue.h
     class ProjectFileList;      // editor/project/ProjectFileList.h
+    class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
     struct BakedPrefab;
     namespace vcs {
         class VcsService;
@@ -1224,6 +1225,7 @@ namespace jasperengine::editor{
         SaveGameSettings saveGameSettings;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
+        std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
         TitleArtProjectSettings titleArtSettings;
         // applyDebugSettingsForPlay ran for the running Play (until it stops): changes apply live
         mutable bool debugSettingsInPlay = false;
@@ -2639,6 +2641,11 @@ namespace jasperengine::editor{
         void beginPlayAudioCapture(const SceneProject* mainSceneProject);
         void endPlayAudioCapture();
         void releasePlayAudioDriver();
+
+        // The user's Lua breakpoints (docs/specs/script-debugging.md R27): per user, kept in the
+        // workspace file, handed to the engine on every change (ScriptBreakpoints::apply)
+        ScriptBreakpoints& getScriptBreakpoints() { return *scriptBreakpoints; }
+        const ScriptBreakpoints& getScriptBreakpoints() const { return *scriptBreakpoints; }
 
         // Project Settings > Debug (project.yaml `debug:`). Changed through DebugSettingsCmd
         // (undoable), read by Generator and Play start; a running Play takes a change at once

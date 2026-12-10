@@ -10,6 +10,7 @@
 #include "util/ScriptEvents.h"
 #include "vcs/TextBaselines.h"
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -34,6 +35,10 @@ namespace jasperengine::editor {
         int propertyInsertUndoIndex; // undo index after a drag-drop insertion, -1 if none pending
         bool pendingWindowFocus; // focus the window when it is drawn next
         uint64_t baselineVersion = 0; // of the vcs::TextBaseline the change markers come from
+        int breakpointMenuLine = -1;  // 1-based: the gutter's right click opened its settings
+        // the buffer's lines with code (its breakpoints' dots are grey off them), at that undo index
+        std::set<int> codeLines;
+        int codeLinesUndoIndex = -1;
 
         EditorInstance() : isOpen(true), languageType(SyntaxLanguage::None), isModified(false), savedUndoIndex(0), propertyInsertUndoIndex(-1), pendingWindowFocus(false) {}
     };
@@ -100,6 +105,16 @@ namespace jasperengine::editor {
         fs::path findCompanionFile(const fs::path& relPath) const;
         void getScriptEventFiles(const EditorInstance& instance, std::vector<fs::path>& paths, std::vector<std::string>& texts) const;
         void showEventsButton(const EditorInstance& instance);
+        // the breakpoint gutter of a Lua file (script-debugging R37): its dots, clicks and settings
+        void syncBreakpointGutter(EditorInstance& instance);
+        void showBreakpointMenu(EditorInstance& instance);
+        // a refused breakpoint's reason, shown in the status row for a while
+        std::string breakpointMessage;
+        double breakpointMessageTime = 0.0;
+        char breakpointCondition[256] = {0};
+        char breakpointLog[256] = {0};
+        int breakpointHitCount = 0;
+        bool breakpointEnabled = true;
         void addScriptEvent(const std::string& filepath, size_t event);
 
     public:

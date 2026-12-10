@@ -522,6 +522,8 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (gameNode["stats"]) gameViewSettings.showStats = gameNode["stats"].as<bool>();
                 if (gameNode["culling_debug"]) gameViewSettings.cullingDebug = gameNode["culling_debug"].as<bool>();
                 if (gameNode["physics_queries"]) gameViewSettings.physicsQueries = gameNode["physics_queries"].as<bool>();
+                if (gameNode["debug_draw"]) gameViewSettings.debugDraw = gameNode["debug_draw"].as<bool>();
+                if (gameNode["event_lines"]) gameViewSettings.eventLines = gameNode["event_lines"].as<bool>();
                 if (gameNode["atmosphere_quality"]) gameViewSettings.atmosphereQuality = std::clamp(gameNode["atmosphere_quality"].as<int>(), -1, 3);
                 if (gameNode["device_tier"]) gameViewSettings.deviceTier = std::clamp(gameNode["device_tier"].as<int>(), -1, 3);
                 if (gameNode["device_platform"]) gameViewSettings.devicePlatform = std::clamp(gameNode["device_platform"].as<int>(), -1, 2);
@@ -865,6 +867,8 @@ bool AppSettings::saveSettings() {
         gameNode["stats"] = gameViewSettings.showStats;
         if (gameViewSettings.cullingDebug) gameNode["culling_debug"] = true;
         if (gameViewSettings.physicsQueries) gameNode["physics_queries"] = true;
+        if (!gameViewSettings.debugDraw) gameNode["debug_draw"] = false;
+        if (gameViewSettings.eventLines) gameNode["event_lines"] = true;
         gameNode["atmosphere_quality"] = gameViewSettings.atmosphereQuality;
         if (gameViewSettings.deviceTier >= 0) gameNode["device_tier"] = gameViewSettings.deviceTier;
         if (gameViewSettings.devicePlatform >= 0) gameNode["device_platform"] = gameViewSettings.devicePlatform;
