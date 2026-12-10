@@ -31,7 +31,8 @@ design and acceptance record is `docs/specs/S15-profiling-diagnostics.md`; agent
   pass table with GPU ms, CPU ms and draws; the render counters; the VRAM categories and the
   allocation table (by category or owner, sortable, filterable, with the driver's figure); the
   monitors. Under the render counters, **Objects** lists what each GameObject drew in the last
-  frame (Draw Calls, Shadow Draws, Triangles, Batched, sortable; the draws no GameObject made,
+  frame (Draw Calls, Shadow Draws, Triangles, Objects, sortable; a batch is a row of its own,
+  "Batch of N (first, ...)"; the draws no GameObject made,
   sky, post-processing, UI and overlays, in the last row); a click selects the GameObject.
   **Asset Loading** has two views: **Loads** lists the last eight timed loads (Startup, or the
   scene's name: Total, First Frame, Main Thread Stall, Settled), the selected one's phases as a
@@ -74,22 +75,27 @@ The panels change no project data; their layout is kept in the editor settings.
   switch. Native allocations are not counted.
 - **Render Cost.** While something records draws (the Frame Debugger's Draw list, the Objects
   table, the Render Cost Draw Mode, `get_render_stats top_objects`, `get_gpu_passes
-  include_draws`), each draw names its GameObject. A Dynamic Batching or GPU Instancing draw is
-  charged whole to its first object (its Batched count says how many merged). The Scene view's
-  **Draw Mode > Render Cost** tints each GameObject from blue to red by its **Metric** (Draw
-  Calls, Triangles or Shadow Draws) over the most any had in the view's previous frame; the
-  analysis Draw Modes turn batching off, so these figures are unbatched.
+  include_draws`), each draw names its GameObject. A Dynamic Batching or GPU Instancing draw is a
+  batch of its own, named by its first object and counting the objects it merged: their cost
+  together, never charged to that one object. Draw Calls leave the shadow maps' draws out (Shadow
+  Draws). The Scene view's **Draw Mode > Render Cost** tints each mesh from blue to red by its
+  **Metric** (Draw Calls, Triangles or Shadow Draws) over the most any had in the view's previous
+  frame; the mode turns Dynamic Batching and GPU Instancing off, so these figures are unbatched.
 - **Late Loads.** While the profiler records (or an agent asked), every whole-file asset read is
   kept (the last 2,048): the asset I/O service's reads and synchronous `Data::open` reads, with
   the main thread's blocked time. A read is **late** when it happens during gameplay outside a
-  load the game asked for (a scene load, `addChildScene`, `preloadScene`) and outside a hot
-  reload. Fix one by referencing the asset from the scene (it then loads with the scene and with
+  load the game asked for (a scene load, a stack `addChildScene` added while it loads,
+  `preloadScene`, `AudioSystem.preload`, and what their reads' decodes read) and outside a hot
+  reload of assets or scripts. Fix one by referencing the asset from the scene (it then loads with the scene and with
   `SceneManager.preloadScene`) or by preloading it from Lua before it is needed
   (`AudioSystem.preload` for sounds). Streamed files (audio streams) are not reads.
 - **Load Profiler.** Each scene load is timed from its request, and the startup (a player's
   launch; in the editor, Play's start) from its first step, to **Loaded** (the scene's loads
-  done), to the end of the **first frame** committed after it, and to the frame where nothing was
-  left uploading or loading (**Settled**, or none after 10 s). Phases: `Cover` (a loading scene
+  done), to the **first frame**: the present of the first game frame drawn after it (in the editor,
+  the Game view's), and to the frame where nothing was left uploading or loading (**Settled**, or
+  none after 10 s). When nothing presents the game (a hidden window or Game view, Play without
+  rendering, a headless player) the load has no first frame: it says so, with the first frame
+  that ran after it apart. A load Stop cuts short ends there, marked as such. Phases: `Cover` (a loading scene
   shown first), `Unload`, `Build Scenes` (a player splits it into `Read Scenes` and `Start
   Scripts`), `Load Assets`, `First Frame`; the startup adds `Engine Init`, `Project Init` and
   `Renderer Setup` (a player) or `Play Start` and `Start Scripts` (the editor). An asset's time is

@@ -132,17 +132,20 @@ S55's held draws (`docs/specs/S55-draw-submission.md`), S06's `AssetIOService`
   source is set by `RenderSystem` around every entity draw of R5's list and kept with a held draw
   until it is submitted.
 - **R5.** Attribution rules: a mesh, terrain, sprite, particle, trail, line or point draw is its
-  entity's; a Dynamic Batching draw and an automatic GPU instancing draw are charged whole to
-  their first object, with `batchItems` = the objects merged; sky, post-processing, editor
-  overlays, UI and HTML UI have none (they are `unattributed`). Shadow-map draws are the caster's.
+  entity's; a Dynamic Batching draw and an automatic GPU instancing draw are a batch row of their
+  own, named by their first object and counting the objects they merged (`batchItems`), never
+  charged to that one object; sky, post-processing, editor overlays, UI and HTML UI have none (they
+  are `unattributed`). Shadow-map draws are the caster's.
 - **R6.** The draw list records while any of these asks: the Frame Debugger's Draw list,
   `get_gpu_passes include_draws`, `get_render_stats top_objects`, the Render Cost Draw Mode, the
-  Profiler's Rendering module showing its Objects list while recording. Consumers lease it
-  (`SystemRender::leaseDrawList(seconds)`) instead of writing one shared bool, so one consumer
-  stopping does not stop another's.
+  Profiler's Rendering module showing its Objects list while recording. Each consumer leases it
+  for a number of frames and renews the lease while it wants records
+  (`SystemRender::leaseDrawList(frames)`), so one consumer stopping does not stop another's.
 - **R7.** `RenderCost::build(const PassList&)` (`engine/core/render/RenderCost.h`) rolls a view's
-  frame into rows per (scene, entity): `draws` (colour and other passes), `shadowDraws`,
-  `depthDraws`, `triangles`, `batchedDraws`; plus one unattributed row. The rows' draws and
+  frame into rows per (scene, entity, batch or not): `draws` (colour and other passes),
+  `shadowDraws`, `depthDraws`, `triangles`, `objects` (a batch row's merged objects, else 1); plus
+  one unattributed row. Draw Calls are `draws + depthDraws` everywhere (sort, MCP field, Objects
+  table, tint); shadow draws are their own metric. The rows' draws and
   triangles add up to the executed passes' `draws` and `triangles` exactly.
 
 ### Functional: Late Loads and Load Profiler (one recording)
@@ -158,8 +161,10 @@ S55's held draws (`docs/specs/S55-draw-submission.md`), S06's `AssetIOService`
   runs (R12), or while a load is timed (R13); otherwise one relaxed load and a branch per read.
 - **R10.** A read is `late` when it happens during gameplay (a player, or the editor's Play) and
   is not part of a load the game asked for: not while `SceneManager` loads or covers a load, not
-  inside `addChildScene`, a `preloadScene` update or a hot reload. For a queued read the context is
-  taken when it is submitted, on the submitting thread.
+  while a stack `addChildScene` added still loads, not inside a `preloadScene` update, an
+  `AudioSystem.preload`, a hot reload (assets or scripts) or a timed load before its first frame.
+  For a queued read the context is taken when it is submitted, on the submitting thread, and the
+  reads its decode makes inherit it.
 - **R11.** Frames link to their reads: the reads of frame N are those whose `frame` is N.
 - **R12.** `get_frame_times asset_loads: true` arms recording for 10 minutes (re-armed by each such
   call), attaches to each spike `loads: [{path, ms, blocked_ms, late, repeat}]`, and adds
@@ -171,17 +176,23 @@ S55's held draws (`docs/specs/S55-draw-submission.md`), S06's `AssetIOService`
 - **R13.** A load timing is recorded for each scene load (`SceneManager` from the request) and for
   the startup (a player from `Engine::systemInit`; the editor from Play's start): kind (`scene` or
   `startup`), scene name, phases `[{name, startMs, ms}]`, `totalMs` (request to `Loaded`),
-  `firstFrameMs` (request to the end of the first frame committed after `Loaded`), `mainStallMs`
+  `firstFrameMs` (request to the present of the first game frame drawn after `Loaded`; in the
+  editor only the Game view's frame counts; null when no game frame was presented within 10 s,
+  `notPresented`, with `firstSimulatedMs`, the first frame that ran after `Loaded`, apart),
+  `mainStallMs`
   (main-thread time of the synchronous phases plus main-thread blocked reads in the others),
   `pendingAtFirstFrame {uploads, shaders, pipelines, textures}`, `settledMs` (request to the first
   frame where `Engine::areScenesLoaded` is true, null after 10 s), and assets
-  `[{path, mainMs, backgroundMs, bytes, reads}]` (the reads with its load id, top 64 by time).
+  `[{path, mainMs, backgroundMs, bytes, reads}]` (the reads with its load id that were not late, top
+  64 by time). A load cut short (Play stopped, a failed start, a quit) ends there, `abandoned`,
+  and recording stops with it.
 - **R14.** Phases: scene load `Cover` (only when a loading scene covers), `Unload`, `Build Scenes`
   (factories may split it: the player marks `Read Scenes` and `Start Scripts`), `Load Assets`,
   `First Frame`; startup `Engine Init`, `Project Init`, `Renderer Setup` (player only), then the
   first scene's load phases inside the same record. The last eight timings are kept.
 - **R15.** Release builds (no `JASPERENGINE_PROFILER`) keep only the kind, scene and
-  `firstFrameMs` of the last load: no ring, no phases, no hooks at the read choke points.
+  `firstFrameMs` of the last load (one record): no ring, no phases, no hooks at the read choke
+  points, no draw sources.
 
 ### Platform & backends
 
@@ -197,7 +208,9 @@ S55's held draws (`docs/specs/S55-draw-submission.md`), S06's `AssetIOService`
   selected. Recording: an allocation adds under 30 ns (a thread-local add; the event is written
   at the next scope boundary, only when it allocated); an attributed draw adds two words to a
   draw record the list already makes; a read adds one lock and one string copy (under 2 µs).
-  Memory: 8 bytes per kept interval, 12 per draw record, the read ring under 400 KiB.
+  Memory: 8 bytes per kept interval, 16 per draw record, the read ring under 400 KiB. Each
+  `RenderView` carries the Render Cost mode's fields in every build (an empty map and four
+  scalars): the class's layout must not depend on the Draw Modes' define.
 
 ### Editor UX (human)
 
@@ -235,10 +248,11 @@ S55's held draws (`docs/specs/S55-draw-submission.md`), S06's `AssetIOService`
   its bytes and calls; when no deep-Lua row exists, it says to recapture with
   `capture_profile deep_lua: true`.
 - **R24.** `get_render_stats`: `top_objects` (0–100) and `sort` (`draws` | `triangles` |
-  `shadow_draws`, default `draws`) add `top_objects: {rows: [{entity, name, scene, draws,
-  shadow_draws, triangles, batched}], unattributed: {draws, shadow_draws, triangles}, totals:
-  {draws, triangles}, objects}`; the call records draws for a frame and waits for it. `next`
-  names the top row and the tools that reduce it (`inspect_models`, `set_model_import_settings`).
+  `shadow_draws`, default `draws`) add `top_objects: {rows: [{kind (object | batch), entity, name,
+  objects, scene, draws, shadow_draws, triangles, model?}], unattributed: {draws, shadow_draws,
+  triangles}, totals: {draws, triangles}, objects}`; the call records draws for a frame and waits
+  for it. `next` names the top row (a batch as a batch of N objects) and the tools that reduce it
+  (`inspect_models`, `set_model_import_settings`).
 - **R25.** `set_scene_camera`: `display.draw_mode: "render_cost"`, `display.render_cost_metric:
   "draws" | "triangles" | "shadow_draws"`.
 - **R26.** `capture_profile`: `load: {scene: <name>}` loads that scene in Play and waits for its
@@ -329,15 +343,15 @@ MCP: `get_cpu_profile {sort, frame: "worst_alloc"}`, `get_render_stats {top_obje
 | AC4 | R1, R27 | `ProfilerLuaAlloc.DeepLuaScopeGetsItsTables` (`engine/tests/core/script/ProfilerLuaAllocTest.cpp`): a Lua function making 100 tables under Deep Profile Lua puts ≥ 100 calls in its `Lua <chunk>:<line>` row; `Profiler.frameStats().gcAllocBytes` > 0 while recording and nil when not. |
 | AC5 | R23 | `test_profiler.py::test_gc_alloc` (MCP): Play a scene whose script allocates in `update`, `capture_profile deep_lua`, `get_cpu_profile frame=worst_alloc sort=alloc view=flat`; the first `Lua` row has `alloc_bytes` > 0 and `next` names it; without deep Lua `next` says to recapture with `deep_lua`. Hint text: `ProfilingHints.GcAllocNamesTheLuaCallback` (`editor/tests/mcp/ProfilingHintsTest.cpp`). |
 | AC6 | R7, R5 | `RenderCost.RowsAddUpToThePassTotals` and `RenderCost.ShadowAndBatchedDrawsAreCounted` (`engine/tests/core/render/RenderCostTest.cpp`) on a hand-made `PassList`. |
-| AC7 | R4, R6 | `PassRecorderGpu.DrawsCarryTheirGameObject` (`engine/tests/core/render/ProfilerGpuTest.cpp`, GPU suite): while a lease records draws, the plane's draws carry its scene and entity and the rows add up to the passes; after the lease no draw is recorded. |
-| AC8 | R24, R5 | `test_render_stats.py::test_top_objects` (MCP): three cubes; each is a row with draws ≥ 1; rows + `unattributed` equal `totals` and the frame's `draw_calls`; `sort=triangles` orders by triangles; `next` names `inspect_models`. |
+| AC7 | R4, R6 | `PassRecorderGpu.DrawsCarryTheirGameObject` (`engine/tests/core/render/ProfilerGpuTest.cpp`, GPU suite): two consumers' frame leases overlap; while one records, the plane's draws carry its scene and entity and the rows add up to the passes; after both no draw is recorded. A held (instanced) draw keeping its source: `test_top_objects`' batch row named by its first ball. |
+| AC8 | R24, R5 | `test_render_stats.py::test_top_objects` (MCP, an instanced crowd of 16 balls on a floor): the balls are one batch row counting them, the floor an object row; rows + `unattributed` equal `totals` and the frame's draws by pass; each sort orders by its field; `next` names `inspect_models`. `test_top_objects_sprite_batch`: ten batched sprites are one batch row of ten and `next` says so. `RenderCost.AMergedDrawIsABatchRowOfItsObjects`. |
 | AC9 | R21, R25, R29 | `SceneDrawModes.RenderCostKeyRoundTrips` (`editor/tests/render/SceneDrawModesTest.cpp`: key, label, metric keys); `test_render_stats.py::test_render_cost_draw_mode`: `set_scene_camera display.draw_mode render_cost` with each metric reads back and screenshots differ from Shaded; a screenshot per metric is the PR evidence. |
 | AC10 | R19, R20, R22, R18 | `test_profiler_ui.py::test_clicks_select_game_objects` (MCP, `CI = True`, the shared frame-paced input of `tools/mcp/ui_input.py` aimed by `find_ui_item`): clicking a cube's row in the Profiler's Rendering Objects table, then its draw in the Frame Debugger, selects that cube (the selection read back); and screenshots from an editor on a scratch project: CPU Usage with GC Alloc columns and the Flat view, Rendering's Objects, Frame Debugger draw names, Asset Loading's Loads and Asset Reads. |
 | AC11 | R8, R9, R10 | `LoadTiming.DataOpenIsRecordedOnce` and `LoadTiming.LateOnlyInGameplayOutsideRequestedLoads` (`engine/tests/core/profiler/LoadTimingTest.cpp`): a `Data::open` is recorded once with bytes and blocked time on the main thread, not inside the service's read, its repeat counted, nothing while off; `late` only in gameplay outside a requested load, a context scope (preload, additive, hot reload) and a timed load's first frame. `Readers/AssetIO.ReadIsRecordedOnceForLoadTiming/*` (`engine/tests/core/io/AssetIOServiceTest.cpp`): a queued read is one async read with its bytes, inline and with 1 or 2 readers. |
-| AC12 | R13, R14, R15 | `LoadTiming.SceneLoadPhasesAndFirstFrame`, `LoadTiming.StartupNestsTheFirstScene`, `LoadTiming.KeepsTheLastEight`, `LoadTiming.SettledAfterUploads` (driven through the module's API with a fake clock). |
+| AC12 | R13, R14, R15 | `LoadTiming.SceneLoadPhasesAndFirstFrame`, `StartupNestsTheFirstScene`, `KeepsTheLastEight`, `SettledAfterUploads`, `StopDuringLoadEndsItAndTheNextStartIsFresh`, `FirstFrameIsThePresentOfADrawnFrame`, `NeverPresentedEndsNotPresented`, `EditorCountsOnlyTheGameViewFrame` (driven through the module's API with a fake clock). `test_profiler.py::test_requested_loads_are_not_late` (MCP): `AudioSystem.preload`, `addChildScene`, `preloadScene` and a script reload read nothing late. |
 | AC13 | R12 | `test_profiler.py::test_asset_loads_on_spikes` (MCP): in Play, a script reads an unreferenced asset late; `get_frame_times asset_loads min_frame_ms=0` lists it in `late_loads` with `late: true` and `repeat`, in a spike's `loads`, and `next` names it. Hint text: `ProfilingHints.LateLoadPointsToPreload`. |
-| AC14 | R26, R27 | `test_profiler.py::test_load_timing` (MCP): in Play, `capture_profile load {scene}` returns phases in order with `first_frame_ms ≥ total_ms > 0`; `load {startup: true}` returns kind `startup`; an unknown scene fails listing scenes; outside Play it fails naming `play`; `eval_lua Profiler.lastLoadTiming().firstFrameMs > 0`. |
-| AC15 | R28 | `gen_tool_docs.py --check`, `tool_budget.py --check`, `tools/lua_api/tests/test_lua_api.py`, eval cases in `tools/mcp/eval/cases.py` (`profiler_gc_alloc`, `profiler_render_cost`, `profiler_late_loads`, `profiler_load_timing`). |
+| AC14 | R26, R27 | `test_profiler.py::test_load_timing` (MCP): in Play, `capture_profile load {scene}` returns phases in order with `first_frame_ms ≥ total_ms > 0`; `load {startup: true}` returns kind `startup`; an unknown scene fails listing scenes; outside Play it fails naming `play`; `eval_lua Profiler.lastLoadTiming().firstFrameMs > 0`; a load Stop cut short leaves the next Play's startup fresh; Play without rendering gives `first_frame_ms: null`, `not_presented` and `first_simulated_ms`. |
+| AC15 | R28 | `gen_tool_docs.py --check`, `tool_budget.py --check`, `tools/lua_api/tests/test_lua_api.py`, eval cases in `tools/mcp/eval/cases.py` (`guard_profiler_gc_alloc`, `guard_profiler_render_cost`, `guard_profiler_late_loads`, `guard_profiler_load_timing`). |
 
 ## 8. Dependencies & conflicts
 
@@ -347,22 +361,27 @@ MCP: `get_cpu_profile {sort, frame: "worst_alloc"}`, `get_render_stats {top_obje
   `ViewTools.cpp`'s draw-mode error text (another spec of this batch appends material channel
   modes: both append at the end, modes are saved by key); `ProfilerTools.cpp`, `ProfilerWindow.cpp`,
   `RenderSystem.cpp` (`drawMesh`), `SceneManager.cpp`, `Engine.cpp`, `AssetIOService.cpp`,
-  `Data.cpp`, `tools/mcp/budget.json`, `docs/mcp/TOOLS.md` (regenerate, never hand-merge).
+  `Data.cpp`, `tools/mcp/budget.json`, `docs/mcp/TOOLS.md` (regenerate, never hand-merge). The
+  Draw Mode list's separators and tooltips come with each mode's row of `kDrawModes`
+  (`drawModeGroup`, `drawModeHelp`), so modes appended by either branch land in their own group.
 
 ## 9. Risks & defaults
 
-- **Batched draws are charged to their first object.** Default: whole draw and triangles to the
-  head, `batched` counts it; the rows still add up. Splitting by instance needs an entity per
+- **A batch is one row.** Default: a merged draw is a batch row named by its first object and
+  counting its objects; the rows still add up. Splitting a batch by member needs an entity per
   appended instance: a follow-up if users ask.
-- **Render Cost figures are unbatched** (analysis Draw Modes turn batching off). Default: said in
-  the tooltip and legend; `get_render_stats top_objects` reports the batched truth of the Shaded
-  view.
+- **Render Cost figures are unbatched** (the mode turns Dynamic Batching and automatic instancing
+  off: per-object tints would split their groups every other frame). Default: said in the tooltip
+  and legend; `get_render_stats top_objects` reports the batched truth of the Shaded view. Only
+  meshes are tinted (particles, trails and lines are attributed but drawn as they are), and each
+  scene tints against its own most costly object.
 - **A read is not a load.** Decode and upload time are not per asset. Default: phases carry them,
   and the asset table's time is the read; documented in `docs/profiling.md`.
 - **`File` handles opened for streaming** (audio streams, shader binaries) are not reads of R9.
   Default: not recorded; `Data::open` and the I/O service cover the loaders.
-- **First frame** is the end of the first frame committed after `Loaded`, not the OS present
-  (which has no portable signal); the difference is the swap, under a frame.
+- **First frame** is stamped at present: `Engine::systemFramePresented`, which every platform's
+  frame loop now calls after its swap (Android already did), and the editor after its window's
+  present. A headless player presents nothing: its loads end `notPresented`.
 - **Lua allocations off the Lua thread** are already an error (the thread check); they are counted
   in that thread's scope like any other.
 
@@ -374,3 +393,10 @@ MCP: `get_cpu_profile {sort, frame: "worst_alloc"}`, `get_render_stats {top_obje
   sokol's state when a pass begins, so it cannot be driven without a device.
 - R20: the cameras' passes in the Frame Debugger open by default, so a draw (and its GameObject)
   shows without expanding its pass.
+- R5, R7, R24 (review): a merged draw was charged whole to its first object; it is now a batch row
+  counting its objects, so a crowd or a sprite batch is never reported as one object's cost.
+- R13 (review): the first frame was stamped when the frame was committed; it is now the present of
+  the first drawn game frame, with not-presented loads reported as such, and a load Stop cuts short
+  is closed (`abandoned`).
+- R6 (review): leases count frames, not seconds, and the Frame Debugger and `get_gpu_passes
+  include_draws` lease too (the switch stays for tests and code that holds the list).

@@ -48,10 +48,12 @@ callback is its own row (`Lua <file>:<line>`), and `next` names the top one. Wit
 `Profiler.frameStats().gcAllocBytes` while the profiler records.
 
 **Which GameObjects cost the draws?** `get_render_stats top_objects=10 sort=draws|triangles|shadow_draws`
-records one frame's draws and replies `top_objects {rows [{entity, name, scene, draws,
-shadow_draws, triangles, batched, model}], unattributed, totals}`: the rows plus `unattributed`
-(sky, post-processing, UI, overlays) add up to `totals`. A batched draw counts whole for its
-first object. `next` names the top one and `inspect_models` / `set_model_import_settings` for
+records one frame's draws and replies `top_objects {rows [{kind, entity, name, objects, scene,
+draws, shadow_draws, triangles, model}], unattributed, totals}`: the rows plus `unattributed`
+(sky, post-processing, UI, overlays) add up to `totals`. A draw that merged objects (Dynamic
+Batching, GPU Instancing) is a `kind: "batch"` row named by its first object, with `objects` the
+count it merged: its cost is theirs together. `draws` leaves the shadow maps' out
+(`shadow_draws`). `next` names the top one and `inspect_models` / `set_model_import_settings` for
 its model. For a picture, `set_scene_camera display={draw_mode: "render_cost",
 render_cost_metric: "draws"|"triangles"|"shadow_draws"}` and a Scene view screenshot (unbatched
 figures, as every analysis Draw Mode).

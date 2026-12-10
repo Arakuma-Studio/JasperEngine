@@ -30,6 +30,10 @@ TEST(ProfilingHints, GcAllocNamesTheLuaCallback){
     EXPECT_NE(named.find("reuse"), std::string::npos);
     const std::string recapture = gcAllocHint(2048, "", 0, 0);
     EXPECT_NE(recapture.find("deep_lua: true"), std::string::npos) << recapture;
+    // a deep capture whose garbage is outside the Lua callbacks: no recapture advice
+    const std::string outside = gcAllocHint(2048, "", 0, 0, true);
+    EXPECT_EQ(outside.find("deep_lua"), std::string::npos) << outside;
+    EXPECT_NE(outside.find("outside the Lua callbacks"), std::string::npos) << outside;
 }
 
 // AC8: the costly GameObject and the tools that reduce it
@@ -41,6 +45,10 @@ TEST(ProfilingHints, RenderCostNamesModelTools){
     const std::string without = renderCostHint("Wall", 3, 2, 0, 12, "");
     EXPECT_NE(without.find("inspect_models"), std::string::npos);
     EXPECT_EQ(without.find("Cast Shadows"), std::string::npos);
+    // a batch row: the cost of all its objects, never one object's
+    const std::string batch = renderCostHint("Soldier_001", 12, 1, 0, 600000, "models/soldier.glb", 500);
+    EXPECT_EQ(batch.rfind("A batch of 500 objects headed by \"Soldier_001\"", 0), 0u) << batch;
+    EXPECT_NE(batch.find("for all of them"), std::string::npos);
 }
 
 // AC13: a late load and its two fixes

@@ -322,14 +322,17 @@ Json topObjectsJson(Project* project, const RenderCostFrame& cost, RenderCostMet
             break;
         DrawSourceInfo info;
         const bool known = resolveDrawSource(project, row.scene, row.entity, info);
-        Json entry = {{"entity", row.entity}, {"name", known ? Json(info.name) : Json(nullptr)},
-                      {"scene", known ? Json(info.sceneName) : Json(nullptr)}, {"draws", row.draws + row.depthDraws},
-                      {"shadow_draws", row.shadowDraws}, {"triangles", row.triangles}, {"batched", row.batchedDraws}};
+        // a batch row is the draws that merged objects: named by its first, with how many it drew
+        const std::string name = known ? info.name : "entity " + std::to_string(row.entity);
+        Json entry = {{"kind", row.batch ? "batch" : "object"}, {"entity", row.entity},
+                      {"name", row.batch ? Json("Batch of " + std::to_string(row.objects) + " (" + name + ", ...)") : (known ? Json(info.name) : Json(nullptr))},
+                      {"objects", row.objects}, {"scene", known ? Json(info.sceneName) : Json(nullptr)}, {"draws", row.draws + row.depthDraws},
+                      {"shadow_draws", row.shadowDraws}, {"triangles", row.triangles}};
         if (known && !info.model.empty())
             entry["model"] = info.model;
         if (list.empty())
-            next = renderCostHint(known ? info.name : "entity " + std::to_string(row.entity), row.entity, row.draws + row.depthDraws,
-                                  row.shadowDraws, row.triangles, known ? info.model : std::string());
+            next = renderCostHint(name, row.entity, row.draws + row.depthDraws, row.shadowDraws, row.triangles,
+                                  known ? info.model : std::string(), row.batch ? row.objects : 1);
         list.push_back(entry);
     }
     const RenderCostRow& none = cost.unattributed;
@@ -465,13 +468,13 @@ void getRenderStatsTool(const CallPtr& call){
         text += " (this view has not drawn in a recorded frame)";
     if (topObjects > 0){
         // a frame drawn with its draw records, which name their GameObjects
-        SystemRender::leaseDrawList(4.0);
+        SystemRender::leaseDrawList(30);
         App* app = &call->ctx().app();
         const uint64_t armedAt = FrameTimes::currentFrame();
         app->requestContinuousFrames(1.0);
         call->waitUntil([tag, armedAt, app](){
             app->requestContinuousFrames(1.0);
-            SystemRender::leaseDrawList(4.0);
+            SystemRender::leaseDrawList(30);
             const PassList list = SystemRender::getPassList(tag, false);
             return list.frame > armedAt + 1 && !list.draws.empty();
         }, 8000, [call, data, text, tag, metric, topObjects](bool timedOut) mutable {
@@ -483,6 +486,10 @@ void getRenderStatsTool(const CallPtr& call){
             }
             std::string next;
             data["top_objects"] = topObjectsJson(call->ctx().project(), cost, metric, topObjects, next);
+            // the counters of the frame read now, so a frame that is the same one adds up with the rows
+            const Json now = renderStatsJson(tag, data["view"].get<std::string>());
+            data["frame"] = now["frame"];
+            data["draw_calls_by_pass"] = now["draw_calls_by_pass"];
             if (!next.empty())
                 data["next"] = next;
             text += "; " + std::to_string(cost.rows.size()) + " GameObjects drew in frame " + std::to_string(cost.frame);
@@ -745,6 +752,10 @@ Json loadRecordJson(const loadtiming::LoadRecord& record, std::string& next){
                 {"total_ms", record.totalMs >= 0.0 ? Json(round3(record.totalMs)) : Json(nullptr)},
                 {"first_frame_ms", record.firstFrameMs >= 0.0 ? Json(round3(record.firstFrameMs)) : Json(nullptr)},
                 {"settled_ms", record.settledMs >= 0.0 ? Json(round3(record.settledMs)) : Json(nullptr)},
+                // no first frame when nothing presented the game (a hidden window or Game view): the
+                // first frame that ran after the load is given apart
+                {"first_simulated_ms", record.firstSimulatedMs >= 0.0 ? Json(round3(record.firstSimulatedMs)) : Json(nullptr)},
+                {"not_presented", record.notPresented}, {"abandoned", record.abandoned},
                 {"main_stall_ms", round3(record.mainStallMs)},
                 {"pending_at_first_frame", {{"uploads", pending.uploads}, {"shaders", pending.shaders}, {"pipelines", pending.pipelines},
                                             {"textures", pending.textures}}},
@@ -809,7 +820,8 @@ void profilerLoadCaptureTool(const CallPtr& call){
             data["timed_out"] = true;
         std::string text = std::string(record.kind == loadtiming::Kind::Startup ? "Startup" : "Load") + " of \"" + record.scene + "\": ";
         text += record.firstFrameMs >= 0.0 ? "first frame after " + std::to_string(round3(record.firstFrameMs)).substr(0, 8) + " ms" :
-                                              std::string("no frame drawn after it yet");
+                record.notPresented ? std::string("no frame of the game was presented (hidden window or Game view)") :
+                                      std::string("no frame presented after it yet");
         if (record.settledMs >= 0.0)
             text += ", settled after " + std::to_string(round3(record.settledMs)).substr(0, 8) + " ms";
         call->ok(text + ".", data);
@@ -1082,14 +1094,16 @@ void getCpuProfileTool(const CallPtr& call){
         std::string luaRow;
         uint64_t luaBytes = 0;
         uint32_t luaCalls = 0;
+        bool deepLua = false;
         for (const profiler::FlatRow& row : profiler::buildFlat(*frame, lookup)){
+            deepLua = deepLua || row.name.rfind("Lua ", 0) == 0;
             if (row.name.rfind("Lua ", 0) == 0 && row.selfAllocBytes > luaBytes){
                 luaRow = row.name;
                 luaBytes = row.selfAllocBytes;
                 luaCalls = row.selfAllocCount;
             }
         }
-        const std::string next = gcAllocHint(frame->gcAllocBytes, luaRow, luaBytes, luaCalls);
+        const std::string next = gcAllocHint(frame->gcAllocBytes, luaRow, luaBytes, luaCalls, deepLua);
         if (!next.empty())
             data["next"] = next;
     }
@@ -1336,11 +1350,14 @@ void getGpuPassesTool(const CallPtr& call){
     const bool needGpu = state.available;
     if (needGpu)
         SystemRender::leaseGpuTiming(4.0);
+    // (a lease, renewed while it waits: an open Frame Debugger's records go on after it)
     if (includeDraws)
-        SystemRender::setDrawListEnabled(true);
+        SystemRender::leaseDrawList(30);
     app.requestContinuousFrames(1.0);
     call->waitUntil([tag, armedAt, needGpu, includeDraws, &app](){
         app.requestContinuousFrames(1.0);
+        if (includeDraws)
+            SystemRender::leaseDrawList(30);
         const PassList list = SystemRender::getPassList(tag, needGpu);
         if (list.frame <= armedAt + 1 || list.passes.empty())
             return false;
@@ -1362,8 +1379,6 @@ void getGpuPassesTool(const CallPtr& call){
         }
         return !includeDraws || !list.draws.empty() || list.passes.empty();
     }, 6000, [call, tag, name, includeDraws, maxDraws](bool){
-        if (includeDraws)
-            SystemRender::setDrawListEnabled(false);
         replyPasses(call, tag, name, includeDraws, maxDraws);
     });
 }
@@ -1625,8 +1640,8 @@ void registerProfilerTools(McpRegistry& registry){
             "gpu.frame_ms is null until GPU timing ran (get_gpu_passes arms it). culling: what is culled or frozen. Also jasper://stats.";
         tool.inputSchema = object({{"view", viewSchema()}, {"batch_breaks", integer("Lists the first N draws that did not batch and why.", 0, 100)},
                                    {"samples", integer("", 1, 120)},
-                                   {"top_objects", integer("The N GameObjects that cost the most draws or triangles.", 0, 100)},
-                                   {"sort", stringEnum("top_objects' order.", {"draws", "triangles", "shadow_draws"})}});
+                                   {"top_objects", integer("The N costliest GameObjects.", 0, 100)},
+                                   {"sort", stringEnum("", {"draws", "triangles", "shadow_draws"})}});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
         tool.handler = getRenderStatsTool;
@@ -1646,7 +1661,7 @@ void registerProfilerTools(McpRegistry& registry){
             {"min_frame_ms", number("Spike threshold.")},
             {"frames", withDefault(integer("", 0, 600), 20)},
             {"monitors", array(string(""), "Monitor names.")},
-            {"asset_loads", boolean("Attach asset reads to spikes, list late loads; records reads for 10 min.")}
+            {"asset_loads", boolean("Spikes' asset reads, late loads.")}
         });
         tool.annotations.readOnly = true;
         tool.handler = getFrameTimesTool;
@@ -1659,16 +1674,17 @@ void registerProfilerTools(McpRegistry& registry){
         tool.description =
             "Records `frames` frames (views redraw meanwhile), then replies: capture_id, frame/cpu/gpu ms summaries, per-category "
             "ms, worst_frame, overhead_note (recorded times include the profiler's cost), `path` when save_path is given "
-            "(.jetrace.json: Perfetto/chrome://tracing). The frame after arming is skipped. gpu: time passes too. load (Play): "
-            "times a scene load or Play's startup instead: phases, first_frame_ms, main_stall_ms, top_assets.";
+            "(.jetrace.json: Perfetto/chrome://tracing). The frame after arming is skipped. gpu: time passes too. load: time a "
+            "scene load or Play's startup instead (in Play).";
         tool.inputSchema = object({
             {"frames", withDefault(integer("", 1, 600), 120)},
             {"gpu", withDefault(boolean(""), true)},
             {"deep_lua", withDefault(boolean("A scope per Lua callback."), false)},
             {"save_path", string("Project-relative or absolute.")},
-            {"load", object({{"scene", string("Loads it in Play.")}, {"startup", boolean("Play's start.")}})}
+            {"load", object({{"scene", string("")}, {"startup", boolean("")}})}
         });
-        tool.annotations.readOnly = true;
+        // not read-only: its load mode loads a scene in the running game
+        tool.annotations.readOnly = false;
         tool.activity = ToolActivity::Control;
         tool.handler = profilerCaptureTool;
         registry.addTool(std::move(tool));
@@ -1678,15 +1694,15 @@ void registerProfilerTools(McpRegistry& registry){
         tool.name = "get_cpu_profile";
         tool.title = "Get CPU Profile";
         tool.description =
-            "CPU scopes of one frame of a capture (or of the live recording): tree rows {name,depth,total_ms,self_ms,calls,alloc_bytes} "
-            "of a thread (default main), flat rows with per-thread totals, or per-thread busy %. alloc: Lua GC Alloc. Job workers are 'Job Worker #n'.";
+            "CPU scopes of one frame of a capture (or of the live recording): a thread's tree (default main), flat rows with "
+            "per-thread totals, or per-thread busy %; rows carry Lua GC Alloc. Job workers are 'Job Worker #n'.";
         tool.inputSchema = object({
             {"capture_id", integer("")},
             {"frame", Json{{"type", Json::array({"integer", "string"})}, {"description", "Index, latest, worst, median or worst_alloc."}}},
             {"thread", Json{{"type", Json::array({"integer", "string"})}, {"description", "Name or id."}}},
             {"view", withDefault(stringEnum("", {"tree", "flat", "threads"}), "tree")},
             {"filter", string("Name substring.")},
-            {"sort", stringEnum("Rows (tree: siblings) by total ms or GC Alloc bytes.", {"time", "alloc"})},
+            {"sort", stringEnum("", {"time", "alloc"})},
             {"max_rows", withDefault(integer("", 1, 1000), 64)}
         });
         tool.annotations.readOnly = true;

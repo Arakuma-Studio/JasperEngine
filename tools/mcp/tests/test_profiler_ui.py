@@ -15,9 +15,10 @@ TIMEOUT = 900
 
 
 async def cubes(ed: Editor) -> tuple[int, int, int]:
+    # a sphere and a box: two meshes no batch merges, so each draw is its object's own
     made = await ed.call("create_scene", name="Costs", type="3D")
     scene = made["scene"]["id"]
-    first = await ed.call("create_entity", scene=scene, type="box", name="Cost A", position=[-1.5, 0.5, 0], select=False)
+    first = await ed.call("create_entity", scene=scene, type="sphere", name="Cost A", position=[-1.5, 0.5, 0], select=False)
     second = await ed.call("create_entity", scene=scene, type="box", name="Cost B", position=[1.5, 0.5, 0], select=False)
     await ed.call("set_scene_camera", scene=scene, position=[0, 3, 8], target=[0, 0.5, 0])
     await ed.call("open_scene", scene=scene)

@@ -57,6 +57,10 @@ using namespace jasperengine;
 namespace jasperengine::profiler {
 
 std::atomic<bool> enabledFlag{false};
+namespace {
+    // each start of recording: a thread's GC Alloc pending from an earlier recording is dropped
+    std::atomic<uint32_t> recordingGeneration{0};
+}
 
 namespace {
 
@@ -269,6 +273,7 @@ namespace {
         std::string pendingName;                       // setThreadName before the first event
         uint64_t pendingAllocBytes = 0;                // noteAlloc since the last event
         uint32_t pendingAllocCount = 0;
+        uint32_t pendingGeneration = 0;                // the recording they were made in
         ~ThreadLocal(){
             if (buffer)
                 buffer->exited.store(true, std::memory_order_release);
@@ -321,6 +326,11 @@ namespace {
         ThreadLocal& local = threadLocal;
         if (local.pendingAllocBytes == 0 && local.pendingAllocCount == 0)
             return;
+        if (local.pendingGeneration != recordingGeneration.load(std::memory_order_relaxed)){
+            local.pendingAllocBytes = 0;
+            local.pendingAllocCount = 0;
+            return;
+        }
         const uint64_t head = buffer->head.load(std::memory_order_relaxed);
         const uint64_t tail = buffer->tail.load(std::memory_order_acquire);
         if (head - tail + reserved + 1 > buffer->capacity)
@@ -634,6 +644,7 @@ const char* categoryName(Category category){
 void setEnabled(bool enabled){
     const bool was = enabledFlag.exchange(enabled, std::memory_order_relaxed);
     if (enabled && !was){
+        recordingGeneration.fetch_add(1, std::memory_order_relaxed);
         State& s = state();
         s.partialNext = true;
         if (s.pairCostNs <= 0.0){
@@ -717,6 +728,13 @@ void endScope(){
 
 void noteAlloc(size_t bytes, bool newBlock){
     ThreadLocal& local = threadLocal;
+    const uint32_t generation = recordingGeneration.load(std::memory_order_relaxed);
+    if (local.pendingGeneration != generation){
+        // what a worker allocated in an earlier recording and never wrote is not this one's
+        local.pendingGeneration = generation;
+        local.pendingAllocBytes = 0;
+        local.pendingAllocCount = 0;
+    }
     local.pendingAllocBytes += bytes;
     if (newBlock)
         local.pendingAllocCount++;

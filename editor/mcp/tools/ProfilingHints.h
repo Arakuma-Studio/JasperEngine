@@ -18,11 +18,13 @@ namespace jasperengine::editor::mcp {
 
     // get_cpu_profile's GC Alloc: the frame allocated frameBytes; luaRow is its top allocating
     // Deep Profile Lua row ("Lua main.lua:12"; "" when the frame has none). "" when nothing allocated.
-    std::string gcAllocHint(uint64_t frameBytes, const std::string& luaRow, uint64_t rowBytes, uint32_t rowCalls);
+    // deepLua: the frame has Deep Profile Lua rows (none of them allocated: the garbage is elsewhere)
+    std::string gcAllocHint(uint64_t frameBytes, const std::string& luaRow, uint64_t rowBytes, uint32_t rowCalls, bool deepLua = false);
 
-    // get_render_stats top_objects: its top row (model: the model file it draws, "" when none)
+    // get_render_stats top_objects: its top row (model: the model file it draws, "" when none;
+    // objects: the objects a batch row's draws merged, 1 for one object)
     std::string renderCostHint(const std::string& name, uint32_t entity, uint32_t draws, uint32_t shadowDraws, uint64_t triangles,
-                               const std::string& model);
+                               const std::string& model, uint32_t objects = 1);
 
     // get_frame_times asset_loads: the worst late read of the window
     std::string lateLoadHint(const std::string& path, uint64_t frame, double ms, double blockedMs, uint32_t repeat);

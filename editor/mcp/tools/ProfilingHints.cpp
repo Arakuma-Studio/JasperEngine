@@ -33,9 +33,12 @@ namespace {
     }
 }
 
-std::string gcAllocHint(uint64_t frameBytes, const std::string& luaRow, uint64_t rowBytes, uint32_t rowCalls){
+std::string gcAllocHint(uint64_t frameBytes, const std::string& luaRow, uint64_t rowBytes, uint32_t rowCalls, bool deepLua){
     if (frameBytes == 0)
         return std::string();
+    if (luaRow.empty() && deepLua)
+        return "The frame allocated " + hintBytesText(frameBytes) + " of Lua memory outside the Lua callbacks' own scopes: "
+               "sort the tree by alloc to find the scope that made it.";
     if (luaRow.empty())
         return "The frame allocated " + hintBytesText(frameBytes) + " of Lua garbage, but no Lua callback has a row: recapture with "
                "capture_profile deep_lua: true to name the function.";
@@ -45,9 +48,20 @@ std::string gcAllocHint(uint64_t frameBytes, const std::string& luaRow, uint64_t
 }
 
 std::string renderCostHint(const std::string& name, uint32_t entity, uint32_t draws, uint32_t shadowDraws, uint64_t triangles,
-                           const std::string& model){
-    std::string text = "\"" + name + "\" (entity " + std::to_string(entity) + ") costs the most: " + std::to_string(draws) + " draws, " +
-                       std::to_string(shadowDraws) + " shadow draws, " + std::to_string(triangles) + " triangles. ";
+                           const std::string& model, uint32_t objects){
+    std::string text;
+    if (objects > 1){
+        // a batch: the cost is its objects' together, not its first one's
+        text = "A batch of " + std::to_string(objects) + " objects headed by \"" + name + "\" (entity " + std::to_string(entity) +
+               ") costs the most: " + std::to_string(draws) + " draws, " + std::to_string(shadowDraws) + " shadow draws, " +
+               std::to_string(triangles) + " triangles for all of them. Their shared mesh and material set the cost: ";
+        text += !model.empty() ? "inspect_models {paths: [\"" + model + "\"]} and set_model_import_settings (generate_lods) cut it for every one, "
+                                 "or draw fewer of them."
+                               : "a lighter shared mesh or fewer of them cut it.";
+        return text;
+    }
+    text = "\"" + name + "\" (entity " + std::to_string(entity) + ") costs the most: " + std::to_string(draws) + " draws, " +
+           std::to_string(shadowDraws) + " shadow draws, " + std::to_string(triangles) + " triangles. ";
     if (!model.empty())
         text += "inspect_models {paths: [\"" + model + "\"]} shows its LODs and triangles; set_model_import_settings reduces them "
                 "(generate_lods, mesh_compression).";

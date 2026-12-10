@@ -273,32 +273,70 @@ async def test_render_budget_counts_instanced_draws(ed: Editor):
 # docs/specs/profiler-attribution.md AC8, AC9
 
 async def test_top_objects(ed: Editor):
-    """get_render_stats top_objects: the frame's GameObjects by triangles, each with its draws and model,
-    the unattributed draws, and rows that add up to the totals; next names the model tools."""
+    """get_render_stats top_objects on an instanced crowd: the balls' instanced draws are one batch row
+    that counts the balls and names the first, never one ball charged with all of them; the floor is its
+    own row; rows and unattributed add up to the totals and to the frame's draws by pass; every sort
+    orders by the field it names; next names the model tools."""
     scene = await spheres(ed)
     await ed.call("open_scene", scene=scene)
     r = await ed.call("get_render_stats", top_objects=100, sort="triangles")
     top = r["top_objects"]
     rows = top["rows"]
-    ed.check(rows, f"rows: {top}")
-    names = {row["name"] for row in rows}
-    ed.check(any(name and name.startswith("Ball") for name in names) and "Floor" in names, f"the balls and the floor: {names}")
-    triangles = [row["triangles"] for row in rows]
-    ed.check(triangles == sorted(triangles, reverse=True), f"by triangles: {triangles}")
+    ed.check(rows and len(rows) == top["objects"], f"every row (fewer than 100): {top}")
+    batches = [row for row in rows if row["kind"] == "batch"]
+    ed.check(batches and max(row["objects"] for row in batches) >= 2, f"the instanced balls are a batch row: {rows}")
+    crowd = max(batches, key=lambda row: row["objects"])
+    ed.check(crowd["name"].startswith("Batch of ") and "Ball" in crowd["name"], f"named by its first ball: {crowd}")
+    ed.check_eq(crowd.get("model"), "assets/models/sphere.gltf", f"the batch's model: {crowd}")
+    floor = [row for row in rows if row["name"] == "Floor"]
+    ed.check(floor and floor[0]["kind"] == "object" and floor[0]["objects"] == 1, f"the floor is an object row: {floor}")
     for row in rows:
         ed.check(row["draws"] + row["shadow_draws"] >= 1, f"a row draws: {row}")
-    ball = next(row for row in rows if row["name"] and row["name"].startswith("Ball"))
-    ed.check_eq(ball.get("model"), "assets/models/sphere.gltf", f"the ball's model: {ball}")
-    if len(rows) == top["objects"]:
-        draws = sum(row["draws"] + row["shadow_draws"] for row in rows) + top["unattributed"]["draws"] + top["unattributed"]["shadow_draws"]
-        tris = sum(row["triangles"] for row in rows) + top["unattributed"]["triangles"]
-        ed.check_eq(draws, top["totals"]["draws"], "rows and unattributed add up to the draws")
-        ed.check_eq(tris, top["totals"]["triangles"], "and to the triangles")
-    ed.check("inspect_models" in r.get("next", "") and "set_model_import_settings" in r["next"], f"next: {r.get('next')}")
-    shadows = await ed.call("get_render_stats", top_objects=3, sort="shadow_draws")
-    shadow_draws = [row["shadow_draws"] for row in shadows["top_objects"]["rows"]]
-    ed.check(shadow_draws == sorted(shadow_draws, reverse=True) and len(shadow_draws) <= 3, f"by shadow draws: {shadow_draws}")
+    draws = sum(row["draws"] + row["shadow_draws"] for row in rows) + top["unattributed"]["draws"] + top["unattributed"]["shadow_draws"]
+    tris = sum(row["triangles"] for row in rows) + top["unattributed"]["triangles"]
+    ed.check_eq(draws, top["totals"]["draws"], "rows and unattributed add up to the draws")
+    ed.check_eq(tris, top["totals"]["triangles"], "and to the triangles")
+    if r["frame"] == top["frame"]:
+        ed.check_eq(top["totals"]["draws"], sum(r["draw_calls_by_pass"].values()), "the frame's draws by pass")
+    for sort, field in (("triangles", "triangles"), ("draws", "draws"), ("shadow_draws", "shadow_draws")):
+        got = rows if sort == "triangles" else (await ed.call("get_render_stats", top_objects=100, sort=sort))["top_objects"]["rows"]
+        values = [row[field] for row in got]
+        ed.check(values == sorted(values, reverse=True), f"sort={sort} orders by {field}: {values}")
+    ed.check("inspect_models" in r.get("next", ""), f"next: {r.get('next')}")
     await ed.check_error("get_render_stats", {"top_objects": 5, "sort": "size"}, contains="shadow_draws")
+
+
+async def test_top_objects_sprite_batch(ed: Editor):
+    """A Dynamic Batching run of ten sprites is one batch row of ten objects, not one sprite that costs
+    what ten do; next says it is a batch."""
+    red = "assets/batching/red.png"
+    await ed.call("generate_placeholder_art", path=red, width=16, height=16, shape="rect", color="#ff2020")
+    made = await ed.call("create_scene", name="SpriteCrowd", type="2D")
+    scene = made["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", select=False)
+    await ed.call("select_scene", scene=scene)
+    shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 320})
+    canvas = shot.value.get("canvas") if isinstance(shot.value, dict) else None
+    ed.check(canvas and canvas.get("width"), f"the canvas: {shot.text[:200]}")
+    for i in range(10):
+        await ed.call("create_entity", scene=scene, type="sprite", name=f"Red {i}", select=False,
+                      position=[canvas["width"] / 2 - 300 + i * 60, canvas["height"] / 2, 0],
+                      values={"sprite": {"width": 40, "height": 40}, "mesh": {"submeshes[0].material.baseColorTexture": red}})
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("wait", frames=10)
+        r = await ed.call("get_render_stats", view="game", top_objects=20)
+    finally:
+        await ed.call("play", action="stop")
+    rows = r["top_objects"]["rows"]
+    batch = [row for row in rows if row["kind"] == "batch"]
+    ed.check(batch and batch[0]["objects"] == 10 and batch[0]["name"].startswith("Batch of 10"), f"one batch of ten: {rows}")
+    ed.check(not [row for row in rows if row["kind"] == "object" and row["name"] and row["name"].startswith("Red")],
+             f"no sprite charged alone: {rows}")
+    top = r["top_objects"]
+    draws = sum(row["draws"] + row["shadow_draws"] for row in rows) + top["unattributed"]["draws"] + top["unattributed"]["shadow_draws"]
+    ed.check_eq(draws, top["totals"]["draws"], "rows add up")
+    ed.check("A batch of 10 objects" in r.get("next", ""), f"next names the batch: {r.get('next')}")
 
 
 async def test_render_cost_draw_mode(ed: Editor):

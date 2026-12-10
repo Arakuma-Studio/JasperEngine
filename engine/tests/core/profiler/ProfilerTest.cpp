@@ -389,6 +389,38 @@ TEST_F(Profiler, GcAllocNotRecordedWhileOff){
     EXPECT_EQ(frame->gcAllocCount, 1u);
 }
 
+// review finding 18: a worker's GC Alloc left unwritten when a recording ended is not the next one's
+TEST_F(Profiler, GcAllocOfAnEarlierRecordingIsDropped){
+    std::atomic<int> step{0};
+    std::thread worker([&](){
+        profiler::noteAlloc(900, true);            // while recording, no scope follows
+        step = 1;
+        while (step.load() != 2){}
+        {
+            JE_PROFILE_SCOPE("TestAllocWorker");
+            profiler::noteAlloc(4, true);
+        }
+        step = 3;
+    });
+    while (step.load() != 1){}
+    profiler::setEnabled(false);
+    nextFrame();
+    profiler::setEnabled(true);
+    nextFrame();
+    step = 2;
+    while (step.load() != 3){}
+    worker.join();
+    nextFrame();
+    bool found = false;
+    for (const profiler::FlatRow& flat : profiler::buildFlat(*lastFrame())){
+        if (flat.name == "TestAllocWorker"){
+            found = true;
+            EXPECT_EQ(flat.allocBytes, 4u) << "the 900 bytes of the earlier recording are gone";
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
 // AC3: captures keep GC Alloc; a scope without it has none after loading
 TEST_F(Profiler, GcAllocRoundTripsThroughJetraceJson){
     const profiler::CaptureId id = profiler::startCapture(2);
