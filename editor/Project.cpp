@@ -7388,6 +7388,7 @@ void editor::Project::resetConfigs() {
     scriptDirs.clear();
     cxxStandard = defaultCxxStandard;
     changedPropertyDefaults = defaultChangedPropertyDefaults;
+    sharedScriptModules = false;
     physics2DEnabled = defaultPhysics2DEnabled;
     physics3DEnabled = defaultPhysics3DEnabled;
     runtimeShadersEnabled = defaultRuntimeShadersEnabled;
@@ -7546,10 +7547,16 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     if (auto fluids = scene->findSystem<FluidSystem>()) fluids->setPaused(pause);
     // lattice tweens and jiggle (followers and offsets still show in edit mode)
     scene->getSystem<LatticeSystem>()->setPaused(pause);
-    // Spline Animate followers hold still; roads and pieces keep regenerating
-    if (auto splines = scene->findSystem<SplineSystem>()) splines->setPaused(pause);
-    // edit mode edits the Voxel Volume's asset; Play works on a copy of it (T6 R6)
-    if (auto voxels = scene->findSystem<VoxelSystem>()) voxels->setPaused(pause);
+    // Edit mode for the Splines (prefab pieces are GameObjects in Play only), the Voxel Volumes (edit
+    // mode edits the asset, Play a copy of it: T6 R6) and the Visual Effects (below): not for a
+    // paused Play, which keeps its pieces, its copy and its effects' frame, all held by the game
+    // delta of 0 (Engine::setGameTimeHeld). Switched, the pieces were made again and the copy was
+    // dropped on Pause, Step and Resume, and the effects were not drawn
+    if (!playHold){
+        // Spline Animate followers hold still; roads and pieces keep regenerating
+        if (auto splines = scene->findSystem<SplineSystem>()) splines->setPaused(pause);
+        if (auto voxels = scene->findSystem<VoxelSystem>()) voxels->setPaused(pause);
+    }
     // Vertex Animators hold still in edit mode unless their Preview is on
     scene->getSystem<VertexAnimatorSystem>()->setPaused(pause);
     // and Text Effects unless the Inspector previews them (the plain text); a paused Play keeps
@@ -7581,7 +7588,9 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     if (auto levels = scene->findSystem<LevelWorldSystem>()) levels->setPaused(pause);
     // Visual Effects play in Play only (Play On Awake, the time a component shows); Edit mode plays
     // only the Inspector's test strip and the Designer's In Context, on the editor's clock
-    if (auto effects = scene->findSystem<VfxSystem>()) effects->setPaused(pause);
+    if (!playHold){
+        if (auto effects = scene->findSystem<VfxSystem>()) effects->setPaused(pause);
+    }
 }
 
 void editor::Project::stopCameraShakePreviews() {
@@ -12046,6 +12055,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // C++ projects run Lua scripts too, through the plugin's initScripts
                 LuaBinding::clearLoadedProjectModules();
+                // Project Settings > Scripting > Shared Script Modules, for this whole Play
+                LuaBinding::setSharedScriptModules(sharedScriptModules);
                 // and the globals the last Play left
                 LuaBinding::beginPlaySession();
                 if (gametests::PlayData::get().beforeScripts) gametests::PlayData::get().beforeScripts();
@@ -12655,6 +12666,9 @@ void editor::Project::pause(uint32_t sceneId) {
                 holdPlayScene(runtimeSceneOf(entry), true);
             }
             Engine::pauseGameEvents(true);
+            // its frames go on at a game delta of 0: no game clock moves (Time.time, the fixed
+            // steps), however long the pause, and no system that counts the game delta
+            Engine::setGameTimeHeld(true);
             sceneProject->playState = ScenePlayState::PAUSED;
             journalPlay("pause");
         }
@@ -12704,6 +12718,8 @@ void editor::Project::stop(uint32_t sceneId) {
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
     finishShaderWarmupRecording();
+    // the particle instance limit's counts and warnings were this Play's
+    ParticleSubsystem::resetInstanceCounters();
 
     if (sceneProject->playState == ScenePlayState::STOPPED) {
         Out::warning("Scene %u is not currently playing", sceneId);
@@ -13029,6 +13045,7 @@ void editor::Project::endStepFrame(uint32_t sceneId) {
         if (runtimeSceneOf(entry)) holdPlayScene(runtimeSceneOf(entry), true);
     }
     Engine::pauseGameEvents(true);
+    Engine::setGameTimeHeld(true);
 }
 
 uint32_t editor::Project::getPlaySessionSceneId() const {

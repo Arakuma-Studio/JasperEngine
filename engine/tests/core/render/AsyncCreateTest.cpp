@@ -19,6 +19,7 @@
 #include "render/ObjectRender.h"
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
+#include "script/LuaBinding.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "shader/ShaderWarmup.h"
@@ -28,6 +29,7 @@
 #include "subsystem/RenderSystem.h"
 
 #include "json.hpp"
+#include "lua.hpp"
 
 #include "GpuEnvironment.h"
 #include "ImageCompare.h"
@@ -521,6 +523,100 @@ TEST_F(AsyncCreateGpu, AShaderIsPendingUntilItsCreationIsPublished){
     EXPECT_FALSE(shader.isPending());
     EXPECT_EQ(SystemRender::getGpuCreationStats().createdShaders, before.createdShaders + 1);
     shader.destroyShader();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// What a player says while shaders are created slowly (ShaderPool::updateCreationProgress, fed by
+// Engine::updateGpuCreation): in `deferred` mode, the one the GPU quirks of a software GL choose (the
+// Android emulator's SwiftShader made 553 programs one a frame for two minutes under a Transition's
+// cover, with nothing in the log), a run longer than 2 s logs "N of M" and one ready line; a quick one
+// logs nothing. Lua reads the same counts. The clock is given: the creation is real.
+namespace {
+    std::vector<std::string> shaderProgressLines(const LogCapture& log){
+        std::vector<std::string> lines;
+        for (const TestSystem::LogEntry& entry : log.entries(0, "[gpu] ")){
+            if (entry.message.find("creating shaders") != std::string::npos || entry.message.find("shaders ready") != std::string::npos)
+                lines.push_back(entry.message);
+        }
+        return lines;
+    }
+
+    // ShaderPool.getCreatedShaderCount() .. " of " .. ShaderPool.getShaderCreationTotal(), from Lua
+    std::string luaShaderCreationCounts(){
+        lua_State* L = LuaBinding::getLuaState();
+        if (!L)
+            return "no Lua state";
+        const char* chunk = "return tostring(ShaderPool.getCreatedShaderCount()) .. ' of ' .. tostring(ShaderPool.getShaderCreationTotal())";
+        if (luaL_loadstring(L, chunk) != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK){
+            const std::string error = lua_tostring(L, -1) ? lua_tostring(L, -1) : "(error)";
+            lua_pop(L, 1);
+            return error;
+        }
+        const std::string out = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+        lua_pop(L, 1);
+        return out;
+    }
+}
+
+TEST_F(AsyncCreateGpu, ASlowCreationLogsItsProgressAndReadyOnce){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_progress.frag", data, error)) << error;
+    restartCreation("deferred");
+    // the frames before this test fed the clock; whatever run they saw ends here
+    const double t0 = Engine::getSystemTime() + 1000.0;
+    ShaderPool::updateCreationProgress(t0);
+    ASSERT_FALSE(ShaderPool::isShaderCreationRunning());
+
+    // a slow run: three programs, still pending 2.5 s later
+    {
+        LogCapture log;
+        ShaderRender shaders[3];
+        for (ShaderRender& shader : shaders){
+            ASSERT_TRUE(shader.createShader(data));
+        }
+        const size_t pending = ShaderPool::getPendingShaderCount();
+        ShaderPool::updateCreationProgress(t0 + 0.1);
+        ShaderPool::updateCreationProgress(t0 + 1.0);
+        ShaderPool::updateCreationProgress(t0 + 2.7);
+        ShaderPool::updateCreationProgress(t0 + 4.0);
+        if (pending == 3){
+            // GL's deferred mode, Metal: pending until a frame publishes them
+            EXPECT_TRUE(ShaderPool::isShaderCreationRunning());
+            EXPECT_EQ(ShaderPool::getCreatedShaderCount(), 0u);
+            EXPECT_EQ(ShaderPool::getShaderCreationTotal(), 3u);
+            EXPECT_EQ(luaShaderCreationCounts(), "0 of 3");
+            EXPECT_EQ(shaderProgressLines(log), std::vector<std::string>{"[gpu] creating shaders: 0 of 3 (3 s)"})
+                << "one line after 2 s, none again within 5 s";
+            ASSERT_TRUE(SystemRender::waitGpuCreationIdle(30000));
+            ShaderPool::updateCreationProgress(t0 + 4.4);
+            ShaderPool::updateCreationProgress(t0 + 20.0);
+            EXPECT_EQ(shaderProgressLines(log), (std::vector<std::string>{"[gpu] creating shaders: 0 of 3 (3 s)", "[gpu] shaders ready: 3 in 4 s"}));
+            EXPECT_EQ(luaShaderCreationCounts(), "3 of 3") << "the last run's counts once idle";
+        }else{
+            // Vulkan makes shader modules at once (its pipelines are what it creates off the thread)
+            EXPECT_EQ(pending, 0u);
+            EXPECT_TRUE(shaderProgressLines(log).empty());
+        }
+        EXPECT_FALSE(ShaderPool::isShaderCreationRunning());
+        for (ShaderRender& shader : shaders){
+            shader.destroyShader();
+        }
+    }
+
+    // a quick run: published within a second, nothing logged
+    {
+        LogCapture log;
+        ShaderRender shader;
+        ASSERT_TRUE(shader.createShader(data));
+        ShaderPool::updateCreationProgress(t0 + 30.0);
+        ASSERT_TRUE(SystemRender::waitGpuCreationIdle(30000));
+        ShaderPool::updateCreationProgress(t0 + 30.8);
+        EXPECT_TRUE(shaderProgressLines(log).empty());
+        shader.destroyShader();
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

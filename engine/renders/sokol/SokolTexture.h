@@ -7,6 +7,7 @@
 #include "render/Render.h"
 #include "texture/TextureFormat.h"
 #include "sokol_gfx.h"
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -24,6 +25,12 @@ namespace jasperengine{
         std::shared_ptr<void> sharedSampler;
         size_t streamBytes;   // RGBA8/R8 dynamic textures: the size every update must have (0 = not checked)
         bool aliasImage = false;   // the image is another texture's (createAliasView): never destroyed here
+        // the render context it was made in (SystemRender::getContextId): one of a lost context is
+        // neither created nor destroyed here, as sokol may have handed its ids to other objects
+        uint64_t context = 0;
+        bool isCurrent() const;
+        // what a create makes is of the current context (the ids of a lost one are let go first)
+        void stampContext();
         // a terrain map's stream image (createDynamicMapTexture): what updateTexture takes
         bool dynamicMap = false;
         ColorFormat uploadFormat = ColorFormat::RGBA;
@@ -78,6 +85,8 @@ namespace jasperengine{
         static sg_pixel_format toSokol(GpuTextureFormat format, bool srgb);
         // sampled with linear filtering on this device (after sg_setup)
         static bool isFormatSupported(GpuTextureFormat format);
+        // the memory stats let go of the images a context's end took with it (SokolSystem::shutdown)
+        static void forgetTracked();
 
         // a 3D texture of width x height x depth RGBA8 texels (data: x fastest, then y, then
         // the depth slices), no mipmaps, one filter and wrap on every axis

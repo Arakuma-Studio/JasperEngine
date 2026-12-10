@@ -1048,8 +1048,12 @@ void PhysicsSystem::stopFollowing2D(Rigidbody2DComponent& body, bool position, b
     }
 
     if (b2Body_IsValid(body.body)){
-        if (position && b2Body_GetLinearVelocity(body.body) == body.followedLinearVelocity){
+        const b2Vec2 linearVelocity = b2Body_GetLinearVelocity(body.body);
+        if (position && linearVelocity == body.followedLinearVelocity){
             b2Body_SetLinearVelocity(body.body, b2Vec2_zero);
+        }else if (rotation && !body.followingPosition && linearVelocity == body.followedLinearVelocity){
+            // the centre of mass stops going round the origin with the turn
+            b2Body_SetLinearVelocity(body.body, linearVelocity - body.followedTurnVelocity);
         }
         if (rotation && b2Body_GetAngularVelocity(body.body) == body.followedAngularVelocity){
             b2Body_SetAngularVelocity(body.body, 0.0f);
@@ -1129,9 +1133,22 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
             stopFollowing2D(body, !followPosition, !followRotation);
 
             const float duration = stepTime * steps;
-            if (followPosition){
-                b2Body_SetLinearVelocity(body.body, (bNewPosition - bTransform.p) * (1.0f / duration));
+            if (followPosition || followRotation){
+                // Box2D's linear velocity is its centre of mass's. The body turns about its origin (the
+                // Transform's pivot), so a centre of mass off the origin goes round with a followed
+                // turn: the velocity takes it to where the turned origin puts it. A position not
+                // followed goes on with the body's own velocity (less what a followed turn gave it).
+                const b2Vec2 linearVelocity = b2Body_GetLinearVelocity(body.body);
+                b2Vec2 ownVelocity = linearVelocity;
+                if (!followPosition && body.followingRotation && linearVelocity == body.followedLinearVelocity){
+                    ownVelocity = linearVelocity - body.followedTurnVelocity;
+                }
+                const b2Vec2 origin = followPosition ? bNewPosition : bTransform.p + ownVelocity * duration;
+                const b2Rot rotation = followRotation ? b2MakeRot(bNewAngle) : bTransform.q;
+                const b2Vec2 center = origin + b2RotateVector(rotation, b2Body_GetLocalCenterOfMass(body.body));
+                b2Body_SetLinearVelocity(body.body, (center - b2Body_GetWorldCenterOfMass(body.body)) * (1.0f / duration));
                 body.followedLinearVelocity = b2Body_GetLinearVelocity(body.body);
+                body.followedTurnVelocity = followPosition ? b2Vec2_zero : body.followedLinearVelocity - ownVelocity;
             }
             if (followRotation){
                 b2Body_SetAngularVelocity(body.body, b2UnwindAngle(bNewAngle - bAngle) / duration);
@@ -1200,8 +1217,14 @@ void PhysicsSystem::stopFollowing3D(RigidbodyComponent& body, bool position, boo
         JPH::Vec3 angularVelocity;
         body_interface.GetLinearAndAngularVelocity(body.body, linearVelocity, angularVelocity);
         bool stopped = false;
-        if (position && Vector3(linearVelocity.GetX(), linearVelocity.GetY(), linearVelocity.GetZ()) == body.followedLinearVelocity){
+        const bool followedLinear = Vector3(linearVelocity.GetX(), linearVelocity.GetY(), linearVelocity.GetZ()) == body.followedLinearVelocity;
+        if (position && followedLinear){
             linearVelocity = JPH::Vec3::sZero();
+            stopped = true;
+        }else if (rotation && !body.followingPosition && followedLinear){
+            // the centre of mass stops going round the origin with the turn
+            const Vector3& turn = body.followedTurnVelocity;
+            linearVelocity -= JPH::Vec3(turn.x, turn.y, turn.z);
             stopped = true;
         }
         if (rotation && Vector3(angularVelocity.GetX(), angularVelocity.GetY(), angularVelocity.GetZ()) == body.followedAngularVelocity){
@@ -1287,22 +1310,29 @@ void PhysicsSystem::updateRigidbodyPosition(Signature signature, Entity entity, 
                 JPH::Vec3 angularVelocity;
                 body_interface.GetLinearAndAngularVelocity(body.body, linearVelocity, angularVelocity);
 
+                // A position not followed goes on with the body's own velocity: what it has, less what a
+                // followed turn gave it. The body turns about its origin (the Transform's pivot), so its
+                // centre of mass, off the origin, goes round with the turn: MoveKinematic gives the
+                // linear velocity that carries it, which stays.
+                JPH::Vec3 ownVelocity = linearVelocity;
+                if (!followPosition && body.followingRotation &&
+                        Vector3(linearVelocity.GetX(), linearVelocity.GetY(), linearVelocity.GetZ()) == body.followedLinearVelocity){
+                    ownVelocity -= JPH::Vec3(body.followedTurnVelocity.x, body.followedTurnVelocity.y, body.followedTurnVelocity.z);
+                }
+
                 float fraction = 1.0f / steps;
-                JPH::Vec3 stepPosition = followPosition ? jPosition + (jNewPosition - jPosition) * fraction : jPosition;
+                JPH::Vec3 stepPosition = followPosition ? jPosition + (jNewPosition - jPosition) * fraction : jPosition + ownVelocity * stepTime;
                 JPH::Quat stepRotation = followRotation ? jQuat.SLERP(jNewQuat, fraction).Normalized() : jQuat;
                 body_interface.MoveKinematic(body.body, stepPosition, stepRotation, stepTime);
 
-                if (!followPosition){
-                    body_interface.SetLinearVelocity(body.body, linearVelocity);
-                }
                 if (!followRotation){
                     body_interface.SetAngularVelocity(body.body, angularVelocity);
                 }
 
                 body_interface.GetLinearAndAngularVelocity(body.body, linearVelocity, angularVelocity);
-                if (followPosition){
-                    body.followedLinearVelocity = Vector3(linearVelocity.GetX(), linearVelocity.GetY(), linearVelocity.GetZ());
-                }
+                body.followedLinearVelocity = Vector3(linearVelocity.GetX(), linearVelocity.GetY(), linearVelocity.GetZ());
+                const JPH::Vec3 turnVelocity = followPosition ? JPH::Vec3::sZero() : linearVelocity - ownVelocity;
+                body.followedTurnVelocity = Vector3(turnVelocity.GetX(), turnVelocity.GetY(), turnVelocity.GetZ());
                 if (followRotation){
                     body.followedAngularVelocity = Vector3(angularVelocity.GetX(), angularVelocity.GetY(), angularVelocity.GetZ());
                 }
@@ -5368,9 +5398,14 @@ void PhysicsSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
 
 #ifdef JASPERENGINE_PHYSICS_3D
 // a script may move a controller before the first step: its CharacterVirtual needs the world
-int PhysicsSystem::moveCharacter(Entity entity, const Vector3& motion){
+int PhysicsSystem::moveCharacter(Entity entity, const Vector3& motion, Vector3* remaining){
     ensureWorld3D();
-    return characters3D->move(entity, motion);
+    return characters3D->move(entity, motion, remaining);
+}
+
+int PhysicsSystem::moveCharacterKinematic(Entity entity, const Vector3& motion, Vector3* remaining){
+    ensureWorld3D();
+    return characters3D->moveKinematic(entity, motion, remaining);
 }
 
 bool PhysicsSystem::simpleMoveCharacter(Entity entity, const Vector3& speed){

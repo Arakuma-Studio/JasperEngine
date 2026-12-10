@@ -342,12 +342,14 @@ void CharacterControllerSystem::readGroundState(Runtime& runtime, CharacterContr
     }
 }
 
-int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerComponent& controller, const Vector3& motion, float dt, bool reportHits){
+int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerComponent& controller, const Vector3& motion, float dt, bool reportHits,
+                                      bool kinematic){
     JPH::CharacterVirtual& character = *runtime.character;
     const JPH::RVec3 before = character.GetPosition();
     const float scaleY = runtime.scale.y;
     const float radius = runtime.radius * std::max(runtime.scale.x, runtime.scale.z);
-    const float stepOffset = std::max(0.0f, controller.stepOffset) * scaleY;
+    // a kinematic move climbs no step and sticks to no floor: both need a stepOffset
+    const float stepOffset = kinematic ? 0.0f : std::max(0.0f, controller.stepOffset) * scaleY;
 
     // Jolt's ExtendedUpdate (CharacterVirtual.cpp), step by step, with OpenEngine's stair
     // settings (their JoltPhysicsBackend.cpp) and two checks of ours on a stair walk: what stopped
@@ -356,7 +358,7 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     // floor also slides down a nosing too steep to stand on (Jolt's sweeps straight down onto it).
     const JPH::Vec3 up = JPH::Vec3::sAxisY();
     const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / dt));
-    character.SetLinearVelocity(character.CancelVelocityTowardsSteepSlopes(desiredVelocity));
+    character.SetLinearVelocity(kinematic ? desiredVelocity : character.CancelVelocityTowardsSteepSlopes(desiredVelocity));
     InnerBodiesFilter bodyFilter(*this);
     JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, runtime.objectLayer);
     JPH::DefaultObjectLayerFilter objectFilter(*physics->object_vs_object_layer_filter, runtime.objectLayer);
@@ -541,28 +543,47 @@ float CharacterControllerSystem::moveDelta() const{
     return dt > 0.0f ? dt : 1.0f / 60.0f;
 }
 
-int CharacterControllerSystem::move(Entity entity, const Vector3& motion){
+int CharacterControllerSystem::move(Entity entity, const Vector3& motion, Vector3* remaining){
+    return moveScripted(entity, motion, remaining, false);
+}
+
+int CharacterControllerSystem::moveKinematic(Entity entity, const Vector3& motion, Vector3* remaining){
+    return moveScripted(entity, motion, remaining, true);
+}
+
+int CharacterControllerSystem::moveScripted(Entity entity, const Vector3& motion, Vector3* remaining, bool kinematic){
+    const char* name = kinematic ? "moveKinematic" : "move";
+    // a move refused or too short makes none of it
+    if (remaining)
+        *remaining = motion;
     CharacterControllerComponent* controller = scene->findComponent<CharacterControllerComponent>(entity);
     if (!controller)
         return CharacterCollision_None;
     if (physics->steppingWorld3D){
-        Log::error("CharacterController.move of entity %u from a physics callback is ignored (move in onUpdate or onFixedUpdate)", entity);
+        Log::error("CharacterController.%s of entity %u from a physics callback is ignored (move in onUpdate or onFixedUpdate)", name, entity);
         return controller->collisionFlags;
     }
     Runtime* runtime = ensure(entity, *controller);
     if (!runtime)
         return CharacterCollision_None;
     if (!finite(motion)){
-        Log::warn("CharacterController.move of entity %u: the motion is not finite, ignored", entity);
+        Log::warn("CharacterController.%s of entity %u: the motion is not finite, ignored", name, entity);
         return controller->collisionFlags;
     }
     applySettings(*runtime, *controller);
     followTransform(*runtime);
-    if (motion.length() < controller->minMoveDistance){
+    // a scripted path goes on in steps of any size
+    if (!kinematic && motion.length() < controller->minMoveDistance){
         controller->velocity = Vector3(0.0f, 0.0f, 0.0f);
         return controller->collisionFlags;
     }
-    const int flags = moveBy(*runtime, *controller, motion, moveDelta(), true);
+    const float dt = moveDelta();
+    const int flags = moveBy(*runtime, *controller, motion, dt, true, kinematic);
+    // the path set where it is: simpleMove's fall starts again from rest
+    if (kinematic)
+        runtime->verticalSpeed = 0.0f;
+    if (remaining)
+        *remaining = motion - controller->velocity * dt;
     deliverHits(entity, motion);
     return flags;
 }

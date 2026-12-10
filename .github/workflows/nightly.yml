@@ -173,14 +173,16 @@ jobs:
       - name: ${{ matrix.suite.name }}
         # under the job's 300: a step past its own timeout fails, where the job's timeout cancels it
         timeout-minutes: 270
+        # not RUN: tools/build.sh reads RUN as its own option (RUN=0 builds only) and pastes it into its script, so a
+        # command with a quoted, spaced argument there broke the TSan suite's parse (nightly 48219691706: 0 tests ran)
         env:
-          RUN: ${{ matrix.suite.run }}
+          SUITE_COMMAND: ${{ matrix.suite.run }}
           ID: ${{ matrix.suite.id }}
         run: |
-          if [[ "$RUN" == *--gtest_shuffle* ]]; then
-              printf "Test order: shuffled; the same order again: \`%s\`\n\n" "$RUN" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$SUITE_COMMAND" == *--gtest_shuffle* ]]; then
+              printf "Test order: shuffled; the same order again: \`%s\`\n\n" "$SUITE_COMMAND" >> "$GITHUB_STEP_SUMMARY"
           fi
-          tools/ci/logged.sh "$ID" "$RUN"
+          tools/ci/logged.sh "$ID" "$SUITE_COMMAND"
       # a CI lane's cache: its statistics only; the suite's own: trimmed and cut on its volume, which Namespace
       # commits from main. Never an Actions-cache entry off the volume: that budget is CI's
       - uses: ./.github/actions/ccache-save
