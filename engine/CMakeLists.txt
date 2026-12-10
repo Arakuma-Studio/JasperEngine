@@ -1284,6 +1284,8 @@ endif()
 # and the tests; native games never load Basis files) and, in the editor tree only
 # (JASPERENGINE_TEXTURE_ENCODERS, set by the root CMakeLists), the encoders of the cook
 add_subdirectory(libs/zstd)
+# Content bundles' signatures, cipher and derivations (core/bundle/BundleCrypto.h)
+add_subdirectory(libs/monocypher)
 if(EMSCRIPTEN OR JASPERENGINE_SHARED OR JASPERENGINE_TESTS)
     set(JASPERENGINE_BASIS_TRANSCODER_DEFAULT ON)
 else()
@@ -1441,7 +1443,7 @@ endif()
 foreach(lib IN ITEMS
     sokol lua stb soloud tinyobjloader tinygltf tinyxml2
     harfbuzz sheenbidi meshoptimizer lunasvg ${JASPERENGINE_HTMLUI_LIBS} ${JASPERENGINE_TITLE_ART_LIBS}
-    ${jasperengineQuietVideoLibs} ${JASPERENGINE_PHYSICS_LIBS} ${JASPERENGINE_TEXTURE_LIBS})
+    ${jasperengineQuietVideoLibs} ${JASPERENGINE_PHYSICS_LIBS} ${JASPERENGINE_TEXTURE_LIBS} monocypher)
     target_compile_options(${lib} PRIVATE ${EXTERNAL_WARNING_FLAG})
 endforeach()
 if(JASPERENGINE_NAVIGATION)
@@ -2405,6 +2407,13 @@ list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_TILEMAP_SRCS})
 # Levels and Level Worlds (S106)
 include(core/level/LevelSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_LEVEL_SRCS})
+# Content bundles' cryptography (docs/specs/content-bundles.md R27, R51, R61): verification, the
+# cipher, the derivations and the APK certificate reader in every build; signing and key creation
+# only in the editor's engine and the tests, so no game can link them
+list(APPEND JASPERENGINE_SRCS core/bundle/BundleCrypto.cpp core/bundle/ApkSignature.cpp)
+if(JASPERENGINE_SHARED OR JASPERENGINE_TESTS)
+    list(APPEND JASPERENGINE_SRCS core/bundle/BundleSigning.cpp)
+endif()
 if(JASPERENGINE_HTMLUI)
     include(libs/lucide/lucide.cmake)
 endif()
@@ -2728,6 +2737,11 @@ target_link_libraries(
     ${JASPERENGINE_HTMLUI_LIBS} ${JASPERENGINE_VIDEO_LIBS} zstd_decompress
     ${JASPERENGINE_PHYSICS_LIBS}
 )
+target_link_libraries(jasperengine PRIVATE monocypher)
+if(WIN32 AND (JASPERENGINE_SHARED OR JASPERENGINE_TESTS))
+    # BundleSigning.cpp's randomBytes: the system's preferred generator (BCryptGenRandom)
+    target_link_libraries(jasperengine PRIVATE bcrypt)
+endif()
 if(JASPERENGINE_TITLE_ART_LIBS)
     target_link_libraries(jasperengine PRIVATE ${JASPERENGINE_TITLE_ART_LIBS})
 endif()
@@ -2919,6 +2933,8 @@ if(JASPERENGINE_SHARED)
         # the texture decoders (hidden visibility too: ZSTD_*, basist::, astcenc_*); the editor links
         # its own zstd, basisu encoder and astcenc
         target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,libzstd_decompress.a:libbasisu_transcoder.a:libastcenc.a")
+        # the bundle cryptography (hidden visibility too: crypto_*)
+        target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,libmonocypher.a")
         # and what engine code instantiates over RmlUi types (see the script; ELF only)
         if(NOT WIN32)
             target_link_options(jasperengine PRIVATE "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libs/rmlui/hidden-symbols.map")
