@@ -54,6 +54,36 @@ AssetStrippingSettings editor::withBuildGlob(const AssetStrippingSettings& setti
     return changed;
 }
 
+std::vector<std::string> editor::literalPathCandidates(std::string literal, const AssetIndex::Roots& roots) {
+    std::vector<std::string> candidates;
+    if (literal.empty() || literal.size() > 1024 || literal.find_first_of("\n\r\\") != std::string::npos) return candidates;
+    literal = literal.substr(0, literal.find('?'));
+    std::vector<std::string> bases = {roots.assetsDir, std::string(), roots.luaDir};
+    if (literal.rfind("asset://", 0) == 0) {
+        literal = literal.substr(8);
+        bases = {roots.assetsDir};
+    } else if (literal.rfind("lua://", 0) == 0) {
+        literal = literal.substr(6);
+        bases = {roots.luaDir};
+    }
+    if (literal.empty() || literal[0] == '/' || literal.find(':') != std::string::npos || FileUtils::pathFromUtf8(literal).extension().empty()) return candidates;
+    for (const std::string& base : bases) {
+        std::string candidate = strippingJoin(base, literal);
+        if (candidate.rfind("..", 0) != 0) candidates.push_back(std::move(candidate));
+    }
+    return candidates;
+}
+
+std::vector<std::string> editor::bitmapFontFiles(const std::string& projectRelative, const std::string& assetsDir) {
+    std::vector<std::string> files;
+    if (!Util::isBitmapFontFile(projectRelative)) return files;
+    const std::string assetsRelative = assetsDir.empty() ? projectRelative : FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(projectRelative).lexically_relative(FileUtils::pathFromUtf8(assetsDir)));
+    if (std::shared_ptr<::jasperengine::pixelart::BitmapFont> font = ::jasperengine::pixelart::BitmapFont::load(assetsRelative)) {
+        for (const std::string& dependency : font->getDependencies()) files.push_back(strippingJoin(assetsDir, dependency));
+    }
+    return files;
+}
+
 bool editor::AssetStrippingPlan::isStrippable(const std::string& projectRelative, const std::string& assetsDir) {
     const AssetTypeInfo* info = AssetTypes::find(FileUtils::pathFromUtf8(projectRelative), FileUtils::pathFromUtf8(assetsDir));
     if (!info) return VideoFormats::isVideoPath(projectRelative);
@@ -73,6 +103,7 @@ bool editor::AssetStrippingPlan::isStrippable(const std::string& projectRelative
 
 std::string editor::AssetStrippingPlan::leftOutReason(const std::string& projectRelative) const {
     if (const std::string* glob = buildglob::firstMatch(settings.exclude, projectRelative)) return "excluded: " + *glob;
+    if (outsideRestriction(projectRelative)) return "not in " + restriction->bundles;
     if (!referencedOnly() || kept.count(projectRelative) || !isStrippable(projectRelative, assetsDir)) return "";
     if (buildglob::firstMatch(settings.alwaysInclude, projectRelative)) return "";
     return "unreferenced";
@@ -80,6 +111,20 @@ std::string editor::AssetStrippingPlan::leftOutReason(const std::string& project
 
 void editor::AssetStrippingPlan::keep(const std::string& projectRelative) {
     kept.insert(projectRelative);
+}
+
+void editor::AssetStrippingPlan::restrictTo(const std::string& bundles, std::set<std::string> files) {
+    restriction = std::make_shared<const Restriction>(Restriction{bundles, std::move(files)});
+}
+
+bool editor::AssetStrippingPlan::outsideRestriction(const std::string& projectRelative) const {
+    if (!restriction) return false;
+    const std::set<std::string>& files = restriction->files;
+    if (files.count(projectRelative)) return false;
+    // a folder (a folder asset, a walk's directory) that holds one of the files
+    const std::string folder = projectRelative + "/";
+    const auto next = files.lower_bound(folder);
+    return next == files.end() || next->compare(0, folder.size(), folder) != 0;
 }
 
 editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
@@ -106,23 +151,10 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
         std::error_code ec;
         return fs::exists(projectPath / FileUtils::pathFromUtf8(path), ec);
     };
-    // D3: a literal that names a file keeps it: relative to the assets folder (what the engine's
-    // loaders take), to the project, or to the Lua folder; "asset://" and "lua://" name their root
-    auto addLiteral = [&](std::string literal) {
-        if (literal.empty() || literal.size() > 1024 || literal.find_first_of("\n\r\\") != std::string::npos) return;
-        literal = literal.substr(0, literal.find('?'));
-        std::vector<std::string> bases = {roots.assetsDir, std::string(), roots.luaDir};
-        if (literal.rfind("asset://", 0) == 0) {
-            literal = literal.substr(8);
-            bases = {roots.assetsDir};
-        } else if (literal.rfind("lua://", 0) == 0) {
-            literal = literal.substr(6);
-            bases = {roots.luaDir};
-        }
-        if (literal.empty() || literal[0] == '/' || literal.find(':') != std::string::npos || FileUtils::pathFromUtf8(literal).extension().empty()) return;
-        for (const std::string& base : bases) {
-            const std::string candidate = strippingJoin(base, literal);
-            if (candidate.rfind("..", 0) != 0 && exists(candidate)) {
+    // D3: a literal that names a file keeps it
+    auto addLiteral = [&](const std::string& literal) {
+        for (const std::string& candidate : literalPathCandidates(literal, roots)) {
+            if (exists(candidate)) {
                 add(candidate);
                 return;
             }
@@ -195,13 +227,7 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
                 for (const std::string& literal : TextReferences::scanStringLiterals(text, extension == ".lua")) addLiteral(literal);
             }
         }
-        // a bitmap font's sheets and TrueType file are not in the index
-        if (Util::isBitmapFontFile(path)) {
-            const std::string assetsRelative = roots.assetsDir.empty() ? path : FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path).lexically_relative(FileUtils::pathFromUtf8(roots.assetsDir)));
-            if (std::shared_ptr<::jasperengine::pixelart::BitmapFont> font = ::jasperengine::pixelart::BitmapFont::load(assetsRelative)) {
-                for (const std::string& dependency : font->getDependencies()) add(strippingJoin(roots.assetsDir, dependency));
-            }
-        }
+        for (const std::string& file : bitmapFontFiles(path, roots.assetsDir)) add(file);
     }
     return plan;
 }

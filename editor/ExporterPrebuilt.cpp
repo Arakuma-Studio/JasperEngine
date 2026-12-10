@@ -14,6 +14,8 @@
 
 #include "EditorHost.h"
 #include "Generator.h"
+#include "bundle/BundleExport.h"
+#include "bundle/BundleKeys.h"
 #include "cook/GameConfig.h"
 #include "Out.h"
 #include "cook/JPakWriter.h"
@@ -280,6 +282,12 @@ void editor::Exporter::runPlayerBuild() {
         return;
     }
     config.graphicBackend = backend.empty() ? backends.front() : backend;
+
+    // content-bundles R8: bundle files, no player
+    if (!config.bundle.empty()) {
+        runBundleExport();
+        return;
+    }
 
     resolvePlayer();
     BuildMethodChoice choice = chooseBuildMethod(project, config, player.get());
@@ -576,41 +584,16 @@ bool editor::Exporter::runPrebuilt() {
     project->importFbxModels();
     if (cancelled()) return false;
 
-    if (!loadAndCookAllScenes()) return false;
-    if (!checkMissingAssets()) return false;
-    if (!selectPlayerVariant()) return false;
-    resolveShaderKeys();
-    if (cancelled()) return false;
-    if (!planAssetStripping()) return false;
-    if (cancelled()) return false;
-    if (!copyLua()) return false;
-    if (!checkHtmlUIReferences()) return false;
-    checkSoundEventClips();
-    if (cancelled()) return false;
-    if (!prepareTitleArt()) return false;
-    if (cancelled()) return false;
-    if (!cookTextures()) return false;
-    if (cancelled()) return false;
-    if (!cookModels()) return false;
-    if (cancelled()) return false;
-    if (!copyAssets()) return false;
-    if (!writeVisualEffects()) return false;
-    if (!writeTitleArtRuntime()) return false;
-    if (!writeAudioImports()) return false;
-    if (!writeLocalization()) return false;
-    if (!writeDialogueSettings()) return false;
-    if (!writeAssetMap()) return false;
-    if (!writeDataAssetIndex()) return false;
-    if (!copyCustomShaderSources()) return false;
-    if (cancelled()) return false;
-    if (!buildAndSaveShaders()) return false;
-    if (!writeEffectLicense()) return false;
-    if (cancelled()) return false;
+    // content-bundles R11: a project with a signing key ships base and its Include In Build bundles
+    std::vector<CookedBundle> embedded;
+    uint64_t bundleStamp = 0;
+    bundleCook.reset();
+    if (bundlekeys::hasSigningKey(project->getProjectPath()) && !prepareEmbeddedBundles(embedded, bundleStamp)) return false;
 
-    // R6 steps 2-8
-    if (!cookScenes()) return false;
+    if (!cookContent(true)) return false;
     if (cancelled()) return false;
     if (!writeGameConfig()) return false;
+    if (!embedded.empty() && !writeEmbeddedBundles(embedded, bundleStamp)) return false;
     if (!config.contentOnly && !stagePlayer()) return false;
     if (cancelled()) return false;
     if (!stageNotices()) return false;
@@ -670,6 +653,47 @@ bool editor::Exporter::runPrebuilt() {
     return swapStagingIntoPlace();
 }
 
+bool editor::Exporter::cookContent(bool selectPlayer) {
+    auto cancelled = [this]() {
+        if (!isCancelled()) return false;
+        setError("Build cancelled");
+        return true;
+    };
+    if (!loadAndCookAllScenes()) return false;
+    if (!checkMissingAssets()) return false;
+    if (selectPlayer && !selectPlayerVariant()) return false;
+    resolveShaderKeys();
+    if (cancelled()) return false;
+    if (!planAssetStripping()) return false;
+    if (cancelled()) return false;
+    if (!copyLua()) return false;
+    if (!checkHtmlUIReferences()) return false;
+    checkSoundEventClips();
+    if (cancelled()) return false;
+    if (!prepareTitleArt()) return false;
+    if (cancelled()) return false;
+    if (!cookTextures()) return false;
+    if (cancelled()) return false;
+    if (!cookModels()) return false;
+    if (cancelled()) return false;
+    if (!copyAssets()) return false;
+    if (!writeVisualEffects()) return false;
+    if (!writeTitleArtRuntime()) return false;
+    if (!writeAudioImports()) return false;
+    if (!writeLocalization()) return false;
+    if (!writeDialogueSettings()) return false;
+    if (!writeAssetMap()) return false;
+    if (!writeDataAssetIndex()) return false;
+    if (!copyCustomShaderSources()) return false;
+    if (cancelled()) return false;
+    if (!buildAndSaveShaders()) return false;
+    if (!writeEffectLicense()) return false;
+    if (cancelled()) return false;
+
+    // R6 steps 2-8
+    return cookScenes();
+}
+
 bool editor::Exporter::cookScenes() {
     setProgressRaw("Cooking scenes...", 0.75f);
     for (const cook::CookedFileBytes& file : cookedFiles) {
@@ -681,12 +705,14 @@ bool editor::Exporter::cookScenes() {
         }
     }
     Out::info("Cooked %zu scenes, prefabs and default-sky faces", cookedFiles.size());
-    // the content trees the steps before made (assets, lua, the shaders under assets/shaders)
+    // the content trees the steps before made (assets, lua, the shaders under assets/shaders);
+    // a bundle's content alone carries no licences: the player that mounts it has them
+    const bool bundleOnly = bundleCook && bundleCook->bundleOnly;
     std::string error;
     if (!copyInto(getExportProjectRoot() / "assets", contentDir / "assets", error) ||
         !copyInto(getExportProjectRoot() / "lua", contentDir / "lua", error) ||
         !copyInto(config.targetDir / "shaders", contentDir / "assets" / "shaders", error) ||
-        !copyInto(config.targetDir / "licenses", contentDir / "licenses", error)) {
+        (!bundleOnly && !copyInto(config.targetDir / "licenses", contentDir / "licenses", error))) {
         setError(error);
         return false;
     }
@@ -702,7 +728,7 @@ bool editor::Exporter::cookScenes() {
         }
     }
     // Include Tests (project-test-runner R50): a Development build carries tests/ for --run-tests
-    if (project) {
+    if (project && !bundleOnly) {
         std::string warning;
         // under assets/: a player reads asset://tests/ on every platform (from the content pack too)
         const bool includeTests = project->isIncludeTests() || gametests::includeTestsForced();
@@ -727,6 +753,23 @@ uint32_t editor::Exporter::profileStartScene() const {
 
 bool editor::Exporter::writeGameConfig() {
     setProgressRaw("Writing game.json...", 0.78f);
+    player::PlayerConfig game;
+    fillGameConfig(game);
+    // the project icon, at the content root: the window and taskbar icon of every platform
+    if (!game.icon.empty()) {
+        fs::path icon = settings->getWindowIcon();
+        if (icon.is_relative()) icon = project->getProjectPath() / icon;
+        if (!copyOrFail(icon, contentDir / "icon.png")) return false;
+    }
+    std::string error;
+    if (!writeText(contentDir / "game.json", game.toJson().dump(2) + "\n", error)) {
+        setError("game.json: " + error);
+        return false;
+    }
+    return true;
+}
+
+void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     cook::GameConfigTarget target;
     // a source export builds for the platforms its project opens on; a build, for one
     if (config.mode != ExportMode::SourceCode) target.platform = config.platform;
@@ -739,7 +782,7 @@ bool editor::Exporter::writeGameConfig() {
     // a Build Profile's settings snapshot and the scenes it ships (R4)
     target.settings = settings;
     if (!shippedScenes.empty()) target.scenes = &shippedScenes;
-    player::PlayerConfig game = cook::makeGameConfig(*project, target);
+    game = cook::makeGameConfig(*project, target);
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
     // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
@@ -752,20 +795,11 @@ bool editor::Exporter::writeGameConfig() {
         game.defines = buildProfile->defines;
     }
 
-    // the project icon, at the content root: the window and taskbar icon of every platform
+    // the project icon, which writeGameConfig copies to the content root
     fs::path icon = settings->getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     std::error_code ec;
-    if (!icon.empty() && fs::is_regular_file(icon, ec) && icon.extension() == ".png") {
-        if (!copyOrFail(icon, contentDir / "icon.png")) return false;
-        game.icon = "icon.png";
-    }
-    std::string error;
-    if (!writeText(contentDir / "game.json", game.toJson().dump(2) + "\n", error)) {
-        setError("game.json: " + error);
-        return false;
-    }
-    return true;
+    if (!icon.empty() && fs::is_regular_file(icon, ec) && icon.extension() == ".png") game.icon = "icon.png";
 }
 
 bool editor::Exporter::stagePlayer() {
@@ -850,7 +884,7 @@ bool editor::Exporter::packContent() {
         if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
         fs::remove(contentDir / editor::FileUtils::pathFromUtf8(file), ec);
     }
-    for (const char* dir : {"assets", "lua", "scenes", "prefabs"}) fs::remove_all(contentDir / dir, ec);
+    for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
     Out::info("Content pack: %u files, %llu bytes", stats.entries, (unsigned long long)stats.bytes);
     return true;
 }

@@ -935,6 +935,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/publish/Publishing.cpp
     ${EDITOR_DIR}/publish/StoreLimits.cpp
     ${EDITOR_DIR}/buildprofile/BuildProfile.cpp
+    ${EDITOR_DIR}/bundle/BundleDefinition.cpp
+    ${EDITOR_DIR}/bundle/BundleEdits.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
@@ -1048,6 +1050,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/HierarchyVisibilityGutter.cpp
     ${EDITOR_DIR}/Exporter.cpp
     ${EDITOR_DIR}/ExporterPrebuilt.cpp
+    ${EDITOR_DIR}/ExporterBundles.cpp
     ${EDITOR_DIR}/ExporterEngineLibrary.cpp
     ${EDITOR_DIR}/ShippingTypes.cpp
     ${EDITOR_DIR}/bundle/LuaBytecode.cpp
@@ -1055,6 +1058,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
     ${EDITOR_DIR}/export/BinarySymbols.cpp
+    ${EDITOR_DIR}/bundle/BundleClosure.cpp
+    ${EDITOR_DIR}/bundle/BundleExport.cpp
+    ${EDITOR_DIR}/bundle/BundleKeys.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp
     ${EDITOR_DIR}/asset/ExcludedFolders.cpp
     ${EDITOR_DIR}/export/EngineLibrary.cpp
@@ -1132,6 +1138,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/BuildDevices.cpp
     ${EDITOR_DIR}/mcp/tools/PublishTools.cpp
     ${EDITOR_DIR}/mcp/tools/BuildProfileTools.cpp
+    ${EDITOR_DIR}/mcp/tools/BundleTools.cpp
     ${EDITOR_DIR}/mcp/tools/WorldTools.cpp
     ${EDITOR_DIR}/mcp/tools/PhysicsQueryTools.cpp
     ${EDITOR_DIR}/mcp/TerrainMaterialInfo.cpp
@@ -1230,6 +1237,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/asset/MissingAssetTracker.cpp
     ${EDITOR_DIR}/asset/ModelSubAssets.cpp
     ${EDITOR_DIR}/asset/TextReferences.cpp
+    ${EDITOR_DIR}/bundle/LuaAst.cpp
+    ${EDITOR_DIR}/bundle/LuaApiScan.cpp
+    ${EDITOR_DIR}/bundle/LuaPathPatterns.cpp
     ${EDITOR_DIR}/util/Prefab.cpp
     ${EDITOR_DIR}/util/ScriptOverrideNames.cpp
     ${EDITOR_DIR}/util/ProjectUtils.cpp
@@ -1783,6 +1793,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/PhysicsQuerySettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderOverridesCmd.cpp
     ${EDITOR_DIR}/command/type/EditBuildProfileCmd.cpp
+    ${EDITOR_DIR}/command/type/EditBundleCmd.cpp
+    ${EDITOR_DIR}/command/type/SceneStringTablesCmd.cpp
     ${EDITOR_DIR}/command/type/ApplePrivacySettingsCmd.cpp
     ${EDITOR_DIR}/command/type/NativePluginValuesCmd.cpp
     ${EDITOR_DIR}/command/type/CopyFileCmd.cpp

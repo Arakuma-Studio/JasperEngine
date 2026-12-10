@@ -20,6 +20,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 #include <string>
@@ -38,6 +39,10 @@ namespace jasperengine::voxel {
 
 namespace jasperengine::editor::pixelart::aseprite {
     struct ImportRecord;
+}
+
+namespace jasperengine::player {
+    struct PlayerConfig;
 }
 
 namespace jasperengine::editor {
@@ -63,6 +68,10 @@ namespace jasperengine::editor {
     };
 
     struct PlayerInfo;
+    struct BundleCook;
+    struct BundlePlan;
+    struct CookedBundle;
+    struct BundleSigningKey;
     struct EngineLibraryRequest;
     struct EngineLibrarySelection;
     struct EngineLibraryEnvironment;
@@ -142,6 +151,26 @@ namespace jasperengine::editor {
         // (the build's libraries, content and per-build values) instead of the repack (build
         // --android-full-gradle)
         bool androidFullGradle = false;
+        // content-bundles R8, R43: a Player build that exports bundles instead of a player: a bundle's
+        // name, or "all"; "" a build as before. Its stamp (R10): 0 takes SOURCE_DATE_EPOCH, else now
+        std::string bundle;
+        uint64_t bundleStamp = 0;
+    };
+
+    // content-bundles R13, R65: one bundle a bundle export wrote
+    struct ExportedBundle {
+        std::string name;
+        fs::path file;                         // <out>/<name>-<platform>[-<backend>].jbundle
+        uint64_t stamp = 0;
+        uint64_t downloadBytes = 0;            // the file
+        uint64_t unpackedBytes = 0;            // what the game reads
+        uint64_t alsoInBytes = 0;              // its source files another bundle holds too
+        size_t files = 0;
+        std::map<std::string, uint64_t> categories;   // the Build Report's, of the unpacked files
+        std::vector<std::pair<std::string, uint64_t>> largestFiles;
+        std::vector<BuildWarning> warnings;
+        fs::path catalog;                      // the catalog it was merged into
+        fs::path report;                       // <file>.report.json
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
@@ -223,6 +252,10 @@ namespace jasperengine::editor {
         std::string engineLibraryId;
         std::vector<std::string> engineLibraryReasons;
         std::string engineLibraryNext;
+        // content-bundles: what a bundle export wrote (empty for any other build), and the bundles a
+        // player build shipped (base and the Include In Build ones; empty without a signing key)
+        std::vector<ExportedBundle> bundles;
+        std::vector<std::string> embeddedBundles;
     };
 
     struct ExportProgress {
@@ -367,6 +400,30 @@ namespace jasperengine::editor {
         std::vector<cook::CookedPrefabInfo> cookedPrefabs;
         // the C++ scripts of the build (scene_scripts.cpp), taken while its scenes are loaded
         std::vector<SceneScriptSource> buildCppScripts;
+        // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
+        // a bundle a player build embeds, the bundles a player build ships): every stage honours it
+        // (strippingPlan.restrictTo, shippedScenes, the cooked prefabs, the String Tables, the
+        // shader keys). Null for every other build, which cooks as before (R7)
+        std::shared_ptr<const BundleCook> bundleCook;
+        // taken while the scenes are loaded: the C++ script classes the cook's scenes use, and the
+        // properties they set on each attached Lua script (pack key -> name -> kind)
+        std::set<std::string> bundleScriptClasses;
+        std::map<std::string, std::map<std::string, std::string>> bundleSceneProperties;
+        // R8: `build --bundle`, every named bundle cooked alone and packed, signed, cataloged
+        void runBundleExport();
+        // the content steps of a prebuilt build, and of a bundle cooked alone, into contentDir
+        bool cookContent(bool selectPlayer);
+        // a bundle cooked alone into the build cache, with what its manifest needs but the files
+        bool cookBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, CookedBundle& out);
+        bool exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key);
+        // R11: base and the Include In Build bundles a player build ships, each cooked alone for its
+        // manifest, then the build's cook restricted to their union
+        bool prepareEmbeddedBundles(std::vector<CookedBundle>& embedded, uint64_t& stamp);
+        bool writeEmbeddedBundles(const std::vector<CookedBundle>& embedded, uint64_t stamp);
+        // the Build Profile's Scene List as scene ids and the scenes they involve (absent: no list)
+        std::optional<std::vector<uint32_t>> profileSceneIds() const;
+        // game.json as writeGameConfig writes it, without copying the icon
+        void fillGameConfig(player::PlayerConfig& game);
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;

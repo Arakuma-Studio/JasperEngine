@@ -47,15 +47,20 @@ namespace jasperengine::player {
         std::vector<uint32_t> active;      // the ones drawn: the scene itself first, then its layers
     };
 
+    // A prefab is known by its asset GUID (content-bundles R12): the same in every build of the
+    // project, so content exported apart names it as the base game does. Its runtime id is the
+    // handle PrefabManager::registerPrefab hands out.
     struct GamePrefab {
-        uint32_t id = 0;
-        std::string name;                  // its path without the extension
         std::string guid;
-        std::string file;                  // "prefabs/<id>.jpfb"
+        std::string name;                  // its path without the extension
+        std::string file;                  // "prefabs/<guid>.jpfb"
     };
 
     struct JASPERENGINE_API PlayerConfig {
-        static constexpr int SCHEMA_VERSION = 1;
+        // 2: prefabs by GUID, without the id of schema 1 (a position in a per-build list). A player
+        // of schema 1 refuses a game.json of 2 by its schema check; this one refuses 1, whose
+        // content an editor of its version never writes.
+        static constexpr int SCHEMA_VERSION = 2;
 
         std::string name;
         std::string appId;
@@ -241,6 +246,11 @@ namespace jasperengine::player {
         std::vector<std::string> defines;
         // Player > Saved Data (savegame::configure before the first scene; written only away from the defaults)
         savegame::SaveSettings saveGame;
+        // Player > Bundles > Apply Updates (content-bundles R19): what a bundle mounted while the game
+        // runs does to content it already has, unless the mount says. "bundles" is written only for
+        // When Mounted, so a game.json without it (every one before) keeps At Next Start
+        enum class ApplyUpdates { NextStart, WhenMounted };
+        ApplyUpdates applyUpdates = ApplyUpdates::NextStart;
 
         PlayerConfig();
 

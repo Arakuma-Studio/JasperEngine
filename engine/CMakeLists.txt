@@ -1527,6 +1527,7 @@ set(JASPERENGINE_SRCS
     core/EngineTextEntry.cpp
     core/PlatformConfig.cpp
     core/bundle/BundleCatalog.cpp
+    core/bundle/BundleCatalogFile.cpp
     core/bundle/BundleManifest.cpp
     core/bundle/BundleState.cpp
     core/bundle/BundleTable.cpp

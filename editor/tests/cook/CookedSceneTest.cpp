@@ -1557,8 +1557,9 @@ namespace {
 // offset with them)
 TEST(CookedScene, ReadsAnOlderMinorsContent) {
     using namespace jasperengine::cook;
-    // 1.12 (S95 REQ-20) adds only to Script components, which this scene has none of
-    ASSERT_EQ(FORMAT_MINOR, 14) << "the 1.4 layout below is 1.14's without its Water Wakes and physics world values and the additions of 1.7 "
+    // 1.12 (S95 REQ-20) adds only to Script components, which this scene has none of; 1.15 (prefabs by
+    // GUID) changes no scene record
+    ASSERT_EQ(FORMAT_MINOR, 15) << "the 1.4 layout below is 1.15's without its Water Wakes and physics world values and the additions of 1.7 "
                                    "and later (asMinor6): cut the newer minor's values too";
     DecodedScene source = emptyScene();
     Scene* scene = source.scene->scene;

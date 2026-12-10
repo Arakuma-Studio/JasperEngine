@@ -75,11 +75,16 @@ std::vector<std::string> editor::l10n::shippedLanguages(const LocalizationSettin
 
 bool editor::l10n::keyResolves(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
                                const std::string& defaultTable) {
+    return !keyNamespace(key, knownKeys, namespaces, defaultTable).empty();
+}
+
+std::string editor::l10n::keyNamespace(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
+                                       const std::string& defaultTable) {
     // as the runtime reads it (Localization's lookup): a first segment that names a namespace is
     // that namespace's, anything else the Default Table's
     const size_t dot = key.find('.');
-    if (dot != std::string::npos && dot != 0 && namespaces.count(key.substr(0, dot))) return knownKeys.count(key) > 0;
-    return !defaultTable.empty() && knownKeys.count(defaultTable + "." + key) > 0;
+    if (dot != std::string::npos && dot != 0 && namespaces.count(key.substr(0, dot))) return knownKeys.count(key) ? key.substr(0, dot) : std::string();
+    return !defaultTable.empty() && knownKeys.count(defaultTable + "." + key) ? defaultTable : std::string();
 }
 
 std::string editor::l10n::defaultTableOf(const LocalizationSettings& settings, const ProjectTables& tables) {
@@ -114,11 +119,14 @@ LocalizationManifest editor::l10n::editorManifest(const LocalizationSettings& se
 }
 
 editor::l10n::CookResult editor::l10n::cookLocalization(const fs::path& projectPath, const LocalizationSettings& settings, const fs::path& assetsOut,
-                                                        uint64_t seed) {
+                                                        uint64_t seed, const std::set<std::string>* onlyNamespaces) {
     CookResult result;
     const ProjectTables tables = loadProjectTables(projectPath);
     for (const std::string& error : tables.errors) result.warnings.push_back("W-L10N-BAD-TABLE: " + error + " (left out)");
     if (tables.sets.empty()) return result;     // R27: no manifest, no l10n/ folder
+    // a bundle that holds no table ships no manifest either (content-bundles R48)
+    if (onlyNamespaces && std::none_of(tables.sets.begin(), tables.sets.end(), [&](const StringTableSet& set) { return onlyNamespaces->count(set.table.ns) > 0; }))
+        return result;
 
     LocalizationManifest manifest;
     manifest.defaultLanguage = settings.effectiveDefault();
@@ -133,6 +141,11 @@ editor::l10n::CookResult editor::l10n::cookLocalization(const fs::path& projectP
     std::map<std::string, size_t> untranslated;
     std::map<std::string, size_t> stale;
     for (const StringTableSet& set : tables.sets) {
+        if (onlyNamespaces && !onlyNamespaces->count(set.table.ns)) {
+            // its keys still resolve: they are another bundle's, not unknown
+            for (const TableEntry& entry : set.table.entries) knownKeys.insert(set.table.ns + "." + entry.key);
+            continue;
+        }
         LocalizationNamespace ns;
         ns.name = set.table.ns;
         ns.sourceLanguage = set.table.sourceLanguage;
