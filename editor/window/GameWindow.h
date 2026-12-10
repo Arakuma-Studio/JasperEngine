@@ -127,6 +127,11 @@ namespace jasperengine::editor {
         void drawTransitionMenu();
         void drawContent(uint32_t sceneId);
         void drawStats(ImVec2 imageMin, ImVec2 imageMax, const SceneProject* sceneProject);
+        // the replay bar while a recording replays (replay-transport-and-benchmark.md R25): Pause, Step,
+        // Speed, Run To Frame, Pause At Divergence, along the bottom of the game area
+        void drawReplayBar(ImVec2 areaMin, ImVec2 areaSize);
+        char replayRunTo[72] = {};
+        std::string replayBarMessage;
         // the physics query totals at the last Stats draw: their difference is the frame's
         uint64_t statsQueryTotal = 0;
         uint64_t statsQueryHitTotal = 0;

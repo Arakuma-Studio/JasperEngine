@@ -151,6 +151,7 @@
 #include "recorder/CaptureScreenshotsDialog.h"
 #include "recorder/InputCapture.h"
 #include "recorder/RecordInput.h"
+#include "test/ReplayTimings.h"
 #include "recorder/RecorderSession.h"
 #include "test/PlayData.h"
 #include "test/TestRun.h"
@@ -3650,8 +3651,16 @@ void editor::App::parseBenchmarkArgs(int argc, char** argv) {
             if (const char* value = requireValue(i, "--scene"))
                 benchmarkScene = value;
         } else if (arg == "--frames") {
+            benchmarkFramesGiven = true;
             if (const char* value = requireValue(i, "--frames"))
                 benchmarkMeasureFrames = std::max(1, std::atoi(value));
+        } else if (arg == "--input") {
+            // a recording replayed unpaced at its fixed delta (replay-transport-and-benchmark.md R12)
+            if (const char* value = requireValue(i, "--input"))
+                benchmarkInputArg = value;
+        } else if (arg == "--compare") {
+            if (const char* value = requireValue(i, "--compare"))
+                benchmarkCompare = CommandLine::absoluteArgPath(value);
         } else if (arg == "--warmup") {
             if (const char* value = requireValue(i, "--warmup"))
                 benchmarkWarmupFrames = std::max(0, std::atoi(value));
@@ -3715,6 +3724,49 @@ void editor::App::parseBenchmarkArgs(int argc, char** argv) {
     if (benchmarkProject.empty()) {
         failBenchmark("--project is required");
     }
+    if (!benchmarkInputArg.empty()) {
+        benchmarkPlay = true;
+        if (benchmarkFramesGiven) failBenchmark("--input measures the whole recording: drop --frames");
+    }
+    // the earlier result, read before the run: a bad one fails now, not after minutes of measuring
+    if (!benchmarkCompare.empty() && !benchmarkExit) {
+        std::ifstream in(benchmarkCompare, std::ios::binary);
+        std::ostringstream text;
+        if (in) text << in.rdbuf();
+        benchmarkCompareText = text.str();
+        if (!in || !nlohmann::json::accept(benchmarkCompareText))
+            failBenchmark("--compare: " + benchmarkCompare.string() + " is not a readable result.json");
+    }
+}
+
+// --input: the recording, read once the project is loaded (a path relative to the working
+// directory, else to the project); its scene unless --scene names one
+bool editor::App::startBenchmarkReplay() {
+    std::error_code ec;
+    fs::path path = CommandLine::absoluteArgPath(benchmarkInputArg);
+    if (fs::path(benchmarkInputArg).is_relative() && !fs::is_regular_file(path, ec))
+        path = project.getProjectPath() / benchmarkInputArg;
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    if (in) text << in.rdbuf();
+    if (!in) {
+        failBenchmark("--input: no recording at " + path.string());
+        return false;
+    }
+    input::ParsedScript script;
+    std::string error;
+    if (!input::parseScript(text.str(), script, error)) {
+        failBenchmark("--input " + path.string() + ": " + error);
+        return false;
+    }
+    if (script.header.kind != input::ScriptKind::Recording) {
+        failBenchmark("--input needs a recording (kind \"recording\"): " + path.string() + " is a script");
+        return false;
+    }
+    benchmarkInputPath = path;
+    benchmarkInputText = text.str();
+    if (benchmarkScene.empty() && !script.header.scene.empty()) benchmarkScene = script.header.scene;
+    return true;
 }
 
 // the project's start scene unless --scene names another; true once it is the selected one
@@ -3927,6 +3979,8 @@ void editor::App::loadStartupProject() {
             return;
         }
 
+        if (!benchmarkInputArg.empty() && !startBenchmarkReplay())
+            return;
         if (!selectBenchmarkScene()) {
             failBenchmark(benchmarkScene.empty() ? "the project has no start scene" : "scene '" + benchmarkScene + "' is not in the project");
             return;
@@ -4782,7 +4836,9 @@ void editor::App::engineRender(){
             if (Platform::isViewLostSimulated()) continue;
             // send_input app hide, or play render false: the game updates without drawing, its
             // Game view keeps the last frame
-            if ((Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene() == &sceneProject) {
+            // a replay's Fast Forward (replay-transport-and-benchmark.md R10) updates the same way, unpaced
+            if ((Platform::isGameHiddenSimulated() || gameRenderOff || recordinput::RecordInput::get().fastForwarding()) &&
+                runningGameScene() == &sceneProject) {
                 runHiddenGameFrame();
                 continue;
             }
@@ -5095,6 +5151,10 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
     const bool steppingFrame = project.beginStepFrame(sceneProject.id);
 
     recorder::RecorderSession::get().prepareFrame();
+    // a replay above 1x (replay-transport-and-benchmark.md R9): the extra frames update without
+    // drawing before the drawn one, each at the fixed delta; a pause point reached stops them
+    for (int extra = recordinput::RecordInput::get().extraUpdates(); extra > 0 && !steppingFrame && runningGameScene() == &sceneProject; extra--)
+        Engine::systemUpdate();
     Engine::systemDraw();
 
     if (steppingFrame) {
@@ -5165,7 +5225,8 @@ const editor::SceneProject* editor::App::runningGameScene() const {
 }
 
 bool editor::App::isHiddenGameRunning() const {
-    return (!windowVisible || Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene();
+    return (!windowVisible || Platform::isGameHiddenSimulated() || gameRenderOff || recordinput::RecordInput::get().fastForwarding()) &&
+           runningGameScene();
 }
 
 // An exported game minimized keeps running without drawing (Engine::getHiddenUpdateFps), and so
@@ -5179,8 +5240,10 @@ bool editor::App::runHiddenGameFrame() {
         return false;
     }
     SceneProject* sceneProject = project.getScene(running->id);
+    // a replay's Fast Forward is not paced: as many frames as fit in its slice of the editor frame
+    const bool fastForward = recordinput::RecordInput::get().fastForwarding();
     // a wake-up a millisecond early counts (the loop sleeps until this deadline)
-    if (!hiddenGameClock.isDue(Engine::getHiddenUpdateFps(), 0.001))
+    if (!fastForward && !hiddenGameClock.isDue(Engine::getHiddenUpdateFps(), 0.001))
         return false;
 
     // scripts saved meanwhile swap in at the frame boundary, as in engineRender
@@ -5193,6 +5256,14 @@ bool editor::App::runHiddenGameFrame() {
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
     Engine::systemUpdate();
+    if (fastForward) {
+        // until a pause point holds the game (runningGameScene: none then) or the slice is spent
+        constexpr double FAST_FORWARD_SLICE_MS = 25.0;
+        const auto start = std::chrono::steady_clock::now();
+        while (recordinput::RecordInput::get().fastForwarding() && runningGameScene() == running &&
+               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() < FAST_FORWARD_SLICE_MS)
+            Engine::systemUpdate();
+    }
     return true;
 }
 
@@ -5425,9 +5496,21 @@ void editor::App::tickBenchmark() {
     if (benchmarkPlay) {
         // Play first, then measure the running scene (scripts, animation, physics) once it plays
         if (!benchmarkPlayStarted) {
-            project.start(benchmarkSceneId);
             benchmarkPlayStarted = true;
             benchmarkWaitStart = std::chrono::steady_clock::now();
+            if (!benchmarkInputPath.empty()) {
+                // the recording's session (its seed and fixed delta), held at its frame 0 until the
+                // warm-up drew; no pause and no shot: the whole run is measured
+                auto script = std::make_shared<input::ParsedScript>();
+                std::string error;
+                input::parseScript(benchmarkInputText, *script, error);
+                script->header.scene = FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(project.getScene(benchmarkSceneId)->filepath));
+                recordinput::RecordInput::get().setStartGate([this]() { return benchmarkReplayGate; });
+                if (!recordinput::RecordInput::get().startSession(script, FileUtils::pathToGenericUtf8(benchmarkInputPath), {}, false, error))
+                    failBenchmark("--input: " + error);
+                return;
+            }
+            project.start(benchmarkSceneId);
             return;
         }
         if (selected->playState != ScenePlayState::PLAYING) {
@@ -5510,6 +5593,11 @@ void editor::App::tickBenchmark() {
         if (++benchmarkPhaseFrames >= benchmarkWarmupFrames) {
             benchmarkPhase = 2;
             benchmarkPhaseFrames = 0;
+            // --input: the warm-up drew the held frame 0; the replay runs from the next frame on
+            benchmarkReplayGate = true;
+            benchmarkTimedFrames = 0;
+            benchmarkTimedAt = std::chrono::steady_clock::now();
+            benchmarkReplayMs.clear();
             benchmarkFps.clear();
             benchmarkDraws.clear();
             benchmarkRenderStats.clear();
@@ -5558,7 +5646,26 @@ void editor::App::tickBenchmark() {
             });
         }
         collectBenchmarkGpuFrame();
-        if (static_cast<int>(benchmarkFps.size()) >= benchmarkMeasureFrames) {
+        bool measured = static_cast<int>(benchmarkFps.size()) >= benchmarkMeasureFrames;
+        if (!benchmarkInputPath.empty()) {
+            // each replay frame's wall time: from the last look to this one, shared by the frames
+            // that ran meanwhile (one per editor frame: nothing paces or skips them)
+            const recordinput::RecordInput& replay = recordinput::RecordInput::get();
+            const auto now = std::chrono::steady_clock::now();
+            const int64_t ran = replay.replayFrame();
+            if (ran > benchmarkTimedFrames) {
+                const double each = std::chrono::duration<double, std::milli>(now - benchmarkTimedAt).count() / static_cast<double>(ran - benchmarkTimedFrames);
+                for (int64_t frame = benchmarkTimedFrames; frame < ran; frame++) benchmarkReplayMs.emplace_back(static_cast<uint32_t>(frame), each);
+                benchmarkTimedFrames = ran;
+            }
+            if (ran >= 0) benchmarkTimedAt = now;
+            measured = replay.replayStarted() && !replay.replayRunning();
+            if (project.getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
+                failBenchmark("Play ended before the recording did (see the log)");
+                return;
+            }
+        }
+        if (measured) {
             benchmarkThreadCpuEnd = ThreadCpuClock::nowMs();
             benchmarkLastFrame = FrameTimes::currentFrame();
             benchmarkPhase = 3;
@@ -5803,6 +5910,42 @@ void editor::App::finishBenchmark() {
         if (!benchmarkGpuPasses)
             SystemRender::releaseGpuTiming();
     }
+    if (!benchmarkInputPath.empty()) {
+        // the replay's own numbers (replay-transport-and-benchmark.md R13): every replayed frame from the
+        // first input frame, its segments at the checkpoints and markers, the worst frames by number
+        auto script = std::make_shared<input::ParsedScript>();
+        std::string error;
+        input::parseScript(benchmarkInputText, *script, error);
+        std::vector<gametest::FrameTime> frames;
+        frames.reserve(benchmarkReplayMs.size());
+        for (const auto& [frame, ms] : benchmarkReplayMs) frames.push_back({frame, ms});
+        const uint32_t end = script->lastFrame();
+        nlohmann::json replaying = recordinput::RecordInput::get().replayingJson();
+        if (!replaying.is_object()) replaying = nlohmann::json::object();
+        nlohmann::json inputJson = {{"file", FileUtils::pathToGenericUtf8(benchmarkInputPath)}, {"frames", end},
+                                    {"fixedFps", script->header.fixedFps}, {"warmupFrames", benchmarkWarmupFrames},
+                                    {"comparable", replaying.value("comparable", false)}, {"compared", replaying.value("compared", 0)},
+                                    {"divergedAtFrame", replaying.contains("diverged_at_frame") ? replaying["diverged_at_frame"] : nlohmann::json(nullptr)}};
+        nlohmann::json segments = nlohmann::json::array();
+        for (const gametest::Segment& seg : gametest::segmentsOf(frames, gametest::boundariesOf(script->header), 0, end))
+            segments.push_back({{"from", seg.from}, {"to", seg.to}, {"label", seg.label}, {"frames", seg.stats.frames},
+                                {"frameMs", gametest::statsJson(seg.stats)}});
+        json << ",\n  \"input\": " << inputJson.dump()
+             << ",\n  \"frameMs\": " << gametest::statsJson(gametest::timeStats(frames)).dump()
+             << ",\n  \"segments\": " << segments.dump()
+             << ",\n  \"worstFrames\": " << gametest::framesJson(gametest::worstFrames(frames, 10)).dump();
+        if (inputJson["divergedAtFrame"].is_number())
+            std::cerr << "benchmark: the replay diverged at frame " << inputJson["divergedAtFrame"].dump()
+                      << ": the timed work differs from the recording's\n";
+    }
+    if (!benchmarkCompare.empty()) {
+        // the deltas against the earlier result (R14): in the result, and as a table on stderr
+        const nlohmann::json current = nlohmann::json::parse(json.str() + "\n}", nullptr, false);
+        const nlohmann::json previous = nlohmann::json::parse(benchmarkCompareText, nullptr, false);
+        const nlohmann::json compare = gametest::compareResults(previous, current, benchmarkCompare.string());
+        json << ",\n  \"compare\": " << compare.dump();
+        std::cerr << gametest::comparisonText(compare);
+    }
     json << "\n}\n";
 
     const std::string text = json.str();
@@ -5835,9 +5978,10 @@ bool editor::App::hasPendingMainThreadTasks() {
 double editor::App::idleWaitSeconds(double maxSeconds) const {
     const double next = scheduler().nextDueRealTime();
     double wait = next < 0.0 ? maxSeconds : std::min(maxSeconds, next);
-    // a hidden game's next update (runHiddenGameFrame); a paused or held one keeps the idle sleep
+    // a hidden game's next update (runHiddenGameFrame); a paused or held one keeps the idle sleep;
+    // a replay's Fast Forward never waits
     if (isHiddenGameRunning())
-        wait = std::min(wait, hiddenGameClock.secondsUntilDue());
+        wait = std::min(wait, recordinput::RecordInput::get().fastForwarding() ? 0.0 : hiddenGameClock.secondsUntilDue());
     return wait;
 }
 

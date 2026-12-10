@@ -423,3 +423,59 @@ async def test_benchmark_device_and_main_thread_cpu(ed: Editor):
     device = result["device"]
     ed.check(device["gpu"] and device["tier"], f"device: {device}")
     ed.check_eq(device["quirks"], [q["name"] for q in info["quirks"]], "the benchmark's quirks are get_device_info's")
+
+
+async def test_benchmark_input_segments(ed: Editor):
+    """replay-transport-and-benchmark.md AC11: benchmark --input replays a 120-frame recording after the
+    warm-up and times every replayed frame: segments split at its checkpoint (60) and markers (40, 80),
+    the worst frames by frame number; --compare adds the deltas; --frames with --input is refused.
+    Structure only: no measured time is asserted."""
+    project = write_project(ed.scratch.root / "bench-input-project", scenes=True)
+    recording = project / "assets" / "run.input.json"
+    recording.write_text(json.dumps({
+        "format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60, "frames": 120,
+        "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"},
+                   {"frame": 90, "type": "key", "key": "right", "action": "up"}],
+        "checkpoints": [{"frame": 60, "hash": "0123456789abcdef"}],
+        "markers": [{"frame": 40, "name": "door"}, {"frame": 80, "name": "boss"}]}))
+    home = ed.scratch.root / "bench-input-home"
+    home.mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+    env.update(HOME=str(home), LIBGL_ALWAYS_SOFTWARE="1")
+    xvfb = harness.Xvfb()
+    env["DISPLAY"] = xvfb.start()
+
+    def bench(*extra: str):
+        return subprocess.run(harness.editor_command() + ["benchmark", "--project", str(project), "--scene", "World.scene",
+                                                          "--input", str(recording), "--warmup", "5", *extra],
+                              cwd=str(ed.scratch.root), env=env, capture_output=True, text=True, timeout=600)
+    try:
+        first = ed.scratch.root / "bench-input-1.json"
+        r = await asyncio.to_thread(bench, "--out", str(first))
+        ed.check(r.returncode == 0, f"benchmark --input exit {r.returncode}: {r.stderr[-3000:]}")
+        result = json.loads(first.read_text())
+        ed.check_eq(result["input"]["frames"], 120, f"input: {result.get('input')}")
+        ed.check_eq(result["input"]["warmupFrames"], 5, "the warm-up drew before the first input frame")
+        segments = result["segments"]
+        ed.check_eq([(s["from"], s["to"], s["label"]) for s in segments],
+                    [(0, 40, "start"), (40, 60, "door"), (60, 80, "checkpoint 60"), (80, 120, "boss")], f"segments: {segments}")
+        ed.check_eq([s["frames"] for s in segments], [40, 20, 20, 40], "every replayed frame timed once, in its segment")
+        worst = result["worstFrames"]
+        ed.check_eq(len(worst), 10, f"worstFrames: {worst}")
+        ed.check(all(0 <= w["frame"] < 120 for w in worst), f"frames in range: {worst}")
+        ed.check(all(worst[i]["ms"] >= worst[i + 1]["ms"] for i in range(len(worst) - 1)), f"slowest first: {worst}")
+        ed.check(set(result["frameMs"]) == {"mean", "p50", "p95", "p99", "max"}, f"frameMs: {result['frameMs']}")
+
+        second = ed.scratch.root / "bench-input-2.json"
+        r = await asyncio.to_thread(bench, "--out", str(second), "--compare", str(first))
+        ed.check(r.returncode == 0, f"benchmark --compare exit {r.returncode}: {r.stderr[-3000:]}")
+        compare = json.loads(second.read_text())["compare"]
+        ed.check("frameMs.p95" in [m["name"] for m in compare["metrics"]], f"compare: {compare}")
+        ed.check_eq(len(compare["segments"]), 4, "each segment compared with the same one")
+        ed.check_eq(compare["notes"], [], "the same recording and length: nothing weakens it")
+        ed.check("Compared with" in r.stderr and "frameMs.p95" in r.stderr, f"the table on stderr: {r.stderr[-2000:]}")
+
+        r = await asyncio.to_thread(bench, "--frames", "30")
+        ed.check(r.returncode == 1 and "--input measures the whole recording" in r.stderr, f"--frames refused: {r.returncode} {r.stderr[-500:]}")
+    finally:
+        xvfb.stop()

@@ -172,4 +172,110 @@ TEST(InputRecordingWrite, FailedWriteKeepsTheBuffer) {
     EXPECT_EQ(script.events, 2u);
 }
 
+// replay-transport-and-benchmark.md AC4: the transport's decisions, apart from a running editor
+
+TEST(RecordInputTransport, PausePointsAndDivergence) {
+    input::ReplayReport report;
+    TransportOptions transport;
+    transport.pauseAt = 30;
+    for (uint64_t frame = 1; frame < 30; frame++) EXPECT_FALSE(transportPause(transport, frame, report).has_value()) << frame;
+    std::optional<PauseReport> pause = transportPause(transport, 30, report);
+    ASSERT_TRUE(pause.has_value());
+    EXPECT_EQ(pause->frame, 30u);
+    EXPECT_EQ(pause->reason, "frame");
+    EXPECT_FALSE(transport.pauseAt.has_value()) << "a point reached is consumed";
+    EXPECT_FALSE(transportPause(transport, 31, report).has_value());
+
+    // a marker's point names it
+    transport.pauseAt = 40;
+    transport.pauseMarker = "boss_start";
+    pause = transportPause(transport, 40, report);
+    ASSERT_TRUE(pause.has_value());
+    EXPECT_EQ(pause->reason, "marker");
+    EXPECT_EQ(pause->marker, "boss_start");
+    EXPECT_EQ(pause->toJson()["marker"], "boss_start");
+
+    // a divergence pauses only with the option on, at its checkpoint's frame, with its probes
+    report.divergedAtFrame = 60;
+    report.differences = Json::array({{{"probe", "Player"}, {"distance", 0.5}}, {{"value", "score"}, {"recorded", 3}, {"replayed", 4}}});
+    TransportOptions off;
+    EXPECT_FALSE(transportPause(off, 60, report).has_value());
+    TransportOptions on;
+    on.pauseOnDivergence = true;
+    on.pauseAt = 90;
+    EXPECT_FALSE(transportPause(on, 59, report).has_value());
+    pause = transportPause(on, 60, report);
+    ASSERT_TRUE(pause.has_value());
+    EXPECT_EQ(pause->reason, "divergence");
+    ASSERT_EQ(pause->divergedProbes.size(), 1u);
+    EXPECT_EQ(pause->divergedProbes[0]["probe"], "Player");
+    EXPECT_EQ(pause->differences.size(), 2u);
+    EXPECT_EQ(on.pauseAt, std::optional<uint32_t>(90)) << "a later point stays";
+    EXPECT_FALSE(transportPause(on, 61, report).has_value()) << "a divergence pauses once";
+    EXPECT_NE(pause->next().find("get_entity {entity: \"Player\"} or screenshot; then play {action: \"resume\"}"), std::string::npos) << pause->next();
+    PauseReport plain;
+    EXPECT_NE(plain.next().find("get_play_state / screenshot"), std::string::npos);
+}
+
+TEST(RecordInputTransport, SpeedPacesFramesPerEditorFrame) {
+    auto run = [](ReplaySpeed speed, int editorFrames) {
+        double credit = 0.0;
+        std::vector<int> frames;
+        for (int i = 0; i < editorFrames; i++) frames.push_back(pacedFrames(speed, credit));
+        return frames;
+    };
+    EXPECT_EQ(run(ReplaySpeed::Normal, 4), std::vector<int>({1, 1, 1, 1}));
+    EXPECT_EQ(run(ReplaySpeed::Half, 4), std::vector<int>({0, 1, 0, 1})) << "a held frame between each";
+    EXPECT_EQ(run(ReplaySpeed::Quarter, 8), std::vector<int>({0, 0, 0, 1, 0, 0, 0, 1}));
+    EXPECT_EQ(run(ReplaySpeed::Quadruple, 2), std::vector<int>({4, 4})) << "three update-only frames before the drawn one";
+    EXPECT_EQ(run(ReplaySpeed::Double, 2), std::vector<int>({2, 2}));
+    EXPECT_STREQ(speedName(ReplaySpeed::FastForward), "Fast Forward");
+    EXPECT_STREQ(speedKey(ReplaySpeed::Quarter), "0.25");
+}
+
+TEST(RecordInputTransport, PausePointsResolveFramesAndMarkers) {
+    input::ParsedScript script;
+    std::string error;
+    ASSERT_TRUE(input::parseScript(R"({"format": "jasperengine-input", "version": 1, "kind": "recording", "frames": 300,
+        "markers": [{"frame": 40, "name": "lap"}, {"frame": 120, "name": "boss_start"}, {"frame": 200, "name": "lap"}],
+        "events": [{"frame": 0, "type": "key", "key": "a", "action": "down"}]})", script, error)) << error;
+    uint32_t frame = 0;
+    std::string marker;
+    ASSERT_TRUE(resolvePausePoint(script, "Tests/Input/x.input.json", "75", 0, frame, marker, error)) << error;
+    EXPECT_EQ(frame, 75u);
+    EXPECT_TRUE(marker.empty());
+    ASSERT_TRUE(resolvePausePoint(script, "Tests/Input/x.input.json", "lap", 50, frame, marker, error)) << error;
+    EXPECT_EQ(frame, 200u) << "the next lap after frame 50";
+    EXPECT_EQ(marker, "lap");
+    ASSERT_TRUE(resolvePausePoint(script, "Tests/Input/x.input.json", "lap", 250, frame, marker, error)) << error;
+    EXPECT_EQ(frame, 40u) << "none after: the first (a Run To restarts)";
+    EXPECT_TRUE(runToRestarts(250, false, frame));
+    EXPECT_FALSE(runToRestarts(30, false, frame));
+    EXPECT_TRUE(runToRestarts(30, true, 299)) << "an ended replay restarts";
+
+    EXPECT_FALSE(resolvePausePoint(script, "Tests/Input/x.input.json", "boss", 0, frame, marker, error));
+    EXPECT_EQ(error, "No marker \"boss\" in Tests/Input/x.input.json; its markers: lap (40), boss_start (120), lap (200).");
+    EXPECT_FALSE(resolvePausePoint(script, "Tests/Input/x.input.json", "301", 0, frame, marker, error));
+    EXPECT_EQ(error, "pause_at 301 is past the recording's last frame (300).");
+    input::ParsedScript bare;
+    ASSERT_TRUE(input::parseScript(R"({"format": "jasperengine-input", "version": 1, "kind": "recording",
+        "events": [{"frame": 5, "type": "key", "key": "a", "action": "down"}]})", bare, error)) << error;
+    EXPECT_FALSE(resolvePausePoint(bare, "b.input.json", "boss", 0, frame, marker, error));
+    EXPECT_NE(error.find("it has none: add them with InputRecording.marker(name) while recording."), std::string::npos) << error;
+    input::ParsedScript steps;
+    ASSERT_TRUE(input::parseScript(R"({"format": "jasperengine-input", "version": 1, "kind": "script", "events": [{"type": "wait", "frames": 3}]})",
+                                   steps, error)) << error;
+    EXPECT_FALSE(resolvePausePoint(steps, "s.input.json", "1", 0, frame, marker, error));
+    EXPECT_NE(error.find("needs a recording"), std::string::npos) << error;
+}
+
+TEST(RecordInputTransport, SummaryListsMarkers) {
+    const FileSummary summary = summarize(R"({"format": "jasperengine-input", "version": 1, "kind": "recording",
+        "markers": [{"frame": 4, "name": "door"}], "events": [{"frame": 0, "type": "key", "key": "a", "action": "down"}]})");
+    ASSERT_TRUE(summary.ok) << summary.error;
+    EXPECT_EQ(summary.markerCount, 1u);
+    ASSERT_EQ(summary.markers.size(), 1u);
+    EXPECT_EQ(summary.markers[0].name, "door");
+}
+
 }  // namespace RecordInputTest_cpp

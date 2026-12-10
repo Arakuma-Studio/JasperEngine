@@ -1703,6 +1703,7 @@ local path = InputRecording.stop("data://recordings/run.input.json")   -- writte
 local replay = InputRecording.play("asset://demo/attract.input.json",
     { loop = true, stopOnRealInput = true, onFinished = function(r) self:showMenu() end })
 InputRecording.checkpoint("score", self.score)            -- a value checkpoints compare
+InputRecording.marker("boss_start")                       -- names this moment (nil, err when nothing records)
 local _ = replay:isDone(), replay.frame, replay.diverged, InputRecording.frame
 replay:stop(); InputRecording.stopReplay()
 ```
@@ -1715,6 +1716,9 @@ replay:stop(); InputRecording.stopReplay()
   `stopOnRealInput` the first real key, button or touch ends it and reaches the game (attract mode).
 - `replay.diverged` is nil or `{frame, differences}` (recordings with checkpoints, on the platform
   that recorded them). `Coroutine.waitFor(replay)` waits for it.
+- `marker(name)` while a recording records (Record Input's or `start()`'s) adds `{frame, name}` to
+  its `markers` (1 to 64 characters, at most 1000): the editor's replay runs to it (`play {pause_at:
+  "boss_start"}`, the replay bar's Run To) and `benchmark --input` splits its numbers there.
 
 ### 2.14 Profiler (static): samples, counters, frame statistics
 
@@ -4273,7 +4277,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 `Test.waitGameSeconds(s)`, `Test.waitUntil(pred, {frames, gameSeconds, message})`. Also
 `Test.capture(name)`, `Test.expectError(pattern)`, `Test.skip(reason)`, `Test.log(...)`,
 `Test.target` (`platform`, `backend`, `editor`, `resolution`); the case `t` has `name`, `id`,
-`frame`, `gameTime`. The workflow: `jasper://docs/testing`.
+`frame`, `gameTime`. A replay case may fix frame-time budgets: `{replay = "Input/boss.input.json",
+perf = {p95Ms = 16.6, warmupFrames = 60}}` (`p50Ms`, `p95Ms`, `p99Ms`, `maxMs`, `meanMs`), failed as
+`perf_budget`. The workflow: `jasper://docs/testing`.
 
 ## 5. Enums (exact Lua spelling; values are integers)
 

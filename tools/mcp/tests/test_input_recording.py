@@ -4,7 +4,8 @@ shot), a recording is refused there and replays from Play's start with play {inp
 Recordings/Input/<stem>/); the toolbar's Record Input records a Play into Tests/Input/ (one undo step)
 and its replay matches every checkpoint; record_game replays a file (the same PNGs twice, shots per
 resolution); a desktop player runs a script headless per resolution; Lua's InputRecording records and
-replays.
+replays. The replay transport (docs/specs/replay-transport-and-benchmark.md AC5-AC7): play pauses a
+replay at a frame, a marker or its first divergence and reports it; the Game view's replay bar.
 
 Scene InputRec (3D) with one cube running KeyCounter: it moves with the frames and the presses, and
 checkpoints a math.random roll every frame (a replay without the recording's seed diverges at the
@@ -18,6 +19,7 @@ import json
 import os
 import struct
 import time
+from pathlib import Path
 
 import build_cache
 from harness import Editor, skip
@@ -45,6 +47,8 @@ function KeyCounter:onUpdate()
     self.go.position = Vector3(frames * 0.01, 0, presses * 0.5)
     InputRecording.checkpoint("roll", math.random(1, 1000000))
     InputRecording.checkpoint("presses", presses)
+    -- a marker while Record Input records (nil, err otherwise): the replay transport runs to it
+    if frames == 45 then InputRecording.marker("halfway") end
 end
 
 return KeyCounter
@@ -322,6 +326,145 @@ async def test_record_game_replays_input(ed: Editor):
     refused = await ed.call("record_game", input="Tests/Input/rec120.input.json", fps=30, frames=10, expect_error=True)
     ed.check("This file runs at 60 fps (fixed_fps); record_game fps must be 60 or omitted." in refused, f"fps: {refused}")
 
+
+TRANSPORT = {
+    "format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60, "frames": 120,
+    "scene": "scenes/InputRec.scene",
+    "events": [{"frame": 10, "type": "key", "key": "space", "action": "down"},
+               {"frame": 12, "type": "key", "key": "space", "action": "up"},
+               {"frame": 40, "type": "key", "key": "space", "action": "down"},
+               {"frame": 41, "type": "key", "key": "space", "action": "up"},
+               {"frame": 70, "type": "key", "key": "space", "action": "down"},
+               {"frame": 71, "type": "key", "key": "space", "action": "up"}],
+    "markers": [{"frame": 50, "name": "second"}]}
+
+
+async def test_replay_pause_at(ed: Editor):
+    """AC5: play {start, input, pause_at} replies paused there with where and why; step steps one replay
+    frame; resume {pause_at: <marker>} runs on to it; a point behind is refused with the restart, an
+    unknown marker lists the file's, and restart {pause_at} is the way back."""
+    await setup(ed)
+    folder = ed.project / "Tests" / "Input"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "transport.input.json").write_text(json.dumps(TRANSPORT))
+    if (await ed.call("get_play_state"))["state"] != "stopped":
+        await ed.call("play", action="stop")
+    refused = await ed.call("play", action="start", pause_at=30, expect_error=True)
+    ed.check("pause_at needs input" in refused, f"without input: {refused}")
+    paused = await ed.call("play", action="start", input="Tests/Input/transport.input.json", pause_at=30)
+    try:
+        ed.check_eq(paused["paused"], {"frame": 30, "reason": "frame", "diverged_probes": []}, f"start: {paused}")
+        ed.check_in("then play {action: \"resume\"}", paused["next"], "next: inspect, then resume")
+        state = await ed.call("get_play_state")
+        ed.check_eq(state["state"], "paused", "the editor's Pause")
+        ed.check_eq(state["input"]["replaying"]["frame"], 30, f"replaying: {state['input']['replaying']}")
+        ed.check_eq(state["input"]["replaying"]["markers"], [{"frame": 50, "name": "second"}], "the file's markers")
+        ed.check_eq(await lua(ed, "return presses"), 1, "the press at frame 10 ran, the one at 40 not yet")
+        await ed.call("play", action="step")
+        ed.check_eq((await ed.call("get_play_state"))["input"]["replaying"]["frame"], 31, "a step is one replay frame")
+
+        marker = await ed.call("play", action="resume", pause_at="second")
+        ed.check_eq((marker["paused"]["frame"], marker["paused"]["reason"], marker["paused"].get("marker")), (50, "marker", "second"),
+                    f"resume to the marker: {marker}")
+        ed.check_eq(await lua(ed, "return presses"), 2, "the press at frame 40 ran on the way")
+
+        behind = await ed.call("play", action="resume", pause_at=10, expect_error=True)
+        ed.check("pause_at 10 is behind the replay (frame 50): play {action: \"restart\"" in behind, f"behind: {behind}")
+        unknown = await ed.call("play", action="resume", pause_at="nope", expect_error=True)
+        ed.check("No marker \"nope\" in Tests/Input/transport.input.json; its markers: second (50)." in unknown, f"unknown: {unknown}")
+
+        again = await ed.call("play", action="restart", input="Tests/Input/transport.input.json", pause_at=20)
+        ed.check_eq(again["paused"]["frame"], 20, f"restart and run to it: {again}")
+        ed.check_eq(await lua(ed, "return presses"), 1, "a new session from Play's start")
+        # R24 (measured, not gated): a run to the last frame fast-forwards; game seconds per wall second
+        began = time.monotonic()
+        end = await ed.call("play", action="resume", pause_at=120)
+        wall = time.monotonic() - began
+        ed.check_eq(end["paused"]["frame"], 120, f"run to the end: {end}")
+        print(f"[bench] fast forward: 100 frames (1.667 game s) in {wall:.3f} s wall: {1.667 / max(wall, 1e-6):.1f}x real time")
+    finally:
+        await stop(ed)
+
+
+async def test_replay_pauses_on_divergence(ed: Editor):
+    """AC6: a Record Input recording (with the KeyCounter's marker) whose seed is changed diverges at
+    its first checkpoint: the start's wait ends replay_paused there with the divergence and next; with
+    pause_on_divergence false it runs to the end. The marker set from Lua while recording is in the file
+    and a replay runs to the state the game had then."""
+    s = await setup(ed)
+    if (await ed.call("get_play_state"))["state"] != "stopped":
+        await ed.call("play", action="stop")
+    await ed.call("run_command", id="playmode.recordInput")
+    try:
+        await ed.call("play", action="start", scene=s["scene"])
+        recording = (await ed.call("get_play_state"))["input"].get("recording", {})
+        await ed.call("wait", frames=130)
+        await ed.call("play", action="stop")
+        file = ed.project / recording["file"]
+        await wait_for_file(ed, file, "Play's stop writes the recording")
+    finally:
+        await disarm(ed)
+    data = json.loads(file.read_text())
+    markers = data.get("markers", [])
+    ed.check_eq([m["name"] for m in markers], ["halfway"], f"InputRecording.marker reached the file: {markers}")
+
+    reached = await ed.call("play", action="start", input=recording["file"], pause_at="halfway")
+    try:
+        ed.check_eq((reached["paused"]["reason"], reached["paused"]["frame"]), ("marker", markers[0]["frame"]), f"{reached}")
+        ed.check_eq(await lua(ed, "return frames"), 45, "paused where the game set the marker")
+    finally:
+        await stop(ed)
+
+    first = data["checkpoints"][0]["frame"]
+    data["seed"] = (data["seed"] + 1) % 4294967296
+    diverging = ed.project / "Tests" / "Input" / "diverging.input.json"
+    diverging.parent.mkdir(parents=True, exist_ok=True)
+    diverging.write_text(json.dumps(data))
+    started = await ed.call("play", action="start", input="Tests/Input/diverging.input.json")
+    try:
+        waited = await ed.call("wait", **started["next"]["args"])
+        ed.check_eq(waited["reason"], "replay_paused", f"the wait ends at the pause: {waited.get('reason')}")
+        ed.check_eq((waited["replay_paused"]["reason"], waited["replay_paused"]["frame"]), ("divergence", first), f"{waited['replay_paused']}")
+        ed.check(any(d.get("value") == "roll" for d in waited["replay_paused"]["differences"]), f"the roll differs: {waited['replay_paused']}")
+        ed.check_in("then play {action: \"resume\"}", waited["next"], "next: inspect, then resume")
+        ed.check_eq((await ed.call("get_play_state"))["state"], "paused", "paused at the divergence")
+    finally:
+        await stop(ed)
+
+    started = await ed.call("play", action="start", input="Tests/Input/diverging.input.json", pause_on_divergence=False)
+    try:
+        waited = await ed.call("wait", **started["next"]["args"])
+        ed.check_eq(waited["reason"], "condition", f"the replay ran to its end: {waited.get('reason')}")
+        replaying = (await ed.call("get_play_state"))["input"]["replaying"]
+        ed.check_eq(replaying["diverged_at_frame"], first, f"still reported: {replaying}")
+        ed.check_eq(replaying["pauses"], 0, "and not paused for")
+    finally:
+        await stop(ed)
+
+
+async def test_replay_bar(ed: Editor):
+    """AC7: the Game view's replay bar shows while a recording replays (here paused at a point) and
+    not once Play stops."""
+    await setup(ed)
+    folder = ed.project / "Tests" / "Input"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "transport.input.json").write_text(json.dumps(TRANSPORT))
+    if (await ed.call("get_play_state"))["state"] != "stopped":
+        await ed.call("play", action="stop")
+    await ed.call("play", action="start", input="Tests/Input/transport.input.json", pause_at="second")
+    try:
+        await ed.call("wait", seconds=0.3)
+        for label in ("Run To Frame", "Pause At Divergence", "Step"):
+            items = (await ed.call("find_ui_item", label=label, window="Game")).get("items", [])
+            ed.check(items, f"the bar's {label}: {items}")
+        # PR evidence: the editor with the bar, paused at the marker (JASPER_EVIDENCE_DIR, when set)
+        if os.environ.get("JASPER_EVIDENCE_DIR"):
+            await ed.screenshot(view="editor", path=Path(os.environ["JASPER_EVIDENCE_DIR"]) / "replay-bar-paused-at-marker.png")
+    finally:
+        await stop(ed)
+    await ed.call("wait", seconds=0.3)
+    gone = (await ed.call("find_ui_item", label="Run To Frame", window="Game")).get("items", [])
+    ed.check(not gone, f"no bar without a replay: {gone}")
 
 async def test_desktop_player_runs_input_script():
     """AC11: run_build {input_script, resolutions, headless} on a release prebuilt player, with no

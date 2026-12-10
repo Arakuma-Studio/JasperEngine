@@ -1681,6 +1681,7 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             drawList->AddText(at, diverged.empty() ? IM_COL32(255, 200, 80, 255) : IM_COL32(255, 110, 90, 255), text.c_str());
             UIProbe::rect("game.replayBanner", at.x, at.y, at.x + size.x, at.y + size.y);
         }
+        drawReplayBar(areaMin, areaSize);
 
         // a capture mutes the device: say why the game is silent (S35 R31)
         if (AudioCapture::isActive()) {
@@ -1788,6 +1789,77 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         }
     }
     ImGui::EndChild();
+}
+
+void editor::GameWindow::drawReplayBar(ImVec2 areaMin, ImVec2 areaSize) {
+    recordinput::RecordInput& replay = recordinput::RecordInput::get();
+    if (!replay.transportShown()) {
+        replayBarMessage.clear();
+        return;
+    }
+    const input::ParsedScript* script = replay.replayScript();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float height = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f +
+                         (replayBarMessage.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
+    ImGui::SetCursorScreenPos(ImVec2(areaMin.x, areaMin.y + areaSize.y - height));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(20, 20, 20, 225));
+    if (ImGui::BeginChild("##ReplayBar", ImVec2(areaSize.x, height), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const bool paused = replay.replayPaused();
+        if (ImGui::Button(paused ? ICON_FA_PLAY " Resume##ReplayBar" : ICON_FA_PAUSE " Pause##ReplayBar")) {
+            if (paused) replay.resumeReplay();
+            else replay.pauseReplay();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!paused);
+        if (ImGui::Button(ICON_FA_FORWARD_STEP " Step##ReplayBar")) replay.stepReplay();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        if (ImGui::BeginCombo("Speed##ReplayBar", recordinput::speedName(replay.speed()))) {
+            using Speed = recordinput::ReplaySpeed;
+            for (const Speed speed : {Speed::Quarter, Speed::Half, Speed::Normal, Speed::Double, Speed::Quadruple, Speed::FastForward}) {
+                if (ImGui::Selectable(recordinput::speedName(speed), replay.speed() == speed)) replay.setSpeed(speed);
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+        const bool entered = ImGui::InputTextWithHint("##ReplayRunToField", "frame or marker", replayRunTo, sizeof(replayRunTo),
+                                                      ImGuiInputTextFlags_EnterReturnsTrue);
+        if (script && !script->header.markers.empty()) {
+            ImGui::SameLine(0.0f, 0.0f);
+            if (ImGui::Button(ICON_FA_BOOKMARK "##ReplayMarkers")) ImGui::OpenPopup("##ReplayMarkerList");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Markers");
+            if (ImGui::BeginPopup("##ReplayMarkerList")) {
+                for (size_t i = 0; i < script->header.markers.size() && i < recordinput::MAX_LISTED_MARKERS; i++) {
+                    const input::Marker& m = script->header.markers[i];
+                    const std::string label = m.name + "  (frame " + std::to_string(m.frame) + ")##marker" + std::to_string(i);
+                    if (ImGui::Selectable(label.c_str())) std::snprintf(replayRunTo, sizeof(replayRunTo), "%s", m.name.c_str());
+                }
+                ImGui::EndPopup();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Run To Frame##ReplayBar") || entered) {
+            std::string error;
+            replayBarMessage = replay.runTo(replayRunTo, error) ? std::string() : error;
+        }
+        ImGui::SameLine();
+        bool pauseAtDivergence = replay.pauseOnDivergence();
+        if (ImGui::Checkbox("Pause At Divergence##ReplayBar", &pauseAtDivergence)) replay.setPauseOnDivergence(pauseAtDivergence);
+        ImGui::SameLine();
+        std::string where = "frame " + std::to_string(std::max<int64_t>(replay.replayFrame(), 0)) + "/" +
+                            std::to_string(script ? script->lastFrame() : 0);
+        if (replay.pausedAtLastPause()) {
+            const recordinput::PauseReport& pause = *replay.lastPause();
+            where += "  \xc2\xb7  paused: " + pause.reason + (pause.marker.empty() ? std::string() : " " + pause.marker);
+        }
+        ImGui::TextDisabled("%s", where.c_str());
+        if (!replayBarMessage.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", replayBarMessage.c_str());
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 float editor::GameWindow::statsFrameRate(bool playing, bool paused, float editorFps, float& played) {

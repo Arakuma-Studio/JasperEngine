@@ -190,6 +190,16 @@ python3 tools/fixtures/mesh-bench/generate.py /tmp/mesh-bench
 python3 tools/perf/mesh_bench.py --editor <jasperengine-editor> --project /tmp/mesh-bench --json mesh-bench.json --check
 ```
 
+## Replaying a recording as a benchmark
+
+`benchmark --input <file.input.json>` (implies `--play`) replays a recording unpaced at its fixed
+delta after `--warmup` frames held at its frame 0, and times every replayed frame: `result.json`
+adds `input`, `frameMs`, `segments` (split at the recording's checkpoints and markers) and
+`worstFrames` by recording frame. `--compare <earlier result.json>` adds `compare` (each number's
+delta and percent) and prints it to stderr. On a device, `--input-script <file> --quit-after-input
+--perf-summary=<path>` gives the sampler's percentiles of the same recording, paced by the display.
+Details, and fixed budgets in test cases: [docs/input-recording.md](input-recording.md#replay-benchmarks).
+
 ## GPU timing per backend
 
 | Backend | Queries | Semantics |

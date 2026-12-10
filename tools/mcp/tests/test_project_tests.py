@@ -530,3 +530,40 @@ async def test_replay_case_divergence(ed: Editor):
         ed.check(any("diverged at frame" in line for line in console), f"the warning stays in the console: {console[:5]}")
     finally:
         (tests / "tests.yaml").write_text(TESTS_YAML)
+
+
+PERF_TESTS = """-- replay-transport-and-benchmark.md AC10 (test_project_tests.py)
+Test.case("Tight budget", {tags = {"perf"}, replay = "Input/perf.input.json", perf = {p95Ms = 0.001}}, function(t) end)
+Test.case("Generous budget", {tags = {"perf"}, replay = "Input/perf.input.json", perf = {p95Ms = 100000, warmupFrames = 10}}, function(t) end)
+"""
+
+
+async def test_replay_perf_budgets(ed: Editor):
+    """replay-transport-and-benchmark.md AC10: a replay case's fixed budget it cannot meet fails as
+    perf_budget with a next that replays to the worst frame and profiles it; a generous one passes;
+    both report every replayed frame past the warm-up. Structure only: no time is asserted."""
+    s = await setup(ed)
+    tests = s["project"] / "Tests"
+    (tests / "Input").mkdir(exist_ok=True)
+    (tests / "Input" / "perf.input.json").write_text(json.dumps({
+        "format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60, "frames": 60,
+        "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"},
+                   {"frame": 30, "type": "key", "key": "right", "action": "up"}]}))
+    (tests / "perf.test.lua").write_text(PERF_TESTS)
+    try:
+        result = await run_tests(ed, filter="tag:perf")
+        ed.check_eq((result["counts"]["passed"], result["counts"]["failed"]), (1, 1), f"counts: {json.dumps(result)[:3000]}")
+        failure = next((f for f in result["failures"] if f["id"] == "perf.test.lua#Tight budget"), None)
+        ed.check(failure is not None and failure["kind"] == "perf_budget", f"the tight budget's failure: {result['failures']}")
+        ed.check_in("over the budget 0.001 ms", failure["message"], "the measured number and the budget")
+        nxt = result.get("next", "")
+        ed.check_in("input: \"Tests/Input/perf.input.json\", pause_at:", nxt, "next replays to the worst frame")
+        ed.check_in("capture_profile", nxt, "and profiles it")
+        doc = json.loads((s["project"] / result["results_file"]).read_text())
+        perf = {case["name"]: case.get("perf") for case in doc["cases"]}
+        ed.check_eq(perf["Tight budget"]["frames"], 60, f"every replayed frame timed: {perf['Tight budget']}")
+        ed.check_eq(perf["Generous budget"]["frames"], 50, f"past the warm-up of 10: {perf['Generous budget']}")
+        ed.check_eq(perf["Generous budget"]["budget"], {"p95_ms": 100000}, "the budget as written")
+        ed.check(all(0 <= w["frame"] < 60 for w in perf["Tight budget"]["worst_frames"]), f"worst frames by number: {perf['Tight budget']}")
+    finally:
+        (tests / "perf.test.lua").unlink(missing_ok=True)

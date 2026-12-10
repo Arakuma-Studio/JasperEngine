@@ -88,6 +88,12 @@ GUARD_DIALOGUE = """{
 """
 
 # a .input.json script (tools/test-projects/input/assets/tests/Input/menu.input.json) with shot steps
+BOSS_RECORDING = """{"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
+ "scene": "Scenes/Level1.scene", "frames": 3600,
+ "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"}],
+ "markers": [{"frame": 1830, "name": "boss_start"}, {"frame": 2400, "name": "boss_dead"}]}
+"""
+
 MENU_INPUT = """{"format": "jasperengine-input", "version": 1, "kind": "script", "fixed_fps": 60,
  "events": [
    {"type": "wait", "until": "MenuReady", "frames": 600},
@@ -1522,6 +1528,63 @@ CASES = [
             {"tool": "send_input", "result": ok("Sent 2 input step(s) over 3 frame(s).", {"frames": 3})},
         ],
         "checks": {"calls": ["send_input"], "max_errors": {"send_input": 0}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_replay_pause_at_marker",
+        "kind": "guard",
+        "what_happened": "Asked to look at a moment deep in a recording, agents replayed it and waited by frames or seconds "
+                         "for it, overshooting or landing early (the replay runs at real speed and each wait drifts). play "
+                         "pause_at runs the replay to a frame or a marker without drawing and replies paused there.",
+        "text_at_issue": "play parameter pause_at: 'Replay: pause at a frame or marker.'",
+        "source": "replay-transport-and-benchmark spec, R28, AC12",
+        "prompt": "Tests/Input/boss.input.json is a recording of a playthrough; the boss fight starts at its marker "
+                  "boss_start. Play is stopped. Show me the game exactly where the boss fight starts.",
+        "files": {"Tests/Input/boss.input.json": BOSS_RECORDING},
+        "mocks": [
+            {"tool": "play", "args": {"action": "start", "input": "re:boss\\.input\\.json$", "pause_at": "boss_start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.\nThe replay paused at frame 1830 (marker boss_start). Next: Inspect: "
+                "get_play_state / screenshot; then play {action: \"resume\"} (or step).",
+                {"state": "paused", "paused": {"frame": 1830, "reason": "marker", "marker": "boss_start", "diverged_probes": []},
+                 "next": "Inspect: get_play_state / screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.", {"state": "playing",
+                 "next": {"tool": "wait", "args": {"until": "not InputRecording.isReplaying()", "frames": 3660}}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "pause_at": "boss_start"}}],
+                   "must_not_call": ["wait", "send_input"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_replay_divergence_resume",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "When a replay paused at its first divergence, agents restarted or stopped it to try again, and the "
+                         "state that diverged was gone; looking at the probe that moved first, then resuming, keeps it.",
+        "text_at_issue": "wait result next on replay_paused: 'Inspect: get_entity {entity: \"Player\"} or screenshot; then play "
+                         "{action: \"resume\"} (or step).'",
+        "source": "replay-transport-and-benchmark spec, R29, R30, AC12",
+        "prompt": "A recording, Tests/Input/run.input.json, is replaying in Play. Wait for the replay and tell me whether it "
+                  "matches the recording, and if not, what went wrong first.",
+        "mocks": [
+            {"tool": "wait", "result": ok(
+                "The replay paused at frame 60 (divergence, 1.0 s, 60 frame(s), game time +1.000 s). Next: Inspect: get_entity "
+                "{entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step).",
+                {"reason": "replay_paused", "state": "paused",
+                 "replay_paused": {"frame": 60, "reason": "divergence",
+                                   "diverged_probes": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                        "distance": 0.82}],
+                                   "differences": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                    "distance": 0.82}]},
+                 "next": "Inspect: get_entity {entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "get_entity", "result": ok("Player (id 12): Transform position [1.82, 0, 3.5]; Rigidbody velocity [3.1, 0, 0].",
+                                                {"entity": {"id": 12, "name": "Player"}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game"})},
+            {"tool": "play", "args": {"action": "resume"}, "result": ok("Resumed \"Level1\".", {"state": "playing"})},
+        ],
+        "checks": {"any_of": [{"calls": ["get_entity"]}, {"calls": ["screenshot"]}],
+                   "must_not_call": [{"tool": "play", "args": {"action": "restart"}}, {"tool": "play", "args": {"action": "stop"}}]},
         "max_turns": 8,
     },
     {

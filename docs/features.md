@@ -18,6 +18,8 @@ The full feature list. The [README](../README.md) has the overview.
 - Write Lua and C++ in the integrated code editor with engine API completion
 - Fork the built-in shaders or write custom post-process passes, with live viewport recompilation
 - Play the game in the Game view, then build it from Build Settings as a standalone CMake project, a desktop binary, or a web build
+- Record Play input and replay it with divergence checks; the Game view's replay bar pauses, steps, speeds up, fast-forwards and runs to a frame or a named marker (`InputRecording.marker`), and pauses at the first divergence: see [docs/input-recording.md](input-recording.md)
+- Game tests in `Tests/` with the Test Runner, including fixed frame-time budgets over a replayed recording (`perf = {p95Ms = 16.6}`): see [docs/game-tests.md](game-tests.md)
 
 ## Engine
 
@@ -105,7 +107,7 @@ OpenGL is the default editor backend on Windows and Linux, while macOS uses Meta
 ```bash
 jasperengine-editor export --help     # export a project to a standalone CMake project
 jasperengine-editor shaders --help    # generate shaders
-jasperengine-editor benchmark --help  # measure scene FPS
+jasperengine-editor benchmark --help  # measure scene FPS, or replay a recording unpaced (--input) and compare results (--compare)
 jasperengine-editor place-physics --help  # drop, separate or move GameObjects with physics, no window
                                           # (--decompose never or always: the same result every run)
 jasperengine-editor bake-vat --help   # bake or import a Vertex Animation (.vat), no window

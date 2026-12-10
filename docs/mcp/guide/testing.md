@@ -53,6 +53,13 @@ end)
   frame rate (and its seed and scene when it has them) while the case runs; wait with
   `Test.waitUntil(function() return not InputRecording.isReplaying() end)`, then check. A
   checkpoint that differs fails the case as `divergence` (frame, probes) unless `divergence: warn`.
+- Performance budgets: a replay case may add `perf = {p95Ms = 16.6, warmupFrames = 60}` (`p50Ms`,
+  `p95Ms`, `p99Ms`, `maxMs`, `meanMs`: milliseconds per frame). Each replayed frame past the warm-up is
+  timed, the case lasts as long as the replay, and a number over its budget fails as `perf_budget`;
+  the case's result has `perf {frames, frame_ms, worst_frames [{frame, ms}]}` either way. Budgets
+  are the numbers you write: nothing adjusts them. `next` replays to just before the worst frame
+  (`play {input, pause_at}`) for `capture_profile`. Editor runs time the editor's whole frame: keep
+  headroom, or run the Development player with `--run-tests` for the game alone.
 
 ## The loop
 

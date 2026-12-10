@@ -1695,6 +1695,68 @@ void replyWithOptionalScreenshot(const CallPtr& call, ToolResult result) {
 
 void playStart(const CallPtr& call, const Json& sceneRef);
 
+// pause_at (a frame number or a marker name) as the transport's point after `afterFrame`; false + error
+bool pausePointArg(const Json& args, const std::string& file, const input::ParsedScript& script, uint32_t afterFrame,
+                   recordinput::TransportOptions& transport, std::string& error) {
+    const Json& value = args["pause_at"];
+    std::string text;
+    if (value.is_number_unsigned() || (value.is_number_integer() && value.get<int64_t>() >= 0)) text = std::to_string(value.get<uint64_t>());
+    else if (value.is_string() && !value.get<std::string>().empty()) text = value.get<std::string>();
+    else {
+        error = "pause_at is a frame number (0 or more) or a marker's name.";
+        return false;
+    }
+    if (state().time.autoPause) {
+        error = "pause_at runs the replay to its frame: turn auto_pause off (play {action: \"set\", auto_pause: false}).";
+        return false;
+    }
+    uint32_t frame = 0;
+    std::string marker;
+    if (!recordinput::resolvePausePoint(script, file, text, afterFrame, frame, marker, error)) return false;
+    transport.pauseAt = frame;
+    transport.pauseMarker = marker;
+    transport.fastForward = true;
+    return true;
+}
+
+// play start / resume with pause_at (R28): replies once the replay pauses (or ends, or Play ends)
+void replyWhenReplayPauses(const CallPtr& call, uint64_t pausesBefore, double timeout, const std::string& prefix) {
+    call->waitUntil([call, pausesBefore]() {
+        McpContext& c = call->ctx();
+        observeSession(c);
+        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        return rec.pauseCount() > pausesBefore || c.project()->getPlaySessionSceneId() == NULL_PROJECT_SCENE ||
+               (rec.replayStarted() && !rec.replayRunning());
+    }, static_cast<int>(timeout * 1000.0), [call, pausesBefore, prefix](bool timedOut) {
+        McpContext& c = call->ctx();
+        observeSession(c);
+        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        Json data = w3::playStateJson(c);
+        if (rec.pauseCount() > pausesBefore && rec.lastPause()) {
+            const recordinput::PauseReport& pause = *rec.lastPause();
+            data["paused"] = pause.toJson();
+            data["next"] = pause.next();
+            std::string why = pause.reason + (pause.marker.empty() ? std::string() : " " + pause.marker);
+            for (const Json& probe : pause.divergedProbes)
+                why += "; " + probe.value("probe", std::string()) + " moved " + std::to_string(probe.value("distance", 0.0)).substr(0, 6);
+            replyWithOptionalScreenshot(call, ToolResult::success(prefix + "The replay paused at frame " + std::to_string(pause.frame) + " (" +
+                                                                  why + "). Next: " + pause.next(), data));
+            return;
+        }
+        if (timedOut) {
+            call->ok(prefix + "The replay is still running to its pause point: poll get_play_state (input.replaying.paused).", data);
+            return;
+        }
+        if (c.project()->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
+            call->fail(prefix + "Play ended before the replay paused: " + sessionSummaryText(state().last), data);
+            return;
+        }
+        const Json replaying = rec.replayingJson();
+        call->fail(prefix + "The replay ended at frame " + std::to_string(rec.replayFrame()) + " without pausing" +
+                   (replaying.contains("error") ? ": " + replaying["error"].get<std::string>() : std::string(".")), data);
+    });
+}
+
 void playStop(const CallPtr& call, std::function<void()> after) {
     McpContext& ctx = call->ctx();
     Project* project = ctx.project();
@@ -1815,11 +1877,25 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     const std::string inputFile = args.value("input", "");
     Json sceneToPlay = sceneRef;
     state().replayWarnings = Json::array();
+    // the replay transport (replay-transport-and-benchmark.md R28): pause points and divergence pauses
+    recordinput::TransportOptions transport;
+    const bool hasPauseAt = args.contains("pause_at") && !args["pause_at"].is_null();
+    if ((hasPauseAt || (args.contains("pause_on_divergence") && !args["pause_on_divergence"].is_null())) && inputFile.empty()) {
+        call->fail("pause_at needs input: play {action: \"start\", input: \"<file>\", pause_at: N}.");
+        return;
+    }
     if (!inputFile.empty()) {
         std::string error;
         if (!recordinput::RecordInput::get().loadReplay(inputFile, replay, error)) {
             call->fail(error);
             return;
+        }
+        transport.pauseOnDivergence = args.value("pause_on_divergence", true);
+        if (hasPauseAt) {
+            if (!pausePointArg(args, inputFile, *replay, 0, transport, error)) {
+                call->fail(error);
+                return;
+            }
         }
         const std::string& recordedScene = replay->header.scene;
         if (replay->header.kind == input::ScriptKind::Recording && !recordedScene.empty()) {
@@ -1901,7 +1977,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     releaseHeldInput(ctx);
     const uint64_t startLogId = Out::lastLogId();
     state().pendingStartLogId = startLogId;
-    if (replay) recordinput::RecordInput::get().prepareReplay(replay, inputFile);
+    if (replay) recordinput::RecordInput::get().prepareReplay(replay, inputFile, {}, true, transport);
     if (args.contains("data")) gametests::PlayData::get().setNextSession(data);
     project->start(sp->id);
     if (project->getPlaySessionSceneId() != sp->id) {
@@ -1934,6 +2010,22 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     if (!wait) {
         call->ok("Play is starting (job " + job->id() + "). Poll get_job or get_play_state; play {action:\"start\"} "
                  "again joins it.", Json{{"job_id", job->id()}, {"state", "loading"}});
+        return;
+    }
+    // pause_at: the reply waits for the replay to pause there (it runs there without drawing)
+    if (replay && hasPauseAt) {
+        call->waitUntil([job]() { return job->finished(); }, static_cast<int>(timeout * 1000.0), [call, job, timeout](bool timedOut) {
+            if (timedOut) {
+                call->ok("Play is still starting (job " + job->id() + "): poll get_job.", job->toJson(10));
+                return;
+            }
+            ToolResult result = playStartResult(call->ctx(), *job, false);
+            if (result.isError) {
+                call->reply(std::move(result));
+                return;
+            }
+            replyWhenReplayPauses(call, 0, timeout, result.text + "\n");
+        });
         return;
     }
     // Screenshots only make sense once it plays: reply, then shoot
@@ -2066,6 +2158,10 @@ void playTool(const CallPtr& call) {
 
     const uint32_t playId = project->getPlaySessionSceneId();
     SceneProject* sp = playId != NULL_PROJECT_SCENE ? project->getScene(playId) : nullptr;
+    if (action != "resume" && args.contains("pause_at") && !args["pause_at"].is_null()) {
+        call->fail("pause_at is for start (with input), restart and resume.");
+        return;
+    }
     if (action != "pause" && action != "resume" && action != "step") {
         call->fail("action must be start, stop, restart, pause, resume, step or set.");
         return;
@@ -2082,6 +2178,34 @@ void playTool(const CallPtr& call) {
         project->pause(playId);
         replyWithOptionalScreenshot(call, ToolResult::success("Paused \"" + sp->name + "\". Use step to advance frame by frame, resume to continue.",
                                                              w3::playStateJson(ctx)));
+        return;
+    }
+    if (action == "resume" && args.contains("pause_at") && !args["pause_at"].is_null()) {
+        // run on to a later point of the replay (R28); behind it, a restart replays from the start
+        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        const input::ParsedScript* script = rec.replayScript();
+        if (!script || !rec.replayStarted()) {
+            call->fail("pause_at needs a replay: play {action: \"start\", input: \"<file>\", pause_at: N}.");
+            return;
+        }
+        recordinput::TransportOptions point;
+        std::string error;
+        const int64_t at = rec.replayFrame();
+        if (!pausePointArg(args, rec.replayFileName(), *script, static_cast<uint32_t>(std::max<int64_t>(at, 0)), point, error)) {
+            call->fail(error);
+            return;
+        }
+        if (!rec.replayRunning() || static_cast<int64_t>(*point.pauseAt) <= at) {
+            call->fail("pause_at " + (args["pause_at"].is_string() ? args["pause_at"].get<std::string>() : args["pause_at"].dump()) +
+                       " is behind the replay (frame " + std::to_string(at) + "): play {action: \"restart\", input: \"" + rec.replayFileName() +
+                       "\", pause_at: " + args["pause_at"].dump() + "} replays from the start.");
+            return;
+        }
+        const uint64_t before = rec.pauseCount();
+        recordinput::RecordInput::get().setPausePoint(*point.pauseAt, point.pauseMarker, true);
+        project->resume(playId);
+        const double timeout = std::clamp(args.value("timeout_seconds", 120.0), 1.0, 3600.0);
+        replyWhenReplayPauses(call, before, timeout, "Resumed \"" + sp->name + "\". ");
         return;
     }
     if (action == "resume") {
@@ -3480,7 +3604,10 @@ void waitTool(const CallPtr& call) {
         if (!input) return;
     }
 
-    const bool pausedSteps = sp && sp->playState == ScenePlayState::PAUSED && frames > 0;
+    // a replay paused at a point already (replay-transport-and-benchmark.md R29): a wait for a
+    // condition ends at once with the pause; frames alone still step it
+    const bool replayHeld = recordinput::RecordInput::get().pausedAtLastPause() && (!until.empty() || (gameSeconds > 0.0 && frames <= 0));
+    const bool pausedSteps = sp && sp->playState == ScenePlayState::PAUSED && frames > 0 && !replayHeld;
     const bool stallGuard = playing && frameCapped && !explicitTimeout;
     double timeout = args.value("timeout_seconds", until.empty() || capped ? 0.0 : 30.0);
     if (timeout <= 0.0) timeout = std::max({seconds + 30.0, frames / 10.0 + 30.0, gameSeconds * 10.0 + 30.0});
@@ -3507,9 +3634,12 @@ void waitTool(const CallPtr& call) {
         Clock::time_point progressGameAt;
         Clock::time_point timeScaleZeroAt;  // since when the time scale is 0 (epoch: it is not)
         Clock::time_point progressSentAt;   // the last notifications/progress
+        uint64_t replayPauses = 0;          // the replay transport's pauses when the wait began
         Advance advance;
     };
     auto ws = std::make_shared<WaitState>();
+    ws->replayPauses = recordinput::RecordInput::get().pauseCount();
+    if (replayHeld) ws->replayPauses--;
     ws->cursor = Out::lastLogId();
     ws->serial = state().current.serial;
     ws->start = Clock::now();
@@ -3541,6 +3671,10 @@ void waitTool(const CallPtr& call) {
         }
         if (playing && (p->getPlaySessionSceneId() != playId || state().current.serial != ws->serial)) {
             ws->reason = "play_ended";
+            return true;
+        }
+        if (recordinput::RecordInput::get().pauseCount() > ws->replayPauses) {
+            ws->reason = "replay_paused";
             return true;
         }
         // A game_seconds-only wait into a game whose own pause set the time scale to 0 has not
@@ -3691,6 +3825,12 @@ void waitTool(const CallPtr& call) {
                     : Engine::isPaused() ? "the app is paused by an app event: send_input {type: \"app\", action: \"resume\"}"
                                          : "is it rendering, or the time scale 0?") + ").";
             isError = true;
+        } else if (ws->reason == "replay_paused" && recordinput::RecordInput::get().lastPause()) {
+            const recordinput::PauseReport& pause = *recordinput::RecordInput::get().lastPause();
+            data["replay_paused"] = pause.toJson();
+            data["next"] = pause.next();
+            text = "The replay paused at frame " + std::to_string(pause.frame) + " (" + pause.reason +
+                   (pause.marker.empty() ? std::string() : " " + pause.marker) + ", " + elapsed + "). Next: " + pause.next();
         } else if (ws->reason == "time_scale_zero") {
             data["next"] = "the time scale is 0: wait with seconds or frames, or unpause";
             text = "Waited " + elapsed + "; the time scale is 0, so game time does not advance: wait with seconds or "
@@ -3855,26 +3995,29 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "start: saves scenes, builds C++ scripts, waits; returns state + problems (isError: "
-            "build/script errors). stop: restores edit state. step: `frames` frames while paused. Script errors "
-            "stop play.\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs only "
-            "in wait / send_input / step), render.";
+            "start: saves scenes, builds C++ scripts; returns state + problems (isError: "
+            "build/script errors). stop: restores edit state. step: `frames` while paused."
+            "\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs in "
+            "wait/send_input/step), render.";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
-            {"scene", sceneRef("start: default the start scene.")},
+            {"scene", sceneRef("start: default start scene.")},
             {"wait", withDefault(boolean("start; false: a job."), true)},
             {"timeout_seconds", withDefault(number("start/stop: then a job.", 1, 3600), 120)},
-            {"frames", withDefault(integer("", 1, 600), 1)},
-            {"time_scale", withDefault(number("", 0, 100), 1)},
-            {"fixed_fps", withDefault(integer("0 = real time.", 0, 1000), 0)},
-            {"auto_pause", withDefault(boolean(""), false)},
+            {"frames", integer("", 1, 600)},
+            {"time_scale", number("", 0, 100)},
+            {"fixed_fps", integer("0 = real time.", 0, 1000)},
+            {"auto_pause", boolean("")},
             {"render", boolean("")},
             {"screenshot", screenshotOption},
             {"max_width", maxWidth},
-            {"keep_changes", stringEnum("stop: keep all or none of the play edits (else get_play_changes).",
+            {"keep_changes", stringEnum("stop: keep all or no play edits.",
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
-            {"data", string("start: project, clean or a Tests/Data snapshot.")},
+            {"pause_at", Json{{"type", Json::array({"integer", "string"})},
+                              {"description", "Pause at a frame or marker."}}},
+            {"pause_on_divergence", boolean("")},
+            {"data", string("start: project, clean or a snapshot.")},
             {"owner", string("start: claim the session (others then need it, or force).")},
             {"force", boolean("")}
         }, {"action"});

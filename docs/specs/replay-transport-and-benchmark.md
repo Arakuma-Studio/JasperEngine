@@ -369,8 +369,8 @@ std::optional<PauseReport> pausedAt() const; uint64_t pauseCount() const;
 ### 6.4 MCP
 
 ```text
-play  + pause_at?: integer | string   "Replay: pause at this frame or marker (start with input, resume)."
-      + pause_on_divergence?: boolean "start with input; default true."
+play  + pause_at?: integer | string   "Replay: pause at a frame or marker."
+      + pause_on_divergence?: boolean (no text: the name says it; the handler applies true with input)
 ```
 
 `play` is a core tool at its `budget.json` exception (1,677): its new bytes come first from its
@@ -419,9 +419,9 @@ fails), never a wall-clock threshold. Red runs are named per criterion.
   refused when idle and past the cap. Red: the frame taken before the frame's count.
 - **AC3 Frame hook and paused runner.** `InputRecorderTest.FrameDoneSeesEveryFrameAndDivergence`: a
   recording's `frameDone` gets 1, 2, 3...; at a differing checkpoint it is called after
-  `divergedAtFrame` is set. `InputFrameLoop.ReplayHoldsWhileGameEventsArePaused` (core gtest driving
-  `Engine::runFrame` frames headless): with `Engine::pauseGameEvents(true)` five frames run no event
-  and count no replay frame; unpaused they do. Red: the runner called while paused (R8).
+  `divergedAtFrame` is set. `InputFrameLoopGpu.ReplayHoldsWhileGameEventsArePaused` (core gtest
+  driving `Engine::systemDraw` frames on the test GPU): with `Engine::pauseGameEvents(true)` five
+  frames run no event and count no replay frame; unpaused they do. Red: the runner called while paused (R8).
 - **AC4 Transport decisions.** `RecordInputTransport.*` (editor gtest,
   `editor/tests/recorder/RecordInputTest.cpp`): a pause point at frame N pauses at N with reason
   `frame` (marker: reason `marker` and its name); divergence pauses only with the option on and
@@ -440,7 +440,7 @@ fails), never a wall-clock threshold. Red runs are named per criterion.
   first checkpoint's frame, `next` naming get_entity or screenshot and resume; with
   `pause_on_divergence: false` the replay runs to the end. Red: R6 off by default.
 - **AC7 Replay bar.** Same file, `test_replay_bar`: while a recording replays, `find_ui_item` finds
-  Run To Frame, Pause At Divergence and Speed in the Game view; after the replay ends, none; a
+  Run To Frame, Pause At Divergence and Step in the Game view; after the replay ends, none; a
   screenshot of the bar paused at a marker is PR evidence.
 - **AC8 Timing maths.** `ReplayTimings.*` (core gtest, `engine/tests/core/test/ReplayTimingsTest.cpp`):
   percentiles match hand-computed values; segments split exactly at checkpoint and marker frames

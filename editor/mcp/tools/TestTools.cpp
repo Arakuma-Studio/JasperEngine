@@ -22,6 +22,7 @@
 #include "util/FileUtils.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <set>
@@ -96,6 +97,7 @@ ToolResult outcomeResult(Project* project, const gametests::RunOutcome& outcome,
     Json failures = Json::array();
     std::string firstCapture;   // "<id>/<name>"
     Json firstCaptureJson;
+    const gt::CaseResult* firstOverBudget = nullptr;   // the first perf_budget failure's case
     for (const gt::CaseResult& r : run.cases) {
         std::string line = std::string(statusWord(r.status)) + " " + r.spec.id;
         if (!r.failures.empty()) {
@@ -106,6 +108,7 @@ ToolResult outcomeResult(Project* project, const gametests::RunOutcome& outcome,
         }
         text += line + "\n";
         for (const gt::Failure& f : r.failures) {
+            if (!firstOverBudget && f.kind == "perf_budget") firstOverBudget = &r;
             if (failures.size() >= MAX_FAILURES) break;
             failures.push_back({{"id", r.spec.id}, {"status", gt::statusName(r.status)}, {"kind", f.kind}, {"message", f.message},
                                 {"file", f.file}, {"line", f.line}, {"frame", f.frame}});
@@ -140,6 +143,18 @@ ToolResult outcomeResult(Project* project, const gametests::RunOutcome& outcome,
         const std::string golden = relative(project, root / FileUtils::pathFromUtf8(firstCaptureJson.value("golden", std::string())));
         next.push_back("Look: diff_images {a: \"" + actual + "\", b: \"" + golden + "\"}; if the change is intended: run_tests {action: \"accept\", captures: [\"" +
                        firstCapture + "\"]}.");
+    }
+    // a budget missed (replay-transport-and-benchmark.md R18): replay to just before the worst frame
+    // and profile it
+    if (firstOverBudget && firstOverBudget->perf.is_object() && !firstOverBudget->perf.value("worst_frames", Json::array()).empty()) {
+        const Json& worst = firstOverBudget->perf["worst_frames"][0];
+        const int64_t frame = worst.value("frame", int64_t(0));
+        const fs::path root = gametests::findRoot(project->getProjectPath());
+        const std::string input = relative(project, root / FileUtils::pathFromUtf8(firstOverBudget->spec.replay));
+        char ms[32];
+        std::snprintf(ms, sizeof(ms), "%.1f", worst.value("ms", 0.0));
+        next.push_back("Profile it: play {action: \"start\", input: \"" + input + "\", pause_at: " + std::to_string(std::max<int64_t>(frame - 2, 0)) +
+                       "}, then play {action: \"resume\"} with capture_profile {frames: 30}; the worst frame is " + std::to_string(frame) + " (" + ms + " ms).");
     }
     // the editor's own target is verified by this run; the others need their players
     unverifiedTargets.erase(gametests::targetName(run.run.target));
