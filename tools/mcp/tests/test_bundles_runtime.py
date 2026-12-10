@@ -1,7 +1,8 @@
-"""Content bundles in a real player (docs/specs/content-bundles.md AC5, AC6, AC10's end-to-end half, AC11):
+"""Content bundles in a real player (docs/specs/content-bundles.md AC5, AC6, AC7, AC10's end-to-end half, AC11):
 a game built with `base` only downloads and mounts a minigame bundle and plays its scene; the newest copy of a
 shared file wins whatever order the files come in; a newer base file replaces the embedded menu and an older
-one is ignored; a release player refuses an unsigned bundle; a base file whose menu fails twice at start is
+one is ignored; an older bundle that uses a name the newest copy of a shared module lost runs its own copy
+while the newer bundle runs the newest, and is refused (needs_update) when the module is single-copy; a release player refuses an unsigned bundle; a base file whose menu fails twice at start is
 disabled and the embedded menu runs again.
 
 The project is made here (menu, a download-only minigame and a bonus bundle, a shared Lua module, a shared
@@ -36,6 +37,8 @@ EDITOR = {"create": True, "name": "Bundles Runtime"}
 PLAYER_STAMP = 1000
 
 ECONOMY = 'local M = {}\nfunction M.name() return "economy-%s" end\nreturn M\n'
+# the minigame's build of the module has a function the others lack (AC7)
+ECONOMY_OLD = 'local M = {}\nfunction M.name() return "economy-%s" end\nfunction M.oldName() return "old-%s" end\nreturn M\n'
 
 MENU = """local Menu = {}
 function Menu:start()
@@ -44,6 +47,7 @@ function Menu:start()
     print("menu label=" .. tostring(File.readText("asset://data/menu.txt")))
     for _, b in ipairs(Bundles.list()) do
         print("bundle " .. b.name .. " " .. b.stamp .. " " .. b.source .. " " .. b.status)
+        if #b.privateModules > 0 then print("private " .. b.name .. " " .. table.concat(b.privateModules, ",")) end
     end
     local args = System.args or {}
     if args[1] == "download" then
@@ -58,6 +62,8 @@ function Menu:start()
         end)
     elseif args[1] == "play" then
         SceneManager.loadScene("Mini")
+    elseif args[1] == "bonus" then
+        SceneManager.loadScene("Bonus")
     end
 end
 return Menu
@@ -68,7 +74,7 @@ BROKEN_MENU = MENU.replace("function Menu:start()\n", "function Menu:start()\n  
 MINI = """local Mini = {}
 function Mini:start()
     local E = require("shared.Economy")
-    print("mini economy=" .. E.name() .. " shared=" .. tostring(File.readText("asset://data/shared.txt"))
+    print("mini economy=" .. E.name() .. " old=" .. E.oldName() .. " shared=" .. tostring(File.readText("asset://data/shared.txt"))
           .. " text=" .. tostring(File.readText("asset://data/mini.txt")))
     self.texture = Texture("art/mini.png")
     RegisterEngineEvent(self, "onUpdate")
@@ -89,7 +95,7 @@ return Mini
 
 BONUS = """local Bonus = {}
 function Bonus:start()
-    print("bonus " .. require("shared.Economy").name() .. " " .. tostring(File.readText("asset://data/shared.txt")))
+    print("bonus economy=" .. require("shared.Economy").name() .. " shared=" .. tostring(File.readText("asset://data/shared.txt")))
 end
 return Bonus
 """
@@ -162,7 +168,7 @@ async def test_bundles_in_a_real_player(ed: Editor):
 
         # the bundles, each a later build of the project
         write("data/shared.txt", "shared-2000")
-        write("scripts/shared/Economy.lua", ECONOMY % "2000")
+        write("scripts/shared/Economy.lua", ECONOMY_OLD % ("2000", "2000"))
         mini = await export("minigame", 2000)
         write("data/shared.txt", "shared-3000")
         write("scripts/shared/Economy.lua", ECONOMY % "3000")
@@ -174,6 +180,9 @@ async def test_bundles_in_a_real_player(ed: Editor):
         write("scripts/Menu.lua", BROKEN_MENU)
         broken_base = await export("base", 5000)
         write("scripts/Menu.lua", MENU)
+        write("scripts/shared/Economy.lua", "---@single_copy\n" + ECONOMY % "3000")
+        single_bonus = await export("bonus", 3100)
+        write("scripts/shared/Economy.lua", ECONOMY % "3000")
 
         async def play(*args: str, frames: int = 600) -> str:
             run = await real.call("run_build", path=str(out), headless=True, quit_after=frames, log_lines=800,
@@ -210,7 +219,9 @@ async def test_bundles_in_a_real_player(ed: Editor):
         finally:
             server.shutdown()
         real.check_in("mounted minigame scenes=Mini", log)
-        real.check_in("mini economy=economy-base", log)   # At Next Start: what the menu runs stays
+        real.check_in("menu economy=economy-base", log)
+        # the embedded module lacks what the minigame uses: the minigame runs its own copy (R21)
+        real.check_in("mini economy=economy-2000 old=old-2000", log)
         real.check_in("text=mini-only", log)
         real.check_in("mini texture width=8", log)
 
@@ -218,7 +229,7 @@ async def test_bundles_in_a_real_player(ed: Editor):
         place(minigame=mini)
         log = await play("play")
         real.check_in("bundle minigame 2000 file active", log)
-        real.check_in("mini economy=economy-2000 shared=shared-2000 text=mini-only", log)
+        real.check_in("mini economy=economy-2000 old=old-2000 shared=shared-2000 text=mini-only", log)
         real.check_in("mini texture width=8", log)
 
         # AC6: the newer copy of the shared file and module, whichever file comes first
@@ -226,6 +237,20 @@ async def test_bundles_in_a_real_player(ed: Editor):
             place(**{first[0]: first[1], second[0]: second[1]})
             log = await play()
             real.check_in("menu economy=economy-3000 shared=shared-3000", log)
+
+        # AC7: the minigame uses Economy.oldName, which the newest copy (bonus 3000) lacks: its scene runs its own
+        # copy, the bonus scene the newest, and Bundles.list() names the private module
+        place(minigame=mini, bonus=bonus)
+        log = await play("play")
+        real.check_in("private minigame lua/shared/Economy.lua", log)
+        real.check_in("mini economy=economy-2000 old=old-2000 shared=shared-3000", log)
+        log = await play("bonus")
+        real.check_in("bonus economy=economy-3000 shared=shared-3000", log)
+        # AC7: with ---@single_copy the minigame is not mounted and needs an update
+        place(minigame=mini, bonus=single_bonus)
+        log = await play("play")
+        real.check_in("bundle minigame 2000 file needs_update", log)
+        real.check("mini economy=" not in log, f"the refused bundle's scene did not play: {log[-3000:]}")
 
         # AC6: a newer base replaces the embedded menu at the next start, an older one is ignored
         place(base=older_base)
