@@ -155,7 +155,7 @@ async def test_bundles_in_a_real_player(ed: Editor):
         await real.call("create_entity", name="BonusProbe", type="empty")
         await real.call("create_script", kind="lua", name="Bonus", entity="BonusProbe", content=BONUS)
         # the project's Lua folder: where create_script put the menu (the harness keeps new projects flat)
-        menus = list(project.rglob("Menu.lua"))
+        menus = [p for p in project.rglob("Menu.lua") if not any(part.startswith(".") for part in p.relative_to(project).parts)]
         real.check_eq(len(menus), 1, f"one Menu.lua: {menus}")
         lua = menus[0].parent.relative_to(project).as_posix()
         lua = "" if lua == "." else lua + "/"
