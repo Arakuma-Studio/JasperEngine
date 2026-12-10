@@ -1132,6 +1132,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_simulateTouchFromMouse = project->isSimulateTouchFromMouse();
     m_fixedTimestep = project->getFixedTimestep();
     m_maximumDeltaTime = project->getMaximumDeltaTime();
+    m_smoothStartFrames = project->getSmoothStartFrames();
     m_gamepadCursor = project->getGamepadCursorSettings();
     snprintf(m_gamepadCursorGraphic, sizeof(m_gamepadCursorGraphic), "%s", m_gamepadCursor.graphic.c_str());
     m_inputStatus.clear();
@@ -4099,6 +4100,16 @@ void ProjectSettingsWindow::drawTimeSettings() {
                 m_maximumDeltaTime = std::clamp(m_maximumDeltaTime, Project::minFixedTimestep, Project::maxFixedTimestep);
                 endSettingsRow("The longest frame the game is given (Time.maximumDeltaTime; default 0.25 s): a hitch is "
                     "clamped, so physics and scripts never take a huge step.");
+            }
+            if (settingsui::beginRow("time.smooth_start_frames")) {
+                if (projectBeginSettingsRow("Smooth Start Frames", m_smoothStartFrames != 0))
+                    m_smoothStartFrames = 0;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputInt("##SmoothStartFrames", &m_smoothStartFrames);
+                m_smoothStartFrames = std::clamp(m_smoothStartFrames, 0, Project::maxSmoothStartFrames);
+                endSettingsRow("Frames after each scene load whose delta is capped at the Fixed Timestep "
+                    "(Time.smoothStartFrames; default 0, off): a slow frame then (shaders being made, first draws) is "
+                    "slow motion instead of a jump. A load's own time is never game time either way.");
             }
             ImGui::EndTable();
         }
@@ -7081,6 +7092,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->setFixedTimestep(m_fixedTimestep);
     m_project->setMaximumDeltaTime(m_maximumDeltaTime);
+    m_project->setSmoothStartFrames(m_smoothStartFrames);
     m_gamepadCursor.graphic = m_gamepadCursorGraphic;
     m_project->setGamepadCursorSettings(m_gamepadCursor);
     m_project->setPixelArtSettings(m_pixelArt);

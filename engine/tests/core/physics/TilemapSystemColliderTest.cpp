@@ -18,6 +18,9 @@
 #include "component/Transform.h"
 #include "object/physics/Rigidbody2D.h"
 #include "object/tilemap/TilemapLayer.h"
+#include "physics/PhysicsQueries2D.h"
+#include "physics/PhysicsQueryOptions.h"
+#include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/TilemapColliders.h"
@@ -264,6 +267,146 @@ TEST_F(TilemapSystemColliders, CellsSetBetweenFramesCollideInTheNextStep) {
     const uint64_t built = state().chunksBuilt;
     frame();
     EXPECT_EQ(state().chunksBuilt, built);
+}
+
+// #416 (the port's AN3S Probe2.lua): once setCell returns, every 2D query and the next physics step see
+// the new cells, whichever callback wrote them. Engine.cpp's order: Lua's onFixedUpdate, then the
+// scene's systems (Tilemap before Physics), the frame's update after the fixed steps. In onUpdate
+// (between frames): a query right after the call and in each of the next three steps' onFixedUpdate;
+// in onFixedUpdate: a query right after the call, before the Tilemap System's step, and in the two
+// steps after; a body falling onto the new cell stops on it in the step of the edit. A raycast
+// (Physics2D.raycast) and an overlap (Physics2D.overlapBox) both.
+TEST_F(TilemapSystemColliders, QueriesAndTheNextStepSeeCellsSetFromAnyCallback) {
+    floor();
+    frame(2);
+    scene->getScheduler().setEnabled("TilemapSystem", true);
+    // the top (px) a ray straight down at x finds, -1 for none
+    auto rayTop = [this](float x, float fromY) {
+        const RayReturn hit = Physics2D::raycast(scene.get(), Vector2(x, fromY), Vector2(0.0f, -1.0f), fromY + 100.0f, QueryOptions());
+        return hit.hit ? hit.point.y : -1.0f;
+    };
+    // does a box a little larger than the cell overlap the map's outline there
+    auto overlapsCell = [this](int x, int y) {
+        ColliderRef2D found;
+        return PhysicsQueries2D::overlapBox(scene.get(), Vector2(x * 16.0f + 8.0f, y * 16.0f + 8.0f), Vector2(18.0f, 18.0f), 0.0f, found, QueryOptions());
+    };
+    std::function<void()> onFixedUpdate;
+    auto fixedStep = [&]() {
+        Input::beginFixedStep();
+        if (onFixedUpdate) onFixedUpdate();
+        scene->fixedUpdate(SYSTEM_DT);
+        Input::endFixedStep();
+    };
+    ASSERT_NEAR(rayTop(56.0f, 200.0f), 32.0f, 0.05f) << "the floor's top, two cells high";
+    ASSERT_FALSE(overlapsCell(3, 4));
+
+    // onUpdate, after the frame's own Tilemap update: a new cell, then two erased
+    layer->setCell(3, 4, 0);
+    EXPECT_NEAR(rayTop(56.0f, 200.0f), 80.0f, 0.05f) << "a raycast right after setCell, in the same onUpdate";
+    EXPECT_TRUE(overlapsCell(3, 4)) << "an overlap right after setCell, in the same onUpdate";
+    for (int step = 1; step <= 3; step++) {
+        float top = -2.0f;
+        bool overlap = false;
+        onFixedUpdate = [&]() { top = rayTop(56.0f, 200.0f); overlap = overlapsCell(3, 4); };
+        fixedStep();
+        EXPECT_NEAR(top, 80.0f, 0.05f) << "the raycast in onFixedUpdate of step " << step << " after setCell in onUpdate";
+        EXPECT_TRUE(overlap) << "the overlap in onFixedUpdate of step " << step << " after setCell in onUpdate";
+    }
+    layer->eraseCell(3, 4);
+    layer->eraseCell(3, 1);
+    EXPECT_NEAR(rayTop(56.0f, 200.0f), 16.0f, 0.05f) << "a raycast right after eraseCell";
+    EXPECT_FALSE(overlapsCell(3, 4)) << "an overlap right after eraseCell";
+    for (int step = 1; step <= 3; step++) {
+        float top = -2.0f;
+        onFixedUpdate = [&]() { top = rayTop(56.0f, 200.0f); };
+        fixedStep();
+        EXPECT_NEAR(top, 16.0f, 0.05f) << "the raycast in onFixedUpdate of step " << step << " after eraseCell in onUpdate";
+    }
+
+    // onFixedUpdate: query, write, query again in the same call, then the steps after
+    float before = -2.0f;
+    float after = -2.0f;
+    bool overlapAfter = false;
+    onFixedUpdate = [&]() {
+        before = rayTop(104.0f, 200.0f);
+        layer->setCell(6, 4, 0);
+        after = rayTop(104.0f, 200.0f);
+        overlapAfter = overlapsCell(6, 4);
+    };
+    fixedStep();
+    EXPECT_NEAR(before, 32.0f, 0.05f);
+    EXPECT_NEAR(after, 80.0f, 0.05f) << "a raycast right after setCell, in the same onFixedUpdate";
+    EXPECT_TRUE(overlapAfter) << "an overlap right after setCell, in the same onFixedUpdate";
+    for (int step = 2; step <= 3; step++) {
+        float top = -2.0f;
+        onFixedUpdate = [&]() { top = rayTop(104.0f, 200.0f); };
+        fixedStep();
+        EXPECT_NEAR(top, 80.0f, 0.05f) << "the raycast in onFixedUpdate of step " << step << " after setCell in onFixedUpdate";
+    }
+
+    // a body made falling 8 px a step, its bottom 4 px above where a cell's top will be: the step that
+    // sets the cell (in its onFixedUpdate, or between frames before it) has the cell's shapes, so the body
+    // stops in it instead of passing through. Box2D begins the contact with a shape made just before a
+    // step one step late (as with any new collider): the body sinks up to its step's motion, then is
+    // pushed back out
+    for (bool betweenFrames : {false, true}) {
+        const int column = betweenFrames ? 12 : 9;
+        const float x = column * 16.0f + 8.0f;
+        const Entity box = dynamicBox(x, 80.0f + 4.0f + 6.0f, 12.0f);
+        Rigidbody2DComponent& falling = scene->getComponent<Rigidbody2DComponent>(box);
+        falling.hasPendingVelocity = true;
+        falling.pendingLinearVelocity = Vector2(0.0f, -8.0f / SYSTEM_DT / 64.0f);
+        resolveTransforms();
+        if (betweenFrames) {
+            layer->setCell(column, 4, 0);
+            onFixedUpdate = nullptr;
+        } else {
+            onFixedUpdate = [&]() { layer->setCell(column, 4, 0); };
+        }
+        for (int step = 1; step <= 3; step++) {
+            fixedStep();
+            onFixedUpdate = nullptr;
+            const b2BodyId id = scene->getComponent<Rigidbody2DComponent>(box).body;
+            ASSERT_TRUE(b2Body_IsValid(id));
+            const float bottom = b2Body_GetPosition(id).y * 64.0f - 6.0f;
+            EXPECT_GT(bottom, 64.0f) << (betweenFrames ? "between frames" : "in onFixedUpdate") << ", step " << step
+                                             << ": the body went through the new cell";
+            if (step == 3) {
+                EXPECT_GT(bottom, 80.0f - 3.0f) << "pushed back onto the new cell";
+            }
+        }
+    }
+}
+
+// #416: 500 setCell calls then one raycast rebuild each touched chunk (and the neighbours that see its
+// cells) once; queries after it, the next step and the next frame rebuild nothing more
+TEST_F(TilemapSystemColliders, ManyEditsThenAQueryRebuildEachChunkOnce) {
+    floor();
+    frame(2);
+    scene->getScheduler().setEnabled("TilemapSystem", true);
+    const uint64_t built = state().chunksBuilt;
+    // 25 x 20 cells over chunks x 0..3, y 1..3 (8-cell chunks): 12 touched, 30 with their neighbours
+    int written = 0;
+    for (int y = 8; y < 28; y++) {
+        for (int x = 0; x < 25; x++) {
+            layer->setCell(x, y, 0);
+            written++;
+        }
+    }
+    ASSERT_EQ(written, 500);
+    const RayReturn hit = Physics2D::raycast(scene.get(), Vector2(56.0f, 600.0f), Vector2(0.0f, -1.0f), 700.0f, QueryOptions());
+    ASSERT_TRUE(hit.hit);
+    EXPECT_NEAR(hit.point.y, 28.0f * 16.0f, 0.05f) << "the raycast sees the 500 new cells";
+    EXPECT_EQ(state().chunksBuilt - built, 30u) << "each touched chunk and its neighbours, once";
+    const uint64_t afterQuery = state().chunksBuilt;
+    Physics2D::raycast(scene.get(), Vector2(200.0f, 600.0f), Vector2(0.0f, -1.0f), 700.0f, QueryOptions());
+    ColliderRef2D found;
+    PhysicsQueries2D::overlapBox(scene.get(), Vector2(100.0f, 100.0f), Vector2(40.0f, 40.0f), 0.0f, found, QueryOptions());
+    Input::beginFixedStep();
+    scene->fixedUpdate(SYSTEM_DT);
+    Input::endFixedStep();
+    frame();
+    EXPECT_EQ(state().chunksBuilt, afterQuery) << "the queries, the step and the frame after it found nothing left to rebuild";
 }
 
 // #546: a Tilemap Collider 2D without a Rigidbody 2D generates nothing and says so, once

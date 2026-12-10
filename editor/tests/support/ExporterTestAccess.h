@@ -47,6 +47,14 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the shader keys an export of `project` builds (no --shader list, no Build Settings overrides)
+        static std::set<ShaderKey> resolveShaderKeys(Exporter& exporter, Project* project) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.resolveShaderKeys();
+            return exporter.config.selectedShaderKeys;
+        }
+
         // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
         static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
             exporter.project = project;

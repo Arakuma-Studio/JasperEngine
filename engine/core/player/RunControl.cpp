@@ -106,11 +106,8 @@ namespace {
     std::string describeCreation() {
         std::string out;
         if (!ShaderPool::isCreationIdle()) out = "shaders or pipelines being made";
-        if (const size_t textures = TextureDataPool::getLoadingCount()) {
-            std::string list;
-            for (const std::string& id : TextureDataPool::getLoadingIds(8)) list += (list.empty() ? "" : ", ") + id;
-            out += (out.empty() ? "" : "; ") + std::to_string(textures) + " texture load(s): " + list;
-        }
+        // (the give-up and the wait already log this whole text)
+        if (const std::string textures = TextureDataPool::describeLoading(8, false); !textures.empty()) out += (out.empty() ? "" : "; ") + textures;
         return out.empty() ? std::string("nothing named (a test probe)") : out;
     }
 

@@ -135,6 +135,7 @@
 #include <chrono>
 #include <ctime>
 #include <unordered_map>
+#include <utility>
 #include <optional>
 #include <iterator>
 #include <limits>
@@ -1625,65 +1626,83 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
 namespace {
     // An open scene's keys include what its objects were loaded with (Project::collectSceneShaderKeys),
     // which the editor's frames fill: drawn once (a Text builds its glyphs, a spline its chunks, in
-    // that update), its splines built and nothing of it loading
-    bool exportSceneSettled(const editor::SceneProject& sceneProject) {
+    // that update), its splines built and nothing of it loading. What keeps it from that ("": settled)
+    std::string exportSceneUnsettled(const editor::SceneProject& sceneProject) {
         if (sceneProject.sceneRender->getRenderSystemUpdates() == 0) {
-            return false;
+            return "not drawn yet";
         }
+        std::string out;
+        auto add = [&out](const std::string& part) { out += (out.empty() ? "" : "; ") + part; };
         Scene* scene = sceneProject.scene;
         std::shared_ptr<RenderSystem> renderSystem = scene->findSystem<RenderSystem>();
-        if (!renderSystem || !renderSystem->isAllLoaded()) {
-            return false;
+        if (!renderSystem) {
+            return "no render system";
+        }
+        if (!renderSystem->isAllLoaded()) {
+            const std::vector<std::string> waiting = renderSystem->describeNotLoaded();
+            std::string list;
+            for (size_t i = 0; i < waiting.size() && i < 8; i++) list += (i ? ", " : "") + waiting[i];
+            if (waiting.size() > 8) list += " and " + std::to_string(waiting.size() - 8) + " more";
+            add("not loaded: " + list);
         }
         if (std::shared_ptr<MeshSystem> meshSystem = scene->findSystem<MeshSystem>()) {
-            if (meshSystem->hasPendingAsyncModelLoads() || meshSystem->hasPendingFoliageUpdates()) {
-                return false;
-            }
+            if (meshSystem->hasPendingAsyncModelLoads()) add("models loading");
+            if (meshSystem->hasPendingFoliageUpdates()) add("foliage updating");
         }
         if (std::shared_ptr<UISystem> uiSystem = scene->findSystem<UISystem>(); uiSystem && uiSystem->hasPendingImages()) {
-            return false;
+            add("UI images loading");
         }
         if (std::shared_ptr<SplineSystem> splines = scene->findSystem<SplineSystem>()) {
             auto splineArray = scene->getComponentArray<SplineComponent>();
             for (size_t i = 0; i < splineArray->size(); ++i) {
                 if (splines->isRebuildPending(splineArray->getEntity(i))) {
-                    return false;
+                    add("splines rebuilding");
+                    break;
                 }
             }
         }
-        return true;
+        return out;
     }
 }
 
-// The open scenes the editor draws (the selected one, a visible tab), settled (exportSceneSettled)
+// The open scenes the editor draws (the selected one, a visible tab), settled (exportSceneUnsettled)
 // before their keys are read: an export that starts as a scene opens (a call right after the
 // editor starts) ships what one a moment later does. A scene not settled is asked for frames.
+// Where nothing draws (the command line's build and export) there is nothing to wait for: an open
+// scene's keys are what its content names, as a closed scene's are.
 void editor::Exporter::waitForDrawnScenes() {
+    if (!editor::getEditorHost().drawsScenes()) {
+        return;
+    }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (!isCancelled()) {
-        std::promise<std::string> checked;
+        std::promise<std::pair<std::string, std::string>> checked;
         auto future = checked.get_future();
         editor::getEditorHost().enqueueMainThreadTask([this, &checked]() {
-            std::string loading;
+            // the first scene not settled, and what keeps it from that
+            std::pair<std::string, std::string> loading;
             for (SceneProject& sceneProject : project->getScenes()) {
                 if (!sceneProject.opened || !sceneProject.scene || !sceneProject.sceneRender || !sceneProject.inBuild ||
                         sceneProject.playState != ScenePlayState::STOPPED ||
                         (sceneProject.id != project->getSelectedSceneId() && !sceneProject.isVisible)) {
                     continue;
                 }
-                if (!exportSceneSettled(sceneProject)) {
+                const std::string unsettled = exportSceneUnsettled(sceneProject);
+                if (!unsettled.empty()) {
                     sceneProject.needUpdateRender = true;
-                    if (loading.empty()) loading = sceneProject.name;
+                    if (loading.first.empty()) loading = {sceneProject.name, unsettled};
                 }
             }
             checked.set_value(loading);
         });
-        const std::string loading = future.get();
-        if (loading.empty()) {
+        const std::pair<std::string, std::string> loading = future.get();
+        if (loading.first.empty()) {
             return;
         }
         if (std::chrono::steady_clock::now() > deadline) {
-            Out::warning("Scene '%s' is still loading: this build's shaders are what its objects have loaded so far.", loading.c_str());
+            Out::warning("Scene '%s' was still loading after 60 s (%s): this build's shaders for it are what its content names "
+                         "and what it had loaded. Build again once the Scene view shows it whole.",
+                         loading.first.c_str(), loading.second.c_str());
             return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));

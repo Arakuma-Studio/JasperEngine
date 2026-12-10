@@ -66,7 +66,10 @@ namespace {
     // 2: .titleart documents are referrers (S80)
     // 3: HTML UI paths from the assets root, and the UI images scripts name (#261)
     // 4: .vfx Visual Effects are referrers (VFX R105)
-    constexpr int indexCacheVersion = 6;
+    // 5: inline styles, RCSS decorators, Lua paths joined from literals and runtime-built ones (#261)
+    // 6: Lua paths joined inside a call's arguments (#261)
+    // 7: runtime-built paths say whether they are broad, for Referenced Only builds (#261)
+    constexpr int indexCacheVersion = 7;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
