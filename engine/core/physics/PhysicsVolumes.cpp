@@ -45,6 +45,14 @@ namespace {
         return scene->findComponent<Transform>(entity);
     }
 
+    template<typename Array>
+    bool anyVolumeEnabled(Array& components){
+        for (size_t i = 0; i < components.size(); i++){
+            if (components.getComponentFromIndex(i).enabled) return true;
+        }
+        return false;
+    }
+
     template<typename T>
     bool volumeActive(Scene* scene, Entity entity, const T& component){
         return component.enabled && scene->isEntityActiveInHierarchy(entity);
@@ -167,6 +175,12 @@ namespace {
 #endif
 
 #ifdef JASPERENGINE_PHYSICS_2D
+    bool wakeOverlapped2D(b2ShapeId shape, void* context){
+        (void)context;
+        b2Body_SetAwake(b2Shape_GetBody(shape), true);
+        return true;
+    }
+
     Entity ownerBody2D(Scene* scene, Entity entity){
         const Rigidbody2DComponent* body = scene->findComponent<Rigidbody2DComponent>(entity);
         if (!body){
@@ -223,7 +237,8 @@ namespace {
         if (!collider){
             return false;
         }
-        std::vector<b2ContactData> contacts;
+        // kept between calls: no allocation per body per step once it has grown (main thread)
+        static std::vector<b2ContactData> contacts;
         for (const b2ShapeId& shape : collider->shapes){
             if (!b2Shape_IsValid(shape)){
                 continue;
@@ -232,7 +247,7 @@ namespace {
             if (capacity <= 0){
                 continue;
             }
-            contacts.resize((size_t)capacity);
+            if (contacts.size() < (size_t)capacity) contacts.resize((size_t)capacity);
             const int count = b2Shape_GetContactData(shape, contacts.data(), capacity);
             for (int i = 0; i < count; i++){
                 const b2ContactData& data = contacts[(size_t)i];
@@ -331,11 +346,15 @@ LaunchBodyIntegration PhysicsVolumes::bodyIntegration3D(Scene* scene, Entity bod
     integration.damping = LaunchDamping::JOLT;
     std::shared_ptr<PhysicsSystem> physics = scene ? scene->getSystem<PhysicsSystem>() : nullptr;
     gravity = physics ? physics->getGravity3D() : Vector3(0.0f, -9.81f, 0.0f);
-    const RigidbodyComponent* component = (scene && body != NULL_ENTITY) ? scene->findComponent<RigidbodyComponent>(body) : nullptr;
-    if (component){
-        gravity = gravity * component->gravityFactor;
-        integration.drag = std::max(0.0f, component->linearDamping);
+    if (physics){
+        // Jolt integrates gravity and damping once per collision step
+        integration.subSteps = std::max(1, physics->getWorldSettings3D().collisionSteps);
     }
+    static const RigidbodyComponent defaults;
+    const RigidbodyComponent* found = (scene && body != NULL_ENTITY) ? scene->findComponent<RigidbodyComponent>(body) : nullptr;
+    const RigidbodyComponent& component = found ? *found : defaults;
+    gravity = gravity * component.gravityFactor;
+    integration.drag = std::max(0.0f, component.linearDamping);
     return integration;
 }
 
@@ -353,12 +372,11 @@ LaunchBodyIntegration PhysicsVolumes::bodyIntegration2D(Scene* scene, Entity bod
         integration.subSteps = std::max(1, physics->getSubSteps2D());
 #endif
     }
-    const Rigidbody2DComponent* component = (scene && body != NULL_ENTITY) ? scene->findComponent<Rigidbody2DComponent>(body) : nullptr;
-    float scale = 1.0f;
-    if (component){
-        scale = component->gravityScale;
-        integration.drag = std::max(0.0f, component->linearDamping);
-    }
+    static const Rigidbody2DComponent defaults;
+    const Rigidbody2DComponent* found = (scene && body != NULL_ENTITY) ? scene->findComponent<Rigidbody2DComponent>(body) : nullptr;
+    const Rigidbody2DComponent& component = found ? *found : defaults;
+    const float scale = component.gravityScale;
+    integration.drag = std::max(0.0f, component.linearDamping);
     gravity = Vector3(gravity2D.x * pointsPerMeter * scale, gravity2D.y * pointsPerMeter * scale, 0.0f);
     return integration;
 }
@@ -388,16 +406,16 @@ bool PhysicsVolumes::padThrow(Scene* scene, Entity pad, bool is2D, LaunchSolutio
         if (!component || !targetPoint3D(scene, pad, *component, target)){
             return false;
         }
-        bodyIntegration3D(scene, NULL_ENTITY, gravity);
         options = padOptions(component->mode, component->flightTime, component->speed);
+        bodyIntegration3D(scene, NULL_ENTITY, gravity).apply(options);
         from = pose.position;
     }else{
         const LaunchPad2DComponent* component = scene->findComponent<LaunchPad2DComponent>(pad);
         if (!component || !targetPoint2D(scene, pad, *component, target)){
             return false;
         }
-        bodyIntegration2D(scene, NULL_ENTITY, gravity);
         options = padOptions(component->mode, component->flightTime, component->speed);
+        bodyIntegration2D(scene, NULL_ENTITY, gravity).apply(options);
         from = Vector3(pose.position.x, pose.position.y, 0.0f);
     }
     if (LaunchSolver::invalidOptions(options)){
@@ -592,8 +610,18 @@ void PhysicsVolumes::checkListenerBits3D(){
     auto check = [this](Entity entity){
         const Entity owner = ownerBody3D(scene, entity);
         const RigidbodyComponent* body = owner != NULL_ENTITY ? scene->findComponent<RigidbodyComponent>(owner) : nullptr;
-        if (body && ((body->listenerMask ^ listenerBits3D(owner)) & PhysicsCallbacks::VOLUME_3D)){
+        if (!body){
+            return;
+        }
+        const uint16_t wanted = listenerBits3D(owner);
+        if ((body->listenerMask ^ wanted) & PhysicsCallbacks::VOLUME_3D){
             physics->markListenerMasksDirty();
+            // switched on: what sleeps in it wakes, so the backend reports its pair (a sleeping body
+            // makes no contact)
+            JPH::BodyInterface& bodies = physics->getBodyInterface3D();
+            if ((wanted & PhysicsCallbacks::VOLUME_3D) && !body->body.IsInvalid() && bodies.IsAdded(body->body)){
+                bodies.ActivateBodiesInAABox(bodies.GetTransformedShape(body->body).GetWorldSpaceBounds(), {}, {});
+            }
         }
     };
     auto pads = scene->getComponentArray<LaunchPadComponent>();
@@ -624,16 +652,18 @@ void PhysicsVolumes::launchPads3D(){
         const Transform* transform = scene->findComponent<Transform>(entity);
         {
             Vector3 gravity;
-            const LaunchBodyIntegration integration = bodyIntegration3D(scene, NULL_ENTITY, gravity);
             LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
-            options.timeStep = integration.timeStep;
+            bodyIntegration3D(scene, NULL_ENTITY, gravity).apply(options);
             const LaunchSolution solution = LaunchSolver::solve(transform ? transform->worldPosition : target, target, gravity, options);
             pad.runtime.solved = true;
-            pad.runtime.reachable = solution.reachable;
             pad.runtime.targetPoint = target;
             pad.runtime.velocity = solution.velocity;
             pad.runtime.flightTime = solution.flightTime;
-            pad.runtime.minSpeed = solution.minSpeed;
+            // once it threw something, reach is what the last body got (its own damping)
+            if (pad.runtime.launches == 0){
+                pad.runtime.reachable = solution.reachable;
+                pad.runtime.minSpeed = solution.minSpeed;
+            }
         }
 
         touching3D(scene, physics->getContactTracker3D(), entity, touches);
@@ -655,11 +685,8 @@ void PhysicsVolumes::launchPads3D(){
                 continue;
             }
             Vector3 gravity;
-            const LaunchBodyIntegration integration = bodyIntegration3D(scene, touch.body, gravity);
             LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
-            options.drag = integration.drag;
-            options.timeStep = integration.timeStep;
-            options.damping = integration.damping;
+            bodyIntegration3D(scene, touch.body, gravity).apply(options);
             const Vector3 from = volumeFromJolt(JPH::Vec3(bodies.GetCenterOfMassPosition(body->body)));
             const LaunchSolution solution = LaunchSolver::solve(from, target, gravity, options);
             bodies.SetLinearVelocity(body->body, volumeToJolt(solution.velocity));
@@ -667,6 +694,9 @@ void PhysicsVolumes::launchPads3D(){
             pad.runtime.launchedAt[touch.body] = clock3D;
             pad.runtime.lastLaunched = touch.body;
             pad.runtime.launches++;
+            // the readout says what this body got (its own damping), not the default body's
+            pad.runtime.reachable = solution.reachable;
+            pad.runtime.minSpeed = solution.minSpeed;
             if (!solution.reachable && !pad.runtime.warned){
                 pad.runtime.warned = true;
                 Log::warn("Launch Pad '%s': the target is out of reach at speed %g, needs at least %g", scene->getEntityName(entity).c_str(),
@@ -801,9 +831,10 @@ void PhysicsVolumes::characters3D(float dt){
     if (controllers->size() == 0 || !physics->characters3D){
         return;
     }
-    const bool anyPads = scene->getComponentArray<LaunchPadComponent>()->size() > 0;
-    const bool anyEffectors = scene->getComponentArray<AreaEffectorComponent>()->size() > 0 ||
-                              scene->getComponentArray<SurfaceEffectorComponent>()->size() > 0;
+    // enabled ones only: a switched-off pad or effector costs the characters no overlap
+    const bool anyPads = anyVolumeEnabled(*scene->getComponentArray<LaunchPadComponent>());
+    const bool anyEffectors = anyVolumeEnabled(*scene->getComponentArray<AreaEffectorComponent>()) ||
+                              anyVolumeEnabled(*scene->getComponentArray<SurfaceEffectorComponent>());
     std::vector<std::pair<Entity, int>> hits;
     std::vector<Entity> owners;
     for (size_t i = 0; i < controllers->size(); i++){
@@ -869,21 +900,31 @@ void PhysicsVolumes::characters3D(float dt){
             }
         }
         // a belt under it
-        if (effectors && controller.isGrounded && controller.groundEntity != NULL_ENTITY && scene->isEntityCreated(controller.groundEntity)){
-            SurfaceEffectorComponent* surface = scene->findComponent<SurfaceEffectorComponent>(controller.groundEntity);
-            if (surface && volumeActive(scene, controller.groundEntity, *surface) && (!surface->useColliderMask || layerIn(surface->colliderMask, layer))){
-                const Transform* transform = physicsVolumeTransform(scene, physics, controller.groundEntity);
+        // (on the ground body, or on a GameObject whose collider is attached to it and touches the capsule)
+        Entity beltEntity = controller.groundEntity;
+        if (effectors && beltEntity != NULL_ENTITY && !scene->findComponent<SurfaceEffectorComponent>(beltEntity)){
+            for (const Entity owner : owners){
+                if (scene->findComponent<SurfaceEffectorComponent>(owner) && ownerBody3D(scene, owner) == controller.groundEntity){
+                    beltEntity = owner;
+                    break;
+                }
+            }
+        }
+        if (effectors && controller.isGrounded && beltEntity != NULL_ENTITY && scene->isEntityCreated(beltEntity)){
+            SurfaceEffectorComponent* surface = scene->findComponent<SurfaceEffectorComponent>(beltEntity);
+            if (surface && volumeActive(scene, beltEntity, *surface) && (!surface->useColliderMask || layerIn(surface->colliderMask, layer))){
+                const Transform* transform = physicsVolumeTransform(scene, physics, beltEntity);
                 const Vector3 belt = transform ? transform->worldRotation * surface->direction : surface->direction;
                 const Vector3 normal = controller.groundNormal.length() > 0.0f ? controller.groundNormal.normalized() : Vector3(0.0f, 1.0f, 0.0f);
                 Vector3 tangent = belt - normal * belt.dotProduct(normal);
                 const float length = tangent.length();
                 if (length > 1.0e-4f){
                     tangent = tangent * (1.0f / length);
-                    const float target = surface->speed + surface->speedVariation * variation(steps3D, entity, controller.groundEntity);
+                    const float target = surface->speed + surface->speedVariation * variation(steps3D, entity, beltEntity);
                     const float change = (target - controller.externalVelocity.dotProduct(tangent)) * std::clamp(surface->forceScale, 0.0f, 1.0f);
                     controller.externalVelocity += tangent * change;
                     controller.effected = true;
-                    addActing(acting3D, entity, controller.groundEntity, surface->runtime);
+                    addActing(acting3D, entity, beltEntity, surface->runtime);
                 }
             }
         }
@@ -920,8 +961,17 @@ void PhysicsVolumes::checkListenerBits2D(){
     auto check = [this](Entity entity){
         const Entity owner = ownerBody2D(scene, entity);
         const Rigidbody2DComponent* body = owner != NULL_ENTITY ? scene->findComponent<Rigidbody2DComponent>(owner) : nullptr;
-        if (body && ((body->listenerMask ^ listenerBits2D(owner)) & PhysicsCallbacks::VOLUME_2D)){
+        if (!body){
+            return;
+        }
+        const uint16_t wanted = listenerBits2D(owner);
+        if ((body->listenerMask ^ wanted) & PhysicsCallbacks::VOLUME_2D){
             physics->markListenerMasksDirty();
+            // switched on: what sleeps in it wakes (as in 3D)
+            if ((wanted & PhysicsCallbacks::VOLUME_2D) && b2Body_IsValid(body->body)){
+                const b2AABB box = b2Body_ComputeAABB(body->body);
+                b2World_OverlapAABB(physics->world2D, box, b2DefaultQueryFilter(), wakeOverlapped2D, nullptr);
+            }
         }
     };
     auto pads = scene->getComponentArray<LaunchPad2DComponent>();
@@ -950,20 +1000,20 @@ void PhysicsVolumes::launchPads2D(){
         }
         {
             Vector3 gravity;
-            const LaunchBodyIntegration integration = bodyIntegration2D(scene, NULL_ENTITY, gravity);
             LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
-            options.timeStep = integration.timeStep;
-            options.subSteps = integration.subSteps;
-            options.damping = integration.damping;
+            bodyIntegration2D(scene, NULL_ENTITY, gravity).apply(options);
             const Transform* transform = scene->findComponent<Transform>(entity);
             const Vector3 from = transform ? Vector3(transform->worldPosition.x, transform->worldPosition.y, 0.0f) : target;
             const LaunchSolution solution = LaunchSolver::solve(from, target, gravity, options);
             pad.runtime.solved = true;
-            pad.runtime.reachable = solution.reachable;
             pad.runtime.targetPoint = target;
             pad.runtime.velocity = solution.velocity;
             pad.runtime.flightTime = solution.flightTime;
-            pad.runtime.minSpeed = solution.minSpeed;
+            // once it threw something, reach is what the last body got (its own damping)
+            if (pad.runtime.launches == 0){
+                pad.runtime.reachable = solution.reachable;
+                pad.runtime.minSpeed = solution.minSpeed;
+            }
         }
 
         touching2D(scene, physics->getContactTracker2D(), entity, touches);
@@ -985,12 +1035,8 @@ void PhysicsVolumes::launchPads2D(){
                 continue;
             }
             Vector3 gravity;
-            const LaunchBodyIntegration integration = bodyIntegration2D(scene, touch.body, gravity);
             LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
-            options.drag = integration.drag;
-            options.timeStep = integration.timeStep;
-            options.subSteps = integration.subSteps;
-            options.damping = integration.damping;
+            bodyIntegration2D(scene, touch.body, gravity).apply(options);
             const b2Vec2 center = b2Body_GetWorldCenterOfMass(body->body);
             const Vector3 from(center.x * pointsPerMeter, center.y * pointsPerMeter, 0.0f);
             const LaunchSolution solution = LaunchSolver::solve(from, target, gravity, options);
@@ -999,6 +1045,8 @@ void PhysicsVolumes::launchPads2D(){
             pad.runtime.launchedAt[touch.body] = clock2D;
             pad.runtime.lastLaunched = touch.body;
             pad.runtime.launches++;
+            pad.runtime.reachable = solution.reachable;
+            pad.runtime.minSpeed = solution.minSpeed;
             if (!solution.reachable && !pad.runtime.warned){
                 pad.runtime.warned = true;
                 Log::warn("Launch Pad 2D '%s': the target is out of reach at speed %g, needs at least %g", scene->getEntityName(entity).c_str(),
@@ -1135,9 +1183,9 @@ void PhysicsVolumes::characters2D(float dt){
         return;
     }
     const float pointsPerMeter = physics->getPointsToMeterScale2D();
-    const bool anyPads = scene->getComponentArray<LaunchPad2DComponent>()->size() > 0;
-    const bool anyEffectors = scene->getComponentArray<AreaEffector2DComponent>()->size() > 0 ||
-                              scene->getComponentArray<SurfaceEffector2DComponent>()->size() > 0;
+    const bool anyPads = anyVolumeEnabled(*scene->getComponentArray<LaunchPad2DComponent>());
+    const bool anyEffectors = anyVolumeEnabled(*scene->getComponentArray<AreaEffector2DComponent>()) ||
+                              anyVolumeEnabled(*scene->getComponentArray<SurfaceEffector2DComponent>());
     std::vector<std::pair<Entity, int>> hits;
     std::vector<Entity> owners;
     for (size_t i = 0; i < controllers->size(); i++){
@@ -1206,19 +1254,28 @@ void PhysicsVolumes::characters2D(float dt){
                 }
             }
         }
-        if (effectors && controller.isGrounded && controller.groundEntity != NULL_ENTITY && scene->isEntityCreated(controller.groundEntity)){
-            SurfaceEffector2DComponent* surface = scene->findComponent<SurfaceEffector2DComponent>(controller.groundEntity);
-            if (surface && volumeActive(scene, controller.groundEntity, *surface) && (!surface->useColliderMask || layerIn(surface->colliderMask, layer))){
+        Entity beltEntity = controller.groundEntity;
+        if (effectors && beltEntity != NULL_ENTITY && !scene->findComponent<SurfaceEffector2DComponent>(beltEntity)){
+            for (const Entity owner : owners){
+                if (scene->findComponent<SurfaceEffector2DComponent>(owner) && ownerBody2D(scene, owner) == controller.groundEntity){
+                    beltEntity = owner;
+                    break;
+                }
+            }
+        }
+        if (effectors && controller.isGrounded && beltEntity != NULL_ENTITY && scene->isEntityCreated(beltEntity)){
+            SurfaceEffector2DComponent* surface = scene->findComponent<SurfaceEffector2DComponent>(beltEntity);
+            if (surface && volumeActive(scene, beltEntity, *surface) && (!surface->useColliderMask || layerIn(surface->colliderMask, layer))){
                 Vector2 normal = controller.groundNormal;
                 const float length = normal.length();
                 normal = length > 0.0f ? normal * (1.0f / length) : Vector2(0.0f, 1.0f);
                 const Vector2 tangent(normal.y, -normal.x);
-                const float target = surface->speed + surface->speedVariation * variation(steps2D, entity, controller.groundEntity);
+                const float target = surface->speed + surface->speedVariation * variation(steps2D, entity, beltEntity);
                 const float along = controller.externalVelocity.x * tangent.x + controller.externalVelocity.y * tangent.y;
                 const float change = (target - along) * std::clamp(surface->forceScale, 0.0f, 1.0f);
                 controller.externalVelocity = controller.externalVelocity + tangent * change;
                 controller.effected = true;
-                addActing(acting2D, entity, controller.groundEntity, surface->runtime);
+                addActing(acting2D, entity, beltEntity, surface->runtime);
             }
         }
     }

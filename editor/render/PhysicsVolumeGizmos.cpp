@@ -60,18 +60,15 @@ namespace {
             return;
         }
         Vector3 gravity;
-        if (is2D){
-            PhysicsVolumes::bodyIntegration2D(scene, NULL_ENTITY, gravity);
-        }else{
-            PhysicsVolumes::bodyIntegration3D(scene, NULL_ENTITY, gravity);
-        }
+        const LaunchBodyIntegration integration = is2D ? PhysicsVolumes::bodyIntegration2D(scene, NULL_ENTITY, gravity)
+                                                       : PhysicsVolumes::bodyIntegration3D(scene, NULL_ENTITY, gravity);
         const Vector4 color = gizmoFaded(!enabled ? GIZMO_DISABLED : (solution.reachable ? GIZMO_REACH : GIZMO_OUT_OF_REACH), highlighted);
         // the analytic arc (no collisions: query_physics mode trajectory has them)
         const int segments = 48;
         const float duration = solution.flightTime > 0.0f ? solution.flightTime : 1.0f;
         Vector3 previous = from;
         for (int i = 1; i <= segments; i++){
-            const Vector3 point = LaunchSolver::positionAt(from, solution.velocity, gravity, 0.0f, duration * (float)i / (float)segments);
+            const Vector3 point = LaunchSolver::positionAt(from, solution.velocity, gravity, integration.drag, duration * (float)i / (float)segments);
             line(previous, point, color);
             previous = point;
         }

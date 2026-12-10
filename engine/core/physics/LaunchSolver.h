@@ -12,7 +12,10 @@
 //   max(0, 1 - c h) (Jolt) or 1 / (1 + c h) (Box2D).
 // - Fixed Speed picks the flight time on the continuous arc (closed form without drag, a search
 //   with it); discrete mode then rounds it to whole steps, so its speed is the step-rounded one.
-// - predict: the points of the discrete arc, one per timeStep, the step widened to fit maxPoints.
+// - predict: the points of the discrete arc, one per timeStep, the step widened to fit maxPoints
+//   (the span then rounded up to whole widened steps, so every segment lasts one).
+// - Fixed Speed's high arc is capped at maxFlightTime: a speed above what that flight needs throws
+//   on the capped flight, at its own (lower) speed.
 // - Pure and allocation-free but for predict's output; any thread. 2D callers pass z = 0.
 
 #ifndef LAUNCH_SOLVER_H

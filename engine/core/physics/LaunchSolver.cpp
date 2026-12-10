@@ -243,8 +243,10 @@ LaunchSolution LaunchSolver::solve(const Vector3& fromIn, const Vector3& toIn, c
 
     // the integrator's steps: a whole number of them, the velocity that lands exactly
     if (options.timeStep > 0.0f && solution.reachable){
-        const double h = (double)options.timeStep / (double)std::max(1, options.subSteps);
-        const long steps = std::max(1L, std::lround(flight / h));
+        // whole fixed steps (each of subSteps integrations): the landing falls on a step's end
+        const int subSteps = std::max(1, options.subSteps);
+        const double h = (double)options.timeStep / (double)subSteps;
+        const long steps = std::max(1L, std::lround(flight / (double)options.timeStep)) * (long)subSteps;
         double a, b;
         discreteCoefficients(c, h, options.damping, steps, a, b);
         if (a > 0.0){
@@ -268,10 +270,12 @@ float LaunchSolver::predict(const Vector3& position, const Vector3& velocityIn, 
     const double c = std::max(0.0f, options.drag);
     const double d = options.damping == LaunchDamping::JOLT ? std::max(0.0, 1.0 - c * h) : 1.0 / (1.0 + c * h);
     const double e = options.damping == LaunchDamping::JOLT ? d : 1.0;
-    const long steps = std::max(1L, (long)std::ceil(std::max(0.0f, options.maxTime) / timeStep - 1.0e-9));
+    long steps = std::max(1L, (long)std::ceil(std::max(0.0f, options.maxTime) / timeStep - 1.0e-9));
     const size_t maxPoints = std::max<size_t>(2, options.maxPoints);
-    // every `stride` steps a point, so at most maxPoints (point 0 included)
+    // every `stride` steps a point, so at most maxPoints (point 0 included); the span rounded up
+    // to whole strides, so every segment lasts the returned step (a sweep times its hits by it)
     const long stride = std::max(1L, (long)((steps + (long)maxPoints - 2) / (long)(maxPoints - 1)));
+    steps = ((steps + stride - 1) / stride) * stride;
 
     LaunchVec x(position);
     LaunchVec v(velocityIn);

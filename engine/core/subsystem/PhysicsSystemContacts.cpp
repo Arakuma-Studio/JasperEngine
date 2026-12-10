@@ -9,6 +9,7 @@
 #include "PhysicsSystem.h"
 #include "physics/AttachedColliders.h"
 #include "physics/PhysicsVolumes.h"
+#include "component/EffectorComponents.h"
 #include "subsystem/AudioSystem.h"
 #include "audio/AudioMarkers.h"
 #include "component/CharacterControllerComponent.h"
@@ -1036,8 +1037,8 @@ void PhysicsSystem::processContacts3D(){
         addManifold(data[(size_t)found->second.data], raw, pairKey.a == key1);
         data[(size_t)found->second.data].volume |= ((raw.mask1 | raw.mask2) & PhysicsCallbacks::VOLUME_3D) != 0;
     }
-    // the Surface Effectors' tangents come from these, before the next step
-    for (const auto& [key, current] : now){
+    // the Surface Effectors' tangents come from these, before the next step (none: no loop)
+    if (scene->getComponentArray<SurfaceEffectorComponent>()->size() > 0) for (const auto& [key, current] : now){
         if (current.data >= 0 && data[(size_t)current.data].volume && !current.trigger){
             volumes->recordNormal3D(key, data[(size_t)current.data].normalAB);
         }

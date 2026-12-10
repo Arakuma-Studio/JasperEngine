@@ -49,6 +49,19 @@ namespace jasperengine{
         float timeStep = 0.0f;
         int subSteps = 1;
         LaunchDamping damping = LaunchDamping::JOLT;
+
+        void apply(LaunchOptions& options) const{
+            options.drag = drag;
+            options.timeStep = timeStep;
+            options.subSteps = subSteps;
+            options.damping = damping;
+        }
+        void apply(TrajectoryOptions& options) const{
+            options.drag = drag;
+            options.timeStep = timeStep;
+            options.subSteps = subSteps;
+            options.damping = damping;
+        }
     };
 
     class JASPERENGINE_API PhysicsVolumes{
@@ -75,7 +88,9 @@ namespace jasperengine{
         void clear();
 
         // A body's gravity (the world's times its gravity factor or scale; 2D in points / s^2)
-        // and its integration (linear damping, the fixed step, sub-steps)
+        // and its integration (linear damping, the fixed step, Jolt's collision steps or Box2D's
+        // sub-steps). NULL_ENTITY: a default Rigidbody's, what the pad's own solve, the Inspector,
+        // its Fix and query_physics promise
         static LaunchBodyIntegration bodyIntegration3D(Scene* scene, Entity body, Vector3& gravity);
         static LaunchBodyIntegration bodyIntegration2D(Scene* scene, Entity body, Vector3& gravity);
         // A pad's target point in world space (2D: points, z 0); false when it cannot be placed

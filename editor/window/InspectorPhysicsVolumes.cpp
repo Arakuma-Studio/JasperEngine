@@ -54,8 +54,11 @@ void editor::InspectorWindow::drawPhysicsVolumeNotes(ComponentType cpType, Scene
     }
     Scene* scene = sceneProject->scene;
     for (Entity entity : entities){
-        const bool hasBody = is3D ? scene->findComponent<RigidbodyComponent>(entity) != nullptr : scene->findComponent<Rigidbody2DComponent>(entity) != nullptr;
-        if (!hasBody){
+        // a body with a collider of its own (or attached to a parent's)
+        const RigidbodyComponent* body3D = is3D ? scene->findComponent<RigidbodyComponent>(entity) : nullptr;
+        const Rigidbody2DComponent* body2D = is3D ? nullptr : scene->findComponent<Rigidbody2DComponent>(entity);
+        const bool hasColliders = body3D ? !body3D->colliders.empty() : (body2D && !body2D->colliders.empty());
+        if (!hasColliders){
             volumeWarning(is3D ? "It acts through its GameObject's colliders: add a Rigidbody with a trigger or solid collider (edit_colliders)."
                                : "It acts through its GameObject's colliders: add a Rigidbody 2D with a sensor or solid collider (edit_colliders).");
             break;
