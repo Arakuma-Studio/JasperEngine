@@ -290,6 +290,10 @@ namespace {
         void other(){
             if (!frames.empty() && frames.back() == Frame::ReachItem) reachParts = 100;   // the entry is dropped
         }
+        void boolean(bool value){
+            other();
+            if (!frames.empty() && frames.back() == Frame::RuntimeItem && pending == "broad") runtime.broad = value;
+        }
         void string(std::string& value){
             const Frame top = frames.empty() ? Frame::Skip : frames.back();
             if (top == Frame::Top){
@@ -314,6 +318,9 @@ namespace {
             } else if (top == Frame::BudgetItem){
                 if (pending == "platform") budget.platform = std::move(value);
                 else if (pending == "category") budget.category = std::move(value);
+            } else if (top == Frame::RuntimeItem){
+                if (pending == "script") runtime.script = std::move(value);
+                else if (pending == "pattern") runtime.pattern = std::move(value);
             } else if (top == Frame::StrippedItem){
                 if (pending == "path") strippedItem.path = std::move(value);
                 else if (pending == "reason") strippedItem.reason = std::move(value);
@@ -339,6 +346,7 @@ namespace {
             else if (top == Frame::LeftList){ next = Frame::LeftItem; left = BuildReportLeftOut(); }
             else if (top == Frame::BudgetList){ next = Frame::BudgetItem; budget = BuildReportBudget(); }
             else if (top == Frame::StrippedList){ next = Frame::StrippedItem; strippedItem = BuildReportStripped(); }
+            else if (top == Frame::RuntimeList){ next = Frame::RuntimeItem; runtime = BuildReportRuntimeKept(); }
             else if (top == Frame::UnbakedList){ next = Frame::UnbakedItem; unbaked = BuildReportUnbakedLight(); }
             if (next == Frame::Skip) return false;
             frames.push_back(next);
@@ -358,6 +366,8 @@ namespace {
                 report.budgets.push_back(std::move(budget));
             } else if (top == Frame::StrippedItem){
                 report.stripped.push_back(std::move(strippedItem));
+            } else if (top == Frame::RuntimeItem){
+                report.runtimeKept.push_back(std::move(runtime));
             } else if (top == Frame::UnbakedItem){
                 report.lightsWithoutBakedData.push_back(std::move(unbaked));
             }
@@ -370,6 +380,7 @@ namespace {
             else if (top == Frame::Top && pending == "left_out" && !comparisonOnly) next = Frame::LeftList;
             else if (top == Frame::Top && pending == "budgets" && !comparisonOnly) next = Frame::BudgetList;
             else if (top == Frame::Top && pending == "stripped" && !comparisonOnly) next = Frame::StrippedList;
+            else if (top == Frame::Top && pending == "runtime_paths_kept" && !comparisonOnly) next = Frame::RuntimeList;
             else if (top == Frame::Top && pending == "lights_without_baked_data" && !comparisonOnly) next = Frame::UnbakedList;
             else if (top == Frame::ReachAssets){ next = Frame::ReachItem; reachAsset = std::move(pending); reachParts = 0; }
             if (next == Frame::Skip) return false;
@@ -406,6 +417,10 @@ namespace {
                 else if (pending == "bytes") budget.bytes = value;
             } else if (top == Frame::StrippedItem){
                 if (pending == "bytes") strippedItem.bytes = value;
+            } else if (top == Frame::RuntimeItem){
+                if (pending == "bytes") runtime.bytes = value;
+                else if (pending == "count") runtime.count = value;
+                else if (pending == "line") runtime.line = (uint32_t)value;
             } else if (top == Frame::UnbakedItem){
                 if (pending == "entity") unbaked.entity = value;
             } else if (top == Frame::ReachItem){
@@ -414,7 +429,7 @@ namespace {
         }
 
     private:
-        enum class Frame { Top, Categories, FileList, FileItem, LeftList, LeftItem, Reach, ReachAssets, ReachItem, BudgetList, BudgetItem, StrippedList, StrippedItem, UnbakedList, UnbakedItem, Skip };
+        enum class Frame { Top, Categories, FileList, FileItem, LeftList, LeftItem, Reach, ReachAssets, ReachItem, BudgetList, BudgetItem, StrippedList, StrippedItem, RuntimeList, RuntimeItem, UnbakedList, UnbakedItem, Skip };
 
         BuildReport& report;
         bool comparisonOnly = false;
@@ -428,6 +443,7 @@ namespace {
         BuildReportLeftOut left;
         BuildReportBudget budget;
         BuildReportStripped strippedItem;
+        BuildReportRuntimeKept runtime;
         BuildReportUnbakedLight unbaked;
         std::string reachAsset;
         std::string reachPart[4];
@@ -618,8 +634,8 @@ namespace {
                     if (!string()) return false;
                     reader.string(buffer);
                     return true;
-                case 't': reader.other(); return literal("true", 4);
-                case 'f': reader.other(); return literal("false", 5);
+                case 't': reader.boolean(true); return literal("true", 4);
+                case 'f': reader.boolean(false); return literal("false", 5);
                 case 'n': reader.other(); return literal("null", 4);
                 default: return number();
             }
@@ -737,6 +753,21 @@ std::string BuildReport::toText() const{
             }
             w.close(1, '}');
         }
+    }
+    // what runtime-built paths kept (absent when none: a report as it was)
+    if (!runtimeKept.empty()){
+        w.key("runtime_paths_kept", 1, first);
+        w.lines(runtimeKept, [&w](const BuildReportRuntimeKept& item){
+            bool member = true;
+            w.out += '{';
+            w.member("broad", member); w.out += item.broad ? "true" : "false";
+            w.member("bytes", member); w.number(item.bytes);
+            w.member("count", member); w.number(item.count);
+            w.member("line", member); w.number(item.line);
+            w.member("pattern", member); w.string(item.pattern);
+            w.member("script", member); w.string(item.script);
+            w.out += '}';
+        });
     }
     // absent when the build was not signed, so an unsigned build's report is as it was
     if (!signing.empty()){

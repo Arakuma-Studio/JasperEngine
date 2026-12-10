@@ -1614,6 +1614,8 @@ void Engine::updateGpuCreation(){
     drawSemaphore.acquire();
     SystemRender::updateGpuCreation();
     ShaderWarmup::update();
+    // a slow creation says how far it is (nothing per shader, nothing when it is quick)
+    ShaderPool::updateCreationProgress(getSystemTime());
     drawSemaphore.release();
 }
 

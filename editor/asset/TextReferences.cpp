@@ -536,6 +536,22 @@ std::vector<LuaConcatenation> TextReferences::scanLuaConcatenations(const std::s
         return false;
     };
 
+    // the call each token is an argument of (its name as written, "" outside any call)
+    std::vector<std::string> enclosing(tokens.size());
+    {
+        std::vector<std::string> calls;
+        for (size_t i = 0; i < tokens.size(); i++) {
+            enclosing[i] = calls.empty() ? std::string() : calls.back();
+            if (isConcatOther(tokens, i, "(")) calls.push_back(i > 0 && tokens[i - 1].kind == ConcatToken::Name ? tokens[i - 1].text : std::string());
+            else if (isConcatOther(tokens, i, ")") && !calls.empty()) calls.pop_back();
+        }
+    }
+    // tokens [first, end) are one whole argument of the call around them
+    auto wholeArgument = [&](size_t first, size_t end) {
+        return first > 0 && (isConcatOther(tokens, first - 1, "(") || isConcatOther(tokens, first - 1, ",")) &&
+               (isConcatOther(tokens, end, ")") || isConcatOther(tokens, end, ",")) && !enclosing[first].empty();
+    };
+
     std::vector<LuaConcatenation> found;
     for (size_t i = 0; i < tokens.size();) {
         LuaConcatenation chain;
@@ -552,7 +568,18 @@ std::vector<LuaConcatenation> TextReferences::scanLuaConcatenations(const std::s
             at++;
         }
         const size_t parts = chain.parts.size();
-        if (parts >= 2 && literal) found.push_back(std::move(chain));
+        if (parts >= 2 && literal) {
+            // the calls it is handed to: as an argument, or through a local assigned it once
+            if (wholeArgument(i, at)) chain.callees.push_back(enclosing[i]);
+            if (i >= 3 && isConcatOther(tokens, i - 1, "=") && tokens[i - 2].kind == ConcatToken::Name && tokens[i - 3].kind == ConcatToken::Name &&
+                    tokens[i - 3].text == "local" && assignments[tokens[i - 2].text] == 1) {
+                for (size_t j = 0; j < tokens.size(); j++) {
+                    if (j != i - 2 && tokens[j].kind == ConcatToken::Name && tokens[j].text == tokens[i - 2].text && wholeArgument(j, j + 1))
+                        chain.callees.push_back(enclosing[j]);
+                }
+            }
+            found.push_back(std::move(chain));
+        }
         // (a lone operand, a call say, is stepped into: a chain may be one of its arguments)
         i = parts >= 2 ? std::max(at, i + 1) : i + 1;
     }

@@ -103,6 +103,7 @@ void PhysicsSystem::rescaleBodies2D(float pointsPerMeter){
         const bool followingRotation = before.followingRotation;
         const bool followReached = before.followReached;
         const b2Vec2 followedLinearVelocity = before.followedLinearVelocity;
+        const b2Vec2 followedTurnVelocity = before.followedTurnVelocity;
         const b2Vec2 preStepLinearVelocity = before.preStepLinearVelocity;
 
         // its shapes, mass and joints in metres of the new scale (the joints, which went with
@@ -129,6 +130,7 @@ void PhysicsSystem::rescaleBodies2D(float pointsPerMeter){
         body.followingRotation = followingRotation;
         body.followReached = followReached;
         body.followedLinearVelocity = b2MulSV(ratio, followedLinearVelocity);
+        body.followedTurnVelocity = b2MulSV(ratio, followedTurnVelocity);
         body.preStepLinearVelocity = b2MulSV(ratio, preStepLinearVelocity);
     }
 }
