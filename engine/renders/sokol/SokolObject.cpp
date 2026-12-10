@@ -646,7 +646,25 @@ void SokolObject::addAttribute(int slot, BufferRender* buffer, unsigned int elem
             attrOffset = 0;
         }
         
-        const BufferInfo info{vbuf.id, bufferOffset, stride, perInstance};
+        BufferInfo info{vbuf.id, bufferOffset, stride, perInstance};
+        sg_pipeline_desc& desc = loadingDesc();
+        // An attribute at offset 0 of a slot another attribute already reads at offset 0 (equal
+        // bytes shared by content, one zero buffer feeding several unfed inputs, two glTF
+        // attributes of one accessor) binds the buffer again in a slot of its own: when every
+        // offset of a pipeline is 0, sokol lays a slot's attributes out one after the other, and
+        // the second read the next vertex's bytes, past the buffer at the last vertex
+        for (auto found = bufferToBindSlot.find(info); attrOffset == 0 && found != bufferToBindSlot.end() && bindSlotIndex < SG_MAX_VERTEXBUFFER_BINDSLOTS;
+             found = bufferToBindSlot.find(info)){
+            bool taken = false;
+            for (int other = 0; other < SG_MAX_VERTEX_ATTRIBUTES && !taken; other++){
+                const sg_vertex_attr_state& attr = desc.layout.attrs[other];
+                taken = other != slot && attr.format != SG_VERTEXFORMAT_INVALID && attr.buffer_index == (int)found->second &&
+                        attr.offset == (int)attrOffset;
+            }
+            if (!taken)
+                break;
+            info.copy++;
+        }
         if (bufferToBindSlot.count(info) == 0){
             bind.vertex_buffers[bindSlotIndex] = vbuf;
             bind.vertex_buffer_offsets[bindSlotIndex] = bufferOffset;
@@ -665,7 +683,6 @@ void SokolObject::addAttribute(int slot, BufferRender* buffer, unsigned int elem
         if (perInstance && slot >= 0 && slot < 64)
             perInstanceInputs |= (uint64_t)1 << slot;
 
-        sg_pipeline_desc& desc = loadingDesc();
         desc.layout.attrs[slot].buffer_index = indexBuf;
         desc.layout.attrs[slot].offset = attrOffset;
         desc.layout.attrs[slot].format = getVertexFormat(elements, dataType, normalized);
