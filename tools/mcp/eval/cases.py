@@ -9539,6 +9539,98 @@ CASES = [
                                      "build_project"]},
         "max_turns": 12,
     },
+    # ---- content-bundles R44: a bundle's export is build_project bundle, not a build of the whole game
+    {
+        "id": "guard_bundle_export",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): build_project bundle exports a bundle as a .jbundle file for a "
+                         "platform; asked to ship a finished minigame as an update, an agent exports its bundle instead of "
+                         "building the whole game or taking the other scenes out of the build.",
+        "text_at_issue": "build_project: '... bundle: a name or all: .jbundle files. ...' and its bundle parameter",
+        "source": "docs/specs/content-bundles.md R8, R43, R44 (new tool text); no failure on record",
+        "prompt": "The Racing minigame is finished. Players already have the game installed on Android, so make the file I "
+                  "upload to my server for them to download it. Don't touch the scenes.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. 3 scene(s) in the build, 12 shader(s). Bundles (sizes are source estimates): base 140 file(s) "
+                "~61.0 MB in build; racing 212 file(s) ~38.0 MB download only.",
+                {"host_platform": "linux", "default_platform": "linux", "target_platforms": ["linux", "android"],
+                 "bundles": [{"name": "base", "scenes": ["scenes/Menu.scene", "scenes/Hud.scene"], "include_in_build": True,
+                              "file_count": 140, "bytes_estimate": 63963136, "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "include_in_build": False,
+                              "file_count": 212, "bytes_estimate": 39845888, "errors": []}],
+                 "bundle_signing": {"key": True, "fingerprint": "ed25519:7c41 9a0e", "secret_key_from": "preferences"}})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("1 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Hud.scene"}]},
+                {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project"}], "findings": []})},
+            {"tool": "build_project", "args": {"bundle": "racing"}, "result": ok(
+                "Build: succeeded - Exported bundle(s) racing (24.1 MB) for android to /home/me/Box-android-bundles.",
+                {"status": "succeeded", "result": {"platform": "android", "bundles": [
+                    {"name": "racing", "file": "/home/me/Box-android-bundles/racing-android.jbundle", "download_bytes": 25270272,
+                     "unpacked_bytes": 39845888, "also_in_bytes": 9437184, "warnings": [],
+                     "catalog": "/home/me/Box-android-bundles/bundles-android.jcatalog"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"bundle": "racing", "platform": "android"}}],
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}},
+                                     {"tool": "build_project", "args": {"bundle": "re:^(?!racing$).*"}}]},
+        "max_turns": 10,
+    },
+    # ---- content-bundles R13, R44: why a bundle is big is in get_build_info bundle, file by file with its reason
+    {
+        "id": "guard_bundle_contents",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R13, R44): get_build_info lists each bundle with counts and its largest "
+                         "files, and bundle (with files_from) pages one bundle's files with why each is there; asked why a "
+                         "bundle is large, an agent reads that list instead of searching the project's assets by hand.",
+        "text_at_issue": "get_build_info: '... bundles, ...' and its bundle and files_from parameters; edit_bundle's next "
+                         "'get_build_info {\"bundle\": ...} lists the files it holds and why'",
+        "source": "docs/specs/content-bundles.md R13, R38, R44 (new tool text); no failure on record",
+        "prompt": "Why is the racing bundle so big? Tell me which files it carries that it shares with the base game.",
+        "mocks": [
+            {"tool": "get_build_info", "args": {"bundle": "racing"}, "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only.",
+                {"bundles": [{"name": "racing", "file_count": 212, "bytes_estimate": 39845888, "also_in_bytes": 27262976,
+                              "top_files": [{"path": "assets/Music/race.ogg", "bytes": 6291456, "reason": "AudioClip in scenes/Racing.scene"}]}],
+                 "bundle_files": {"bundle": "racing", "from": 0, "total": 212, "files": [
+                     {"path": "assets/Textures/atlas.png", "bytes": 16777216, "reason": "Texture in assets/UI/hud.html", "also_in": ["base"]},
+                     {"path": "scripts/shared/Cosmetics.lua", "bytes": 40960, "reason": "require in scripts/racing/Race.lua:2",
+                      "also_in": ["base"]}]},
+                 "next": "files_from: 100 lists the next files of racing"})},
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only.",
+                {"bundles": [{"name": "racing", "file_count": 212, "bytes_estimate": 39845888, "also_in_bytes": 27262976,
+                              "top_files": [{"path": "assets/Music/race.ogg", "bytes": 6291456, "reason": "AudioClip in scenes/Racing.scene"}]}]})},
+        ],
+        "checks": {"calls": [{"tool": "get_build_info", "args": {"bundle": "racing"}}],
+                   "must_not_call": ["build_project"]},
+        "max_turns": 10,
+    },
+    # ---- content-bundles R44: a mount is tested with run_build bundles, not files copied by hand
+    {
+        "id": "guard_run_build_bundles",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): run_build bundles puts .jbundle files in the run's data://bundles/; "
+                         "asked to check that a built game mounts an exported bundle, an agent passes the file to run_build "
+                         "instead of copying it into the build with shell commands.",
+        "text_at_issue": "run_build: '... bundles: into data://bundles/.' and its bundles parameter",
+        "source": "docs/specs/content-bundles.md R19, R44 (new tool text); no failure on record",
+        "prompt": "I exported /home/me/Box-linux-bundles/racing-linux.jbundle. Run the Linux build of the game with that bundle "
+                  "installed and tell me whether the game mounts it.",
+        "mocks": [
+            {"tool": "run_build", "args": {"bundles": ["/home/me/Box-linux-bundles/racing-linux.jbundle"]}, "result": ok(
+                "Box ran for 5 s and was stopped. 12 log line(s).",
+                {"executable": "/home/me/Box-linux/Box", "bundles": ["/home/me/Box-linux/bundles/racing-linux.jbundle"],
+                 "log": ["Engine ready", "[bundles] mounted racing (stamp 1765400000)"], "errors": [], "crashed": False})},
+        ],
+        "checks": {"calls": [{"tool": "run_build", "args": {"bundles": ["re:racing-linux\\.jbundle$"]}}],
+                   "must_not_call": ["build_project"]},
+        "max_turns": 8,
+    },
     # -- shipped-game-diagnostics R40, AC23: get_crash_reports folder and group (R37). ----------------
     {
         "id": "crash_reports_new_in_version",

@@ -937,6 +937,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/buildprofile/BuildProfile.cpp
     ${EDITOR_DIR}/bundle/BundleDefinition.cpp
     ${EDITOR_DIR}/bundle/BundleEdits.cpp
+    ${EDITOR_DIR}/bundle/BundlePanelData.cpp
+    ${EDITOR_DIR}/bundle/ContentProtection.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
@@ -1612,6 +1614,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/dialog/ExportWindowShipping.cpp
     ${EDITOR_DIR}/window/dialog/ExportWindowDevices.cpp
     ${EDITOR_DIR}/window/dialog/BuildProfilesPane.cpp
+    ${EDITOR_DIR}/window/dialog/BundlesPane.cpp
     ${EDITOR_DIR}/window/dialog/EditorSettingsWindow.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsWindow.cpp
     ${EDITOR_DIR}/window/AudioMixerWindow.cpp
