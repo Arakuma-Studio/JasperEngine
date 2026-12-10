@@ -106,11 +106,11 @@
         },
         "configure_game_view": {
             "limit": 1697,
-            "reason": "input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); 1697 measured with physics-gameplay-volumes R26's physics_debug_color (the Physics debug view's Color By, a key of the toolbar tool that holds physics_debug)"
+            "reason": "input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); 1697 measured with physics-gameplay-volumes R26's physics_debug_color (the Physics debug view's Color By, a key of the toolbar tool that holds physics_debug; eval case guard_physics_debug_by_material)"
         },
         "query_physics": {
-            "limit": 1804,
-            "reason": "physics-gameplay-volumes R31: mode trajectory (a launch solved and its arc swept, Edit mode too; eval cases bad_launch_pad_jump, guard_trajectory_out_of_reach) on the query tool rather than a new one: its to, velocity, speed, arc, flight_time and entity; 1804 measured"
+            "limit": 1742,
+            "reason": "physics-gameplay-volumes R31: mode trajectory (a launch solved and its arc swept, Edit mode too) on the query tool rather than a new one: the description's trajectory clause (eval case bad_launch_pad_jump) and its to, speed, arc, flight_time and entity (guard_trajectory_out_of_reach); the velocity input cut (Lua predictTrajectory sweeps a given velocity); 1742 measured"
         },
         "check_animation": {
             "limit": 1579,

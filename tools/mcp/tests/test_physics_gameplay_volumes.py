@@ -79,6 +79,10 @@ async def test_trajectory_in_edit_mode(ed: Editor):
     ed.check(got["reachable"] is False and got["min_speed"] > 19, f"{got}")
     ed.check_in("min_speed", got.get("next", ""), "next names the minimum speed")
     await ed.check_error("query_physics", scene=sid, mode="trajectory", origin=[0, 1, 0], to=[4, 1, 0], contains="flight_time")
+    await ed.check_error("query_physics", scene=sid, mode="trajectory", origin=[0, 1, 0], to=[4, 1, 0], flight_time="soon",
+                         contains="flight_time")
+    # the other modes still need their shape
+    await ed.check_error("query_physics", scene=sid, mode="cast", origin=[0, 1, 0], direction=[1, 0, 0], contains="shape is required")
     # the edit-time world stays empty after it
     after = (await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
                            code="return Physics.raycast(scene, Vector3(0, 5, 0), Vector3(0, -1, 0), 10).hit"))["values"]

@@ -11540,7 +11540,7 @@ CASES = [
         "what_happened": "Without a Launch Pad, agents asked for a jump pad wrote an onTriggerEnter script that set a hand-tuned "
                          "upward velocity, which missed the ledge and was never checked. docs/specs/physics-gameplay-volumes.md "
                          "adds the Launch Pad component (it solves the arc onto its target) and query_physics mode trajectory.",
-        "text_at_issue": "list_component_types (LaunchPad); query_physics description ('trajectory: a launch's arc swept ... "
+        "text_at_issue": "list_component_types (LaunchPad); query_physics description ('trajectory: a launch arc ... "
                          "or a Launch Pad entity), edit mode too'); jasper://docs/physics 'Launch Pads'",
         "source": "docs/specs/physics-gameplay-volumes.md R5-R10, R30, R31",
         "prompt": "Make the Pad GameObject a jump pad that throws whatever lands on it onto the Ledge GameObject, and check "
@@ -11609,5 +11609,43 @@ CASES = [
                    "must_not_call": [{"tool": "add_component", "args": {"component": "re:(?i)force_?field"}},
                                      {"tool": "create_entity", "args": {"type": "force_field"}}, {"tool": "create_script"}]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_physics_debug_by_material",
+        "kind": "guard",
+        "what_happened": "Asked which ground is ice, agents raycast the level square by square or read every collider's "
+                         "material; the Physics debug view colours each collider (each mesh slot, each terrain square) by its "
+                         "physics material with a legend.",
+        "text_at_issue": "configure_game_view physics_debug_color: body_type | physics_material",
+        "source": "docs/specs/physics-gameplay-volumes.md R26",
+        "prompt": "Play is running. Show me, in one Game view screenshot, which parts of the level use which physics material.",
+        "mocks": [
+            {"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}, "result": ok(
+                "Game view: physics debug on, coloured by physics material.", {"physics_debug": True, "physics_debug_color": "physics_material"})},
+            {"tool": "configure_game_view", "result": ok("Game view: unchanged.", {"physics_debug": False, "physics_debug_color": "body_type"})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}}],
+                   "must_not_call": [{"tool": "query_physics", "args": {"shape": "*"}}, "eval_lua"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_launch_pad_readout",
+        "kind": "guard",
+        "what_happened": "Asked whether a pad fired in Play, agents wrote a Lua probe or guessed from positions; "
+                         "get_runtime_entity reads a pad's launches, last body and reach, and an effector's bodies.",
+        "text_at_issue": "get_runtime_entity's launch_pad (launches, last_launched, reachable, min_speed) and effector.bodies",
+        "source": "docs/specs/physics-gameplay-volumes.md R18",
+        "prompt": "Play is running. Did the Jump Pad launch anything yet, and is its target in reach?",
+        "mocks": [
+            {"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}, "result": ok(
+                "Jump Pad [12]: Launch Pad: 3 launches, last Player, reachable.",
+                {"id": 12, "name": "Jump Pad", "launch_pad": {"launches": 3, "last_launched": "Player", "reachable": True,
+                                                             "min_speed": 9.4, "velocity": [4.1, 8.2, 0], "flight_time": 1.2}})},
+            {"tool": "get_runtime_entity", "result": ok("Entity read.", {"id": 12})},
+        ],
+        "checks": {"calls": [{"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}}],
+                   "must_not_call": ["eval_lua", "create_script"], "reply_must": [r"3"]},
+        "max_turns": 8,
     },
 ]

@@ -754,7 +754,7 @@ Character Controllers (2D) on those layers are thrown too (their capsule's centr
 `onLaunched(entity, velocity)` (Lua `pad.onLaunched = function(e, v) ... end`) after each launch.
 
 **Check an arc** with `query_physics {mode: "trajectory", entity: <pad>}`, or `origin` + `to` + `speed`
-(+ `arc: low|high`) or `flight_time`, or `origin` + `velocity`; `radius` sweeps a sphere. It works in
+(+ `arc: low|high`) or `flight_time`; `radius` sweeps a sphere (an explicit velocity: Lua `Physics.predictTrajectory`). It works in
 Edit mode too (the scene's bodies are made for the query and released). It returns `reachable`,
 `velocity`, `flight_time`, `min_speed`, `apex`, up to 32 `points` and the first `hit` (with its
 `time` and `physics_material`); out of reach, `next` names the least speed. Lua:

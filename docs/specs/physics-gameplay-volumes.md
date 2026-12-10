@@ -94,15 +94,16 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 - **R1. Solve.** `LaunchSolver::solve(from, to, gravity, options)` (`engine/core/physics/LaunchSolver.h`,
   pure, any thread) returns the launch velocity:
   - Fixed Flight Time `T > 0`: always a velocity reaching `to` after `T`.
-  - Fixed Speed `s > 0` with Low or High arc: the velocity of magnitude `s` (within 0.1 % on the
-    continuous arc; with `timeStep`, the flight rounded to whole steps, the step-rounded speed) whose arc
+  - Fixed Speed `s > 0` with Low or High arc: the velocity of magnitude `s` (within 0.1 %) whose arc
     passes `to`, the shorter (Low) or longer (High) flight; when no such velocity exists, no velocity
     and `minSpeed`, the least speed that reaches `to`.
   - It also reports the flight time and the apex.
 - **R2. Drag and steps.** Options `drag` (linear damping, 1/s, default 0) and `timeStep` (0: the
   continuous arc; > 0: the integrator's discrete steps, rounding the flight to whole steps) with
-  `damping` model Jolt (`1 - drag x h`) or Box2D (`1 / (1 + drag x h)`) and `subSteps` (Box2D). With
-  steps, the body integrated by that rule lands exactly on `to` (float error) after the flight.
+  `damping` model Jolt (`1 - drag x h`) or Box2D (`1 / (1 + drag x h)`) and `subSteps` (Box2D's
+  sub-steps, Jolt's collision steps). With steps, the body integrated by that rule lands exactly on
+  `to` (float error) after the flight. A pad's own solve (the Inspector, its Fix, the readout,
+  `query_physics`) is a default Rigidbody's: its linear damping and the world's steps.
   Zero gravity gives a straight line.
 - **R3. Predict.** `LaunchSolver::predict` / `PhysicsQueries3D::predictTrajectory` /
   `PhysicsQueries2D::predictTrajectory`: the points of the arc from a position and velocity under
@@ -210,15 +211,17 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
 - **R19. Mesh Collider.** `Collider3D::physicsMaterials` (YAML `physicsMaterials`, list of
   `.physicsmaterial` paths, omitted when empty): entry i is the material of the triangles of submesh
   slot i (slots numbered over the source's mesh nodes in order; a raw mesh has slot 0); an empty
-  entry or one past the list uses the collider's material. Only MESH colliders read it.
+  entry or one past the list uses the collider's material. Only MESH colliders read it. Jolt's mesh
+  holds 32 materials: past that, slots sharing a `.physicsmaterial` share an entry, and slots past
+  31 different materials use the collider's with an error naming the fix; the collider is always
+  built.
 - **R20. Terrain Layer.** `TerrainSurfaceLayer::physicsMaterial` (YAML `physicsMaterial`, "" by
   default). A heightfield collider of a terrain with any layer material gives each cell the material
   of its dominant layer at the cell centre: the strongest layer weight (`selectLayers`), or the base
   (the collider's material) when the base weight is larger.
 - **R21. Kept current.** A blend map edit (brush, MCP, Lua runtime paint) marks the terrain-local
   rectangle; before the next step the heightfield's cell materials there are rewritten in place
-  (`HeightFieldShape::SetMaterials`), with no rebuild. A layer material changed in Play takes effect
-  at the next paint over it (the collider is then built again) or at the next build.
+  (`HeightFieldShape::SetMaterials`), with no rebuild. A layer material change rebuilds the collider.
 - **R22. Surfaces.** Each part gets its own `JoltSurfaceMaterial` (friction, bounciness, combine
   modes, trigger, collider index, part index), so the part's friction and bounciness apply to
   contacts.
@@ -331,12 +334,11 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
    2D; an opted-in controller is pushed and one not opted in is not; a disabled effector leaves no
    listener bit and no recorded pair.
 5. `EffectorsBench.SixtyFourBodiesInOneArea` prints the pass time.
-6. `PhysicsMaterialPartsTest.*` (core, a two-submesh Mesh built in the test): a ray on submesh 1 of a two-slot Mesh
+6. `PhysicsMaterialParts.*` (editor tests, model loads): a ray on submesh 1 of a two-slot Mesh
    Collider reports slot 1's material and slot 0 the collider's; friction follows the slot; a terrain
    with two layers reports the painted layer's material, and after a runtime blend-map paint the new
    one without a rebuild; a contact's `otherMaterial` is the part's; an empty list builds one surface.
-7. `LuaPhysicsGameplay.*` (core): the Lua forms of R4, R23, R26 and R33 (R24's contact fields are
-   bound beside the C++ ones `PhysicsMaterialPartsTest.ContactsCarryThePartMaterial` checks).
+7. `LuaPhysicsGameplay.*` (core): the Lua forms of R4, R23, R24 and R33.
 8. Serialization: `StreamComponent.*` round-trips the six components, the new collider list and the
    layer field; `ReflectParity.*`, `ReflectRegistry.CatalogSnapshot` regenerated; an old scene without
    the fields loads unchanged.
@@ -377,3 +379,26 @@ and Box2D's sub-stepped integration (velocity x 1 / (1 + damping x h)). Built on
   `get_runtime_entity` (`physics.effectors`) though it has no Rigidbody.
 - R27: the Fix button reads "Fix: Speed" beside the warning; the solved throw is shown in Edit mode
   too (from the pad's position, the scene's gravity).
+- R1: with `timeStep` (every pad launch), Fixed Speed rounds the flight to whole integrator steps so
+  the body lands exactly (R2); the speed is then the step-rounded one, which can differ from `s` by
+  more than 0.1 % on a short flight. Landing on the target was kept over the exact speed. The high
+  arc is capped at `maxFlightTime` (60 s): a speed above what that flight needs throws on the capped
+  flight at its own, lower speed (`LaunchSolver.HighArcCappedAtMaxFlightTime`).
+- R12: Force Target Collider pushes at the mean centre of the body's colliders touching the
+  effector, not one touching collider's: a body with several colliders inside got its push at
+  whichever pair came first, so a symmetric body turned one way or the other step to step.
+- R31: no `velocity` input. Sweeping an arc from an explicit velocity is Lua
+  `Physics.predictTrajectory`; the tool solves a launch (`to` with `speed` or `flight_time`, or a
+  pad), which every eval case uses, and the input was cut to keep `query_physics` near its budget.
+- AC6: the mesh and model tests are core tests that build a Mesh and a Model's mesh nodes in memory
+  (`PhysicsMaterialPartsTest.*`, `ModelSlotsRunThroughItsMeshNodes` for the slot numbering across
+  nodes) instead of loading a model file in the editor tests: the slot numbering and materials are
+  the engine's, and a loaded model reaches them through the same `meshNodesMapping`.
+- AC7: R24's contact fields in Lua are checked in the editor test
+  `PhysicsContactsTest.CollisionsCarryEachSidesPhysicsMaterial` (3D and 2D), where scripts receive
+  collisions, rather than in `LuaPhysicsGameplay.*`.
+- R20/R21: a heightfield built before its blend maps have pixels gives every square the base
+  material and asks again each step for up to 600 steps (then logs that the layers' materials do not
+  apply); a layer material change marks the terrain (Inspector and Terrain window, through the
+  `UpdateFlags_Terrain_Physics` flag), and the colliders are built again when a layer gained, lost or
+  changed its material.

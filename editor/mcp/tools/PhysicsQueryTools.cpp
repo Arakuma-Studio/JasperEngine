@@ -379,8 +379,6 @@ void queryTrajectoryTool(const CallPtr& call, Project* project) {
     // a Launch Pad: its own target, mode, speed and flight time, from where it stands
     Vector3 from, to, gravity;
     LaunchOptions launch;
-    bool haveVelocity = false;
-    Vector3 velocity;
     Entity pad = NULL_ENTITY;
     if (args.contains("entity")) {
         pad = resolve(args["entity"]);
@@ -405,24 +403,22 @@ void queryTrajectoryTool(const CallPtr& call, Project* project) {
         }
     } else {
         if (!readQueryVector(args, "origin", is2D, from, error)) {
-            call->fail(error + " Trajectory: origin and to (with speed + arc or flight_time), origin and velocity, or entity (a Launch Pad).");
+            call->fail(error + " Trajectory: origin and to (with speed + arc or flight_time), or entity (a Launch Pad).");
             return;
         }
-        if (args.contains("velocity")) {
-            if (!readQueryVector(args, "velocity", is2D, velocity, error)) {
-                call->fail(error);
-                return;
-            }
-            haveVelocity = true;
-        } else {
+        {
             if (!readQueryVector(args, "to", is2D, to, error)) {
-                call->fail(error + " Trajectory: to with speed + arc or flight_time, or velocity.");
+                call->fail(error + " Trajectory: to with speed + arc or flight_time.");
                 return;
             }
             const bool hasTime = args.contains("flight_time");
             const bool hasSpeed = args.contains("speed");
             if (hasTime == hasSpeed) {
                 call->fail("Give flight_time (always reaches) or speed with arc low|high, one of them.");
+                return;
+            }
+            if (!args[hasTime ? "flight_time" : "speed"].is_number()) {
+                call->fail(std::string(hasTime ? "flight_time" : "speed") + " must be a number (seconds or units per second).");
                 return;
             }
             if (hasTime) {
@@ -436,23 +432,13 @@ void queryTrajectoryTool(const CallPtr& call, Project* project) {
     }
     LaunchBodyIntegration integration = is2D ? PhysicsVolumes::bodyIntegration2D(scene, NULL_ENTITY, gravity)
                                              : PhysicsVolumes::bodyIntegration3D(scene, NULL_ENTITY, gravity);
-    launch.timeStep = integration.timeStep;
-    launch.subSteps = integration.subSteps;
-    launch.damping = integration.damping;
-    if (!haveVelocity) {
-        if (const char* why = LaunchSolver::invalidOptions(launch)) {
-            call->fail(std::string(why) + ".");
-            return;
-        }
+    // a default Rigidbody's damping and Jolt's collision steps: what a thrown crate does
+    integration.apply(launch);
+    if (const char* why = LaunchSolver::invalidOptions(launch)) {
+        call->fail(std::string(why) + ".");
+        return;
     }
-
-    LaunchSolution solution;
-    if (haveVelocity) {
-        solution.reachable = true;
-        solution.velocity = velocity;
-    } else {
-        solution = LaunchSolver::solve(from, to, gravity, launch);
-    }
+    const LaunchSolution solution = LaunchSolver::solve(from, to, gravity, launch);
 
     QueryOptions options;
     // a trajectory looks past triggers unless asked (the pad it starts in is one)
@@ -467,11 +453,9 @@ void queryTrajectoryTool(const CallPtr& call, Project* project) {
                      : triggers == "collide" ? QueryTriggerInteraction::COLLIDE : QueryTriggerInteraction::IGNORE;
     const float radius = std::max(0.0f, args.value("radius", 0.0f));
     TrajectoryOptions trajectory;
-    trajectory.timeStep = integration.timeStep;
-    trajectory.subSteps = integration.subSteps;
-    trajectory.damping = integration.damping;
-    // a solved launch is swept a little past its landing; a given velocity for 10 s
-    trajectory.maxTime = haveVelocity ? 10.0f : solution.flightTime * 1.5f + 0.5f;
+    integration.apply(trajectory);
+    // swept a little past its landing
+    trajectory.maxTime = solution.flightTime * 1.5f + 0.5f;
 
     std::vector<Vector3> points;
     float hitTime = 0.0f;
@@ -516,7 +500,7 @@ void queryTrajectoryTool(const CallPtr& call, Project* project) {
     Json data = {{"dimension", is2D ? "2d" : "3d"}, {"mode", "trajectory"}, {"reachable", solution.reachable},
                  {"velocity", vec(solution.velocity)}, {"flight_time", McpValues::number(solution.flightTime)},
                  {"min_speed", McpValues::number(solution.minSpeed)}, {"apex", vec(solution.apex)}, {"from", vec(from)}};
-    if (!haveVelocity) data["to"] = vec(to);
+    data["to"] = vec(to);
     // at most 32 points: the agent reads the shape, the Scene view draws every one
     Json list = Json::array();
     const size_t stride = std::max<size_t>(1, (points.size() + 31) / 32);
@@ -555,6 +539,11 @@ void queryPhysicsTool(const CallPtr& call) {
     }
     if (project && args.value("mode", std::string()) == "trajectory") {
         queryTrajectoryTool(call, project);
+        return;
+    }
+    // every mode but trajectory casts or overlaps a shape (no default)
+    if (!args.contains("shape")) {
+        call->fail("shape is required: ray, sphere, box, capsule or point (mode trajectory takes none).");
         return;
     }
     if (!project || project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
@@ -887,7 +876,7 @@ void registerPhysicsQueryTools(McpRegistry& registry) {
     tool.description =
         "The running game's colliders (Play only): ray/sphere/box/capsule/point cast, cast_all, overlap or check; verify "
         "compares an overlap with a brute-force sweep. 2D in points. drawn: mesh/tree bounds, edit mode too. trajectory: "
-        "a launch's arc swept (to + speed or flight_time, or a Launch Pad entity), edit mode too.";
+        "a launch arc (to + speed or flight_time, or a Launch Pad entity), edit mode too.";
     tool.inputSchema = object({
         {"scene", sceneRef()},
         {"dimension", stringEnum("", {"2d", "3d", "drawn"})},
@@ -909,7 +898,6 @@ void registerPhysicsQueryTools(McpRegistry& registry) {
         {"hit_from_inside", boolean("")},
         {"draw", boolean("")},
         {"to", vector},
-        {"velocity", vector},
         {"speed", number("")},
         {"arc", stringEnum("", {"low", "high"})},
         {"flight_time", number("")},
