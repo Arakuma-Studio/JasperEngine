@@ -386,7 +386,8 @@ async def test_runtime_built_paths_are_named_not_counted(ed: Editor):
     """#261: a texture a script names only through a path it builds at runtime has no reference, and
     find_references says which scripts may name it; a path joined from literals is a reference"""
     png = (ed.project / "assets/textures/mask.png").read_bytes()
-    for rel in ("assets/runtime_ui/icons/sword.png", "assets/runtime_ui/joined/coin.png"):
+    for rel in ("assets/runtime_ui/icons/sword.png", "assets/runtime_ui/joined/coin.png", "assets/runtime_ui/joined/in_call.png",
+                "assets/runtime_ui/badges/star.png"):
         (ed.project / rel).parent.mkdir(parents=True, exist_ok=True)
         (ed.project / rel).write_bytes(png)
     (ed.project / "scripts/RuntimeIcons.lua").write_text(
@@ -395,7 +396,10 @@ async def test_runtime_built_paths_are_named_not_counted(ed: Editor):
         '    return "/runtime_ui/icons/" .. name .. ".png"\n'
         'end\n'
         'local coin = DIR .. "joined/" .. "coin.png"\n'
-        'return { icon = icon, coin = coin }\n')
+        'local img = {setAttribute = function() end}\n'
+        'img:setAttribute("src", "/runtime_ui/joined/" .. "in_call.png")\n'
+        'local function badge(kind) return Texture("/runtime_ui/badges/" .. kind .. ".png") end\n'
+        'return { icon = icon, coin = coin, badge = badge }\n')
     await ed.call("sync_files")
     deadline = time.monotonic() + 20
     sword = {}
@@ -410,3 +414,9 @@ async def test_runtime_built_paths_are_named_not_counted(ed: Editor):
     coin = await ed.call("find_references", asset="assets/runtime_ui/joined/coin.png")
     ed.check_eq([(r["referrer"]["path"], r["locator"]) for r in coin["references"]], [("scripts/RuntimeIcons.lua", "text:5")])
     ed.check("runtime_paths" not in coin, f"{coin}")
+    # inside a call's arguments: a join of literals is a reference, a runtime part a runtime path
+    in_call = await ed.call("find_references", asset="assets/runtime_ui/joined/in_call.png")
+    ed.check_eq([(r["referrer"]["path"], r["locator"]) for r in in_call["references"]], [("scripts/RuntimeIcons.lua", "text:7")])
+    star = await ed.call("find_references", asset="assets/runtime_ui/badges/star.png")
+    ed.check_eq(star["references"], [])
+    ed.check_eq(star.get("runtime_paths"), [{"script": "scripts/RuntimeIcons.lua", "line": 8, "pattern": "assets/runtime_ui/badges/*.png"}])

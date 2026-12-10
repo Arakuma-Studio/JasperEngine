@@ -165,6 +165,11 @@ namespace jasperengine{
 		Vector3 listenerVelocity;
 		// the sources' and the listener's last positions are last frame's (false after the system held)
 		bool motionFresh = false;
+		// the per-source work of the updates so far, which a source with no sound must not cost: the
+		// unit tests read them
+		uint64_t spatialVisits = 0;
+		uint64_t occlusionRays = 0;
+		uint64_t groupResolves = 0;
 		// the 3D listener at that scene's camera (the main scene's, for every scene's system)
 		void placeListener(Scene& listenerScene);
 		// a source's 3D position and velocity to its voices (main, layers, one-shots)
