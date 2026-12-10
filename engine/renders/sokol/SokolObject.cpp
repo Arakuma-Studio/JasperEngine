@@ -13,6 +13,7 @@
 #include "SokolShader.h"
 #include "SokolSystem.h"
 #include "Engine.h"
+#include "render/RenderContext.h"
 #include "render/SystemRender.h"
 #include "render/ViewDrawMode.h"
 #include "profiler/Profile.h"
@@ -91,6 +92,12 @@ namespace {
             return;
         livePipelines--;
         SokolPipelineCache::release(pipeline);
+    }
+
+    // one that went with its context (still counted until its object lets it go)
+    void forgetPipeline(sg_pipeline pipeline){
+        if (pipeline.id != SG_INVALID_ID)
+            livePipelines--;
     }
 
 }
@@ -536,6 +543,7 @@ void SokolObject::beginLoad(PrimitiveType primitiveType){
     for (sg_pipeline& pipeline : pipelines){
         pipeline = {0};
     }
+    context = SystemRender::getContextId();
     loadingDesc() = {};
     base.reset();
     shader = {};
@@ -1214,9 +1222,13 @@ bool SokolObject::loadAlike(const SokolObject& source, ShaderRender* shader){
 
 void SokolObject::shareBindings(const SokolObject& source){
     bind = source.bind;
+    context = source.context;
 }
 
 bool SokolObject::beginAccumulationDraw(PipelineType colorType, bool mirrored){
+    // (an object of a lost context: its ids may name other objects now)
+    if (!isCurrentRenderContext(context))
+        return false;
     // a batcher's held draws first (SokolSystem::setDeferredFlush)
     SokolSystem::beforeForeignDraw();
     uniformsDropped = false; // a new draw: its uniforms come next
@@ -1277,6 +1289,9 @@ bool SokolObject::beginAccumulationDraw(PipelineType colorType, bool mirrored){
 }
 
 bool SokolObject::beginDraw(const PipelineState& state){
+    // (an object of a lost context: its ids may name other objects now)
+    if (!isCurrentRenderContext(context))
+        return false;
     // a batcher's held draws first (SokolSystem::setDeferredFlush)
     SokolSystem::beforeForeignDraw();
     uniformsDropped = false; // a new draw: its uniforms come next
@@ -1449,6 +1464,9 @@ SokolObject::Selection SokolObject::selectPipeline(PipelineType pipType, bool di
 }
 
 bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool mirrored, ShaderRender* lodFadeShader, ShaderRender* viewShader){
+    // (an object of a lost context: its ids may name other objects now)
+    if (!isCurrentRenderContext(context))
+        return false;
     // a batcher's held draws first (SokolSystem::setDeferredFlush)
     SokolSystem::beforeForeignDraw();
     uniformsDropped = false; // a new draw: its uniforms come next
@@ -1580,13 +1598,21 @@ bool SokolObject::draw(unsigned int baseElement, unsigned int vertexCount, unsig
 
 void SokolObject::destroy(){
     // let go of its pipelines and their shared variants (resetPipelines): each is destroyed
-    // with its last holder
-    if (sg_isvalid()){
+    // with its last holder. Those of a lost context went with its cache (their ids may be other
+    // objects' pipelines now): only forgotten
+    if (sg_isvalid() && isCurrentRenderContext(context)){
         for (sg_pipeline& pipeline : pipelines){
             destroyPipeline(pipeline);
         }
         for (Prewarmed& made : prewarmed){
             destroyPipeline(made.pipeline);
+        }
+    }else{
+        for (sg_pipeline& pipeline : pipelines){
+            forgetPipeline(pipeline);
+        }
+        for (Prewarmed& made : prewarmed){
+            forgetPipeline(made.pipeline);
         }
     }
     prewarmed.clear();
