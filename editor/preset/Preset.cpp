@@ -7,15 +7,19 @@
 #include "Project.h"
 #include "asset/AssetFileWrite.h"
 #include "command/type/ComponentValuesCmd.h"
+#include "command/type/MultiPropertyCmd.h"
 #include "reflect/Reflect.h"
 #include "util/EntityClipboard.h"
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
+#include "component/ScriptComponent.h"
 
 #include <algorithm>
 #include <cctype>
 #include <map>
 #include <set>
+#include <span>
+#include <variant>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -23,11 +27,20 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    // components whose values are no settings a preset can carry: a prefab instance's link, and a
-    // Model, whose values load a file into the GameObject's hierarchy
+    // a Model preset's apply: Paste Component Values' steps, named as one
+    class PresetApplyCmd : public MultiPropertyCmd {
+    public:
+        explicit PresetApplyCmd(std::string name) : stepName(std::move(name)) {}
+        std::string describe() const override { return stepName; }
+        const char* typeName() const override { return "PresetApplyCmd"; }
+
+    private:
+        std::string stepName;
+    };
+
+    // a component whose values are no settings a preset can carry: a prefab instance's link
     std::string presetRefusal(ComponentType type) {
         if (type == ComponentType::PrefabComponent) return "a Prefab instance's link is no setting a preset can hold";
-        if (type == ComponentType::ModelComponent) return "a Model loads its file into the GameObject: set its import settings instead";
         return std::string();
     }
 
@@ -51,6 +64,115 @@ namespace {
     PresetTypeCache& presetTypeCache() {
         static PresetTypeCache cache;
         return cache;
+    }
+
+
+    bool presetOpsIsEntity(const reflect::TypeOps* ops) {
+        return ops && (ops->kind == reflect::Kind::Entity || ops->kind == reflect::Kind::EntityReference);
+    }
+
+    // a field that is a reference or a list of references itself
+    bool presetFieldIsEntity(const reflect::FieldDesc& field) {
+        return presetOpsIsEntity(field.ops) || (field.arrayOps && presetOpsIsEntity(field.elementOps));
+    }
+
+    constexpr uint32_t kPresetSkippedFields = reflect::Proxy;
+
+    // whether a table can hold a reference at all (cached per component: most hold none)
+    bool presetFieldsHoldEntities(std::span<const reflect::FieldDesc> fields, int depth) {
+        if (depth > 8) return false;
+        for (const reflect::FieldDesc& field : fields) {
+            if (field.flags & kPresetSkippedFields) continue;
+            if (presetFieldIsEntity(field)) return true;
+            if (field.structDesc && presetFieldsHoldEntities(field.structDesc->fields, depth + 1)) return true;
+        }
+        return false;
+    }
+
+    void presetVisitEntities(std::span<const reflect::FieldDesc> fields, void* owner, const std::function<void(Entity)>& visit, int depth) {
+        if (!owner || depth > 8) return;
+        for (const reflect::FieldDesc& field : fields) {
+            if (field.flags & kPresetSkippedFields) continue;
+            const bool entity = presetOpsIsEntity(field.ops);
+            const bool entityList = field.arrayOps && presetOpsIsEntity(field.elementOps);
+            if (!entity && !entityList && !field.structDesc) continue;
+            void* value = field.peek ? const_cast<void*>(field.peek(owner)) : field.ref(owner);
+            if (!value) continue;
+            auto one = [&](const reflect::TypeOps* ops, void* at) {
+                if (ops->kind == reflect::Kind::Entity) visit(*static_cast<Entity*>(at));
+                else visit(static_cast<EntityReference*>(at)->entity);
+            };
+            if (entity) {
+                one(field.ops, value);
+            } else if (field.arrayOps) {
+                const size_t count = field.count ? field.count(owner) : field.arrayOps->size(value);
+                for (size_t i = 0; i < count; i++) {
+                    void* element = field.arrayOps->at(value, i);
+                    if (entityList) one(field.elementOps, element);
+                    else presetVisitEntities(field.structDesc->fields, element, visit, depth + 1);
+                }
+            } else {
+                presetVisitEntities(field.structDesc->fields, value, visit, depth + 1);
+            }
+        }
+    }
+
+    // own: null strips the references, else they become own's
+    void presetEntityYaml(std::span<const reflect::FieldDesc> fields, YAML::Node value, const YAML::Node* own, int depth) {
+        if (!value.IsMap() || depth > 8) return;
+        for (const reflect::FieldDesc& field : fields) {
+            if (field.flags & (reflect::Proxy | reflect::NoSave)) continue;
+            const std::string key = field.yamlKey;
+            if (presetFieldIsEntity(field)) {
+                if (own && (*own)[key]) value[key] = YAML::Clone((*own)[key]);
+                else value.remove(key);
+                continue;
+            }
+            if (!field.structDesc || !value[key]) continue;
+            YAML::Node sub = value[key];
+            const YAML::Node ownSub = own ? (*own)[key] : YAML::Node();
+            if (sub.IsSequence()) {
+                for (size_t i = 0; i < sub.size(); i++) {
+                    const YAML::Node ownElement = own && ownSub && ownSub.IsSequence() && i < ownSub.size() ? ownSub[i] : YAML::Node();
+                    presetEntityYaml(field.structDesc->fields, sub[i], own ? &ownElement : nullptr, depth + 1);
+                }
+            } else {
+                presetEntityYaml(field.structDesc->fields, sub, own ? &ownSub : nullptr, depth + 1);
+            }
+        }
+    }
+
+    bool presetScriptPropertyIsEntity(const YAML::Node& property) {
+        const std::string type = property["type"] && property["type"].IsScalar() ? property["type"].as<std::string>() : std::string();
+        const std::string element = property["elementType"] && property["elementType"].IsScalar() ? property["elementType"].as<std::string>() : std::string();
+        return type == "EntityReference" || (type == "List" && element == "EntityReference");
+    }
+
+    // a Script component's encode: its properties holding GameObjects
+    void presetScriptYaml(YAML::Node value, const YAML::Node* own) {
+        YAML::Node scripts = value["scripts"];
+        if (!scripts || !scripts.IsSequence()) return;
+        const YAML::Node ownScripts = own ? (*own)["scripts"] : YAML::Node();
+        for (size_t s = 0; s < scripts.size(); s++) {
+            YAML::Node properties = scripts[s]["properties"];
+            if (!properties || !properties.IsSequence()) continue;
+            YAML::Node ownProperties;
+            if (own && ownScripts && ownScripts.IsSequence() && s < ownScripts.size()) ownProperties = ownScripts[s]["properties"];
+            for (size_t p = 0; p < properties.size(); p++) {
+                YAML::Node property = properties[p];
+                if (!presetScriptPropertyIsEntity(property)) continue;
+                property.remove("value");
+                property.remove("sceneId");
+                if (!ownProperties || !ownProperties.IsSequence()) continue;
+                const std::string name = property["name"] ? property["name"].as<std::string>() : std::string();
+                for (const YAML::Node& mine : ownProperties) {
+                    if (!mine["name"] || mine["name"].as<std::string>() != name) continue;
+                    if (mine["value"]) property["value"] = YAML::Clone(mine["value"]);
+                    if (mine["sceneId"]) property["sceneId"] = YAML::Clone(mine["sceneId"]);
+                    break;
+                }
+            }
+        }
     }
 
 }
@@ -84,6 +206,63 @@ std::vector<std::string> presets::propertyNames(ComponentType type) {
         for (const reflect::FieldDesc& field : desc->body.fields) names.push_back(field.name);
     }
     return names;
+}
+
+void presets::forEachEntityReference(Scene* scene, Entity entity, ComponentType type, const std::function<void(Entity)>& visit) {
+    if (!scene || !scene->isEntityCreated(entity)) return;
+    if (type == ComponentType::ScriptComponent) {
+        const ScriptComponent* scripts = scene->findComponent<ScriptComponent>(entity);
+        if (!scripts) return;
+        for (const ScriptEntry& entry : scripts->scripts) {
+            for (const ScriptProperty& property : entry.properties) {
+                if (const EntityReference* ref = std::get_if<EntityReference>(&property.value)) {
+                    visit(ref->entity);
+                } else if (const ScriptPropertyList* list = std::get_if<ScriptPropertyList>(&property.value)) {
+                    for (const ScriptPropertyElement& item : list->items) {
+                        if (const EntityReference* element = std::get_if<EntityReference>(&item)) visit(element->entity);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    const reflect::ComponentDesc* desc = reflect::find(type);
+    if (!desc || !desc->find) return;
+    static std::map<ComponentType, bool> holds;
+    auto it = holds.find(type);
+    if (it == holds.end()) it = holds.emplace(type, presetFieldsHoldEntities(desc->body.fields, 0)).first;
+    if (!it->second) return;
+    presetVisitEntities(desc->body.fields, desc->find(scene, entity), visit, 0);
+}
+
+void presets::stripEntityReferences(ComponentType type, YAML::Node value) {
+    if (type == ComponentType::ScriptComponent) {
+        presetScriptYaml(value, nullptr);
+        return;
+    }
+    if (const reflect::ComponentDesc* desc = reflect::find(type)) presetEntityYaml(desc->body.fields, value, nullptr, 0);
+}
+
+void presets::keepEntityReferences(ComponentType type, YAML::Node value, const YAML::Node& own) {
+    if (type == ComponentType::ScriptComponent) {
+        presetScriptYaml(value, &own);
+        return;
+    }
+    if (const reflect::ComponentDesc* desc = reflect::find(type)) presetEntityYaml(desc->body.fields, value, &own, 0);
+}
+
+std::vector<std::string> presets::changedFromDefault(Scene* scene, Entity entity, ComponentType type) {
+    std::vector<std::string> out;
+    const reflect::ComponentDesc* desc = reflect::find(type);
+    if (!desc || !scene) return out;
+    const YAML::Node now = EntityClipboard::encodeComponent(scene, entity, type);
+    const YAML::Node defaults = EntityClipboard::encodeDefaultComponent(type);
+    for (const reflect::FieldDesc& field : desc->body.fields) {
+        const YAML::Node a = now[field.yamlKey];
+        const YAML::Node b = defaults[field.yamlKey];
+        if ((bool)a != (bool)b || (a && YAML::Dump(a) != YAML::Dump(b))) out.push_back(field.name);
+    }
+    return out;
 }
 
 bool presets::checkProperties(ComponentType type, const std::vector<std::string>& names, std::string& error) {
@@ -207,23 +386,9 @@ bool presets::fromComponent(Project* project, uint32_t sceneId, Entity entity, C
         return false;
     }
     if (!checkProperties(type, excluded, error)) return false;
-    // R7: the scene's GameObjects are not the preset's: references are left out of the encode
-    std::vector<std::pair<PropertyData, std::pair<Entity, EntityReference>>> held;
-    for (auto& [name, property] : Catalog::findEntityProperties(scene, entity, type)) {
-        if (!property.ref) continue;
-        if (property.type == PropertyType::Entity) {
-            held.push_back({property, {*static_cast<Entity*>(property.ref), EntityReference{}}});
-            *static_cast<Entity*>(property.ref) = NULL_ENTITY;
-        } else if (property.type == PropertyType::EntityReference) {
-            held.push_back({property, {NULL_ENTITY, *static_cast<EntityReference*>(property.ref)}});
-            *static_cast<EntityReference*>(property.ref) = EntityReference{NULL_ENTITY, 0};
-        }
-    }
+    // R7: the scene's GameObjects are not the preset's: every reference is left out of the encode
     out.values = EntityClipboard::encodeComponent(scene, entity, type);
-    for (const auto& [property, value] : held) {
-        if (property.type == PropertyType::Entity) *static_cast<Entity*>(property.ref) = value.first;
-        else *static_cast<EntityReference*>(property.ref) = value.second;
-    }
+    stripEntityReferences(type, out.values);
     out.type = type;
     out.excluded = excluded;
     out.unknown = YAML::Node();
@@ -288,10 +453,33 @@ Command* presets::buildApply(Project* project, uint32_t sceneId, const std::vect
         error = reason;
         return nullptr;
     }
+    const std::string stepName = "Apply Preset " + FileUtils::pathToUtf8(FileUtils::pathFromUtf8(presetName).stem());
+    if (preset.type == ComponentType::ModelComponent) {
+        // a Model's values load its file and import flags (Paste Component Values' Model path): per
+        // GameObject, its excluded properties taken from its own Model first
+        auto* steps = new PresetApplyCmd(stepName);
+        for (Entity entity : entities) {
+            auto own = std::make_shared<ComponentClip>(*clip);
+            own->value = YAML::Clone(preset.values);
+            const YAML::Node current = EntityClipboard::encodeComponent(scene, entity, preset.type);
+            for (const std::string& key : keys) {
+                if (current[key]) own->value[key] = YAML::Clone(current[key]);
+                else own->value.remove(key);
+            }
+            Command* step = ComponentValuesCmd::buildPasteValues(project, sceneId, {entity}, preset.type, own, &reason);
+            if (!step) {
+                delete steps;
+                error = reason;
+                return nullptr;
+            }
+            steps->addCommand(std::unique_ptr<Command>(step));
+        }
+        return steps;
+    }
     auto* command = new ComponentValuesCmd(project, sceneId, entities, preset.type, clip);
     command->setKeptKeys(keys);
     command->setKeepReferences(true);
-    command->setName("Apply Preset " + FileUtils::pathToUtf8(FileUtils::pathFromUtf8(presetName).stem()));
+    command->setName(stepName);
     return command;
 }
 
@@ -334,8 +522,9 @@ bool presets::filterMatches(const std::string& filter, const std::string& name) 
 
 std::shared_ptr<const Preset> presets::defaultFor(Project* project, Scene* scene, Entity entity, ComponentType type, const DefaultPreset** row) {
     if (!project || !scene || project->getPresetManager().empty()) return nullptr;
+    // one warning per row and project (a project switch warns again)
     static std::set<std::string> warned;
-    const std::string key = componentKey(type);
+    const std::string key = FileUtils::pathToGenericUtf8(project->getProjectPath()) + "|" + componentKey(type);
     const std::string name = scene->getEntityName(entity);
     for (const DefaultPreset& candidate : project->getPresetManager()) {
         ComponentType rowType;

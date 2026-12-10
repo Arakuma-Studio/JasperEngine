@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ComponentValuesCmd.h"
+#include "preset/Preset.h"
 #include "component/ActionComponent.h"
 #include "component/AnimationComponent.h"
 #include "component/MeshComponent.h"
@@ -306,32 +307,14 @@ bool editor::ComponentValuesCmd::execute(){
             keepKey(value, target.before, key.c_str());
             skip.push_back(key);
         }
-        // a preset's references: the target's own stay (the preset holds none)
-        std::vector<std::pair<std::string, PropertyData>> ownReferences;
-        std::vector<std::pair<Entity, EntityReference>> ownValues;
-        if (keepReferences) {
-            for (auto& [name, property] : Catalog::findEntityProperties(scene, target.entity, type)) {
-                if (!property.ref) continue;
-                if (property.type == PropertyType::Entity) ownValues.push_back({*static_cast<Entity*>(property.ref), EntityReference{}});
-                else if (property.type == PropertyType::EntityReference) ownValues.push_back({NULL_ENTITY, *static_cast<EntityReference*>(property.ref)});
-                else continue;
-                ownReferences.emplace_back(name, property);
-            }
-        }
+        // a preset's references: the target's own stay (the preset holds none), every one the
+        // reflection tables and the script properties name, lists included
+        if (keepReferences) presets::keepEntityReferences(type, value, target.before);
         EntityClipboard::applyComponentValue(scene, target.entity, type, value);
         Catalog::markChanged(scene, target.entity, type);
 
         if (keepReferences) {
-            std::map<std::string, PropertyData> now = Catalog::findEntityProperties(scene, target.entity, type);
-            uint64_t updateFlags = 0;
-            for (size_t i = 0; i < ownReferences.size(); i++) {
-                auto it = now.find(ownReferences[i].first);
-                if (it == now.end() || !it->second.ref || it->second.type != ownReferences[i].second.type) continue;
-                if (it->second.type == PropertyType::Entity) *static_cast<Entity*>(it->second.ref) = ownValues[i].first;
-                else *static_cast<EntityReference*>(it->second.ref) = ownValues[i].second;
-                updateFlags |= it->second.updateFlags;
-            }
-            if (updateFlags != 0) Catalog::updateEntity(scene, target.entity, updateFlags);
+            // nothing to remap: the references are the target's own
         } else if (clip) {
             // The copied GameObject becomes this one; other references follow the paste rules
             std::unordered_map<Entity, Entity> self{{clip->entity, target.entity}};

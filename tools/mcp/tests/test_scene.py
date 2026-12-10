@@ -271,6 +271,12 @@ async def test_component_presets(ed: Editor):
     ed.check_eq(len(added.get("presets_applied", [])), 1, f"the filter picks Torch only: {added}")
     ed.check_eq(await value(ed, sid, torch, "light", "intensity"), 6)
     ed.check(await value(ed, sid, other, "light", "intensity") != 6, "Candle gets the plain default")
+    # create_entity applies the default too: to the components it adds, and under what its type sets
+    # itself (a point light keeps its type and intensity)
+    torch2 = await create(ed, sid, "Torch 2", "empty", components=["light"])
+    ed.check_eq(await value(ed, sid, torch2, "light", "intensity"), 6, "create_entity's components get the default preset")
+    torch3 = await create(ed, sid, "Torch 3", "point_light")
+    ed.check_eq(await value(ed, sid, torch3, "light", "intensity"), 30, "a point light's own intensity wins")
     await ed.check_error("set_project_settings", values={"editor.preset_manager": [{"component": "camera", "preset": path}]},
                          contains="is a Light preset")
     if os.environ.get("JE_EVIDENCE_DIR"):

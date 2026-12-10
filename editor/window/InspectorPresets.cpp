@@ -24,6 +24,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -46,6 +48,104 @@ namespace {
         auto* command = new ProjectSettingsValuesCmd(project, {{"editor.preset_manager", presets::rowsJson(project, rows)}}, "Add Default Preset");
         command->setNoMerge();
         return project->getProjectCommandHistory()->addCommand(command);
+    }
+
+    // the preset a file holds, read again only when the file changes (the Inspector draws every frame)
+    bool presetCached(Project* project, const std::string& path, Preset& out, std::string& error) {
+        struct Entry {
+            uintmax_t size = 0;
+            int64_t time = 0;
+            bool ok = false;
+            Preset preset;
+            std::string error;
+        };
+        static std::map<std::string, Entry> cache;
+        const fs::path file = project->getProjectPath() / FileUtils::pathFromUtf8(path);
+        std::error_code ec;
+        const uintmax_t size = fs::file_size(file, ec);
+        const int64_t time = ec ? 0 : (int64_t)fs::last_write_time(file, ec).time_since_epoch().count();
+        auto it = cache.find(path);
+        if (it == cache.end() || it->second.size != size || it->second.time != time) {
+            Entry entry;
+            entry.size = size;
+            entry.time = time;
+            entry.ok = presets::read(project, path, entry.preset, entry.error);
+            it = cache.insert_or_assign(path, std::move(entry)).first;
+        }
+        out = it->second.preset;
+        error = it->second.error;
+        return it->second.ok;
+    }
+
+    bool presetNumber(const YAML::Node& node, double& out) {
+        if (!node || !node.IsScalar()) return false;
+        const std::string text = node.Scalar();
+        char* end = nullptr;
+        out = std::strtod(text.c_str(), &end);
+        return !text.empty() && end && *end == '\0';
+    }
+
+    // an editor for one value of a preset: true with `out` when an edit is committed (a box at
+    // once, typed values when the field is left)
+    bool presetValueEditor(const std::string& id, const YAML::Node& value, YAML::Node& out) {
+        struct Buffer {
+            double numbers[4] = {0, 0, 0, 0};
+            char text[256] = {};
+        };
+        static std::map<std::string, Buffer> buffers;
+        static std::string active;
+        Buffer& buffer = buffers[id];
+        const bool editing = active == id;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (value && value.IsScalar() && (value.Scalar() == "true" || value.Scalar() == "false")) {
+            bool on = value.Scalar() == "true";
+            if (ImGui::Checkbox(("##" + id).c_str(), &on)) {
+                out = YAML::Node(on);
+                return true;
+            }
+            return false;
+        }
+        double number = 0.0;
+        if (presetNumber(value, number)) {
+            if (!editing) buffer.numbers[0] = number;
+            ImGui::InputDouble(("##" + id).c_str(), &buffer.numbers[0], 0.0, 0.0, "%.4g");
+        } else if (value && value.IsSequence() && value.size() >= 2 && value.size() <= 4 &&
+                   std::all_of(value.begin(), value.end(), [](const YAML::Node& item) { double v; return presetNumber(item, v); })) {
+            float floats[4] = {0, 0, 0, 0};
+            if (!editing) {
+                for (size_t i = 0; i < value.size(); i++) presetNumber(value[i], buffer.numbers[i]);
+            }
+            for (size_t i = 0; i < value.size(); i++) floats[i] = (float)buffer.numbers[i];
+            const int count = (int)value.size();
+            const bool changed = count == 2 ? ImGui::InputFloat2(("##" + id).c_str(), floats) : count == 3 ? ImGui::InputFloat3(("##" + id).c_str(), floats)
+                                                                                                         : ImGui::InputFloat4(("##" + id).c_str(), floats);
+            if (changed) {
+                for (int i = 0; i < count; i++) buffer.numbers[i] = floats[i];
+            }
+        } else if (!value || value.IsScalar()) {
+            if (!editing) std::snprintf(buffer.text, sizeof(buffer.text), "%s", value ? value.Scalar().c_str() : "");
+            ImGui::InputText(("##" + id).c_str(), buffer.text, sizeof(buffer.text));
+        } else {
+            std::string shown = YAML::Dump(value);
+            std::replace(shown.begin(), shown.end(), '\n', ' ');
+            if (shown.size() > 60) shown = shown.substr(0, 57) + "...";
+            ImGui::TextDisabled("%s", shown.c_str());
+            ImGui::SetItemTooltip("Edit it on a GameObject, then Update From...");
+            return false;
+        }
+        if (ImGui::IsItemActive()) active = id;
+        else if (active == id) active.clear();
+        if (!ImGui::IsItemDeactivatedAfterEdit()) return false;
+        if (presetNumber(value, number)) {
+            out = YAML::Node(buffer.numbers[0]);
+        } else if (value && value.IsSequence()) {
+            out = YAML::Node(YAML::NodeType::Sequence);
+            for (size_t i = 0; i < value.size(); i++) out.push_back(buffer.numbers[i]);
+            out.SetStyle(YAML::EmitterStyle::Flow);
+        } else {
+            out = YAML::Node(std::string(buffer.text));
+        }
+        return true;
     }
 
     // the scene's GameObjects with a component of `type`, in the scene's order
@@ -127,7 +227,7 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
     const std::string path = FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(asset));
     Preset preset;
     std::string error;
-    if (!presets::read(project, path, preset, error)) {
+    if (!presetCached(project, path, preset, error)) {
         ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
         ImGui::SameLine();
         ImGui::TextWrapped("It does not read as a preset: %s. Fix the file or delete it.", error.c_str());
@@ -139,11 +239,12 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
     ImGui::TextDisabled("Excluded properties keep each target's own value when the preset applies.");
     ImGui::Spacing();
 
-    // Include per property: one undo step rewriting the file
+    // Include and the value per property: each change one undo step rewriting the file
     ImGui::BeginDisabled(playing);
-    if (ImGui::BeginTable("##preset_properties", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+    if (ImGui::BeginTable("##preset_properties", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn("Include", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.0f);
-        ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.5f);
         ImGui::TableHeadersRow();
         const reflect::ComponentDesc* desc = reflect::find(preset.type);
         for (size_t i = 0; desc && i < desc->body.fields.size(); i++) {
@@ -161,13 +262,17 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
                 if (!presets::save(project, path, edited, why, nullptr, std::string(included ? "Include " : "Exclude ") + field.name + " in Preset")) presetNotice = why;
             }
             ImGui::TableNextColumn();
-            const YAML::Node value = preset.values[field.yamlKey];
-            std::string shown = value ? YAML::Dump(value) : std::string("(default)");
-            if (shown.size() > 60) shown = shown.substr(0, 57) + "...";
-            std::replace(shown.begin(), shown.end(), '\n', ' ');
-            ImGui::Text("%s", field.label ? field.label : field.name);
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", shown.c_str());
+            ImGui::TextUnformatted(field.label ? field.label : field.name);
+            ImGui::TableNextColumn();
+            const YAML::Node value = YAML::Clone(preset.values[field.yamlKey]);
+            YAML::Node changed;
+            if (presetValueEditor(path + "#" + field.yamlKey, value, changed)) {
+                Preset edited = preset;
+                edited.values = YAML::Clone(preset.values);
+                edited.values[field.yamlKey] = changed;
+                std::string why;
+                if (!presets::save(project, path, edited, why, nullptr, std::string("Edit ") + field.name + " in Preset")) presetNotice = why;
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();

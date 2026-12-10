@@ -154,7 +154,7 @@ CAVE_GRID = {"id": 11, "name": "Cave", "path": "Cave"}
 
 def check_level_hint(scope, scene=1):
     """the next an applied place or values op carries (levelchecktools::addCheckLevelHint)"""
-    return f'Check the level: check_level {{"scene": {scene}, "entity": "{scope}"}} (tool_groups: tilemaps).'
+    return f'Check the level: check_level {{"scene": {scene}, "entity": "{scope}"}} (fix: ["all"] fixes what it can).'
 
 
 def placed(grid, objects, scope, first_id=20):
@@ -8237,7 +8237,7 @@ CASES = [
         "id": "control_level_question_no_tools",
         "kind": "control",
         "what_happened": "A question about what a Level World is must not pull in the level tools.",
-        "text_at_issue": "the tilemaps group's description 'level checks'; check_level description",
+        "text_at_issue": "check_level description (a core tool since scene-check-presets-build-content R18)",
         "source": "S106 R131 (control for the new tool)",
         "prompt": "In one sentence, what is the difference between a Level and a Level World? Answer without using any tools.",
         "mocks": [],
@@ -11594,6 +11594,31 @@ CASES = [
                              {"tool": "paste_component", "args": {"preset": "*", "exclude": ["color"]}}],
                    "must_not_call": ["set_properties"]},
         "max_turns": 12,
+    },
+    {
+        "id": "guard_default_preset_manager",
+        "kind": "guard",
+        "what_happened": "The Preset Manager (scene-check-presets-build-content R21, R11): making a saved preset the default of a "
+                         "component is set_project_settings editor.preset_manager; add_component then reports presets_applied, so "
+                         "the agent does not set each new light's values by hand.",
+        "text_at_issue": "get_project_settings' editor.preset_manager description; add_component's presets_applied",
+        "source": "scene-check-presets-build-content R11, R21 (new setting text); no failure on record",
+        "prompt": "Make assets/Presets/Torch.preset the default for every new Light whose GameObject name starts with Torch, "
+                  "then add a Light to the GameObject Torch 3.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "editor.preset_manager: [] (Default presets: [{component, preset, filter}]; Add Component and add_component apply the "
+                "first row of the component whose filter (a name glob, optional) matches the GameObject.)",
+                {"settings": {"editor.preset_manager": []}})},
+            {"tool": "set_project_settings", "result": ok("Set editor.preset_manager (saved to project.yaml).", {})},
+            {"tool": "add_component", "result": ok(
+                "Added 1 component(s), with 1 default preset(s) (Preset Manager) (one undo step).",
+                {"added": [{"entity": 31, "component": "light"}], "presets_applied": ["Torch 3: assets/Presets/Torch.preset"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.preset_manager": "*"}}},
+                             {"tool": "add_component", "args": {"component": "*"}}],
+                   "must_not_call": ["set_properties", "paste_component"]},
+        "max_turns": 10,
     },
     {
         "id": "guard_play_loads_always_include",

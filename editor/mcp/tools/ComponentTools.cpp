@@ -1315,8 +1315,17 @@ void pasteComponentTool(const CallPtr& call) {
         if (!command) {
             // R20: a type mismatch names the preset's component and the way out
             std::string fix;
-            if (error.find(" preset: \"") != std::string::npos)
-                fix = " (add_component {component: \"" + McpRefs::componentName(preset.type) + "\"} first, or pick a preset of one of its components)";
+            if (error.find(" preset: \"") != std::string::npos) {
+                std::string types;
+                for (Entity entity : entities) {
+                    for (ComponentType type : Catalog::findComponents(scene->scene, entity)) {
+                        const std::string name = McpRefs::componentName(type);
+                        if (type != ComponentType::Transform && types.find(name) == std::string::npos) types += (types.empty() ? "" : ", ") + name;
+                    }
+                }
+                fix = " (add_component {component: \"" + McpRefs::componentName(preset.type) + "\"} first, or pick a preset of one of its components" +
+                      (types.empty() ? std::string() : ": " + types) + ")";
+            }
             call->fail("Cannot apply the preset: " + error + fix + ".");
             return;
         }

@@ -27,6 +27,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -83,6 +84,21 @@ namespace jasperengine::editor {
         // a GameObject without that component names the preset's type
         Command* buildApply(Project* project, uint32_t sceneId, const std::vector<Entity>& entities, const Preset& preset,
                             const std::string& presetName, const std::vector<std::string>& extraExcluded, std::string& error);
+
+        // ---- references to scene GameObjects, found through the reflection tables (an Entity or
+        // EntityReference field, an array of them, inside structs and arrays of structs) and the
+        // script properties of type EntityReference or a list of them (R7)
+
+        // every GameObject a component of `entity` references now
+        void forEachEntityReference(Scene* scene, Entity entity, ComponentType type, const std::function<void(Entity)>& visit);
+        // a component encode without its GameObject references (a preset's values)
+        void stripEntityReferences(ComponentType type, YAML::Node value);
+        // `value` with `own`'s GameObject references where `own` has them (an apply keeps the target's)
+        void keepEntityReferences(ComponentType type, YAML::Node value, const YAML::Node& own);
+
+        // the properties of a component away from its defaults (what a creation set itself: a
+        // default preset leaves them, as the type's own settings win)
+        std::vector<std::string> changedFromDefault(Scene* scene, Entity entity, ComponentType type);
 
         // the presets of a component type in the project (project-relative, sorted)
         std::vector<std::string> list(Project* project, ComponentType type);

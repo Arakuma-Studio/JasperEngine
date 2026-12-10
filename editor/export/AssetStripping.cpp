@@ -184,6 +184,9 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
         const std::string path = queue[i];
         AssetDatabase::AssetInfo info;
         const bool known = database.getInfo(FileUtils::pathFromUtf8(path), info);
+        // a Preset is editor-only (a Preset Manager row names it in project.yaml): what it references
+        // is no root of a build (scene-check-presets-build-content R33)
+        if (known && info.type == AssetType::Preset) continue;
         if (known && AssetIndex::isReferrerType(info.type, path)) {
             for (const DepEdge& edge : index.dependenciesOf(info.guid, 1)) follow(edge);
         }
