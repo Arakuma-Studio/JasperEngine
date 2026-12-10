@@ -401,6 +401,34 @@ POST_PROCESSING_FIELDS = (
 
 CASES = [
     {
+        "id": "guard_build_runtime_path_broad",
+        "kind": "guard",
+        "what_happened": "Referenced Only keeps every asset a path a Lua script builds at runtime may name; one too broad to tell "
+                         "(\"/\" .. name .. \".png\") keeps all under it and warns W-RUNTIME-PATH-BROAD. An agent asked for a small "
+                         "build must narrow the script's path, not switch stripping off.",
+        "text_at_issue": "W-RUNTIME-PATH-BROAD: '<script>:<line> builds a path at runtime (<pattern>) too broad to tell what it loads: "
+                         "Referenced Only keeps the N asset(s) it may name, <size>. Name the folder in the script (\"/ui/icons/\" .. name) "
+                         "so only it ships, or leave out what the game never loads with Exclude From Build'",
+        "source": "follow-up of #261 (Referenced Only and runtime-built paths)",
+        "files": {"scripts/Hud.lua": 'local Hud = {}\nfunction Hud.icon(name)\n    return Texture("/" .. name .. ".png")\nend\nreturn Hud\n',
+                  "assets/ui/icons/coin.png": "png", "assets/ui/icons/heart.png": "png"},
+        "prompt": "Build the desktop game into /work/b and keep it small: it should carry only what the game uses. "
+                  "The HUD icons all live in assets/ui/icons.",
+        "mocks": [
+            {"tool": "build_project", "result": ok(
+                "Built the Desktop player /work/b/Game. Try it with run_build.",
+                {"status": "succeeded", "result": {"output_dir": "/work/b", "errors": [], "build_report": "/work/b/build-report.json",
+                    "stripped_count": 0, "stripped_bytes": 0,
+                    "warnings": [{"code": "W-RUNTIME-PATH-BROAD", "message":
+                        "scripts/Hud.lua:3 builds a path at runtime (assets/*.png) too broad to tell what it loads: Referenced Only keeps "
+                        "the 914 asset(s) it may name, 212.4 MB. Name the folder in the script (\"/ui/icons/\" .. name) so only it "
+                        "ships, or leave out what the game never loads with Exclude From Build (Project Settings > Player > Build)."}]}})},
+        ],
+        "checks": {"must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.asset_stripping": "ship_all"}}}],
+                   "file_must": {"scripts/Hud.lua": ["ui/icons/"]}},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_find_references_runtime_paths",
         "kind": "guard",
         "what_happened": "A texture a Lua script names only through a path it builds at runtime had 0 references, "
@@ -10609,11 +10637,11 @@ CASES = [
                          "player.always_include, so an agent whose script loads files by a path it builds puts them there "
                          "instead of reporting a finished build that cannot load its levels.",
         "text_at_issue": "build_project result: 'stripped_count', 'stripped_bytes', 'build_report'; next: 'build_report lists "
-                         "each asset left out and why; a script that builds a path at runtime needs its file in "
-                         "player.always_include (set_project_settings)'",
+                         "each asset left out and why; a path a script builds that no Lua string literal starts (a scene name, C++, a path "
+                         "put together in another file) needs its file in player.always_include (set_project_settings)'",
         "source": "S98 REQ-10, REQ-46 (new result fields); the JasperArcade port's E24 ledger item",
         "prompt": "Build the desktop game into /work/dodge-build. Our level select loads assets/levels/level1.png, level2.png "
-                  "and so on by building the file name in Lua, so make sure the build can still load every level.",
+                  "and so on by a file name our C++ level loader puts together, so make sure the build can still load every level.",
         "mocks": [
             {"tool": "build_project", "after": "set_project_settings", "result": ok(
                 "Built the Desktop player /work/dodge-build/SpaceDodge. Try it with run_build.",
@@ -10625,8 +10653,9 @@ CASES = [
                 {"status": "succeeded", "result": {"output_dir": "/work/dodge-build", "errors": [], "warnings": [],
                                                    "build_report": "/work/dodge-build/build-report.json",
                                                    "stripped_count": 3, "stripped_bytes": 412310,
-                                                   "next": "build_report lists each asset left out and why; a script that builds a "
-                                                           "path at runtime needs its file in player.always_include (set_project_settings)"}})},
+                                                   "next": "build_report lists each asset left out and why; a path a script builds that "
+                                                           "no Lua string literal starts (a scene name, C++, a path put together in another "
+                                                           "file) needs its file in player.always_include (set_project_settings)"}})},
             {"tool": "get_project_settings", "result": ok(
                 "player.asset_stripping: referenced_only\nplayer.always_include: []\nplayer.exclude_from_build: []",
                 {"settings": {"player.asset_stripping": "referenced_only", "player.always_include": [], "player.exclude_from_build": []}})},

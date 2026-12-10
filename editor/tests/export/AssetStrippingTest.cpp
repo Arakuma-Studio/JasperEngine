@@ -12,9 +12,13 @@
 #include "component/Transform.h"
 #include "asset/TextReferences.h"
 #include "command/type/AssetStrippingSettingsCmd.h"
+#include "cook/BuildReport.h"
 #include "export/AssetStripping.h"
 
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdio>
 
 namespace AssetStrippingTest_cpp {
 
@@ -155,6 +159,158 @@ TEST_F(AssetStrippingProjectTest, ReferencedOnlyKeepsWhatANeverSavedSceneNames) 
     unsaved->entities.push_back(entity);
     EXPECT_EQ(AssetStrippingPlan::make(*project).leftOutReason("assets/textures/unused.png"), "");
     EXPECT_EQ(AssetStrippingPlan::make(*project).leftOutReason("assets/textures/computed_1.png"), "unreferenced");
+}
+
+namespace {
+
+    // scripts that build asset paths at runtime: from the assets root, assets-relative into a
+    // loader or with an asset's extension, a broad one, and strings that are no paths
+    class AssetStrippingRuntimePathTest : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            dir.write("assets/ui/icons/coin.png", "png-coin");
+            dir.write("assets/ui/icons/heart.png", "png-heart");
+            dir.write("assets/ui/icons/notes.txt", "not an icon");
+            dir.write("assets/sfx/hits/hit_1.ogg", "ogg");
+            dir.write("assets/levels/level_1.png", "png");
+            dir.write("assets/bg/sky.png", "png-sky");
+            dir.write("assets/bg/sea.png", "png-sea");
+            dir.write("assets/textures/score_1.png", "png");
+            dir.write("scripts/Hud.lua",
+                      "local Hud = {}\n"
+                      "function Hud.icon(name) return Texture(\"/ui/icons/\" .. name .. \".png\") end\n"   // 2: from the root
+                      "function Hud.hit(n) audio:loadSound(\"sfx/hits/hit_\" .. n) end\n"                   // 3: into a loader
+                      "function Hud.level(n) local file = \"levels/level_\" .. n .. \".png\" return file end\n"  // 4: an asset's extension
+                      "function Hud.bg(name) return Texture(\"/bg/\" .. name) end\n"                        // 5: broad
+                      "function Hud.score(n) label.text = \"textures/score_\" .. n end\n"                    // 6: no path
+                      "function Hud.say(n) print(\"score: \" .. n) end\n"                                    // 7: no path
+                      "return Hud\n");
+        }
+
+        AssetStrippingPlan plan() {
+            project->getAssetIndex().waitUntilReady();
+            AssetStrippingSettings settings;
+            settings.mode = AssetStrippingMode::ReferencedOnly;
+            project->setAssetStripping(settings);
+            return AssetStrippingPlan::make(*project);
+        }
+    };
+
+}
+
+// follow-up of #261: what a path a shipped script builds at runtime may name ships under Referenced
+// Only (it was left out as unreferenced), and the plan says which pattern kept what
+TEST_F(AssetStrippingRuntimePathTest, ReferencedOnlyKeepsWhatARuntimeBuiltPathMayName) {
+    const AssetStrippingPlan built = plan();
+    EXPECT_EQ(built.leftOutReason("assets/ui/icons/coin.png"), "");
+    EXPECT_EQ(built.leftOutReason("assets/ui/icons/heart.png"), "");
+    EXPECT_EQ(built.leftOutReason("assets/sfx/hits/hit_1.ogg"), "");
+    EXPECT_EQ(built.leftOutReason("assets/levels/level_1.png"), "");
+    // a string that reaches no loader and ends in no asset's extension is no path
+    EXPECT_EQ(built.leftOutReason("assets/textures/score_1.png"), "unreferenced");
+    EXPECT_EQ(built.leftOutReason("assets/textures/computed_1.png"), "unreferenced");
+    EXPECT_EQ(built.leftOutReason("assets/textures/unused.png"), "unreferenced");
+}
+
+// the plan says which pattern kept what, and its cost
+TEST_F(AssetStrippingRuntimePathTest, ThePlanListsEachRuntimePathWithWhatItKept) {
+    const AssetStrippingPlan built = plan();
+    std::vector<std::string> kept;
+    for (const RuntimePathKept& entry : built.runtimePathsKept())
+        kept.push_back(entry.script + ":" + std::to_string(entry.line) + " " + entry.pattern + (entry.broad ? " broad " : " ") +
+                       std::to_string(entry.count) + " " + std::to_string(entry.bytes));
+    EXPECT_EQ(kept, (std::vector<std::string>{
+        "scripts/Hud.lua:2 assets/ui/icons/*.png 2 17",
+        "scripts/Hud.lua:3 assets/sfx/hits/hit_* 1 3",
+        "scripts/Hud.lua:4 assets/levels/level_*.png 1 3",
+        "scripts/Hud.lua:5 assets/bg/* broad 2 14"}));
+}
+
+// a broad pattern keeps everything it may name (the build warns with its cost); Exclude From
+// Build still wins
+TEST_F(AssetStrippingRuntimePathTest, ABroadRuntimePathKeepsAllUnderItAndExcludeWins) {
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    settings.exclude = {"assets/bg/sea.png"};
+    project->setAssetStripping(settings);
+    const AssetStrippingPlan built = AssetStrippingPlan::make(*project);
+    EXPECT_EQ(built.leftOutReason("assets/bg/sky.png"), "");
+    EXPECT_EQ(built.leftOutReason("assets/bg/sea.png"), "excluded: assets/bg/sea.png");
+}
+
+// the build's W-RUNTIME-PATH-BROAD: the one broad pattern, what ships through it (not what Exclude
+// From Build leaves out), and what the user can do
+TEST_F(AssetStrippingRuntimePathTest, ABroadRuntimePathWarnsWithWhatItKeeps) {
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    settings.exclude = {"assets/bg/sea.png"};
+    project->setAssetStripping(settings);
+    const std::vector<std::string> warnings = AssetStrippingPlan::make(*project).broadRuntimePathWarnings();
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].rfind("scripts/Hud.lua:5 builds a path at runtime (assets/bg/*) too broad to tell what it loads: Referenced Only keeps the 1 asset(s) it may name, " +
+                                    BuildReport::formatBytes(7) + ".", 0), 0u) << warnings[0];
+    EXPECT_NE(warnings[0].find("Name the folder in the script"), std::string::npos) << warnings[0];
+    EXPECT_NE(warnings[0].find("Exclude From Build"), std::string::npos) << warnings[0];
+}
+
+// "score: " .. n, a label's text, never becomes a pattern; a local assigned once carries its
+// literal into the path, and the call it is handed to
+TEST(AssetStripping, RuntimePathsAreOnlyPaths) {
+    const std::vector<LuaConcatenation> chains = TextReferences::scanLuaConcatenations(
+        "print(\"score: \" .. n)\n"
+        "local file = \"sfx/\" .. id\n"
+        "audio:loadSound(file)\n"
+        "img:setTexture(\"ui/\" .. a, 1)\n");
+    ASSERT_EQ(chains.size(), 3u);
+    EXPECT_EQ(chains[0].callees, std::vector<std::string>{"print"});
+    EXPECT_EQ(chains[1].callees, std::vector<std::string>{"loadSound"});
+    EXPECT_EQ(chains[2].callees, std::vector<std::string>{"setTexture"});
+}
+
+namespace {
+
+    // a project of a few thousand strippable assets and a script of 20 runtime-built paths: what
+    // the patterns cost a Referenced Only plan (one pass over the assets, each against every pattern)
+    class AssetStrippingRuntimePathCost : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            std::string lua = "local M = {}\n";
+            for (int folder = 0; folder < 20; folder++) {
+                for (int file = 0; file < 150; file++)
+                    dir.write("assets/gen/f" + std::to_string(folder) + "/item_" + std::to_string(file) + ".png", "png");
+                lua += "function M.f" + std::to_string(folder) + "(n) return Texture(\"/gen/f" + std::to_string(folder) + "/item_\" .. n .. \".png\") end\n";
+            }
+            dir.write("scripts/Gen.lua", lua + "return M\n");
+        }
+    };
+
+}
+
+// Opt-in measurement (--gtest_also_run_disabled_tests): prints the plan's time with the 20 patterns
+// and with the script's paths written out as literals
+TEST_F(AssetStrippingRuntimePathCost, DISABLED_PlanTimeWithRuntimePaths) {
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    auto timed = [&](const char* what) {
+        const auto start = std::chrono::steady_clock::now();
+        const AssetStrippingPlan built = AssetStrippingPlan::make(*project);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        std::printf("[bench] AssetStrippingPlan::make %s: %.1f ms, %zu kept, %zu runtime pattern(s)\n", what, ms, built.referenced().size(),
+                    built.runtimePathsKept().size());
+        return built;
+    };
+    const AssetStrippingPlan withPatterns = timed("3000 assets, 20 runtime patterns");
+    EXPECT_EQ(withPatterns.leftOutReason("assets/gen/f7/item_99.png"), "");
+    dir.write("scripts/Gen.lua", "return {}\n");
+    project->getAssetIndex().updateReferrer("scripts/Gen.lua");
+    const AssetStrippingPlan without = timed("3000 assets, no runtime pattern");
+    EXPECT_EQ(without.leftOutReason("assets/gen/f7/item_99.png"), "unreferenced");
 }
 
 TEST_F(AssetStrippingProjectTest, SettingsAreOneUndoStep) {
