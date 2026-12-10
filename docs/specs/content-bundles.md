@@ -1010,3 +1010,9 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   SHA-256 of every file, the manifest included): the guarantee of R27 and R28 with one small
   hash at each start. `tools/jpak.py` lists a clear version 2 pack. Unprotected builds keep
   writing `content.jpak` as version 1.
+- **`base` is never refused because of another bundle's module (R22).** As written, a minigame
+  that ships a newer, incompatible copy of a single-copy module would get `base` refused, and the
+  game would have no start scene. When `base` would be broken against the newest copy of a
+  single-copy module that another bundle supplies, the bundle that supplies it is refused instead
+  (`needs_update`, naming `base`, the module and what is missing). A newer build of `base` itself
+  that carries the breaking module still refuses the older bundles, as R22 says.
