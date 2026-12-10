@@ -233,6 +233,48 @@ namespace {
         return sizeof(float) * 4;
     }
 
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    // (the draw range diagnostic) the largest joint index a submesh's vertices name, as stored
+    // (UBYTE4N or USHORT4N ids times their normAdjust are the stored integers); UNKNOWN_JOINT when
+    // its bytes are not on the CPU or of a type not read
+    uint32_t drawRangeMaxJoint(const Buffer* buffer, const Attribute* attribute){
+        if (!buffer || !attribute || !buffer->getData())
+            return SokolDrawRangeCheck::UNKNOWN_JOINT;
+        size_t size = 0;
+        switch (attribute->getDataType()){
+        case AttributeDataType::BYTE: case AttributeDataType::UNSIGNED_BYTE: size = 1; break;
+        case AttributeDataType::SHORT: case AttributeDataType::UNSIGNED_SHORT: size = 2; break;
+        case AttributeDataType::INT: case AttributeDataType::UNSIGNED_INT: case AttributeDataType::FLOAT: size = 4; break;
+        default: return SokolDrawRangeCheck::UNKNOWN_JOINT;
+        }
+        const unsigned int elements = attribute->getElements();
+        const size_t stride = buffer->getStride() ? buffer->getStride() : size * elements;
+        const unsigned char* data = buffer->getData();
+        uint32_t maxJoint = 0;
+        for (size_t v = 0; v < attribute->getCount(); v++){
+            for (unsigned int e = 0; e < elements; e++){
+                const size_t at = attribute->getOffset() + v * stride + e * size;
+                if (at + size > buffer->getSize())
+                    return SokolDrawRangeCheck::UNKNOWN_JOINT;
+                double value = 0.0;
+                switch (attribute->getDataType()){
+                case AttributeDataType::BYTE: value = (int8_t)data[at]; break;
+                case AttributeDataType::UNSIGNED_BYTE: value = data[at]; break;
+                case AttributeDataType::SHORT: { int16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
+                case AttributeDataType::UNSIGNED_SHORT: { uint16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
+                case AttributeDataType::INT: { int32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
+                case AttributeDataType::UNSIGNED_INT: { uint32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
+                default: { float x; std::memcpy(&x, data + at, 4); value = x; break; }
+                }
+                if (value > (double)maxJoint)
+                    maxJoint = value >= 4294967294.0 ? 4294967294u : (uint32_t)value;
+            }
+        }
+        return maxJoint;
+    }
+
+#endif
+
     bool bindSkinningResource(ObjectRender& render, ShaderData& shader, MeshComponent& mesh){
         JE_GPU_ALLOC_SCOPE(Meshes, "Skinning");
         // the palette is the skin's (MeshSystem sizes it at the model load); a skinned mesh whose
@@ -11620,45 +11662,6 @@ void RenderSystem::refreshCustomUniforms(MeshComponent& mesh){
 
 #if JASPERENGINE_DRAW_RANGE_CHECK
 namespace{
-    // (the draw range diagnostic) the largest joint index a submesh's vertices name, as stored
-    // (UBYTE4N or USHORT4N ids times their normAdjust are the stored integers); UNKNOWN_JOINT when
-    // its bytes are not on the CPU or of a type not read
-    uint32_t drawRangeMaxJoint(const Buffer* buffer, const Attribute* attribute){
-        if (!buffer || !attribute || !buffer->getData())
-            return SokolDrawRangeCheck::UNKNOWN_JOINT;
-        size_t size = 0;
-        switch (attribute->getDataType()){
-        case AttributeDataType::BYTE: case AttributeDataType::UNSIGNED_BYTE: size = 1; break;
-        case AttributeDataType::SHORT: case AttributeDataType::UNSIGNED_SHORT: size = 2; break;
-        case AttributeDataType::INT: case AttributeDataType::UNSIGNED_INT: case AttributeDataType::FLOAT: size = 4; break;
-        default: return SokolDrawRangeCheck::UNKNOWN_JOINT;
-        }
-        const unsigned int elements = attribute->getElements();
-        const size_t stride = buffer->getStride() ? buffer->getStride() : size * elements;
-        const unsigned char* data = buffer->getData();
-        uint32_t maxJoint = 0;
-        for (size_t v = 0; v < attribute->getCount(); v++){
-            for (unsigned int e = 0; e < elements; e++){
-                const size_t at = attribute->getOffset() + v * stride + e * size;
-                if (at + size > buffer->getSize())
-                    return SokolDrawRangeCheck::UNKNOWN_JOINT;
-                double value = 0.0;
-                switch (attribute->getDataType()){
-                case AttributeDataType::BYTE: value = (int8_t)data[at]; break;
-                case AttributeDataType::UNSIGNED_BYTE: value = data[at]; break;
-                case AttributeDataType::SHORT: { int16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
-                case AttributeDataType::UNSIGNED_SHORT: { uint16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
-                case AttributeDataType::INT: { int32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
-                case AttributeDataType::UNSIGNED_INT: { uint32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
-                default: { float x; std::memcpy(&x, data + at, 4); value = x; break; }
-                }
-                if (value > (double)maxJoint)
-                    maxJoint = value >= 4294967294.0 ? 4294967294u : (uint32_t)value;
-            }
-        }
-        return maxJoint;
-    }
-
     // the draw range diagnostic names the entity (and its model file) whose draws follow
     void noteDrawRangeOwner(Scene* scene, Entity entity){
         std::string name = scene->getEntityName(entity);
