@@ -9,6 +9,7 @@
 #include "asset/AssetRefSchema.h"
 #include "asset/AssetTypes.h"
 #include "asset/TextReferences.h"
+#include "cook/BuildReport.h"
 #include "media/VideoFormats.h"
 #include "pixelart/BitmapFont.h"
 #include "util/EditorScripts.h"
@@ -84,6 +85,18 @@ void editor::AssetStrippingPlan::keep(const std::string& projectRelative) {
     kept.insert(projectRelative);
 }
 
+std::vector<std::string> editor::AssetStrippingPlan::broadRuntimePathWarnings() const {
+    std::vector<std::string> messages;
+    for (const RuntimePathKept& entry : runtimeKept) {
+        if (!entry.broad) continue;
+        messages.push_back(entry.script + ":" + std::to_string(entry.line) + " builds a path at runtime (" + entry.pattern +
+                           ") too broad to tell what it loads: Referenced Only keeps the " + std::to_string(entry.count) + " asset(s) it may name, " +
+                           BuildReport::formatBytes(entry.bytes) + ". Name the folder in the script (\"/ui/icons/\" .. name) so only it ships, or leave out what "
+                           "the game never loads with Exclude From Build (Project Settings > Player > Build).");
+    }
+    return messages;
+}
+
 struct editor::AssetStrippingPlan::Builder::State {
     AssetStrippingPlan plan;
     AssetIndex::Roots roots;
@@ -96,6 +109,8 @@ struct editor::AssetStrippingPlan::Builder::State {
     bool seeded = false;
     std::vector<std::string> seeds;
     size_t nextSeed = 0;
+    std::vector<std::string> shippedLua;
+    bool runtimePathsDone = false;
     bool finished = false;
 
     void add(std::string path) {
@@ -143,6 +158,46 @@ struct editor::AssetStrippingPlan::Builder::State {
             }
         }
         if (!edge.targetPath.empty() && exists(edge.targetPath)) add(edge.targetPath);
+    }
+
+    // a path a shipped script builds at runtime ("/ui/icons/" .. name .. ".png") names no asset the
+    // index can follow: every strippable asset it may name ships, a broad pattern's whole prefix
+    // with them (losing an asset a game loads is worse than shipping a few it does not)
+    void keepRuntimePaths() {
+        std::vector<std::pair<std::string, AssetIndex::RuntimePath>> patterns;
+        for (const std::string& script : shippedLua) {
+            AssetDatabase::AssetInfo info;
+            if (!database->getInfo(FileUtils::pathFromUtf8(script), info)) continue;
+            for (const AssetIndex::RuntimePath& pattern : index->runtimePathsOf(info.guid)) patterns.emplace_back(script, pattern);
+        }
+        if (patterns.empty()) return;
+        std::vector<RuntimePathKept> found(patterns.size());
+        for (size_t p = 0; p < patterns.size(); p++) {
+            found[p].script = patterns[p].first;
+            found[p].line = patterns[p].second.line;
+            found[p].pattern = patterns[p].second.prefix + "*" + patterns[p].second.suffix;
+            found[p].broad = patterns[p].second.broad;
+        }
+        database->forEachAsset([&](const AssetDatabase::AssetInfo& info) {
+            // (what Exclude From Build leaves out does not ship, so it is not counted)
+            if (!isStrippable(info.path, plan.assetsDir) || buildglob::firstMatch(plan.settings.exclude, info.path)) return;
+            bool matched = false;
+            for (size_t p = 0; p < patterns.size(); p++) {
+                if (!patterns[p].second.matches(info.path)) continue;
+                std::error_code ec;
+                const uintmax_t bytes = fs::file_size(projectPath / FileUtils::pathFromUtf8(info.path), ec);
+                found[p].count++;
+                found[p].bytes += ec ? 0 : static_cast<uint64_t>(bytes);
+                matched = true;
+            }
+            if (matched) add(info.path);
+        });
+        for (RuntimePathKept& kept : found) {
+            if (kept.count > 0 || kept.broad) plan.runtimeKept.push_back(std::move(kept));
+        }
+        std::sort(plan.runtimeKept.begin(), plan.runtimeKept.end(), [](const RuntimePathKept& a, const RuntimePathKept& b) {
+            return a.script != b.script ? a.script < b.script : a.line < b.line;
+        });
     }
 
     // one file of the closure: its index edges, the literals of a source, a bitmap font's files
@@ -237,7 +292,16 @@ bool editor::AssetStrippingPlan::Builder::step(double budgetMs) {
     while (s.nextSeed < s.seeds.size()) {
         const std::string& path = s.seeds[s.nextSeed++];
         const fs::path absolute = s.projectPath / FileUtils::pathFromUtf8(path);
-        if (!(FileUtils::pathFromUtf8(path).extension() == ".lua" && EditorScripts::isEditorOnlyScript(absolute, s.projectPath))) s.add(path);
+        if (FileUtils::pathFromUtf8(path).extension() == ".lua") {
+            if (EditorScripts::isEditorOnlyScript(absolute, s.projectPath)) continue;
+            s.shippedLua.push_back(path);
+        }
+        s.add(path);
+        if (over()) return false;
+    }
+    if (!s.runtimePathsDone) {
+        s.keepRuntimePaths();
+        s.runtimePathsDone = true;
         if (over()) return false;
     }
     while (s.next < s.queue.size()) {

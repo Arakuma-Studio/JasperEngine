@@ -759,8 +759,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             result["stripped_bytes"] = r.result.strippedBytes;
             if (r.result.strippedCount > 0)
                 result["next"] = (result.contains("next") ? result["next"].get<std::string>() + "; " : std::string()) +
-                                 "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
-                                 "player.always_include (set_project_settings)";
+                                 "build_report lists each asset left out and why; a path a script builds that no Lua string literal starts "
+                                 "(a scene name, C++, a path put together in another file) needs its file in player.always_include (set_project_settings)";
         }
         std::string message;
         if (r.mode == ExportMode::Player) {
