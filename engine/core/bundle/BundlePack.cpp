@@ -432,7 +432,7 @@ namespace jasperengine::bundle {
         const PackEntry& entry = list[index];
         Sha256 hasher;
         if (!memory.empty()) {
-            hasher.update(memory.data() + entry.offset, static_cast<size_t>(entry.storedSize));
+            hasher.update(memory.data() + static_cast<size_t>(entry.offset), static_cast<size_t>(entry.storedSize));
         } else {
             std::vector<uint8_t> chunk(static_cast<size_t>(std::min<uint64_t>(VERIFY_CHUNK, entry.storedSize)));
             for (uint64_t done = 0; done < entry.storedSize;) {
