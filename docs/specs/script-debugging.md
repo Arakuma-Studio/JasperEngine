@@ -138,8 +138,10 @@ section 3.
   `Debug.drawWireSphere(center, radius, ...)`, `Debug.drawText(position, text, ...)` and
   `Debug.clear()`. `color` is a `Vector4` or `Vector3` (alpha 1), default white; `rotation` a
   `Quaternion`. Bad arguments raise an error naming the function and the argument.
-- **R2** Duration: `0` (default) lasts until the next fixed step starts (it survives a pause and a
-  time scale of 0); `> 0` is unscaled seconds; `-1` lasts until the scene unloads or `Debug.clear()`.
+- **R2** Duration: `0` (default) drawn in a fixed step (`onFixedUpdate`) lasts until the next fixed
+  step starts; drawn anywhere else (`onUpdate`, a coroutine, `eval_lua`) it lasts until the next
+  frame's game update starts. Both survive a pause, and a call made every frame or step never piles
+  up copies, whatever the frame rate or time scale (0 included); `> 0` is unscaled seconds; `-1` lasts until the scene unloads or `Debug.clear()`.
   Any other negative value is an error.
 - **R3** `depthTest` defaults to `true` for shapes and `false` for text; `false` draws on top of the
   scene.
@@ -169,7 +171,8 @@ section 3.
 - **R11** A built-in log category `events` registers at level Warn and is **opt-in**:
   `Logger::setDefaultLevel` (a global level, `--log-level info`, `set_log_level` without a category)
   never changes it; only a level set for `events` itself does. `set_log_level {category: "events",
-  level: "info"}` turns tracing on, `"warn"` off.
+  level: "info"}` is all an agent needs to turn tracing on (no Project Setting, no Console button),
+  and `"warn"` turns it off; `set_log_level {level: "debug"}` with no category leaves `events` at Warn.
 - **R12** With `events` at Info (and the build a development one, R18), every `Event:invoke` and
   `CancellableEvent:invoke` with at least one listener logs one Info line in category `events`:
   game time; the sender (the invoking script instance as `Class` and its GameObject `Name (#id)`,
@@ -181,7 +184,8 @@ section 3.
 - **R13** Component and engine events a script registered for with `RegisterEvent` log one Info line
   per delivery to a Lua listener: `engine event <method> -> Class:method (Name #id)` and the arguments.
   The `Engine.on*` lifecycle callbacks of `RegisterEngineEvent` are not traced.
-- **R14** Failures log in category `events` whatever its level: a listener that raises (Error, as
+- **R14** Failures log whatever the `events` level, in `events` (in `lua` with an `[events]` prefix
+  when `events` is set above their level or off): a listener that raises (Error, as
   today, now in `events`); a listener skipped because its script instance was released or its method
   is gone (Warn); an engine-event method that is not a function (Warn, once per subscription, as today).
 - **R15** Event lines: with tracing on and **Event Lines** on (the Gizmos menu, `configure_game_view
@@ -213,13 +217,16 @@ section 3.
 - **R21** `Debug.breakPlay()` requests a pause of the editor's Play at the end of the current frame
   and logs an Info line `Debug.breakPlay() at <file>:<line>` (click-to-source). It does nothing in
   players and outside Play.
-- **R22** A breakpoint is `{file, line, condition?, log_message?, hit_count?, enabled}`. With at least
-  one enabled breakpoint the hook gets the line mask; at each line event it tests the line in a bitset
-  first and the chunk's source only on a match.
+- **R22** A breakpoint is `{file, line, condition?, log_message?, hit_count?, enabled}`. Only while
+  Play runs and with at least one enabled breakpoint is the hook armed, with the call and return masks;
+  a function gets line events only when its chunk is a breakpoint's file (the file is tested first, at
+  the call), and at each line event the line is tested in a bitset before anything else.
 - **R23** On a match: the hit counter increments; a `condition` (a Lua expression) is evaluated with
-  the frame's locals, upvalues and globals in scope, and a false or nil result skips the hit (an
-  error in it is logged once and counts as true); with a `hit_count` N the hit only acts from the Nth
-  counted hit on.
+  the frame's locals, upvalues and globals in scope, and a false or nil result skips the hit; with a
+  `hit_count` N the hit only acts from the Nth counted hit on. A condition or log expression runs
+  under a budget of 1,000,000 instructions; one that raises, does not compile or runs past it turns
+  its breakpoint off with a Warn naming why (`edit_breakpoints` lists `turned_off`). Side effects of
+  an expression are not blocked.
 - **R24** A **logpoint** (`log_message` set) logs its message with each `{expression}` evaluated as
   in R23 (Info, category `lua`, the source file:line attached) and does not pause.
 - **R25** A **breakpoint** hit records a snapshot: file, line, function name, hit number, game time,
@@ -231,7 +238,9 @@ section 3.
   has code ("line 7 has no code; the nearest line with code is 9"), computed from every function of
   the chunk (PATCHES.md 3). A line past the end names the last line with code.
 - **R27** Breakpoints are stored per user in `.jasperengine/user/workspace.yaml` (`breakpoints:`),
-  never in the project; they load with the project and apply to every Play.
+  never in the project; they load with the project and apply to every Play. Each keeps its line's
+  text: when the file changes (Code Editor edits, a save outside, Play start) it follows that text to
+  the nearest line holding it, and is shown unverified when no line does.
 
 ### Platform & backends
 
@@ -256,7 +265,8 @@ section 3.
   (`DebugDrawBench`, enforced with `perfSlack()`); the ring is at most 320 KB per scene (2,048 shapes
   of 152 bytes, a `static_assert`; mobile and web budget: 2,048 shapes, 65,536 lines).
 - **R33** With one breakpoint set in another file, a Lua loop of 10^6 lines runs at most 4x slower
-  than with none (`LuaBreakpointsBench`, printed with `perfSlack()`); with none it is unchanged.
+  than with none (`LuaBreakpointsBench`, enforced without slack: the cost is per call and return,
+  not per line); with none, or outside Play, no hook is installed.
 
 ### Editor UX (human)
 
@@ -266,11 +276,12 @@ section 3.
   "Scripts" group, **Log Events** under "Log"; undoable like every row.
 - **R36** Console: an **Events** toolbar toggle shows only the `events` lines and, while on, turns
   the category on (Info); clicking an `events` line selects the first GameObject it names in the
-  running scene that has it.
+  running scene that has it (the line's id and, when it gives one, the GameObject's name: ids repeat
+  across additive scenes; the played scene first).
 - **R37** Code Editor: clicking the gutter left of the line numbers of a `.lua` file toggles a
   breakpoint (a red dot; a hollow dot when disabled; a diamond for a logpoint; grey when unverified);
   right-click on a dot opens its settings: **Enabled**, **Condition**, **Log Message**, **Hit Count**,
-  **Apply** and **Remove**. Refused lines show the R26 message in the editor's status. The gutter edits are per-user
+  **Apply** and **Remove**, per open file. Refused lines show the R26 message in the editor's status. The gutter edits are per-user
   state with no undo, as Unity's and Visual Studio's breakpoints are.
 - **R38** A hit's Console line carries the snapshot in its detail pane and opens the file at the line
   on click (S23 click-to-source).
@@ -281,7 +292,7 @@ section 3.
   with `debug_draw_shapes` (live shapes of the playing scenes).
 - **R40** `list_debug_draws {scene?, max_items?}` (group `scripting`, read-only): the live shapes of
   a running scene, newest first (default 100, at most 500): `{kind, points, color, depth_test,
-  remaining (seconds, or "step", or "scene"), text?, source: {file, line}, game_object?}`, with
+  remaining (seconds, or "step", "frame" or "scene"), text?, source: {file, line}, game_object?}`, with
   `total`, `overflow`, `active`, `visible`. Empty with Debug Draw off, its `next` says to set
   `debug.draw` or start Play; empty with it on, `next` says no script drew this frame.
 - **R41** `edit_breakpoints {action: set|clear|list, file?, line?, condition?, log_message?,
@@ -401,7 +412,7 @@ section 3.
 - **AC4** (R3, R8, R9, R28) `DebugDrawGpu.*` (`engine/tests/core/render/DebugDrawGpuTest.cpp`): a red
   depth-tested line behind a quad is hidden, a green on-top one is drawn; a wire sphere and a text
   label draw pixels where projected; a golden `debug_draw.png` (glcore, matched on Vulkan).
-- **AC5** (R8, R34, R39, R40) MCP `test_script_debugging.py::test_debug_draw` (and `::test_groups`: hidden until
+- **AC5** (R8, R34, R39, R40) MCP `test_script.py::test_debug_draw` (and `::test_groups`: hidden until
   `tool_groups` enables scripting): play a script that draws;
   `list_debug_draws` returns the shapes with `source.file` and `line`; `configure_game_view
   {debug_draw: false}` hides them (the Game view screenshot loses the line's colour) and they are
@@ -417,10 +428,13 @@ section 3.
   the category at Warn; a released owner logs a Warn.
 - **AC9** (R13) the RegisterEvent closure logs an `engine event` line for a component event and none
   for `Engine.onUpdate` (`EventTraceTest.EngineEventsOfScripts`).
-- **AC10** (R15, R36, R43) MCP `test_script_debugging.py::test_events`: `set_log_level` events info,
-  play, `read_console {categories: ["events"]}` returns the dispatch line; `configure_game_view
-  {event_lines: true}` makes `list_debug_draws` list a line from sender to listener.
-- **AC11** (R17) MCP `test_script_debugging.py::test_pending_timers`: `self:invoke` and `Timer.after`
+- **AC10** (R11, R15, R43) MCP `test_script.py::test_events`: `set_log_level` events info alone,
+  play, `read_console {categories: ["events"]}` returns the dispatch line from one GameObject to
+  another; `configure_game_view {event_lines: true}` makes `list_debug_draws` list a green line from
+  the sender's position to the listener's; a global level leaves `events` at Warn. (R36)
+  `ConsoleWindow.EventLinesSelectTheGameObjectTheyName`: a line's GameObjects, and the name picking
+  between additive scenes sharing an id.
+- **AC11** (R17) MCP `test_script.py::test_events`: `self:invoke` and `Timer.after`
   appear in `get_play_state.pending_timers` with their callbacks.
 - **AC12** (R18) `EventTraceTest.ReleaseBuildNeverTraces`: development flag off, category at Info: no line.
 - **AC13** (R19, R20) `LuaHooksTest.*` (`engine/tests/core/script/LuaHooksTest.cpp`): two count clients at
@@ -433,16 +447,23 @@ section 3.
   records locals, upvalues, self fields and traceback; a false condition skips; hit count 3 acts on
   the third; a logpoint logs `{x}` evaluated; a breakpoint in a coroutine resumed later hits; the
   nearest-code-line message; `Debug.breakPlay()` requests a pause with its file:line.
-- **AC15** (R21, R25, R41, R42) MCP `test_script_debugging.py::test_breakpoints`: `edit_breakpoints`
+- **AC15** (R21, R25, R41, R42) MCP `test_script.py::test_breakpoints`: `edit_breakpoints`
   set on a line without code fails naming the nearest line; set a valid one, play: Play pauses after
   the frame, `get_play_state.breakpoint_hits[-1]` has the locals and `next` names resume; a logpoint
-  logs without pausing; `list` reports hits; clear all.
+  logs without pausing, and a Pause of the user's after it names no breakpoint (`paused_by` absent);
+  `list` reports hits; clear all.
 - **AC16** (R26, R27, R37) `ScriptBreakpoints.*` (`editor/tests/util/ScriptBreakpointsTest.cpp`): set on
   a line with code, refused on one without naming the nearest, toggled, unverified when the file
-  changed, chunk names under the Lua root, read back from `workspace.yaml`;
+  changed, chunk names under the Lua root, read back from `workspace.yaml`, following its line's text
+  (`ScriptBreakpoints.BreakpointsFollowTheirLineWhenTheFileChanges`), the gutter popup's settings
+  (`ScriptBreakpoints.GutterPopupDraftAppliesItsSettings`);
   `CustomTextEditor.BreakpointGutterClicksCallBackWithTheLine`: a gutter click calls back with its
   line (left toggles, right opens the settings) and leaves the caret.
-- **AC17** (R33) `LuaBreakpointsBench` prints the slowdown ratio; with no breakpoint no hook is set.
+- **AC17** (R33) `LuaBreakpointsBench` enforces the slowdown ratio; with no breakpoint, or not in
+  Play, no hook is set (`LuaBreakpointsTest.NoBreakpointNoHook`, `.NotActiveNoHookAndNoHit`); a
+  condition that loops or raises turns its breakpoint off
+  (`LuaBreakpointsTest.AConditionThatLoopsOrFailsTurnsTheBreakpointOff`); a script's own
+  `debug.sethook` on a coroutine survives its resume (`LuaHooksTest.AScriptsOwnCoroutineHookSurvivesAResume`).
 - **AC18** (R40-R44) `test_tool_conventions.py`, `test_tool_budget.py`, `test_docs.py` (TOOLS.md
   regenerated), the eval case in `tools/mcp/eval/cases.py`, `tools/lua_api/tests/test_lua_api.py`.
 
@@ -467,11 +488,57 @@ section 3.
   ring apply; the Console's Events toggle is the way to look.
 - **Text quality.** A stroke font is plain. *Default:* readable at the chosen size, on every backend,
   with no asset; a nicer label is a later change.
-- **Gizmos in the Scene view.** The lines belong to the scene, so the toggle hides them in both views.
-  *Default:* one toggle (recorded here; Unity has one per view).
+- **Gizmos in the Scene view.** The lines belong to the scene, so the toggle hides them in both views,
+  and text faces and is sized for the game camera in the Scene view too. *Default:* one toggle
+  (recorded here and in the guide; Unity has one per view).
 - **Watchdog in a coroutine.** The watchdog arms the main thread; a stall inside a coroutine is
   reached only at the coroutine's next resume (as before). *Default:* unchanged.
 
 ## Deviations
 
-None yet.
+Recorded after the implementation and its review; the requirements above say what is true now.
+
+- **R2, step and frame lifetimes.** The first design kept every duration-0 shape until the next fixed
+  step. A shape drawn in `onUpdate` then piled up whenever frames outran steps (and without limit at
+  time scale 0), so a duration-0 shape drawn outside a fixed step now lasts one frame
+  (`DebugShapeLifetime::Frame`, `DebugDraw::beginFrame` with the scheduler's frame start), and
+  `list_debug_draws` reports `remaining: "frame"` for it.
+- **R11, wording.** It now says outright that `set_log_level` naming `events` turns tracing on by
+  itself and a global level never does (the behaviour was already so).
+- **R14, failures.** A raising listener logs an Error, as it did before this spec (the owner's
+  "failures log as warnings" covers the skipped listeners); with `events` set above a failure's level
+  or off, the failure goes to `lua` with an `[events]` prefix instead of being dropped.
+- **R22, R33, the line hook.** Armed only in Play (D13 below), and per function: the dispatcher-free
+  direct mode installs the breakpoints' hook itself when it is the only client, call and return
+  events give each Lua function a line mask only when its chunk is a breakpoint's file, and the
+  source match compares the content after the pointer (a freed chunk's address can be reused).
+  `LuaBreakpointsBench` enforces 4x without slack instead of printing it.
+- **R23, conditions.** An erroring condition no longer counts as true: it, a log expression past
+  the budget, or one that does not compile turns the breakpoint off (it would otherwise stop the game
+  at every pass or hang it in the hook). Expressions run on a thread of their own with a count hook
+  (Lua turns hooks off inside a hook), 1,000,000 instructions at most.
+- **R25, snapshot strings.** Values are cut at 64 bytes, not R12's 24: a snapshot is read once, a
+  trace line every dispatch.
+- **R27, following edits.** Breakpoints keep their line's text (`text:` in the workspace, optional)
+  and follow it; the spec first left them on their line number.
+- **R40, fields.** `points` is given for lines and rays; boxes give `center`, `size` and `rotation`,
+  spheres `center` and `radius`, text `position`.
+- **D6.** The trace line is built with `std::string` and cut at 1 KB, not formatted into a fixed
+  buffer: it runs only with tracing on, and the off path allocates nothing (AC3).
+- **D8.** `stateClosing` removes the hook from the closing state but keeps the clients armed, and
+  `stateCreated` puts them on the new state: a client armed for the editor's session (the watchdog)
+  survives a Lua state reset without its owner re-arming. PATCHES.md 2 copies the main thread's hook
+  into a resumed coroutine only when both hooks are the engine's (`lua_setownedhook`), so a script's
+  own `debug.sethook(co, ...)` is kept.
+- **D11.** Conditions and log expressions compile once per breakpoint and Lua state (registry refs),
+  with one environment table reused per hit, as written; the first implementation recompiled them.
+- **D13.** `ScriptBreakpoints` (not a vector on `Project`) holds the list and applies it on every
+  change, but the engine watches lines only while Play runs (`LuaBreakpoints::setActive`, set at Play
+  start and stop): no cost and no hits in Edit mode.
+- **D14, a new list tool.** `get_play_state` sits in the core group, which is at its byte budget
+  (98,997 of 99,000), so it cannot take `scene` and `max_items` parameters; `configure_game_view`
+  is the Game view's settings tool (it reports only the shape count). `list_debug_draws` lives in
+  the opt-in `scripting` group, so it costs nothing to agents that do not enable it.
+- **AC5, AC10, AC11, AC15, the MCP file.** The checks live in `tools/mcp/tests/test_script.py`
+  rather than a new file (every file costs shard time); its screenshots go to the scratch directory,
+  or to `JASPER_MCP_SCRIPT_DEBUG_SHOTS` when set.

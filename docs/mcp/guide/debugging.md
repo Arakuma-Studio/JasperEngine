@@ -282,7 +282,7 @@ does not wait, and only no new call starts. Do not hold a lock the listener take
 `Debug.DrawLine` and Gizmos names) draw a shape for a while, in Play and in development players:
 
 ```lua
-Debug.drawLine(Vector3(0, 0, 0), Vector3(0, 2, 0))                 -- white, one fixed step
+Debug.drawLine(Vector3(0, 0, 0), Vector3(0, 2, 0))                 -- white, this frame
 Debug.drawRay(Vector3(0, 1, 0), Vector3(3, 0, 0), Vector4(1, 0, 0, 1), 2.0)  -- red, 2 s
 Debug.drawWireBox(Vector3(0, 0, 0), Vector3(1, 2, 1), Quaternion(), Vector3(0, 1, 0))
 Debug.drawWireSphere(Vector3(0, 1, 0), 0.5, nil, -1)               -- until the scene unloads
@@ -293,14 +293,16 @@ if Debug.drawEnabled then Debug.clear() end
 - Arguments after the shape: `color` (a `Vector4`, or a `Vector3` with alpha 1; white by default),
   `duration`, `depthTest` (default true; text false: drawn on top). `drawWireBox` takes an optional
   `Quaternion` before the colour.
-- Duration `0` (the default) lasts until the next fixed step starts, so a shape drawn every
-  `update` or `fixedUpdate` stays while the game is paused; a positive one is unscaled seconds;
+- Duration `0` (the default): drawn in `fixedUpdate` it lasts until the next fixed step starts,
+  drawn anywhere else until the next frame's update, so a shape drawn every frame or step neither
+  piles up nor vanishes while the game is paused; a positive one is unscaled seconds;
   `-1` lasts until the scene unloads or `Debug.clear()`.
 - A shape goes to the scene of the script that drew it (its `self`), else the main scene.
 - Project Settings > Debug > **Debug Draw** (`debug.draw`): `development` (default: the editor's
   Play and Debug-type exports), `always`, `never`. Off, a call is one test and draws nothing; never
   in Edit mode. The Game view's **Gizmos** button (and `configure_game_view {debug_draw}`) shows or
-  hides them; hidden, they are still recorded.
+  hides them, in the Scene view too; hidden, they are still recorded. Text faces the game camera,
+  also in the Scene view.
 - Each scene keeps at most 2,048 shapes (a full ring replaces the oldest) and draws at most 65,536
   lines a frame. Text is a stroke font: ASCII, at most 63 characters, about 2.5 % of the view tall.
 - An export needs the runtime shader module for the lines when a script calls `Debug.draw*` and
@@ -328,8 +330,9 @@ t=12.400 Door (Door #12).tryOpen() -> Guard (Guard #9):check; cancelled by Guard
   it on. Turn it on with Project Settings > Debug > **Log Events** (`debug.log_events`, from the
   start of Play), `set_log_level {category: "events", level: "info"}`, or the Console's **Events**
   button (which also shows only these lines; clicking one selects the GameObject it names).
-- Failures are logged in the category whatever its level: a listener that raises (error), one
-  skipped because its script was released or its method is gone (warning).
+- Failures are logged whatever the category's level: a listener that raises (error), one skipped
+  because its script was released or its method is gone (warning); with `events` set to `error` or
+  `off`, they go to `lua` prefixed `[events]`.
 - **Event Lines** in the Game view's Gizmos menu (`configure_game_view {event_lines: true}`) draws a
   1 s line from the sender to each listener (green ran, yellow cancelled, red failed) through Debug
   Draw.
@@ -351,14 +354,17 @@ never in the project.
   with its file and line, and pauses Play when the frame ends: the snapshot is the state at the line,
   the rest of the frame still runs. `play {action: "resume"}` goes on.
 - `condition`: a Lua expression with the frame's locals and upvalues in scope; false skips the hit.
-  `hit_count` N: acts from the Nth hit on.
+  Its side effects are not blocked. One that raises or runs past 1,000,000 instructions turns its
+  breakpoint off with a warning (`edit_breakpoints` lists `turned_off`). `hit_count` N: acts from the
+  Nth hit on.
 - A **logpoint** (`log_message`) logs its message with each `{expression}` evaluated (`{{` and `}}`
   are braces) and does not pause.
-- A line without code is refused with the nearest line that has code. A file that changed under a
-  breakpoint leaves it `verified: false`.
+- A line without code is refused with the nearest line that has code. A breakpoint follows its
+  line's text when the file is edited; when that text is gone it stays put, `verified: false`.
 - Agents: `edit_breakpoints {action: "set", file, line, condition?, log_message?, hit_count?}`,
   `{action: "clear"}`, `{action: "list"}`; after a hit, `get_play_state` has `breakpoint_hits`
   (the newest 10) with the snapshot.
-- Cost: with no breakpoint no Lua hook is set; with one, each Lua line costs a bitset test.
+- Cost: outside Play, or with no enabled breakpoint, no Lua hook is set; with one, a call and a
+  return cost a test, and only functions of a breakpoint's file get line events.
 - One Lua debug hook is shared by the hang watchdog, `eval_lua`'s timeout, `render_ui_frames`, the
   test runner and breakpoints (`engine/core/script/LuaHooks.h`): none replaces another's.
