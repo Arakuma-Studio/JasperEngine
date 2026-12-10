@@ -203,7 +203,7 @@ TEST(ProjectPrefabMaterials, LinkedMaterialWinsOverEmbeddedCopy) {
     const auto baked = project->bakePrefabsForExport();
     const auto found = baked.find(fs::path(PREFAB));
     ASSERT_NE(found, baked.end());
-    const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project->getPrefabGuid(PREFAB), 1);
+    const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project->getPrefabGuid(PREFAB));
     Scene player;
     const Entity playerRoot = player.createEntity();
     std::vector<Entity> members;
@@ -269,7 +269,7 @@ TEST(ProjectPrefabMaterials, AnOlderPrefabKeepsItsEmbeddedCopies) {
         const auto baked = project.bakePrefabsForExport();
         const auto found = baked.find(fs::path(PREFAB));
         ASSERT_NE(found, baked.end()) << when;
-        const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project.getPrefabGuid(PREFAB), 1);
+        const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project.getPrefabGuid(PREFAB));
         Scene player;
         const Entity playerRoot = player.createEntity();
         std::vector<Entity> members;

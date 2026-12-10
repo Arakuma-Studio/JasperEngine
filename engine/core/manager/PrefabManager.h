@@ -18,11 +18,14 @@ namespace jasperengine {
 
     class Scene;
 
-    // The prefabs of the build: each one registered with an id, its name (the project
-    // relative path without extension, "enemies/EnemyShip"), its asset GUID and a factory.
-    // The exported game registers its generated factories in main.cpp, the editor registers
-    // its own when Play starts; both number the prefabs the same way (by path), so an id is
-    // the same in Play and in the exported game.
+    // The prefabs of the game: each one registered by its asset GUID with its name (the project
+    // relative path without extension, "enemies/EnemyShip") and a factory. A game registers the
+    // prefabs its game.json lists, in that order (by path), the editor's Play the same list.
+    //
+    // A prefab's id is a handle of the running game, not its identity: registration hands out
+    // 1, 2, 3, ... in registration order, a later registration (content mounted while the game
+    // runs) gets the next one, and registering a GUID again replaces the prefab's name and factory
+    // and keeps its handle. Handles live until clearAll, which ends the game.
     //
     // A factory receives (Scene*, Entity root) and builds the prefab on that bare root: the
     // root becomes the prefab's root GameObject (name, state, components, children). It
@@ -45,30 +48,33 @@ namespace jasperengine {
         static std::unordered_map<std::string, size_t> byName;
         static std::unordered_map<std::string, size_t> byGuid;
         static uint32_t revision;
+        static uint32_t nextHandle;
 
         static const PrefabEntry* findEntry(uint32_t id);
         static void rebuildIndex();
 
     public:
-        // The factory must return true on success. Void-returning callables are accepted
-        // and treated as always-successful.
-        static void registerPrefab(uint32_t id, const std::string& name, const std::string& guid, std::function<bool(Scene*, Entity)> factory);
-        static void registerPrefab(uint32_t id, const std::string& name, std::function<bool(Scene*, Entity)> factory);
+        // Registers the prefab of `guid` and returns its handle: a new one for a GUID not
+        // registered, the one it has for a GUID registered before (its name and factory replaced).
+        // A prefab without a GUID (one made in code) is known by its name. The factory must return
+        // true on success; void-returning callables are accepted and treated as always-successful.
+        static uint32_t registerPrefab(const std::string& guid, const std::string& name, std::function<bool(Scene*, Entity)> factory);
+        static uint32_t registerPrefab(const std::string& name, std::function<bool(Scene*, Entity)> factory);
 
         template<typename Factory>
-        static auto registerPrefab(uint32_t id, const std::string& name, const std::string& guid, Factory&& factory)
+        static auto registerPrefab(const std::string& guid, const std::string& name, Factory&& factory)
             -> std::enable_if_t<std::is_invocable_v<Factory&, Scene*, Entity> &&
-                                !std::is_same_v<std::decay_t<Factory>, std::function<bool(Scene*, Entity)>>, void>
+                                !std::is_same_v<std::decay_t<Factory>, std::function<bool(Scene*, Entity)>>, uint32_t>
         {
             using Result = std::invoke_result_t<Factory&, Scene*, Entity>;
             if constexpr (std::is_void_v<Result>) {
-                registerPrefab(id, name, guid, std::function<bool(Scene*, Entity)>(
+                return registerPrefab(guid, name, std::function<bool(Scene*, Entity)>(
                     [factory = std::forward<Factory>(factory)](Scene* scene, Entity root) mutable -> bool {
                         factory(scene, root);
                         return true;
                     }));
             } else {
-                registerPrefab(id, name, guid, std::function<bool(Scene*, Entity)>(
+                return registerPrefab(guid, name, std::function<bool(Scene*, Entity)>(
                     [factory = std::forward<Factory>(factory)](Scene* scene, Entity root) mutable -> bool {
                         return static_cast<bool>(factory(scene, root));
                     }));
@@ -76,11 +82,11 @@ namespace jasperengine {
         }
 
         template<typename Factory>
-        static auto registerPrefab(uint32_t id, const std::string& name, Factory&& factory)
+        static auto registerPrefab(const std::string& name, Factory&& factory)
             -> std::enable_if_t<std::is_invocable_v<Factory&, Scene*, Entity> &&
-                                !std::is_same_v<std::decay_t<Factory>, std::function<bool(Scene*, Entity)>>, void>
+                                !std::is_same_v<std::decay_t<Factory>, std::function<bool(Scene*, Entity)>>, uint32_t>
         {
-            registerPrefab(id, name, std::string(), std::forward<Factory>(factory));
+            return registerPrefab(std::string(), name, std::forward<Factory>(factory));
         }
 
         // The id of a prefab by GUID, by name ("enemies/EnemyShip"), by path with extension
@@ -105,6 +111,7 @@ namespace jasperengine {
         // Changes on every register/clear, so cached lookups (PrefabAsset) know to look again
         static uint32_t getRevision();
 
+        // Forgets every prefab and starts the handles from 1 again (the game ended)
         static void clearAll();
     };
 
