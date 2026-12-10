@@ -212,6 +212,9 @@ keeps the default overload in `detail`, which compiles every check below away.
 - `Userdata::get` (an argument): inside an argument decode the object is recorded as a bad argument
   ("<class> expected, got <the kind's text>", raised after the decode as change 4 does); outside one
   (an engine read of a field) it reads as no object, without raising.
+- `check_decoded_argument` (change 11's in-place check: arguments that decode without a scope, a
+  property's in-place value) raises the same "<class> expected, got <the kind's text>" at once through
+  `Userdata::refuseStaleArgument`; without it a stale pointer reached such a call as null.
 - `Userdata::pointerState(L, index)` answers without raising (the engine's `Scene.exists`, a raw
   C-function property getter, which takes no self check).
 - Storing, comparing (two pushes stay two objects), a table key and `tostring` never decode the
