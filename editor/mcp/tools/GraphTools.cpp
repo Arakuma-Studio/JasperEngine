@@ -401,15 +401,17 @@ void editGraphTool(const CallPtr& call) {
                    "); nothing was written. allow_invalid: true writes it anyway.", data);
         return;
     }
-    // #607: a new file a build would refuse because nothing reaches its output (a Procedural Material's no-output)
-    // is not written: creating one and stopping there would stop every build of the project. Later edits may pass
-    // through such a state
+    // #607: a new file the kind's file check (what a build reads: a Procedural Material's) finds nothing reaching
+    // the output of is not written: creating one and stopping there would stop every build of the project. A
+    // kind whose validate() reports its own no-output (a noise graph) is not refused; later edits never are
     if (creating) {
+        std::set<std::string> validated;
+        for (const graph::Issue& issue : graph::validate(g)) validated.insert(errorKey(issue));
         for (const graph::Issue& issue : issues) {
-            if (issue.severity != graph::Severity::Error || issue.code != "no-output") continue;
+            if (issue.severity != graph::Severity::Error || issue.code != "no-output" || validated.count(errorKey(issue))) continue;
             data["applied"] = 0;
             call->fail("A new " + args.value("path", std::string()) + " needs its output in the same call: " + issue.message + "; nothing was written. " +
-                       issue.suggestion + ".", data);
+                       (issue.suggestion.empty() ? std::string() : issue.suggestion + "."), data);
             return;
         }
     }
