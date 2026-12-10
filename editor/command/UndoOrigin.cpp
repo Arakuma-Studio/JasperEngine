@@ -26,6 +26,10 @@ const char* editor::undoOriginKindName(UndoOriginKind kind){
     return "user";
 }
 
+std::string editor::undoEditorKey(const UndoOrigin& origin){
+    return origin.kind == UndoOriginKind::Agent && !origin.who.empty() ? origin.who : std::string(kUndoEditorUser);
+}
+
 editor::UndoOriginScope::UndoOriginScope(UndoOrigin origin): previous(currentOrigin()){
     currentOrigin() = std::move(origin);
 }

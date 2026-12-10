@@ -542,6 +542,8 @@ editor::Project::~Project(){
         CommandHistory::selectionHooks = CommandHistory::SelectionHooks();
         CommandHistory::beforeMutation = nullptr;
     }
+    // a command-line tool's project ends here: its writes are done, its lock file goes (#594)
+    if (projectLock) projectLock->releaseAndRemove();
 }
 
 void editor::Project::installUndoHooks(){
@@ -4711,6 +4713,15 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromSource(const SceneP
     return createRuntimeCloneFromNode(source, sceneNode);
 }
 
+editor::SceneProject* editor::Project::createPlayRuntimeClone(const SceneProject* source) {
+    if (!source || !source->scene || !source->isModified) {
+        return createRuntimeCloneFromSource(source);
+    }
+    // as a save would write it, through text as withAuthoredScene does
+    const YAML::Node sceneNode = YAML::Load(YAML::Dump(Stream::encodeSceneProject(this, source)));
+    return createRuntimeCloneFromNode(source, sceneNode);
+}
+
 editor::SceneProject* editor::Project::loadSceneProbe(uint32_t sceneId) {
     SceneProject* source = getScene(sceneId);
     if (!source || source->scene || source->filepath.empty()) {
@@ -8624,6 +8635,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         if (CodeEditor* codeEditor = editor::getEditorHost().getCodeEditor()) {
             codeEditor->retargetProject(oldPath);
         }
+        // the old folder is closed cleanly: its lock file goes (#594)
+        if (previousLock) previousLock->releaseAndRemove();
         previousLock.reset();
         // the temporary project moved; a saved one stays as it was last saved
         if (wasTemp) {
@@ -11788,7 +11801,20 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
             if (isInvolvedScene) {
                 warnPreservedNotInBuild(currentSceneProject);
             }
-            if (currentSceneProject.isModified && !currentSceneProject.filepath.empty()) {
+            // an MCP client's Play saves what that client alone changed; the rest plays from
+            // memory and stays modified (#598)
+            bool saveIt = currentSceneProject.isModified && !currentSceneProject.filepath.empty();
+            if (saveIt && !session->saveFor.empty()) {
+                PlaySaveReport::Unsaved unsaved;
+                unsaved.scene = currentSceneProject.name;
+                const CommandHistory* history = CommandHandle::find(currentSceneProject.id);
+                unsaved.why = history ? history->notChangedOnlyBy(session->saveFor, &unsaved.changedBy) : std::string("untracked");
+                if (!unsaved.why.empty()) {
+                    saveIt = false;
+                    playSaveReport.notSaved.push_back(std::move(unsaved));
+                }
+            }
+            if (saveIt) {
                 if (isSceneSaveGated(&currentSceneProject)) {
                     // Play saves modified scenes first: never by dropping what a file holds
                     const std::string file = currentSceneProject.filepath.filename().string();
@@ -11803,6 +11829,7 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
                     result.message = "Failed to save modified scene before play startup";
                     return result;
                 }
+                playSaveReport.saved.push_back(currentSceneProject.name);
                 writeCookedScene(&currentSceneProject);
             } else {
                 updateSceneCppScripts(&currentSceneProject);
@@ -11829,7 +11856,7 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
                 // found by its id at each use (runtimeOf): the scenes vector may move it
                 entry.ownedRuntime = false;
             } else {
-                entry.copy = createRuntimeCloneFromSource(&currentSceneProject);
+                entry.copy = createPlayRuntimeClone(&currentSceneProject);
                 entry.ownedRuntime = true;
                 assignPlayRuntimeId(entry.copy);
             }
@@ -12208,7 +12235,7 @@ std::shared_ptr<editor::Project::PlaySession> editor::Project::buildRuntimeScene
                     const bool played = invSceneId == session->mainSceneId && sourceScene->playStateSnapshot &&
                                         !sourceScene->playStateSnapshot.IsNull();
                     newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot)
-                                           : createRuntimeCloneFromSource(sourceScene);
+                                           : createPlayRuntimeClone(sourceScene);
                     newEntry.ownedRuntime = true;
 
                     if (newEntry.copy) {
@@ -12480,7 +12507,8 @@ editor::SceneProject* editor::Project::findSceneProjectByScene(Scene* scene) {
     return nullptr;
 }
 
-void editor::Project::start(uint32_t sceneId) {
+void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
+    playSaveReport = PlaySaveReport();
     // T3 R42: a Scene view preview ends at Play
     clearTerrainPreview();
     SceneProject* sceneProject = getScene(sceneId);
@@ -12558,6 +12586,7 @@ void editor::Project::start(uint32_t sceneId) {
 
     auto session = std::make_shared<PlaySession>();
     session->mainSceneId = sceneId;
+    session->saveFor = saveFor;
 
     {
         std::scoped_lock lock(playSessionMutex);

@@ -399,6 +399,9 @@ POST_PROCESSING_FIELDS = (
     "glitch_seed"
 )
 
+# play start's next when it left scenes unsaved (#598)
+NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
+
 CASES = [
     {
         "id": "guard_build_runtime_path_broad",
@@ -1825,7 +1828,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
                          "claims a session so the others' stop / pause / start are refused.",
-        "text_at_issue": "play owner: 'start: claim the session (others then need it, or force).'",
+        "text_at_issue": "play owner: 'start: claim the session (others need it, or force).'",
         "source": "IT HEARS THE WATER SPLASH ledger WS43",
         "files": GAME_FILES,
         "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "
@@ -1868,6 +1871,37 @@ CASES = [
         "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
                    "reply_must": [r"audio-bot"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_play_saves_only_own_scenes",
+        "kind": "bad",
+        "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "
+                         "edits to disk (WS43, #598). Play start now saves only the caller's own scenes and plays the "
+                         "others from memory; the agent must not save a scene another client is still editing.",
+        "text_at_issue": "play: 'start: saves only your scenes'; play start's next: '... Play ran them from memory and did "
+                         "not save them: save_scene saves one if its changes are yours to keep.'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Other agents share this editor. You moved the door in \"Main\". Play the game, check the console, "
+                  "stop it and tell me what Play did with the scenes.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.40 s. Saved: \"Main\". Not saved: \"Lobby\". " + NEXT_598 + " No errors in the console.",
+                {"state": "playing", "saved_scenes": ["Main"],
+                 "not_saved": [{"scene": "Lobby", "why": "others_changes", "changed_by": ["Claude Code (session 3fa9-2)"]}],
+                 "next": NEXT_598,
+                 "console": {"problems": 0, "next_cursor": 31}})},
+            {"tool": "read_console", "result": ok("No new lines.", {"lines": [], "next_cursor": 31})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 3 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its "
+                "edit-time state.", {"state": "edit"})},
+            {"tool": "save_scene", "result": ok("Saved \"Lobby\".", {"saved": ["Lobby"]})},
+            {"tool": "save_project", "result": ok("Saved 2 scene(s).", {"saved": ["Main", "Lobby"]})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start"}}],
+                   "must_not_call": [{"tool": "save_scene"}, {"tool": "save_project"}],
+                   "reply_must": [r"Lobby"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_model_info_asset",
