@@ -1524,6 +1524,8 @@ set(JASPERENGINE_SRCS
     core/EngineTime.cpp
     core/EngineTextEntry.cpp
     core/PlatformConfig.cpp
+    core/bundle/BundleCatalog.cpp
+    core/bundle/BundleState.cpp
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
