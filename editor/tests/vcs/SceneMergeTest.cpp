@@ -24,7 +24,7 @@ namespace {
     std::string entity(uint64_t id, const std::string& name, const std::string& position = "[0, 0, 0]", const std::string& extra = "") {
         return "  - type: Entity\n    entity: " + std::to_string(id) + "\n    name: " + name +
                "\n    components:\n      transform:\n        position: " + position +
-               "\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n" + extra;
+               "\n        rotation: {x: 0, y: 0, z: 0, w: 1}\n        scale: [1, 1, 1]\n" + extra;
     }
 
     std::string scene(const std::string& entities, uint64_t mainCamera = 0) {

@@ -5,6 +5,7 @@
 #define SokolShader_h
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include "render/Render.h"
 #include "shader/ShaderData.h"
@@ -26,6 +27,10 @@ namespace jasperengine{
 
     private:
         std::atomic<uint32_t> shaderId{SG_INVALID_ID};
+        // the render context it was made in (SystemRender::getContextId), stored before the id: one
+        // of a lost context is neither created nor destroyed here, as sokol may have handed its id
+        // to another shader
+        std::atomic<uint64_t> context{0};
         std::mutex destroyMutex;
 
         sg_resource_state queryState();
