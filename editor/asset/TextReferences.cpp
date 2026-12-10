@@ -551,8 +551,10 @@ std::vector<LuaConcatenation> TextReferences::scanLuaConcatenations(const std::s
             if (at >= tokens.size() || tokens[at].kind != ConcatToken::Concat) break;
             at++;
         }
-        if (chain.parts.size() >= 2 && literal) found.push_back(std::move(chain));
-        i = std::max(at, i + 1);
+        const size_t parts = chain.parts.size();
+        if (parts >= 2 && literal) found.push_back(std::move(chain));
+        // (a lone operand, a call say, is stepped into: a chain may be one of its arguments)
+        i = parts >= 2 ? std::max(at, i + 1) : i + 1;
     }
     return found;
 }

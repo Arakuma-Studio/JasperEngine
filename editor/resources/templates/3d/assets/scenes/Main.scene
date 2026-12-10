@@ -1,6 +1,6 @@
-formatVersion: 12
-guid: 4178b7cdf486a417271ea052e25dc0c8
-id: 2762609214
+formatVersion: 13
+guid: c9179aa75f1556798b5ad701686dcd5d
+id: 1994217701
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -111,10 +111,10 @@ entities:
     components:
       transform:
         position: [0, 10, 0]
-        rotation: [1, 0, 0, 0]
+        rotation: {x: 0, y: 0, z: 0, w: 1}
         scale: [1, 1, 1]
         visible: true
-        billboardRotation: [1, 0, 0, 0]
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false
@@ -161,10 +161,10 @@ entities:
     components:
       transform:
         position: [0, 1, -10]
-        rotation: [-4.371139e-08, 0, 1, 0]
+        rotation: {x: 0, y: 1, z: 0, w: -4.371139e-08}
         scale: [1, 1, 1]
         visible: true
-        billboardRotation: [1, 0, 0, 0]
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false
@@ -191,10 +191,10 @@ entities:
     components:
       transform:
         position: [0, 0, 0]
-        rotation: [1, 0, 0, 0]
+        rotation: {x: 0, y: 0, z: 0, w: 1}
         scale: [2, 1, 2]
         visible: true
-        billboardRotation: [1, 0, 0, 0]
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false
@@ -277,7 +277,7 @@ entities:
               emissiveTexCoord: 0
               normalTexCoord: 0
               name: assets/materials/Ground.material
-              nameGuid: 72e6bb93c7606d0bbb7652aaf929e4a6
+              nameGuid: 658cd1096792d5174567b82f6eb9c183
             textureRect: [0, 0, 1, 1]
             primitiveType: triangles
             vertexCount: 6
@@ -323,10 +323,10 @@ entities:
     components:
       transform:
         position: [0, 0.5, 0]
-        rotation: [1, 0, 0, 0]
+        rotation: {x: 0, y: 0, z: 0, w: 1}
         scale: [1, 1, 1]
         visible: true
-        billboardRotation: [1, 0, 0, 0]
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false

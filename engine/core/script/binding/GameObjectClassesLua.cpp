@@ -209,6 +209,12 @@ bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle)
     return true;
 }
 
+const char* jasperengine::luabridgeRefuseArgument(const EntityHandle* handle){
+    if (handle->hasLoadedScene())
+        return nullptr;
+    return "a GameObject that no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first";
+}
+
 // The Lua BitmapFont (docs/specs/S51-pixel-fonts.md R29): a loaded bitmap font's metrics and its
 // layout, in whole font pixels
 namespace {
@@ -574,7 +580,9 @@ Entity entityOf(const luabridge::LuaRef& value, const char* field){
 bool luaObjectArg(lua_State* L, int index, Scene*& scene, Entity& entity, std::string* scriptClass = nullptr){
     if (luabridge::isInstance<EntityHandle>(L, index)){
         auto handle = luabridge::get<EntityHandle*>(L, index);
-        if (!handle || !handle.value()){
+        // one a script kept past its scene's unload is no object: its id may name another
+        // GameObject of the Scene playing again (LuaBridge change 11 refuses it in typed decodes)
+        if (!handle || !handle.value() || !handle.value()->hasLoadedScene()){
             return false;
         }
         scene = handle.value()->getScene();
@@ -2063,7 +2071,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("moveUp", &GameObject::moveUp)
         .addFunction("moveDown", &GameObject::moveDown)
         .addFunction("moveToBottom", &GameObject::moveToBottom)
-        // nil without a Transform (an action, a tween); the setters raise an error then
+        // nil without a Transform (an action, a tween); the setters raise an error then. A kinematic
+        // Rigidbody follows what they write, from any callback (onUpdate, onFixedUpdate, a coroutine),
+        // and the next frame reads it back; a dynamic one is moved by as much from onUpdate, and
+        // from onFixedUpdate the simulation overwrites it
         .addProperty("position", [](const GameObject* self) -> std::optional<Vector3> {
                 if (!luaTransform(self)) return std::nullopt;
                 return self->getPosition(); },
@@ -5860,6 +5871,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // not capped by the scene's physics2DMaxRotation (wheels)
         .addProperty("allowFastRotation", &Rigidbody2D::isAllowFastRotation, &Rigidbody2D::setAllowFastRotation)
         .addProperty("bullet", &Rigidbody2D::isBullet, &Rigidbody2D::setBullet)
+        // KINEMATIC: the GameObject's transform drives it (written from any callback, it moves the
+        // body there with a velocity, pushing what it meets); movePosition / moveRotation also do
         .addProperty("type", &Rigidbody2D::getType, &Rigidbody2D::setType)
         .addProperty("enabled", &Rigidbody2D::isEnabled, &Rigidbody2D::setEnabled)
         .addProperty("gravityScale", &Rigidbody2D::getGravityScale, &Rigidbody2D::setGravityScale)
@@ -6206,6 +6219,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // a switch a static-only collider refuses logs an error and keeps the type
         .addProperty("type", &Rigidbody::getType, +[](Rigidbody* self, BodyType type) { self->setType(type); })
         .addFunction("setType", &Rigidbody::setType)
+        // kinematic: the GameObject's transform drives it (written from any callback, it moves the
+        // body there with a velocity, pushing what it meets); movePosition / moveRotation also do
         .addProperty("isKinematic", &Rigidbody::isKinematic, &Rigidbody::setKinematic)
         .addProperty("motionQuality", &Rigidbody::getMotionQuality, &Rigidbody::setMotionQuality)
         .addFunction("canBeKinematicOrDynamic", &Rigidbody::canBeKinematicOrDynamic)

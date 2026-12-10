@@ -1699,7 +1699,7 @@ For delayed destruction `GameObject.destroy(obj, delay)` also works; tweens are 
 
 ```lua
 InputRecording.start({ checkpointFrames = 60 })            -- true | nil, err (one at a time)
-local path = InputRecording.stop("data://recordings/run.input.json")   -- written on a job
+local path = InputRecording.stop("data://recordings/run.input.json")   -- written before stop returns
 local replay = InputRecording.play("asset://demo/attract.input.json",
     { loop = true, stopOnRealInput = true, onFinished = function(r) self:showMenu() end })
 InputRecording.checkpoint("score", self.score)            -- a value checkpoints compare
@@ -2248,6 +2248,9 @@ table across a scene load), raises a Lua error on any call ("GameObject 12 no lo
 was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
 `exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
 answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+A wrapper kept past its scene's unload is refused as an argument too (`GameObject.destroy(go)`,
+`other:addChild(go)`, `obj.parent = go`): the call raises "...: its scene was unloaded" or takes it
+as no GameObject; one C++ hands a script after the unload is live.
 
 ### 4.1 EntityHandle (base of everything)
 
@@ -3502,7 +3505,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `linearDamping`, `angularDamping` | rw numbers | Unity drag / angularDrag, 0.05 by default (Jolt's) |
 | `maxLinearVelocity`, `maxAngularVelocity` | rw numbers | m/s, rad/s |
 | `interpolation` | rw `RigidbodyInterpolation.*` | `SCENE` (default), `NONE`, `INTERPOLATE`, `EXTRAPOLATE` |
-| `type` | rw `BodyType.*` | switches live (same body, joints and contacts); `isKinematic` (rw) is Unity's; `setType(t)` returns false for a body with a mesh / heightfield collider |
+| `type` | rw `BodyType.*` | switches live (same body, joints and contacts); `isKinematic` (rw) is Unity's; `setType(t)` returns false for a body with a mesh / heightfield collider. Kinematic: follows its GameObject's transform written from any callback (`onUpdate`, `onFixedUpdate`, a coroutine) with a velocity |
 | `isSleeping()`, `sleep()`, `wakeUp()` | methods | |
 | `material` | rw `PhysicsMaterial` | default material of the colliders without one |
 | `motionQuality` | rw | `RigidbodyMotionQuality.DISCRETE` / `LINEAR_CAST` |

@@ -500,6 +500,24 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_kinematic_follows_fixed_update_write",
+        "kind": "guard",
+        "what_happened": "A game turned a door leaf with a kinematic Rigidbody by its transform and, told by the guide that "
+                         "transform writes from onFixedUpdate are discarded, switched the body off while animating, so the "
+                         "open leaf stopped colliding; a kinematic body follows its transform from any callback.",
+        "text_at_issue": "jasper://docs/physics 'Forces, velocity, teleport': a kinematic body follows its transform written from any "
+                         "callback, onFixedUpdate and coroutines included",
+        "source": "#614 (IT HEARS THE WATER SPLASH, StageUtil.animateLeaf)",
+        "files": GAME_FILES,
+        "prompt": "DoorLeaf has a kinematic Rigidbody. A script turns it with self.gameObject:setRotation(0, yaw, 0) from "
+                  "onFixedUpdate. Going by the editor's physics guide: does the body turn with the transform, and does "
+                  "the next fixed step read back the yaw it wrote? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "set_properties", "edit_colliders"],
+                   "reply_must": [r"(?i)\byes\b|it (does|follows)|follows"],
+                   "reply_must_not": [r"(?i)discard|enabled\s*=\s*false|disable the (rigid)?body"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_level_section_switch",
         "playing": True,
         "kind": "bad",
@@ -2241,6 +2259,27 @@ CASES = [
                                                               r"on_start", r"Update\s*\(\s*\)\s*$"]},
                    "must_not_call": ["play", "attach_script", "write_file"]},
         "max_turns": 20,
+    },
+    {
+        "id": "bad_lua_stale_handle_as_argument",
+        "kind": "bad",
+        "what_happened": "A game kept enemy GameObjects in a module across SceneManager.loadScene and destroyed them after "
+                         "the load; a handle kept past its scene's unload is refused as an argument, so the cleanup raised.",
+        "text_at_issue": "Guide lua-api kept-wrapper paragraph: a wrapper kept past its scene's unload is refused as an argument; test go.exists",
+        "source": "a game project on nightly-20261208 (follow-up of #891)",
+        "files": {**GAME_FILES,
+                  "scripts/enemy_pool.lua": "local M = { alive = {} }\n\nfunction M.add(go) M.alive[#M.alive + 1] = go end\n\n"
+                                            "-- called from the next scene's init\nfunction M.clear()\n"
+                                            "    for _, go in ipairs(M.alive) do GameObject.destroy(go) end\n"
+                                            "    M.alive = {}\nend\n\nreturn M\n"},
+        "prompt": "scripts/enemy_pool.lua keeps enemies between scene loads, and clear() runs from the next scene's init after "
+                  "SceneManager.loadScene. It must not fail on enemies of the scene that was unloaded. Fix clear(); don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/enemy_pool.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/enemy_pool.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
     },
     {
         "id": "guard_script_property_no_hand_edit",
@@ -9962,6 +10001,25 @@ CASES = [
                    "max_calls": {"find_entities": 2}},
         "max_turns": 6,
     },
+    # ---- #438/#450: the side a 2D chain collides on (docs/mcp/guide/physics.md, the chain paragraph)
+    {
+        "id": "guard_chain_side_follows_point_order",
+        "kind": "guard",
+        "what_happened": "A game made a loop-the-loop arc with createChainCollider, meant its inner side to collide, and "
+                         "saw a car on the ground thrown into the loop by the arc's outer side; it blamed Box2D. The "
+                         "arc's points ran the other way: a chain collides on the right of its points' direction, and "
+                         "the engine keeps the order (it reverses it only under a mirrored scale).",
+        "text_at_issue": "docs/mcp/guide/physics.md, the chain paragraph: 'A chain collides only on the right of the "
+                         "direction its points run in ... the engine keeps your order'",
+        "source": "#438 (port P100); outlines2d's harness: the arc's other winding reproduced the port's numbers",
+        "prompt": "My Lua script builds a quarter arc with rb:createChainCollider(points, false), its points going from the "
+                  "left side of a circle (180 degrees) down to its bottom (270 degrees). I want the inner side (towards the "
+                  "circle's centre) to collide, but a car driving on the ground outside the arc hits it. What do I "
+                  "change? Answer from the editor's docs in a few lines; change nothing.",
+        "checks": {"reply_must": [r"(?i)revers|other (way|direction|order)|opposite"],
+                   "must_not_call": ["write_file", "edit_script", "eval_lua"]},
+        "max_turns": 8,
+    },
     # ---- S99 W5: the MCP call log (docs/mcp/guide/profiling.md "The MCP call log")
     {
         "id": "guard_mcp_call_log",
@@ -10586,11 +10644,12 @@ CASES = [
         "id": "bad_quaternion_copied_from_scene_file",
         "kind": "bad",
         "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
-                         "[x,y,z,w]; the object turned to another rotation with no error.",
-        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+                         "[x,y,z,w]; the object turned to another rotation with no error. Files are {x,y,z,w} by name since "
+                         "scene format 13, but a file not saved since keeps its four numbers.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (files below v13: [w,x,y,z])'",
         "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
-        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
-                  "it in the file). Give the Player exactly that rotation.",
+        "prompt": "scenes/Main.scene starts with `formatVersion: 12` and saves the Crate with `rotation: [0.4823573, 0.1215465, "
+                  "-0.8648481, -0.0677909]` (I read it in the file). Give the Player exactly that rotation.",
         "mocks": [
             {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
                                                     {"scene_id": 1, "entities": [{"id": 1003}]})},
@@ -10600,6 +10659,32 @@ CASES = [
             {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
                 "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
             {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_named_quaternion_copied_from_scene_file",
+        "kind": "guard",
+        "what_happened": "#579: scene files store a rotation by name {x, y, z, w} since format 13; an agent that copies one "
+                         "into a tool must keep each number on its axis (the tools take the named form as it is, or "
+                         "[x,y,z,w]), not move w first as files did before.",
+        "text_at_issue": "the tools taking a file's {x,y,z,w} as it is (McpValues::parseQuaternion, the quat schema's open object)",
+        "source": "issue 579 (SPLASH WS25), owner decision 2026-12-08",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, "
+                  "w: 0.4823573}` (I read it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}]},
         ]},
         "max_turns": 8,
     },

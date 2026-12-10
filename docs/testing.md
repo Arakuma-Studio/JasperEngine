@@ -578,6 +578,10 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   test unit includes one (`nearest_consumers`; on `main`'s dumps of 2026-11-20 it takes the core
   tree's sources that selected nothing from 620 of 2,175 to 240, the editor tree's from 1,659 of
   4,333 to 600; what is left registers itself, as the Lua bindings do, and no include reaches it).
+  What `tools/lua_api` reads (the bindings, their stub fragments, the `engine/core` headers, its
+  scripts) also runs the units that read the Lua API data it generates: those that include
+  `lua_api_data.h` or `engine_api_suggestions.h`, or the header of a source that does
+  (`LUA_API_DATA_HEADERS`: `ShaderNeutralApi` hashes the bound classes' members, the completion).
 - MCP tests: the files that executed the functions the diff's hunks touch (coverage map: the whole
   file when a changed line is outside every function, a declaration or a type; a header then also
   through its `.cpp`; only new lines outside the functions touch nothing old, a new function counts
