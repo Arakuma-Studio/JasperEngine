@@ -24,8 +24,6 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
-#include <thread>
 
 namespace ProfilerGpuTest_cpp {
 
@@ -149,14 +147,17 @@ TEST_F(PassRecorderGpu, ListsTheFramePassesInOrder){
 }
 
 // Render Cost (docs/specs/profiler-attribution.md AC7): while a lease records draws, each draw
-// names the GameObject it is for, and the rolled-up rows add up to the passes; the lease ends
+// names the GameObject it is for, and the rolled-up rows add up to the passes; two consumers' leases
+// overlap (the shorter one ending does not end the other's), and once both end no draw is recorded.
+// Leases count frames, so the test waits for frames, not time
 TEST_F(PassRecorderGpu, DrawsCarryTheirGameObject){
     JASPER_REQUIRE_GPU();
     ASSERT_TRUE(render());
-    SystemRender::leaseDrawList(0.25);
-    GpuEnvironment::drawFrames(2);
+    SystemRender::leaseDrawList(1);      // a consumer that stops at once
+    SystemRender::leaseDrawList(6);      // and one that goes on
+    GpuEnvironment::drawFrames(3);
     const PassList list = SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
-    ASSERT_FALSE(list.draws.empty());
+    ASSERT_FALSE(list.draws.empty()) << "the longer lease still records";
     const RenderCostFrame cost = RenderCost::build(list);
     const RenderCostRow* row = nullptr;
     for (const RenderCostRow& candidate : cost.rows){
@@ -175,10 +176,9 @@ TEST_F(PassRecorderGpu, DrawsCarryTheirGameObject){
     EXPECT_EQ(draws, cost.draws);
     EXPECT_EQ(triangles, cost.triangles);
 
-    // after the lease: totals only
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    GpuEnvironment::drawFrames(2);
-    EXPECT_FALSE(SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).draws.size() > 0);
+    // both leases over: totals only
+    GpuEnvironment::drawFrames(8);
+    EXPECT_TRUE(SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).draws.empty());
 }
 
 TEST(VramTrackerGpu, CreateDestroyBalances){

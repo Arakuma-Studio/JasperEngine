@@ -12,6 +12,7 @@
 
 #include "Export.h"
 #include "ecs/Entity.h"
+#include "profiler/Profile.h"
 
 namespace jasperengine {
 
@@ -28,24 +29,36 @@ namespace jasperengine {
 
     class DrawSourceScope {
     public:
+        // (nothing at all in a build without the profiler: no draw record names a GameObject there)
         DrawSourceScope(const void* scene, Entity entity){
+#if JASPERENGINE_PROFILER
             if (drawsource::recording){
                 saved = drawsource::current;
                 drawsource::current = {scene, entity};
                 active = true;
             }
+#else
+            (void)scene;
+            (void)entity;
+#endif
         }
         // a held draw's source again, around its submission
         explicit DrawSourceScope(const DrawSource& source){
+#if JASPERENGINE_PROFILER
             if (drawsource::recording){
                 saved = drawsource::current;
                 drawsource::current = source;
                 active = true;
             }
+#else
+            (void)source;
+#endif
         }
         ~DrawSourceScope(){
+#if JASPERENGINE_PROFILER
             if (active)
                 drawsource::current = saved;
+#endif
         }
         DrawSourceScope(const DrawSourceScope&) = delete;
         DrawSourceScope& operator=(const DrawSourceScope&) = delete;

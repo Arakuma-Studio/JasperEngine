@@ -183,10 +183,10 @@ namespace jasperengine{
         static std::string getDriverVersion();
         // per-draw records in the pass lists from now (a capture, the Frame Debugger)
         static void setDrawListEnabled(bool enabled);
-        // ... or for `seconds` from now, whatever the switch above says: each consumer of draw
-        // records (get_render_stats top_objects, the Render Cost Draw Mode, the Profiler's
-        // Objects list) renews its own lease, so none stops another's
-        static void leaseDrawList(double seconds);
+        // ... or for `frames` frames from now, whatever the switch above says: each consumer of draw
+        // records (the Frame Debugger, get_gpu_passes and get_render_stats top_objects, the Render
+        // Cost Draw Mode, the Profiler's Objects list) renews its own lease, so none stops another's
+        static void leaseDrawList(uint32_t frames);
 
         // GPU timing (sokol_gpu_timer.h) runs while a consumer holds it or a lease runs;
         // off, no query object is issued

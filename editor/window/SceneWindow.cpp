@@ -99,6 +99,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 
 using namespace jasperengine;
 
@@ -3469,33 +3470,20 @@ void editor::SceneWindow::show() {
                 ViewDrawMode& drawMode = sceneProject.displaySettings.drawMode;
                 ImGui::SetNextItemWidth(Theme::dpi(140.0f));
                 if (ImGui::BeginCombo(("##DrawMode" + std::to_string(sceneProject.id)).c_str(), drawModeLabel(drawMode))) {
-                    static const char* const help[SCENE_DRAW_MODE_COUNT] = {
-                        "The scene as the game draws it",
-                        "Only the meshes' edges, at the detail level each draws",
-                        "The shaded scene with the meshes' edges over it",
-                        "Each mesh tinted by the detail level it draws: LOD 0 green, 1 blue, 2 amber, 3 red; a cross-fade dithers two",
-                        "Every layer of the meshes adds heat, nothing hides another: bright areas draw their pixels many times",
-                        "Each mesh unlit in its vertex colours (white without any), or one channel as grey",
-                        "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate",
-                        "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
-                        "Baked receivers in their summed baked bounce light alone; other meshes in slate",
-                        "Each GameObject tinted by what it cost the view's last frame (Metric: draw calls, triangles or shadow draws), "
-                        "blue cheapest to red the most; measured unbatched, as every analysis mode draws",
-                    };
+                    // (each mode's group and help come with its row of the table, whatever the order)
+                    const char* group = nullptr;
                     for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
-                        if (mode == (int)ViewDrawMode::LOD_LEVEL)
-                            ImGui::SeparatorText("Mesh Analysis");
-                        if (mode == (int)ViewDrawMode::BAKED_SHADOW_MASK)
-                            ImGui::SeparatorText("Baked Lighting");
-                        if (mode == (int)ViewDrawMode::RENDER_COST)
-                            ImGui::SeparatorText("Performance");
                         const ViewDrawMode item = (ViewDrawMode)mode;
+                        const char* itemGroup = drawModeGroup(item);
+                        if (itemGroup && (!group || std::strcmp(group, itemGroup) != 0))
+                            ImGui::SeparatorText(itemGroup);
+                        group = itemGroup;
                         if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
                             drawMode = item;
                             sceneProject.needUpdateRender = true;
                             project->saveWorkspaceFile();
                         }
-                        ImGui::SetItemTooltip("%s", help[mode]);
+                        ImGui::SetItemTooltip("%s", drawModeHelp(item));
                     }
                     ImGui::EndCombo();
                 }

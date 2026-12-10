@@ -73,10 +73,12 @@ namespace {
         bool lastEnded = false;
         bool frameStatsListing = false;
         bool drawList = false;
-        std::chrono::steady_clock::time_point drawListUntil{};
+        uint64_t drawListUntilFrame = 0;   // a lease: the last frame (FrameTimes serial) it records
+        bool drawListLeased = false;
         // the next draw's batch annotation (annotateNextDraw)
         uint16_t nextBatchItems = 0;
         uint8_t nextBatchBreak = 0;
+        uint16_t nextInstanceItems = 0;
         std::unordered_map<uint32_t, PipelineInfo> pipelines;
         std::unordered_map<uint32_t, ShaderInfo> shaders;
         const PipelineInfo* currentPipeline = nullptr;
@@ -102,12 +104,14 @@ namespace {
     }
 
     // draws are recorded: the switch or a lease (each pass's start decides for its draws)
-    bool recordsDraws(const State& s, std::chrono::steady_clock::time_point now){
-        return s.drawList || now < s.drawListUntil;
+    // (frames, not wall time: a consumer renews its lease each frame it wants records, and a slow
+    // frame does not end a lease early)
+    bool recordsDraws(const State& s){
+        return s.drawList || (s.drawListLeased && FrameTimes::currentFrame() <= s.drawListUntilFrame);
     }
 
     bool detailWanted(const State& s, std::chrono::steady_clock::time_point now){
-        if (recordsDraws(s, now) || now < s.detailUntil || sgj_gpu_timer_enabled() || SokolPassPreview::isRequested())
+        if (recordsDraws(s) || now < s.detailUntil || sgj_gpu_timer_enabled() || SokolPassPreview::isRequested())
             return true;
     #if JASPERENGINE_PROFILER
         return profiler::isEnabled();
@@ -276,15 +280,15 @@ void SokolPassRecorder::setFrameStatsListing(bool listing){
 void SokolPassRecorder::setDrawListEnabled(bool enabled){
     State& s = state();
     s.drawList = enabled;
-    drawsource::recording = recordsDraws(s, std::chrono::steady_clock::now());
+    drawsource::recording = recordsDraws(s);
 }
 
-void SokolPassRecorder::leaseDrawList(double seconds){
+void SokolPassRecorder::leaseDrawList(uint32_t frames){
     State& s = state();
-    const auto now = std::chrono::steady_clock::now();
-    const auto until = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
-    s.drawListUntil = std::max(s.drawListUntil, until);
-    drawsource::recording = recordsDraws(s, now);
+    const uint64_t until = FrameTimes::currentFrame() + frames;
+    s.drawListUntilFrame = s.drawListLeased ? std::max(s.drawListUntilFrame, until) : until;
+    s.drawListLeased = true;
+    drawsource::recording = recordsDraws(s);
 }
 
 bool SokolPassRecorder::isDrawListEnabled(){
@@ -331,7 +335,7 @@ void SokolPassRecorder::onBeginPass(const sg_pass* pass){
     if (!s.enabled)
         return;
     const auto now = std::chrono::steady_clock::now();
-    drawsource::recording = recordsDraws(s, now);
+    drawsource::recording = recordsDraws(s);
     const bool detail = detailWanted(s, now);
     PassRecord record;
     record.index = (uint32_t)s.current.passes.size();
@@ -408,13 +412,19 @@ void SokolPassRecorder::annotateNextDraw(uint16_t items, uint8_t reason){
     s.nextBatchBreak = reason;
 }
 
+void SokolPassRecorder::annotateNextInstances(uint16_t items){
+    state().nextInstanceItems = items;
+}
+
 void SokolPassRecorder::onDraw(int baseElement, int numElements, int numInstances){
     State& s = state();
     // (an annotation is for the one draw after it)
     const uint16_t batchItems = s.nextBatchItems;
     const uint8_t batchBreak = s.nextBatchBreak;
+    const uint16_t instanceItems = s.nextInstanceItems;
     s.nextBatchItems = 0;
     s.nextBatchBreak = 0;
+    s.nextInstanceItems = 0;
     if (!s.enabled || !s.inPass)
         return;
     PassRecord& pass = s.current.passes.back();
@@ -437,6 +447,7 @@ void SokolPassRecorder::onDraw(int baseElement, int numElements, int numInstance
         draw.baseElement = (uint32_t)std::max(baseElement, 0);
         draw.batchItems = batchItems;
         draw.batchBreak = batchBreak;
+        draw.instanceItems = instanceItems;
         draw.entity = drawsource::current.entity;
         draw.scene = drawsource::current.scene;
         draw.triangles = (uint32_t)std::min<uint64_t>(triangles, UINT32_MAX);

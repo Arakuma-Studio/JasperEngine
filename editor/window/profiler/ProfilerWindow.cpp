@@ -1152,7 +1152,7 @@ void ProfilerWindow::drawRenderObjects(){
         return;
     }
     // the draws name their GameObjects while this table shows (the last drawn frame, not the selected one)
-    SystemRender::leaseDrawList(1.0);
+    SystemRender::leaseDrawList(3);
     const RenderCostFrame cost = RenderCost::build(SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false));
     if (!cost.drawList){
         // the views draw again with their draw records (an idle Scene view draws only on a change)
@@ -1175,6 +1175,9 @@ void ProfilerWindow::drawRenderObjects(){
         row.known = resolveDrawSource(project, entry.scene, entry.entity, row.info);
         if (!row.known)
             row.info.name = "Entity " + std::to_string(entry.entity);
+        // the draws that merged objects: their batch, named by its first (selecting it selects that one)
+        if (entry.batch)
+            row.info.name = "Batch of " + std::to_string(entry.objects) + " (" + row.info.name + ", ...)";
         rows.push_back(std::move(row));
     }
     auto ascending = [&](const Row& x, const Row& y){
@@ -1182,7 +1185,7 @@ void ProfilerWindow::drawRenderObjects(){
             case 0: return x.info.name < y.info.name;
             case 2: return x.cost.shadowDraws < y.cost.shadowDraws;
             case 3: return x.cost.triangles < y.cost.triangles;
-            case 4: return x.cost.batchedDraws < y.cost.batchedDraws;
+            case 4: return x.cost.objects < y.cost.objects;
             default: return x.cost.draws + x.cost.depthDraws < y.cost.draws + y.cost.depthDraws;
         }
     };
@@ -1196,7 +1199,7 @@ void ProfilerWindow::drawRenderObjects(){
     if (!ImGui::BeginTable("##Objects", 5, flags))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    const char* const names[] = {"GameObject", "Draw Calls", "Shadow Draws", "Triangles", "Batched"};
+    const char* const names[] = {"GameObject", "Draw Calls", "Shadow Draws", "Triangles", "Objects"};
     for (int c = 0; c < 5; c++){
         ImGui::TableSetupColumn(names[c], (c == 0 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed) |
                                 (objectsSortColumn == c ? ImGuiTableColumnFlags_DefaultSort : 0), c == 0 ? 0.0f : Theme::dpi(90.0f));
@@ -1217,7 +1220,7 @@ void ProfilerWindow::drawRenderObjects(){
         ImGui::TableNextColumn();
         ImGui::Text("%llu", (unsigned long long)row.triangles);
         ImGui::TableNextColumn();
-        ImGui::Text("%u", row.batchedDraws);
+        ImGui::Text("%u", row.objects);
     };
     for (size_t i = 0; i < rows.size(); i++){
         const Row& row = rows[i];

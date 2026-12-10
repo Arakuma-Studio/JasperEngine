@@ -69,13 +69,8 @@ void FrameDebuggerWindow::setOpen(bool open){
 
 void FrameDebuggerWindow::setEnabled(bool on){
     enabled = on;
-    if (!on){
+    if (!on)
         SystemRender::cancelPassPreview();
-        if (drawList)
-            SystemRender::setDrawListEnabled(false);
-    }else if (drawList){
-        SystemRender::setDrawListEnabled(true);
-    }
 }
 
 std::string FrameDebuggerWindow::viewName(uint32_t tag) const{
@@ -135,10 +130,12 @@ void FrameDebuggerWindow::show(){
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::Checkbox("Draw list", &drawList))
-        SystemRender::setDrawListEnabled(drawList && enabled);
+    ImGui::Checkbox("Draw list", &drawList);
 
     if (enabled){
+        // its draw records while shown (a lease each frame: another consumer's go on when it stops)
+        if (drawList)
+            SystemRender::leaseDrawList(3);
         if (app)
             app->requestContinuousFrames(0.5);
         // GPU times for the passes, a few frames late
@@ -230,9 +227,9 @@ void FrameDebuggerWindow::drawPassTree(){
                     const DrawSourceInfo* source = sourceOf(draw);
                     const char* shader = draw.shader[0] ? draw.shader : draw.pipeline;
                     char line[256];
-                    if (draw.batchItems > 1 && draw.batchBreak == 0 && draw.instances > 1){
+                    if (draw.instanceItems > 1){
                         // automatic GPU instancing: the objects one draw drew
-                        std::snprintf(line, sizeof(line), "GPU Instancing (%u objects)  %s  %s  %u elements", (unsigned int)draw.batchItems,
+                        std::snprintf(line, sizeof(line), "GPU Instancing (%u objects)  %s  %s  %u elements", (unsigned int)draw.instanceItems,
                                       source ? source->name.c_str() : "", shader, draw.elements);
                     }else if (draw.batchItems > 0){
                         std::snprintf(line, sizeof(line), "Dynamic Batch (%u objects)  %s  %s  %u elements", (unsigned int)draw.batchItems,

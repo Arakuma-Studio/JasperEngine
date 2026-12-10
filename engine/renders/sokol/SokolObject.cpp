@@ -1974,7 +1974,9 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
     draw.variant = object->nextBatchVariant;
     draw.objectSlot = object->nextBatchObjectSlot;
     draw.lodFade = object->nextBatchLodFade;
+#if JASPERENGINE_PROFILER
     draw.source = drawsource::current;
+#endif
     object->nextBatchVariant = nullptr;
     draw.variantPipeline = (draw.variant && draw.pipelineIndex >= 0 && draw.pipelineIndex < SokolObject::PIPELINE_TYPES)
         ? draw.variant->pipelines[draw.pipelineIndex].id : (uint32_t)SG_INVALID_ID;
@@ -2088,10 +2090,10 @@ void SokolDrawBatch::flush(){
         return;
     }
     if (drawsource::recording)
-        SokolPassRecorder::annotateNextDraw((uint16_t)std::min<uint32_t>(count, UINT16_MAX), 0);
+        SokolPassRecorder::annotateNextInstances((uint16_t)std::min<uint32_t>(count, UINT16_MAX));
     if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count)){
         if (drawsource::recording)
-            SokolPassRecorder::annotateNextDraw(0, 0);
+            SokolPassRecorder::annotateNextInstances(0);
         return;
     }
     Engine::addDrawStats(count, trianglesOf(head.primitive, head.count) * count, (uint64_t)head.count * count);

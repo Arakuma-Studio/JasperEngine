@@ -63,7 +63,7 @@ double renderCostValue(const RenderCostRow& row, RenderCostMetric metric){
         case RenderCostMetric::ShadowDraws: return (double)row.shadowDraws;
         case RenderCostMetric::Draws: break;
     }
-    return (double)row.allDraws();
+    return (double)(row.draws + row.depthDraws);
 }
 
 void renderCostColor(float t, float rgb[3]){
@@ -89,10 +89,13 @@ RenderCostFrame build(const PassList& list){
     struct Key {
         const void* scene;
         Entity entity;
-        bool operator==(const Key& other) const { return scene == other.scene && entity == other.entity; }
+        bool batch;
+        bool operator==(const Key& other) const { return scene == other.scene && entity == other.entity && batch == other.batch; }
     };
     struct KeyHash {
-        size_t operator()(const Key& key) const { return std::hash<const void*>()(key.scene) ^ ((size_t)key.entity * 0x9E3779B97F4A7C15ull); }
+        size_t operator()(const Key& key) const {
+            return std::hash<const void*>()(key.scene) ^ ((size_t)key.entity * 0x9E3779B97F4A7C15ull) ^ (key.batch ? 0x5bd1e995u : 0u);
+        }
     };
     std::unordered_map<Key, size_t, KeyHash> rowOf;
     auto charge = [](RenderCostRow& row, RenderPassKind kind, uint64_t triangles, bool batched){
@@ -118,21 +121,27 @@ RenderCostFrame build(const PassList& list){
             const DrawRecord& draw = list.draws[pass.firstDraw + d];
             listedDraws++;
             listedTriangles += draw.triangles;
-            const bool batched = draw.batchItems > 1;
+            // a Dynamic Batching draw, or automatic GPU instancing of several objects
+            const uint16_t merged = std::max(draw.batchItems, draw.instanceItems);
+            const bool batched = merged > 1;
             if (draw.entity == NULL_ENTITY){
                 charge(frame.unattributed, kind, draw.triangles, batched);
                 continue;
             }
-            const Key key{draw.scene, draw.entity};
+            const Key key{draw.scene, draw.entity, batched};
             auto found = rowOf.find(key);
             if (found == rowOf.end()){
                 found = rowOf.emplace(key, frame.rows.size()).first;
                 RenderCostRow row;
                 row.scene = draw.scene;
                 row.entity = draw.entity;
+                row.batch = batched;
                 frame.rows.push_back(row);
             }
-            charge(frame.rows[found->second], kind, draw.triangles, batched);
+            RenderCostRow& row = frame.rows[found->second];
+            charge(row, kind, draw.triangles, batched);
+            if (batched)
+                row.objects = std::max<uint32_t>(row.objects, merged);
         }
         for (uint32_t d = listedDraws; d < pass.draws; d++)
             charge(frame.unattributed, kind, 0, false);

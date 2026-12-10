@@ -45,6 +45,10 @@ namespace jasperengine::editor{
     // "Shaded", "Wireframe", "Shaded Wireframe", "LOD Level", "Overdraw", "Vertex Color", "Baked
     // Shadow Mask", "Lightmap Texel Density", "Baked Bounce" (the toolbar)
     const char* drawModeLabel(ViewDrawMode mode);
+    // its group in the toolbar's list ("Mesh Analysis", "Baked Lighting", "Performance"; null: none)
+    // and its tooltip: with its row, so a mode appended anywhere lands in its own group
+    const char* drawModeGroup(ViewDrawMode mode);
+    const char* drawModeHelp(ViewDrawMode mode);
     bool drawModeHasWires(ViewDrawMode mode);
     // the Vertex Color mode's channel (V1 R102): "rgb", "r", "g", "b", "a" (saved, MCP) and
     // "RGB", "R", "G", "B", "A" (the toolbar)

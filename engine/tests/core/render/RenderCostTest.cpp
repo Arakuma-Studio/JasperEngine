@@ -128,4 +128,58 @@ TEST(RenderCost, ShadowAndBatchedDrawsAreCounted){
     EXPECT_EQ(renderPassKind("gbuffer"), RenderPassKind::Depth);
 }
 
+// review finding 4: a draw that merged 50 objects is a batch row of 50 headed by its first, apart from
+// that object's own draws, and the rows still add up; Draw Calls leave the shadow draws out
+TEST(RenderCost, AMergedDrawIsABatchRowOfItsObjects){
+    PassList list;
+    PassRecord shadow = pass(list, "shadow", 0);
+    draw(list, shadow, &sceneA, 7, 9);
+    draw(list, shadow, &sceneA, 7, 9);
+    draw(list, shadow, &sceneA, 7, 9);
+    shadow.triangles = 27;
+    list.passes.push_back(shadow);
+    PassRecord camera = pass(list, "camera", 0);
+    draw(list, camera, &sceneA, 3, 600, 50);     // a crowd of 50, the first is entity 3
+    draw(list, camera, &sceneA, 3, 12);          // entity 3's own draw
+    draw(list, camera, &sceneA, 8, 12);
+    draw(list, camera, &sceneA, 8, 12);
+    draw(list, camera, &sceneA, 9, 240);         // automatic GPU instancing of 20, the first is entity 9
+    list.draws.back().instanceItems = 20;
+    camera.triangles = 876;
+    list.passes.push_back(camera);
+    const RenderCostFrame frame = RenderCost::build(list);
+    const RenderCostRow* crowd = nullptr;
+    const RenderCostRow* own = nullptr;
+    for (const RenderCostRow& row : frame.rows){
+        if (row.entity == 3 && row.batch) crowd = &row;
+        if (row.entity == 3 && !row.batch) own = &row;
+    }
+    ASSERT_TRUE(crowd && own);
+    EXPECT_EQ(crowd->objects, 50u);
+    EXPECT_EQ(crowd->triangles, 600u);
+    EXPECT_EQ(own->objects, 1u);
+    EXPECT_EQ(own->triangles, 12u);
+    const RenderCostRow* instanced = nullptr;
+    for (const RenderCostRow& row : frame.rows){
+        if (row.entity == 9)
+            instanced = &row;
+    }
+    ASSERT_TRUE(instanced);
+    EXPECT_TRUE(instanced->batch);
+    EXPECT_EQ(instanced->objects, 20u);
+    uint32_t draws = frame.unattributed.allDraws();
+    uint64_t triangles = frame.unattributed.triangles;
+    for (const RenderCostRow& row : frame.rows){
+        draws += row.allDraws();
+        triangles += row.triangles;
+    }
+    EXPECT_EQ(draws, frame.draws);
+    EXPECT_EQ(triangles, frame.triangles);
+    // Draw Calls: entity 8 (2 draws) over entity 7 (3 shadow draws, no draw)
+    std::vector<RenderCostRow> rows = frame.rows;
+    RenderCost::sort(rows, RenderCostMetric::Draws);
+    EXPECT_EQ(rows.front().entity, 8u);
+    EXPECT_EQ(renderCostValue(rows.back(), RenderCostMetric::Draws), 0.0);
+}
+
 }

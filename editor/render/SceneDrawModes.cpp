@@ -28,18 +28,30 @@ namespace{
         ViewDrawMode mode;
         const char* key;
         const char* label;
+        const char* group;      // its separator in the toolbar's list (null: none)
+        const char* help;
     };
     const DrawModeName kDrawModes[SCENE_DRAW_MODE_COUNT] = {
-        {ViewDrawMode::SHADED, "shaded", "Shaded"},
-        {ViewDrawMode::WIREFRAME, "wireframe", "Wireframe"},
-        {ViewDrawMode::SHADED_WIREFRAME, "shaded_wireframe", "Shaded Wireframe"},
-        {ViewDrawMode::LOD_LEVEL, "lod_level", "LOD Level"},
-        {ViewDrawMode::OVERDRAW, "overdraw", "Overdraw"},
-        {ViewDrawMode::VERTEX_COLOR, "vertex_color", "Vertex Color"},
-        {ViewDrawMode::BAKED_SHADOW_MASK, "baked_shadow_mask", "Baked Shadow Mask"},
-        {ViewDrawMode::LIGHTMAP_TEXEL_DENSITY, "lightmap_texel_density", "Lightmap Texel Density"},
-        {ViewDrawMode::BAKED_BOUNCE, "baked_bounce", "Baked Bounce"},
-        {ViewDrawMode::RENDER_COST, "render_cost", "Render Cost"},
+        {ViewDrawMode::SHADED, "shaded", "Shaded", nullptr,
+         "The scene as the game draws it"},
+        {ViewDrawMode::WIREFRAME, "wireframe", "Wireframe", nullptr,
+         "Only the meshes' edges, at the detail level each draws"},
+        {ViewDrawMode::SHADED_WIREFRAME, "shaded_wireframe", "Shaded Wireframe", nullptr,
+         "The shaded scene with the meshes' edges over it"},
+        {ViewDrawMode::LOD_LEVEL, "lod_level", "LOD Level", "Mesh Analysis",
+         "Each mesh tinted by the detail level it draws: LOD 0 green, 1 blue, 2 amber, 3 red; a cross-fade dithers two"},
+        {ViewDrawMode::OVERDRAW, "overdraw", "Overdraw", "Mesh Analysis",
+         "Every layer of the meshes adds heat, nothing hides another: bright areas draw their pixels many times"},
+        {ViewDrawMode::VERTEX_COLOR, "vertex_color", "Vertex Color", "Mesh Analysis",
+         "Each mesh unlit in its vertex colours (white without any), or one channel as grey"},
+        {ViewDrawMode::BAKED_SHADOW_MASK, "baked_shadow_mask", "Baked Shadow Mask", "Baked Lighting",
+         "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate"},
+        {ViewDrawMode::LIGHTMAP_TEXEL_DENSITY, "lightmap_texel_density", "Lightmap Texel Density", "Baked Lighting",
+         "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter"},
+        {ViewDrawMode::BAKED_BOUNCE, "baked_bounce", "Baked Bounce", "Baked Lighting",
+         "Baked receivers in their summed baked bounce light alone; other meshes in slate"},
+        {ViewDrawMode::RENDER_COST, "render_cost", "Render Cost", "Performance",
+         "Each GameObject tinted by what it cost the view's last frame (Metric: draw calls, triangles or shadow draws), blue cheapest to red the most; measured unbatched, as every analysis mode draws"},
     };
 
     struct ChannelName{
@@ -72,6 +84,18 @@ bool editor::drawModeFromKey(std::string_view key, ViewDrawMode& mode){
         }
     }
     return false;
+}
+
+const char* editor::drawModeGroup(ViewDrawMode mode){
+    for (const DrawModeName& name : kDrawModes)
+        if (name.mode == mode) return name.group;
+    return nullptr;
+}
+
+const char* editor::drawModeHelp(ViewDrawMode mode){
+    for (const DrawModeName& name : kDrawModes)
+        if (name.mode == mode) return name.help;
+    return "";
 }
 
 const char* editor::drawModeLabel(ViewDrawMode mode){

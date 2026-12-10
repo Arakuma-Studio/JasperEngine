@@ -478,8 +478,8 @@ void SystemRender::setDrawListEnabled(bool enabled){
     SokolSystem::setDrawListEnabled(enabled);
 }
 
-void SystemRender::leaseDrawList(double seconds){
-    SokolPassRecorder::leaseDrawList(seconds);
+void SystemRender::leaseDrawList(uint32_t frames){
+    SokolPassRecorder::leaseDrawList(frames);
 }
 
 void SystemRender::acquireGpuTiming(){

@@ -7204,16 +7204,16 @@ float RenderSystem::renderCostShade(Entity entity){
     if (view.renderCostBuiltFrame != frame){
         view.renderCostBuiltFrame = frame;
         // the draws of this view's previous frame, recorded while the mode shows (one frame late)
-        SystemRender::leaseDrawList(1.0);
+        SystemRender::leaseDrawList(3);
         const RenderCostFrame cost = RenderCost::build(SystemRender::getPassList(SystemRender::getViewTag(), false));
         view.renderCostShades.clear();
         double most = 0.0;
         for (const RenderCostRow& row : cost.rows){
-            if (row.scene == scene)
+            if (row.scene == scene && !row.batch)
                 most = std::max(most, renderCostValue(row, view.renderCostMetric));
         }
         for (const RenderCostRow& row : cost.rows){
-            if (row.scene == scene && most > 0.0)
+            if (row.scene == scene && !row.batch && most > 0.0)
                 view.renderCostShades[row.entity] = (float)(renderCostValue(row, view.renderCostMetric) / most);
         }
         view.renderCostMax = most;
