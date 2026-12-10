@@ -941,7 +941,7 @@ static YAML::Node worldValues(const Transform& transform) {
     };
     YAML::Node node;
     node["position"] = vector({transform.worldPosition.x, transform.worldPosition.y, transform.worldPosition.z});
-    node["rotation"] = vector({transform.worldRotation.w, transform.worldRotation.x, transform.worldRotation.y, transform.worldRotation.z});
+    node["rotation"] = Stream::encodeQuaternion(transform.worldRotation);
     node["scale"] = vector({transform.worldScale.x, transform.worldScale.y, transform.worldScale.z});
     YAML::Node matrix(YAML::NodeType::Sequence);
     matrix.SetStyle(YAML::EmitterStyle::Flow);

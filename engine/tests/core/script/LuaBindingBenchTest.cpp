@@ -13,6 +13,8 @@
 // the same overload tables (stockTryOverloadFunctions: its try_overload_functions before S92, kept
 // here as the reference). Ratios are printed; the budgets are enforced through perfSlack().
 //
+// HandleCopy: a GameObject handle's C++ copy (stamped with its scene's unload count at the copy).
+//
 // EngineEventDispatch (S95 REQ-34): the dispatch of 1 000 scripts' onUpdate.
 //
 // SceneScriptUpdateCosts (#104): what one scene script's onUpdate costs, over 10 000 scripts of a
@@ -44,6 +46,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <iterator>
 #include <string>
@@ -158,9 +161,12 @@ TEST(LuaBindingBench, CallsAndProperties){
 
     Scene scene;
     const Entity entity = makeTransformEntity(scene);
+    const Entity child = makeTransformEntity(scene, entity);
     luabridge::setGlobal(L, &scene, "benchScene");
     lua_pushinteger(L, entity);
     lua_setglobal(L, "benchEntity");
+    lua_pushinteger(L, child);
+    lua_setglobal(L, "benchChild");
 
     const BenchCase cases[] = {
         {"Vector3 constructor and operator +", "local w = Vector3(i, 2, 3) + v", 2},
@@ -170,6 +176,7 @@ TEST(LuaBindingBench, CallsAndProperties){
         {"GameObject method (setPosition)", "go:setPosition(i, 0, 0)", 1},
         {"GameObject method returning a value", "local p = go:getWorldPosition()", 1},
         {"GameObject property get (position)", "local p = go.position", 1},
+        {"GameObject returned by value (parent: a handle pushed)", "local p = child.parent", 1},
         {"EntityRegistry method (isEntityCreated)", "local b = benchScene:isEntityCreated(benchEntity)", 1},
         // a Scene pushed with its token (LuaBridge change 12): its own property, and as an argument
         {"Scene property get (sceneTime)", "local t = benchScene.sceneTime", 1},
@@ -181,6 +188,7 @@ TEST(LuaBindingBench, CallsAndProperties){
 
     for (const BenchCase& c : cases){
         const std::string code = std::string("local go = GameObject(benchScene, benchEntity)\n"
+                                             "local child = GameObject(benchScene, benchChild)\n"
                                              "local v = Vector3(1, 2, 3)\nlocal s = 0\n"
                                              "for i = 1, ") + std::to_string(iterations) + " do\n" + c.body + "\nend\n";
         ASSERT_EQ(luaBindingBenchRunLua(L, code), "") << c.name;   // warm-up, and the body must run
@@ -198,6 +206,28 @@ TEST(LuaBindingBench, CallsAndProperties){
     lua_pushnil(L);
     lua_setglobal(L, "benchScene");
     luaBindingBenchRunLua(L, "collectgarbage()");
+}
+
+// A handle's C++ copy (a copy is stamped with its scene's unload count of now): ns per copy, the
+// median of 7 runs, printed; no budget, compared between builds of one machine
+TEST(LuaBindingBench, HandleCopy){
+    Scene scene;
+    const GameObject source(&scene, makeTransformEntity(scene));
+    constexpr int copies = 2000000;
+    constexpr int runs = 7;
+    std::vector<double> samples;
+    uint64_t sum = 0;
+    for (int run = 0; run < runs; run++){
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < copies; i++){
+            const GameObject copy = source;
+            sum += copy.getEntity();
+        }
+        samples.push_back(std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / copies);
+    }
+    std::sort(samples.begin(), samples.end());
+    EXPECT_EQ(sum, (uint64_t)source.getEntity() * copies * runs);
+    std::printf("[bench] EntityHandle copy: %.2f ns per copy\n", samples[runs / 2]);
 }
 
 // S95 REQ-34: 1 000 scripts' onUpdate (RegisterEngineEvent), one Engine.onUpdate dispatch; the
