@@ -125,7 +125,8 @@ TEST_F(LoadTiming, LateOnlyInGameplayOutsideRequestedLoads){
     EXPECT_FALSE(loadtiming::currentContext().late);
     EXPECT_EQ(loadtiming::currentContext().loadId, id);
     loadtiming::markLoaded();
-    loadtiming::onFrameCommitted(false, loadtiming::PendingWork{1, 0, 0, 0});
+    loadtiming::onFrameCommitted(true, false, loadtiming::PendingWork{1, 0, 0, 0});
+    loadtiming::onFramePresented();
     // after it, while its uploads settle, gameplay reads are late again
     EXPECT_TRUE(loadtiming::currentContext().late);
     EXPECT_EQ(loadtiming::currentContext().loadId, id);
@@ -148,7 +149,8 @@ TEST_F(LoadTiming, SceneLoadPhasesAndFirstFrame){
     loadtiming::noteRead("level.glb", 4096, loadtiming::nowNs(), 2.0, 0.5, true, loadtiming::currentContext());
     advanceMs(3); loadtiming::markLoaded();
     EXPECT_TRUE(loadtiming::isLoadOpen());
-    advanceMs(5); loadtiming::onFrameCommitted(false, loadtiming::PendingWork{2, 1, 0, 0});
+    advanceMs(5); loadtiming::onFrameCommitted(true, false, loadtiming::PendingWork{2, 1, 0, 0});
+    loadtiming::onFramePresented();
     loadtiming::LoadRecord record;
     ASSERT_TRUE(loadtiming::findLoad(id, record));
     EXPECT_FALSE(record.finished);
@@ -160,7 +162,7 @@ TEST_F(LoadTiming, SceneLoadPhasesAndFirstFrame){
     ASSERT_TRUE(loadtiming::lastLoad(record));
     EXPECT_EQ(record.id, id);
 
-    advanceMs(6); loadtiming::onFrameCommitted(true, loadtiming::PendingWork());
+    advanceMs(6); loadtiming::onFrameCommitted(true, true, loadtiming::PendingWork());
     ASSERT_TRUE(loadtiming::findLoad(id, record));
     EXPECT_TRUE(record.finished);
     EXPECT_DOUBLE_EQ(record.settledMs, 21.0);
@@ -199,7 +201,8 @@ TEST_F(LoadTiming, StartupNestsTheFirstScene){
         advanceMs(2);
     }
     advanceMs(1); loadtiming::markLoaded();
-    advanceMs(1); loadtiming::onFrameCommitted(true, loadtiming::PendingWork());
+    advanceMs(1); loadtiming::onFrameCommitted(true, true, loadtiming::PendingWork());
+    loadtiming::onFramePresented();
     loadtiming::LoadRecord record;
     ASSERT_TRUE(loadtiming::lastLoad(record));
     EXPECT_EQ(record.id, startup);
@@ -221,7 +224,8 @@ TEST_F(LoadTiming, KeepsTheLastEight){
     for (int i = 0; i < 10; i++){
         last = loadtiming::beginLoad(loadtiming::Kind::Scene, "Level " + std::to_string(i));
         advanceMs(1); loadtiming::markLoaded();
-        advanceMs(1); loadtiming::onFrameCommitted(true, loadtiming::PendingWork());
+        advanceMs(1); loadtiming::onFrameCommitted(true, true, loadtiming::PendingWork());
+        loadtiming::onFramePresented();
     }
     const std::vector<loadtiming::LoadRecord> loads = loadtiming::loads();
     ASSERT_EQ(loads.size(), 8u);
@@ -233,17 +237,109 @@ TEST_F(LoadTiming, SettledAfterUploads){
     useFakeClock();
     const uint32_t id = loadtiming::beginLoad(loadtiming::Kind::Scene, "Heavy");
     advanceMs(5); loadtiming::markLoaded();
-    advanceMs(5); loadtiming::onFrameCommitted(false, loadtiming::PendingWork{0, 0, 3, 7});
+    advanceMs(5); loadtiming::onFrameCommitted(true, false, loadtiming::PendingWork{0, 0, 3, 7});
+    loadtiming::onFramePresented();
     loadtiming::LoadRecord record;
-    advanceMs(20); loadtiming::onFrameCommitted(false, loadtiming::PendingWork());
+    advanceMs(20); loadtiming::onFrameCommitted(true, false, loadtiming::PendingWork());
     ASSERT_TRUE(loadtiming::findLoad(id, record));
     EXPECT_FALSE(record.finished);
     // uploads that never settle: the load ends unsettled after 10 s
-    advanceMs(10001); loadtiming::onFrameCommitted(false, loadtiming::PendingWork());
+    advanceMs(10001); loadtiming::onFrameCommitted(true, false, loadtiming::PendingWork());
     ASSERT_TRUE(loadtiming::findLoad(id, record));
     EXPECT_TRUE(record.finished);
     EXPECT_LT(record.settledMs, 0.0);
     EXPECT_EQ(record.pendingAtFirstFrame.textures, 7u);
+}
+
+
+// review blocker 1: a load Stop cut short ends there, recording goes off, and the next start is timed
+// from its own request
+TEST_F(LoadTiming, StopDuringLoadEndsItAndTheNextStartIsFresh){
+    useFakeClock();
+    const uint32_t first = loadtiming::beginLoad(loadtiming::Kind::Startup, "Level");
+    loadtiming::phase("Play Start");
+    advanceMs(5); loadtiming::phase("Load Assets", false);
+    EXPECT_TRUE(loadtiming::isRecording());
+    advanceMs(5);
+    loadtiming::abandonLoad();
+    EXPECT_FALSE(loadtiming::isLoadOpen());
+    EXPECT_FALSE(loadtiming::isRecording()) << "the Edit mode records nothing";
+    loadtiming::LoadRecord record;
+    ASSERT_TRUE(loadtiming::findLoad(first, record));
+    EXPECT_TRUE(record.abandoned);
+    EXPECT_FALSE(loadtiming::lastLoad(record)) << "a cut-short load is not the last load";
+
+    advanceMs(60000);   // a minute in Edit mode
+    const uint32_t second = loadtiming::beginLoad(loadtiming::Kind::Startup, "Level");
+    EXPECT_NE(second, first);
+    loadtiming::phase("Play Start");
+    advanceMs(2); loadtiming::markLoaded();
+    advanceMs(1); loadtiming::onFrameCommitted(true, true, loadtiming::PendingWork());
+    advanceMs(1); loadtiming::onFramePresented();
+    ASSERT_TRUE(loadtiming::lastLoad(record));
+    EXPECT_EQ(record.id, second);
+    EXPECT_DOUBLE_EQ(record.firstFrameMs, 4.0);
+    EXPECT_DOUBLE_EQ(record.phases.front().startMs, 0.0);
+}
+
+// review blocker 2: a frame that drew nothing is never the first frame; the first frame is the present
+// of a drawn one, and a load whose game is never presented ends not presented with its first simulated
+// frame
+TEST_F(LoadTiming, FirstFrameIsThePresentOfADrawnFrame){
+    useFakeClock();
+    const uint32_t id = loadtiming::beginLoad(loadtiming::Kind::Scene, "Level");
+    advanceMs(10); loadtiming::markLoaded();
+    advanceMs(2); loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());   // hidden
+    advanceMs(3); loadtiming::onFramePresented();      // nothing drawn: no first frame
+    loadtiming::LoadRecord record;
+    ASSERT_TRUE(loadtiming::findLoad(id, record));
+    EXPECT_LT(record.firstFrameMs, 0.0);
+    EXPECT_DOUBLE_EQ(record.firstSimulatedMs, 12.0);
+    advanceMs(5); loadtiming::onFrameCommitted(true, true, loadtiming::PendingWork());     // shown again
+    EXPECT_FALSE(loadtiming::findLoad(id, record) && record.firstFrameMs >= 0.0) << "submitted, not yet presented";
+    advanceMs(4); loadtiming::onFramePresented();
+    ASSERT_TRUE(loadtiming::findLoad(id, record));
+    EXPECT_DOUBLE_EQ(record.firstFrameMs, 24.0);
+    EXPECT_FALSE(record.notPresented);
+    EXPECT_TRUE(record.finished);
+}
+
+TEST_F(LoadTiming, NeverPresentedEndsNotPresented){
+    useFakeClock();
+    const uint32_t id = loadtiming::beginLoad(loadtiming::Kind::Scene, "Hidden");
+    advanceMs(10); loadtiming::markLoaded();
+    for (int i = 0; i < 3; i++){
+        advanceMs(16); loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());
+        loadtiming::onFramePresented();
+    }
+    advanceMs(10001); loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());
+    loadtiming::LoadRecord record;
+    ASSERT_TRUE(loadtiming::findLoad(id, record));
+    EXPECT_TRUE(record.finished);
+    EXPECT_TRUE(record.notPresented);
+    EXPECT_LT(record.firstFrameMs, 0.0);
+    EXPECT_DOUBLE_EQ(record.firstSimulatedMs, 26.0);
+    EXPECT_FALSE(loadtiming::isRecording());
+}
+
+// review finding 10: in the editor only the Game view's frame is the game's
+TEST_F(LoadTiming, EditorCountsOnlyTheGameViewFrame){
+    useFakeClock();
+    loadtiming::setGameFrameScopedForTest(true);
+    const uint32_t id = loadtiming::beginLoad(loadtiming::Kind::Scene, "Level");
+    advanceMs(10); loadtiming::markLoaded();
+    advanceMs(1); loadtiming::onFrameCommitted(true, true, loadtiming::PendingWork());     // a Scene view's draw
+    loadtiming::onFramePresented();
+    loadtiming::LoadRecord record;
+    ASSERT_TRUE(loadtiming::findLoad(id, record));
+    EXPECT_LT(record.firstFrameMs, 0.0);
+    {
+        const loadtiming::GameFrameScope gameFrame;
+        advanceMs(2); loadtiming::onFrameCommitted(true, true, loadtiming::PendingWork());
+    }
+    advanceMs(1); loadtiming::onFramePresented();
+    ASSERT_TRUE(loadtiming::findLoad(id, record));
+    EXPECT_DOUBLE_EQ(record.firstFrameMs, 14.0);
 }
 
 }

@@ -10,6 +10,7 @@
 #include <deque>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace jasperengine::loadtiming {
 
@@ -18,9 +19,17 @@ std::atomic<bool> recordingFlag{false};
 namespace {
 
     constexpr size_t LOAD_TIMING_READ_RING = 2048;
+    // the distinct paths whose repeats are counted before the count starts again from the ring
+    constexpr size_t LOAD_TIMING_KEPT_PATHS = 8192;
+#if JASPERENGINE_PROFILER
     constexpr size_t LOAD_TIMING_KEPT_LOADS = 8;
+#else
+    // a release build keeps the last load's first frame alone (R15)
+    constexpr size_t LOAD_TIMING_KEPT_LOADS = 1;
+#endif
     constexpr size_t LOAD_TIMING_KEPT_ASSETS = 64;
-    // a load whose uploads have not settled this long after its first frame ends unsettled
+    // a load whose uploads have not settled this long after its first frame ends unsettled, and one
+    // whose game presents no frame this long after it loaded ends not presented
     constexpr double LOAD_TIMING_SETTLE_LIMIT_MS = 10000.0;
 
     std::function<uint64_t()>& loadTimingTestClock(){
@@ -30,6 +39,8 @@ namespace {
 
     thread_local int loadContextDepth = 0;
     thread_local int loadSuppressDepth = 0;
+    // the contexts decodes inherited (pushInheritedContext), innermost last
+    thread_local std::vector<ReadContext> loadInherited;
 
     // a player is gameplay from its start; the editor says when Play runs
 #if defined(JASPERENGINE_EDITOR)
@@ -38,6 +49,12 @@ namespace {
     std::atomic<bool> loadGameplayFlag{true};
 #endif
     std::atomic<bool> loadSceneActive{false};
+    // the editor draws several views a loop: only the Game view's frame is the game's (GameFrameScope)
+#if defined(JASPERENGINE_EDITOR)
+    bool loadGameFrame = false;
+#else
+    bool loadGameFrame = true;
+#endif
     // the open load's id while its reads are part of it (to its end), and whether it has not
     // reached its first frame yet (a read then is the load's, never late)
     std::atomic<uint32_t> loadOpenId{0};
@@ -51,7 +68,11 @@ namespace {
         bool phaseMain = true;
         bool phaseOpen = false;
         bool loaded = false;
-        bool firstFrame = false;
+        uint64_t loadedNs = 0;
+        bool simulated = false;     // a frame ran after Loaded
+        bool submitted = false;     // a game frame was drawn after Loaded: its present is the first frame
+        bool scenesLoadedAtSubmit = false;
+        bool firstFrame = false;    // presented
     };
 
     struct LoadTimingState {
@@ -111,7 +132,8 @@ namespace {
         std::unordered_map<std::string, size_t> assetOf;
         std::lock_guard<std::mutex> lock(s.mutex);
         for (const AssetRead& read : s.reads){
-            if (read.loadId != record.id)
+            // a gameplay read while the load settles is not the load's (it is late)
+            if (read.loadId != record.id || read.late)
                 continue;
             // blocked reads during the phases the main thread went on with frames
             const double at = loadMsBetween(open.startNs, read.startNs);
@@ -182,11 +204,26 @@ void leaseRecording(double seconds){
 }
 
 ReadContext currentContext(){
+    if (!loadInherited.empty()){
+        ReadContext inherited = loadInherited.back();
+        if (loadContextDepth > 0)
+            inherited.late = false;
+        return inherited;
+    }
     ReadContext context;
     context.loadId = loadOpenId.load(std::memory_order_relaxed);
     context.late = loadGameplayFlag.load(std::memory_order_relaxed) && !loadSceneActive.load(std::memory_order_relaxed) &&
                    loadContextDepth == 0 && !loadBeforeFirstFrame.load(std::memory_order_relaxed);
     return context;
+}
+
+void pushInheritedContext(const ReadContext& context){
+    loadInherited.push_back(context);
+}
+
+void popInheritedContext(){
+    if (!loadInherited.empty())
+        loadInherited.pop_back();
 }
 
 ContextScope::ContextScope(){
@@ -224,6 +261,12 @@ void noteRead(const char* path, uint64_t bytes, uint64_t startNs, double ms, dou
     read.loadId = context.loadId;
     LoadTimingState& s = loadTimingState();
     std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.repeats.size() >= LOAD_TIMING_KEPT_PATHS && !s.repeats.count(read.path)){
+        // the counts start again from what the ring still holds
+        s.repeats.clear();
+        for (const AssetRead& kept : s.reads)
+            s.repeats[kept.path]++;
+    }
     read.repeat = ++s.repeats[read.path];
     s.reads.push_back(std::move(read));
     while (s.reads.size() > LOAD_TIMING_READ_RING)
@@ -256,9 +299,12 @@ uint32_t beginLoad(Kind kind, const std::string& scene){
                 open.record.scene = scene;
             return open.record.id;
         }
-        // a load asked for again before it was drawn: the newest request is the one timed
+        // a load asked for again before it was drawn: the newest request is the one timed, from now
         if (!open.loaded && kind == Kind::Scene && open.record.kind == Kind::Scene){
             open.record.scene = scene;
+            open.record.phases.clear();
+            open.phaseOpen = false;
+            open.startNs = now;
             return open.record.id;
         }
         finishLoad(s);
@@ -319,40 +365,87 @@ void markLoaded(){
     closeLoadPhase(s.open, now);
     s.open.record.totalMs = loadMsBetween(s.open.startNs, now);
     s.open.loaded = true;
+    s.open.loadedNs = now;
 #if JASPERENGINE_PROFILER
     openLoadPhase(s.open, "First Frame", false, now);
 #endif
 }
 
-void onFrameCommitted(bool scenesLoaded, const PendingWork& pending){
+void onFrameCommitted(bool drawn, bool scenesLoaded, const PendingWork& pending){
     LoadTimingState& s = loadTimingState();
     if (s.isOpen && s.open.loaded){
         LoadTimingOpenLoad& open = s.open;
         const uint64_t now = nowNs();
         const double sinceStart = loadMsBetween(open.startNs, now);
-        if (!open.firstFrame){
-            open.firstFrame = true;
-            closeLoadPhase(open, now);
-            open.record.firstFrameMs = sinceStart;
-            open.record.pendingAtFirstFrame = pending;
+        if (!open.simulated){
+            // the game ran a frame after its load, drawn or not: gameplay has begun, and its reads
+            // can be late from here even while nothing presents it
+            open.simulated = true;
+            open.record.firstSimulatedMs = sinceStart;
             loadBeforeFirstFrame.store(false, std::memory_order_relaxed);
-#if JASPERENGINE_PROFILER
-            if (scenesLoaded && !pending.any()){
-                open.record.settledMs = sinceStart;
-                finishLoad(s);
-            }
-#else
-            (void)scenesLoaded;
-            finishLoad(s);
-#endif
-        }else if (scenesLoaded){
+        }
+        const bool gameFrame = drawn && loadGameFrame;
+        if (gameFrame && !open.submitted){
+            // its present (onFramePresented) is the load's first frame
+            open.submitted = true;
+            open.scenesLoadedAtSubmit = scenesLoaded;
+            open.record.pendingAtFirstFrame = pending;
+        }else if (open.firstFrame && gameFrame && scenesLoaded){
             open.record.settledMs = sinceStart;
             finishLoad(s);
-        }else if (sinceStart - open.record.firstFrameMs > LOAD_TIMING_SETTLE_LIMIT_MS){
+        }else if (open.firstFrame && sinceStart - open.record.firstFrameMs > LOAD_TIMING_SETTLE_LIMIT_MS){
+            finishLoad(s);
+        }else if (!open.firstFrame && loadMsBetween(open.loadedNs, now) > LOAD_TIMING_SETTLE_LIMIT_MS){
+            // nothing presented the game since it loaded (a hidden window or Game view, Play without
+            // rendering): no first frame, the first simulated one is what there is
+            open.record.notPresented = true;
+            loadBeforeFirstFrame.store(false, std::memory_order_relaxed);
             finishLoad(s);
         }
     }
     updateLoadRecordingFlag(s);
+}
+
+void onFramePresented(){
+    LoadTimingState& s = loadTimingState();
+    if (!s.isOpen || !s.open.submitted || s.open.firstFrame)
+        return;
+    LoadTimingOpenLoad& open = s.open;
+    const uint64_t now = nowNs();
+    const double sinceStart = loadMsBetween(open.startNs, now);
+    open.firstFrame = true;
+    closeLoadPhase(open, now);
+    open.record.firstFrameMs = sinceStart;
+    loadBeforeFirstFrame.store(false, std::memory_order_relaxed);
+#if JASPERENGINE_PROFILER
+    if (open.scenesLoadedAtSubmit && !open.record.pendingAtFirstFrame.any()){
+        open.record.settledMs = sinceStart;
+        finishLoad(s);
+    }
+#else
+    finishLoad(s);
+#endif
+    updateLoadRecordingFlag(s);
+}
+
+void abandonLoad(){
+    LoadTimingState& s = loadTimingState();
+    if (s.isOpen){
+        // what it got to is kept, marked: a Stop, a failed start or a quit cut it short
+        s.open.record.abandoned = true;
+        finishLoad(s);
+    }
+    loadSceneActive.store(false, std::memory_order_relaxed);
+    updateLoadRecordingFlag(s);
+}
+
+GameFrameScope::GameFrameScope(){
+    previous = loadGameFrame;
+    loadGameFrame = true;
+}
+
+GameFrameScope::~GameFrameScope(){
+    loadGameFrame = previous;
 }
 
 bool isLoadOpen(){
@@ -411,10 +504,14 @@ bool lastLoad(LoadRecord& out){
         out = s.open.record;
         return true;
     }
-    if (s.loads.empty())
-        return false;
-    out = s.loads.back();
-    return true;
+    // a load cut short is not one that ended
+    for (auto it = s.loads.rbegin(); it != s.loads.rend(); ++it){
+        if (!it->abandoned){
+            out = *it;
+            return true;
+        }
+    }
+    return false;
 }
 
 void clearReads(){
@@ -430,6 +527,11 @@ void setClockForTest(std::function<uint64_t()> clock){
 
 void resetForTest(){
     LoadTimingState& s = loadTimingState();
+#if defined(JASPERENGINE_EDITOR)
+    loadGameFrame = false;
+#else
+    loadGameFrame = true;
+#endif
     clearReads();
     s.loads.clear();
     s.open = LoadTimingOpenLoad();
@@ -439,6 +541,10 @@ void resetForTest(){
     loadBeforeFirstFrame.store(false, std::memory_order_relaxed);
     loadSceneActive.store(false, std::memory_order_relaxed);
     updateLoadRecordingFlag(s);
+}
+
+void setGameFrameScopedForTest(bool scoped){
+    loadGameFrame = !scoped;
 }
 
 }

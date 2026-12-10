@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AudioSystem.h"
+#include "profiler/LoadTiming.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/CameraComponent.h"
@@ -1468,6 +1469,8 @@ bool AudioSystem::loadSound(AudioSourceComponent& audio){
 }
 
 bool AudioSystem::preload(const std::string& filename, AudioLoadType loadType){
+    // a preload the game asked for is never a late load (docs/specs/profiler-attribution.md R10)
+    const loadtiming::ContextScope requested;
     SoundLoadResult result = SoundPool::loadClip(filename, loadType);
     if (result.state == ResourceLoadState::Failed) return false;
     // (a load on its way is pinned when it arrives)

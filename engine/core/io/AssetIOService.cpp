@@ -62,6 +62,7 @@ namespace jasperengine { namespace detail {
         // the submitting thread's load context (docs/specs/profiler-attribution.md R10): whether
         // the game asked for it outside a load, and the load it is part of
         loadtiming::ReadContext loadContext;
+        bool hasLoadContext = false;
 
         // ExternalGate::help: a waiter runs the queued read itself
         static bool helpImpl(jobs::detail::ExternalGate* gate){
@@ -209,6 +210,24 @@ void jasperengine::detail::ioTakeBytes(IoRequest* request, std::vector<uint8_t>&
 #endif
 }
 
+bool jasperengine::detail::ioContinuationBegin(IoRequest* request){
+#if JASPERENGINE_PROFILER
+    if (request && request->hasLoadContext){
+        loadtiming::pushInheritedContext(request->loadContext);
+        return true;
+    }
+#else
+    (void)request;
+#endif
+    return false;
+}
+
+void jasperengine::detail::ioContinuationEnd(){
+#if JASPERENGINE_PROFILER
+    loadtiming::popInheritedContext();
+#endif
+}
+
 void jasperengine::detail::ioPublish(AssetIOService* service, IoRequest* io, jobs::detail::TaskState* task){
     // the engine's service starts on its first read (a script may load before the
     // engine's own start); one that was stopped stays stopped until start()
@@ -224,8 +243,10 @@ void jasperengine::detail::ioPublish(AssetIOService* service, IoRequest* io, job
     jobs::detail::Scheduler* scheduler = schedulerOf(service->system);
     io->id = service->nextId.fetch_add(1, std::memory_order_relaxed);
 #if JASPERENGINE_PROFILER
-    if (loadtiming::isRecording())
+    if (loadtiming::isRecording()){
         io->loadContext = loadtiming::currentContext();
+        io->hasLoadContext = true;
+    }
 #endif
     bool gated = false;
     {

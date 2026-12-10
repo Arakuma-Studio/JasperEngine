@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ScriptReloadService.h"
+#include "profiler/LoadTiming.h"
 
 #include "AppSettings.h"
 #include "Generator.h"
@@ -493,6 +494,8 @@ bool ScriptReloadService::isCppBuilding() const {
 
 void ScriptReloadService::update(){
     if (!project) return;
+    // a script reloaded in Play reads its files again: a hot reload, never a late load
+    const loadtiming::ContextScope reload;
     if (editBuild && !editBuild->isBuildInProgress()) editBuild.reset();
     if (!project->isAnyScenePlaying()) {
         if (!pendingLua.empty() || !pendingCpp.empty() || luaCheck) playEnded();

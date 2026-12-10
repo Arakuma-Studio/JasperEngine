@@ -2704,6 +2704,8 @@ bool Engine::isReadySignalled(){
 }
 
 void Engine::systemFramePresented(){
+    // the Load Profiler's first frame is the first present after a load's drawn frame
+    loadtiming::onFramePresented();
     if (!readySignalled || presentedSinceReady >= PRESENTED_FRAMES_SIGNAL)
         return;
     if (++presentedSinceReady == PRESENTED_FRAMES_SIGNAL)
@@ -3194,17 +3196,23 @@ void Engine::runFrame(bool draw){
 
     // the Load Profiler: the first frame after a load, then the frame its uploads settled (before
     // updateLoading, so a load marked Loaded below counts its first frame from the next one)
-    if (draw && loadtiming::isLoadOpen()){
-        const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+    // (an undrawn frame, a hidden window's, counts as simulated, never as the first frame: that is
+    // the present of a drawn one, Engine::systemFramePresented)
+    if (loadtiming::isLoadOpen()){
         loadtiming::PendingWork pending;
-        pending.uploads = (uint32_t)SystemRender::getDeferredUploadCount();
-        pending.shaders = (uint32_t)creation.pendingShaders;
-        pending.pipelines = (uint32_t)creation.pendingPipelines;
-        pending.textures = (uint32_t)TextureDataPool::getLoadingCount();
-        loadtiming::onFrameCommitted(areScenesLoaded(false), pending);
+        bool loaded = false;
+        if (draw){
+            const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+            pending.uploads = (uint32_t)SystemRender::getDeferredUploadCount();
+            pending.shaders = (uint32_t)creation.pendingShaders;
+            pending.pipelines = (uint32_t)creation.pendingPipelines;
+            pending.textures = (uint32_t)TextureDataPool::getLoadingCount();
+            loaded = areScenesLoaded(false);
+        }
+        loadtiming::onFrameCommitted(draw, loaded, pending);
     }else if (loadtiming::recordingFlag.load(std::memory_order_relaxed)){
         // an MCP lease running out
-        loadtiming::onFrameCommitted(false, loadtiming::PendingWork());
+        loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());
     }
 
     // after the draw, so the new scenes are drawn loaded before the loading scene goes
@@ -3382,6 +3390,7 @@ bool Engine::isReleasingScenesGpu(){
 }
 
 void Engine::systemShutdown(){
+    loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
     // teardown is watched on its own window; the job system is not read past here
     if (engineOwnsDiagnostics) diag::watchdog::beginShutdownWatch();

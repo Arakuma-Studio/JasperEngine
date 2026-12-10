@@ -12,6 +12,7 @@
 #include "AppSettings.h"
 #include "Backend.h"
 #include "Engine.h"
+#include "profiler/LoadTiming.h"
 #include "window/PlayInput.h"
 #include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
@@ -268,6 +269,8 @@ bool EditorFrame::run(EditorFrameState& state){
     if (frameSubmitted){
         JE_PROFILE_SCOPE("Present/Wait");
         renderer->present();
+        // a load's first frame: the Game view's frame shown in the window (docs/specs/profiler-attribution.md R13)
+        loadtiming::onFramePresented();
     }
     renderer->purgeTextures();
     // a frame that drew (the editor window, or only its views: headless, minimized)

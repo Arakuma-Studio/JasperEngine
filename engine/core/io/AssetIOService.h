@@ -198,6 +198,10 @@ namespace jasperengine {
         JASPERENGINE_API void ioTakeBytes(IoRequest* request, std::vector<uint8_t>& bytes);
         // Gives back the gate slot the reader took for the request, if any (once).
         JASPERENGINE_API void ioReleaseSlot(IoRequest* request);
+        // The reads a decode makes (a model's textures) are part of what asked for its read: its load
+        // context (profiler/LoadTiming.h) is the decode's thread's while it runs. false: none kept
+        JASPERENGINE_API bool ioContinuationBegin(IoRequest* request);
+        JASPERENGINE_API void ioContinuationEnd();
 
         // The continuation's closure: a reference to the request and the decode. The gate
         // slot of the read is released when the closure is destroyed, whether it ran or not.
@@ -221,6 +225,10 @@ namespace jasperengine {
             }
 
             auto operator()(){
+                struct Context {
+                    bool begun;
+                    ~Context(){ if (begun) ioContinuationEnd(); }
+                } context{ioContinuationBegin(request)};
                 std::vector<uint8_t> bytes;
                 ioTakeBytes(request, bytes);
                 // the slot goes as soon as the decode ends

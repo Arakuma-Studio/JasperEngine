@@ -196,13 +196,20 @@ namespace {
         lua_setfield(L, -2, "kind");
         lua_pushstring(L, record.scene.c_str());
         lua_setfield(L, -2, "scene");
-        lua_pushnumber(L, record.firstFrameMs);
-        lua_setfield(L, -2, "firstFrameMs");
+        // (nil when the game presented no frame after it: a hidden window, Play without rendering)
+        if (record.firstFrameMs >= 0.0){
+            lua_pushnumber(L, record.firstFrameMs);
+            lua_setfield(L, -2, "firstFrameMs");
+        }
 #if JASPERENGINE_PROFILER
         lua_pushnumber(L, record.totalMs);
         lua_setfield(L, -2, "totalMs");
         lua_pushnumber(L, record.mainStallMs);
         lua_setfield(L, -2, "mainStallMs");
+        if (record.firstSimulatedMs >= 0.0){
+            lua_pushnumber(L, record.firstSimulatedMs);
+            lua_setfield(L, -2, "firstSimulatedMs");
+        }
         if (record.settledMs >= 0.0){
             lua_pushnumber(L, record.settledMs);
             lua_setfield(L, -2, "settledMs");

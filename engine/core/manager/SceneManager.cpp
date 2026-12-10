@@ -63,6 +63,7 @@ float SceneManager::loadingProgress = 0.0f;
 int SceneManager::loadingHolds = 0;
 
 std::vector<SceneManager::Preload> SceneManager::preloads;
+std::vector<std::pair<uint32_t, double>> SceneManager::additiveLoading;
 
 Scene* SceneManager::persistentScene = nullptr;
 std::function<Scene*()> SceneManager::persistentCreate;
@@ -801,6 +802,18 @@ void SceneManager::updateLoading() {
         updatePreloads();
     }
 
+    // the stacks added on top go on loading over frames: the game asked for those reads too
+    if (!additiveLoading.empty()){
+        const double additiveNow = Engine::getSystemTime();
+        additiveLoading.erase(std::remove_if(additiveLoading.begin(), additiveLoading.end(), [additiveNow](const std::pair<uint32_t, double>& added){
+            size_t loaded = 0;
+            size_t total = 0;
+            getLoadCount(added.first, loaded, total);
+            return loaded >= total || additiveNow - added.second > loadingTimeout;
+        }), additiveLoading.end());
+        loadtiming::setSceneLoadActive(loadingState != LoadingState::None || pendingId.has_value() || !additiveLoading.empty());
+    }
+
     if (loadingState == LoadingState::None) return;
 
     double now = Engine::getSystemTime();
@@ -852,7 +865,7 @@ void SceneManager::updateLoading() {
         loadingSceneShown = false;
     }
     loadingState = LoadingState::None;
-    loadtiming::setSceneLoadActive(false);
+    loadtiming::setSceneLoadActive(!additiveLoading.empty());
 
     // the new scenes hold their own files now
     cancelPreload(currentId);
@@ -896,6 +909,8 @@ bool SceneManager::addChildScene(uint32_t id) {
     for (uint32_t sceneId : sceneIds) {
         Engine::addSceneLayer(getScenePtr(sceneId));
     }
+    additiveLoading.emplace_back(id, Engine::getSystemTime());
+    loadtiming::setSceneLoadActive(true);
 
     // the persistent scene stays above the game's scenes, the loading scene above it
     raisePersistentScene();
@@ -993,6 +1008,7 @@ std::string SceneManager::getCurrentSceneName() {
 
 void SceneManager::clearAll() {
     destroyPersistentScene();
+    additiveLoading.clear();
 
     entries.clear();
     currentId = 0;

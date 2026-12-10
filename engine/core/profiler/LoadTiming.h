@@ -81,6 +81,9 @@ namespace jasperengine::loadtiming {
         double totalMs = -1.0;      // request to Loaded (-1: not yet)
         double firstFrameMs = -1.0; // request to the end of the first frame committed after Loaded
         double settledMs = -1.0;    // request to the first frame with nothing left loading (-1: not within 10 s)
+        double firstSimulatedMs = -1.0; // request to the first frame that ran after Loaded, drawn or not
+        bool notPresented = false;  // no game frame was presented within 10 s of Loaded (firstFrameMs -1)
+        bool abandoned = false;     // cut short (Play stopped, a failed start, a quit) before it ended
         double mainStallMs = 0.0;   // the main-thread phases and the main thread's blocked reads
         bool finished = false;      // settled, or gave up waiting for it
         PendingWork pendingAtFirstFrame;
@@ -109,6 +112,10 @@ namespace jasperengine::loadtiming {
         uint32_t loadId = 0;
     };
     JASPERENGINE_API ReadContext currentContext();
+    // a read's decode (AssetIOService's continuation) gives the reads it makes the context of the
+    // read it decodes: a model a scene load asked for loads its textures as part of that load
+    JASPERENGINE_API void pushInheritedContext(const ReadContext& context);
+    JASPERENGINE_API void popInheritedContext();
 
     // reads made inside are a load the game asked for (addChildScene, a preloadScene update) or a
     // hot reload: never late. On the thread that makes (or submits) the reads.
@@ -157,9 +164,26 @@ namespace jasperengine::loadtiming {
     };
     // the scenes are loaded (SceneManager's Loaded): the first frame comes next
     JASPERENGINE_API void markLoaded();
-    // after each frame's commit, before SceneManager::updateLoading: `scenesLoaded` is
-    // Engine::areScenesLoaded(false), `pending` what is still in flight
-    JASPERENGINE_API void onFrameCommitted(bool scenesLoaded, const PendingWork& pending);
+    // after each frame (drawn or not), before SceneManager::updateLoading: `drawn` the frame was drawn
+    // and committed, `scenesLoaded` Engine::areScenesLoaded(false), `pending` what is still in flight
+    JASPERENGINE_API void onFrameCommitted(bool drawn, bool scenesLoaded, const PendingWork& pending);
+    // after the platform presented a frame (Engine::systemFramePresented; the editor's window): the
+    // first present after a drawn game frame is the load's first frame
+    JASPERENGINE_API void onFramePresented();
+    // Play stopped, a start failed or the game quits: the open load ends where it got to, and
+    // recording goes off unless something else asks for it
+    JASPERENGINE_API void abandonLoad();
+    // the editor's Game view frame: in the editor only frames drawn inside it count for a load
+    // (a Scene view's draw is not the game's); a player counts every frame
+    class JASPERENGINE_API GameFrameScope {
+    public:
+        GameFrameScope();
+        ~GameFrameScope();
+        GameFrameScope(const GameFrameScope&) = delete;
+        GameFrameScope& operator=(const GameFrameScope&) = delete;
+    private:
+        bool previous = false;
+    };
     JASPERENGINE_API bool isLoadOpen();
 
     // ---- reading
@@ -177,6 +201,8 @@ namespace jasperengine::loadtiming {
     // tests: a clock in ns (null: the steady clock) and a clean state
     JASPERENGINE_API void setClockForTest(std::function<uint64_t()> clock);
     JASPERENGINE_API void resetForTest();
+    // the editor's rule (only GameFrameScope frames count) in a test
+    JASPERENGINE_API void setGameFrameScopedForTest(bool scoped);
 
 }
 

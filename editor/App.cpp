@@ -130,6 +130,7 @@
 #include "window/profiler/FrameDebuggerWindow.h"
 #include "window/profiler/ProfilerWindow.h"
 #include "profiler/FrameTimes.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/PerfSampler.h"
 #include "profiler/ThreadCpuClock.h"
 #include "profiler/Profiler.h"
@@ -238,6 +239,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -5095,7 +5097,14 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
     const bool steppingFrame = project.beginStepFrame(sceneProject.id);
 
     recorder::RecorderSession::get().prepareFrame();
-    Engine::systemDraw();
+    {
+        // the game's frame: a load's first frame is this one presented, when the Game view shows it
+        // (drawn into a hidden tab it is not presented: docs/specs/profiler-attribution.md R13)
+        std::optional<loadtiming::GameFrameScope> gameFrame;
+        if (gameWindow->isVisible())
+            gameFrame.emplace();
+        Engine::systemDraw();
+    }
 
     if (steppingFrame) {
         project.endStepFrame(sceneProject.id);

@@ -24,7 +24,8 @@
 ---@class ProfilerLoadTiming
 ---@field kind string # "scene" or "startup" (a player's launch; Play's start in the editor)
 ---@field scene string
----@field firstFrameMs number # to the end of the first frame drawn after the load (release builds keep this alone)
+---@field firstFrameMs? number # to the present of the first frame drawn after the load (release builds keep this alone); nil when none was presented (a hidden window)
+---@field firstSimulatedMs? number # to the first frame that ran after the load, drawn or not
 ---@field totalMs? number # to the scenes loaded
 ---@field mainStallMs? number # the main thread's time in the load's own phases and blocked reads
 ---@field settledMs? number # to the frame nothing was left uploading or loading (absent: not within 10 s)
