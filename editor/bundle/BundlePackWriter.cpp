@@ -121,7 +121,9 @@ namespace jasperengine::editor {
             }
             const auto [clash, fresh] = folded.emplace(JPak::foldCase(input.path), input.path);
             if (!fresh) {
-                error = "\"" + clash->second + "\" and \"" + input.path + "\" differ only in case (a pack needs them unique)";
+                error = clash->second == input.path
+                            ? "\"" + input.path + "\" is packed twice"
+                            : "\"" + clash->second + "\" and \"" + input.path + "\" differ only in case (a pack needs them unique)";
                 return false;
             }
         }
