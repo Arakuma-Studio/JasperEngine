@@ -1045,6 +1045,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp
     ${EDITOR_DIR}/asset/ExcludedFolders.cpp
     ${EDITOR_DIR}/export/EngineLibrary.cpp

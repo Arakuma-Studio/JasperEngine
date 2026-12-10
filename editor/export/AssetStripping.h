@@ -27,6 +27,15 @@ namespace jasperengine::editor {
     // Build: the Project window's toggles
     AssetStrippingSettings withBuildGlob(const AssetStrippingSettings& settings, bool exclude, const std::string& glob, bool on);
 
+    // The files a string literal may name, project-relative, in the order the S98 rule tries them
+    // (D3): relative to the assets folder (what the engine's loaders take), to the project, or to
+    // the Lua folder; "asset://" and "lua://" name their root. Empty when it cannot be a file path
+    // (no extension, absolute, a URL). The first that exists is the one named.
+    std::vector<std::string> literalPathCandidates(std::string literal, const AssetIndex::Roots& roots);
+    // A bitmap font's sheets and TrueType file (the dependency index does not hold them),
+    // project-relative; empty for any other file
+    std::vector<std::string> bitmapFontFiles(const std::string& projectRelative, const std::string& assetsDir);
+
     class AssetStrippingPlan {
     public:
         // Main thread (the dependency index and its overlay of unsaved documents). Under Ship All
