@@ -497,9 +497,13 @@ bool editor::Exporter::writeEmbeddedBundles(const std::vector<CookedBundle>& emb
         source.files.clear();
         size_t missing = 0;
         for (const BundlePackInput& input : bundles::packInputs(cooked.contentDir, {})) {
-            // the build's copy, stored once (R11): what the player reads of it
-            const fs::path shipped = contentDir / FileUtils::pathFromUtf8(input.path);
+            // the build's copy, stored once (R11): what the player reads of it. A compiled game's
+            // assets and Lua sit beside its content folder, and its shaders are in its binary
+            if (config.shaderOutputFormat != ShaderOutputFormat::Binary && input.path.rfind("assets/shaders/", 0) == 0) continue;
+            fs::path shipped = contentDir / FileUtils::pathFromUtf8(input.path);
             std::error_code ec;
+            const bool compiled = androidCompile || config.mode != ExportMode::Player;
+            if (compiled && !fs::is_regular_file(shipped, ec)) shipped = getExportProjectRoot() / FileUtils::pathFromUtf8(input.path);
             if (!fs::is_regular_file(shipped, ec)) {
                 missing++;
                 continue;

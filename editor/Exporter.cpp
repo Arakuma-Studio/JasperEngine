@@ -1481,6 +1481,28 @@ void editor::Exporter::runExport() {
     // converts none (S98 REQ-32)
     project->importFbxModels();
     if (isCancelled()) { setError("Build cancelled"); return; }
+    // content-bundles R11: a Compile build and a source export ship base and the Include In Build
+    // bundles as a prebuilt build does: each cooked alone for its manifest, in a cache folder of its
+    // own (this export's folders are not touched), then this export restricted to their union.
+    // Without a signing key nothing changes (R7)
+    std::vector<CookedBundle> embedded;
+    uint64_t embeddedStamp = 0;
+    if (bundlekeys::hasSigningKey(project->getProjectPath())) {
+        const fs::path buildTarget = config.targetDir;
+        const ShaderOutputFormat buildShaders = config.shaderOutputFormat;
+        const std::set<ShaderBackend> buildBackends = config.selectedBackends;
+        const fs::path buildContent = contentDir;
+        config.targetDir = project->getProjectInternalPath() / "export" / "bundle-embed";
+        config.shaderOutputFormat = ShaderOutputFormat::Binary;
+        // a manifest names one shader language: the first backend this export builds for
+        config.selectedBackends = {buildBackends.empty() ? ShaderBackend::GLCore : *buildBackends.begin()};
+        const bool prepared = prepareEmbeddedBundles(embedded, embeddedStamp);
+        config.targetDir = buildTarget;
+        config.shaderOutputFormat = buildShaders;
+        config.selectedBackends = buildBackends;
+        contentDir = buildContent;
+        if (!prepared) return;
+    }
     if (!loadAndCookAllScenes()) return;
     if (!checkMissingAssets()) return;
     resolveShaderKeys();
@@ -1522,6 +1544,7 @@ void editor::Exporter::runExport() {
     if (!copyCustomShaderSources()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!writeCompiledContent()) return;
+    if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     measureBuildContent(getExportProjectRoot() / "content");
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyCppScripts()) return;

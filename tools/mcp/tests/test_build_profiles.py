@@ -783,6 +783,29 @@ async def test_bundles_export_and_ship(ed: Editor):
             for path, file in embedded["files"].items():
                 ed.check((shipped / path).is_file() and file["method"] == "store", f"{name}: {path}")
         ed.check_in("bundles/index.json", json.loads((shipped / "content-manifest.json").read_text())["files"])
+
+        # R11 on the Compile route (a desktop or Android Compile build stages the same content): a source
+        # export's content folder ships base and the Include In Build bundle, stored once, with their manifests
+        source = ed.scratch.root / "bundles-source"
+        job = await ed.call("build_project", mode="source", output_dir=str(source), platform="linux", backends=["opengl"],
+                            overwrite=True, timeout_seconds=900)
+        ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+        project_root = source / "project"
+        content = project_root / "content"
+        index = json.loads((content / "bundles" / "index.json").read_text())
+        ed.check_eq(index["bundles"], ["base", "bonus"])
+        ed.check_eq([k["id"] for k in index["publicKeys"]], [key_id])
+        ed.check(not (content / "bundles" / "level.json").exists(), "no manifest of a download-only bundle")
+        ed.check_eq(sorted(s["name"] for s in json.loads((content / "game.json").read_text())["scenes"]), ["Bonus", "Menu"])
+        ed.check(not (content / "scenes" / f"{scenes['Level1']['id']}.jscn").exists(), "the download-only scene is not cooked")
+        names = {p.relative_to(project_root).as_posix() for p in (project_root / "assets").rglob("*") if p.is_file()}
+        for index_file in (project_root / "assets").glob("je-cooked/*/index.json"):
+            names |= set(json.loads(index_file.read_text()).get("textures", {}))
+        ed.check(any("bonus.png" in n for n in names) and not any("level.png" in n for n in names), f"{sorted(names)}")
+        for name in ("base", "bonus"):
+            embedded = json.loads((content / "bundles" / f"{name}.json").read_text())
+            for path in embedded["files"]:
+                ed.check((content / path).is_file() or (project_root / path).is_file(), f"{name}: {path} ships")
     finally:
         for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
             if not entry.get("implicit"):
