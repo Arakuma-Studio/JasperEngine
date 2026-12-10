@@ -75,11 +75,16 @@ std::vector<std::string> editor::l10n::shippedLanguages(const LocalizationSettin
 
 bool editor::l10n::keyResolves(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
                                const std::string& defaultTable) {
+    return !keyNamespace(key, knownKeys, namespaces, defaultTable).empty();
+}
+
+std::string editor::l10n::keyNamespace(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
+                                       const std::string& defaultTable) {
     // as the runtime reads it (Localization's lookup): a first segment that names a namespace is
     // that namespace's, anything else the Default Table's
     const size_t dot = key.find('.');
-    if (dot != std::string::npos && dot != 0 && namespaces.count(key.substr(0, dot))) return knownKeys.count(key) > 0;
-    return !defaultTable.empty() && knownKeys.count(defaultTable + "." + key) > 0;
+    if (dot != std::string::npos && dot != 0 && namespaces.count(key.substr(0, dot))) return knownKeys.count(key) ? key.substr(0, dot) : std::string();
+    return !defaultTable.empty() && knownKeys.count(defaultTable + "." + key) ? defaultTable : std::string();
 }
 
 std::string editor::l10n::defaultTableOf(const LocalizationSettings& settings, const ProjectTables& tables) {
