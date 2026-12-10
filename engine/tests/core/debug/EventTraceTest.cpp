@@ -11,9 +11,12 @@
 #include "log/LogSink.h"
 #include "log/Logger.h"
 #include "script/LuaBinding.h"
+#include "script/LuaValueSummary.h"
+#include "Scene.h"
 #include "support/AllocationCounter.h"
 
 #include "lua.hpp"
+#include "LuaBridge.h"
 
 #include <gtest/gtest.h>
 
@@ -31,6 +34,7 @@ namespace {
     struct Captured {
         LogLevel level;
         std::string text;
+        bool events = true;
     };
 
     // the `events` records, as they are logged
@@ -39,7 +43,9 @@ namespace {
         std::vector<Captured>* out;
         explicit EventsSink(std::vector<Captured>* out): out(out) {}
         void write(const LogRecord& record) override {
-            if (record.category == &logCategoryEvents()) out->push_back({record.level, std::string(record.text)});
+            if (record.category == &logCategoryEvents()) out->push_back({record.level, std::string(record.text), true});
+            else if (record.category == &logCategoryLua() && record.text.rfind("[events] ", 0) == 0)
+                out->push_back({record.level, std::string(record.text), false});
         }
         Delivery delivery() const override { return Delivery::Inline; }
         const char* name() const override { return "test-events"; }
@@ -82,7 +88,7 @@ namespace {
         std::vector<std::string> lines(LogLevel level) const {
             std::vector<std::string> out;
             for (const Captured& captured : records) {
-                if (captured.level == level) out.push_back(captured.text);
+                if (captured.level == level && captured.events) out.push_back(captured.text);
             }
             return out;
         }
@@ -174,6 +180,18 @@ TEST_F(EventTraceTest, FailuresAreLoggedWhateverTheLevel) {
     EXPECT_NE(info[0].find("[failed]"), std::string::npos) << info[0];
 }
 
+// review finding 17: with the category set above Warn (or off) a failure still reaches the log
+TEST_F(EventTraceTest, FailuresReachTheLogWithTheCategoryOff) {
+    Logger::setCategoryLevel(logCategoryEvents(), LogLevel::Off);
+    ASSERT_EQ(lua("light = {__name = 'Light'}\nfunction light:setOn() end\n"
+                  "ev = Event()\nev:addListener(light, 'setOn')\nlight.__released = true\nev:invoke()"), "");
+    bool found = false;
+    for (const Captured& captured : records) {
+        found = found || (!captured.events && captured.level == LogLevel::Warn && captured.text.find("Light:setOn skipped") != std::string::npos);
+    }
+    EXPECT_TRUE(found) << "the warning went to the lua category";
+}
+
 TEST_F(EventTraceTest, EngineEventsOfScripts) {
     EventTrace::setLogging(true);
     // a component event (FunctionSubscribe) through RegisterEvent, and Engine.onUpdate through
@@ -181,15 +199,18 @@ TEST_F(EventTraceTest, EngineEventsOfScripts) {
     ASSERT_EQ(lua("probe = {__name = 'Probe'}\n"
                   "function probe:onLog(message, trace, level) end\n"
                   "function probe:onUpdate() end\n"
+                  "function probe:tick() end\n"
                   "RegisterEvent(probe, Log.onMessageReceived, 'onLog')\n"
-                  "RegisterEngineEvent(probe, 'onUpdate')"), "");
+                  "RegisterEngineEvent(probe, 'onUpdate')\n"
+                  "RegisterEvent(probe, Engine.onUpdate, 'tick')"), "");
     records.clear();
     Log::onMessageReceived.call("a message", "", 2);
     Engine::onUpdate.call();
     const std::vector<std::string> info = lines(LogLevel::Info);
     ASSERT_EQ(info.size(), 1u);
     EXPECT_NE(info[0].find("engine event onLog(\"a message\", \"\", 2) -> Probe:onLog"), std::string::npos) << info[0];
-    ASSERT_EQ(lua("UnregisterEvent(probe, Log.onMessageReceived, 'onLog')\nUnregisterEngineEvent(probe, 'onUpdate')\nprobe = nil"), "");
+    ASSERT_EQ(lua("UnregisterEvent(probe, Log.onMessageReceived, 'onLog')\nUnregisterEngineEvent(probe, 'onUpdate')\n"
+                  "UnregisterEvent(probe, Engine.onUpdate, 'tick')\nprobe = nil"), "");
 }
 
 TEST_F(EventTraceTest, ReleaseBuildNeverTraces) {
@@ -213,6 +234,32 @@ TEST_F(EventTraceTest, OffDispatchAllocatesNothing) {
         EXPECT_EQ(allocations.count(), 0u);
     }
     lua("eventProbe = nil");
+}
+
+// review finding 3: a script instance released with its scene (the scene deleted) is named without
+// reading the scene, in a traced dispatch's arguments and sender, and in a value summary
+TEST_F(EventTraceTest, AReleasedInstanceWhoseSceneIsGoneIsNeverRead) {
+    {
+        auto gone = std::make_unique<Scene>();
+        luabridge::setGlobal(L, gone.get(), "goneScene");
+        ASSERT_EQ(lua("boss = {__name = 'Boss', scene = goneScene, entity = 4}\n"
+                      "door = {__name = 'Door', scene = goneScene, entity = 5, opened = Event()}\n"
+                      "function door:open() self.opened:invoke(boss) end\n"
+                      "door.opened:addListener(function() end)\n"
+                      "boss.__released = true\n"
+                      "door.__released = true\n"
+                      "goneScene = nil"), "");
+    }
+    // the Scene is deleted: nothing below may touch it (ASan reports a read)
+    lua_getglobal(L, "boss");
+    EXPECT_EQ(LuaValueSummary::describe(L, -1), "Boss (released #4)");
+    lua_pop(L, 1);
+    EventTrace::setLogging(true);
+    ASSERT_EQ(lua("door:open()"), "");
+    const std::vector<std::string> info = lines(LogLevel::Info);
+    ASSERT_EQ(info.size(), 1u);
+    EXPECT_NE(info[0].find("Door (released #5).opened(Boss (released #4)) ->"), std::string::npos) << info[0];
+    lua("boss = nil");
 }
 
 }  // namespace EventTraceTest_cpp

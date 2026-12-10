@@ -183,5 +183,10 @@ void EventTrace::engineEvent(lua_State* L, int selfIndex, const char* method, in
 }
 
 void EventTrace::failure(LogLevel level, const std::string& text) {
-    Logger::write(level, logCategoryEvents(), text, nullptr, LogFlagLua | LogFlagNoBacktrace);
+    // whatever the category's level: set above it (error, off), the failure goes to `lua`
+    if (Logger::shouldLog(level, logCategoryEvents())) {
+        Logger::write(level, logCategoryEvents(), text, nullptr, LogFlagLua | LogFlagNoBacktrace);
+    } else {
+        Logger::write(level, logCategoryLua(), "[events] " + text, nullptr, LogFlagLua | LogFlagNoBacktrace);
+    }
 }

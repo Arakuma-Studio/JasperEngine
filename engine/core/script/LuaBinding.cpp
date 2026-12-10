@@ -763,6 +763,19 @@ static void noteUIPointerSubscription(lua_State* L, int eventIndex, int selfInde
     }
 }
 
+namespace {
+    // Engine.onUpdate and the other callbacks of every frame: RegisterEvent on one is not traced
+    // (one line a frame per script is noise; script-debugging R13)
+    bool isPerFrameEngineEvent(lua_State* L, int index) {
+        if (!luabridge::isInstance<FunctionSubscribe<void()>>(L, index)) return false;
+        auto event = luabridge::get<FunctionSubscribe<void()>*>(L, index);
+        if (!event) return false;
+        const FunctionSubscribe<void()>* value = event.value();
+        return value == &Engine::onUpdate || value == &Engine::onFixedUpdate || value == &Engine::onPostUpdate ||
+               value == &Engine::onDraw;
+    }
+}
+
 // Common implementation for event registration
 int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex, const char* methodName, const char* tag, bool guardActive,
                                      int32_t priority) {
@@ -801,7 +814,7 @@ int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex
     lua_pushinteger(L, guardActive ? detail::engineEventFamily(methodName) : 0);
     // (10) the `events` trace of a component event's delivery (EventTrace): not an Engine.on*
     // lifecycle callback (one a frame), not a Lua Event, whose dispatch is traced itself
-    lua_pushboolean(L, !guardActive && !luabridge::isInstance<ScriptEvent>(L, eventIndex));
+    lua_pushboolean(L, !guardActive && !luabridge::isInstance<ScriptEvent>(L, eventIndex) && !isPerFrameEngineEvent(L, eventIndex));
     lua_pushcclosure(L,
         [](lua_State* Linner) -> int {
             int nargs = lua_gettop(Linner);
