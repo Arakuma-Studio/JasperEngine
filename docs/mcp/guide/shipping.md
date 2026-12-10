@@ -78,7 +78,13 @@ name, and `player.always_include` (project-relative globs, `*`, `**`). `player.e
 leaves its globs out under either mode. Lua scripts always ship. The result's `stripped_count`,
 `stripped_bytes` and `build_report` (its `stripped[]`: path, bytes, reason) say what was left out;
 a Development Build's player logs "<path> was stripped from the build" when a script loads one.
-A path a script builds at runtime (`"level" .. n`) needs its files in `player.always_include`.
+A path a Lua script builds at runtime keeps what it may name: one that starts with a literal from
+the assets root (`"/ui/icons/" .. n`), or an assets-relative one handed to a loader (`Texture`,
+`loadSound`, `loadModel`, `DataAsset.load`...) or ending in an asset's extension; the report's
+`runtime_paths_kept[]` lists each (script, line, pattern, count, bytes). One too broad to tell
+(`"/" .. n`, `"/ui/" .. n`) keeps all under it and warns `W-RUNTIME-PATH-BROAD`: name the folder
+in the script. A scene name, `require`, C++, or a path put together in another file still needs
+its files in `player.always_include`.
 Folders the editor must not scan at all (notes, screenshots, tools beside the game) go in
 `editor.excluded_folders`: never listed, watched, identified (no `.meta`) or shipped.
 
