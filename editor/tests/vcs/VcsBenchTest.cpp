@@ -48,7 +48,7 @@ namespace {
             const bool changed = changedEvery > 0 && i % changedEvery == 0;
             text += "  - type: Entity\n    entity: " + std::to_string(1000 + i) + "\n    name: Object " + std::to_string(i) +
                     "\n    components:\n      transform:\n        position: [" + std::to_string(i % 100) + ", " + (changed ? "7" : "0") +
-                    ", " + std::to_string(i / 100) + "]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n        visible: true\n";
+                    ", " + std::to_string(i / 100) + "]\n        rotation: {x: 0, y: 0, z: 0, w: 1}\n        scale: [1, 1, 1]\n        visible: true\n";
             if (i % 400 == 0) text += "      light:\n        type: point\n        intensity: " + std::string(changed ? "2.5" : "1") + "\n        range: 10\n";
             if (i % 5 == 0) {
                 text += "      script:\n        scripts:\n          - type: lua\n            path: Mover.lua\n            className: Mover\n"

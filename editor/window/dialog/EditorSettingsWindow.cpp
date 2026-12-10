@@ -232,6 +232,7 @@ void EditorSettingsWindow::open(Project* project) {
     m_autosaveEnabled = AppSettings::isAutosaveEnabled();
     m_autosaveInterval = AppSettings::getAutosaveIntervalSeconds();
     m_networkOffline = AppSettings::isNetworkOffline();
+    m_checkForUpdates = AppSettings::getCheckForUpdates();
     m_uncompressedTexturePreviews = AppSettings::getUncompressedTexturePreviews();
     m_htmlUiAutoImport = AppSettings::getHtmlUiAutoImport();
     m_autoRefresh = AppSettings::getAutoRefresh();
@@ -545,6 +546,15 @@ void EditorSettingsWindow::drawGeneralSettings() {
                 m_networkOffline = false;
             }
             ImGui::Checkbox("##NetworkOffline", &m_networkOffline);
+        }
+        if (settingsui::beginRow("preferences.network.check_for_updates")) {
+            if (prefsBeginSettingsRow("Check for Updates",
+                                 "Once a day, a nightly editor asks GitHub for the newest nightly and says when a newer one is "
+                                 "out. Only the request is sent: nothing about you or your project.",
+                                 m_checkForUpdates != true)) {
+                m_checkForUpdates = true;
+            }
+            ImGui::Checkbox("##CheckForUpdates", &m_checkForUpdates);
         }
 
         sectionRow("Textures");
@@ -1718,6 +1728,7 @@ bool EditorSettingsWindow::applySettings() {
     AppSettings::setAutosaveEnabled(m_autosaveEnabled);
     AppSettings::setAutosaveIntervalSeconds(m_autosaveInterval);
     AppSettings::setNetworkOffline(m_networkOffline);
+    AppSettings::setCheckForUpdates(m_checkForUpdates);
     AppSettings::setUncompressedTexturePreviews(m_uncompressedTexturePreviews);
     AppSettings::setUiScale(m_uiScalePercent / 100.0f);
     const LatticeViewSettings previousLattice = AppSettings::getLatticeViewSettings();

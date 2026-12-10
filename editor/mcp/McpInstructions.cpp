@@ -41,10 +41,10 @@ Text cut before "## Other areas"? read_file jasper://guide.
   or a unique name. Results return id and path: prefer ids. `entities` (array) applies to several.
 - component: lowercase catalog names (transform, mesh, sprite, rigidbody2d...); property: catalog
   paths ("position", "submeshes[0].material.baseColorFactor", "scripts[0].speed").
-- values: vectors [x,y,z]; quaternions [x,y,z,w] (.scene files: [w,x,y,z]) or {"euler":[x,y,z]}
-  degrees; colours 0..1; enums by name; assets by project-relative path ("assets/sprites/ship.png")
-  or GUID; another scene's GameObject {"scene": <scene>, "id": <id>}; Prefab script properties by
-  .prefab path.
+- values: vectors [x,y,z]; quaternions [x,y,z,w] (files below v13: [w,x,y,z]) or
+  {"euler":[x,y,z]} degrees; colours 0..1; enums by name; assets by project-relative path
+  ("assets/sprites/ship.png") or GUID; another scene's GameObject {"scene": <scene>, "id": <id>};
+  Prefab script properties by .prefab path.
 
 ## The loop
 1. Inspect: `editor_status`, the scenes, the GameObjects you will touch.

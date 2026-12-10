@@ -677,12 +677,8 @@ bool SokolDrawRangeCheck::skipsViolatingDraws(){
     RangeCheckState& state = rangeCheckState();
     int skip = state.skip.load();
     if (skip < 0){
-#if JASPERENGINE_DRAW_RANGE_SKIP
-        skip = 1;
-#else
         const char* value = std::getenv("JASPERENGINE_DRAW_RANGE_SKIP");
         skip = (value && value[0] == '1') ? 1 : 0;
-#endif
         state.skip = skip;
         rangeCheckWriteNow(false, skip ? "[DrawRangeCheck] a violating draw is skipped" : "[DrawRangeCheck] a violating draw is made (logged only)");
     }

@@ -17,8 +17,8 @@
 // that dies on that draw. Also checked: each image's data at creation (compressed, cube, array and
 // 3D formats too), and every skinned draw's joint indices against the rows of the palette bound to
 // it (RenderSystem reports each mesh's). A heartbeat line a second says how far the frames got.
-// With JASPERENGINE_DRAW_RANGE_SKIP (CMake option, or that environment variable set to 1 at run
-// time) a violating draw is not made. Without the option this header declares nothing.
+// With the environment variable JASPERENGINE_DRAW_RANGE_SKIP=1 at run time a violating draw is not
+// made (does the crash go with that draw?). Without the option this header declares nothing.
 
 #if JASPERENGINE_DRAW_RANGE_CHECK
 

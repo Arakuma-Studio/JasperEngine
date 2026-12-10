@@ -1047,3 +1047,11 @@ are where the look is judged.
   needs `htmlui`, which `video` is built on. So `module_off` passes, with a note, where the player's
   modules are not known, and fails only for a module list that leaves one out (an effect that is not
   a `.vfx` of the project, or a caller's own list), its fix to save the effect in the project.
+
+### Endpoints that follow GameObjects (particle-limits-paths-skinned-shape.md)
+
+- **R29's Endpoints may follow GameObjects.** `VisualEffectPathBinding` gained `fromObject` and
+  `toObject`: with one set, that endpoint is the object's world transform applied to `from` / `to`;
+  `VfxSystem` resolves them every frame and resends the binding only when a point moved. The Particle
+  System reuses the same struct as its Path (`docs/specs/particle-limits-paths-skinned-shape.md` R6,
+  R7), so the extension landed for both.

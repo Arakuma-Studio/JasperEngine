@@ -42,6 +42,7 @@
 #include "util/FileUtils.h"
 #include "util/NearestName.h"
 #include "util/SystemFonts.h"
+#include "util/UpdateCheck.h"
 #include "AppSettings.h"
 #include "window/CodeEditor.h"
 #include "window/ParticleEffectWindow.h"
@@ -856,6 +857,14 @@ void reportEditorStatus(const CallPtr& call) {
     if (Engine::getDroppedFixedSteps() > 0) {
         text += " Dropped fixed steps: " + std::to_string(Engine::getDroppedFixedSteps()) +
                 " (frames needed more than the cap: Time.maximumDeltaTime's, or Time.maximumFixedStepsPerFrame when lower).";
+    }
+    // a newer published nightly than this one (util/UpdateCheck.h): until the user dismisses it
+    if (const std::optional<updates::Notice> update = updates::Checker::get().notice()) {
+        data["update"] = {{"current", update->current}, {"latest", update->latest}, {"url", updates::DOWNLOAD_PAGE},
+                          {"release_notes", update->pageUrl}};
+        data["next"] = "JasperEngine " + update->latest + " is available (this editor is " + update->current +
+                       "): tell the user, who can download it from " + updates::DOWNLOAD_PAGE;
+        text += " JasperEngine " + update->latest + " is available (this editor is " + update->current + ").";
     }
     call->ok(text, data);
 }

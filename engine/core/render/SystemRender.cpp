@@ -24,7 +24,12 @@
 using namespace jasperengine;
 
 namespace {
-    uint64_t contextId = 0;
+    // read by the loading threads too, as each GPU object they make is stamped with it (a function's
+    // static: the wrappers' checks keep a reference to it)
+    std::atomic<uint64_t>& contextCounter(){
+        static std::atomic<uint64_t> counter{0};
+        return counter;
+    }
     GpuWorkerContextFactory& workerContextFactory(){
         static GpuWorkerContextFactory factory;
         return factory;
@@ -40,12 +45,16 @@ const GpuWorkerContextFactory& jasperengine::getGpuWorkerContextFactory(){
 }
 
 void SystemRender::setup(){
-    contextId++;
+    contextCounter()++;
     SokolSystem::setup();
 }
 
 uint64_t SystemRender::getContextId(){
-    return contextId;
+    return contextCounter().load(std::memory_order_relaxed);
+}
+
+const std::atomic<uint64_t>& SystemRender::getContextCounter(){
+    return contextCounter();
 }
 
 int SystemRender::getResourcesInUse(GpuResourceKind kind){

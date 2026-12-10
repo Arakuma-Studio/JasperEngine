@@ -1360,17 +1360,8 @@ option(JASPERENGINE_DRAW_RANGE_CHECK "Check every draw's vertex, index and insta
 if(NOT "$ENV{JASPERENGINE_DRAW_RANGE_CHECK}" STREQUAL "")
     set(JASPERENGINE_DRAW_RANGE_CHECK "$ENV{JASPERENGINE_DRAW_RANGE_CHECK}" CACHE BOOL "" FORCE)
 endif()
-# With it, a draw the check finds reading past (or a skinned draw past its palette) is not made;
-# the environment variable JASPERENGINE_DRAW_RANGE_SKIP=1 at run time does the same without it
-option(JASPERENGINE_DRAW_RANGE_SKIP "Skip the draws the draw range check reports (with JASPERENGINE_DRAW_RANGE_CHECK)" OFF)
-if(NOT "$ENV{JASPERENGINE_DRAW_RANGE_SKIP}" STREQUAL "")
-    set(JASPERENGINE_DRAW_RANGE_SKIP "$ENV{JASPERENGINE_DRAW_RANGE_SKIP}" CACHE BOOL "" FORCE)
-endif()
 if(JASPERENGINE_DRAW_RANGE_CHECK)
     message(STATUS "JasperEngine: draw range check ON")
-    if(JASPERENGINE_DRAW_RANGE_SKIP)
-        message(STATUS "JasperEngine: draw range check skips violating draws")
-    endif()
 endif()
 # Tracy remote profiling of a running development game (desktop and Android, libs/tracy)
 option(JASPERENGINE_TRACY "Send the profiler's zones, frames and plots to Tracy" OFF)
@@ -2661,7 +2652,6 @@ target_compile_definitions(jasperengine
         JASPERENGINE_L10N_CAPTURE=$<OR:$<BOOL:${JASPERENGINE_PROFILER_DEFAULT}>,$<BOOL:${JASPERENGINE_HTMLUI_TESTS}>>
         JASPERENGINE_TRACY=$<BOOL:${JASPERENGINE_TRACY}>
         JASPERENGINE_DRAW_RANGE_CHECK=$<BOOL:${JASPERENGINE_DRAW_RANGE_CHECK}>
-        JASPERENGINE_DRAW_RANGE_SKIP=$<BOOL:${JASPERENGINE_DRAW_RANGE_SKIP}>
         JASPERENGINE_NAVIGATION=$<BOOL:${JASPERENGINE_NAVIGATION}>
         JASPERENGINE_TERRAIN_WORLD=$<BOOL:${JASPERENGINE_TERRAIN_WORLD}>
         JASPERENGINE_SOUND_LAYER=$<BOOL:${JASPERENGINE_SOUND_LAYER}>
