@@ -449,6 +449,11 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 75, 0, 0, 1]
+  SpringBonesComponent:
+    position: [120, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 120, 0, 0, 1]
   SpriteAnimationComponent:
     position: [41, 0, 0]
     rotation: [1, 0, 0, 0]
