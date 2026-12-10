@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
 
+#include <cstdio>
 #include <fstream>
 #include <string>
 
@@ -135,6 +136,91 @@ TEST(ScriptBreakpoints, AFileThatChangedLeavesItUnverified) {
     ASSERT_TRUE(breakpoints.set(f.roots, wanted, error, &stored)) << error;
     f.dir.write("scripts/Player.lua", "return {}\n");
     EXPECT_FALSE(breakpoints.verified(f.roots, stored));
+    breakpoints.clear();
+    breakpoints.apply(f.roots);
+}
+
+// review finding 10: lines inserted above move the breakpoint with its statement; a line that is gone
+// leaves it unverified where it was
+TEST(ScriptBreakpoints, BreakpointsFollowTheirLineWhenTheFileChanges) {
+    Fixture f;
+    ScriptBreakpoints breakpoints;
+    std::string error;
+    ScriptBreakpoint wanted;
+    wanted.file = "scripts/Player.lua";
+    wanted.line = 5;
+    ScriptBreakpoint stored;
+    ASSERT_TRUE(breakpoints.set(f.roots, wanted, error, &stored)) << error;
+    EXPECT_EQ(stored.lineText, "self.x = self.x + dt");
+
+    const std::string edited = std::string("-- added\n-- added\n") + PLAYER;
+    EXPECT_EQ(ScriptBreakpoints::followLine(edited, 5, stored.lineText), 7);
+    EXPECT_EQ(ScriptBreakpoints::followLine(PLAYER, 5, stored.lineText), 5);
+    EXPECT_EQ(ScriptBreakpoints::followLine("return {}\n", 5, stored.lineText), 0);
+    EXPECT_EQ(ScriptBreakpoints::followLine("return {}\n", 5, ""), 5) << "an old workspace's entry has no text";
+
+    const size_t before = breakpoints.revision();
+    EXPECT_TRUE(breakpoints.follow("scripts/Player.lua", edited));
+    EXPECT_NE(breakpoints.revision(), before);
+    EXPECT_EQ(breakpoints.find("scripts/Player.lua", 5), nullptr);
+    ASSERT_NE(breakpoints.find("scripts/Player.lua", 7), nullptr);
+
+    // saved: Play start follows the file on disk (followFiles) and the engine gets the new line
+    f.dir.write("scripts/Player.lua", edited);
+    breakpoints.apply(f.roots);
+    ASSERT_EQ(LuaBreakpoints::list().size(), 1u);
+    EXPECT_EQ(LuaBreakpoints::list()[0].line, 7);
+    EXPECT_TRUE(breakpoints.verified(f.roots, *breakpoints.find("scripts/Player.lua", 7)));
+
+    // the statement replaced by another on the same line: it stays, unverified
+    f.dir.write("scripts/Player.lua", std::string("-- added\n-- added\n") +
+                                          "local Player = {}\n\nfunction Player:update(dt)\n    -- move\n    self.y = 0\nend\n\nreturn Player\n");
+    EXPECT_FALSE(breakpoints.followFiles(f.roots));
+    ASSERT_NE(breakpoints.find("scripts/Player.lua", 7), nullptr);
+    EXPECT_FALSE(breakpoints.verified(f.roots, *breakpoints.find("scripts/Player.lua", 7)));
+
+    // the workspace keeps the text, so this survives a restart
+    const std::vector<ScriptBreakpoint> read = ScriptBreakpoints::decode(YAML::Load(YAML::Dump(ScriptBreakpoints::encode(breakpoints.list()))));
+    ASSERT_EQ(read.size(), 1u);
+    EXPECT_EQ(read[0].lineText, "self.x = self.x + dt");
+    breakpoints.clear();
+    breakpoints.apply(f.roots);
+}
+
+// R37: the gutter popup's draft shows a breakpoint's settings and Apply sets what it edits; a refusal
+// keeps the list as it was and its message names the fix (the status row shows it)
+TEST(ScriptBreakpoints, GutterPopupDraftAppliesItsSettings) {
+    Fixture f;
+    ScriptBreakpoints breakpoints;
+    std::string error;
+    ASSERT_TRUE(breakpoints.toggle(f.roots, "scripts/Player.lua", 5, error)) << error;
+    ScriptBreakpointDraft draft = ScriptBreakpointDraft::of(*breakpoints.find("scripts/Player.lua", 5));
+    EXPECT_TRUE(draft.enabled);
+    EXPECT_STREQ(draft.condition, "");
+    std::snprintf(draft.condition, sizeof(draft.condition), "%s", "dt > 0.5");
+    std::snprintf(draft.logMessage, sizeof(draft.logMessage), "%s", "x={self.x}");
+    draft.hitCount = -3;
+    draft.enabled = false;
+    ASSERT_TRUE(breakpoints.set(f.roots, draft.toBreakpoint("scripts/Player.lua", 5), error)) << error;
+    const ScriptBreakpoint* stored = breakpoints.find("scripts/Player.lua", 5);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(stored->condition, "dt > 0.5");
+    EXPECT_EQ(stored->logMessage, "x={self.x}");
+    EXPECT_EQ(stored->hitCount, 0) << "a negative hit count is every hit";
+    EXPECT_FALSE(stored->enabled);
+    ASSERT_EQ(LuaBreakpoints::list().size(), 1u);
+    EXPECT_FALSE(LuaBreakpoints::list()[0].enabled);
+
+    // reopened, the popup shows what was applied
+    const ScriptBreakpointDraft reopened = ScriptBreakpointDraft::of(*stored);
+    EXPECT_STREQ(reopened.condition, "dt > 0.5");
+    EXPECT_STREQ(reopened.logMessage, "x={self.x}");
+    EXPECT_FALSE(reopened.enabled);
+
+    std::snprintf(draft.condition, sizeof(draft.condition), "%s", "dt >");
+    EXPECT_FALSE(breakpoints.set(f.roots, draft.toBreakpoint("scripts/Player.lua", 5), error));
+    EXPECT_NE(error.find("condition: not a Lua expression"), std::string::npos) << error;
+    EXPECT_EQ(breakpoints.find("scripts/Player.lua", 5)->condition, "dt > 0.5");
     breakpoints.clear();
     breakpoints.apply(f.roots);
 }

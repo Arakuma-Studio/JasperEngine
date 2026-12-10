@@ -7,6 +7,7 @@
 #include "widget/CustomTextEditor.h"
 #include "Project.h"
 #include "util/EntityPayload.h"
+#include "util/ScriptBreakpoints.h"
 #include "util/ScriptEvents.h"
 #include "vcs/TextBaselines.h"
 #include <optional>
@@ -36,9 +37,17 @@ namespace jasperengine::editor {
         bool pendingWindowFocus; // focus the window when it is drawn next
         uint64_t baselineVersion = 0; // of the vcs::TextBaseline the change markers come from
         int breakpointMenuLine = -1;  // 1-based: the gutter's right click opened its settings
+        ScriptBreakpointDraft breakpointDraft;  // what that popup edits
+        bool breakpointCallbackSet = false;
+        // a refused breakpoint's reason, shown in the status row for a while
+        std::string breakpointMessage;
+        double breakpointMessageTime = 0.0;
         // the buffer's lines with code (its breakpoints' dots are grey off them), at that undo index
         std::set<int> codeLines;
+        // its breakpoints (by id) whose text is gone from the buffer: follow() left them where they were
+        std::set<uint32_t> breakpointsAway;
         int codeLinesUndoIndex = -1;
+        size_t breakpointsSeen = 0;  // ScriptBreakpoints::revision() when breakpointsAway was found
 
         EditorInstance() : isOpen(true), languageType(SyntaxLanguage::None), isModified(false), savedUndoIndex(0), propertyInsertUndoIndex(-1), pendingWindowFocus(false) {}
     };
@@ -108,13 +117,6 @@ namespace jasperengine::editor {
         // the breakpoint gutter of a Lua file (script-debugging R37): its dots, clicks and settings
         void syncBreakpointGutter(EditorInstance& instance);
         void showBreakpointMenu(EditorInstance& instance);
-        // a refused breakpoint's reason, shown in the status row for a while
-        std::string breakpointMessage;
-        double breakpointMessageTime = 0.0;
-        char breakpointCondition[256] = {0};
-        char breakpointLog[256] = {0};
-        int breakpointHitCount = 0;
-        bool breakpointEnabled = true;
         void addScriptEvent(const std::string& filepath, size_t event);
 
     public:

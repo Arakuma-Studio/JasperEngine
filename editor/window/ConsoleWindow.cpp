@@ -14,6 +14,7 @@
 #include "Backend.h"
 #include "Theme.h"
 #include "Project.h"
+#include "Scene.h"
 #include "debug/EventTrace.h"
 #include "log/Logger.h"
 #include "util/ExternalCodeEditor.h"
@@ -494,27 +495,50 @@ bool ConsoleWindow::passTextFilter(const char* text) const {
     return true;
 }
 
-void ConsoleWindow::selectEventObject(const std::string& message) {
-    Project* project = Backend::getApp().getProject();
-    if (!project) return;
-    // "#<id>)": the id an events line writes after a GameObject's name
+std::vector<ConsoleWindow::EventObject> ConsoleWindow::eventObjects(const std::string& message) {
+    std::vector<EventObject> objects;
     for (size_t at = message.find('#'); at != std::string::npos; at = message.find('#', at + 1)) {
         size_t end = at + 1;
         while (end < message.size() && std::isdigit(static_cast<unsigned char>(message[end]))) end++;
         if (end == at + 1 || end >= message.size() || message[end] != ')') continue;
-        const Entity entity = static_cast<Entity>(std::strtoul(message.substr(at + 1, end - at - 1).c_str(), nullptr, 10));
-        // the played scene first, then the other running ones
-        const uint32_t playId = project->getPlaySessionSceneId();
-        std::vector<SceneProject*> candidates;
-        if (SceneProject* played = project->getScene(playId)) candidates.push_back(played);
-        for (SceneProject& scene : project->getScenes()) {
-            if (scene.id != playId && scene.playState != ScenePlayState::STOPPED) candidates.push_back(&scene);
-        }
-        for (SceneProject* scene : candidates) {
-            if (scene->scene && scene->scene->isEntityCreated(entity)) {
-                project->setSelectedEntity(scene->id, entity);
-                return;
-            }
+        EventObject object;
+        object.entity = static_cast<uint32_t>(std::strtoul(message.substr(at + 1, end - at - 1).c_str(), nullptr, 10));
+        // "(Name #id)": the name runs from the parenthesis to the space before '#'
+        const size_t open = message.rfind('(', at);
+        if (open != std::string::npos && at >= open + 2 && message[at - 1] == ' ') object.name = message.substr(open + 1, at - open - 2);
+        objects.push_back(std::move(object));
+    }
+    return objects;
+}
+
+int ConsoleWindow::eventObjectScene(const std::vector<const EntityRegistry*>& scenes, const EventObject& object) {
+    for (size_t i = 0; i < scenes.size(); i++) {
+        const EntityRegistry* scene = scenes[i];
+        const Entity entity = static_cast<Entity>(object.entity);
+        if (!scene || !scene->isEntityCreated(entity)) continue;
+        if (!object.name.empty() && scene->getEntityName(entity) != object.name) continue;
+        return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void ConsoleWindow::selectEventObject(const std::string& message) {
+    Project* project = Backend::getApp().getProject();
+    if (!project) return;
+    // the played scene first, then the other running ones
+    const uint32_t playId = project->getPlaySessionSceneId();
+    std::vector<SceneProject*> candidates;
+    if (SceneProject* played = project->getScene(playId)) candidates.push_back(played);
+    for (SceneProject& scene : project->getScenes()) {
+        if (scene.id != playId && scene.playState != ScenePlayState::STOPPED) candidates.push_back(&scene);
+    }
+    std::vector<const EntityRegistry*> registries;
+    for (SceneProject* scene : candidates) registries.push_back(scene->scene);
+    for (const EventObject& object : eventObjects(message)) {
+        const int found = eventObjectScene(registries, object);
+        if (found >= 0) {
+            project->setSelectedEntity(candidates[static_cast<size_t>(found)]->id, static_cast<Entity>(object.entity));
+            return;
         }
     }
 }

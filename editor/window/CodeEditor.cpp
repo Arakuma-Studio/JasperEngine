@@ -1754,49 +1754,66 @@ void editor::CodeEditor::syncBreakpointGutter(EditorInstance& instance) {
     instance.editor->SetBreakpointGutter(lua);
     if (!lua || !project) return;
     const std::string file = ScriptBreakpoints::normalizeFile(ScriptBreakpoints::rootsOf(project), instance.filepath.string());
+    ScriptBreakpoints& breakpoints = project->getScriptBreakpoints();
+    bool hasAny = false;
+    for (const ScriptBreakpoint& breakpoint : breakpoints.list()) hasAny = hasAny || breakpoint.file == file;
+    const bool edited = instance.codeLinesUndoIndex != instance.editor->GetUndoIndex();
+    if (hasAny && (edited || instance.breakpointsSeen != breakpoints.revision())) {
+        // the buffer changed (unsaved edits too): its breakpoints follow their lines, and its lines
+        // with code are compiled again; a buffer that does not compile keeps the lines it had
+        const std::string text = instance.editor->GetText();
+        if (edited && breakpoints.follow(file, text)) {
+            breakpoints.apply(ScriptBreakpoints::rootsOf(project));
+            project->saveWorkspaceFile();
+        }
+        if (edited) {
+            std::set<int> lines;
+            std::string error;
+            if (LuaBreakpoints::codeLines(text, "@" + file, lines, error)) instance.codeLines = std::move(lines);
+            instance.codeLinesUndoIndex = instance.editor->GetUndoIndex();
+        }
+        instance.breakpointsAway.clear();
+        for (const ScriptBreakpoint& breakpoint : breakpoints.list()) {
+            if (breakpoint.file == file && ScriptBreakpoints::followLine(text, breakpoint.line, breakpoint.lineText) != breakpoint.line) {
+                instance.breakpointsAway.insert(breakpoint.id);
+            }
+        }
+        instance.breakpointsSeen = breakpoints.revision();
+    }
     std::vector<CustomTextEditor::BreakpointMarker> markers;
-    for (const ScriptBreakpoint& breakpoint : project->getScriptBreakpoints().list()) {
+    for (const ScriptBreakpoint& breakpoint : breakpoints.list()) {
         if (breakpoint.file != file) continue;
         CustomTextEditor::BreakpointMarker marker;
         marker.line = breakpoint.line - 1;
         marker.enabled = breakpoint.enabled;
         marker.logpoint = !breakpoint.logMessage.empty();
         marker.conditional = !breakpoint.condition.empty() || breakpoint.hitCount > 0;
+        // grey when its line lost its code, or its text is gone from the buffer
+        marker.verified = instance.codeLines.count(breakpoint.line) > 0 && !instance.breakpointsAway.count(breakpoint.id);
         markers.push_back(marker);
     }
-    if (!markers.empty()) {
-        // the buffer as it is (unsaved edits too), compiled again only when it changed; a buffer
-        // that does not compile keeps the lines it had
-        if (instance.codeLinesUndoIndex != instance.editor->GetUndoIndex()) {
-            std::set<int> lines;
-            std::string error;
-            if (LuaBreakpoints::codeLines(instance.editor->GetText(), "@" + file, lines, error)) instance.codeLines = std::move(lines);
-            instance.codeLinesUndoIndex = instance.editor->GetUndoIndex();
-        }
-        for (CustomTextEditor::BreakpointMarker& marker : markers) {
-            marker.verified = instance.codeLines.count(marker.line + 1) > 0;
-        }
-    }
     instance.editor->SetBreakpointMarkers(std::move(markers));
+    if (instance.breakpointCallbackSet) return;
+    instance.breakpointCallbackSet = true;
+    // unordered_map nodes keep their address: the instance outlives its editor widget
     EditorInstance* target = &instance;
-    instance.editor->SetBreakpointCallback([this, target, file](int line, bool right) {
+    instance.editor->SetBreakpointCallback([this, target](int line, bool right) {
+        const ScriptBreakpoints::Roots roots = ScriptBreakpoints::rootsOf(project);
+        const std::string clicked = ScriptBreakpoints::normalizeFile(roots, target->filepath.string());
         if (right) {
-            if (const ScriptBreakpoint* existing = project->getScriptBreakpoints().find(file, line + 1)) {
+            if (const ScriptBreakpoint* existing = project->getScriptBreakpoints().find(clicked, line + 1)) {
                 target->breakpointMenuLine = line + 1;
-                std::snprintf(breakpointCondition, sizeof(breakpointCondition), "%s", existing->condition.c_str());
-                std::snprintf(breakpointLog, sizeof(breakpointLog), "%s", existing->logMessage.c_str());
-                breakpointHitCount = existing->hitCount;
-                breakpointEnabled = existing->enabled;
+                target->breakpointDraft = ScriptBreakpointDraft::of(*existing);
             }
             return;
         }
         std::string error;
-        if (!project->getScriptBreakpoints().toggle(ScriptBreakpoints::rootsOf(project), file, line + 1, error)) {
-            breakpointMessage = error;
-            breakpointMessageTime = ImGui::GetTime();
+        if (!project->getScriptBreakpoints().toggle(roots, clicked, line + 1, error)) {
+            target->breakpointMessage = error;
+            target->breakpointMessageTime = ImGui::GetTime();
             return;
         }
-        breakpointMessage.clear();
+        target->breakpointMessage.clear();
         project->saveWorkspaceFile();
     });
 }
@@ -1806,37 +1823,32 @@ void editor::CodeEditor::showBreakpointMenu(EditorInstance& instance) {
         ImGui::OpenPopup("##BreakpointSettings");
     }
     if (!ImGui::BeginPopup("##BreakpointSettings")) return;
-    const std::string file = ScriptBreakpoints::normalizeFile(ScriptBreakpoints::rootsOf(project), instance.filepath.string());
+    const ScriptBreakpoints::Roots roots = ScriptBreakpoints::rootsOf(project);
+    const std::string file = ScriptBreakpoints::normalizeFile(roots, instance.filepath.string());
     const int line = instance.breakpointMenuLine > 0 ? instance.breakpointMenuLine : 0;
     if (line > 0) {
         instance.breakpointMenuLine = -line;  // open: keeps the line, opens no more
     }
     const int shownLine = std::abs(instance.breakpointMenuLine);
+    ScriptBreakpointDraft& draft = instance.breakpointDraft;
     ImGui::Text("Breakpoint at line %d", shownLine);
     ImGui::Separator();
-    ImGui::Checkbox("Enabled", &breakpointEnabled);
+    ImGui::Checkbox("Enabled", &draft.enabled);
     ImGui::SetNextItemWidth(Theme::dpi(320.0f));
-    ImGui::InputTextWithHint("Condition", "a Lua expression, e.g. self.health < 10", breakpointCondition, sizeof(breakpointCondition));
+    ImGui::InputTextWithHint("Condition", "a Lua expression, e.g. self.health < 10", draft.condition, sizeof(draft.condition));
     ImGui::SetNextItemWidth(Theme::dpi(320.0f));
-    ImGui::InputTextWithHint("Log Message", "logs this ({expressions} evaluated) instead of pausing", breakpointLog, sizeof(breakpointLog));
+    ImGui::InputTextWithHint("Log Message", "logs this ({expressions} evaluated) instead of pausing", draft.logMessage, sizeof(draft.logMessage));
     ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-    ImGui::InputInt("Hit Count", &breakpointHitCount);
-    breakpointHitCount = std::max(0, breakpointHitCount);
+    ImGui::InputInt("Hit Count", &draft.hitCount);
+    draft.hitCount = std::max(0, draft.hitCount);
     if (ImGui::Button("Apply")) {
-        ScriptBreakpoint wanted;
-        wanted.file = file;
-        wanted.line = shownLine;
-        wanted.condition = breakpointCondition;
-        wanted.logMessage = breakpointLog;
-        wanted.hitCount = breakpointHitCount;
-        wanted.enabled = breakpointEnabled;
         std::string error;
-        if (project->getScriptBreakpoints().set(ScriptBreakpoints::rootsOf(project), wanted, error)) {
+        if (project->getScriptBreakpoints().set(roots, draft.toBreakpoint(file, shownLine), error)) {
             project->saveWorkspaceFile();
-            breakpointMessage.clear();
+            instance.breakpointMessage.clear();
         } else {
-            breakpointMessage = error;
-            breakpointMessageTime = ImGui::GetTime();
+            instance.breakpointMessage = error;
+            instance.breakpointMessageTime = ImGui::GetTime();
         }
         instance.breakpointMenuLine = -1;
         ImGui::CloseCurrentPopup();
@@ -1844,7 +1856,7 @@ void editor::CodeEditor::showBreakpointMenu(EditorInstance& instance) {
     ImGui::SameLine();
     if (ImGui::Button("Remove")) {
         project->getScriptBreakpoints().remove(file, shownLine);
-        project->getScriptBreakpoints().apply(ScriptBreakpoints::rootsOf(project));
+        project->getScriptBreakpoints().apply(roots);
         project->saveWorkspaceFile();
         instance.breakpointMenuLine = -1;
         ImGui::CloseCurrentPopup();
@@ -1917,9 +1929,9 @@ void editor::CodeEditor::show() {
             showSettingsButton();
             ImGui::SetCursorPosY(statusRowY + ImGui::GetTextLineHeightWithSpacing());
 
-            if (!breakpointMessage.empty() && ImGui::GetTime() - breakpointMessageTime < 6.0) {
+            if (!instance.breakpointMessage.empty() && ImGui::GetTime() - instance.breakpointMessageTime < 6.0) {
                 ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), "%s", breakpointMessage.c_str());
+                ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), "%s", instance.breakpointMessage.c_str());
             }
             syncBreakpointGutter(instance);
 
