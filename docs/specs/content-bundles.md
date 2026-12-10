@@ -1016,3 +1016,14 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   single-copy module that another bundle supplies, the bundle that supplies it is refused instead
   (`needs_update`, naming `base`, the module and what is missing). A newer build of `base` itself
   that carries the breaking module still refuses the older bundles, as R22 says.
+- **The certificate a repackaged-APK check binds to (R61).** The game does not verify the APK's
+  signatures itself (Android did at install); it reads the signing block. So the key is rebuilt
+  from the signer Android verified on this device's API level (`apkSignerForApiLevel`), not from
+  any certificate found in the file: otherwise a repackager could add a block that older devices
+  ignore, carrying the real certificate.
+- **Cipher speed (R63).** The vendored XChaCha20 is the portable implementation: 449 MB/s on the
+  build machine, under the "over 500 MB/s" R63 mentions in passing. The requirement stays R63's
+  bound on read time (no more than 15% over R36), which the end-to-end benchmark decides.
+- **What `base` holds (R2, R6).** A child scene that belongs to a bundle scene's stack goes with
+  that bundle, also when it is in Scenes In Build. Under Referenced Only, files no bundle reaches
+  whose type is never stripped today (Lua, data) stay in `base`, as they ship today.
