@@ -228,7 +228,11 @@ TEST_F(SpringBonesWearProject, WearingChangesNothingSaved) {
     const Entity hero = skinned("Hero", {"Hips", "Spine"}, heroBones);
     const Entity coat = skinned("Coat", {"Hips", "Spine", "Tail"}, coatBones);
     sc->getComponent<ModelComponent>(coat).rootBoneSource = hero;
+    // both models are GameObjects of the scene, so a save writes them and their bones
+    scene->entities.push_back(hero);
+    scene->entities.push_back(coat);
     const std::string before = YAML::Dump(Stream::encodeSceneProject(project.get(), scene));
+    ASSERT_NE(before.find("Tail"), std::string::npos) << "the save holds the outfit's bones";
     sc->getSystem<MeshSystem>()->updateWear();
     const ModelComponent& worn = sc->getComponent<ModelComponent>(coat);
     ASSERT_EQ(worn.wornSource, hero) << "the wear applied";
