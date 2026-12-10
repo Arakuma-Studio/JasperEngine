@@ -72,6 +72,10 @@ namespace jasperengine {
         // code made, and calls self:onReload(info). init is not run again. On any failure
         // nothing changes (keptOld). Later instances of the path use the new code. Each
         // entry's properties become newProps (with the instance's runtime values).
+        // `code` is source or a binary chunk (a protected bundle's bytecode, content-bundles
+        // R55), compiled with chunkName(path). A chunk compiled with Strip Lua Line Numbers
+        // carries no chunk name: its anonymous callbacks belong to no generation, so a reload
+        // does not drop them (named registrations still move to the new methods).
         JASPERENGINE_API Report reloadScript(lua_State* L, const std::string& path, std::string_view code,
                                              const std::vector<ScriptInstanceRef>& instances, const std::vector<ScriptProperty>& newProps);
 
@@ -82,7 +86,8 @@ namespace jasperengine {
         // required is left alone (instances 0). `path` names the chunk. The callbacks and
         // timers the old code of the chunk made stop (droppedCallbacks), as for a script;
         // retireOldCallbacks false leaves them to a reload of the same chunk that already
-        // retired them (a file required under two names, or also a script).
+        // retired them (a file required under two names, or also a script). `code` is source
+        // or a binary chunk, as for reloadScript.
         JASPERENGINE_API Report reloadModule(lua_State* L, const std::string& moduleName, const std::string& path, std::string_view code,
                                              bool retireOldCallbacks = true);
         // Whether package.loaded holds moduleName (a project module that was required)
