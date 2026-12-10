@@ -1068,9 +1068,44 @@ namespace {
                 header.checkpoints.push_back(std::move(checkpoint));
             }
         }
+        if (root.contains("markers")) {
+            // named moments of a recording (replay-transport-and-benchmark.md R1)
+            const ScriptJson& markers = root["markers"];
+            if (!recording) {
+                error = "markers belong to recordings: a script's steps have no fixed frames";
+                return false;
+            }
+            if (!markers.is_array()) {
+                error = "markers must be an array of {frame, name}";
+                return false;
+            }
+            if (markers.size() > SCRIPT_MAX_MARKERS) {
+                error = "at most " + std::to_string(SCRIPT_MAX_MARKERS) + " markers";
+                return false;
+            }
+            for (size_t i = 0; i < markers.size(); i++) {
+                const ScriptJson& m = markers[i];
+                const std::string at = "markers[" + std::to_string(i) + "]: ";
+                uint64_t frame = 0;
+                if (!m.is_object() || !m.contains("frame") || !nonNegativeWhole(m["frame"], frame) || frame > UINT32_MAX) {
+                    error = at + "frame must be a whole number of frames, 0 or more";
+                    return false;
+                }
+                const std::string name = stringOf(m, "name");
+                if (name.empty() || name.size() > MARKER_MAX_NAME) {
+                    error = at + "name must be 1 to " + std::to_string(MARKER_MAX_NAME) + " characters";
+                    return false;
+                }
+                if (!header.markers.empty() && frame < header.markers.back().frame) {
+                    error = at + "frame " + std::to_string(frame) + " goes back in time (markers are in frame order)";
+                    return false;
+                }
+                header.markers.push_back({static_cast<uint32_t>(frame), name});
+            }
+        }
         static const char* const known[] = {"format", "version", "kind", "start", "fixed_fps", "space", "gap_frames", "seed",
                                             "scene", "platform", "engine_version", "canvas", "simulate_touch", "probes",
-                                            "checkpoints", "truncated", "frames", "events"};
+                                            "checkpoints", "truncated", "frames", "events", "markers"};
         for (auto it = root.begin(); it != root.end(); ++it) {
             if (std::find(std::begin(known), std::end(known), it.key()) == std::end(known))
                 header.extra[it.key()] = it.value();
@@ -1344,9 +1379,32 @@ bool writeScript(const ParsedScript& script, std::string& out, std::string& erro
         }
         text += "\n  ]";
     }
+    if (recording && !h.markers.empty()) {
+        text += ",\n  \"markers\": [";
+        for (size_t i = 0; i < h.markers.size(); i++) {
+            nlohmann::ordered_json line;
+            line["frame"] = h.markers[i].frame;
+            line["name"] = h.markers[i].name;
+            text += (i == 0 ? "\n    " : ",\n    ") + dumpLine(line);
+        }
+        text += "\n  ]";
+    }
     text += "\n}\n";
     out = std::move(text);
     return true;
+}
+
+const Marker* findMarker(const ScriptHeader& header, std::string_view name, uint32_t afterFrame){
+    const Marker* first = nullptr;
+    for (const Marker& marker : header.markers) {
+        if (marker.name != name)
+            continue;
+        if (marker.frame > afterFrame)
+            return &marker;
+        if (!first)
+            first = &marker;
+    }
+    return first;
 }
 
 // ================================================================== the player
@@ -1985,11 +2043,18 @@ bool ScriptPlayer::beforeFrame(uint64_t frameIndex){
 }
 
 void ScriptPlayer::afterUpdate(uint64_t frameIndex){
-    const std::vector<Checkpoint>& checkpoints = script_->header.checkpoints;
-    if (finished() || checkpoints.empty())
+    if (finished())
         return;
     // the frame that just updated is the (frameIndex + 1)th: a checkpoint's frame counts frames run
     const uint64_t frame = frameIndex + 1;
+    compareCheckpointAt(frame);
+    // the transport's pause points see the frame once its checkpoint is compared
+    if (host_.frameDone && !finished())
+        host_.frameDone(frame);
+}
+
+void ScriptPlayer::compareCheckpointAt(uint64_t frame){
+    const std::vector<Checkpoint>& checkpoints = script_->header.checkpoints;
     while (nextCheckpoint_ < checkpoints.size() && checkpoints[nextCheckpoint_].frame < frame)
         nextCheckpoint_++;
     if (nextCheckpoint_ >= checkpoints.size() || checkpoints[nextCheckpoint_].frame != frame)

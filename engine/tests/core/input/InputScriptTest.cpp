@@ -221,6 +221,45 @@ TEST(InputScriptFormat, RejectsBadFilesNamingTheFix){
     expectRejected(many, "more than 2000000 events");
 }
 
+// replay-transport-and-benchmark.md AC1: a recording's markers parse, write and parse equal; bad ones
+// are refused naming the index or the rule; findMarker picks the next one of a name, else the first
+TEST(InputScriptFormat, MarkersRoundTripAndValidate){
+    const std::string events = R"([{"frame": 0, "type": "key", "key": "a", "action": "down"}])";
+    const std::shared_ptr<ParsedScript> script = parsed(recordingFile(events, R"(, "frames": 300,
+        "markers": [{"frame": 40, "name": "lap"}, {"frame": 120, "name": "boss_start"}, {"frame": 200, "name": "lap"}])"));
+    const std::vector<Marker> expected = {{40, "lap"}, {120, "boss_start"}, {200, "lap"}};
+    EXPECT_EQ(script->header.markers, expected);
+    EXPECT_TRUE(script->header.extra.empty()) << "markers is a known key, not an unknown one kept aside";
+    std::string written, error;
+    ASSERT_TRUE(writeScript(*script, written, error)) << error;
+    EXPECT_NE(written.find("\"markers\": [\n    {\"frame\":40,\"name\":\"lap\"}"), std::string::npos) << written;
+    const std::shared_ptr<ParsedScript> again = parsed(written);
+    EXPECT_EQ(again->header.markers, expected);
+    EXPECT_TRUE(parsed(recordingFile(events))->header.markers.empty()) << "a file without markers has none";
+
+    // the next one of a name after a frame, else the first (a run to it restarts); none of a name: null
+    ASSERT_NE(findMarker(script->header, "lap", 0), nullptr);
+    EXPECT_EQ(findMarker(script->header, "lap", 0)->frame, 40u);
+    EXPECT_EQ(findMarker(script->header, "lap", 40)->frame, 200u);
+    EXPECT_EQ(findMarker(script->header, "lap", 250)->frame, 40u);
+    EXPECT_EQ(findMarker(script->header, "boss_start", 10)->frame, 120u);
+    EXPECT_EQ(findMarker(script->header, "nope", 0), nullptr);
+
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": "a"}, {"frame": 3, "name": "b"}])"),
+                   "markers[1]: frame 3 goes back in time");
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": ""}])"), "markers[0]: name must be 1 to 64 characters");
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": ")" + std::string(65, 'x') + R"("}])"),
+                   "markers[0]: name must be 1 to 64 characters");
+    expectRejected(recordingFile(events, R"(, "markers": [{"name": "a"}])"), "markers[0]: frame must be a whole number");
+    expectRejected(recordingFile(events, R"(, "markers": {"frame": 1})"), "markers must be an array");
+    std::string many = R"(, "markers": [)";
+    for (size_t i = 0; i <= SCRIPT_MAX_MARKERS; i++)
+        many += std::string(i ? "," : "") + R"({"frame": 1, "name": "m"})";
+    expectRejected(recordingFile(events, many + "]"), "at most 1000 markers");
+    expectRejected(scriptFile(R"([{"type": "wait", "frames": 1}])", R"(, "markers": [{"frame": 1, "name": "a"}])"),
+                   "markers belong to recordings");
+}
+
 TEST(InputScriptFormat, RandomBytesNeverCrash){
     const std::string sample = recordingFile(R"([
         {"frame": 0, "type": "key", "key": "right", "action": "down", "mods": ["shift"]},

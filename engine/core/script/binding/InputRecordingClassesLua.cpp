@@ -335,6 +335,16 @@ namespace {
         return 1;
     }
 
+    // InputRecording.marker(name) -> true | nil, err: a named moment of the recording that runs, which
+    // the editor's replay runs to and benchmarks split at (replay-transport-and-benchmark.md R3, R4)
+    int luaMarker(lua_State* L){
+        if (lua_type(L, 1) != LUA_TSTRING) return pushNilError(L, "InputRecording.marker: name must be a string");
+        std::string error;
+        if (!input::InputRecorder::marker(lua_tostring(L, 1), error)) return pushNilError(L, "InputRecording.marker: " + error);
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+
     // InputReplay.diverged: nil, or {frame, differences, comparable}
     luabridge::LuaRef replayDiverged(const InputReplayLua* self, lua_State* L){
         if (!self->replay || self->replay->report().divergedAtFrame < 0) {
@@ -407,6 +417,8 @@ void LuaBinding::registerInputRecordingClasses(lua_State *L){
         .addProperty("frame", &luaFrame)
         // checkpoint(name, value) -> true | nil, err: a game value the checkpoints sample and compare
         .addFunction("checkpoint", &luaCheckpoint)
+        // marker(name) -> true | nil, err: a named moment of the recording that runs (Run To, benchmark segments)
+        .addFunction("marker", &luaMarker)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)

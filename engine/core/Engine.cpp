@@ -2899,8 +2899,11 @@ void Engine::runFrame(bool draw){
         vfx::ScreenCollector::instance().clear();
 #endif
         // input scripts apply what is due into the pending window this frame latches, as the
-        // recorded run's events arrived before it
-        if (input::ScriptRunner::isActive())
+        // recorded run's events arrived before it; not while the game's events are paused (the
+        // editor's Play pause, a player held until ready): the game stands still, so a replay
+        // does too, and a Step's frame (its events let go) is one replay frame
+        const bool scriptsRun = input::ScriptRunner::isActive() && !gameEventsPaused;
+        if (scriptsRun)
             input::ScriptRunner::beforeFrame(true);
         // the input of the frame: the events since the last running frame (Input.h), then
         // the actions it drives (their callbacks, onButtonDown / onButtonUp run here, before the
@@ -3056,7 +3059,7 @@ void Engine::runFrame(bool draw){
         }
         ScriptScheduler::updatePhase();
         Engine::onPostUpdate.call();
-        if (input::ScriptRunner::isActive())
+        if (scriptsRun && input::ScriptRunner::isActive())
             input::ScriptRunner::afterUpdate();
         if (input::InputRecorder::isActive())
             input::InputRecorder::afterUpdate();

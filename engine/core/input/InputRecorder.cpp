@@ -55,6 +55,7 @@ namespace {
         bool truncated = false;
         std::vector<std::string> probePaths;
         std::vector<Checkpoint> checkpoints;
+        std::vector<Marker> markers;
         ScriptJson values = ScriptJson::object();
         std::vector<Gate> gates;
         uint64_t nextGate = 1;
@@ -294,6 +295,7 @@ bool InputRecorder::begin(const RecordOptions& options, std::string& error){
     s.truncated = false;
     s.pointerKnown = false;
     s.checkpoints.clear();
+    s.markers.clear();
     // the probes, chosen now (R17)
     const std::vector<Scene*> scenes = Engine::getSceneLayers();
     const std::vector<StateProbe> probes = options.probes.empty() ? chooseProbes(scenes) : findProbes(scenes, options.probes);
@@ -435,9 +437,11 @@ std::shared_ptr<RecordedInput> InputRecorder::end(){
         return nullptr;
     std::shared_ptr<RecordedInput> buffer = std::move(s.buffer);
     buffer->header.checkpoints = std::move(s.checkpoints);
+    buffer->header.markers = std::move(s.markers);
     buffer->header.truncated = s.truncated;
     buffer->header.frames = s.truncated ? s.truncatedFrame : static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
     s.checkpoints.clear();
+    s.markers.clear();
     s.recording = false;
     s.buffer.reset();
     updateActive(s, active);
@@ -460,6 +464,29 @@ bool InputRecorder::truncated(){
     RecorderState& s = recorder();
     std::lock_guard<std::mutex> lock(s.mutex);
     return s.truncated;
+}
+
+// ================================================================== markers
+
+bool InputRecorder::marker(const std::string& name, std::string& error){
+    RecorderState& s = recorder();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.recording) {
+        error = "no recording runs (InputRecording.start or Record Input first)";
+        return false;
+    }
+    if (name.empty() || name.size() > MARKER_MAX_NAME) {
+        error = "a marker's name is 1 to " + std::to_string(MARKER_MAX_NAME) + " characters";
+        return false;
+    }
+    if (s.markers.size() >= SCRIPT_MAX_MARKERS) {
+        error = "at most " + std::to_string(SCRIPT_MAX_MARKERS) + " markers";
+        return false;
+    }
+    // the frames run once this frame ends (inside a frame's update the count already holds it): a
+    // replay paused at the marker shows the state the frame that set it left
+    s.markers.push_back({static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames), name});
+    return true;
 }
 
 // ================================================================== checkpoint values
