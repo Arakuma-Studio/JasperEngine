@@ -5415,6 +5415,7 @@
 		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
 		4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473A4F730A91B9435C /* RenderContext.h */; };
+		4A534E47C92A26CFA221BAFE /* ShaderCreationProgress.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10301,6 +10302,7 @@
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
 		4A534E473A4F730A91B9435C /* RenderContext.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RenderContext.h; sourceTree = "<group>"; };
+		4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ShaderCreationProgress.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12858,6 +12860,7 @@
 				4A534E47030CA5E224EF3132 /* FogProfile.h */,
 				4A534E4731DF58B5F2623C02 /* FogResolve.h */,
 				4A534E473A4F730A91B9435C /* RenderContext.h */,
+				4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */,
 			);
 			path = render;
 			sourceTree = "<group>";
@@ -18165,6 +18168,7 @@
 				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
 				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
 				4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */,
+				4A534E47C92A26CFA221BAFE /* ShaderCreationProgress.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
