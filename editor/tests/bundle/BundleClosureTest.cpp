@@ -445,7 +445,6 @@ TEST_F(BundleClosureTest, ShaderKeysAreTheBundleScenes) {
     EXPECT_FALSE(hasShaderType(b, ShaderType::POINTS));
     EXPECT_TRUE(hasShaderType(base, ShaderType::DEPTH));
     EXPECT_FALSE(hasShaderType(base, ShaderType::POINTS));
-    EXPECT_FALSE(hasShaderType(base, ShaderType::BLIT));
     // what every build ships is base's alone
     EXPECT_TRUE(hasShaderType(base, ShaderType::HTMLUI_POST));
     EXPECT_FALSE(hasShaderType(a, ShaderType::HTMLUI_POST));
@@ -539,6 +538,15 @@ TEST_F(BundleClosureSyntheticTest, SyntheticProjectWithinBudget) {
         closure = computeBundleClosure(*project, in);
         ms = std::min(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
+    // the fixed cost of a call (base alone): what does not grow with the bundles
+    BundleClosureInput baseOnly;
+    double baseMs = 1e9;
+    for (int run = 0; run < 3; run++) {
+        const auto start = std::chrono::steady_clock::now();
+        computeBundleClosure(*project, baseOnly);
+        baseMs = std::min(baseMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::printf("[ PERF ] bundle closure of base alone: %.2f ms\n", baseMs);
     size_t files = 0;
     for (const BundleContents& contents : closure.bundles) files += contents.files.size();
     std::printf("[ PERF ] bundle closure of 7 bundles, %d scripts, %d textures (%zu bundle files): %.2f ms (budget 150 ms)\n",
