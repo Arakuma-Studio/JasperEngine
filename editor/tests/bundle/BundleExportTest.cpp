@@ -174,7 +174,9 @@ TEST(BundleExportTest, CatalogFileRoundTripsAndRefusesAnythingChanged) {
         changed[at] ^= 0x20;
         const jb::CatalogReadResult refused = jb::readCatalogFile(changed, options);
         EXPECT_NE(refused.status, jb::CatalogFileStatus::Ok) << at;
-        if (at != 8) EXPECT_EQ(refused.status, jb::CatalogFileStatus::BadSignature) << at;
+        if (at != 8) {
+            EXPECT_EQ(refused.status, jb::CatalogFileStatus::BadSignature) << at;
+        }
     }
     // signed by another key
     jb::CatalogReadOptions other;
