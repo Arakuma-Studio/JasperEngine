@@ -4,6 +4,7 @@
 #include "JoltTerrainRefresh.h"
 #include "physics/PhysicsSurfaces.h"
 
+#include "Log.h"
 #include "Scene.h"
 #include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
@@ -11,6 +12,7 @@
 #include "math/Vector3.h"
 #include "object/TerrainEdit.h"
 #include "physics/JoltShapeBuilder.h"
+#include "physics/JoltSurfaceMaterial.h"
 #include "subsystem/PhysicsSystem.h"
 
 #ifdef JASPERENGINE_PHYSICS_3D
@@ -22,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace jasperengine;
@@ -124,13 +127,15 @@ void JoltTerrainRefresh::refreshMaterials(Scene* scene, PhysicsSystem& physics) 
         if (!terrain.editState || !terrain.editState->materialsDirty) continue;
         TerrainEditState& state = *terrain.editState;
         const Entity terrainEntity = terrains->getEntity(t);
+        bool waiting = false;
         for (size_t b = 0; b < rigidbodies->size(); b++) {
             RigidbodyComponent& body = rigidbodies->getComponentFromIndex(b);
             const Entity bodyEntity = rigidbodies->getEntity(b);
             for (Collider3D& collider : body.colliders) {
-                if (collider.type != Collider3DType::HEIGHTFIELD || collider.partSurfaces.empty()) continue;
+                if (collider.type != Collider3DType::HEIGHTFIELD) continue;
                 if ((collider.sourceEntity == NULL_ENTITY ? bodyEntity : collider.sourceEntity) != terrainEntity) continue;
                 if (!collider.shape || body.body.IsInvalid() || collider.dirty) continue;
+                if (collider.partSurfaces.empty() && PhysicsSurfaces::partCount(scene, bodyEntity, collider) == 0) continue;
                 // a layer that had no material when the shape was built: built again with it
                 if (PhysicsSurfaces::partCount(scene, bodyEntity, collider) != collider.partSurfaces.size()) {
                     collider.dirty = true;
@@ -139,7 +144,10 @@ void JoltTerrainRefresh::refreshMaterials(Scene* scene, PhysicsSystem& physics) 
                 }
                 bool missing = false;
                 for (size_t layer = 0; layer < collider.partSurfaces.size(); layer++) {
-                    missing = missing || (!collider.partSurfaces[layer]) != PhysicsSurfaces::partPath(scene, bodyEntity, collider, (int)layer).empty();
+                    // gained, lost or changed: the shape's list is built again
+                    const std::string path = PhysicsSurfaces::partPath(scene, bodyEntity, collider, (int)layer);
+                    const JoltSurfaceMaterial* surface = collider.partSurfaces[layer].GetPtr();
+                    missing = missing || (!surface) != path.empty() || (surface && surface->partPath != path);
                 }
                 if (missing) {
                     collider.dirty = true;
@@ -157,7 +165,11 @@ void JoltTerrainRefresh::refreshMaterials(Scene* scene, PhysicsSystem& physics) 
                 const unsigned int w = std::min(block.w, cells - block.x);
                 const unsigned int h = std::min(block.h, cells - block.y);
                 std::vector<int> layers;
-                PhysicsSurfaces::cellLayers(terrain, scale, samples, block.x, block.y, w, h, layers);
+                if (!PhysicsSurfaces::cellLayers(terrain, scale, samples, block.x, block.y, w, h, layers)){
+                    // no pixels yet: asked again next step, for a while
+                    waiting = true;
+                    continue;
+                }
                 // the shape's list: the base, then the layers with a material, in order (JoltShapeBuilder::partMaterialList)
                 std::vector<uint8_t> layerIndex(collider.partSurfaces.size(), 0);
                 uint8_t next = 1;
@@ -175,6 +187,13 @@ void JoltTerrainRefresh::refreshMaterials(Scene* scene, PhysicsSystem& physics) 
                 }
             }
         }
+        // blend maps that never get pixels on the CPU (released after load) stop the retries
+        constexpr int MAX_WAIT_STEPS = 600;
+        if (waiting && ++state.materialsWaitSteps < MAX_WAIT_STEPS) continue;
+        if (waiting) {
+            Log::warn("Terrain '%s': its blend maps have no pixels on the CPU, so its layers' physics materials do not apply", scene->getEntityName(terrainEntity).c_str());
+        }
+        state.materialsWaitSteps = 0;
         state.materialsDirty = false;
     }
     (void)physics;

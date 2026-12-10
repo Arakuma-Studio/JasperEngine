@@ -641,8 +641,10 @@ namespace jasperengine{
             raw.entity2 = PhysicsCallbacks::bodyEntity(userData2);
             raw.collider1 = (int)inBody1.GetShape()->GetSubShapeUserData(inManifold.mSubShapeID1);
             raw.collider2 = (int)inBody2.GetShape()->GetSubShapeUserData(inManifold.mSubShapeID2);
-            raw.part1 = JoltSurfaceMaterial::partOf(inBody1.GetShape()->GetMaterial(inManifold.mSubShapeID1));
-            raw.part2 = JoltSurfaceMaterial::partOf(inBody2.GetShape()->GetMaterial(inManifold.mSubShapeID2));
+            if (JoltSurfaceMaterial::anyParts()){
+                raw.part1 = JoltSurfaceMaterial::partOf(inBody1.GetShape()->GetMaterial(inManifold.mSubShapeID1));
+                raw.part2 = JoltSurfaceMaterial::partOf(inBody2.GetShape()->GetMaterial(inManifold.mSubShapeID2));
+            }
             raw.mask1 = mask1;
             raw.mask2 = mask2;
             raw.sensor = settings.mIsSensor;

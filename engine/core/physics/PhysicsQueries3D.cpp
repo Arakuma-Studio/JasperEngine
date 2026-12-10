@@ -166,7 +166,7 @@ namespace jasperengine::physicsqueries3d {
             hit.scene = scene;
             const JPH::TransformedShape* context = GetContext();
             hit.colliderIndex = context ? (size_t)context->mShape->GetSubShapeUserData(result.mSubShapeID2) : 0;
-            hit.part = context ? JoltSurfaceMaterial::partOf(context->mShape->GetMaterial(result.mSubShapeID2)) : -1;
+            hit.part = context && JoltSurfaceMaterial::anyParts() ? JoltSurfaceMaterial::partOf(context->mShape->GetMaterial(result.mSubShapeID2)) : -1;
             if (atStart){
                 hit.distance = 0.0f;
                 hit.point = start;

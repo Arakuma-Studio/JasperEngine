@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <atomic>
 #include <string>
 
 namespace jasperengine{
@@ -41,7 +42,7 @@ namespace jasperengine{
         bool isTrigger = false;
         uint32_t colliderIndex = 0;
         // docs/specs/physics-gameplay-volumes.md R22: the part of the collider it is the surface of
-        // (a submesh slot, a terrain layer), -1 for the collider's own
+        // (a submesh slot, a terrain layer), -1 for the collider's own; set with setPart
         int part = -1;
         // a part's own .physicsmaterial (resolved again whenever the materials are)
         std::string partPath;
@@ -49,6 +50,22 @@ namespace jasperengine{
         std::shared_ptr<PhysicsMaterialRuntime> resolved;
 
         virtual const char* GetDebugName() const override { return typeName; }
+
+        ~JoltSurfaceMaterial() override{
+            if (part >= 0) liveParts.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        void setPart(int value){
+            if (part < 0 && value >= 0) liveParts.fetch_add(1, std::memory_order_relaxed);
+            if (part >= 0 && value < 0) liveParts.fetch_sub(1, std::memory_order_relaxed);
+            part = value;
+        }
+
+        // some shape has parts: without any, hits and contacts skip the sub-shape material lookup
+        // (R35: the feature off costs nothing)
+        static bool anyParts(){
+            return liveParts.load(std::memory_order_relaxed) > 0;
+        }
 
         bool hasMaterial() const { return frictionCombine != PhysicsMaterialCombine::NONE; }
 
@@ -62,6 +79,9 @@ namespace jasperengine{
             const JoltSurfaceMaterial* surface = of(material);
             return surface ? surface->part : -1;
         }
+
+    private:
+        static inline std::atomic<int> liveParts{0};
     };
 
 }

@@ -111,9 +111,14 @@ namespace jasperengine {
                                                     unsigned int samplesSize, std::string* error, const JPH::PhysicsMaterial* material = nullptr,
                                                     const std::vector<const JPH::PhysicsMaterial*>* layerMaterials = nullptr);
         // The material list of a shape with parts: `material` (or Jolt's default) first, then the
-        // parts that have one; partIndex maps a part to its place in it (0: the base)
+        // parts that have one; partIndex maps a part to its place in it (0: the base). Past
+        // maxEntries (a MeshShape holds 32) parts with the same .physicsmaterial share one entry
+        // (the first such part's, which hits then report); parts still past it take the base and
+        // `overflow` gets the error naming the fix. The shape is always made.
+        static constexpr size_t MESH_MATERIALS_MAX = 32;
         static JPH::PhysicsMaterialList partMaterialList(const JPH::PhysicsMaterial* material,
-                                                         const std::vector<const JPH::PhysicsMaterial*>& parts, std::vector<uint8_t>& partIndex);
+                                                         const std::vector<const JPH::PhysicsMaterial*>& parts, std::vector<uint8_t>& partIndex,
+                                                         size_t maxEntries = 255, std::string* overflow = nullptr);
 
         // One collider of entity's Rigidbody, sized by the entity's world scale, in the entity's
         // body space (its own position and rotation not applied). Source NONE reads the entity's

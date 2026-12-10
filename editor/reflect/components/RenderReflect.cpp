@@ -125,7 +125,7 @@ namespace {
         // T3 R11: a variant define (TERRAIN_CLIFF) and a uniform
         JE_FIELD(TerrainSurfaceLayer, cliffProjection, .enumDesc = &enums::kTerrainCliffProjection, .updateFlags = kTerrainTexture, .tooltip = "Auto: the Quality tier's projection. Flat Only: never reads a side plane, for ground that never sits on a cliff."),
         // docs/specs/physics-gameplay-volumes.md R20: the heightfield's squares where this layer is the strongest
-        JE_FIELD(TerrainSurfaceLayer, physicsMaterial, .flags = OmitIfDefault, .label = "Physics Material",
+        JE_FIELD(TerrainSurfaceLayer, physicsMaterial, .flags = OmitIfDefault, .updateFlags = UpdateFlags_Terrain_Physics, .label = "Physics Material",
                  .tooltip = "The .physicsmaterial of the ground where this layer is the strongest (empty: the collider's)."),
     };
 
@@ -516,7 +516,7 @@ namespace {
         JE_FIELD(TerrainComponent, macroNormal, .updateFlags = kTerrainTexture, .label = "Macro Normal Map"),
         JE_FIELD(TerrainComponent, ranges, .flags = ListWhole | ListElements | ListTemplate, .updateFlags = kTerrain),
         JE_FIELD(TerrainComponent, blendMaps, .flags = ListWhole | ListElements | ListTemplate, .updateFlags = kTerrainTexture),
-        JE_FIELD(TerrainComponent, surfaceLayers, .flags = ListWhole | ListTemplate, .updateFlags = kTerrainTexture),
+        JE_FIELD(TerrainComponent, surfaceLayers, .flags = ListWhole | ListTemplate, .updateFlags = kTerrainTexture | UpdateFlags_Terrain_Physics),
         JE_FIELD(TerrainComponent, foliageLayers, .flags = ListWhole | ListTemplate, .updateFlags = kFoliage),
         JE_FIELD(TerrainComponent, detailDistance, .updateFlags = kFoliage, .unit = Unit::Meters, .min = 0.0f, .label = "Detail Distance"),
         JE_FIELD(TerrainComponent, detailDensity, .min = 0.0f, .max = 1.0f, .label = "Detail Density"),

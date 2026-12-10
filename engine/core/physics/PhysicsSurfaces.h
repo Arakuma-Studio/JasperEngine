@@ -51,8 +51,9 @@ namespace jasperengine{
         JASPERENGINE_API size_t partCount(Scene* scene, Entity owner, const Collider3D& collider);
 
         // the layer of each cell of [x0, x0 + w) x [y0, y0 + h) (row by row) of a samples x samples
-        // heightfield over the terrain, scaled (mirrored) as the build is
-        JASPERENGINE_API void cellLayers(TerrainComponent& terrain, const Vector3& scale, unsigned int samples,
+        // heightfield over the terrain, scaled (mirrored) as the build is. false: no blend map has
+        // pixels on the CPU (not loaded yet, or released), every cell the base's
+        JASPERENGINE_API bool cellLayers(TerrainComponent& terrain, const Vector3& scale, unsigned int samples,
                                          unsigned int x0, unsigned int y0, unsigned int w, unsigned int h, std::vector<int>& out);
 
         // What a hit or a contact of a 3D body reports: the material of the part (-1: none) of the

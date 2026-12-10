@@ -2053,7 +2053,7 @@ bool PhysicsSystem::createCollider3DForIndex(Entity bodyEntity, RigidbodyCompone
         if (!shapeData.partSurfaces[part]){
             shapeData.partSurfaces[part] = new JoltSurfaceMaterial();
         }
-        shapeData.partSurfaces[part]->part = (int)part;
+        shapeData.partSurfaces[part]->setPart((int)part);
         shapeData.partSurfaces[part]->partPath = path;
         shapeData.partSurfaces[part]->colliderIndex = (uint32_t)index;
     }
@@ -2262,7 +2262,7 @@ void PhysicsSystem::resolveColliderSurfaces3D(const RigidbodyComponent& body){
 bool PhysicsSystem::usesManifoldReduction3D(const RigidbodyComponent& body) const{
     // parts with materials of their own (docs/specs/physics-gameplay-volumes.md R24): a merged
     // manifold would report one triangle's material for another's
-    for (size_t i = 0; i < AttachedColliders::colliderCount(body); i++){
+    if (JoltSurfaceMaterial::anyParts()) for (size_t i = 0; i < AttachedColliders::colliderCount(body); i++){
         if (!AttachedColliders::colliderAt(body, i).partSurfaces.empty()){
             return false;
         }

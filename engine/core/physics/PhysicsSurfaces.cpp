@@ -152,12 +152,12 @@ size_t PhysicsSurfaces::partCount(Scene* scene, Entity owner, const Collider3D& 
     return 0;
 }
 
-void PhysicsSurfaces::cellLayers(TerrainComponent& terrain, const Vector3& scale, unsigned int samples,
+bool PhysicsSurfaces::cellLayers(TerrainComponent& terrain, const Vector3& scale, unsigned int samples,
                                  unsigned int x0, unsigned int y0, unsigned int w, unsigned int h, std::vector<int>& out){
     out.assign((size_t)w * (size_t)h, -1);
     const int layerCount = std::min((int)terrain.surfaceLayers.size(), terraincore::TERRAIN_MAX_LAYERS);
     if (samples < 2 || layerCount <= 0 || terrain.terrainSize <= 0.0f){
-        return;
+        return true;
     }
     std::vector<BlendLayerPixels> maps(terrain.blendMaps.size());
     bool any = false;
@@ -166,7 +166,8 @@ void PhysicsSurfaces::cellLayers(TerrainComponent& terrain, const Vector3& scale
         any = any || maps[m].pixels;
     }
     if (!any){
-        return;
+        // blend maps that name an image but have no pixels: not loaded yet, or released
+        return std::none_of(terrain.blendMaps.begin(), terrain.blendMaps.end(), [](const Texture& map){ return !map.empty(); });
     }
     const float half = terrain.terrainSize * 0.5f;
     const float spacing = terrain.terrainSize / float(samples - 1);
@@ -196,6 +197,7 @@ void PhysicsSurfaces::cellLayers(TerrainComponent& terrain, const Vector3& scale
             out[(size_t)(y - y0) * w + (x - x0)] = dominant;
         }
     }
+    return true;
 }
 
 PhysicsMaterial PhysicsSurfaces::materialOf3D(Scene* scene, Entity body, int collider, int part){

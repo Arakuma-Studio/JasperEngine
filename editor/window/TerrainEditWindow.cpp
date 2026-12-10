@@ -2080,7 +2080,10 @@ void editor::TerrainEditWindow::drawLayerSurface(TerrainComponent& terrain, int 
         if (ImGui::Selectable("None", physicsMaterial.empty())){
             edit([&](TerrainSurfaceLayer& target){ target.physicsMaterial.clear(); });
         }
-        for (const std::string& file : PhysicsMaterialAssets::list(project)){
+        // the assets walked once each time the list opens, not every frame it is open
+        static std::vector<std::string> materials;
+        if (ImGui::IsWindowAppearing()) materials = PhysicsMaterialAssets::list(project);
+        for (const std::string& file : materials){
             if (ImGui::Selectable(file.c_str(), file == physicsMaterial)){
                 edit([&](TerrainSurfaceLayer& target){ target.physicsMaterial = file; });
             }

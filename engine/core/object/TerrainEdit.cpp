@@ -389,6 +389,19 @@ namespace {
 
 }
 
+void jasperengine::markTerrainLayerMaterials(TerrainComponent& terrain) {
+    // the squares' layers come from the blend weights: keep them on the CPU from now on
+    for (Texture& blendMap : terrain.blendMaps) {
+        blendMap.setReleaseDataAfterLoad(false);
+    }
+    if (!terrain.editState) terrain.editState = std::make_shared<TerrainEditState>();
+    TerrainEditState& state = *terrain.editState;
+    const float half = terrain.terrainSize * 0.5f;
+    state.materialsDirty = true;
+    state.materialMinX = state.materialMinZ = -half;
+    state.materialMaxX = state.materialMaxZ = half;
+}
+
 void jasperengine::noteTerrainMapEdited(const Scene* scene, Entity entity, TerrainComponent& terrain, terraincore::MapId map, terraincore::TexelRect rect) {
     switch (map.kind) {
         case terraincore::MapKind::Height: {

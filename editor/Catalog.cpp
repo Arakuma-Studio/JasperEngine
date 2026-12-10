@@ -4,6 +4,7 @@
 #include "Catalog.h"
 #include "component/ButtonComponent.h"
 #include "component/Transform.h"
+#include "object/TerrainEdit.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
@@ -1336,8 +1337,10 @@ void editor::Catalog::updateEntity(EntityRegistry* registry, Entity entity, uint
             tilemap->needUpdateTilemap = true;
         }
     }
-    if (updateFlags & (UpdateFlags_Terrain | UpdateFlags_Terrain_Texture | UpdateFlags_Terrain_Foliage)){
+    if (updateFlags & (UpdateFlags_Terrain | UpdateFlags_Terrain_Texture | UpdateFlags_Terrain_Foliage | UpdateFlags_Terrain_Physics)){
         if (TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity)){
+            if (updateFlags & UpdateFlags_Terrain_Physics)
+                markTerrainLayerMaterials(*terrain);
             if (updateFlags & UpdateFlags_Terrain)
                 terrain->needUpdateTerrain = true;
             if (updateFlags & UpdateFlags_Terrain_Texture)

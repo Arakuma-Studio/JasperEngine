@@ -227,16 +227,45 @@ JPH::ShapeRefC JoltShapeBuilder::buildConvexHullShape(const std::vector<Vector3>
 }
 
 JPH::PhysicsMaterialList JoltShapeBuilder::partMaterialList(const JPH::PhysicsMaterial* material,
-                                                           const std::vector<const JPH::PhysicsMaterial*>& parts, std::vector<uint8_t>& partIndex){
+                                                           const std::vector<const JPH::PhysicsMaterial*>& parts, std::vector<uint8_t>& partIndex,
+                                                           size_t maxEntries, std::string* overflow){
+    // Jolt's material indices are bytes
+    maxEntries = std::min<size_t>(std::max<size_t>(1, maxEntries), 255);
     JPH::PhysicsMaterialList list;
     list.push_back(material ? material : JPH::PhysicsMaterial::sDefault.GetPtr());
     partIndex.assign(parts.size(), 0);
+    const size_t wanted = 1 + (size_t)std::count_if(parts.begin(), parts.end(), [](const JPH::PhysicsMaterial* part){ return part != nullptr; });
+    const bool merge = wanted > maxEntries;
+    // with merge: a part's .physicsmaterial -> its entry
+    std::vector<std::pair<std::string, uint8_t>> shared;
+    size_t dropped = 0;
     for (size_t part = 0; part < parts.size(); part++){
-        // Jolt's material indices are bytes
-        if (parts[part] && list.size() < 255){
-            partIndex[part] = (uint8_t)list.size();
-            list.push_back(parts[part]);
+        if (!parts[part]){
+            continue;
         }
+        const JoltSurfaceMaterial* surface = JoltSurfaceMaterial::of(parts[part]);
+        const std::string key = surface ? surface->partPath : std::string();
+        if (merge && !key.empty()){
+            const auto found = std::find_if(shared.begin(), shared.end(), [&](const auto& entry){ return entry.first == key; });
+            if (found != shared.end()){
+                partIndex[part] = found->second;
+                continue;
+            }
+        }
+        if (list.size() >= maxEntries){
+            dropped++;
+            continue;
+        }
+        partIndex[part] = (uint8_t)list.size();
+        if (merge && !key.empty()){
+            shared.emplace_back(key, partIndex[part]);
+        }
+        list.push_back(parts[part]);
+    }
+    if (dropped > 0 && overflow){
+        *overflow = std::to_string(dropped) + " slot(s) past the " + std::to_string(maxEntries - 1) +
+                    " different Physics Materials a Mesh Collider holds use the collider's Material: give those slots one of the "
+                    "materials already used, or split the mesh into more colliders.";
     }
     return list;
 }
@@ -257,7 +286,11 @@ JPH::ShapeRefC JoltShapeBuilder::buildMeshShape(const std::vector<Vector3>& vert
     const bool withParts = slotMaterials && triangleSlots &&
                            std::any_of(slotMaterials->begin(), slotMaterials->end(), [](const JPH::PhysicsMaterial* part){ return part != nullptr; });
     if (withParts){
-        parts = partMaterialList(material, *slotMaterials, slotIndex);
+        std::string overflow;
+        parts = partMaterialList(material, *slotMaterials, slotIndex, MESH_MATERIALS_MAX, &overflow);
+        if (!overflow.empty()){
+            Log::error("Mesh Collider: %s", overflow.c_str());
+        }
     }
 
     JPH::IndexedTriangleList jindices;
@@ -370,7 +403,11 @@ JPH::ShapeRefC JoltShapeBuilder::buildHeightFieldShape(Scene* scene, TerrainComp
         std::vector<uint8_t> layerIndex;
         shape_settings.mMaterials = partMaterialList(material, *layerMaterials, layerIndex);
         std::vector<int> layers;
-        PhysicsSurfaces::cellLayers(terrain, scale, samplesSize, 0, 0, samplesSize - 1, samplesSize - 1, layers);
+        if (!PhysicsSurfaces::cellLayers(terrain, scale, samplesSize, 0, 0, samplesSize - 1, samplesSize - 1, layers)){
+            // the blend maps are still loading: the squares take their layers once they are in
+            Log::warn("Terrain collider: the blend maps have no pixels yet, its layers' physics materials apply once they load");
+            markTerrainLayerMaterials(terrain);
+        }
         shape_settings.mMaterialIndices.resize(layers.size());
         for (size_t cell = 0; cell < layers.size(); cell++){
             const int layer = layers[cell];

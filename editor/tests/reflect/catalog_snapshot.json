@@ -3129,7 +3129,7 @@
     ],
     "surfaceLayers": [
      15,
-     67108864,
+     576460752370532352,
      true
     ],
     "terrainSize": [
@@ -3486,7 +3486,7 @@
     ],
     "surfaceLayers": [
      15,
-     67108864,
+     576460752370532352,
      true
     ],
     "surfaceLayers[].cliffProjection": [
@@ -3556,7 +3556,7 @@
     ],
     "surfaceLayers[].physicsMaterial": [
      1,
-     0,
+     576460752303423488,
      true
     ],
     "surfaceLayers[].roughnessFactor": [
@@ -24105,7 +24105,7 @@
     ],
     "materialSlots[].layer.physicsMaterial": [
      1,
-     0,
+     576460752303423488,
      true
     ],
     "materialSlots[].layer.roughnessFactor": [
@@ -36752,7 +36752,7 @@
    ],
    "surfaceLayers": [
     15,
-    67108864,
+    576460752370532352,
     true
    ],
    "surfaceLayers[N].cliffProjection": [
@@ -36822,7 +36822,7 @@
    ],
    "surfaceLayers[N].physicsMaterial": [
     1,
-    0,
+    576460752303423488,
     true
    ],
    "surfaceLayers[N].roughnessFactor": [
