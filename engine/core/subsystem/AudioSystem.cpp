@@ -837,10 +837,12 @@ namespace {
 
     // The source's occlusion this frame: a ray every OCCLUSION_PERIOD (staggered by entity) when the
     // listener hears it at `position` (null: not placed, it opens), the amount smoothed toward its
-    // answer, and what that makes of its voices. True when its gain changed.
-    bool updateOcclusion(Scene* scene, AudioSourceComponent& audio, Entity entity, const Vector3* position, const ListenerView& view, double dt) {
+    // answer, and what that makes of its voices. True when its gain changed. `starting`: it has no voice
+    // yet, its first ray is where its sound starts. `rays` counts the rays.
+    bool updateOcclusion(Scene* scene, AudioSourceComponent& audio, Entity entity, const Vector3* position, const ListenerView& view, double dt,
+                         bool starting, uint64_t& rays) {
         if (position && view.hasListener) {
-            // a wait below 0: no ray yet
+            // a wait below 0: no ray yet (it never sounded, or it has been silent)
             const bool first = audio.occlusionWait < 0.0;
             if (!first) audio.occlusionWait -= std::max(0.0, dt);
             if (first || audio.occlusionWait <= 0.0) {
@@ -852,7 +854,10 @@ namespace {
                 }
                 if (view.listenerScene == scene) ignore.push_back(view.listenerEntity);
                 audio.occlusionTarget = occludedBetween(scene, view.listener.position, *position, ignore) ? 1.0f : 0.0f;
+                rays++;
                 audio.occlusionWait = first ? OCCLUSION_PERIOD * (double)(entity % 10) / 10.0 : OCCLUSION_PERIOD;
+                // a source behind a wall is muffled from its first sample, not faded in from open
+                if (first && starting) audio.occlusionAmount = audio.occlusionTarget;
             }
         } else {
             audio.occlusionTarget = 0.0f;
@@ -1700,6 +1705,22 @@ void AudioSystem::applySoundPause() {
                 voice.paused = pause;
             }
         }
+#if JASPERENGINE_SOUND_LAYER
+        // Audio.play's voices too: a paused system's update does not reach updateFreeVoices, so they
+        // went on sounding through the editor's Pause
+        std::lock_guard<std::recursive_mutex> lock(freeMutex());
+        const bool held = paused || !schedulerEnabled || listenerPaused;
+        for (FreePlay& play : freePlays()) {
+            if (!play.used || play.owner != this || play.waiting) continue;
+            const bool pause = held || play.paused;
+            if (pause == play.appliedPause) continue;
+            for (const FreeVoice& voice : play.voices) {
+                getSoloud().setPause(voice.handle, pause);
+                pauseVoiceLine(voice.handle, pause);
+            }
+            play.appliedPause = pause;
+        }
+#endif
     }
 }
 
@@ -1799,6 +1820,7 @@ float AudioSystem::getGlobalVolume(){
 // ---------------------------------------------------------------- voices
 
 const std::string& AudioSystem::resolveGroup(AudioSourceComponent& audio, Entity entity){
+    groupResolves++;
     // the id first (a renamed group keeps its sources), unless the name says another group
     // that exists; then the name; then Master (spec A3)
     std::string id;
@@ -2701,14 +2723,18 @@ void AudioSystem::update(double dt){
             events.push_back({entity, audio.loadEventOk ? EventLoaded : EventLoadFailed});
         }
 
+        const bool active = audio.enabled && scene->isEntityActiveInHierarchy(entity);
         // only what a source needs is subscribed; a scene without flags pays this one test
         if ((audio.playOn | audio.boundPlayOn) != 0) {
-            const uint32_t desired = audio.enabled && scene->isEntityActiveInHierarchy(entity) ? (audio.playOn & AudioPlayOn_All) : 0u;
+            const uint32_t desired = active ? (audio.playOn & AudioPlayOn_All) : 0u;
             neededPlayOn |= desired;
             syncUiTriggers(audio, entity, desired);
         }
-        Signature signature = scene->getSignature(entity);
-        const bool hasTransform = signature.test(scene->getComponentId<Transform>());
+        // A source with no sound (never played, ended, stopped, disabled) is not placed, panned,
+        // occluded or routed: those cost per source per frame, and a play places it again that frame
+        // (a Unity report: 500 ended sources on a mixer group kept costing until disabled)
+        const bool voiced = audio.handle != 0 || !audio.mainLayers.empty() || !audio.oneShots.empty();
+        const bool sounding = active && (voiced || !audio.pendingOneShots.empty() || audio.startTrigger || audio.state != AudioSourceState::Stopped);
         // Spatial Blend (S97 REQ-18): 0 plays 2D; 1 through SoLoud's 3D, as before it existed; between
         // them a 2D voice the engine attenuates and pans (D7). Without a Transform it is 2D.
         const float blend = std::isfinite(audio.spatialBlend) ? std::clamp(audio.spatialBlend, 0.0f, 1.0f) : 1.0f;
@@ -2716,16 +2742,17 @@ void AudioSystem::update(double dt){
         // where the listener hears it (its world position, or mapped from a layer's camera)
         bool placed = false;
         Vector3 worldPosition = Vector3(0, 0, 0);
-        if (hasListener && blend > 0.0f && hasTransform){
-            Transform& transform = scene->getComponent<Transform>(entity);
-
-            placed = true;
-            worldPosition = heard(transform.worldPosition);
-        }else if (hasListener && blend > 0.0f && audio.timelineTarget != NULL_ENTITY && audio.attenuationModel != AudioSourceAttenuation::NO_ATTENUATION){
-            // an audio action with 3D settings and no Transform: at its animation's target (S40 R17)
-            if (Transform* target = scene->isEntityCreated(audio.timelineTarget) ? scene->findComponent<Transform>(audio.timelineTarget) : nullptr){
+        if (sounding && hasListener && blend > 0.0f) {
+            spatialVisits++;
+            if (Transform* transform = scene->findComponent<Transform>(entity)) {
                 placed = true;
-                worldPosition = heard(target->worldPosition);
+                worldPosition = heard(transform->worldPosition);
+            } else if (audio.timelineTarget != NULL_ENTITY && audio.attenuationModel != AudioSourceAttenuation::NO_ATTENUATION) {
+                // an audio action with 3D settings and no Transform: at its animation's target (S40 R17)
+                if (Transform* target = scene->isEntityCreated(audio.timelineTarget) ? scene->findComponent<Transform>(audio.timelineTarget) : nullptr){
+                    placed = true;
+                    worldPosition = heard(target->worldPosition);
+                }
             }
         }
         const bool use3DAudio = placed && blend >= 1.0f;
@@ -2747,9 +2774,11 @@ void AudioSystem::update(double dt){
         }
         // the voices take the new gain with the volume, and the new pan below
         if (audio.blended != wasBlended || audio.blendGain != gainBefore) audio.lastVolumeApplied = -1;
-        // occlusion (S104): a mapped layer's sources are not where the ray would go
-        if (audio.occlusion) {
-            if (updateOcclusion(scene, audio, entity, placed && !view.mapped ? &worldPosition : nullptr, view, unscaledDt)) audio.lastVolumeApplied = -1;
+        // occlusion (S104): a mapped layer's sources are not where the ray would go; a silent source
+        // casts no ray and opens, its next sound starts from a ray of its own first frame
+        if (audio.occlusion && sounding) {
+            if (updateOcclusion(scene, audio, entity, placed && !view.mapped ? &worldPosition : nullptr, view, unscaledDt, !voiced, occlusionRays))
+                audio.lastVolumeApplied = -1;
         } else if (audio.occlusionGain != 1.0f || audio.occlusionWait >= 0.0) {
             audio.occlusionAmount = 0.0f;
             audio.occlusionTarget = 0.0f;
@@ -2787,7 +2816,7 @@ void AudioSystem::update(double dt){
 
         // Unity: disabling an Audio Source or its GameObject stops it and a play request
         // is ignored. A source left Playing starts over on reactivation (play on awake).
-        if (!audio.enabled || !scene->isEntityActiveInHierarchy(entity)) {
+        if (!active) {
             if (audio.handle != 0 || !audio.oneShots.empty() || !audio.pendingOneShots.empty()) {
                 const StopReason disabled("disabled");
                 stopVoices(audio);
@@ -2804,8 +2833,8 @@ void AudioSystem::update(double dt){
             continue;
         }
 
-        // its velocity (units a second) from where it was last frame, tracked while it is silent
-        // too: a one-shot or a play of a moving source starts at its speed
+        // its velocity (units a second) from where it was last frame while it sounds; a sound
+        // starts still (where it was while silent is no speed: a teleport, a long wait)
         Vector3 velocity(0, 0, 0);
         bool moved = false;
         if (use3DAudio) {
@@ -2819,8 +2848,12 @@ void AudioSystem::update(double dt){
             audio.positionTracked = false;
         }
 
-        const std::string groupBefore = audio.resolvedGroup;
-        resolveGroup(audio, entity);
+        // the group follows the mixer and outputGroup while it sounds, and is found again at a play
+        std::string groupBefore;
+        if (sounding) {
+            groupBefore = audio.resolvedGroup;
+            resolveGroup(audio, entity);
+        }
 
         // a voice that ended by itself (or was stolen): Stopped, onStop (spec A15); a layered
         // event's when none of its voices is left (R10)
@@ -2981,7 +3014,7 @@ void AudioSystem::update(double dt){
         if (audio.effectRuntime) SourceEffects::update(audio, dt, unscaledDt);
 
         // the group changed (the mixer was edited, outputGroup set): the voices move to its bus
-        if (inited && groupBefore != audio.resolvedGroup) {
+        if (inited && sounding && groupBefore != audio.resolvedGroup) {
             if (SoLoud::Bus* bus = AudioMixer::getBus(audio.resolvedGroup)) {
                 // (an event with its own output group stays on it)
                 auto follows = [](const std::shared_ptr<const SoundEventDef>& def) {
@@ -3381,6 +3414,8 @@ void AudioSystem::playTrigger(const TriggerEvent& event, Entity entity){
     if (event.speed >= 0.0f) {
         pending.impactSpeed = event.speed;
         if (event.speed < audio->minImpactSpeed) {
+            // (a silent source's group is found at its plays)
+            resolveGroup(*audio, entity);
             const SoundEventAsset* asset = eventMode ? SoundEventLibrary::find(name) : nullptr;
             logReject("impact_gate", entity, eventMode ? "" : name, asset, eventMode ? name : "", "one_shot", "trigger", pending.trigger,
                       event.speed, audio->priority, audio->resolvedGroup);

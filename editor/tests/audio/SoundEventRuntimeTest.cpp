@@ -888,6 +888,24 @@ TEST_F(SoundEventRuntimeTest, HandlePauseResume) {
     EXPECT_FALSE(AudioSystem::getSoloud().getPause(voice));
 }
 
+// Owner decision 2026-12-08: the editor's Pause (the scene's AudioSystem paused) holds Audio.play's
+// voices with the scene's other sounds; they kept sounding, unlike the sources' one-shots
+TEST_F(SoundEventRuntimeTest, AudioPlayVoicesPauseWithTheScenesAudio) {
+    SoundHandle handle = Audio::play("c0.wav");
+    step();
+    ASSERT_EQ(starts().size(), 1u);
+    const unsigned int voice = starts()[0].handle;
+    AudioSystem& system = *scene->getSystem<AudioSystem>();
+    system.setPaused(true);
+    step();
+    EXPECT_TRUE(AudioSystem::getSoloud().getPause(voice)) << "a paused scene's free voice holds";
+    EXPECT_TRUE(handle.isValid());
+    system.setPaused(false);
+    step();
+    EXPECT_FALSE(AudioSystem::getSoloud().getPause(voice)) << "and plays on when the scene does";
+    EXPECT_TRUE(handle.isPlaying());
+}
+
 TEST_F(SoundEventRuntimeTest, HandleFadeOutStopsOrPausesAndPutsTheVolumeBack) {
     writeSoundEventTone(root / "assets" / "long.wav", 3.0);
     SoundHandle stopped = Audio::play("long.wav");

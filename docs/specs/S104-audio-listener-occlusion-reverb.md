@@ -133,6 +133,10 @@ lists), the reflection fixtures (catalog snapshot, AllComponents scenes).
 
 ## Deviations
 
+- R4 holds while the source sounds (a voice, or a play or one-shot starting that frame). A silent or
+  disabled source casts no ray and its amount opens; the first frame of its next sound casts one and
+  starts at its answer instead of fading in from open (owner request 2026-12-09: a source that does
+  not play costs nothing per frame).
 - **Scene view gizmos for Audio Reverb Zones are in, from `ambience-zones.md`** (R20, D9), reversing §2's out-of-scope
   line: the Ambience Zone gizmo code draws a selected Reverb Zone's `minDistance` and `maxDistance` spheres with handles
   that set them, one undo step a drag, at the cost of a table row.
