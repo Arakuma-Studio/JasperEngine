@@ -30,7 +30,8 @@ namespace jasperengine::LuaValueSummary {
     JASPERENGINE_API std::string describe(lua_State* L, int index, const Limits& limits = Limits());
 
     // `Class (Name #id)` when the value at `index` is a script instance (a table with the engine's
-    // scene and entity fields), else ""; scene and entity get its GameObject when not null
+    // scene and entity fields), else ""; scene and entity get its GameObject when not null. A
+    // released instance is `Class (released #id)`: its scene is never read (it may be deleted)
     JASPERENGINE_API std::string instanceName(lua_State* L, int index, void** scene = nullptr, int64_t* entity = nullptr);
 
 }

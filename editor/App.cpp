@@ -4620,6 +4620,11 @@ void editor::App::engineRender(){
         for (SceneProject& scene : project.getScenes()) {
             if (scene.playState == ScenePlayState::PLAYING) project.pause(scene.id);
         }
+    } else if (PlayBreak::pausedBy()) {
+        // once Play runs on (Resume, Step, Stop), the pause it caused is over
+        bool paused = false;
+        for (const SceneProject& scene : project.getScenes()) paused = paused || scene.playState == ScenePlayState::PAUSED;
+        if (!paused) PlayBreak::clearPausedBy();
     }
     // the thumbnails wait while a take records: their preview scenes and the shaders they make
     // would keep its frames from settling (a large project's first open makes them for minutes)

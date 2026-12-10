@@ -1229,6 +1229,8 @@ namespace jasperengine::editor{
         TitleArtProjectSettings titleArtSettings;
         // applyDebugSettingsForPlay ran for the running Play (until it stops): changes apply live
         mutable bool debugSettingsInPlay = false;
+        // Log Events turned the events category on at this Play's start (the stop turns it back off)
+        mutable bool eventsTurnedOnForPlay = false;
         TerrainEditorSettings terrainEditorSettings;
         uint64_t terrainEditorSettingsGeneration = 1;
         TextureProjectSettings textureSettings;

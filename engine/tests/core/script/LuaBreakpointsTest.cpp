@@ -5,7 +5,11 @@
 // AC14, AC17): a hit's snapshot, conditions, hit counts, logpoints, coroutines, lines with code,
 // Debug.breakPlay() and the pause request, no hook without a breakpoint, and the line hook's cost.
 
+#include "Scene.h"
+#include "debug/EventTrace.h"
 #include "debug/PlayBreak.h"
+#include "log/LogSink.h"
+#include "log/Logger.h"
 #include "script/LuaBinding.h"
 #include "script/LuaBreakpoints.h"
 #include "script/LuaHooks.h"
@@ -13,13 +17,16 @@
 #include "LogCapture.h"
 
 #include "lua.hpp"
+#include "LuaBridge.h"
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace LuaBreakpointsTest_cpp {
 
@@ -41,6 +48,23 @@ namespace {
         "mover = setmetatable({x = 1, name = 'm'}, {__index = Mover})\n"  // 10
         "function moverLoop() while true do mover:step(0.5) coroutine.yield() end end\n";  // 11
 
+    // the `lua` records with their source, as the Console gets them (R38: a hit's line opens the file)
+    struct SourcedRecord {
+        std::string text;
+        std::string file;
+        uint32_t line = 0;
+    };
+    class BreakpointSourceSink : public LogSink {
+    public:
+        std::vector<SourcedRecord>* out;
+        explicit BreakpointSourceSink(std::vector<SourcedRecord>* out): out(out) {}
+        void write(const LogRecord& record) override {
+            if (record.category == &logCategoryLua()) out->push_back({std::string(record.text), std::string(record.file), record.line});
+        }
+        Delivery delivery() const override { return Delivery::Inline; }
+        const char* name() const override { return "test-breakpoint-source"; }
+    };
+
     LuaBreakpoint at(uint32_t id, int line) {
         LuaBreakpoint breakpoint;
         breakpoint.id = id;
@@ -59,6 +83,7 @@ namespace {
             ASSERT_NE(L, nullptr);
             LuaBreakpoints::set({});
             LuaBreakpoints::clearHits();
+            LuaBreakpoints::setActive(true);
             PlayBreak::setEnabled(true);
             PlayBreak::take();
             ASSERT_EQ(load(SCRIPT), "");
@@ -67,6 +92,7 @@ namespace {
         void TearDown() override {
             LuaBreakpoints::set({});
             LuaBreakpoints::clearHits();
+            LuaBreakpoints::setActive(false);
             PlayBreak::setEnabled(false);
             run("mover, moverLoop, moverCo = nil, nil, nil; collectgarbage()");
         }
@@ -101,18 +127,72 @@ namespace {
 
 TEST_F(LuaBreakpointsTest, NoBreakpointNoHook) {
     EXPECT_FALSE(LuaHooks::armed(LuaHooks::Client::Breakpoints));
+    EXPECT_EQ(lua_gethook(L), nullptr);
     LuaBreakpoints::set({at(1, 5)});
     EXPECT_TRUE(LuaHooks::armed(LuaHooks::Client::Breakpoints));
     LuaBreakpoint disabled = at(1, 5);
     disabled.enabled = false;
     LuaBreakpoints::set({disabled});
     EXPECT_FALSE(LuaHooks::armed(LuaHooks::Client::Breakpoints));
+    EXPECT_EQ(lua_gethook(L), nullptr);
+}
+
+// review finding 7: outside the editor's Play (Edit mode) breakpoints arm nothing and never hit
+TEST_F(LuaBreakpointsTest, NotActiveNoHookAndNoHit) {
+    LuaBreakpoints::setActive(false);
+    LuaBreakpoints::set({at(1, 6)});
+    EXPECT_FALSE(LuaHooks::armed(LuaHooks::Client::Breakpoints));
+    EXPECT_EQ(lua_gethook(L), nullptr);
+    ASSERT_EQ(run("mover:step(0.5)"), "");
+    EXPECT_EQ(LuaBreakpoints::hitTotal(), 0u);
+    LuaBreakpoints::setActive(true);
+    EXPECT_TRUE(LuaHooks::armed(LuaHooks::Client::Breakpoints));
+    ASSERT_EQ(run("mover:step(0.5)"), "");
+    EXPECT_EQ(LuaBreakpoints::hitTotal(), 1u);
+}
+
+// review finding 4: a condition runs under an instruction budget; one that loops or fails turns its
+// breakpoint off with the reason, and the game goes on
+TEST_F(LuaBreakpointsTest, AConditionThatLoopsOrFailsTurnsTheBreakpointOff) {
+    LogCapture log;
+    LuaBreakpoint looping = at(1, 5);
+    looping.condition = "(function() while true do end end)()";
+    LuaBreakpoint failing = at(2, 6);
+    failing.condition = "nil + dt";
+    LuaBreakpoints::set({looping, failing});
+    ASSERT_EQ(run("mover:step(0.5)"), "");
+    EXPECT_EQ(LuaBreakpoints::hitTotal(), 0u);
+    EXPECT_NE(LuaBreakpoints::disabledReason(1).find("ran past 1000000 instructions"), std::string::npos)
+        << LuaBreakpoints::disabledReason(1);
+    EXPECT_NE(LuaBreakpoints::disabledReason(2).find("its condition failed"), std::string::npos) << LuaBreakpoints::disabledReason(2);
+    ASSERT_EQ(LuaBreakpoints::list().size(), 2u);
+    EXPECT_FALSE(LuaBreakpoints::list()[0].enabled);
+    EXPECT_FALSE(LuaBreakpoints::list()[1].enabled);
+    EXPECT_FALSE(LuaHooks::armed(LuaHooks::Client::Breakpoints)) << "none left enabled";
+    EXPECT_EQ(log.count(D_LOG_WARN, "turned off"), 2u);
+    // handed back unchanged by the editor, they stay off
+    LuaBreakpoints::set({looping, failing});
+    EXPECT_FALSE(LuaBreakpoints::disabledReason(1).empty());
+    // the state is usable, conditions still work after a reset
+    LuaBreakpoint fine = at(3, 6);
+    fine.condition = "self.x > 0";
+    LuaBreakpoints::set({fine});
+    ASSERT_EQ(run("mover:step(0.5)"), "");
+    EXPECT_EQ(LuaBreakpoints::hitTotal(), 1u);
 }
 
 TEST_F(LuaBreakpointsTest, AHitRecordsItsSnapshotAndAsksForThePause) {
     LogCapture log;
+    std::vector<SourcedRecord> sourced;
+    const Logger::SinkId sink = Logger::addSink(std::make_unique<BreakpointSourceSink>(&sourced));
     LuaBreakpoints::set({at(1, 6)});
     ASSERT_EQ(run("mover:step(0.5)"), "");
+    Logger::removeSink(sink);
+    bool attached = false;
+    for (const SourcedRecord& record : sourced) {
+        attached = attached || (record.text.rfind("Breakpoint hit at", 0) == 0 && record.file == "scripts/Mover.lua" && record.line == 6);
+    }
+    EXPECT_TRUE(attached) << "the hit's Console line carries scripts/Mover.lua:6 (click-to-source)";
     const std::vector<LuaBreakpointHit> hits = LuaBreakpoints::recentHits(10);
     ASSERT_EQ(hits.size(), 1u);
     const LuaBreakpointHit& hit = hits[0];
@@ -132,6 +212,31 @@ TEST_F(LuaBreakpointsTest, AHitRecordsItsSnapshotAndAsksForThePause) {
     EXPECT_EQ(reason, "breakpoint scripts/Mover.lua:6");
     EXPECT_EQ(log.count(D_LOG_WARN, "Breakpoint hit at scripts/Mover.lua:6 in step (hit 1)"), 1u);
     EXPECT_EQ(LuaBreakpoints::hitsOf(1), 1u);
+}
+
+// review finding 3: a hit in a script released with its scene (the scene unloaded meanwhile), with
+// the events trace on: the snapshot names the instance without reading the scene, and the pending
+// pause is taken after the scene is gone
+TEST_F(LuaBreakpointsTest, AHitInAScriptWhoseSceneIsGoneNeverReadsIt) {
+    EventTrace::setLogging(true);
+    {
+        auto gone = std::make_unique<Scene>();
+        luabridge::setGlobal(L, gone.get(), "goneScene");
+        ASSERT_EQ(run("boss = {__name = 'Boss', scene = goneScene, entity = 4, __released = true}\n"
+                      "mover.__name, mover.scene, mover.entity, mover.__released = 'Mover', goneScene, 3, true\n"
+                      "mover.target = boss\n"
+                      "goneScene = nil"), "");
+    }
+    // the Scene is deleted: nothing below may touch it (ASan reports a read)
+    LuaBreakpoints::set({at(1, 6)});
+    ASSERT_EQ(run("mover:step(0.5)"), "");
+    const std::vector<LuaBreakpointHit> hits = LuaBreakpoints::recentHits(10);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(valueOf(hits[0].locals, "self"), "Mover (released #3)");
+    EXPECT_EQ(valueOf(hits[0].selfFields, "target"), "Boss (released #4)");
+    EXPECT_TRUE(PlayBreak::take());
+    EventTrace::setLogging(false);
+    run("boss = nil");
 }
 
 TEST_F(LuaBreakpointsTest, AFalseConditionSkipsTheHit) {
@@ -235,9 +340,8 @@ TEST_F(LuaBreakpointsBench, AnUnrelatedBreakpointCostsLittle) {
     LuaBreakpoints::set({other});
     const double one = measure();
     std::printf("[bench] 10^6 Lua lines: %.2f ms without a breakpoint, %.2f ms with one elsewhere (x%.2f)\n", none, one, one / none);
-    if (const double slack = testsupport::perfSlack(); slack > 0.0) {
-        EXPECT_LE(one, 4.0 * none * slack);
-    }
+    // a ratio of two runs on one machine, not a wall-clock budget: checked on every run (R33)
+    EXPECT_LE(one / none, 4.0) << "a breakpoint in another file must cost at most 4x";
     run("benchLoop = nil");
 }
 

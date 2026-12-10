@@ -183,6 +183,13 @@ std::string LuaValueSummary::instanceName(lua_State* L, int index, void** scene,
     if (!hasEntity || !owner) return "";
     std::string className = summaryRawString(L, index, "__name");
     if (className.empty()) className = "Script";
+    // released (its GameObject destroyed, its scene unloaded): the scene it names may be gone, so
+    // it is never read (review finding 3)
+    lua_pushstring(L, "__released");
+    lua_rawget(L, index);
+    const bool released = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    if (released) return className + " (released #" + std::to_string(id) + ")";
     if (scene) *scene = owner;
     if (entity) *entity = id;
     std::string name;

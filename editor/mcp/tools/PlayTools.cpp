@@ -82,6 +82,7 @@
 #include "script/LuaHooks.h"
 #include "script/ScriptScheduler.h"
 #include "script/LuaBreakpoints.h"
+#include "debug/PlayBreak.h"
 #include "util/Scheduler.h"
 #include "script/ScriptRuntime.h"
 #include "manager/SceneManager.h"
@@ -2254,14 +2255,20 @@ void getPlayStateTool(const CallPtr& call) {
         if (!s.current.crash.empty()) text += " CRASHED: " + s.current.crash;
         text += " Script coroutines: " + std::to_string(data.value("coroutines", 0)) + ", timers: " +
                 std::to_string(data.value("timers", 0)) + ".";
-        // paused by a breakpoint or Debug.breakPlay() (script-debugging R42)
-        if (data.contains("breakpoint_hits") && data.value("state", std::string()) == "paused") {
-            const Json& last = data["breakpoint_hits"].back();
-            const std::string where = last.value("file", std::string()) + ":" + std::to_string(last.value("line", 0));
-            text += " Paused after a " + std::string(last.value("kind", std::string()) == "break_play" ? "Debug.breakPlay()" : "breakpoint") +
-                    " at " + where + ".";
-            data["next"] = "breakpoint_hits[-1] holds the locals, upvalues, self and traceback at " + where +
-                           " (as of that line; the frame ran on). play {action: \"resume\"} goes on, {action: \"step\"} runs one frame.";
+        // paused by a breakpoint or Debug.breakPlay() (script-debugging R42): only the pause a hit
+        // asked for, not a Pause after one
+        std::string pauseReason;
+        uint64_t pauseHit = 0;
+        if (data.value("state", std::string()) == "paused" && PlayBreak::pausedBy(&pauseReason, &pauseHit)) {
+            text += " Paused by " + pauseReason + ".";
+            Json pause = {{"reason", pauseReason}};
+            if (pauseHit) pause["hit"] = pauseHit;
+            data["paused_by"] = pause;
+            if (pauseHit) {
+                data["next"] = "breakpoint_hits (id " + std::to_string(pauseHit) + ") holds the locals, upvalues, self and traceback "
+                               "at that line (as of that line; the frame ran on). play {action: \"resume\"} goes on, "
+                               "{action: \"step\"} runs one frame.";
+            }
         }
     } else if (s.last.serial != 0) {
         text += " Last session: " + sessionSummaryText(s.last);

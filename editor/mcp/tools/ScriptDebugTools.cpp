@@ -70,7 +70,7 @@ Json shapeJson(SceneProject* sceneProject, const DebugShape& shape) {
     if (shape.lifetime == DebugShapeLifetime::Timed) {
         item["remaining"] = std::round(DebugDraw::remaining(shape) * 1000.0) / 1000.0;
     } else {
-        item["remaining"] = shape.lifetime == DebugShapeLifetime::Step ? "step" : "scene";
+        item["remaining"] = shape.lifetime == DebugShapeLifetime::Step ? "step" : shape.lifetime == DebugShapeLifetime::Frame ? "frame" : "scene";
     }
     if (shape.source) {
         std::string file = DebugDraw::sourceName(shape.source);
@@ -110,8 +110,8 @@ void listDebugDrawsTool(const CallPtr& call) {
     text += ".";
     if (copies.empty()) {
         data["next"] = DebugDraw::isActive()
-            ? "No shape is live: a duration-0 shape lasts until the next fixed step. Give Debug.draw* a duration in seconds, or "
-              "pause (play {action: \"pause\"}) right after the frame that draws."
+            ? "No shape is live: a duration-0 shape lasts one frame (one fixed step when drawn in fixedUpdate). Give Debug.draw* "
+              "a duration in seconds, or pause (play {action: \"pause\"}) right after the frame that draws."
             : "Debug Draw is off for this Play: set_project_settings {values: {\"debug.draw\": \"development\"}} (or \"always\"); "
               "it applies at once.";
         text += " " + data["next"].get<std::string>();
@@ -128,6 +128,12 @@ Json breakpointJson(Project* project, const ScriptBreakpoint& breakpoint) {
     if (!breakpoint.condition.empty()) item["condition"] = breakpoint.condition;
     if (!breakpoint.logMessage.empty()) item["log_message"] = breakpoint.logMessage;
     if (breakpoint.hitCount > 0) item["hit_count"] = breakpoint.hitCount;
+    // the engine turned it off: its condition or a log expression failed or ran too long
+    const std::string off = LuaBreakpoints::disabledReason(breakpoint.id);
+    if (!off.empty()) {
+        item["enabled"] = false;
+        item["turned_off"] = off;
+    }
     return item;
 }
 
@@ -200,9 +206,14 @@ void editBreakpointsTool(const CallPtr& call) {
     Json data = {{"breakpoints", list}};
     if (!next.empty()) data["next"] = next;
     for (const Json& item : list) {
+        const std::string where = item["file"].get<std::string>() + ":" + std::to_string(item["line"].get<int>());
+        if (item.contains("turned_off")) {
+            data["next"] = where + " was turned off (" + item["turned_off"].get<std::string>() +
+                           "): set it again with a condition that returns quickly without errors.";
+            break;
+        }
         if (!item.value("verified", true)) {
-            data["next"] = item["file"].get<std::string>() + ":" + std::to_string(item["line"].get<int>()) +
-                           " has no code any more (the file changed): set it again on a line with code, or clear it.";
+            data["next"] = where + " lost its line (the file changed): set it again on a line with code, or clear it.";
             break;
         }
     }
@@ -218,8 +229,8 @@ void registerScriptDebugTools(McpRegistry& registry) {
         tool.group = "scripting";
         tool.title = "List Debug Draws";
         tool.description =
-            "The shapes scripts draw with Debug.draw* in a playing scene, newest first: kind, points, colour, time left, and the "
-            "Lua file and line that drew each. Checks a script's maths without a screenshot.";
+            "The Debug.draw* shapes of a playing scene, newest first, each with the Lua file and line that drew it. Checks a "
+            "script's maths without a screenshot.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"max_items", withDefault(integer("", 1, 500), 100)}
@@ -236,15 +247,15 @@ void registerScriptDebugTools(McpRegistry& registry) {
         tool.group = "scripting";
         tool.title = "Edit Breakpoints";
         tool.description =
-            "Lua breakpoints and logpoints (per user, not in the project): set one at a file and line with code (optional "
-            "condition, log_message, hit_count), clear, or list. A hit pauses Play after its frame; get_play_state has the hits.";
+            "Lua breakpoints and logpoints, per user: set one on a line with code, clear, or list. A hit pauses Play after its "
+            "frame; get_play_state has the hits.";
         tool.inputSchema = object({
             {"action", stringEnum("", {"set", "clear", "list"})},
             {"file", string("Project-relative .lua path.")},
-            {"line", integer("1-based.", 1, 1000000)},
-            {"condition", string("Lua expression; stops only when true.")},
-            {"log_message", string("A logpoint: logs this, {expr} evaluated, without pausing.")},
-            {"hit_count", integer("Acts from this hit on; 0 every hit.", 0, 1000000)},
+            {"line", integer("", 1, 1000000)},
+            {"condition", string("Lua expression; acts only when true.")},
+            {"log_message", string("Logs this, {expr} evaluated, without pausing.")},
+            {"hit_count", integer("Acts from this hit on.", 0, 1000000)},
             {"enabled", boolean("")}
         }, {"action"});
         tool.annotations.idempotent = true;

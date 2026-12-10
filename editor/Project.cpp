@@ -214,6 +214,7 @@
 #include "debug/DebugDraw.h"
 #include "debug/EventTrace.h"
 #include "debug/PlayBreak.h"
+#include "log/Logger.h"
 #include "util/ScriptBreakpoints.h"
 #include "script/LuaBreakpoints.h"
 #include "project/SceneFileIdentity.h"
@@ -4410,8 +4411,10 @@ void editor::Project::setDebugSettings(const DebugSettings& settings){
         DebugOverlay::updateSettings(debugSettings.toOverlaySettings(true));
         if (settings.draw != before.draw)
             DebugDraw::setActive(debugSettings.drawEnabled(true));
-        if (settings.logEvents != before.logEvents)
+        if (settings.logEvents != before.logEvents) {
             EventTrace::setLogging(debugSettings.logEvents);
+            eventsTurnedOnForPlay = debugSettings.logEvents;
+        }
     }
 }
 
@@ -4425,9 +4428,16 @@ void editor::Project::applyDebugSettingsForPlay() const{
     // trace from the first frame when Log Events is on (docs/specs/script-debugging.md R7, R16, R21)
     DebugDraw::setActive(debugSettings.drawEnabled(true));
     PlayBreak::setEnabled(true);
-    // the hits get_play_state lists are this Play's
+    // the hits get_play_state lists are this Play's; breakpoints watch the Lua of the Play only
     LuaBreakpoints::clearHits();
-    if (debugSettings.logEvents)
+    // the files as saved are what runs: their breakpoints follow their lines there
+    const ScriptBreakpoints::Roots roots = ScriptBreakpoints::rootsOf(this);
+    if (scriptBreakpoints->followFiles(roots)) scriptBreakpoints->apply(roots);
+    LuaBreakpoints::setActive(true);
+    // Log Events puts the category at Info for the Play, unless something already did (the
+    // Console's Events button, set_log_level): only then does the stop put it back
+    eventsTurnedOnForPlay = debugSettings.logEvents && Logger::categoryLevel(logCategoryEvents()) > LogLevel::Info;
+    if (eventsTurnedOnForPlay)
         EventTrace::setLogging(true);
     debugSettingsInPlay = true;
 }
@@ -12845,8 +12855,10 @@ void editor::Project::stop(uint32_t sceneId) {
             // Debug Draw never records in Edit mode (S106 D9); the shapes went with the played scenes
             DebugDraw::setActive(false);
             PlayBreak::setEnabled(false);
-            if (debugSettings.logEvents)
+            LuaBreakpoints::setActive(false);
+            if (eventsTurnedOnForPlay && Logger::categoryLevel(logCategoryEvents()) == LogLevel::Info)
                 EventTrace::setLogging(false);
+            eventsTurnedOnForPlay = false;
             debugSettingsInPlay = false;
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped
