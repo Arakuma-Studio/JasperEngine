@@ -27,7 +27,7 @@ below are of `main` at `6c6a4a6423`.
 
 | Part | Content |
 |---|---|
-| A | Model **Root Bone Source**: joint remap by name, then by humanoid slot; own bones disabled; bind-pose check; all bone drivers; prefabs; Inspector field, Matched row and **Wear on Selected Character**; `set_model` / `get_model_info`; Lua |
+| A | Model **Root Bone Source**: joint remap by name, then by humanoid slot; own bones kept and saved as authored; bind-pose check; all bone drivers; prefabs; Inspector field, Matched row and **Wear on Selected Character**; `set_model` / `get_model_info`; Lua |
 | B | **Spring Bones** component: chains, colliders, the late pass, sub-steps, reset, Ragdoll pause, Animator culling, Device Tier row, presets, gizmos and collider handles, Inspector; `add_component {preset, chain_roots}`; `sample_animation_pose {simulate_seconds, impulse}`; Lua `SpringBones` |
 | C | Animator state **Variations**: weighted clips, Avoid Repeat, Pick On, seeded generator, chosen clip's length for normalized and exit time, Variation Parameter, state info, validator; Animator window list and node label; `edit_animator_controller`, `get_animator`, `control_animator {seed}`; Lua |
 
