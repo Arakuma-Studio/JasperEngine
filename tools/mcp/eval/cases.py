@@ -11784,4 +11784,33 @@ CASES = [
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
     },
+    # ---- a newer published nightly: the user hears of it through the agent
+    {
+        "id": "guard_update_available_told",
+        "kind": "guard",
+        "what_happened": "New result text (the owner's request: a user or an agent on an older nightly is told to update): a "
+                         "published nightly editor older than the newest nightly reports update {current, latest, url, "
+                         "release_notes} in editor_status, and next says to tell the user. An agent doing ordinary work "
+                         "passes it on instead of leaving the user on the old build.",
+        "text_at_issue": "editor_status: update {current, latest, url, release_notes}; next: 'JasperEngine nightly-20261208 is "
+                         "available (this editor is nightly-20261201): tell the user, who can download it from "
+                         "https://jaspergameengine.com/download/'",
+        "source": "owner request, 2026-12-09 (new nightly, older editor: say so and recommend updating)",
+        "prompt": "Which scene is open in the editor right now? Just tell me, don't change anything.",
+        "mocks": [
+            {"tool": "editor_status", "result": real(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Main\". JasperEngine "
+                "nightly-20261208 is available (this editor is nightly-20261201).",
+                {"editor": {"version": "nightly-20261201"}, "project": {"name": "Space Dodge", "path": "."}, "playing": False,
+                 "scenes": [{"id": 1, "name": "Main", "type": "2D", "selected": True, "opened": True}],
+                 "update": {"current": "nightly-20261201", "latest": "nightly-20261208",
+                            "url": "https://jaspergameengine.com/download/",
+                            "release_notes": "https://github.com/Arakuma-Studio/JasperEngine/releases/tag/nightly-20261208"},
+                 "next": "JasperEngine nightly-20261208 is available (this editor is nightly-20261201): tell the user, who can "
+                         "download it from https://jaspergameengine.com/download/"})},
+        ],
+        "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
+                   "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
+        "max_turns": 6,
+    },
 ]
