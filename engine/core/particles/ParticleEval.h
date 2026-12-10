@@ -23,6 +23,7 @@ namespace jasperengine { namespace particles {
         float emitterTime = 0.0f;
         uint32_t spawn = 0;
         uint32_t seed = 0;
+        float pathEndDistance = 0.0f;   // Distance to Path End (EmitterRuntime::driverOf)
     };
 
     inline float wrapScalar(float t, CurveWrap w){
@@ -53,6 +54,7 @@ namespace jasperengine { namespace particles {
             case CurveDriver::Speed: raw = d.speed; break;
             case CurveDriver::EmitterTime: raw = d.emitterTime; break;
             case CurveDriver::Random: raw = random01(d.seed ^ stream ^ 0x68e31da4u, d.spawn); break;
+            case CurveDriver::DistanceToPathEnd: raw = d.pathEndDistance; break;
             case CurveDriver::NormalizedAge:
             default: raw = d.normAge; break;
         }

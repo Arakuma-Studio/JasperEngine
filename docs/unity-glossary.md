@@ -106,6 +106,9 @@ Projects made before the rename are migrated once with
 | `ParticleSystem.MinMaxCurve`, `MinMaxGradient`, `ParticleSystemCurveMode`, `ParticleSystemGradientMode` | `MinMaxCurve`, `MinMaxGradient`, `MinMaxCurveMode`, `MinMaxGradientMode` (Lua) |
 | none (Effekseer's easing of a value) | `MinMaxCurve` mode Ease: start, end and an `EaseType` preset (`MinMaxCurve.ease(start, end, EaseType.QUAD_OUT)`), stored as its curve |
 | none (Effekseer's Ring renderer) | Renderer Render Mode Ring (Outer and Inner Radius, Arc, Segments), drawn as a mesh particle |
+| `ParticleSystem.shape.skinnedMeshRenderer`, Shape `SkinnedMeshRenderer` (Emit from Vertex, Edge, Triangle) | the same names: Shape Skinned Mesh Renderer (Vertex or Triangle) and the component's Skinned Mesh Renderer GameObject; Follow Bone (Strength, Over Lifetime) keeps a particle on its birth bone |
+| none (a cap on live instances of an effect) | the effect's Max Instances, When Limited (Skip, Steal Oldest, Use Fallback) and Fallback Effect, as a Sound Event's instance limit |
+| none (a particle effect between two moving objects) | the Particle System's Path (the Visual Effect path binding: Endpoints between points or GameObjects, Spline) and the curve driver Distance to Path End |
 | none (Effekseer's trigger and "inherit position: always") | the effect's Triggers (`sendTrigger(name)`: Play, Pause, Stop, Stop and Clear) and a sub-emitter's Follow Parent (Rotation, Scale) |
 | DOTween's ease with an `AnimationCurve` (`SetEase(curve)`) | the Tween's Ease "Curve" (`EaseType.CURVE`, `TweenComponent.curve`, `tween.curve`) |
 | `LineRenderer.positionCount`, `SetPosition(index, position)`, `GetPosition`, `SetPositions`, `loop`, `useWorldSpace` (0-based indices, as Unity) | none (new): the engine had independent segments only (`addLine`, still there as `mode` Segments) |

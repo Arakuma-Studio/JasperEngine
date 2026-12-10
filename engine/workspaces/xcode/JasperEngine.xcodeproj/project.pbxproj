@@ -5414,10 +5414,7 @@
 		4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
 		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
 		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
-		4A534E5330B2E5C015E085D3 /* LightProbes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531CF8C55511BA6CAB /* LightProbes.cpp */; };
-		4A534E534DBFEE7A09D437F1 /* LightProbes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531CF8C55511BA6CAB /* LightProbes.cpp */; };
-		4A534E4745C5E00FD6041DC4 /* LightProbeGroupComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */; };
-		4A534E47A2095BC6AD6F2FE6 /* LightProbes.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47AC0FDF471F5607D8 /* LightProbes.h */; };
+		4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473A4F730A91B9435C /* RenderContext.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10303,9 +10300,7 @@
 		4A534E5313095A01F703BE22 /* VfxRender.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRender.cpp; sourceTree = "<group>"; };
 		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
 		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
-		4A534E531CF8C55511BA6CAB /* LightProbes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LightProbes.cpp; sourceTree = "<group>"; };
-		4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LightProbeGroupComponent.h; sourceTree = "<group>"; };
-		4A534E47AC0FDF471F5607D8 /* LightProbes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LightProbes.h; sourceTree = "<group>"; };
+		4A534E473A4F730A91B9435C /* RenderContext.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RenderContext.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12526,8 +12521,6 @@
 				4A534E4738FA32228C7618B0 /* LightPatterns.h */,
 				4A534E47B6A11218C86EAC6E /* LightPresets.h */,
 				4A534E475DD3B7018EE510A6 /* LightingTypes.h */,
-				4A534E531CF8C55511BA6CAB /* LightProbes.cpp */,
-				4A534E47AC0FDF471F5607D8 /* LightProbes.h */,
 			);
 			path = lighting;
 			sourceTree = "<group>";
@@ -12864,6 +12857,7 @@
 				4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */,
 				4A534E47030CA5E224EF3132 /* FogProfile.h */,
 				4A534E4731DF58B5F2623C02 /* FogResolve.h */,
+				4A534E473A4F730A91B9435C /* RenderContext.h */,
 			);
 			path = render;
 			sourceTree = "<group>";
@@ -12994,7 +12988,6 @@
 				4A534E47B2D3910DC390545F /* MapImportComponent.h */,
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
-				4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -18171,8 +18164,7 @@
 				4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */,
 				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
 				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
-				4A534E4745C5E00FD6041DC4 /* LightProbeGroupComponent.h in Headers */,
-				4A534E47A2095BC6AD6F2FE6 /* LightProbes.h in Headers */,
+				4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21031,7 +21023,6 @@
 				4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */,
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
-				4A534E534DBFEE7A09D437F1 /* LightProbes.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22181,7 +22172,6 @@
 				4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */,
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
-				4A534E5330B2E5C015E085D3 /* LightProbes.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

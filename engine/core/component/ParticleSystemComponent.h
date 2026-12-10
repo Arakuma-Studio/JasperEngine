@@ -11,6 +11,7 @@
 
 #include "Engine.h"
 #include "asset/AssetRef.h"
+#include "component/VisualEffectComponent.h"
 #include "math/Vector3.h"
 #include "math/Vector4.h"
 #include "particles/ParticleEffect.h"
@@ -83,6 +84,13 @@ namespace jasperengine{
         // GameObjects whose transforms are more collision planes (their up axis is the
         // normal), with the Collision module's Planes type
         std::vector<Entity> collisionPlanes;
+        // the path the effect's Path shape, Follow Path and Distance to Path End read: its own
+        // (Authored), two points or GameObjects (Endpoints), or a Spline GameObject; the Visual
+        // Effect binding, its path id unused (docs/specs/particle-limits-paths-skinned-shape.md R6)
+        VisualEffectPathBinding path;
+        // the Skinned Mesh Renderer shape's GameObject (its skinned Mesh, or the first in its
+        // children); none: this GameObject (R12, R13)
+        Entity skinnedMeshRenderer = NULL_ENTITY;
         // the old system's GameObject this one was migrated from (docs/specs/S94-rendering-anim-gaps.md
         // F2): an old script's ParticleSystem(scene, thatEntity) resolves to this system even
         // when that GameObject no longer has the action that named it

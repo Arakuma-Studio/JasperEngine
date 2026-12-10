@@ -1168,6 +1168,9 @@ namespace jasperengine::editor{
         void drawParticleExposedValues(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities,
                                        const particles::ParticleEffectDocument& document);
         void drawParticleCollisionPlanes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // the Path and the Skinned Mesh Renderer the effect reads (docs/specs/particle-limits-paths-skinned-shape.md R22, R23)
+        void drawParticleBindings(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities,
+                                  const particles::ParticleEffectDocument& document);
         void drawForceFieldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // a particle edit's undo step, merging until the edit ends (InspectorParticles.cpp)
         void pushParticleCommand(CommandHistory* history, Command* command, bool commit);

@@ -59,6 +59,7 @@ namespace jasperengine::editor {
         bool m_autosaveEnabled = true;
         int m_autosaveInterval = 60;
         bool m_networkOffline = false;
+        bool m_checkForUpdates = true;
         bool m_uncompressedTexturePreviews = false;
         bool m_htmlUiAutoImport = true;
         // Asset Pipeline (S05 R26)

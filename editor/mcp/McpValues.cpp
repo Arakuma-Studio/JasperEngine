@@ -410,6 +410,28 @@ long long integralValue(const Json& value) {
 
 using EnumOptions = McpValues::EnumOptions;
 
+// The paths below `prefix` where a component's encoding holds a rotation in another form than its
+// components by name (four numbers, a read {quat, euler})
+void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& node, const std::string& prefix,
+                               std::vector<std::string>& out) {
+    if (!node.IsMap()) return;
+    for (const reflect::FieldDesc& field : desc.fields) {
+        const YAML::Node value = node[field.yamlKey];
+        if (!value) continue;
+        const std::string path = prefix + field.name;
+        if (field.kind == reflect::Kind::Quat) {
+            const bool named = value.IsMap() && value.size() == 4 && value["x"] && value["y"] && value["z"] && value["w"];
+            if (!named) out.push_back(path);
+        } else if (field.kind == reflect::Kind::Struct && field.structDesc) {
+            customUnnamedRotations(*field.structDesc, value, path + ".", out);
+        } else if (field.kind == reflect::Kind::Array && field.structDesc && value.IsSequence()) {
+            for (size_t i = 0; i < value.size(); i++) {
+                customUnnamedRotations(*field.structDesc, value[i], path + "[" + std::to_string(i) + "].", out);
+            }
+        }
+    }
+}
+
 // The options of a component enum: its table's MCP tokens and labels, in the Inspector's order,
 // hidden values left out (docs/specs/S08-reflection.md R5); `mask` keeps the values a field offers
 const EnumOptions& tableOptions(const reflect::EnumDesc& desc, uint64_t mask = 0) {
@@ -4994,6 +5016,18 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                                     " (edit_terrain_details edits detail layers).";
                             return false;
                         }
+                    }
+                }
+                // the scene encoding names a rotation's components: another form there would be read as
+                // nothing (four numbers were [w, x, y, z] once, the tools' order is [x, y, z, w])
+                if (const reflect::ComponentDesc* desc = reflect::find(component)) {
+                    std::vector<std::string> unnamed;
+                    customUnnamedRotations(desc->body, value, "", unnamed);
+                    if (!unnamed.empty()) {
+                        error = componentLabel + "." + unnamed[0] + " on " + label + ": inside a list or a custom value a rotation "
+                                "is {\"x\":..,\"y\":..,\"z\":..,\"w\":..} by name (as get_entity detail=\"yaml\" shows it), not four numbers "
+                                "or {quat, euler}; set it alone as " + componentLabel + "." + unnamed[0] + " to pass [x,y,z,w] or {\"euler\":[x,y,z]}.";
+                        return false;
                     }
                 }
                 auto clip = std::make_shared<ComponentClip>();

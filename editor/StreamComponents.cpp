@@ -1826,7 +1826,7 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
     if (node["centerOfMass"]) body.centerOfMass = decodeVector3(node["centerOfMass"]);
     if (node["automaticInertiaTensor"]) body.automaticInertiaTensor = YamlNumbers::as<bool>(node["automaticInertiaTensor"]);
     if (node["inertiaTensor"]) body.inertiaTensor = decodeVector3(node["inertiaTensor"]);
-    if (node["inertiaTensorRotation"]) body.inertiaTensorRotation = decodeQuaternion(node["inertiaTensorRotation"]);
+    if (node["inertiaTensorRotation"]) body.inertiaTensorRotation = decodeQuaternion(node["inertiaTensorRotation"], body.inertiaTensorRotation);
     if (node["allowSleeping"]) body.allowSleeping = YamlNumbers::as<bool>(node["allowSleeping"]);
     if (node["collideKinematicVsNonDynamic"]) body.collideKinematicVsNonDynamic = YamlNumbers::as<bool>(node["collideKinematicVsNonDynamic"]);
     if (node["interpolation"]) body.interpolation = stringToRigidbodyInterpolation(node["interpolation"].as<std::string>());
@@ -1875,7 +1875,7 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
                     Log::warn("Rigidbody shape position after transform scale is too large (%.2f). Physics may be unstable.", physicsOffset);
                 }
             }
-            if (shapeNode["rotation"]) collider.rotation = decodeQuaternion(shapeNode["rotation"]);
+            if (shapeNode["rotation"]) collider.rotation = decodeQuaternion(shapeNode["rotation"], collider.rotation);
             if (shapeNode["width"]) collider.width = YamlNumbers::as<float>(shapeNode["width"]);
             if (shapeNode["height"]) collider.height = YamlNumbers::as<float>(shapeNode["height"]);
             if (shapeNode["depth"]) collider.depth = YamlNumbers::as<float>(shapeNode["depth"]);
@@ -2137,6 +2137,20 @@ YAML::Node editor::Stream::encodeParticleSystemComponent(const ParticleSystemCom
     }
     // written only for a migrated system: a file from before it stays as it was
     if (particles.legacyFrom != NULL_ENTITY) node["legacyFrom"] = particles.legacyFrom;
+    // the bindings (docs/specs/particle-limits-paths-skinned-shape.md R28), written only when set
+    if (particles.path != VisualEffectPathBinding()){
+        const VisualEffectPathBinding& path = particles.path;
+        YAML::Node binding;
+        static const char* const modes[] = {"authored", "endpoints", "spline"};
+        binding["mode"] = modes[std::min<size_t>((size_t)path.mode, 2)];
+        if (!(path.from == Vector3(0.0f, 0.0f, 0.0f))) binding["from"] = encodeVector3(path.from);
+        if (!(path.to == Vector3(0.0f, 0.0f, 0.0f))) binding["to"] = encodeVector3(path.to);
+        if (path.fromObject != NULL_ENTITY) binding["fromObject"] = path.fromObject;
+        if (path.toObject != NULL_ENTITY) binding["toObject"] = path.toObject;
+        if (path.spline != NULL_ENTITY) binding["spline"] = path.spline;
+        node["path"] = binding;
+    }
+    if (particles.skinnedMeshRenderer != NULL_ENTITY) node["skinnedMeshRenderer"] = particles.skinnedMeshRenderer;
     return node;
 }
 
@@ -2179,6 +2193,18 @@ ParticleSystemComponent editor::Stream::decodeParticleSystemComponent(const YAML
         for (const YAML::Node& plane : node["collisionPlanes"]) particles.collisionPlanes.push_back(YamlNumbers::as<Entity>(plane));
     }
     particles.legacyFrom = node["legacyFrom"] ? YamlNumbers::as<Entity>(node["legacyFrom"]) : NULL_ENTITY;
+    // absent: the defaults, over an old component too (they are written only when set)
+    particles.path = VisualEffectPathBinding();
+    if (const YAML::Node binding = node["path"]; binding && binding.IsMap()){
+        const std::string mode = binding["mode"] ? binding["mode"].as<std::string>() : std::string("authored");
+        particles.path.mode = mode == "endpoints" ? VisualEffectPathMode::Endpoints : mode == "spline" ? VisualEffectPathMode::Spline : VisualEffectPathMode::Authored;
+        if (binding["from"]) particles.path.from = decodeVector3(binding["from"]);
+        if (binding["to"]) particles.path.to = decodeVector3(binding["to"]);
+        if (binding["fromObject"]) particles.path.fromObject = YamlNumbers::as<Entity>(binding["fromObject"]);
+        if (binding["toObject"]) particles.path.toObject = YamlNumbers::as<Entity>(binding["toObject"]);
+        if (binding["spline"]) particles.path.spline = YamlNumbers::as<Entity>(binding["spline"]);
+    }
+    particles.skinnedMeshRenderer = node["skinnedMeshRenderer"] ? YamlNumbers::as<Entity>(node["skinnedMeshRenderer"]) : NULL_ENTITY;
     particles.needReload = true;
     return particles;
 }
@@ -2328,16 +2354,16 @@ LegacyParticleSystem editor::Stream::decodeLegacyParticleSystem(const YAML::Node
     }
     if (node["rotationInitializer"]) {
         const YAML::Node& n = node["rotationInitializer"];
-        if (n["minRotation"]) particles.rotationInitializer.minRotation = decodeQuaternion(n["minRotation"]);
-        if (n["maxRotation"]) particles.rotationInitializer.maxRotation = decodeQuaternion(n["maxRotation"]);
+        decodeQuaternionWXYZ(n["minRotation"], particles.rotationInitializer.minRotation);
+        decodeQuaternionWXYZ(n["maxRotation"], particles.rotationInitializer.maxRotation);
         if (n["shortestPath"]) particles.rotationInitializer.shortestPath = YamlNumbers::as<bool>(n["shortestPath"]);
     }
     if (node["rotationModifier"]) {
         const YAML::Node& n = node["rotationModifier"];
         if (n["fromTime"]) particles.rotationModifier.fromTime = YamlNumbers::as<float>(n["fromTime"]);
         if (n["toTime"]) particles.rotationModifier.toTime = YamlNumbers::as<float>(n["toTime"]);
-        if (n["fromRotation"]) particles.rotationModifier.fromRotation = decodeQuaternion(n["fromRotation"]);
-        if (n["toRotation"]) particles.rotationModifier.toRotation = decodeQuaternion(n["toRotation"]);
+        decodeQuaternionWXYZ(n["fromRotation"], particles.rotationModifier.fromRotation);
+        decodeQuaternionWXYZ(n["toRotation"], particles.rotationModifier.toRotation);
         if (n["function"]) particles.rotationModifier.function = decodeEase(n["function"]);
         if (n["shortestPath"]) particles.rotationModifier.shortestPath = YamlNumbers::as<bool>(n["shortestPath"]);
     }
@@ -2616,7 +2642,7 @@ InstancedMeshComponent editor::Stream::decodeInstancedMeshComponent(const YAML::
         for (const YAML::Node& instNode : node["instances"]) {
             InstanceData inst;
             if (instNode["position"]) inst.position = decodeVector3(instNode["position"]);
-            if (instNode["rotation"]) inst.rotation = decodeQuaternion(instNode["rotation"]);
+            if (instNode["rotation"]) inst.rotation = decodeQuaternion(instNode["rotation"], inst.rotation);
             if (instNode["scale"]) inst.scale = decodeVector3(instNode["scale"]);
             if (instNode["color"]) inst.color = decodeVector4(instNode["color"]);
             if (instNode["textureRect"]) inst.textureRect = decodeRect(instNode["textureRect"]);

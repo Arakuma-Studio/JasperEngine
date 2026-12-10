@@ -88,9 +88,9 @@
             "spec": "The one limit for T1-T5 (programme decision D17, T1 R74), lowered to the measured total plus 5 % when T4 lands: sculpt_terrain, set_terrain_maps, sample_terrain, T1's edit_terrain, visualize_terrain and export_terrain_heightmap, T2's generate_terrain and preview_noise_graph, T4's edit_terrain_world, and agent-authoring's edit_terrain_details; 14500 chars: 14180 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "particles": {
-            "chars": 10000,
+            "chars": 10500,
             "tools": 13,
-            "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)",
+            "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); 10500: 10127 measured with particle-limits-paths-skinned-shape's bindings (edit_particle_effect path_binding and skinned_mesh_renderer, preview_particle_effect path_endpoints and skinned_model; eval case particle_beam_between_objects) and get_particle_stats' instances, up to the next 500",
             "reason": "R12's Bake Sprite Sheet writes two files as one undo step and runs as a job, as bake_vertex_animation does; folding it into preview_particle_effect would make that read-only tool write, so the 13th tool is the bake"
         },
         "tilemaps": {
@@ -107,6 +107,10 @@
         "configure_game_view": {
             "limit": 1617,
             "reason": "input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "control_animator": {
+            "limit": 1547,
+            "reason": "#556 (owner decision 2026-12-08): trigger_max_age (0: a trigger for the next update only) on the tool that sets triggers, instead of a tool of its own; 1489 before, 1602 with it, 1547 after cutting what the schema already lists (play's state, montage's keys) from the description (eval case guard_animator_trigger_next_update)"
         },
         "check_animation": {
             "limit": 1579,

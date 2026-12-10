@@ -47,6 +47,9 @@
 ---@field stopAction string
 ---@field emitterVelocityMode string
 ---@field cullingMode string
+---@field maxInstances integer
+---@field whenLimited string
+---@field fallbackEffect string
 ---@field randomSeed integer
 ---@field startSizeX MinMaxCurve|number|{min: number, max: number}
 ---@field startSizeXMultiplier number
@@ -87,6 +90,10 @@
 ---@field arcSpeedMultiplier number
 ---@field donutRadius number
 ---@field boxThickness Vector3
+---@field followBone boolean
+---@field followBoneStrength number
+---@field followBoneOverLifetime MinMaxCurve|number|{min: number, max: number}
+---@field followBoneOverLifetimeMultiplier number
 ---@field position Vector3
 ---@field rotation Vector3
 ---@field scale Vector3
@@ -94,6 +101,8 @@
 ---@field spherizeDirection number
 ---@field randomizePosition number
 ---@field alignToDirection boolean
+---@field shapeType string
+---@field skinnedMeshRenderer GameObject|nil
 
 ---The velocityOverLifetime module of a Particle System (ps.velocityOverLifetime): a live view of its effect (an inline one;
 ---an asset is copied inline first), its fields read and write it now with Unity's names (angles in

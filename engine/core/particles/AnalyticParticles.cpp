@@ -544,6 +544,10 @@ bool AnalyticParticles::validate(const ParticleEffectDocument& d, std::vector<Di
     if (on(d.shape.present, d.shape.enabled)){
         const ShapeModule& s = d.shape;
         if (s.shape == ShapeType::Mesh || s.shape == ShapeType::Rectangle) v.unsupported("modules.shape", "the Mesh and Rectangle shapes are");
+        // (docs/specs/particle-limits-paths-skinned-shape.md R16): it needs the CPU at every birth and tick
+        if (s.shape == ShapeType::SkinnedMeshRenderer)
+            v.unsupported("modules.shape.shape", "the Skinned Mesh Renderer shape (it skins the mesh on the CPU at each birth, and Follow Bone "
+                          "moves the particles every tick)");
         // the Path shape takes all four arc modes (VFX R11), at one speed a play
         const bool path = s.shape == ShapeType::Path;
         if (!path && (s.arcMode != ShapeMultiMode::Random || s.arcSpread > 0.0f)) v.unsupported("modules.shape.arcMode", "an arc mode other than Random");
