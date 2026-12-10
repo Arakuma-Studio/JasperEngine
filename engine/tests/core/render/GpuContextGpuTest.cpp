@@ -8,6 +8,7 @@
 // its own: not created, and its destroy leaves the new object alone (#347).
 
 #include "Engine.h"
+#include "device/Device.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/PointsComponent.h"
@@ -17,11 +18,15 @@
 #include "object/Primitive.h"
 #include "pixelart/ScreenTransition.h"
 #include "pool/MeshBufferPool.h"
+#include "pool/ShaderPool.h"
 #include "render/BufferRender.h"
 #include "render/FramebufferRender.h"
 #include "render/SystemRender.h"
 #include "render/TextureRender.h"
 #include "script/LuaBinding.h"
+#include "shader/ShaderVariantCollection.h"
+#include "shader/RuntimeShaderCompiler.h"
+#include "shader/ShaderWarmup.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "subsystem/RenderSystem.h"
@@ -43,6 +48,7 @@
 #include <cstdio>
 #include <ctime>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -192,6 +198,27 @@ namespace {
             return error;
         }
         return std::string();
+    }
+
+    // a warm-up list of these entries (key text, custom shader name), as an export records it
+    std::string warmupList(const std::vector<std::pair<ShaderKey, std::string>>& entries){
+        std::string shaders;
+        for (const auto& [key, custom] : entries)
+            shaders += std::string(shaders.empty() ? "" : ",") + "{\"custom\":\"" + custom + "\",\"key\":\"" +
+                       ShaderPool::getShaderKeyText(key) + "\"}";
+        return "{\"engine\":\"jasperengine\",\"pipelines\":[],\"shaders\":[" + shaders + "],\"version\":1}";
+    }
+
+    // the warm-up replays its list to the end (ready or failed)
+    bool warmUpToTheEnd(){
+        return GpuEnvironment::runFrames([](){ return ShaderWarmup::isDone(); }, 6000);
+    }
+
+    size_t unavailableCustomShaderErrors(const LogCapture& log){
+        size_t count = 0;
+        for (const auto& entry : log.errors())
+            count += entry.message.find("Custom shader project or path is unavailable") != std::string::npos ? 1 : 0;
+        return count;
     }
 
     bool makeBuffer(BufferRender& buffer){
@@ -589,6 +616,108 @@ TEST(GpuContextGpu, WhatLuaHoldsAcrossAViewLossLeavesTheNewContextsObjectsAlone)
         texture->destroyTexture();
     fresh.destroy();
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// A variant of a library or project shader asked for before a view loss and again after it (a
+// ShaderVariantCollection a loading screen keeps, any holder of a ShaderKey): the custom shader its
+// key names is the same one, so it is not looked for as an unnamed custom shader ("Custom shader
+// project or path is unavailable"). The arcade port's resume logged that for its b_xray warm-up entry
+// (MESH Ult+Nor+Ski, "mesh_UltNorSki" once the name was gone)
+TEST(GpuContextGpu, AShaderVariantAskedForAcrossAViewLossNamesTheSameShader){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    ShaderVariantCollection variants;
+    ASSERT_TRUE(variants.add("mesh:Ult,Nor,Ski", "library:unlit"));
+    const ShaderKey key = variants.getVariants().front();
+    const uint16_t customId = ShaderPool::getCustomIdFromKey(key);
+    ASSERT_NE(customId, 0u);
+    const ShaderType type = ShaderPool::getShaderTypeFromKey(key);
+    const uint64_t properties = ShaderPool::getPropertiesFromKey(key);
+    const std::string before = ShaderPool::getShaderStr(type, properties, customId);
+    GpuEnvironment::runFrames([&variants](){ return variants.warmUp(); }, 6000);
+
+    loseTheView();
+    EXPECT_EQ(ShaderPool::getCustomShaderName(customId), "library:unlit") << "the view loss forgot which shader the variant's key names";
+    EXPECT_EQ(ShaderPool::getShaderStr(type, properties, customId), before);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&variants](){ return variants.warmUp(); }, 6000));
+    EXPECT_EQ(unavailableCustomShaderErrors(log), 0u) << log.describeErrors();
+}
+
+// The arcade port's resume, in its warm-up list's shape: two custom shaders' entries first (theirs
+// were project shaders; library ones here, which a test can compile), then two built-in keys
+// (BLIT, HTMLUI_POST 0x80). The view goes (Engine::clearPools), the list is replayed when it
+// comes back, and Android's onTrimMemory of the backgrounded app (Device: a low-memory warning,
+// Engine::clearUnusedPools) is answered in the first frame back, after the replay's first step,
+// while it waits for its second entry. Every entry still
+// resolves to its shader: none is asked for as an unnamed custom shader ("mesh_..."), none fails
+TEST(GpuContextGpu, TheWarmUpReplayedOnAResumeResolvesEveryEntryAsBefore){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    struct Restore {
+        bool async = ShaderPool::isAsyncCompilation();
+        ~Restore(){
+            ShaderPool::setAsyncCompilation(async);
+            ShaderWarmup::end();
+            ShaderWarmup::clear();
+        }
+    } restore;
+    // one runtime compile a frame on the main thread: the replay waits for its later entries
+    ShaderPool::setAsyncCompilation(false);
+    const std::vector<std::pair<ShaderKey, std::string>> entries = {
+        {ShaderPool::getShaderKey(ShaderType::MESH, 0), "library:unlit"},
+        {ShaderPool::getShaderKey(ShaderType::MESH, 0), "library:toon"},
+        {ShaderPool::getShaderKey(ShaderType::BLIT, 0), ""},
+        {ShaderPool::getShaderKey(ShaderType::HTMLUI_POST, 0x80), ""}};
+    // compiled now, not read from an earlier run's cache
+    auto forgetCompiled = [&entries](){
+        std::error_code ec;
+        for (const auto& [key, custom] : entries){
+            const std::string name = ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key),
+                                                              ShaderPool::registerCustomShader(custom));
+            for (const auto& file : std::filesystem::directory_iterator(RuntimeShaderCompiler::getCacheDirectory(), ec)){
+                if (file.path().filename().string().rfind(name + "_", 0) == 0)
+                    std::filesystem::remove(file.path(), ec);
+            }
+            ShaderPool::remove(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(custom));
+        }
+    };
+    std::string error;
+    ASSERT_TRUE(ShaderWarmup::loadFromString(warmupList(entries), &error)) << error;
+    forgetCompiled();
+    ShaderWarmup::begin();
+    ASSERT_TRUE(warmUpToTheEnd());
+    ASSERT_TRUE(log.contains("[gpu] warm-up done 4/4")) << log.describeErrors();
+
+    // backgrounded: the view goes and onTrimMemory is reported; the first frame back replays a step
+    // of the list, then answers the warning (Engine::runFrame: updateGpuCreation, then Device::update)
+    loseTheView();
+    Device::reportLowMemory();
+    forgetCompiled();
+    ShaderWarmup::begin();
+    ASSERT_TRUE(warmUpToTheEnd());
+    size_t settled = 0;
+    for (const auto& entry : log.entries())
+        settled += entry.message.find("[gpu] warm-up done 4/4") != std::string::npos ? 1 : 0;
+    EXPECT_EQ(settled, 2u) << "the replay on the resume settled every entry ready";
+    EXPECT_EQ(unavailableCustomShaderErrors(log), 0u) << log.describeErrors();
+}
+
+// A warm-up entry that fails (a shader the build cannot make) is reported failed, by name, and not
+// counted as warmed up
+TEST(GpuContextGpu, AWarmUpEntryThatFailsIsReportedAndNotCountedDone){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    std::string error;
+    const ShaderKey missing = ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader("library:no_such_shader"));
+    ASSERT_TRUE(ShaderWarmup::loadFromString(warmupList({{ShaderPool::getShaderKey(ShaderType::MESH, 0), ""},
+                                                         {ShaderPool::getShaderKey(ShaderType::MESH, 0), "library:no_such_shader"}}), &error)) << error;
+    ShaderWarmup::begin();
+    ASSERT_TRUE(warmUpToTheEnd());
+    EXPECT_FALSE(log.contains("[gpu] warm-up done 2/2")) << "a failed entry counted as warmed up";
+    const std::string name = ShaderPool::getShaderStr(ShaderType::MESH, 0, ShaderPool::getCustomIdFromKey(missing));
+    EXPECT_TRUE(log.contains("[gpu] warm-up done 1/2, 1 failed: " + name)) << log.describeErrors();
+    ShaderWarmup::end();
+    ShaderWarmup::clear();
 }
 
 // What a handle fetch costs (opt-in: --gtest_also_run_disabled_tests): the handles a draw's
