@@ -8,6 +8,7 @@
 #include "BundleSession.h"
 #include "io/watch/FileWatcher.h"
 #include "jobs/JobSystem.h"
+#include "script/LuaBinding.h"
 #include "thread/MainThreadQueue.h"
 
 #include <algorithm>
@@ -25,7 +26,7 @@ namespace {
         return {"not_available", "this game has no bundles: build it with a bundle signing key (Build Settings > Bundles)"};
     }
 
-    BundleInfo bundlesInfoOf(const bundle::BundleSession& session, int candidate) {
+    BundleInfo bundlesInfoOf(const bundle::BundleSession& session, int candidate, const std::vector<LuaBinding::LuaCopy>& loaded) {
         const bundle::BundleTable& table = *session.table;
         const bundle::BundleCandidate& entry = table.candidates()[size_t(candidate)];
         const bundle::BundleManifest& manifest = *entry.manifest;
@@ -41,6 +42,16 @@ namespace {
         info.data = manifest.data;
         for (const bundle::BundleScene& scene : manifest.scenes) info.scenes.push_back(scene.name);
         for (const bundle::PrivateModule& module : status.privateModules) info.privateModules.push_back(module.key);
+        // and what the loader runs of it in its own view where another copy is the newest (an
+        // attached script, a module this session loaded)
+        for (const LuaBinding::LuaCopy& copy : loaded) {
+            if (copy.chunkView != candidate) continue;
+            const std::string key = "lua/" + copy.path;
+            const bundle::ServedFile newest = table.find(key);
+            if (!newest || newest.bundle == candidate) continue;
+            if (std::find(info.privateModules.begin(), info.privateModules.end(), key) == info.privateModules.end()) info.privateModules.push_back(key);
+        }
+        std::sort(info.privateModules.begin(), info.privateModules.end());
         std::string corrupt;
         if (session.corruption->find(candidate, corrupt)) {
             info.status = bundle::kCorrupt;
@@ -152,10 +163,11 @@ std::vector<BundleInfo> Bundles::list() {
     const bundle::BundleSession* session = bundle::bundleSession();
     if (!session) return out;
     const bundle::BundleTable& table = *session->table;
+    const std::vector<LuaBinding::LuaCopy> loaded = LuaBinding::getLuaCopies();
     for (size_t i = 0; i < table.candidates().size(); i++) {
         const bundle::BundleCandidate& candidate = table.candidates()[i];
         if (candidate.source == bundle::BundleSource::File && session->files[size_t(candidate.handle)].removed) continue;
-        out.push_back(bundlesInfoOf(*session, int(i)));
+        out.push_back(bundlesInfoOf(*session, int(i), loaded));
     }
     // files the table never saw: unverified, locked, unreadable
     for (const bundle::SessionFile& file : session->files) {

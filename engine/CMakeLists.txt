@@ -2017,7 +2017,6 @@ set(JASPERENGINE_SRCS
     core/render/IesProfile.cpp
     core/script/AsyncOwner.cpp
     core/script/LuaBinding.cpp
-    core/script/LuaContentViewsHolder.cpp
     core/script/LuaFunctionBase.cpp
     core/script/LuaJson.cpp
     core/script/LuaWatchdog.cpp

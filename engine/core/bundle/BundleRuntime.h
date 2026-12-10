@@ -25,8 +25,9 @@
 // onResume) and Engine::onShutdown (onCleanExit). Their clock is Engine::getUnscaledTime, which
 // does not run while the app is paused.
 //
-// The seams later stages fill: Apply Updates: When Mounted (Bundles::mount answers not_available;
-// BundleTable::mountWhenMounted is the table's side), and the project content key
+// The seams later stages fill: Apply Updates: When Mounted (Bundles::mount answers not_available in
+// Bundles.cpp bundlesPrepareMount; BundleTable::mountWhenMounted is the table's side, then
+// sessionPublish and LuaBinding::reloadForContentChange with the TableDiff's changedLua), and the project content key
 // (setContentKeyProvider: until one is installed, an encrypted bundle is one with a key of its own,
 // and a remembered key cannot be sealed).
 
