@@ -44,6 +44,7 @@ namespace jasperengine::editor {
         std::set<uint32_t> scenes;              // the scenes and the child scenes they involve
         std::set<std::string> files;            // project-relative
         std::set<std::string> prefabGuids;
+        std::set<std::string> prefabFiles;      // their files, project-relative
         std::set<std::string> stringTables;     // namespaces (R48)
 
         // "bundle 'base'", "bundles 'base', 'bonus'"
@@ -167,6 +168,10 @@ namespace jasperengine::editor {
         // bundles/index.json of a player build (R11, R27)
         nlohmann::json embeddedIndex(uint64_t stamp, const std::vector<std::string>& names,
                                      const std::vector<jasperengine::bundle::Ed25519PublicKey>& publicKeys);
+
+        // R9, R25: the C++ script classes the GameObjects of a prefab (or scene) file carry, added to
+        // `out`; an unreadable file adds none
+        void cppScriptClassesOf(const std::filesystem::path& file, std::set<std::string>& out);
 
         // The Bundles panel's and get_build_info's view of every bundle, base first (main thread:
         // runs the closure)

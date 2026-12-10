@@ -125,7 +125,12 @@ bool editor::Exporter::cookBundle(const BundlePlan& plan, const std::string& nam
         if (fs::is_directory(contentDir / "assets" / CookedTextures::kCookedDir / family, ec)) manifest.textureFamilies.push_back(family);
     manifest.contentFormat = ::jasperengine::cook::buildContentFormatVersion(buildProfile != nullptr);
     manifest.modules = moduleUsage.list();
-    manifest.scriptClasses.assign(bundleScriptClasses.begin(), bundleScriptClasses.end());
+    // R9, R25: the C++ script classes of its scenes, and of the prefabs it holds (those its scenes
+    // place, the nested ones, those script properties name: the closure's prefabs)
+    std::set<std::string> scriptClasses = bundleScriptClasses;
+    for (const std::string& prefab : bundleCook->prefabFiles)
+        bundles::cppScriptClassesOf(project->getProjectPath() / FileUtils::pathFromUtf8(prefab), scriptClasses);
+    manifest.scriptClasses.assign(scriptClasses.begin(), scriptClasses.end());
     fillGameConfig(manifest.game);
     manifest.base = name == BundleClosure::BASE;
     if (const BundleEntry* entry = plan.entry(name); entry && entry->readable) {

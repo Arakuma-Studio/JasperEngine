@@ -262,6 +262,7 @@ TEST(BundleExportTest, ACookOfBundlesShipsTheirFilesAlone) {
     EXPECT_EQ(both.label(), "bundles 'base', 'bonus'");
     EXPECT_TRUE(both.base);
     EXPECT_EQ(both.files.size(), 4u);
+    EXPECT_EQ(both.prefabFiles, (std::set<std::string>{"prefabs/Coin.prefab"}));
 
     // every stage asks the plan, which leaves out what the bundle does not hold, whatever its type
     AssetStrippingPlan stripping;
@@ -275,6 +276,29 @@ TEST(BundleExportTest, ACookOfBundlesShipsTheirFilesAlone) {
     EXPECT_EQ(stripping.leftOutReason("assets/bon"), "not in bundle 'bonus'");
     // and a build that makes no bundle is not restricted
     EXPECT_EQ(AssetStrippingPlan().leftOutReason("assets/menu.png"), "");
+}
+
+TEST(BundleExportTest, ThePrefabsCppScriptClassesAreRead) {
+    // R9, R25: a prefab the bundle holds carries a C++ script (and a Lua one, which is no class)
+    std::set<std::string> classes;
+    bundles::cppScriptClassesOf(fs::path(JASPER_TEST_REPO_DIR) / "tools" / "fixtures" / "android-sdk-plugins" / "prefabs" / "Bullet.prefab", classes);
+    EXPECT_EQ(classes, (std::set<std::string>{"CppBullet"}));
+
+    // a script on a GameObject below the root, a disabled one too; an unreadable file adds none
+    jasperengine::test::TestTempDir dir{"bundle-prefab-classes"};
+    const fs::path nested = dir.path() / "Turret.prefab";
+    std::ofstream(nested) << "entities:\n"
+                             "  - name: Turret\n"
+                             "    children:\n"
+                             "      - name: Barrel\n"
+                             "        components:\n"
+                             "          script:\n"
+                             "            scripts:\n"
+                             "              - {type: cpp, path: cpp/Aim.cpp, className: Aim, enabled: false}\n"
+                             "              - {type: lua, path: Barrel.lua, className: Barrel}\n";
+    bundles::cppScriptClassesOf(nested, classes);
+    bundles::cppScriptClassesOf(dir.path() / "missing.prefab", classes);
+    EXPECT_EQ(classes, (std::set<std::string>{"Aim", "CppBullet"}));
 }
 
 TEST(BundleExportTest, VideosAndStreamedSoundsAreReadInRanges) {
