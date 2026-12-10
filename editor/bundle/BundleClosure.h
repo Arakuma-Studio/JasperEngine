@@ -103,12 +103,12 @@ namespace jasperengine::editor {
         inline constexpr const char* NotStrippable = "not_strippable";  // no bundle reaches it, never stripped
     }
 
-    struct BundleFile {
+    struct BundleContentFile {
         std::string path;                       // project-relative
         BundleReason reason;                    // the first that reached it
         std::vector<std::string> alsoIn;        // the other bundles that hold it, `base` first
 
-        bool operator==(const BundleFile&) const = default;
+        bool operator==(const BundleContentFile&) const = default;
     };
 
     struct BundlePrefab {
@@ -156,7 +156,7 @@ namespace jasperengine::editor {
         std::vector<uint32_t> involvedScenes;   // those and their child scenes, each stack in order
         std::vector<uint32_t> leftOutScenes;    // named, but not in the build's scenes (a profile's list)
         std::vector<BundlePrefab> prefabs;      // by path
-        std::vector<BundleFile> files;          // by path
+        std::vector<BundleContentFile> files;   // by path
         std::vector<std::string> luaFiles;      // by path
         std::vector<BundleScript> scripts;      // by path
         std::vector<BundleStringTable> stringTables;    // by namespace
@@ -164,7 +164,7 @@ namespace jasperengine::editor {
         std::vector<BundleDiagnostic> warnings;
         std::vector<BundleDiagnostic> errors;
 
-        const BundleFile* findFile(const std::string& path) const;
+        const BundleContentFile* findFile(const std::string& path) const;
         bool operator==(const BundleContents&) const = default;
     };
 

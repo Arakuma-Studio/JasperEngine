@@ -779,7 +779,7 @@ namespace {
             std::sort(paths.begin(), paths.end());
             std::set<Guid> owners;
             for (const std::string& path : paths) {
-                BundleFile file;
+                BundleContentFile file;
                 file.path = path;
                 file.reason = walk.held.at(path);
                 for (const std::string& other : holders.at(path)) if (other != contents.name) file.alsoIn.push_back(other);
@@ -852,8 +852,8 @@ LuaPaths editor::defaultLuaPaths(const std::string& luaSource) {
     return paths;
 }
 
-const BundleFile* editor::BundleContents::findFile(const std::string& path) const {
-    const auto found = std::lower_bound(files.begin(), files.end(), path, [](const BundleFile& file, const std::string& wanted) { return file.path < wanted; });
+const BundleContentFile* editor::BundleContents::findFile(const std::string& path) const {
+    const auto found = std::lower_bound(files.begin(), files.end(), path, [](const BundleContentFile& file, const std::string& wanted) { return file.path < wanted; });
     return found != files.end() && found->path == path ? &*found : nullptr;
 }
 
