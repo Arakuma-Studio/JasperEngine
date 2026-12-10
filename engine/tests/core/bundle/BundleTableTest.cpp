@@ -131,6 +131,16 @@ using namespace jasperengine::bundle;
         return label(t, t.find(key).bundle);
     }
 
+    std::string sceneBy(const BundleTable& t, uint32_t id) {
+        const ServedScene* scene = t.findScene(id);
+        return scene ? label(t, scene->bundle) : "-";
+    }
+
+    std::string prefabBy(const BundleTable& t, const std::string& guid) {
+        const ServedPrefab* prefab = t.findPrefab(guid);
+        return prefab ? label(t, prefab->bundle) : "-";
+    }
+
     std::string seenBy(const BundleTable& t, const std::string& name, uint64_t stamp, const std::string& key) {
         return label(t, t.resolveLua(indexOf(t, name, stamp), key).bundle);
     }
@@ -254,6 +264,7 @@ using namespace jasperengine::bundle;
         const BundleTable t = expectOrderIndependent({embeddedOf(base), fileOf(m1), fileOf(m2), fileOf(m3)});
         // a tie of stamps goes to the name that sorts first
         EXPECT_EQ(servedBy(t, "assets/shared.png"), "m1@300");
+        ASSERT_TRUE(t.find("assets/shared.png"));
         EXPECT_EQ(t.find("assets/shared.png").file->sha256, "s300-m1");
         EXPECT_EQ(servedBy(t, "assets/menu.png"), "m2@200");
         EXPECT_EQ(servedBy(t, "assets/m3.png"), "m3@300");
@@ -288,14 +299,15 @@ using namespace jasperengine::bundle;
 
         const BundleTable t = expectOrderIndependent({embeddedOf(base), fileOf(game)});
         ASSERT_EQ(t.scenes().size(), 3u);
-        EXPECT_EQ(label(t, t.findScene(1)->bundle), "base@100e");
-        EXPECT_EQ(label(t, t.findScene(2)->bundle), "game@200");
-        EXPECT_EQ(label(t, t.findScene(3)->bundle), "game@200");
+        EXPECT_EQ(sceneBy(t, 1), "base@100e");
+        EXPECT_EQ(sceneBy(t, 2), "game@200");
+        EXPECT_EQ(sceneBy(t, 3), "game@200");
+        ASSERT_NE(t.findScene(2), nullptr);
         EXPECT_EQ(t.findScene(2)->scene->file, "scenes/2.jscn");
         EXPECT_EQ(t.findScene(99), nullptr);
         ASSERT_EQ(t.prefabs().size(), 2u);
-        EXPECT_EQ(label(t, t.findPrefab("g1")->bundle), "game@200");
-        EXPECT_EQ(label(t, t.findPrefab("g2")->bundle), "base@100e");
+        EXPECT_EQ(prefabBy(t, "g1"), "game@200");
+        EXPECT_EQ(prefabBy(t, "g2"), "base@100e");
         EXPECT_EQ(t.findPrefab("g9"), nullptr);
     }
 
@@ -353,6 +365,7 @@ using namespace jasperengine::bundle;
         expectContainsAll(reason, {"'old'", kShared, "'next'", "oldName"});
         EXPECT_FALSE(contains(reason, "keep")) << reason;
         EXPECT_EQ(seenBy(t, "old", 100, kShared), "old@100");
+        ASSERT_TRUE(t.resolveLua(indexOf(t, "old", 100), kShared));
         EXPECT_EQ(t.resolveLua(indexOf(t, "old", 100), kShared).file->sha256, "shared-old");
         EXPECT_EQ(seenBy(t, "next", 200, kShared), "next@200");
         EXPECT_EQ(servedBy(t, kShared), "next@200");
@@ -656,9 +669,10 @@ using namespace jasperengine::bundle;
         // what was served stays served, the newer copies wait
         EXPECT_EQ(servedBy(t, "assets/shared.png"), "base@100e");
         EXPECT_EQ(servedBy(t, "scenes/1.jscn"), "base@100e");
-        EXPECT_EQ(label(t, t.findScene(1)->bundle), "base@100e");
-        EXPECT_EQ(label(t, t.findScene(7)->bundle), "game@200");
-        EXPECT_EQ(label(t, t.findPrefab("g1")->bundle), "base@100e");
+        EXPECT_EQ(sceneBy(t, 1), "base@100e");
+        EXPECT_EQ(sceneBy(t, 7), "game@200");
+        EXPECT_EQ(prefabBy(t, "g1"), "base@100e");
+        ASSERT_EQ(t.stringTables().size(), 2u);
         EXPECT_EQ(label(t, t.stringTables()[1].bundle), "base@100e");
         EXPECT_EQ(label(t, t.settingsBundle()), "base@100e");
         // the running Shared lacks what game reads: game gets its own copy (R21 against the table as it stands)
@@ -898,8 +912,8 @@ using namespace jasperengine::bundle;
         // the next newest copy serves, and the refused bundle takes no part
         EXPECT_EQ(servedBy(t, kEconomy), "puzzle@200");
         EXPECT_EQ(t.startScene(), 1u);
-        EXPECT_EQ(label(t, t.findScene(1)->bundle), "base@100e");
-        EXPECT_EQ(label(t, t.findScene(2)->bundle), "puzzle@200");
+        EXPECT_EQ(sceneBy(t, 1), "base@100e");
+        EXPECT_EQ(sceneBy(t, 2), "puzzle@200");
         EXPECT_EQ(t.findScene(3), nullptr);
         EXPECT_EQ(servedBy(t, "assets/arcade.png"), "-");
         EXPECT_EQ(label(t, t.settingsBundle()), "puzzle@200");
