@@ -9,6 +9,8 @@
 // RenderSystem's GPU objects for it.
 
 #include "component/ParticleSystemComponent.h"
+#include "math/Matrix4.h"
+#include "math/Vector3.h"
 #include "particles/EmitterRuntime.h"
 #include "particles/ParticleCompiler.h"
 #include "particles/ParticlePreview.h"
@@ -20,6 +22,7 @@
 #include "shader/ShaderUniforms.h"
 #include "texture/Texture.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -116,6 +119,31 @@ namespace jasperengine{
             std::shared_ptr<CompiledEffect> ownEffect;
             std::vector<ParticleExposedValue> exposedApplied;
             std::string effectPath;          // the asset it was read from (empty: inline)
+            // the asset the running program was compiled from (effectPath once a compile succeeded)
+            std::string boundPath;
+            // the instance limit (docs/specs/particle-limits-paths-skinned-shape.md D2): the
+            // fallback asset this play runs instead of the component's (empty: its own), the
+            // component's asset it stands in for, and when it was admitted (Steal Oldest)
+            std::string playingFallback;
+            std::string fallbackFor;
+            uint64_t admittedSerial = 0;
+            // the path binding last sent to the runtime (R8): what it was built from
+            bool pathSent = false;
+            int pathMode = -1;
+            Vector3 pathFrom, pathTo;
+            uint64_t pathSplineVersion = 0;
+            Matrix4 pathSplineMatrix;
+            float pathEmitter[16] = {};
+            float pathShape[12] = {};
+            Entity pathSpline = NULL_ENTITY;
+            // the Skinned Mesh Renderer target (R13, D6): its bind-pose surface (built once per
+            // mesh), its joints this frame in world space, what the runtime reads
+            Entity skinMesh = NULL_ENTITY;
+            uint64_t skinKey = 0;
+            std::shared_ptr<SkinnedEmitSource> skinSource;
+            std::vector<std::array<float, 12>> skinJoints;
+            SkinnedEmitInput skinInput;
+            bool skinFailed = false;
             uint64_t effectVersion = 0;      // the asset's version it was compiled from
             // the sub-emitter files it was bound from (their paths and versions, down the tree),
             // and the library's generation when that was last checked

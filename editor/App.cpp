@@ -182,6 +182,7 @@
 
 #include "util/CrashHandler.h"
 #include "util/EditorDiagnostics.h"
+#include "util/UpdateCheck.h"
 #include "diag/HangWatchdog.h"
 #include "util/FileDialogs.h"
 #include "util/ProjectUtils.h"
@@ -2233,6 +2234,46 @@ void editor::App::showCrashNotice(){
     ImGui::PopStyleColor();
 }
 
+void editor::App::showUpdateNotice(){
+    const std::optional<updates::Notice> notice = updates::Checker::get().notice();
+    if (!notice) return;
+    const std::string text = "JasperEngine " + notice->latest + " is available (you have " + notice->current + ").";
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.27f, 0.42f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Theme::dpi(ImVec2(8.0f, 4.0f)));
+    if (ImGui::BeginViewportSideBar("##UpdateNotice", viewport, ImGuiDir_Up, ImGui::GetFrameHeight() + Theme::dpi(8.0f), flags)) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(ICON_FA_CIRCLE_ARROW_UP);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(text.c_str());
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const char* labels[] = {"Download", "Release Notes", "Dismiss"};
+        float buttons = 0.0f;
+        for (const char* label : labels) buttons += ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - buttons + style.ItemSpacing.x));
+        auto openInBrowser = [this](const std::string& url) {
+            auto openInShell = ImGui::GetPlatformIO().Platform_OpenInShellFn;
+            if (!openInShell || !openInShell(ImGui::GetCurrentContext(), url.c_str())) {
+                registerAlert("Open in Browser", std::string("Could not open your browser. Visit:\n") + url);
+            }
+        };
+        if (ImGui::Button("Download")) openInBrowser(updates::DOWNLOAD_PAGE);
+        ImGui::SetItemTooltip("%s", updates::DOWNLOAD_PAGE);
+        ImGui::SameLine();
+        if (ImGui::Button("Release Notes")) openInBrowser(notice->pageUrl);
+        ImGui::SetItemTooltip("%s", notice->pageUrl.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Dismiss")) updates::Checker::get().dismiss();
+        ImGui::SetItemTooltip("Not shown again for %s (Preferences > General > Network > Check for Updates turns the check off)",
+                              notice->latest.c_str());
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
 void editor::App::showHangToast(){
     const std::optional<EditorDiagnostics::Toast> toast = EditorDiagnostics::activeToast();
     if (!toast) return;
@@ -3345,6 +3386,8 @@ void editor::App::show(){
         showMenu();
         EditorDiagnostics::pollNotices();
         showCrashNotice();
+        updates::Checker::get().update();
+        showUpdateNotice();
         mainToolbar->show();
         // the status bar stacks above the footer: its side bar is placed in ImGui's build work rect,
         // which the footer's height is not part of, so it lay under the footer and nothing of it

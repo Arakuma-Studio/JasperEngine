@@ -13,6 +13,7 @@
 #include "script/LuaBinding.h"
 #include "script/ScriptRuntime.h"
 #include "../ecs/EcsTestUtil.h"
+#include "component/Transform.h"
 #include "LogCapture.h"
 
 #include "lua.hpp"
@@ -79,6 +80,10 @@ TEST(EntityHandle, LuaCallOnAHandleOfADeletedSceneRaises){
     setEntityGlobal(entity);
     ASSERT_EQ(runHandleLua("assert(keptHandle.name == 'Kept')"), "");
     delete scene;
+    Scene live;
+    luabridge::setGlobal(L, &live, "handleScene2");
+    lua_pushinteger(L, static_cast<lua_Integer>(makeTransformEntity(live)));
+    lua_setglobal(L, "handleEntity2");
 
     LogCapture log;
     EXPECT_EQ(runHandleLua(R"(
@@ -97,8 +102,11 @@ TEST(EntityHandle, LuaCallOnAHandleOfADeletedSceneRaises){
         assert(keptHandle.scene == nil, "no scene")
         assert(keptHandle.entity == handleEntity, "entity")
         assert(keptHandle.entityOwned == false, "entityOwned")
-        GameObject.destroy(keptHandle)   -- nothing left to destroy
-        keptHandle = nil
+        -- as an argument it is refused too (LuaBridge change 11 in typed decodes; GameObject.destroy's
+        -- own reader takes it as no GameObject)
+        ok, message = pcall(keptHandle.addChild, GameObject(handleScene2, handleEntity2), keptHandle)
+        assert(not ok and tostring(message):find("its scene was unloaded", 1, true), "an argument: " .. tostring(message))
+        keptHandle, handleScene2, handleEntity2 = nil, nil, nil
     )"), "");
     EXPECT_EQ(log.errors().size(), 0u) << log.describeErrors();
 }
@@ -198,6 +206,55 @@ TEST(EntityHandle, AHandleOfAnUnloadedSceneIsStaleWhileTheSceneLives){
     EXPECT_FALSE(cppFresh.existsInLoadedScene()) << "and the next unload makes that one stale too";
     EXPECT_EQ(log.errors().size(), 0u) << log.describeErrors();
     EXPECT_EQ(runHandleLua("kept = nil; handleScene = nil"), "");
+}
+
+// A handle C++ holds across an unload of a Scene that plays again (the editor's Play stop, an HTML
+// UI document's handle a test or the engine keeps) reaches the next Play's scripts live: a pushed
+// handle is stamped when it is pushed (main 0e6e2c1fd: IntegrationTest.PlayStopCyclesLeakNothing
+// refused its second cycle's document). The one a script kept from the earlier Play stays stale, and
+// cannot be laundered into C++ (where a copy would be stamped live): refused as an argument and as
+// a setter's value, also once the Scene plays again with another GameObject under its id
+TEST(EntityHandle, AStaleHandleIsRefusedAsAnArgumentAndCannotBeLaundered){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    const Entity entity = makeTransformEntity(scene);
+    const Entity holder = makeTransformEntity(scene);
+    scene.setEntityName(entity, "Document");
+    const GameObject held(&scene, entity);
+    luabridge::setGlobal(L, held, "firstPlay");
+    ASSERT_EQ(runHandleLua("assert(firstPlay.exists and firstPlay.name == 'Document')"), "");
+
+    ScriptRuntime::unloadScenes({&scene});
+    EXPECT_FALSE(held.existsInLoadedScene()) << "the C++ object itself still says what it was bound at";
+    const GameObject copied = held;
+    EXPECT_TRUE(copied.existsInLoadedScene()) << "a copy is stamped now";
+    // the Scene plays again, another GameObject under the kept one's id
+    scene.destroyEntity(entity);
+    ASSERT_TRUE(scene.recreateEntity(entity));
+    scene.addComponent<Transform>(entity, Transform());
+    scene.setEntityName(entity, "Other");
+    luabridge::setGlobal(L, held, "secondPlay");
+    luabridge::setGlobal(L, GameObject(&scene, holder), "holder");
+    LogCapture log;
+    EXPECT_EQ(runHandleLua(R"(
+        assert(secondPlay.exists and secondPlay.name == "Other", "pushed after the unload: live")
+        assert(firstPlay.exists == false, "kept by the script across it: stale")
+        local ok, message = pcall(function() return firstPlay.name end)
+        assert(not ok and tostring(message):find("its scene was unloaded", 1, true), tostring(message))
+        -- no way into C++: a typed argument, an overloaded one, a property's value
+        ok, message = pcall(holder.addChild, holder, firstPlay)
+        assert(not ok and tostring(message):find("its scene was unloaded", 1, true), "addChild: " .. tostring(message))
+        holder.parent = nil
+        holder:setParent(firstPlay)
+        assert(holder.parent == nil, "setParent took no GameObject from it")
+        secondPlay.parent = firstPlay
+        assert(secondPlay.parent == nil, "the parent setter took no GameObject from it")
+        assert(firstPlay.exists == false and firstPlay.entity == secondPlay.entity, "the same id, still stale")
+        firstPlay, secondPlay, holder = nil, nil, nil
+    )"), "");
+    EXPECT_EQ(scene.getEntityName(entity), "Other");
+    EXPECT_TRUE(log.errors().size() >= 2u) << "setParent and the parent setter said they took no GameObject";
 }
 
 }  // namespace EntityHandleTest_cpp

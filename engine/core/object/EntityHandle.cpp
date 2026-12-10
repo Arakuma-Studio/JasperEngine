@@ -34,6 +34,15 @@ bool EntityHandle::ownsLiveEntity() const{
     return entityOwned && hasLiveScene() && scene->isEntityCreated(entity);
 }
 
+// A copy is stamped with its scene's unload count of now, not the one its source was made at: a
+// handle reaches Lua as a copy (a pushed value), and one the engine, the editor or a test holds in
+// C++ across a Play stop (the editor plays the same Scene again; an HTML UI document's handle) is
+// pushed to the next Play's scripts, which must find it live. A handle a script kept is the copy
+// made when it was pushed, and Lua never copies it again, so it stays stale (hasLoadedScene)
+uint32_t EntityHandle::unloadsForCopy() const{
+    return hasLiveScene() ? scene->getUnloadCount() : sceneUnloads;
+}
+
 // Copies are non-owning observers: at most one handle may own an entity, otherwise the
 // owned entity would be destroyed (and its sub-resources cleared) more than once. Use a
 // move when you want to transfer ownership.
@@ -42,7 +51,7 @@ EntityHandle::EntityHandle(const EntityHandle& rhs){
     entity = rhs.entity;
     entityOwned = false;
     sceneLifetime = rhs.sceneLifetime;
-    sceneUnloads = rhs.sceneUnloads;
+    sceneUnloads = rhs.unloadsForCopy();
 }
 
 EntityHandle& EntityHandle::operator=(const EntityHandle& rhs){
@@ -51,7 +60,7 @@ EntityHandle& EntityHandle::operator=(const EntityHandle& rhs){
         entity = rhs.entity;
         entityOwned = false;
         sceneLifetime = rhs.sceneLifetime;
-        sceneUnloads = rhs.sceneUnloads;
+        sceneUnloads = rhs.unloadsForCopy();
     }
 
     return *this;
@@ -64,7 +73,7 @@ EntityHandle::EntityHandle(EntityHandle&& rhs) noexcept{
     entity = rhs.entity;
     entityOwned = rhs.entityOwned;
     sceneLifetime = rhs.sceneLifetime;
-    sceneUnloads = rhs.sceneUnloads;
+    sceneUnloads = rhs.unloadsForCopy();
     rhs.entityOwned = false;
 }
 
@@ -74,7 +83,7 @@ EntityHandle& EntityHandle::operator=(EntityHandle&& rhs) noexcept{
         entity = rhs.entity;
         entityOwned = rhs.entityOwned;
         sceneLifetime = rhs.sceneLifetime;
-        sceneUnloads = rhs.sceneUnloads;
+        sceneUnloads = rhs.unloadsForCopy();
         rhs.entityOwned = false;
     }
 
