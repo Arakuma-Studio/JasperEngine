@@ -65,6 +65,34 @@ a controller, load the same way (the player's controller moved to an Animator).
   slider shows the transition at any point), layer, or blend tree.
 - Every edit is one undo step (Edit > Undo), named after what it did.
 
+## Variations
+
+A state can play one of several clips, picked at random: an idle with four fidgets, a hit reaction
+that does not play the same clip twice in a row. In the state's Inspector, **Variations** lists the
+clips with a **Weight** each (how often it is picked against the others; 0 never), **Avoid Repeat**
+(on by default: the clip picked last is left out while another can play), **Pick On** (**State
+Enter**, or **Each Loop**: a looping state picks again at each loop) and **Variation Parameter**
+(an Int parameter that receives the picked index, 0 for the first clip, so transitions and scripts
+can read it). Add clips with **Add Variation** or by dropping `.anim` files on it, reorder them by
+dragging the grip, remove them with the cross; every edit is one undo step.
+
+- The variations replace the state's Motion clip while the list is not empty (the first one added
+  starts from it). They are clips only: a Blend Tree state ignores them, and the validator says so.
+- Normalized time, exit times, transition durations, events and root motion follow the chosen
+  clip: an exit time of 1 is the end of whichever clip plays. At an Each Loop pick, the time past
+  the loop carries over in seconds.
+- The pick is the Sound Events' (weights, Avoid Repeat) from a generator of the Animator's own.
+  Its seed comes from the controller and the GameObject's place in the scene, so a scene plays
+  the same picks in the editor and in a player, and Animators with other names differ.
+  `animator:setRandomSeed(n)` (Lua) or `control_animator {seed}` (MCP) restarts it: the same seed
+  and the same frames replay the same picks.
+- In Preview and Play the state's node shows the clip in play and its place, "Idle_Look (2/4)".
+- `animator:getCurrentState()` has `variation` (the index, -1 without variations) and
+  `variationClip`.
+- The validator (Problems strip, `check --anims`) reports weights that add up to 0 (the state
+  then plays its Motion), a variation without a clip or whose clip does not load, variations on a
+  Blend Tree state, and a Variation Parameter that is not an Int.
+
 ## Blend trees
 
 A state's motion can be a blend tree: **1D** (one parameter, children at thresholds), **2D Simple
@@ -277,6 +305,48 @@ A script reads the outcome of the last solve with `isIKReached(name)`: the end w
 target (a Look At: its aim within 0.1 degree, a Foot IK: on ground it found), measured on the final
 pose in world space, so a partial weight, a soft limit, a clamp or a target out of reach is not
 reached. It is false while a constraint does not solve: weight 0, disabled, culled.
+
+## Spring Bones
+
+**Spring Bones** (Add Component > Animation > Spring Bones) swing hair, tails, ears, skirts and
+antennae after the animation, with no clip and no script. Put it on the model's GameObject (or any
+GameObject above the bones) and give it **Chains**: each chain is a **Root Bone** (a bone's name, found
+under the GameObject) and every bone under it. The root follows the animation; the bones below swing.
+
+| Field | Meaning |
+|---|---|
+| Stiffness | 0..1: how strongly the bones return to the animated pose (0 loose, 1 rigid) |
+| Damping | 0..1: how fast the swing dies out (0 never, 1 no swing) |
+| Gravity | m/s², world: (0, -9.81, 0) is Earth's |
+| Drag | 0..1: how much the bones trail behind when the character moves (0 they move with it) |
+| Angle Limit | degrees a bone may swing from its animated direction (180: none) |
+| Radius | the bones' thickness against the colliders |
+
+**Colliders** (spheres and capsules on bones, sized with the bone's scale, a capsule's Length between
+its caps' centres) keep every chain out: the head, the body, the legs under a skirt. **Teleport
+Distance** resets a chain whose root jumps farther than that in one frame.
+
+- **Find Chains** adds a chain for each bone named like hair, a ponytail, a tail, an ear, a skirt, a cape,
+  cloth, an antenna, a braid or a tassel (not one under another), with the preset its name suggests;
+  **Apply Preset** sets Hair, Tail, Cloth or Antenna on every chain. Each is one undo step, like every
+  field. A Root Bone that is not under the GameObject is shown in red.
+- **When.** One late pass a frame, after everything else that moves bones (the Animation Player, the
+  Animator and its IK, the Pose Animator, ragdolls, scripts' `update`), with fixed 1/60 s steps (at most
+  4 a frame) blended for display, so the swing is the same at 30 and 144 fps and replays the same.
+  A frame longer than 0.25 s, a teleport, or enabling it resets the chains to the animated pose.
+- **It holds** (the bones show the animation) while the component is off, a Ragdoll above it is
+  simulated, the Animator above it culls (its Culling Mode), or the Device Tier's **Spring Bones** cell
+  is Off. It runs in Play; in edit mode the bones keep the pose the scene saves.
+- **Skins.** Every skin on the bones shows the swing: an Animator's own skins, outfits wearing the
+  character's skeleton (Wear on Skeleton), and Write Bones Exposed (the chains' bones are written).
+- **See it.** Gizmos > Animation > **Spring Bones** draws the selected component's chains, each bone's
+  Angle Limit cone and the colliders. In Play the Inspector says why it holds and has **Reset**.
+- **Tune it with numbers.** `sample_animation_pose {entity, simulate_seconds: 3, impulse: [0, 0, 2]}`
+  simulates from the pose (edit mode: the Animator's evaluated pose; the scene is unchanged) and gives
+  each chain's `max_deflection_deg`, `at_limit` and `settle_seconds`; a chain that does not settle gets
+  a `next` suggesting more Damping.
+- Lua: `SpringBones(scene, entity)` (`enabled`, `reset()`, `getChain`/`setChain`, `addImpulse(Vector3)`).
+- Cost: a few dozen floats per bone, CPU only, on every target; nothing when off.
 
 ## Seeing IK and root motion
 

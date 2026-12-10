@@ -142,7 +142,7 @@ Ideas only; nothing is copied.
 - **R2.** **Matching.** After the wearer and the source have loaded, every joint of each of the wearer's skins is
   matched to a bone of the source: first by exact GameObject name, then by name ignoring case and a namespace prefix
   (`mixamorig:Hips` = `Hips`), then, only when both models have a humanoid map, by humanoid slot. The source's bones
-  are the GameObjects under the source's model, its bone map and skin joints included.
+  are its model's own GameObjects: the file's nodes, its bone map and its skins' joints.
 - **R3.** Each matched joint of the wearer's skins points at the source's bone; the skin keeps its own inverse bind
   matrices. An unmatched joint keeps the wearer's own GameObject and is listed.
 - **R4.** The wearer's own joint GameObjects that got matched are deactivated (not deleted), except one that holds,
@@ -296,8 +296,9 @@ Ideas only; nothing is copied.
   durations in normalized time, events and root motion are measured against the chosen clip. At an Each Loop re-pick
   the time already past the loop carries over in seconds.
 - **R45.** **Seeded generator.** Each Animator has a generator (splitmix64 seeding, xorshift64* draws, as Sound
-  Events). Its seed defaults to a hash of the controller path and the Animator's GameObject name and sibling path, so
-  the same scene plays the same sequence in the editor and in a player, and two NPCs differ. `setSeed` restarts it
+  Events). Its seed defaults to a hash (FNV-1a 64) of the controller path and the names from the Animator's GameObject up to
+  its scene root, so the same scene plays the same sequence in the editor and in a player, and two differently named
+  NPCs differ. `setSeed` restarts it
   and clears the last picks. Replays with the same seed and frame times pick the same variations.
 - **R46.** **Variation Parameter.** When set, the chosen index (0-based) is written into that Int parameter at each
   pick, before transitions are evaluated in the same update.
@@ -400,38 +401,41 @@ print(animator:getCurrentState().variation)
 
 ```json
 {"entity": "Coat", "root_bone_source": "Hero"}
-{"entity": "Hero", "component": "spring_bones", "preset": "tail", "chain_roots": ["Tail1"]}
+{"entity": "Hero", "component": "spring_bones", "values": {"spring_bones": {"preset": "tail", "chain_roots": ["Tail1"]}}}
 {"entity": "Hero", "simulate_seconds": 3, "impulse": [0, 0, 2]}
 {"op": "set_state", "state": "Idle", "variations": [{"clip": "anims/idle_a.anim"}, {"clip": "anims/idle_b.anim", "weight": 2}], "pick_on": "each_loop"}
 ```
 
 ## 7. Acceptance criteria
 
+Unit tests are in `engine/tests/core/animation/` (core) and `editor/tests/animation/` (editor); MCP tests in
+`tools/mcp/tests/test_animator.py` (CI, the pose-animation fixture: Hero with Mixamo names, Robot with Blender names).
+
 | # | Requirements | Verification |
 |---|---|---|
-| AC1 | R2, R3 | `ModelWear.MatchesByNameThenHumanoid` (editor engine test on generated glTF rigs): exact, case and prefix matches, a humanoid-only match counted in `byHumanoid`, unmatched names listed |
-| AC2 | R3, R4, R5 | `ModelWear.RemapsJointsAndRestoresOnClear`: after an update the wearer's joints are the source's bones, its own matched bones are inactive, the mesh ancestor stays active; clearing restores the joints and activity. Red without the remap |
-| AC3 | R6, R7 | `ModelWear.OutfitFollowsTheSource`: rotating a source bone's Transform moves the wearer's palette entry identically to the source's (1e-5), and the wearer's world bounds move with it |
-| AC4 | R6 | `ModelWear.AnimatorDrivesTheOutfit`: an Animator on the source in Write Bones All and Exposed, the outfit under it and beside it; the outfit's palette equals the source skin's for shared joints after an update |
-| AC5 | R8 | `ModelWear.ReportsBindPoseMismatch`: a wearer with one joint's bind moved 5 cm reports about 0.05 m at that bone |
-| AC6 | R9, R16 | `ModelWear.CloneRemapsTheSource` (runtime clone of source and wearer); MCP `test_model_wear.py`: a prefab of character plus outfit instantiated twice, each outfit wears its own character; scene round trip keeps the key; `check_stream_keys.py` |
-| AC7 | R1, R11, R12, R13, R14 | `test_model_wear.py`: `set_model {root_bone_source}` returns matched/unmatched and `next` for a rig with an extra bone; refusals for self, no Model, cycle; undo restores; `get_model_info` echoes; Wear on Selected Character via `run_command` or the editor test `ModelWearUi`; screenshot of the Inspector rows |
-| AC8 | R15 | Lua test (MCP, plays a scene and reads the console): set and read `rootBoneSource`, `getUnmatchedBones()` |
-| AC9 | R20, R23, R24 | `SpringBones.KernelIsDeterministic` (two runs bit-identical), `SpringBones.SubStepsMatchAcrossFrameRates` (30 and 144 fps end within 1 degree after 2 s), `SpringBones.GravitySagsAndSettles`, `SpringBones.AngleLimitHolds`, `SpringBones.CollidersPushOut` |
-| AC10 | R21, R22, D6 | `SpringBonesSystem.RunsAfterTheAnimator` (editor engine test): an Animator-driven skin's palette shows the spring; a bone no driver writes keeps its rest target (no drift over 600 frames) |
-| AC11 | R25, R26, R27, R28 | `SpringBonesSystem.ResetsOnTeleport`, `PausesUnderRagdoll`, `FollowsAnimatorCulling`, `DeviceTierTurnsItOff` |
-| AC12 | R31, R32, R33 | `SpringBonesBench` (printed; 0 allocations per frame after bind with `AllocationCountScope`) |
-| AC13 | R34, R35, R36 | Editor test `SpringBonesUi`: an Inspector edit and a collider handle drag are one undo step each; gizmo off draws nothing; screenshot with the gizmo on |
-| AC14 | R37 | `test_spring_bones.py`: `add_component {preset: "tail", chain_roots}` makes the chains with the preset's values; auto-find on a rig with `Hair1` and `Tail1`; a missing root fails naming it and adds nothing |
-| AC15 | R38 | `test_spring_bones.py`: `simulate_seconds` with an impulse returns per chain deflections and settle time; a chain with damping 0 and stiffness 0 does not settle and `next` names it; the scene is unchanged |
-| AC16 | R39 | Lua test: enabled, setChain/getChain, addImpulse moves the tip in Play, reset |
-| AC17 | R41, R42, R43, R45 | `AnimatorVariations.PicksAreSeededAndWeighted` (1000 entries within 3 % of the weights; two instances with the same seed agree; Avoid Repeat never repeats), `AnimatorVariations.EachLoopRepicks` |
-| AC18 | R44 | `AnimatorVariations.ExitTimeUsesTheChosenClip`: clips of 1 s and 3 s, exit time 1: the transition fires at the chosen clip's end. Red with the Motion's length |
-| AC19 | R46, R47, R48 | `AnimatorVariations.WritesTheParameterAndStateInfo`; `AnimatorHotPathTest` stays at 0 allocations; a controller without variations evaluates bit-identically (existing tests unedited) |
-| AC20 | R54, R55, R56 | `AnimatorAssetIOTest.VariationKeysRoundTrip` (written only when set, old files byte for byte, unknown-key path), `ControllerValidation.VariationFindings`, rename and remove parameter tests |
-| AC21 | R49, R50 | `AnimatorWindowTest.VariationsListEditsAreUndoable`, node subtitle during preview; screenshot |
-| AC22 | R51, R52, R53 | `test_animator_controller.py` (set_state variations, errors), `test_animator.py` (`control_animator {seed}` then repeated `play` gives the same variation sequence; live `variation`), Lua test |
-| AC23 | Whole | `tools/check-changed`; `tool_budget.py --check`; `gen_tool_docs.py` output; eval cases for the new MCP text |
+| AC1 | R2, R3 | `ModelWear.MatchesByNameThenKey`: exact, case and namespace matches, the unmatched joint listed. The humanoid route: `test_animator.py::test_wear_on_skeleton` (the Robot wears the Hero: `by_humanoid` 15 or more, its twist bones unmatched) |
+| AC2 | R3, R4, R5 | `ModelWear.RemapsJointsAndRestoresOnClear`: the joints are the source's bones, the matched own bones inactive, the mesh active, the rig revision bumped once and not again while nothing changes; clearing restores the joints and activity |
+| AC3 | R6, R7 | `ModelWear.OutfitFollowsTheSource`: a leaned source spine gives the outfit the source skin's palette entries (1e-5) through `cpuskin::computeSkinMatrices`; without the wear they differ (the red control in the same test) |
+| AC4 | R6 | `ModelWear.AnimatorWritesTheJointsAnOutfitWears`: an Animator in Write Bones Exposed leaves the spine unwritten until an outfit outside its GameObject wears it, then writes it |
+| AC5 | R8 | `ModelWear.ReportsBindPoseMismatch`: a joint bound 5 cm off reports 0.05 m at that bone with the warning. MCP: the A-pose Robot on the T-pose Hero warns |
+| AC6 | R9, R16 | `ModelWear.CloneRemapsTheSource` (the runtime cloner); `test_wear_on_skeleton`: a duplicated character's outfit wears the copy; `ModelWearEdit.RootBoneSourceIsWrittenOnlyWhenSet`; `check_stream_keys.py` |
+| AC7 | R1, R11, R12, R13, R14 | `test_wear_on_skeleton`: `set_model {root_bone_source}` returns `wear` (43/43 on the same rig), `next` for unmatched joints, the refusals (itself, no Model, a cycle), one undo step, `get_model_info` echoes, null clears. `SpringBonesWearProject.WearOnSelectedCharacterIsOneUndoStep`. Inspector screenshot |
+| AC8 | R15 | `ModelWear.LuaFieldAndUnmatchedBones` |
+| AC9 | R20, R23, R24 | `SpringBones.KernelIsDeterministic`, `SubStepsMatchAcrossFrameRates`, `GravitySagsAndSettles`, `AngleLimitHolds`, `CollidersPushOut`, `TeleportAndLongFramesReset` |
+| AC10 | R21, R22, D5, D6 | `SpringBonesSystem.WritesTheBonesAndKeepsTheirTarget` (no drift over 600 frames on bones no driver writes), `SpringBonesSystem.PatchesThePaletteAnAnimatorWrites` |
+| AC11 | R25, R26, R27, R28 | `SpringBonesSystem.PausesUnderRagdollCullingAndTheDeviceTier`; the teleport and long frame in AC9 |
+| AC12 | R31, R32, R33 | `SpringBonesBench.ThirtyBonesNoAllocation` (0 allocations on the updating thread over 600 frames once bound; the time per bone printed, enforced with `JASPER_TEST_PERF_SLACK`) |
+| AC13 | R34, R35, R36 | `SpringBonesEdit.RowsLabelsAndAddComponent`, `SpringBonesWearProject.ChainsAndCollidersEditsAreOneUndoStep` (a chains edit and a colliders edit, the handle drag's command, one undo step each); screenshot with the gizmo on |
+| AC14 | R37 | `test_spring_bones`: `add_component {values: {spring_bones: {preset: "tail", chain_roots}}}` makes the chain (10 bones) with the preset's values; a missing root fails naming the nearest bone and adds nothing; `preset` on another component fails |
+| AC15 | R38 | `test_spring_bones`: `simulate_seconds` with an impulse gives the deflection and a settle time under the run, the scene unchanged; with no damping and no stiffness the chain does not settle and `next` names damping. `SpringBonesSystem.OfflineSimulationReportsDeflectionAndSettling` |
+| AC16 | R39 | `SpringBonesSystem.LuaHandleImpulseAndReset`; the `lua run` block of `docs/mcp/guide/lua-api.md` 4.9.6 (`tools/lua_api/tests/test_lua_api.py`) |
+| AC17 | R41, R42, R43, R45 | `AnimatorVariations.PicksAreSeededAndWeighted` (1000 entries within 3 % of the weights, a seed replays), `AvoidRepeatNeverRepeats`, `EachLoopRepicks` |
+| AC18 | R44 | `AnimatorVariations.ExitTimeUsesTheChosenClip`: the Motion lasts 1 s, the chosen clip 3 s, exit time 1 fires at 3 s |
+| AC19 | R46, R47, R48 | `AnimatorVariations.WritesTheParameterAndStateInfo`, `NoVariationsDrawNothing`; the existing Animator tests unedited |
+| AC20 | R54, R55, R56 | `AnimatorVariationsIO.KeysAreWrittenOnlyWhenSet` (old files byte for byte, moves, parameter removal, clamped weights), `AnimatorVariationsIO.ValidatorFindings` |
+| AC21 | R49, R50 | `AnimatorWindow.VariationsListEditsAreUndoable` (Add Variation and Avoid Repeat one step each, the Motion disabled, the node's subtitle in preview); screenshot |
+| AC22 | R51, R52, R53 | `test_animator.py::test_variations` (the fields, the errors, the live variation and the Variation Parameter, a seed replaying the picks); `AnimatorVariations.LuaReadsTheVariationAndSetsTheSeed` |
+| AC23 | Whole | `tools/check-changed`; `tool_budget.py --check`; `gen_tool_docs.py` output; the three eval cases in `tools/mcp/eval/cases.py` |
 
 ## 8. Dependencies and conflicts
 
@@ -455,4 +459,12 @@ print(animator:getCurrentState().variation)
 
 ## Deviations
 
-None yet.
+- **R4: the deactivation is saved.** The outfit's matched bones are deactivated through their GameObjects' own
+  active flag, so a scene saved while the outfit wears a source stores them inactive. The next load wears the
+  source again and counts them as its own deactivation, so clearing the field (in that session or a later one)
+  reactivates them. A matched bone a user deactivated by hand is reactivated with them (Risks).
+- **R37: where preset and chain_roots go.** They are keys of `add_component`'s `values` for the component
+  (`values: {spring_bones: {preset, chain_roots}}`), read and removed before the properties are set, not
+  parameters of the tool: two more parameters put the default tool listing over its budget (`core`, 99,000
+  characters). The animator guide documents them; the result and errors are as R37 says.
+- **R38: the default time.** `impulse` without `simulate_seconds` simulates 2 seconds.

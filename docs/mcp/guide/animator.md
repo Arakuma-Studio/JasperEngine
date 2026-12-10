@@ -51,11 +51,18 @@ unknown keys and the undo history).
 |---|---|
 | `add_parameter` / `set_parameter` / `remove_parameter` / `rename_parameter` | `name`, `type` (float, int, bool, trigger), `default`, `new_name` (a rename follows into conditions, trees and state multipliers; a removal takes the conditions reading it and clears the trees and multipliers) |
 | `add_layer` / `set_layer` / `remove_layer` | `name`, `weight`, `blending` (override, additive), `mask` (.mask path or null), `slot` (montage slot), `mesh_space_rotation` (below); the last layer stays |
-| `add_state` / `set_state` / `remove_state` | `name`, `layer`, `machine` ("Combat/Inner"), `clip` or `blend_tree`, `position`, `speed`, `speed_parameter`, `time_parameter`, `cycle_offset`, `loop` (inherit, loop, once, ping_pong, clamp_forever, repeat), `tag`, `additive_reference` (first_frame, rest, time, clip: the .anim's own), `additive_time`, `mirror`, `foot_ik`, `retarget` (humanoid playback: left/right swapped, the feet to the clip's foot goals, retargeted even with the Animator's retarget off), `default: true`; a removal takes the transitions into it |
+| `add_state` / `set_state` / `remove_state` | `name`, `layer`, `machine` ("Combat/Inner"), `clip` or `blend_tree`, `position`, `speed`, `speed_parameter`, `time_parameter`, `cycle_offset`, `loop` (inherit, loop, once, ping_pong, clamp_forever, repeat), `tag`, `additive_reference` (first_frame, rest, time, clip: the .anim's own), `additive_time`, `mirror`, `foot_ik`, `retarget` (humanoid playback: left/right swapped, the feet to the clip's foot goals, retargeted even with the Animator's retarget off), `variations` (`[{clip, weight 0..100}]` replaces the list, `[]` clears; clip states only), `avoid_repeat`, `pick_on` (state_enter, each_loop), `variation_parameter` (an Int that receives the pick), `default: true`; a removal takes the transitions into it |
 | `add_sub_state_machine` / `remove_sub_state_machine` | `name`, `layer`, `machine`, `position` |
 | `add_transition` / `set_transition` / `remove_transition` | `from` (a state, `Any State`, `Entry`, `Exit:<machine>`), `to` (a state, a sub-state machine, `Exit`, `/State` from the layer root), `index`, `conditions [{parameter, mode, threshold}]`, `has_exit_time`, `exit_time`, `fixed_duration`, `duration`, `offset`, `interruption_source` (none, current, next, current_then_next, next_then_current), `ordered_interruption`, `can_transition_to_self`, `mute` |
 | `set_default_state` | `name`, `layer`, `machine` |
 | `set_blend_tree` | `state`, `blend_tree` |
+
+Variations: a state with `variations` plays one of those clips instead of its motion, picked by
+weight on entry (and at each loop with `each_loop`); the clip picked last is left out while
+`avoid_repeat` (default on) and another can play. Normalized time and exit times follow the
+chosen clip. `get_animator {entity}` shows `variation {index, clip, count}` per live layer;
+`control_animator {seed}` restarts the Animator's generator, so the same seed and the same calls
+replay the same picks (test a distribution with repeated `play` calls).
 
 Condition modes: `if` / `if_not` (bool, trigger), `greater` / `less` (float, int), `equals` /
 `not_equal` (int). A trigger stays set until a transition uses it (then it resets).
@@ -170,3 +177,19 @@ when the Animator has a foot_ik or foot_lock, with `slide_mm_s` (the planted foo
 and `foot_speed_mps` (its speed against the root: move at it for no slide), else `none` and no
 slide. `set_scene_camera {display: {show_ik, show_root_motion, show_foot_trails}}` draws them in the
 Scene view (the Inspector's Gizmos > Animation).
+
+## Spring Bones and outfits
+
+Secondary motion is a component, not a clip: `add_component {entity, component: "spring_bones", values:
+{spring_bones: {preset: "tail", chain_roots: ["Tail1"]}}}` (preset hair, tail, cloth or antenna; without
+`chain_roots` the chains are found by bone name) returns `spring_bones[].chains [{name, root, bones}]`; a root that is not under the
+GameObject fails, naming the nearest bones. Fields after that: `set_properties {springbones:
+{"chains[0].damping": 0.4}}`. Tune without watching: `sample_animation_pose {entity, simulate_seconds: 3,
+impulse: [0, 0, 2]}` simulates the chains from the evaluated pose (the scene is unchanged) and gives per
+chain `max_deflection_deg`, `final_deflection_deg`, `at_limit` and `settle_seconds`, with `next` when one
+does not settle. They swing in Play only. `set_scene_camera {display: {show_spring_bones: true}}` draws
+the chains, limit cones and colliders.
+
+An outfit modelled on a character's skeleton wears it: `set_model {entity: "Coat", root_bone_source:
+"Hero"}` (null clears) returns `wear {matched, total, unmatched, by_humanoid, bind_pose}`, with `next` when
+joints did not match. One evaluation of the character's Animator then moves both.
