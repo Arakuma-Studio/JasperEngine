@@ -171,3 +171,22 @@ else takes the unchanged walk: a derived object, a const object where none is al
   `JASPER_LUA_CLASS_IDENTITY=0` (a benchmark's comparison).
 - Test: `LuaBridgePatches.ClassIdentityConfirmsOnlyTheExactClass`; the cost:
   `LuaBindingBench.SceneScriptUpdateCosts`, `LuaBindingBench.CallsAndProperties`.
+
+## 11. A class may refuse an object as an argument (#417, a game project on nightly-20261208)
+
+The application declares `const char* luabridgeRefuseArgument(const C*)` beside a class `C` (found by
+argument-dependent lookup; `has_argument_check_v`): it returns the message of an object that may not
+be an argument, else null. LuaBridge's own decodes check it once the argument decoded:
+`unwrap_argument_or_error` and the in-place branch of `decode_property_value` raise at once with
+`luaL_argerror` (nothing is alive there, as for a bad class); `decode_argument` records it
+(`ArgumentDecodeFailure::refused`) and `raise_argument_decode_failure` raises it after the decoded
+arguments are destroyed. `Userdata::decodedObject` reads the object without a second class walk.
+An application's explicit `luabridge::get` is not checked: an engine read of a field may run outside a
+protected call. Every other class keeps the default overload in `detail`: nothing is checked.
+The engine refuses a GameObject handle a script kept past its scene's unload or deletion
+(`engine/core/object/EntityHandle.h`), so such a handle never enters C++ by value to be copied
+(a copy is stamped with the scene's current unload count).
+
+- Test: `LuaBridgePatches.RefusedArgumentRaisesAtTheDecode`; the engine's use:
+  `EntityHandle.AStaleHandleIsRefusedAsAnArgumentAndCannotBeLaundered`.
+- Carry it over on every update of the header.
