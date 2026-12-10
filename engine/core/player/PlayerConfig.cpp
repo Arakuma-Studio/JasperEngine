@@ -116,7 +116,7 @@ json PlayerConfig::toJson() const {
         out["scenes"].push_back({{"id", scene.id}, {"name", scene.name}, {"file", scene.file}, {"involved", scene.involved}, {"active", scene.active}});
     out["prefabs"] = json::array();
     for (const GamePrefab& prefab : prefabs)
-        out["prefabs"].push_back({{"id", prefab.id}, {"name", prefab.name}, {"guid", prefab.guid}, {"file", prefab.file}});
+        out["prefabs"].push_back({{"guid", prefab.guid}, {"name", prefab.name}, {"file", prefab.file}});
     out["window"] = {{"mode", kWindowModes[std::clamp(windowMode, 0, 2)]}, {"width", windowWidth}, {"height", windowHeight},
                      {"resizable", resizable}, {"title", title}, {"vsync", vsync}, {"icon", icon}, {"storageId", storageId}};
     out["canvas"] = {{"width", canvasWidth}, {"height", canvasHeight}, {"scaling", nameOf(kScaling, scaling)},
@@ -284,6 +284,11 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
                     " (build the game with the editor of this player's version)";
             return false;
         }
+        if (schema < SCHEMA_VERSION) {
+            error = "game.json is schema " + std::to_string(schema) + " of an older editor, this player reads " + std::to_string(SCHEMA_VERSION) +
+                    " (build the game with the editor of this player's version)";
+            return false;
+        }
         PlayerConfig config;
         config.name = in.value("name", "");
         config.appId = in.value("appId", "");
@@ -302,10 +307,13 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         }
         for (const json& prefab : in.value("prefabs", json::array())) {
             GamePrefab item;
-            item.id = prefab.at("id").get<uint32_t>();
+            item.guid = prefab.at("guid").get<std::string>();
             item.name = prefab.value("name", "");
-            item.guid = prefab.value("guid", "");
             item.file = prefab.at("file").get<std::string>();
+            if (item.guid.empty()) {
+                error = "game.json: prefab " + item.file + " has no guid";
+                return false;
+            }
             config.prefabs.push_back(std::move(item));
         }
         if (const auto window = in.find("window"); window != in.end()) {

@@ -361,7 +361,7 @@ void runGame(const PlayerConfig& game, const ProjectHooks& hooks, const std::str
     }
     for (const GamePrefab& prefab : game.prefabs) {
         const std::string path = contentUrl + prefab.file;
-        PrefabManager::registerPrefab(prefab.id, prefab.name, prefab.guid, [path](Scene* scene, Entity root) {
+        PrefabManager::registerPrefab(prefab.guid, prefab.name, [path](Scene* scene, Entity root) {
             const auto bytes = prefabBytes(path);
             std::string error;
             if (bytes->empty() || !CookedSceneLoader::instantiatePrefab(scene, root, *bytes, nullptr, &error)) {

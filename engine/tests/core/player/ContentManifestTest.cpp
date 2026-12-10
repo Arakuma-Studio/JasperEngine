@@ -32,7 +32,7 @@ using namespace jasperengine::player;
         m.backend = "glcore";
         m.startScene = 3;
         m.scenes = {"scenes/3.jscn", "scenes/4.jscn"};
-        m.prefabs = {"prefabs/2.jpfb"};
+        m.prefabs = {"prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb"};
         m.shaders = {"MESH_x_glsl410.sdat"};
         m.files["game.json"] = {std::string(64, 'b'), 120};
         m.files["licenses/lua-LICENSE"] = {std::string(64, 'c'), 1077};
@@ -84,7 +84,7 @@ TEST(ContentManifest, RefusesNewerSchemaAndBadJson) {
 
 TEST(ContentManifest, ChecksAtStart) {
     const ContentManifest m = sample();
-    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/2.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
+    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
     const ContentAccess access{&exists, &noSha};
     std::vector<std::string> problems;
     EXPECT_TRUE(checkContent(m, "linux-x64-glcore-release", access, false, problems));
@@ -141,6 +141,49 @@ TEST(PlayerConfig, BuildProfileAndDefinesRoundTrip) {
     EXPECT_EQ(back.defines, game.defines);
 }
 
+// content-bundles R12: game.json (schema 2) lists the prefabs by GUID, with no id: a prefab's id is the
+// handle its registration hands out. A game.json of schema 1 (an id per prefab, its position in a
+// per-build list) is an older editor's, which no editor of this player's version writes
+TEST(PlayerConfig, PrefabsAreKnownByGuid) {
+    EXPECT_EQ(PlayerConfig::SCHEMA_VERSION, 2);
+    PlayerConfig game;
+    GamePrefab prefab;
+    prefab.guid = "e0e0e0e0e0e0e0e0e0e0e0e0e0e00001";
+    prefab.name = "prefabs/Enemy";
+    prefab.file = "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb";
+    game.prefabs = {prefab};
+    const nlohmann::json json = game.toJson();
+    EXPECT_EQ(json["schemaVersion"], 2);
+    ASSERT_EQ(json["prefabs"].size(), 1u);
+    EXPECT_EQ(json["prefabs"][0], nlohmann::json({{"guid", prefab.guid}, {"name", prefab.name}, {"file", prefab.file}}));
+    PlayerConfig back;
+    std::string error;
+    ASSERT_TRUE(PlayerConfig::fromJson(json, back, error)) << error;
+    ASSERT_EQ(back.prefabs.size(), 1u);
+    EXPECT_EQ(back.prefabs[0].guid, prefab.guid);
+    EXPECT_EQ(back.prefabs[0].name, prefab.name);
+    EXPECT_EQ(back.prefabs[0].file, prefab.file);
+
+    // an older editor's game.json, and a newer one's: refused, naming the fix
+    nlohmann::json old = json;
+    old["schemaVersion"] = 1;
+    old["prefabs"] = nlohmann::json::array({{{"id", 1}, {"name", prefab.name}, {"guid", prefab.guid}, {"file", "prefabs/1.jpfb"}}});
+    EXPECT_FALSE(PlayerConfig::fromJson(old, back, error));
+    EXPECT_EQ(error, "game.json is schema 1 of an older editor, this player reads 2 (build the game with the editor of this player's version)");
+    nlohmann::json newer = json;
+    newer["schemaVersion"] = 3;
+    EXPECT_FALSE(PlayerConfig::fromJson(newer, back, error));
+    EXPECT_EQ(error, "game.json is schema 3, this player reads 2 (build the game with the editor of this player's version)");
+
+    // a prefab without its GUID cannot be registered
+    nlohmann::json noGuid = json;
+    noGuid["prefabs"][0]["guid"] = "";
+    EXPECT_FALSE(PlayerConfig::fromJson(noGuid, back, error));
+    EXPECT_NE(error.find("has no guid"), std::string::npos) << error;
+    noGuid["prefabs"][0].erase("guid");
+    EXPECT_FALSE(PlayerConfig::fromJson(noGuid, back, error));
+}
+
 TEST(ContentManifest, BuildProfileRoundTrips) {
     ContentManifest m = sample();
     // without a profile the key is absent: a build of no profile writes what it wrote before
@@ -160,7 +203,7 @@ TEST(ContentManifest, BuildProfileRoundTrips) {
 // A player runs content of a newer minor (its additions are skipped, one warning per version) and
 // of an older one; another major is refused, naming the fix
 TEST(ContentManifest, ReadsANewerMinorAndRefusesAnotherMajor) {
-    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/2.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
+    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
     const ContentAccess access{&exists, &noSha};
     ContentManifest m = sample();
     const std::string newer = std::to_string(cook::FORMAT_MAJOR) + "." + std::to_string(cook::CONTENT_MINOR + 1);
@@ -187,7 +230,7 @@ TEST(ContentManifest, ReadsANewerMinorAndRefusesAnotherMajor) {
 // (no modules) needs every module
 TEST(ContentManifest, RefusesContentNeedingAModuleThePlayerLacks) {
     ContentManifest m = sample();
-    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/2.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
+    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
     const ContentAccess access{&exists, &noSha};
     const std::vector<std::string> lite = {"physics3d", "physics2d", "navigation", "soundlayer"};
     std::vector<std::string> problems;
@@ -221,7 +264,7 @@ TEST(ContentManifest, RefusesContentNeedingAModuleThePlayerLacks) {
 TEST(ContentManifest, ContentNeedingVoxelRefusesLite3D) {
     ContentManifest m = sample();
     m.modules = {"physics3d", "navigation", "voxel"};
-    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/2.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
+    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
     const ContentAccess access{&exists, &noSha};
     const std::vector<std::string> lite3d = {"physics3d", "navigation"};
     std::vector<std::string> problems;
@@ -237,7 +280,7 @@ TEST(ContentManifest, ContentNeedingVoxelRefusesLite3D) {
 TEST(ContentManifest, ContentNeedingTerrainWorldRefusesLite3D) {
     ContentManifest m = sample();
     m.modules = {"physics3d", "navigation", "terrainworld"};
-    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/2.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
+    present() = {"scenes/3.jscn", "scenes/4.jscn", "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb", "assets/shaders/MESH_x_glsl410.sdat", "content.jpak"};
     const ContentAccess access{&exists, &noSha};
     const std::vector<std::string> lite3d = {"physics3d", "navigation"};
     std::vector<std::string> problems;

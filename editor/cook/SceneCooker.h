@@ -49,15 +49,16 @@ namespace jasperengine::editor {
 namespace jasperengine::editor::cook {
 
     struct CookedFileBytes {
-        std::string relativePath;      // "scenes/3.jscn", "prefabs/2.jpfb", "assets/je-default-sky/..."
+        std::string relativePath;      // "scenes/3.jscn", "prefabs/<guid>.jpfb", "assets/je-default-sky/..."
         std::vector<uint8_t> bytes;
     };
 
+    // A cooked prefab, known by its GUID (content-bundles R12): every build of the project names it
+    // alike, whatever else the build holds
     struct CookedPrefabInfo {
-        uint32_t id = 0;               // PrefabManager's id (position in collectAllPrefabs + 1)
-        std::string name;              // its path without the extension (what Lua names it by)
         std::string guid;
-        std::string file;              // "prefabs/<id>.jpfb"
+        std::string name;              // its path without the extension (what Lua names it by)
+        std::string file;              // "prefabs/<guid>.jpfb"
     };
 
     class SceneCooker {
@@ -69,14 +70,15 @@ namespace jasperengine::editor::cook {
                                               const SceneResources& resources);
         // A baked prefab as the editor instantiates it (root, slots, components, hierarchy)
         static std::vector<uint8_t> cookPrefab(const std::filesystem::path& prefabPath, const BakedPrefab& baked,
-                                               const std::string& guid, uint32_t id);
+                                               const std::string& guid);
 
         // Every scene of the project that is loaded (the export loads them all first) and every
         // prefab of the build; on the main thread, while the scenes are loaded
         // `scenes`: only these project scenes (a Build Profile's Scene List); null: every one
         static bool cookProject(Project* project, std::vector<CookedFileBytes>& files, std::vector<CookedPrefabInfo>& prefabs,
                                 std::string& error, const std::set<uint32_t>* scenes = nullptr);
-        // The build's prefabs alone (cookProject's second half); true when one draws the default sky
+        // The build's prefabs alone (cookProject's second half), in path order (the order a game
+        // registers them in); true when one draws the default sky
         static bool cookPrefabs(Project* project, std::vector<CookedFileBytes>& files, std::vector<CookedPrefabInfo>& prefabs);
 
         // The default sky's six images (a new 3D scene's Skybox, held in memory by the editor) as
