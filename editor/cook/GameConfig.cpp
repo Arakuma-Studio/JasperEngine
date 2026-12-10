@@ -179,6 +179,9 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.consoleCommands = DebugSettingsNames::name(debug.consoleCommands);
     // Player > Saved Data
     game.saveGame = settings.getSaveGameSettings().engineSettings();
+    // Player > Bundles > Apply Updates (content-bundles R19)
+    game.applyUpdates = settings.getBundleApplyUpdates() == "when_mounted" ? player::PlayerConfig::ApplyUpdates::WhenMounted
+                                                                          : player::PlayerConfig::ApplyUpdates::NextStart;
 
     // Project Settings > Audio, as Play applies them (Project::setAudioSettings): the mixer by its
     // asset-relative path, which ships

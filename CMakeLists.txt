@@ -924,6 +924,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/publish/Publishing.cpp
     ${EDITOR_DIR}/publish/StoreLimits.cpp
     ${EDITOR_DIR}/buildprofile/BuildProfile.cpp
+    ${EDITOR_DIR}/bundle/BundleDefinition.cpp
+    ${EDITOR_DIR}/bundle/BundleEdits.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
@@ -1120,6 +1122,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/BuildDevices.cpp
     ${EDITOR_DIR}/mcp/tools/PublishTools.cpp
     ${EDITOR_DIR}/mcp/tools/BuildProfileTools.cpp
+    ${EDITOR_DIR}/mcp/tools/BundleTools.cpp
     ${EDITOR_DIR}/mcp/tools/WorldTools.cpp
     ${EDITOR_DIR}/mcp/tools/PhysicsQueryTools.cpp
     ${EDITOR_DIR}/mcp/TerrainMaterialInfo.cpp
@@ -1771,6 +1774,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/PhysicsQuerySettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderOverridesCmd.cpp
     ${EDITOR_DIR}/command/type/EditBuildProfileCmd.cpp
+    ${EDITOR_DIR}/command/type/EditBundleCmd.cpp
+    ${EDITOR_DIR}/command/type/SceneStringTablesCmd.cpp
     ${EDITOR_DIR}/command/type/ApplePrivacySettingsCmd.cpp
     ${EDITOR_DIR}/command/type/NativePluginValuesCmd.cpp
     ${EDITOR_DIR}/command/type/CopyFileCmd.cpp

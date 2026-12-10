@@ -246,6 +246,11 @@ namespace jasperengine::player {
         std::vector<std::string> defines;
         // Player > Saved Data (savegame::configure before the first scene; written only away from the defaults)
         savegame::SaveSettings saveGame;
+        // Player > Bundles > Apply Updates (content-bundles R19): what a bundle mounted while the game
+        // runs does to content it already has, unless the mount says. "bundles" is written only for
+        // When Mounted, so a game.json without it (every one before) keeps At Next Start
+        enum class ApplyUpdates { NextStart, WhenMounted };
+        ApplyUpdates applyUpdates = ApplyUpdates::NextStart;
 
         PlayerConfig();
 

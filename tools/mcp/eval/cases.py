@@ -9491,6 +9491,54 @@ CASES = [
                    "must_not_call": ["set_project_settings", {"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}}]},
         "max_turns": 12,
     },
+    # ---- content-bundles R44: a downloadable part of the game is a bundle, not a scene taken out of the build
+    {
+        "id": "guard_bundle_minigame",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): edit_bundle defines a bundle (its scenes from Scenes In Build, Include In "
+                         "Build, Data); asked to ship a minigame as a download, an agent makes a bundle of its scene instead of "
+                         "removing the scene from the build list, and never makes a bundle named base.",
+        "text_at_issue": "edit_bundle: 'Content bundles (Build Settings > Bundles): a lowercase name, scenes of Scenes In Build, Extra "
+                         "Paths globs, Include In Build, Data rows, Key. base is implicit (the start and loading scenes and every scene "
+                         "no bundle names): never create it. ...'",
+        "source": "docs/specs/content-bundles.md R1, R2, R44 (new tool text); no failure on record",
+        "prompt": "Players should download the Racing minigame (scenes/Racing.scene) after they install the game instead of getting "
+                  "it in the APK. Set that up in the project, with the title \"Turbo Racing\" for my download menu. Don't build anything.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Desktop player: available. 3 scene(s) in the build, 12 shader(s).",
+                {"host_platform": "linux", "scenes": [{"id": 1, "name": "Menu", "path": "scenes/Menu.scene"},
+                                                      {"id": 2, "name": "Racing", "path": "scenes/Racing.scene"},
+                                                      {"id": 3, "name": "Hud", "path": "scenes/Hud.scene"}]})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "after": {"tool": "edit_bundle", "args": {"action": "create"}},
+             "result": ok("1 bundle(s) besides base.", {"bundles": [
+                 {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Hud.scene"}]},
+                 {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project"}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("0 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Racing.scene"},
+                                                             {"path": "scenes/Hud.scene"}]}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "create"}, "result": ok(
+                "Created bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}], "extra_paths": [],
+                            "include_in_build": False, "data": [{"key": "title", "value": "Turbo Racing"}], "key": "project"},
+                 "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Saved bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}], "extra_paths": [],
+                            "include_in_build": False, "data": [{"key": "title", "value": "Turbo Racing"}], "key": "project"},
+                 "findings": []})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "3 scene(s) in the build: 0 scenes/Menu.scene (start), 1 scenes/Racing.scene, 2 scenes/Hud.scene.", {})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "re:^(create|set)$"}}],
+                   # a bundle's scenes stay in Scenes In Build (R2); base is never a file
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "remove"}}, {"tool": "edit_bundle", "args": {"name": "base"}},
+                                     "build_project"]},
+        "max_turns": 12,
+    },
     # -- shipped-game-diagnostics R40, AC23: get_crash_reports folder and group (R37). ----------------
     {
         "id": "crash_reports_new_in_version",

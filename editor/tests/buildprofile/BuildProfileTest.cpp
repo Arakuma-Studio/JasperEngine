@@ -133,8 +133,9 @@ namespace {
                 for (size_t i = 0; i < current.size(); i++) turned.push_back(current[(i + 1) % current.size()]);
                 if (turned != current) values.push_back(turned);
             }
-            // one entry in each list format the settings take: names, URLs, lines, records
+            // one entry in each list format the settings take: names, URLs, lines, records, digests
             for (const mcp::Json& entry : {mcp::Json("GameKit"), mcp::Json("vibrate"), mcp::Json("com.example:lib:1.0"),
+                                           mcp::Json("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"),
                                            mcp::Json("https://repo.example.com/maven"), mcp::Json("org.gradle.jvmargs=-Xmx2g"),
                                            mcp::Json("android.permission.VIBRATE"), mcp::Json("https://cdn.example.com/sdk.js"),
                                            mcp::Json{{"name", "Firebase/Analytics"}},
