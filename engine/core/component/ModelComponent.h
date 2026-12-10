@@ -6,6 +6,7 @@
 
 #include "asset/AssetRef.h"
 #include "ecs/Entity.h"
+#include "ecs/EntityRef.h"
 #include "math/Matrix4.h"
 #include <vector>
 #include <map>
@@ -112,6 +113,11 @@ namespace jasperengine{
         std::vector<std::string> wornUnmatched;
         std::vector<std::string> wornWarnings;
         bool wornWarned = false;
+        // runtime: the GameObject the field named when it was set (its creation serial). Once that
+        // GameObject is destroyed the field is lost: nothing is worn until it is set again, even
+        // when a new GameObject gets the same id
+        EntityRef wornSourceRef;
+        bool wornSourceLost = false;
     };
 
 }

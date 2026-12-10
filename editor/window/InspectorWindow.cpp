@@ -9033,7 +9033,9 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
         if (wearer.rootBoneSource != NULL_ENTITY) {
             // what the wear applied (MeshSystem::updateWear); matched again only while it is not applied
             anim::WearMatch match;
-            if (wearer.wornSource == wearer.rootBoneSource) {
+            if (wearer.wornSourceLost) {
+                match.error = "the Root Bone Source was destroyed: clear the field, then set it again";
+            } else if (wearer.wornSource == wearer.rootBoneSource) {
                 match.matched = wearer.wornMatched;
                 match.total = wearer.wornTotal;
                 match.byHumanoid = wearer.wornByHumanoid;
@@ -9060,6 +9062,7 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
                     tip += "\nRename them like the character's bones, or give both models a humanoid map (Avatar).";
                 }
                 for (const std::string& warning : match.warnings) tip += "\n" + warning;
+                tip += "\nWhile the character is inactive its bones stop moving, and so does what wears them.";
                 if (sceneProject->scene->findComponent<AnimatorComponent>(entities[0]))
                     tip += "\nThis model's own Animator no longer moves what it shows: remove it.";
                 ImGui::SetItemTooltip("%s", tip.c_str());

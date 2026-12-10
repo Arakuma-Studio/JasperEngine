@@ -74,7 +74,10 @@ Character** (the Hierarchy's menu or the Model's): the character is the selected
 - The outfit keeps its own bind poses and its own bones, untouched and saved as they were, so clearing
   the field gives it its skeleton back. In Play, its own bones the character lacks (a cape, a skirt,
   hair) follow their matched parent, so Spring Bones on them swing with the character. An outfit can
-  wear another outfit; the chain ends at the character's bones, and a loop is refused. When the two rigs were bound in different rest poses the
+  wear another outfit; the chain ends at the character's bones, and a loop is refused.
+- When the character is destroyed, the outfit takes its own bones back at once and wears nothing
+  until its Root Bone Source is cleared and set again (a new GameObject is never worn by accident).
+  While the character is inactive its bones stop moving, and the outfit holds their last pose. When the two rigs were bound in different rest poses the
   outfit would distort: the row warns (above 1 cm or 5 degrees) and names the bone.
 - One evaluation then moves the character and everything it wears, whatever moves the bones: an
   Animator (Write Bones All or Exposed, the outfit under it or anywhere), an Animation Player, a Pose

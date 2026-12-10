@@ -85,7 +85,8 @@ std::vector<Entity> wearChain(Scene* scene, Entity wearer, Entity source, std::s
         }
         seen.push_back(current);
         chain.push_back(current);
-        current = model->rootBoneSource;
+        // a link whose own source was destroyed wears nothing
+        current = model->wornSourceLost ? NULL_ENTITY : model->rootBoneSource;
     }
     return chain;
 }

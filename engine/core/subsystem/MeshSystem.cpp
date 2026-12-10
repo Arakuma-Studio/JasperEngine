@@ -4089,6 +4089,7 @@ namespace{
         for (Entity link : chain){
             const ModelComponent& from = scene->getComponent<ModelComponent>(link);
             mix((uint64_t)link);
+            mix(scene->makeRef(link).serial);
             mix(from.loadGeneration);
             loading = loading || from.needUpdateModel;
             depth++;
@@ -4131,11 +4132,24 @@ void MeshSystem::buildWearFollow(Entity entity, ModelComponent& model){
 void MeshSystem::updateWear(){
     auto models = scene->getComponentArray<ModelComponent>();
     if (models->size() == 0) return;
+    // first every field's GameObject: a source destroyed is lost for good (a new GameObject that
+    // gets its id is not worn), before any chain is followed through it
+    for (size_t i = 0; i < models->size(); i++){
+        ModelComponent& model = models->getComponentFromIndex(i);
+        if (model.rootBoneSource != model.wornSourceRef.id){
+            model.wornSourceRef = model.rootBoneSource != NULL_ENTITY ? scene->makeRef(model.rootBoneSource) : EntityRef{};
+            model.wornSourceLost = false;
+        }else if (model.rootBoneSource != NULL_ENTITY && !model.wornSourceLost && !scene->isAlive(model.wornSourceRef)){
+            model.wornSourceLost = true;
+            Log::warn("Model '%s': its Root Bone Source was destroyed; it wears nothing until the field is cleared and set again",
+                      scene->getEntityName(models->getEntity(i)).c_str());
+        }
+    }
     for (size_t i = 0; i < models->size(); i++){
         ModelComponent& model = models->getComponentFromIndex(i);
         if (model.rootBoneSource == NULL_ENTITY && model.wornSource == NULL_ENTITY) continue;
         const Entity entity = models->getEntity(i);
-        const Entity source = model.rootBoneSource;
+        const Entity source = model.wornSourceLost ? NULL_ENTITY : model.rootBoneSource;
         bool loading = false;
         int depth = 0;
         const uint64_t chainKey = source != NULL_ENTITY ? wearChainKey(scene, entity, model, loading, depth) : model.loadGeneration;
@@ -9174,6 +9188,18 @@ void MeshSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
             keepGeometry(node.second);
         }
         destroyModel(model);
+        // outfits wearing it take their own bones back now, before anything draws them with the
+        // source's (gone or about to be); the next update decides whether they wear it again
+        auto models = scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size(); i++){
+            ModelComponent& worn = models->getComponentFromIndex(i);
+            if (worn.wornSource == NULL_ENTITY) continue;
+            const std::vector<Entity> chain = anim::wearChain(scene, models->getEntity(i), worn.wornSource, nullptr);
+            if (worn.wornSource == entity || std::find(chain.begin(), chain.end(), entity) != chain.end()){
+                restoreWear(worn);
+                scene->bumpRigInputsRevision();
+            }
+        }
     }
     if (componentId == scene->getComponentId<InstancedMeshComponent>()) {
         if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)) {

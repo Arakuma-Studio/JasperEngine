@@ -61,10 +61,17 @@ namespace {
         return entity;
     }
 
+    // reuse: the root takes that id (a destroyed GameObject's, as the editor's recreate does)
     WearModel wearModel(Scene& scene, Entity parent, const std::string& name, const std::vector<std::pair<std::string, int>>& bones,
-                        const std::vector<Vector3>& positions){
+                        const std::vector<Vector3>& positions, Entity reuse = NULL_ENTITY){
         WearModel out;
-        out.root = wearNode(scene, parent, name, Vector3(0, 0, 0));
+        if (reuse != NULL_ENTITY && scene.recreateEntity(reuse)){
+            out.root = reuse;
+            scene.setEntityName(out.root, name);
+            scene.addComponent<Transform>(out.root, Transform());
+        }else{
+            out.root = wearNode(scene, parent, name, Vector3(0, 0, 0));
+        }
         for (size_t b = 0; b < bones.size(); b++){
             const Entity boneParent = bones[b].second < 0 ? out.root : out.bones[(size_t)bones[b].second];
             out.bones.push_back(wearNode(scene, boneParent, bones[b].first, positions[b]));
@@ -347,6 +354,39 @@ TEST(ModelWear, LuaFieldAndUnmatchedBones){
     const std::string result = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
     lua_pop(L, 1);
     EXPECT_EQ(result, "nil|true|Tail|true|nil") << "nil before, set, the unmatched joint, itself refused, cleared";
+}
+
+
+// review: a destroyed source gives the outfit its own bones back at once, and a new GameObject that
+// gets the same id (a Model with the same bone names) is not worn: the field is lost until set again
+TEST(ModelWear, DestroyedSourceIsLostEvenWhenItsIdIsReused){
+    WearScene s;
+    const std::vector<Entity> own = s.coatModel().skinBindings[0].joints;
+    s.coatModel().rootBoneSource = s.hero.root;
+    s.meshes().updateWear();
+    ASSERT_EQ(s.coatModel().skinBindings[0].joints[0], s.hero.bones[0]);
+
+    const Entity heroId = s.hero.root;
+    s.scene.destroyEntity(s.hero.root);
+    EXPECT_EQ(s.coatModel().skinBindings[0].joints, own) << "its own bones back when the source goes, before any update";
+    s.scene.destroyEntity(s.hero.mesh);
+    for (Entity bone : s.hero.bones) s.scene.destroyEntity(bone);
+
+    const WearModel impostor = wearModel(s.scene, NULL_ENTITY, "Impostor", kHero, kHeroAt, heroId);
+    ASSERT_EQ(impostor.root, heroId) << "the new GameObject has the destroyed source's id";
+    for (int frame = 0; frame < 3; frame++) s.meshes().updateWear();
+    EXPECT_EQ(s.coatModel().skinBindings[0].joints, own) << "an unrelated GameObject with the id is not worn";
+    EXPECT_EQ(s.coatModel().wornSource, NULL_ENTITY);
+    EXPECT_TRUE(s.coatModel().wornSourceLost);
+    EXPECT_EQ(s.coatModel().rootBoneSource, heroId) << "the field itself is authored: it stays as saved";
+
+    // set again (cleared, then the new GameObject picked): it is worn
+    s.coatModel().rootBoneSource = NULL_ENTITY;
+    s.meshes().updateWear();
+    s.coatModel().rootBoneSource = impostor.root;
+    s.meshes().updateWear();
+    EXPECT_FALSE(s.coatModel().wornSourceLost);
+    EXPECT_EQ(s.coatModel().skinBindings[0].joints[0], impostor.bones[0]);
 }
 
 } // namespace ModelWearTest_cpp

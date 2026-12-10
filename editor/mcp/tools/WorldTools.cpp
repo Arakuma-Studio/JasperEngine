@@ -6470,6 +6470,7 @@ Json wearJson(const Target& target, Entity entity, std::string* next) {
     Scene* scene = target.engineScene();
     const ModelComponent& model = scene->getComponent<ModelComponent>(entity);
     if (model.rootBoneSource == NULL_ENTITY) return Json();
+    if (model.wornSourceLost) return Json{{"source", Json()}, {"error", "the Root Bone Source was destroyed: set root_bone_source to null, then to the new source"}};
     const anim::WearMatch match = anim::matchWear(scene, entity, model.rootBoneSource);
     Json out = {{"source", scene->isEntityCreated(model.rootBoneSource) ? entityJson(target, model.rootBoneSource) : Json()}};
     if (!match.error.empty()) {
