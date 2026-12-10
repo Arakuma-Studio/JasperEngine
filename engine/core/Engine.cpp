@@ -3412,6 +3412,9 @@ void Engine::systemShutdown(){
     player::endGame();
     // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
     ModelCpuData::clear();
+    // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
+    // starts from nothing)
+    TextureDataPool::clearGenerators();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 
