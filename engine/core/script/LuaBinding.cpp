@@ -1915,8 +1915,12 @@ void LuaBinding::setScriptErrorObserver(void (*observer)()){
     luaScriptErrorObserver = observer;
 }
 
-void LuaBinding::logLuaError(const char* format, ...){
+void LuaBinding::notifyScriptError(){
     if (luaScriptErrorObserver) luaScriptErrorObserver();
+}
+
+void LuaBinding::logLuaError(const char* format, ...){
+    notifyScriptError();
     LogCategory& category = logCategoryLua();
     if (!Logger::shouldLog(LogLevel::Error, category)) return;
     char buffer[2048];

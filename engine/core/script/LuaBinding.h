@@ -356,6 +356,8 @@ namespace jasperengine {
         // Called (main thread) for every Lua error logLuaError reports, whatever the log level:
         // content bundles' startup protection (R30) counts them; null: none
         static void setScriptErrorObserver(void (*observer)());
+        // tells the observer of a Lua error reported elsewhere (a coroutine's, a timer's)
+        static void notifyScriptError();
         // Logs text with the calling Lua function's chunk and line as its source; a stackTrace
         // (a Lua traceback) goes under it, and to the Log buffer as the line's own (Log::emitEntry)
         static void logFromLua(lua_State* L, LogLevel level, const LogCategory& category, std::string_view text,
