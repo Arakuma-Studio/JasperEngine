@@ -156,6 +156,9 @@ namespace jasperengine{
         // AUTO keeps the built-in state (alpha blend, depth write on; a ribbon writes no depth)
         MaterialBlendMode blendMode = MaterialBlendMode::AUTO;
         MaterialDepthWrite depthWrite = MaterialDepthWrite::AUTO;
+        // runtime only (never reflected or saved): the depth compare of the lines' pipeline,
+        // AUTO keeps the built-in one; Debug Draw's on-top lines use ALWAYS (debug/DebugDraw.h)
+        MaterialDepthTest depthTest = MaterialDepthTest::AUTO;
         // phase 2: stencil test/write and colour channels (AUTO = manifest, else none / all)
         MaterialStencil stencil;
         int colorWrite = -1;
