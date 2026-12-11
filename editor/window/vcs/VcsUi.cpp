@@ -159,11 +159,7 @@ void VcsUi::drawDialogs() {
     if (dialogs.empty()) return;
     Dialog& dialog = *dialogs.front();
     const std::string popupId = dialog.title + "##vcs_dialog_" + std::to_string(dialog.id);
-    if (dialog.dropped) {
-        if (dialog.opened && EditorModal::begin(popupId.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize, EditorModal::Role::Advisory)) {
-            ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
+    if (dialog.dropped && !dialog.opened) {
         for (const fs::path& file : dialog.files) asking.erase(file);
         dialogs.erase(dialogs.begin());
         return;
@@ -182,7 +178,13 @@ void VcsUi::drawDialogs() {
     std::function<void()> chosen;
     ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(320.0f), 0.0f), ImVec2(Theme::dpi(640.0f), FLT_MAX));
     const EditorModal::Role role = dialog.kind == LockPrompt::None ? EditorModal::Role::Dialog : EditorModal::Role::Advisory;
-    if (EditorModal::begin(popupId.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize, role)) {
+    const bool shown = EditorModal::begin(popupId.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize, role);
+    if (shown && dialog.dropped) {
+        // its project closed: it closes unanswered
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        close = true;
+    } else if (shown) {
         EditorModal::message(dialog.message);
         ImGui::PushTextWrapPos(Theme::dpi(600.0f));
         ImGui::TextUnformatted(dialog.message.c_str());
@@ -209,10 +211,11 @@ void VcsUi::drawDialogs() {
         }
         if (close) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
-    } else if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
-        // another popup opened at its level took its place: it opens again once that one closes
+    } else if (!dialog.dropped && (dialog.kind != LockPrompt::None || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))) {
+        // closed with no answer: another popup took its place, or (a lock prompt, which refuses
+        // no edit) an agent's edit focused a window; it opens again, after that popup
         dialog.opened = false;
-        dialogBlocked = true;
+        dialogBlocked = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
         return;
     } else {
         close = true;
